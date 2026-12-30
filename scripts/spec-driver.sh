@@ -446,6 +446,20 @@ if [ "$host" != dvui-walk ] && [ "$(uname -s)" = Linux ] && [[ " ${specs[*]} " =
 	elif loads_media "$without"; then echo "spec-$host: an app without assets loads libboink_media" >&2; bad=1
 	else echo "spec-$host: an app without assets does not load libboink_media"; fi
 fi
+# An app without the field `editor` in `main` has none of the code of editor.zig, when the link
+# drops what the app does not reach, as roc's link of a released app does. A build with --opt=dev
+# keeps the call, so it has the code. The app of the editor specs is the control.
+if [ "$host" = dvui-walk ] && [[ " ${specs[*]} " == *" tests/spec/specs/editor.scm "* && " ${specs[*]} " == *" tests/dvui/scripts/editor_unlinked.scm "* ]]; then
+	has_editor() {
+		"$zig" cc -Wl,--gc-sections -o "$work/gc" "$host_obj" "$work/bin/$1.speed.a" -lm || return 2
+		nm "$work/gc" | grep ' editor\.' >/dev/null
+	}
+	has_editor tests_spec_editor_dvui_app; with_field=$?
+	has_editor tests_dvui_apps_editor_unlinked; without_field=$?
+	if [ $with_field != 0 ]; then echo "spec-$host: the editor app has no symbol of editor.zig: the check is broken" >&2; bad=1
+	elif [ $without_field != 1 ]; then echo "spec-$host: an app without \`editor: {}\` has code of editor.zig" >&2; bad=1
+	else echo "spec-$host: an app without \`editor: {}\` has no code of editor.zig"; fi
+fi
 [ $bad = 0 ] || { echo "spec-$host: FAIL ($SECONDS s)" >&2; exit 1; }
 
 # --mutants K/N: the mutants below are numbered from 1 in their order, and this run takes those
@@ -679,6 +693,11 @@ if [ $mutant = 1 ]; then
 	if [ "$host" = dvui-walk ]; then
 		kill_host_mutant tests/dvui/scripts/textarea.scm dvui-entry-wraps "a text area that breaks the lines it must keep" '^fail 5 expect-text css "#result" ' "at the line under the first" || exit 1
 		kill_host_mutant tests/dvui/scripts/textarea.scm dvui-entry-uncached "a long text with no kept layout" '^fail [0-9]* host "expect" "cached_entries"' "at the kept layout" || exit 1
+		# The code editor (editor.zig).
+		kill_host_mutant tests/dvui/scripts/editor_busy.scm dvui-editor-one-frame "keys after an arrow key that go in with it" '^fail 8 expect-text css "#text" ' "at the keys of one frame" || exit 1
+		kill_host_mutant tests/dvui/scripts/editor_busy.scm dvui-editor-obeys-echo "the app's copy of the selection moves the caret" '^fail 8 expect-text css "#text" ' "at the keys of one frame" || exit 1
+		kill_host_mutant tests/dvui/scripts/editor_busy.scm dvui-editor-keeps-refused "an edit that the app refused stays in the editor" '^fail 1[0-9] expect-text css "#text" ' "after the refused key" || exit 1
+		kill_host_mutant tests/dvui/specs/editor.scm dvui-editor-in-crlf "a caret between the bytes of a CRLF" '^fail 29 expect-text css "#place" ' "at the caret after the line end" || exit 1
 	fi
 	if [ "$host" = dvui-walk ]; then
 		kill_host_mutant examples/dvui/form/specs/invalid.scm dvui-invalid-undrawn "no error border" '^fail 7 host "expect" "styles"' "at the styles of the invalid name" || exit 1

@@ -506,7 +506,7 @@ pub const Walker = struct {
 
     fn focusable(k: tree_mod.Kind) bool {
         return switch (k) {
-            .button, .text_input, .text_area, .checkbox, .slider, .select => true,
+            .button, .text_input, .text_area, .code_editor, .checkbox, .slider, .select => true,
             // Widgets 3.
             .toggle, .range => true,
             else => false,
@@ -617,7 +617,7 @@ pub const Walker = struct {
 
     /// The state colors in effect: hover, then focus, then press, then disabled (the
     /// last wins).
-    fn stateOf(s: *const props.Style, hovered: bool, focused: bool, pressed: bool, disabled: bool, toks: []const Token) State {
+    pub fn stateOf(s: *const props.Style, hovered: bool, focused: bool, pressed: bool, disabled: bool, toks: []const Token) State {
         var st = State{};
         const conds = [4]bool{ hovered, focused, pressed, disabled };
         const sps = [4]*const props.StateProps{ &s.hover, &s.focused, &s.pressed, &s.disabled };
@@ -649,7 +649,7 @@ pub const Walker = struct {
 
     /// Apply a state style. A state border of another width keeps the border box:
     /// the content size given by the props shrinks or grows by the difference.
-    fn applyState(o: *dvui.Options, st: State, toks: []const Token, kind: tree_mod.Kind) void {
+    pub fn applyState(o: *dvui.Options, st: State, toks: []const Token, kind: tree_mod.Kind) void {
         if (st.bg) |c| {
             o.color_fill = .{ .color = c };
             o.background = true;
@@ -679,7 +679,7 @@ pub const Walker = struct {
     fn widgetDefaults(k: tree_mod.Kind) dvui.Options {
         return switch (k) {
             .button => dvui.ButtonWidget.defaults,
-            .text_input, .text_area => dvui.TextEntryWidget.defaults,
+            .text_input, .text_area, .code_editor => dvui.TextEntryWidget.defaults,
             .slider => dvui.slider_defaults,
             .checkbox => dvui.checkbox_defaults,
             .progress => dvui.progress_defaults,
@@ -769,7 +769,7 @@ pub const Walker = struct {
         // `min_size_content` is both axes: keep the widget's default min (an entry's
         // 14 Ms by one line, a slider's 20) on the axis the props leave open.
         if (has_min and !(set_w and set_h)) {
-            const m: ?dvui.Size = if (n.kind == .text_input or n.kind == .text_area)
+            const m: ?dvui.Size = if (tree_mod.isEntry(n.kind))
                 (fontOf(s, ctx) orelse dvui.Font.theme(.body)).sizeM(dvui.TextEntryWidget.defaultMWidth, 1)
             else
                 dflt.min_size_content;
@@ -946,6 +946,7 @@ pub const Walker = struct {
                 if (dvui.checkbox(@src(), &v, label, o)) w.push(h, "change", if (v) "true" else "false");
             },
             .text_input, .text_area => w.walkEntry(h, ctx),
+            .code_editor => if (linkedEditor()) |walkEditor| walkEditor(w, h, ctx) else w.noEditor(h, ctx),
             .slider => {
                 n.flags.value_dirty = false;
                 const lo = n.style.lo;
@@ -977,9 +978,9 @@ pub const Walker = struct {
             // Batch 2A: a change of focus is a `focus` record (`on_focus`).
             if (has != w.node(h).flags.focused and w.tree.handlerOf(h, "focus") != null) w.push(h, "focus", if (has) "true" else "false");
             // Forms: a text field that loses the focus is a `blur` record (the form's touch).
-            if (!has and w.node(h).flags.focused and (n.kind == .text_input or n.kind == .text_area) and w.tree.handlerOf(h, "blur") != null and !specMutant("dvui-blur-unsent")) w.push(h, "blur", "");
+            if (!has and w.node(h).flags.focused and tree_mod.isEntry(n.kind) and w.tree.handlerOf(h, "blur") != null and !specMutant("dvui-blur-unsent")) w.push(h, "blur", "");
             w.node(h).flags.focused = has;
-            if (has and (n.kind == .text_input or n.kind == .text_area)) controls.typing = true;
+            if (has and tree_mod.isEntry(n.kind)) controls.typing = true;
         }
         if (td) |t| {
             // EV8: the node's pointer events, after its subtree (the innermost node first).
@@ -1395,6 +1396,14 @@ pub const Walker = struct {
         if (enter) w.push(w.submitTarget(h), "submit", "");
     }
 
+    /// A `code_editor` in an app that did not ask for the editor's code: what to add, in its place.
+    fn noEditor(w: *Walker, h: u32, ctx: Ctx) void {
+        const say = "<code_editor>: add `editor: {}` to `main = App.{ ... }`";
+        if (!told_no_editor) w.tree.check("{s}", .{say});
+        told_no_editor = true;
+        w.drawText(h, say, ctx);
+    }
+
     /// The node that Enter in entry `h` submits: `h` with its own handler, else the `form`
     /// around it that has one, else `h`.
     pub fn submitTarget(w: *Walker, h: u32) u32 {
@@ -1505,6 +1514,16 @@ pub const Walker = struct {
         return n;
     }
 };
+
+/// The walk of a `code_editor`, set by `roc_editor` (hosted.zig): null in an app whose `main` has no `editor` field.
+pub var editor: ?*const fn (*Walker, u32, Ctx) void = null;
+
+/// A volatile read: LLVM sees that only one function is ever stored in `editor`, and would
+/// call it by name here, which links it into every app.
+fn linkedEditor() @TypeOf(editor) {
+    return @as(*const volatile @TypeOf(editor), &editor).*;
+}
+var told_no_editor = false;
 
 /// What the layout of a text entry depends on besides its text and width, which DVUI follows itself.
 const EntryLayout = struct { font: dvui.Font = .{}, padding: dvui.Rect = .{}, long: bool = false };

@@ -2771,6 +2771,10 @@ pub extern fn roc_dev() callconv(.c) void;
 ///     arg1.decref(roc_host);
 pub extern fn roc_edit(arg0: RocStr, arg1: RocStr) callconv(.c) void;
 
+/// Hosted symbol for Host.editor!
+/// Roc signature: {} => {}
+pub extern fn roc_editor() callconv(.c) void;
+
 /// Hosted symbol for Host.env!
 /// Roc signature: U64 => List(U64)
 /// The result is owned by Roc: return exactly one owned reference.

@@ -1,0 +1,26 @@
+<script lang="roc">
+import core.Ctx
+import core.Editor
+import source.Source
+
+Model : { source : Source.Doc }
+
+big : Str
+big = Str.repeat("if value 42 else \"text\" of a line\n", 1500)
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { source: Source.new("") }
+</script>
+
+<main>
+	<textarea id="src" aria-label="Source" wrap="off" value={source.text} oninput={|text| source = Source.edited(source, Editor.change(source.text, text), text)}></textarea>
+	<p id="text">{Source.shown(source.text)}</p>
+	<p id="size">{Source.size(source.text)}</p>
+	<p id="marks">{source.marks.len()} marks</p>
+	<button id="undo" onclick={|_| source = Source.undo(source)}>Undo</button>
+	<button id="redo" onclick={|_| source = Source.redo(source)}>Redo</button>
+	<button id="small" onclick={|_| source = Source.new("if x\n\t1 TODO\r\nend 😀é")}>Small</button>
+	<button id="big" onclick={|_| source = Source.new(big)}>Big</button>
+	<button id="huge" onclick={|_| source = Source.new(Str.repeat(big, 10))}>Huge</button>
+	<button id="upper" onclick={|_| source = Source.new(source.text.with_ascii_uppercased())}>Upper</button>
+</main>

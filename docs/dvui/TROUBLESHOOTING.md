@@ -49,6 +49,7 @@ The value's type, which does not have a method named accepts_click, is:
 | `wrap` | `wrap` | `label`, `text_area` |
 | `text_flow` | `selectable`, `text_align` | `label` |
 | `edit` | `value_of`, `placeholder`, `on_input*` | `text_input`, `text_area` |
+| `code` | `code_of`, `on_edit`, `selection_of`, `on_select`, `spans_of`, `marks_of`, `tab_key` | `code_editor` |
 | `submit` | `on_submit*`, `password` | `text_input` |
 | `check` | `checked_of`, `on_toggle` | `checkbox` |
 | `slide` | `number_of`, `step`, `on_slide` | `slider` |
