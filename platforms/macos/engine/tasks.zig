@@ -799,6 +799,7 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
             return jobWait(i, jobs.open(i.id, text, body));
         },
         151 => {
+            if (TRACE) spec_host.record("worker close");
             jobs.close(num);
             return answer(200, 0, "");
         },

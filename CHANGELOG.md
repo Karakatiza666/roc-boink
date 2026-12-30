@@ -21,6 +21,10 @@
 
 - `<boink:listen>` now runs its `Js.Events` stream in the browser: it starts with its block, stops with it and starts again when `args` change. [JavaScript effects](site/content/web/javascript-effects.md).
 - A function component gets a 4th argument, `fx`: `fx.own(object, free)` gives a `Js.Handle` that the component can `send` and an effect endpoint can take. [JavaScript components](site/content/web/javascript-components.md).
+### Worker streams and file folds
+
+- `core.Worker` has `unfold` and `stream!`: a service that gives items one ask at a time, with progress, on the web, macOS, iOS, Android, DVUI and Blitz. `fold_file!` gives a picked file to a service in pieces of 1 MiB. [Workers](site/content/macos/workers.md#streams-and-file-folds).
+- Web: a canceled task can close its service. Before, the close was dropped and the worker stayed.
 
 ### macOS: dialogs and sheets
 

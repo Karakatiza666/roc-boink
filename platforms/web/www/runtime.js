@@ -2687,7 +2687,8 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
     // Worker submit (140), cancel (142) and service close (151) answer at once, so the id of a
     // job is made here; jobs.js gets them in order. Its waits (141, 150) are below.
     if (k === 140 || k === 142 || k === 151) {
-      if (!live) return 2;
+      // A canceled task still closes its service (core `Worker.stream!`).
+      if (!live && k !== 151) return 2;
       const id = k === 140 ? ++jobsMade : num;
       streams('jobs', k, id, text, u8().slice(cp, cp + cl), ioTasks.get(task));
       return answer(out, 200, '', id);
