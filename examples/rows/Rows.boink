@@ -6,7 +6,7 @@ import core.Writer
 
 Row : { id : U64, q : Str, n : U64, t : U64 }
 
-Model : { rows : List(Row), other : U64, probe : Bool, tag : Str }
+Model : { rows : List(Row), other : U64, probe : Bool, tag : Str, picked : Str }
 
 # The task of each row (docs/BOINK_TASK_WRITES.md "AW6.2 result"): it reads the row's `q`;
 # the nested task in its `{:then}` part (AW9.2) reads it too, with "/2" after it.
@@ -34,7 +34,18 @@ tagged! = |t, io| {
 }
 
 init! : Str, Ctx(Model) => Model
-init! = |_flags, _ctx| { rows: [{ id: 1, q: "a", n: 0, t: 0 }, { id: 2, q: "slow", n: 0, t: 0 }, { id: 3, q: "c", n: 0, t: 0 }, { id: 4, q: "slow", n: 0, t: 0 }], other: 0, probe: Bool.False, tag: "" }
+init! = |_flags, _ctx| { rows: [{ id: 1, q: "a", n: 0, t: 0 }, { id: 2, q: "slow", n: 0, t: 0 }, { id: 3, q: "c", n: 0, t: 0 }, { id: 4, q: "slow", n: 0, t: 0 }], other: 0, probe: Bool.False, tag: "", picked: "" }
+
+# EL1: a computed list. A task that an item starts writes `picked`, so all items can change.
+tabs : Str -> List({ id : Str, is_picked : Bool })
+tabs = |picked| ["0", "1", "2"].map(|id| { id, is_picked: id == picked })
+
+pick! : Str, Io(Model) => Try({}, [Canceled])
+pick! = |id, io| {
+	io.sleep!(10)?
+	io.write!(|m| { ..m, picked: id })
+	Ok({})
+}
 </script>
 
 <main>
@@ -87,4 +98,9 @@ init! = |_flags, _ctx| { rows: [{ id: 1, q: "a", n: 0, t: 0 }, { id: 2, q: "slow
 			</li>
 		{/each}
 	</ul>
+	<p id="tabs">
+		{#each tabs(picked) as tab (tab.id)}
+			<button onclick={|_, ctx| ctx.run!(|io| pick!(tab.id, io))}>{tab.id}{if tab.is_picked "*" else ""}</button>
+		{/each}
+	</p>
 </main>

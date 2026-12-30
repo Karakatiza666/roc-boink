@@ -1,29 +1,15 @@
 <script lang="roc">
 import core.Ctx
-import core.Io
 
 Row : { id : Str, label : Str }
 
-Model : { rows : List(Row), marks : List(Str), note : Str, picked : Str }
+Model : { rows : List(Row), marks : List(Str), note : Str }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| {
 	rows: (0.U64..<100).iter().map(|i| { id: i.to_str(), label: "row ${i.to_str()}" }).collect(),
 	marks: (0.U64..<10000).iter().map(|i| "m${i.to_str()}").collect(),
 	note: "",
-	picked: "",
-}
-
-# A list that is computed from two fields. A task that an item starts writes one of them, so all
-# items can change.
-tabs : List(Row), Str -> List({ id : Str, is_picked : Bool })
-tabs = |rows, picked| rows.take_first(3).map(|r| { id: r.id, is_picked: r.id == picked })
-
-pick! : Str, Io(Model) => Try({}, [Canceled])
-pick! = |id, io| {
-	io.sleep!(10)?
-	io.write!(|m| { ..m, picked: id })
-	Ok({})
 }
 </script>
 
@@ -32,11 +18,6 @@ pick! = |id, io| {
 	<p id="echo">{note}</p>
 	<button id="mark" onclick={|_| marks = marks.append("7")}>Mark</button>
 	<button id="unmark" onclick={|_| marks = marks.drop_last(1)}>Unmark</button>
-	<p id="tabs">
-		{#each tabs(rows, picked) as tab (tab.id)}
-			<button onclick={|_, ctx| ctx.run!(|io| pick!(tab.id, io))}>{tab.id}{if tab.is_picked "*" else ""}</button>
-		{/each}
-	</p>
 	<ul id="rows">
 		{#each rows as row (row.id)}
 			<li>{row.label}<b>{if marks.contains(row.id) "*" else ""}</b></li>
