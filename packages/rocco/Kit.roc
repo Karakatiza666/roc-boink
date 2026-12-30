@@ -163,6 +163,7 @@ Kit(w, a, ev, c) := {
 	## | `debug` | write `Kit.debug(tools, ink)`: the debug panel. Open it with `with_panel`, from `control` or a button of the page |
 	## | `no_gpu` | write `Kit.run_without_gpu`. A game with no GPU then gets `Ready` all the same, for tests and servers |
 	## | `contexts` | runs before the actions of each turn, also in a pause, to turn contexts of the keys on and off from the controls, such as the pointer lock: `\|m, c\| m.turn_on(look, Look, c.pointer_locked())` |
+	## | `view` | what one player sees and does with no step: a camera, a selection, the gestures of the mouse or the fingers. It runs once in each frame, after the steps, and writes into fields of the world that no phase and no save reads |
 	## | `menu` | the actions that move the focus of the page: `\|out, acts\| Menu.write(out, acts, [(Up, Up), ..])` |
 	## | `room` | instances of models and voices at once, before a list grows. The default is 4,096 and 64 |
 	## | `stream` | the cells of a large world and its `Zone`. `from`: write `Kit.workers(lanes!)` for cells that workers make, where `lanes!` opens the workers and gives their ports, or `Kit.land(Vale.vale)` for a land that the plugin `assets` baked. `seed`: of the world, for the workers. `ground`: write `Kit.ground` with the config of `Terrain`, and call `Show.terrain` |
@@ -188,6 +189,7 @@ Kit(w, a, ev, c) := {
 		debug ?: Kit.DebugPart(w, a, ev, c),
 		no_gpu ?: Kit.NoGpuPart(Kit(w, a, ev, c)),
 		menu ?: List(U8), Actions(a) -> List(U8),
+		view ?: w, Actions(a), Frame.Input -> w,
 		contexts ?: Mapper(a), Controls -> Mapper(a),
 		room ?: { models : U64, voices : U64 },
 		stream ?: { cells : Cells.Config, zone : w -> Zone, seed ?: w -> U64, from : Kit.CellSource(Kit(w, a, ev, c)), ground ?: Kit.GroundPart(Kit(w, a, ev, c)) },
@@ -544,7 +546,7 @@ Kit(w, a, ev, c) := {
 		(land1, cells1, enc1, stage1) = streamed(spec, land_files, cells, enc.reset(), game.user, stage, grounds, i)
 		(game1, x) = Game.step(Box.unbox(rules), game, { now_ns: i.now_ns, first: acts.first, later: acts.later }, RoccoFrame.lend(enc1, i, cells1, events))
 		{
-			game: game1,
+			game: viewed(spec, game1, acts.first, i),
 			parts: place.put({ bindings, mapper, speakers, rumble, stage: stage1, models, cells: x.cache.cells, land_files: land1 }),
 			library,
 			art,
@@ -777,6 +779,18 @@ menu = |spec, devices, acts|
 	match spec.?menu {
 		Ok(write) => write(devices, acts)
 		Err(MissingField) => devices
+	}
+
+# The state after the function `view` of the spec, on a turn that draws.
+viewed : Kit.Spec(w, a, ev, c), Game.State(w, Actions(a), ev, c), Actions(a), Frame.Input -> Game.State(w, Actions(a), ev, c)
+viewed = |spec, state, acts, i|
+	match (spec.?view, i.turn) {
+		(Ok(see), Vsync) => {
+			# Apart from the record, so that `see` changes the lists of the world in place.
+			{ user, events, cues, engine } = state
+			{ user: see(user, acts, i), events, cues, engine }
+		}
+		_ => state
 	}
 
 # The records for the gamepads and the focus. The port is that of `core.Controls`.
