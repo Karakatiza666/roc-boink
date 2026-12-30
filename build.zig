@@ -3891,13 +3891,18 @@ fn addSpecDvui(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget,
 /// ICD is set). spec-dvui runs the other specs (SPEC_DVUI_GPU in scripts/spec-driver.sh).
 fn addSpecDvuiGpu(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, host_obj: std.Build.LazyPath) void {
     const step = b.step("spec-dvui-gpu", "Run the shared GPU specs and their mutants on the DVUI spec driver with libboink_gpu and wgpu-native on a Vulkan ICD (needs -Dgpu; Linux x64)");
+    const made = b.step("dvui-spec-host", "Install the DVUI spec host (an object file), libboink_gpu.so and libwgpu_native.so into zig-out/dvui-spec-host/ for tests that link an app of their own (needs -Dgpu; Linux x64)");
     if (!gpuFlag(b)) {
-        step.dependOn(&b.addFail("spec-dvui-gpu: give -Dgpu (it fetches wgpu-native, about 16 MB)").step);
+        const fail = &b.addFail("spec-dvui-gpu, dvui-spec-host: give -Dgpu (it fetches wgpu-native, about 16 MB)").step;
+        step.dependOn(fail);
+        made.dependOn(fail);
         return;
     }
     const t = target.result;
     if (t.os.tag != .linux or t.cpu.arch != .x86_64 or b.graph.host.result.os.tag != .linux or b.graph.host.result.cpu.arch != .x86_64) {
-        step.dependOn(&b.addFail("spec-dvui-gpu: a Linux x64 build host and target").step);
+        const fail = &b.addFail("spec-dvui-gpu, dvui-spec-host: a Linux x64 build host and target").step;
+        step.dependOn(fail);
+        made.dependOn(fail);
         return;
     }
     const dep = b.lazyDependency("wgpu_linux_x86_64", .{}) orelse return;
@@ -3908,6 +3913,10 @@ fn addSpecDvuiGpu(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarg
     r.setEnvironmentVariable("SPEC_DVUI_GPU", "1");
     r.addPrefixedFileArg("--gpu-lib=", lib.getEmittedBin());
     r.addPrefixedFileArg("--wgpu-lib=", dep.path("lib/libwgpu_native.so"));
+    const dir: std.Build.InstallDir = .{ .custom = "dvui-spec-host" };
+    made.dependOn(&b.addInstallFileWithDir(host_obj, dir, "host.o").step);
+    made.dependOn(&b.addInstallFileWithDir(lib.getEmittedBin(), dir, "libboink_gpu.so").step);
+    made.dependOn(&b.addInstallFileWithDir(dep.path("lib/libwgpu_native.so"), dir, "libwgpu_native.so").step);
     if (b.graph.environ_map.get("VK_ICD_FILENAMES") == null and b.graph.environ_map.get("VK_DRIVER_FILES") == null) {
         if (swiftshaderIcd(b)) |icd| r.setEnvironmentVariable("VK_ICD_FILENAMES", icd);
     }
