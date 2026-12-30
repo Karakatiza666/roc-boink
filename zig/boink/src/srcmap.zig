@@ -88,6 +88,19 @@ pub const Map = struct {
         return .{ .line = b.src_line, .col = b.src_col, .end = b.src_col + 1 };
     }
 
+    /// The first place on `line` of the source that the map has. Null: the output has nothing of the line.
+    pub fn sourceLine(m: Map, line: u32) ?Pos {
+        var col: ?u32 = null;
+        for (m.runs) |x| if (x.src_line == line) {
+            col = @min(col orelse x.src_col, x.src_col);
+        };
+        for (m.anchors) |x| if (x.src_line == line) {
+            col = @min(col orelse x.src_col, x.src_col);
+        };
+        const c = col orelse return null;
+        return .{ .line = line, .col = c, .end = c + 1 };
+    }
+
     /// A run, else an anchor.
     pub fn resolve(m: Map, line: u32, col: u32) ?Pos {
         return m.run(line, col) orelse m.anchor(line, col);

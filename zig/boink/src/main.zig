@@ -47,6 +47,7 @@ const devm = @import("dev.zig");
 const flavorm = @import("flavor.zig");
 const schemam = @import("schema.zig");
 const labelsm = @import("labels.zig");
+const made_report = @import("made_report.zig");
 const srcmap = @import("srcmap.zig");
 const pluginm = @import("plugin.zig");
 const plugin_diagm = @import("plugin_diag.zig");
@@ -2416,8 +2417,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
         // `{todo.title + 1}`; the retry stays for a crash.)
         const report = try std.mem.concat(ctx.a, u8, &.{ res.stdout, res.stderr });
         var v = try keepm.verdict(ctx.a, report, st.cwd, p.app_abs, p.first);
-        const crashed = !(res.term == .exited and res.term.exited <= 2) or std.mem.indexOf(u8, report, "in the Roc compiler") != null;
-        if (v == .none and crashed) v = .mixed;
+        if (v == .none and rocCrashed(res)) v = .mixed;
         if (v != .none) {
             try writeIfChanged(ctx, p.app_abs, p.plain);
             p.on = false;
@@ -2499,11 +2499,30 @@ fn runRoc(ctx: *Ctx, roc: []const u8, first: []const u8, sub: []const u8, pass: 
     } else {
         try argv.appendSlice(ctx.a, pass);
     }
-    return std.process.run(ctx.a, ctx.io, .{ .argv = argv.items }) catch |e| {
-        try ctx.err.print(ctx.a, "boink: cannot run {s}: {s}\n", .{ roc, @errorName(e) });
+    const res = try spawnRoc(ctx, argv.items) orelse return null;
+    if (!std.mem.eql(u8, first, "check") or !rocCrashed(res)) return res;
+    for (argv.items) |x| if (std.mem.eql(u8, x, "--no-cache")) return res;
+    // A cached check can crash where a check with no cache reports the error of the author
+    // (roc-lang/roc #15281). The option comes first: `argv` can have the arguments of the app.
+    try argv.insert(ctx.a, 2, "--no-cache");
+    return spawnRoc(ctx, argv.items);
+}
+
+fn spawnRoc(ctx: *Ctx, argv: []const []const u8) !?std.process.RunResult {
+    return std.process.run(ctx.a, ctx.io, .{ .argv = argv }) catch |e| {
+        try ctx.err.print(ctx.a, "boink: cannot run {s}: {s}\n", .{ argv[0], @errorName(e) });
         return null;
     };
 }
+
+/// roc ended without a report of its own: a signal, an exit code of a signal, or a panic.
+fn rocCrashed(res: std.process.RunResult) bool {
+    return !(res.term == .exited and res.term.exited <= 2) or
+        std.mem.indexOf(u8, res.stdout, in_roc) != null or std.mem.indexOf(u8, res.stderr, in_roc) != null;
+}
+
+/// What the crash handler of roc writes.
+const in_roc = "in the Roc compiler";
 
 /// Writes what is left of roc's output, `out` and `err_out`, and gives the exit code of boink: 0
 /// when every warning of roc was a `moduleAlias`.
@@ -3692,9 +3711,16 @@ fn translate(ctx: *Ctx, st0: *const Stage, text: []const u8) ![]u8 {
         // Text of the template: the map. Code boink wrote: the `# Foo.boink:L:C what`
         // comment above it names the template part it was written for.
         var wrote: ?[]const u8 = null;
+        const body = ls[k + 1 .. end];
+        // The call that a plugin wrote for an item, and the line that a crash names.
+        var by_plugin = false;
+        const named_line = if (made != null) (if (made_report.crashLine(body)) |n| map.sourceLine(n) else null) else null;
         const p = map.run(gl, h.col) orelse blk: {
             if (made) |m| {
-                if (map.anchor(gl, h.col)) |x| break :blk x;
+                if (map.anchor(gl, h.col)) |x| {
+                    by_plugin = true;
+                    break :blk x;
+                }
                 const from = if (m.file.len > 0) try std.fmt.allocPrint(ctx.a, " for {s}", .{m.file}) else "";
                 try o.appendSlice(ctx.a, line);
                 try o.print(ctx.a, "\n\nThe plugin `{s}` wrote this module{s}. The error is in the plugin or in its input.", .{ m.plugin, from });
@@ -3709,8 +3735,27 @@ fn translate(ctx: *Ctx, st0: *const Stage, text: []const u8) ![]u8 {
             break :blk Pos{ .line = c.line, .col = c.col, .end = c.col + 1 };
         };
         const boink_abs = try std.fs.path.resolveAlloc(ctx.a, &.{ st.cwd, src_path });
-        try o.appendSlice(ctx.a, try reheader(ctx.a, line, h, try std.fmt.allocPrint(ctx.a, "{s}:{d}:{d}", .{ try shown(ctx, st, boink_abs, rel), p.line, p.col })));
+        const at_file = named_line orelse p;
+        try o.appendSlice(ctx.a, try reheader(ctx.a, line, h, try std.fmt.allocPrint(ctx.a, "{s}:{d}:{d}", .{ try shown(ctx, st, boink_abs, rel), at_file.line, at_file.col })));
         const boink_src = Io.Dir.cwd().readFileAlloc(ctx.io, src_path, ctx.a, .limited(16 << 20)) catch continue;
+        if (named_line) |n| {
+            // The item, the first line of the definition that ran, and the text of the crash.
+            const item = std.mem.trimEnd(u8, lineOf(boink_src, n.line), " \r");
+            try o.appendSlice(ctx.a, try std.mem.concat(ctx.a, u8, &.{ "\n\n", std.mem.trimStart(u8, item, " \t"), "\n^\n\n" ++ made_report.item_crashed ++ "\n\n", std.mem.trimEnd(u8, lineOf(boink_src, p.line), " \r"), "\n\n", try std.mem.join(ctx.a, "\n", body[made_report.crashText(body)..]) }));
+            k = end - 1;
+            continue;
+        }
+        if (by_plugin) {
+            if (try made_report.neverResolved(ctx.a, body)) try o.appendSlice(ctx.a, try std.mem.concat(ctx.a, u8, &.{ "\n\n" ++ plugin_wrote, made.?.plugin, "` wrote this call." }));
+            if (try made_report.itemHint(ctx.a, body)) |hint| {
+                pending_hint = hint;
+                // In place of roc's own hint, which tells to add the method to the type.
+                const from = for (body, 0..) |l, i| {
+                    if (std.mem.startsWith(u8, l, "Hint: ")) break i;
+                } else body.len;
+                @memset(body[from..], "");
+            }
+        }
         const s_full = lineOf(boink_src, p.line);
         const s_line = std.mem.trimStart(u8, s_full, " \t");
         const s_ind = s_full.len - s_line.len;
@@ -3725,14 +3770,22 @@ fn translate(ctx: *Ctx, st0: *const Stage, text: []const u8) ![]u8 {
             try o.print(ctx.a, "\n\n{s}\n\nboink wrote the code below for this `{s}` ({s}:{d}:{d}):", .{ ex.items, what, try shown(ctx, st, abs, rel), gl, h.col });
             continue;
         }
-        // Roc's excerpt: the generated line (indent dropped) and its carets.
+        // Roc's excerpt: the generated line (indent dropped) and its carets. An expression of
+        // several lines has no carets: in the module of a plugin the excerpt then ends at a blank line.
         const g_line = std.mem.trim(u8, lineOf(gen_src, gl), " \t\r");
         var j = k + 1;
+        var last = j;
         while (j + 1 < ls.len and header(ls[j]) == null) : (j += 1) {
-            if (std.mem.eql(u8, std.mem.trimEnd(u8, ls[j], " \r"), g_line) and isCaretLine(ls[j + 1])) break;
+            if (!std.mem.eql(u8, std.mem.trimEnd(u8, ls[j], " \r"), g_line)) continue;
+            last = j + 1;
+            if (isCaretLine(ls[last])) break;
+            if (made == null) continue;
+            while (last < end and std.mem.trim(u8, ls[last], " \r").len > 0) last += 1;
+            last -= 1;
+            break;
         } else j = ls.len;
         var carets: usize = 1;
-        if (j < ls.len) carets = std.mem.count(u8, ls[j + 1], "^");
+        if (j < ls.len) carets = std.mem.count(u8, ls[last], "^");
         carets = @max(1, @min(carets, p.end -| p.col));
         try ex.appendNTimes(ctx.a, '^', carets);
         if (j < ls.len) {
@@ -3743,7 +3796,7 @@ fn translate(ctx: *Ctx, st0: *const Stage, text: []const u8) ![]u8 {
             }
             try o.append(ctx.a, '\n');
             try o.appendSlice(ctx.a, ex.items);
-            k = j + 1;
+            k = last;
         } else {
             try o.print(ctx.a, "\n\n{s}", .{ex.items});
         }
@@ -3751,6 +3804,9 @@ fn translate(ctx: *Ctx, st0: *const Stage, text: []const u8) ![]u8 {
     if (pending_hint != null) try flushHint(ctx, &o, &pending_hint);
     return dedupe(ctx.a, try o.toOwnedSlice(ctx.a));
 }
+
+/// The start of the sentence on a call that a plugin wrote and whose type roc does not know.
+const plugin_wrote = "The plugin `";
 
 /// The `Module.name` that a report of roc says another file cannot reach, or null.
 fn missingName(line: []const u8) ?struct { module: []const u8, name: []const u8 } {
@@ -3901,6 +3957,7 @@ fn dedupe(a: std.mem.Allocator, raw: []const u8) ![]u8 {
     for (blocks.items, gone) |b, *g| g.* = moduleAlias(b);
     try unresolvedToo(a, blocks.items, gone);
     try loadUses(a, blocks.items, gone);
+    made_report.sameCrash(blocks.items, gone);
     for (blocks.items, 0..) |x, i| for (blocks.items[i + 1 ..], i + 1..) |y, j| {
         const fx = x[0 .. std.mem.indexOfScalar(u8, x, '\n') orelse x.len];
         if (gone[i] or gone[j] or !sameSpot(x, y, fx)) continue;
@@ -3981,14 +4038,15 @@ fn noHeaderExcerpt(a: std.mem.Allocator, text: []const u8) ![]const u8 {
 }
 
 /// A mistake in a value of the template leaves its type open, and then Roc also reports each call
-/// that boink wrote for the value ("never resolved to a concrete type"). These go when there is
+/// that boink or a plugin wrote for the value ("never resolved to a concrete type"). These go when there is
 /// another error, which is the one to repair.
 fn unresolvedToo(a: std.mem.Allocator, blocks: []const []const u8, gone: []bool) !void {
     const open = try a.alloc(bool, blocks.len);
     var other = false;
     for (blocks, open) |b, *u| {
         const flat = try std.mem.replaceOwned(u8, a, b, "\n", " ");
-        u.* = std.mem.indexOf(u8, b, "\nboink wrote the code below") != null and std.mem.indexOf(u8, flat, " never resolved to a concrete type,") != null;
+        const theirs = std.mem.indexOf(u8, b, "\n" ++ plugin_wrote) != null and std.mem.indexOf(u8, b, "` wrote this call.") != null;
+        u.* = (theirs or std.mem.indexOf(u8, b, "\nboink wrote the code below") != null) and std.mem.indexOf(u8, flat, " never resolved to a concrete type,") != null;
         const lead = dash ++ dash ++ " \u{2717} ";
         if (std.mem.startsWith(u8, b, lead) and !u.*) other = true;
     }
@@ -4649,6 +4707,26 @@ test "Roc modules of a plugin: in the copy with their maps, roc's error at the s
         try expectIn(got, c[2]);
     }
 
+    // A crash that names a line of the file, and one that names a line with nothing in the module.
+    const crash = "\u{2500}\u{2500} \u{2717} compile time crash \u{2500}\u{2500}\u{2500} {s}/.boink/app/N.roc:3:3\n\nThis definition crashed during compile-time evaluation.\n\na = 1\n^\n\nThe crash happened in the module M (line 1, column 7), with this message:\n\n    a size (line {d}) is wrong\n\n";
+    const at_two = try translate(&ctx, &st, try std.fmt.allocPrint(a, crash, .{ app_dir, 2 }));
+    try expectIn(at_two, "N.n:2:1\n\nb = 2\n^\n\nThis item crashed when the build ran this definition:\n\na = 1\n\nThe crash happened in the module M (line 1, column 7), with this message:\n\n    a size (line 2) is wrong\n");
+    try expectIn(try translate(&ctx, &st, try std.fmt.allocPrint(a, crash, .{ app_dir, 9 })), "N.n:1:2");
+
+    // An expression of several lines has no carets.
+    const long = try translate(&ctx, &st, try std.fmt.allocPrint(a, "\u{2500}\u{2500} \u{2717} type mismatch \u{2500}\u{2500}\u{2500} {s}/.boink/app/N.roc:4:1\n\nIt is wrong.\n\nb = 2\n    .more()\n\nIt has the type:\n\n", .{app_dir}));
+    try expectIn(long, "N.n:2:1\n\nIt is wrong.\n\nb = 2\n^\n\nIt has the type:\n");
+
+    // A call that the plugin wrote (an anchor): the meaning of a missing method, and no report for
+    // a type that only another error left open.
+    const missing = try std.fmt.allocPrint(a, "\u{2500}\u{2500} \u{2717} missing method \u{2500}\u{2500}\u{2500} {s}/.boink/app/N.roc:4:1\n\nIt has no method.\n\nThe value's type, which does not have a method named to_box_part, is:\n\n    Level(_k)\n\nHint: For this to work, the type would need it.\n\n", .{app_dir});
+    const open = try std.fmt.allocPrint(a, "\u{2500}\u{2500} \u{2717} missing method \u{2500}\u{2500}\u{2500} {s}/.boink/app/N.roc:4:1\n\nThis call is on a value of type c, which never resolved to a\nconcrete type, so it has no x method.\n\n", .{app_dir});
+    const both = try translate(&ctx, &st, try std.mem.concat(a, u8, &.{ missing, open }));
+    try expectIn(both, "Hint: a `Level` cannot be owned by a `Box`.");
+    try std.testing.expect(std.mem.indexOf(u8, both, "For this to work") == null);
+    try std.testing.expect(std.mem.indexOf(u8, both, "never resolved") == null);
+    try expectIn(try translate(&ctx, &st, open), "The plugin `rocs` wrote this call.");
+
     // A module of the app with the name of each kind.
     for ([_][2][]const u8{
         .{ "N.roc", "both make the module `N`" },
@@ -4910,6 +4988,7 @@ test {
     _ = plugin_pathm;
     _ = plugin_diagm;
     _ = plugin_emitm;
+    _ = made_report;
     _ = roc_targetm;
     _ = @import("devserve.zig");
     _ = @import("near.zig");

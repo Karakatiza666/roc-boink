@@ -191,13 +191,14 @@ if [ "$host" = blitz ]; then
 	fi
 fi
 
-# templated DIR SRC: SRC is built by boink: a routed app (a routes/ tree, RT3), or an app of a
-# directory of .boink templates. On the DVUI drivers only if it imports one of them: such a
+# templated DIR SRC: SRC is built by boink: a routed app (a routes/ tree, RT3), an app with plugins
+# (a Build.roc), or an app of a directory of .boink templates. On the DVUI drivers only if it imports one of them: such a
 # directory may hold a hand-written DVUI app beside an html template app (tests/spec/pointer_tpl).
 templated() {
 	local app=$1/$2 d t name
 	d=$(dirname "$app")
 	[ ! -d "$d/routes" ] || return 0
+	[ ! -f "$d/Build.roc" ] || return 0
 	for t in "$d"/*.boink; do
 		[ -e "$t" ] || continue
 		[ "$host" != blitz ] || return 0
