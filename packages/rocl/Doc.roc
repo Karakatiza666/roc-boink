@@ -92,11 +92,19 @@ Doc :: { src : List(U8), items : List(Item), names : Dict(Str, U64), lenses : Li
 			if !item.faults.is_empty() {
 				in_order = item.faults.sort_with(|a, b| if (a.at < b.at) Before else if (a.at == b.at) Same else After)
 				for f in in_order {
-					$out = $out.append(error_at(doc.src, item, f))
+					start = place(doc, item, f.at)
+					$out = $out.append({ line: start.line, col: start.col, len: f.len.to_u32_wrap(), title: f.title, text: f.text })
 				}
 			}
 		}
 		$out
+	}
+
+	## The line and the column, from 1, of the byte `at` of an item, counted from `Item.at`.
+	place : Doc, Item, U64 -> { line : U32, col : U32 }
+	place = |doc, item, at| {
+		found = place_from(doc.src, item.at, item.line - item.piece.head_line, item.at + at)
+		{ line: found.line.to_u32_wrap(), col: found.col.to_u32_wrap() }
 	}
 
 	## The document after an edit: at the byte offset `at`, `remove` bytes go away and `insert` comes
@@ -564,14 +572,6 @@ byte_order = |a, b|
 		(_, []) => After
 		([x, .. as more_a], [y, .. as more_b]) => if (x < y) Before else if (x > y) After else byte_order(more_a, more_b)
 	}
-
-error_at : List(U8), Doc.Item, Lex.Fault -> Doc.Error
-error_at = |src, item, f| {
-	at = item.at + f.at
-	first_line = item.line - item.piece.head_line
-	place = place_from(src, item.at, first_line, at)
-	{ line: place.line.to_u32_wrap(), col: place.col.to_u32_wrap(), len: f.len.to_u32_wrap(), title: f.title, text: f.text }
-}
 
 ## The line and the column of the offset `at`, from the start `from` of the line number `line`.
 place_from : List(U8), U64, U64, U64 -> { line : U64, col : U64 }
