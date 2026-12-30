@@ -111,7 +111,7 @@ The browser asks the user before the first capture. The code is in the add-on `m
 | Photo | `AVCapturePhotoOutput`, a JPEG file in the same folder |
 | Waveform | `AVAudioFile` of the picked file, on a thread of its own |
 | Sound | `AVPlayer` of a `file_url!` URL or an http(s) URL |
-| Permission | macOS asks the user before the first capture. The app's `Info.plist` must have `NSMicrophoneUsageDescription` (and `NSCameraUsageDescription` for a camera), else `open!` answers `NotHere` with the key. A sandboxed app needs `MacBundle.Entitlement` `Microphone` and `Camera` |
+| Permission | macOS asks the user before the first capture. The app's `Info.plist` must have `NSMicrophoneUsageDescription` (and `NSCameraUsageDescription` for a camera), else `open!` answers `NotHere` with the key. `boink bundle` writes them from [`MacBundle.microphone_usage` and `camera_usage`](/docs/macos/bundle#usage-texts) of `Build.roc`. A sandboxed app needs `MacBundle.Entitlement` `Microphone` and `Camera` |
 | Devices | The microphones and cameras. macOS gives no speakers |
 
 macOS has no `<audio>` and no `<video>` element yet, so there is no preview of a capture and boink refuses the binds of section "Play audio and video".

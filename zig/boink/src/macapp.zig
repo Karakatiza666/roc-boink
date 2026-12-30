@@ -20,6 +20,7 @@ const Io = std.Io;
 const macosgpu = @import("macosgpu.zig");
 const grants = @import("grants.zig");
 const schema = @import("schema.zig");
+const site = @import("site.zig");
 const urlscheme = @import("urlscheme.zig");
 
 /// The `Info.plist` key of a bundle that `boink bundle` made.
@@ -61,6 +62,8 @@ pub const Bundle = struct {
     minimum_macos: ?[]const u8 = null,
     language: ?[]const u8 = null,
     url_scheme: ?[]const u8 = null,
+    microphone_usage: ?[]const u8 = null,
+    camera_usage: ?[]const u8 = null,
     document_types: []const DocumentType = &.{},
     plain_http: []const []const u8 = &.{},
     dock_icon: bool = true,
@@ -68,7 +71,7 @@ pub const Bundle = struct {
     sandbox: ?[]const Entitlement = null,
 
     /// The fields that hold a text.
-    pub const text_fields = [_][]const u8{ "name", "id", "version", "build", "copyright", "category", "minimum_macos", "language", "url_scheme" };
+    pub const text_fields = [_][]const u8{ "name", "id", "version", "build", "copyright", "category", "minimum_macos", "language", "url_scheme", "microphone_usage", "camera_usage" };
 };
 
 /// `role` and `rank` are the values of `CFBundleTypeRole` and `LSHandlerRank`.
@@ -146,6 +149,35 @@ fn checkEntitlements(c: Ctx, listed: []const Entitlement, program: []const u8) !
         try Io.File.stderr().writeStreamingAll(c.io, try std.mem.concat(c.a, u8, &.{ "boink: bundle: warning: no grant of the app needs ", @tagName(e), " of `sandbox`\n" }));
 }
 
+/// The capture devices for which the app gives no usage text. macOS refuses a capture without one.
+const UsageGap = union(enum) {
+    none,
+    /// The `MacBundle` call that a grant of the app needs.
+    missing: []const u8,
+    /// The app uses `Media` and has no grants, so nothing says what it captures.
+    unknown,
+};
+
+fn usageGap(settings: Bundle, program: []const u8) UsageGap {
+    const set = grants.scan(program);
+    if (set.sealed) {
+        if (set.microphone and settings.microphone_usage == null) return .{ .missing = "microphone_usage" };
+        if (set.camera and settings.camera_usage == null) return .{ .missing = "camera_usage" };
+        return .none;
+    }
+    const uses_media = std.mem.indexOf(u8, program, site.media_mark) != null;
+    const has_a_text = settings.microphone_usage != null or settings.camera_usage != null;
+    return if (uses_media and !has_a_text) .unknown else .none;
+}
+
+fn checkUsageTexts(c: Ctx, settings: Bundle, program: []const u8) !void {
+    switch (usageGap(settings, program)) {
+        .none => {},
+        .missing => |call| return c.fail(&.{ "a grant of the app needs a usage text: set `", call, "` of MacBundle in Build.roc" }),
+        .unknown => try Io.File.stderr().writeStreamingAll(c.io, "boink: bundle: warning: the app uses Media. If it captures, set `microphone_usage` (and `camera_usage` for a camera) of MacBundle in Build.roc, else macOS refuses the capture\n"),
+    }
+}
+
 /// The entitlements file of `codesign` for a sandboxed app with `listed`.
 fn entitlementsPlist(a: std.mem.Allocator, listed: []const Entitlement) ![]const u8 {
     var o: std.ArrayList(u8) = .empty;
@@ -171,6 +203,11 @@ pub fn bundleProblem(a: std.mem.Allocator, b: Bundle) !?Problem {
         return try problem(a, "version", &.{ "`", v, "` is not one to three numbers with dots, such as `1.2.3`." });
     if (b.copyright) |v| if (!isText(v))
         return try problem(a, "copyright", &.{"The copyright has a control character or is not UTF-8."});
+    for ([_]struct { []const u8, ?[]const u8 }{ .{ "microphone_usage", b.microphone_usage }, .{ "camera_usage", b.camera_usage } }) |given| {
+        const v = given[1] orelse continue;
+        if (v.len == 0 or !isText(v))
+            return try problem(a, given[0], &.{"The usage text is empty, has a control character or is not UTF-8."});
+    }
     if (b.category) |v| if (!isCategory(v))
         return try problem(a, "category", &.{ "`", v, "` is not a category such as `public.app-category.productivity`." });
     if (b.minimum_macos) |v| if (!isVersion(v) or (std.fmt.parseInt(u32, std.mem.sliceTo(v, '.'), 10) catch 0) < min_macos_major)
@@ -389,6 +426,7 @@ fn bundle(c: Ctx, env: *const std.process.Environ.Map, can_run: bool, app: []con
         entitlements = try c.join(&.{ work, "entitlements.plist" });
         try cwd.writeFile(c.io, .{ .sub_path = entitlements.?, .data = try entitlementsPlist(c.a, listed) });
     }
+    try checkUsageTexts(c, settings, bytes);
     try sign(c, o.sign, top, entitlements);
     try replace(c, top, dest, try c.join(&.{ work, "old.app" }));
 
@@ -606,6 +644,8 @@ fn infoPlist(a: std.mem.Allocator, info: Info) ![]const u8 {
         .{ "CFBundleDisplayName", if (info.settings.name != null) info.name else null },
         .{ "NSHumanReadableCopyright", info.settings.copyright },
         .{ "LSApplicationCategoryType", info.settings.category },
+        .{ "NSMicrophoneUsageDescription", info.settings.microphone_usage },
+        .{ "NSCameraUsageDescription", info.settings.camera_usage },
     }) |entry| {
         const value = entry[1] orelse continue;
         for ([_][]const u8{ "\t<key>", entry[0], "</key>" }) |part| try o.appendSlice(a, part);
@@ -869,6 +909,8 @@ test "bundle: the values of Build.roc" {
         .{ "version", .{ .version = "v1" } },
         .{ "version", .{ .build = "" } },
         .{ "copyright", .{ .copyright = "a\nb" } },
+        .{ "microphone_usage", .{ .microphone_usage = "" } },
+        .{ "camera_usage", .{ .camera_usage = "a\nb" } },
         .{ "category", .{ .category = "public.app-category." } },
         .{ "category", .{ .category = "productivity" } },
         .{ "minimum_macos", .{ .minimum_macos = "14.9" } },
@@ -898,6 +940,8 @@ test "bundle: Info.plist of the settings" {
     const t = std.testing;
     const plist = try infoPlist(a, .{ .name = "N", .id = "a.b", .version = "1", .build = "1", .has_icon = false, .scheme = null, .settings = .{
         .copyright = "A <b>",
+        .microphone_usage = "Records & keeps",
+        .camera_usage = "Takes photos",
         .minimum_macos = "16.0",
         .dock_icon = false,
         .document_types = &.{.{ .name = "R&D", .types = &.{"image"}, .role = "Viewer", .rank = "Default" }},
@@ -905,6 +949,8 @@ test "bundle: Info.plist of the settings" {
     } });
     for ([_][]const u8{
         "<key>NSHumanReadableCopyright</key><string>A &lt;b&gt;</string>",
+        "<key>NSMicrophoneUsageDescription</key><string>Records &amp; keeps</string>",
+        "<key>NSCameraUsageDescription</key><string>Takes photos</string>",
         "<key>LSMinimumSystemVersion</key><string>16.0</string>",
         "<key>LSUIElement</key><true/>",
         "<key>CFBundleTypeName</key><string>R&amp;D</string>",
@@ -939,4 +985,18 @@ test "bundle: the entitlements that the grants need against those of sandbox" {
     try t.expectEqual(Entitlement.Printing, entitlementGap(&.{.Network}, &.{.Printing}).missing.?);
     try t.expectEqual(Entitlement.PickedFiles, entitlementGap(&.{.PickedFilesReadOnly}, &.{.PickedFiles}).missing.?);
     try t.expectEqual(0, entitlementGap(&.{.PickedFilesReadOnly}, &.{.PickedFilesReadOnly}).unused.count());
+}
+
+test "bundle: the usage texts that the grants and Media need" {
+    const t = std.testing;
+    const mic = "boink:core.Grant.microphone.mark";
+    const camera = "boink:core.Grant.camera.mark";
+    try t.expectEqualStrings("microphone_usage", usageGap(.{ .camera_usage = "c" }, mic).missing);
+    try t.expectEqualStrings("camera_usage", usageGap(.{ .microphone_usage = "m" }, mic ++ camera).missing);
+    try t.expectEqual(UsageGap.none, usageGap(.{ .microphone_usage = "m" }, mic ++ site.media_mark));
+    // Grants without a capture grant: the guard refuses the capture, so no text is needed.
+    try t.expectEqual(UsageGap.none, usageGap(.{}, "boink:core.Grant.sealed.mark " ++ site.media_mark));
+    try t.expectEqual(UsageGap.unknown, usageGap(.{}, site.media_mark));
+    try t.expectEqual(UsageGap.none, usageGap(.{ .camera_usage = "c" }, site.media_mark));
+    try t.expectEqual(UsageGap.none, usageGap(.{}, "no marks"));
 }
