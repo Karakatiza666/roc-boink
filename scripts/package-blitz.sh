@@ -341,6 +341,7 @@ sdk() {
 	[ ! -e "$stage/packages" ] || { echo "package-blitz: the stage has packages/ (the packages are the release's URL bundles)" >&2; exit 1; }
 	# LICENSE, THIRD_PARTY_NOTICES.md, THIRD_PARTY_LICENSES.md and licenses/.
 	CARGO=$CARGO python3 -I scripts/blitz-licenses.py "$stage" || { echo "package-blitz: the license files are not complete" >&2; exit 1; }
+	python3 -I scripts/app-notices.py --stage blitz "$stage" && mv "$stage/NOTICES.md" "$stage/$PF/" || exit 1
 	cat > "$stage/README.md" <<EOF
 # Boink Blitz $version (x86_64 Linux, glibc 2.31 or newer)
 

@@ -228,6 +228,7 @@ check_media() {
 		[ -s "$1/media/arm64mac/$f" ] || die "the stage has no media/arm64mac/$f"
 		python3 -I scripts/macho-adhoc-check.py --dylib "$1/media/arm64mac/$f" 2> /dev/null || die "media/arm64mac/$f is not an arm64 dylib with a good ad-hoc signature"
 	done
+	cmp -s $PF/NOTICES.md "$1/NOTICES.md" || die "the stage has no NOTICES.md, or another text than $PF/NOTICES.md"
 	cmp -s hostlib/media/PACKS-LICENSES.md "$1/media/PACKS-LICENSES.md" || die "the stage has no media/PACKS-LICENSES.md, or another text than hostlib/media/PACKS-LICENSES.md"
 	cmp -s hostlib/media/AUDIO-LICENSES.md "$1/media/AUDIO-LICENSES.md" || die "the stage has no media/AUDIO-LICENSES.md, or another text than hostlib/media/AUDIO-LICENSES.md"
 	cmp -s hostlib/opus/LICENSE.md "$1/media/OPUS-LICENSE.md" || die "the stage has no media/OPUS-LICENSE.md, or another text than hostlib/opus/LICENSE.md"
@@ -301,7 +302,7 @@ stage_platform() {
 	local top=$1 core_url=$2 lib=$3
 	rm -rf "$top"
 	mkdir -p "$top/targets/arm64mac"
-	cp $PF/main.roc $PF/Host.roc $PF/Worker.roc $PF/LICENSE-UPL $PF/THIRD_PARTY_LICENSES.md $PF/UPSTREAM.md "$top/"
+	cp $PF/main.roc $PF/Host.roc $PF/Worker.roc $PF/LICENSE-UPL $PF/THIRD_PARTY_LICENSES.md $PF/NOTICES.md $PF/UPSTREAM.md "$top/"
 	replace "$top/main.roc" 'core: "../../packages/core/main.roc",' "core: \"$core_url\","
 	# The Linux test target (an archive linked with engine/linux_host.zig) is the repository's.
 	replace "$top/main.roc" '		# The Linux test target (decision O1, step M0): the app alone as an archive. `zig
@@ -469,7 +470,8 @@ check_app() {
 		sh -c 'echo "xcrun --show-sdk-path here: $(xcrun --show-sdk-path 2>&1 | head -1)"; exec "$@"' sh \
 		perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 300 "$BOINK" build --output="$exe" app.roc) >&2 || code=$?
 	[ $code = 0 ] && [ -x "$exe" ] || die "check: $name did not build from the bundles with no SDK (exit $code)"
-	for f in $GPU_LIBS wgpu-native.md; do
+	[ -s "$(dirname "$exe")/licenses/boink.md" ] || die "check: $name has no licenses/boink.md beside it"
+	for f in $GPU_LIBS licenses/wgpu-native.md; do
 		if [ "$name" = gpu ]; then
 			[ -s "$(dirname "$exe")/$f" ] || die "check: $name uses core GpuDevice: no $f beside it"
 		else
@@ -480,18 +482,18 @@ check_app() {
 		for f in $GPU_LIBS; do
 			codesign -v "$(dirname "$exe")/$f" || die "check: $name: codesign -v $f failed"
 		done
-		echo "release-macos: check: $name: the GPU libraries and wgpu-native.md are beside it" >&2
+		echo "release-macos: check: $name: the GPU libraries and licenses/wgpu-native.md are beside it" >&2
 	else
 		echo "release-macos: check: $name: no GPU file beside it" >&2
 	fi
-	for f in $MEDIA_LIB $PACKS_LIB boink-packs.md $AUDIO_LIB boink-audio.md assets; do
+	for f in $MEDIA_LIB $PACKS_LIB licenses/boink-packs.md $AUDIO_LIB licenses/boink-audio.md assets; do
 		if [ "$name" = devices ]; then
 			[ -e "$(dirname "$exe")/$f" ] || die "check: $name uses libboink_media: no $f beside it"
 		else
 			[ ! -e "$(dirname "$exe")/$f" ] || die "check: $name does not use libboink_media, but $f is beside it"
 		fi
 	done
-	for f in $OPUS_LIB boink-opus.md; do
+	for f in $OPUS_LIB licenses/boink-opus.md; do
 		[ ! -e "$(dirname "$exe")/$f" ] || die "check: $name has no Opus sound, but $f is beside it"
 	done
 	[ "$name" != devices ] || codesign -v "$(dirname "$exe")/$MEDIA_LIB" "$(dirname "$exe")/$PACKS_LIB" "$(dirname "$exe")/$AUDIO_LIB" || die "check: $name: codesign -v $MEDIA_LIB $PACKS_LIB $AUDIO_LIB failed"
@@ -517,7 +519,7 @@ check_bundle() {
 	(cd "$app" && env -i HOME="$home" XDG_CACHE_HOME="$home/.cache" PATH=/usr/bin:/bin DEVELOPER_DIR=/nonexistent TMPDIR="$work/tmp" ROC="$roc" \
 		perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 300 "$BOINK" bundle --name=Devices app.roc) >&2 || code=$?
 	[ $code = 0 ] || die "check: boink bundle of devices from the bundles with no SDK failed (exit $code)"
-	for f in MacOS/Devices "Frameworks/$MEDIA_LIB" "Frameworks/$PACKS_LIB" "Frameworks/$AUDIO_LIB" Resources/boink-packs.md Resources/boink-audio.md; do
+	for f in MacOS/Devices "Frameworks/$MEDIA_LIB" "Frameworks/$PACKS_LIB" "Frameworks/$AUDIO_LIB" Resources/licenses/boink.md Resources/licenses/boink-packs.md Resources/licenses/boink-audio.md; do
 		[ -s "$b/Contents/$f" ] || die "check: boink bundle: no Contents/$f"
 	done
 	diff -r "$app/assets" "$b/Contents/Resources/assets" >&2 || die "check: boink bundle: the assets differ"
@@ -697,19 +699,19 @@ boink_gpu_case() {
 			printf 'pack \216BkOpus\001' > "$w/app-$app/assets/sounds.pack"
 		fi
 		(cd "$w/app-$app" && env -u GPU_DIR -u MEDIA_DIR XDG_CACHE_HOME="$w/cache" "$BOINK" build --roc="$w/bin/fakeroc" "$app.roc") > "$w/app-$app.log" 2>&1 || { cat "$w/app-$app.log"; die "self-test: boink build of $app.roc failed"; }
-		got=$(cd "$w/app-$app" && ls | LC_ALL=C sort | tr '\n' ' ')
+		got=$(cd "$w/app-$app" && ls -d * licenses/* | grep -v '^licenses$' | LC_ALL=C sort | tr '\n' ' ')
 		case $app in
-		gpu) [ "$got" = "gpu gpu.roc libboink_gpu.dylib libwgpu_native.dylib wgpu-native.md " ] ;;
-		media) [ "$got" = "assets libboink_media.dylib media media.roc " ] ;;
-		packs) [ "$got" = "boink-packs.md libboink_media.dylib libboink_packs.dylib packs packs.roc " ] ;;
-		audio) [ "$got" = "audio audio.roc boink-audio.md libboink_audio.dylib libboink_media.dylib " ] ;;
-		opus) [ "$got" = "assets boink-audio.md boink-opus.md libboink_audio.dylib libboink_media.dylib libboink_opus.dylib opus opus.roc " ] ;;
-		plain) [ "$got" = "plain plain.roc " ] ;;
+		gpu) [ "$got" = "gpu gpu.roc libboink_gpu.dylib libwgpu_native.dylib licenses/boink.md licenses/wgpu-native.md " ] ;;
+		media) [ "$got" = "assets libboink_media.dylib licenses/boink.md media media.roc " ] ;;
+		packs) [ "$got" = "libboink_media.dylib libboink_packs.dylib licenses/boink-packs.md licenses/boink.md packs packs.roc " ] ;;
+		audio) [ "$got" = "audio audio.roc libboink_audio.dylib libboink_media.dylib licenses/boink-audio.md licenses/boink.md " ] ;;
+		opus) [ "$got" = "assets libboink_audio.dylib libboink_media.dylib libboink_opus.dylib licenses/boink-audio.md licenses/boink-opus.md licenses/boink.md opus opus.roc " ] ;;
+		plain) [ "$got" = "licenses/boink.md plain plain.roc " ] ;;
 		esac || { cat "$w/app-$app.log"; echo "release-macos: self-test FAIL: boink build of $app.roc left: $got"; rc=1; }
 		echo "release-macos: self-test: boink build of $app.roc leaves: $got"
 	done
 	# GPUREL2: the list that `boink build` leaves has every license text.
-	python3 -I scripts/wgpu_notices.py check "$w/app-gpu/wgpu-native.md" || { echo "release-macos: self-test FAIL: wgpu-native.md of boink build"; rc=1; }
+	python3 -I scripts/wgpu_notices.py check "$w/app-gpu/licenses/wgpu-native.md" || { echo "release-macos: self-test FAIL: wgpu-native.md of boink build"; rc=1; }
 	cmp -s "$pkg/gpu/libwgpu_native.dylib" "$w/app-gpu/libwgpu_native.dylib" || { echo "release-macos: self-test FAIL: not the bundle's libwgpu_native.dylib"; rc=1; }
 	# A bundle without a library: boink build fails.
 	rm "$pkg/gpu/libwgpu_native.dylib"
