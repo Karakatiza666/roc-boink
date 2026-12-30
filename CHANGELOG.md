@@ -4,6 +4,13 @@
 
 - New in core `Js`: typed endpoints that a JS file beside the Roc module implements (`Js.call`, `Js.events`), with `ask!`, `task`, `fire!`, `listen!`, `next!`, `Js.Handle`, typed errors and fakes (`Js.faked`, `Js.faked_await`). `Io.restrict` passes them only when all six groups are true. This change adds the Roc half; the web runtime and the build check follow. [JavaScript effects](site/content/web/javascript-effects.md).
 - `Await.port_call!` is deprecated in 0.0.10 and will be removed in 0.0.11. Use `Js.call`.
+### macOS: notarize
+
+- `boink bundle --notarize` has Apple notarize the signed app, staples the ticket and writes `NAME.zip`. The credentials come from `BOINK_NOTARY_PROFILE`, or `BOINK_NOTARY_KEY`, `BOINK_NOTARY_KEY_ID` and `BOINK_NOTARY_ISSUER`. [Bundle](site/content/macos/bundle.md#signature-and-notarization).
+
+### macOS: App Sandbox
+
+- `MacBundle.sandbox([...])` in `Build.roc`: `boink bundle` signs the `.app` with the entitlements of the list, and the app stops at its start when its signature lost the sandbox. [Bundle](site/content/macos/bundle.md#app-sandbox).
 
 ### Core API: clipboard, camera and microphone, random bytes, digests
 

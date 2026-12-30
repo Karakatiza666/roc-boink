@@ -99,7 +99,7 @@ const usage =
     \\       boink lsp
     \\       boink migrate [--check] [--library] [DIR ...]   (`<script module>` to `<script public>` and the known names, in place)
     \\       boink plugin pin [app.roc]
-    \\       boink bundle [--name=NAME] [--id=ID] [--icon=PNG] [--version=V] [--build=N] [--url-scheme=SCHEME] [--sign=IDENTITY] [--roc=<roc>] [roc options] [app.roc]
+    \\       boink bundle [--name=NAME] [--id=ID] [--icon=PNG] [--version=V] [--build=N] [--url-scheme=SCHEME] [--sign=IDENTITY] [--notarize] [--roc=<roc>] [roc options] [app.roc]
     \\       (on macOS: builds a macOS app and writes NAME.app, signed ad hoc without --sign)
     \\       boink bundle [--output-dir=DIR] [--roc=<roc>] [check options] [package dir]
     \\       (a package with templates: boink check, then the archive of its release URL, whose name it prints)

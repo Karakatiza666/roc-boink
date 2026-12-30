@@ -9,6 +9,16 @@
 
 import AppKit
 
+/// `boink bundle` writes `BoinkSandbox` for an app with `sandbox` in its Build.roc. macOS sets
+/// `APP_SANDBOX_CONTAINER_ID` in a sandboxed process, so without it the signature lost the
+/// sandbox (another `codesign` signed the bundle again), and the app must not run without it.
+private func stopIfSandboxIsMissing() {
+    guard Bundle.main.object(forInfoDictionaryKey: "BoinkSandbox") != nil,
+        ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] == nil
+    else { return }
+    fatal("This app asks for the App Sandbox, but its signature does not have it. Sign it again with boink bundle.")
+}
+
 // MARK: - The application
 
 /// The app's window. AppKit keeps a window within its screen's visible area when it is
@@ -106,6 +116,7 @@ struct Main {
     static func main() {
         let app = NSApplication.shared
         app.setActivationPolicy(.regular)
+        stopIfSandboxIsMissing()
         let delegate = AppDelegate()
         Menus.installStandardBar(delegate: delegate)
         app.delegate = delegate
