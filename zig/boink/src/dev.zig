@@ -374,7 +374,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
         return e;
     };
     if (dev.stopped) return 1;
-    var app_stamp = stamp(io, app_dir, &dev.watch);
+    var app_stamp = dev.stampAfter();
     // The other files of the last good build: after a failed build, templates alone do not decide.
     var good_other = app_stamp.other;
     var www_stamp = stampWww(io, www);
@@ -418,7 +418,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
                     return e;
                 };
                 // The build may name other claims, deps or plugin code.
-                app_stamp = stamp(io, app_dir, &dev.watch);
+                app_stamp = dev.stampAfter();
                 if (!dev.failed) good_other = app_stamp.other;
             } else if (new_assets and !no_build) try dev.postAssets();
         }
@@ -573,6 +573,8 @@ const Dev = struct {
     /// What the plugins of the app make the loop watch, from the last build (`Watch`).
     watch: Watch = .{},
     watch_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
+    /// A source was saved while the last build ran, so the build can have the old text.
+    saved_in_build: bool = false,
     /// The files of `assets/` that the pages have, each with its stamp (`assetStamps`).
     assets: std.StringHashMapUnmanaged(u64) = .empty,
     assets_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
@@ -785,8 +787,18 @@ const Dev = struct {
         return "roc";
     }
 
+    /// The stamp of the files of the last build. After a save in that build it fits no files, so the
+    /// loop builds again.
+    fn stampAfter(d: *Dev) Stamp {
+        return if (d.saved_in_build) .{} else stamp(d.io, d.app_dir, &d.watch);
+    }
+
     fn build(d: *Dev) !void {
         const io = d.io;
+        // The session before knows more files than a first build.
+        if (d.builds == 0) d.watch = watchOf(d.watch_arena.allocator(), io, d.app_dir, d.stage) catch .{};
+        const before = stampOf(io, d.app_dir, &d.watch, .sources);
+        d.saved_in_build = false;
         // The records of this build (claims, deps) decide what the loop watches next.
         defer {
             _ = d.watch_arena.reset(.free_all);
@@ -813,6 +825,7 @@ const Dev = struct {
             return d.post(.{ .fail = @errorName(e) });
         };
         if (interrupt.hit()) return;
+        d.saved_in_build = !std.meta.eql(before, stampOf(io, d.app_dir, &d.watch, .sources));
         const report = try std.mem.concat(a, u8, &.{ res.stdout, res.stderr });
         const ms = now(io) - t0;
         try d.countCrash(report);
@@ -1371,6 +1384,12 @@ fn stampFile(io: Io, dir: Io.Dir, name: []const u8) u64 {
 }
 
 fn stamp(io: Io, dir_path: []const u8, w: *const Watch) Stamp {
+    return stampOf(io, dir_path, w, .all);
+}
+
+/// `.sources`: of the other files in the app directory only the `.roc` files. A build can write a log
+/// there, and then a build for each change in a build would never end.
+fn stampOf(io: Io, dir_path: []const u8, w: *const Watch, files: enum { all, sources }) Stamp {
     var sum: Stamp = .{};
     for (w.deps) |p| sum.boink +%= stampFile(io, Io.Dir.cwd(), p);
     for (w.code) |p| sum.other +%= stampFile(io, Io.Dir.cwd(), p);
@@ -1382,8 +1401,10 @@ fn stamp(io: Io, dir_path: []const u8, w: *const Watch) Stamp {
         if (!(e.kind == .file or e.kind == .sym_link)) continue;
         // A dep of a plugin in the app directory is counted once, with the templates.
         if (isDep(dir_path, e.name, w.deps)) continue;
+        const claimed = claimedBy(e.name, w.claims);
+        if (files == .sources and !claimed and !std.mem.endsWith(u8, e.name, ".roc")) continue;
         const h = stampFile(io, dir, e.name);
-        if (claimedBy(e.name, w.claims)) sum.boink +%= h else sum.other +%= h;
+        if (claimed) sum.boink +%= h else sum.other +%= h;
     }
     // The route tree (RT3): a file added, removed or edited there is a build (level 1). Its
     // files are components of the router, and level 2 swaps no component module.
