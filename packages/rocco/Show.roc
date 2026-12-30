@@ -155,6 +155,11 @@ Show :: { stage : Stage, models : Models, speakers : Speakers, library : Library
 	level : Show, Level.Built(k) -> Show
 	level = |s, built| s.models_with(built, |all, plain, _| plain.scenery(all, Models.one))
 
+	## The height of the ground at (x, z), for a camera or an effect. `Pending`: the ground is not loaded
+	## there, because level 0 is near the eye and near the simulation only. `Empty`: the world has none.
+	height_at : Show, F32, F32 -> Try(F32, [Pending, Empty])
+	height_at = |s, x, z| Terrain.height_at(s.cells, s.cells.edge(), x, z)
+
 	## The cells of a streamed world that failed to load, for a message to the player: how many are
 	## asked for again, and for how long the oldest one is missing. A step that needs one of them waits.
 	trouble : Show -> { retrying : U32, seconds : F32 }
