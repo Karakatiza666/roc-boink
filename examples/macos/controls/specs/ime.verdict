@@ -35,5 +35,19 @@ ok 33 expect-visible text "Shout is"
 ok 34 ime commit "ab"
 ok 35 expect-value role textbox "Shout" "AB"
 ok 36 expect-visible text "Shout is AB"
-ok 37 expect-law
-passed 37 of 37
+ok 37 fill role textbox "Draft" "plan"
+ok 38 focus role textbox "Draft"
+ok 39 click role button "Toggle the draft"
+ok 40 expect-absent role textbox "Draft"
+ok 41 expect-absent label "The text that you were editing is no longer in the window."
+ok 42 click role button "Toggle the draft"
+ok 43 focus role textbox "Draft"
+ok 44 ime preedit "に"
+lost text "planに"
+ok 45 click role button "Toggle the draft"
+ok 46 expect-absent role textbox "Draft"
+ok 47 expect-visible label "The text that you were editing is no longer in the window."
+ok 48 click label "Discard"
+ok 49 expect-absent label "The text that you were editing is no longer in the window."
+ok 50 expect-law
+passed 50 of 50

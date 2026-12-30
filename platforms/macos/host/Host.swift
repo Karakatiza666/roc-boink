@@ -392,6 +392,8 @@ final class Host: NSObject, NSTextFieldDelegate {
     var hovered: [Node] = []
     /// The compositions of an input method under way, by node (TextEditing.swift).
     var compositions: [ObjectIdentifier: TextEditing] = [:]
+    /// The recovery sheets of removed fields that composed, in order (TextEditing.swift).
+    var lostTexts: [LostText] = []
     /// Upstream hook for benchmark counters; always nil here (see `appkitCount`).
     let bench: Bench? = nil
     /// The local monitor of key downs (`listenForShortcuts`, Shortcuts.swift), and the number

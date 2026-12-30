@@ -420,6 +420,8 @@ extension Host {
     private func remove(_ first: UInt32, _ last: UInt32) {
         let (parent, range) = siblingRange(first, last)
         let gone = Array(parent.children[range])
+        // Before anything goes: the editor still has the text.
+        keepLostTexts(under: gone)
         if let list = parent.view as? ListBox { for n in gone { list.removed(n) } }
         parent.removeChildren(range)
         for n in gone { forget(n) }
@@ -468,6 +470,7 @@ extension Host {
             markChildren(parent)
         }
         syncWindows()
+        presentLostTexts()
     }
 
     /// Make the views of `n` and the nodes under it that have none, each with its

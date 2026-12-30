@@ -739,6 +739,11 @@ const Sink = struct {
     /// `BOINK_LINUX_MUTANT=menu-keys` (MS-M2, scripts/spec-macos.sh): a key that no `shortcut`
     /// takes runs no menu item; keys.scm of examples/macos/menus must fail.
     mutant_menu_keys: bool = false,
+    /// The texts of the recovery sheets that are up, in order (MC-S10, `dropLostText`).
+    lost_texts: std.ArrayList([]u8) = .empty,
+    /// `BOINK_LINUX_MUTANT=lost-silent` (MC-S10, scripts/spec-macos.sh): the REMOVE of a
+    /// composing field drops the text with no recovery sheet.
+    mutant_lost_silent: bool = false,
     /// The table of each `list` (Lists.swift `ListBox`), by the list's handle, and the AppKit
     /// table calls and diagnostics counted since the last action (`ak`, by `AK`).
     tables: std.AutoHashMapUnmanaged(u32, Table) = .empty,
@@ -770,6 +775,7 @@ const Sink = struct {
             s.mutant_blur = std.mem.eql(u8, m, "blur-silent");
             s.mutant_lazy_rows = std.mem.eql(u8, m, "lazy-rows");
             s.mutant_preedit_input = std.mem.eql(u8, m, "preedit-input");
+            s.mutant_lost_silent = std.mem.eql(u8, m, "lost-silent");
             s.mutant_play_reduce = std.mem.eql(u8, m, "play-reduce");
             s.mutant_menu_keys = std.mem.eql(u8, m, "menu-keys");
         }
@@ -1107,6 +1113,7 @@ const Sink = struct {
             },
             ops.REMOVE => {
                 const from = s.node(op.a).parent;
+                dropLostText(s, op.a, op.b);
                 const at = s.rowIndexes(from, op.a, op.b);
                 defer gpa.free(at);
                 const range = s.takeRange(op.a, op.b);
@@ -3243,6 +3250,62 @@ fn endComposition(s: *Sink, commit: bool) Bad!void {
     if (s.route(done.field[0], "input") != null) try send(s, done.field[0], "input", text);
 }
 
+// ---------------------------------------------------------------------------
+// The recovery sheet (MC-S10, TextEditing.swift `LostText`)
+// ---------------------------------------------------------------------------
+
+const lost_text_message = "The text that you were editing is no longer in the window.";
+
+/// Before the REMOVE of the siblings `first ... last`: when the composing field is in them,
+/// its text would go with it. A `lost text "..."` line records the sheet that offers it.
+fn dropLostText(s: *Sink, first: u32, last: u32) void {
+    const c = liveComposition(s) orelse return;
+    const parent = s.node(first).parent;
+    const from = s.indexIn(parent, first);
+    const to = s.indexIn(parent, last);
+    var h = c.field[0];
+    while (h != 0 and h != NONE and s.node(h).parent != parent) h = s.node(h).parent;
+    if (h == 0 or h == NONE) return;
+    const at = s.indexIn(parent, h);
+    if (at < from or at > to) return;
+    var done = c.*;
+    s.composition = null;
+    defer done.deinit();
+    if (s.mutant_lost_silent) return;
+    const text = done.shown();
+    put("lost text ");
+    quoted(text);
+    put("\n");
+    s.lost_texts.append(gpa, text) catch oom();
+}
+
+/// A step at the recovery sheet, found by its labels: its message (`expect-visible`,
+/// `expect-absent`, `expect-count`) and its buttons (`click (label "Discard")` or
+/// `"Copy Text"`, of the first sheet). False for any other step or locator.
+fn lostTextStep(s: *Sink, verb: []const u8, l: Loc, args: []const []const u8) Bad!bool {
+    if (l.by != .label) return false;
+    const eq = std.mem.eql;
+    const sheets = s.lost_texts.items.len;
+    if (eq(u8, verb, "click")) {
+        if (sheets == 0 or !(eq(u8, l.arg, "Discard") or eq(u8, l.arg, "Copy Text"))) return false;
+        s.resetCounts();
+        gpa.free(s.lost_texts.orderedRemove(0));
+        return true;
+    }
+    if (!eq(u8, l.arg, lost_text_message)) return false;
+    if (eq(u8, verb, "expect-absent")) {
+        if (args.len != 0) return error.BadStep;
+        if (sheets != 0) return failf("{d} found", .{sheets});
+    } else if (eq(u8, verb, "expect-count")) {
+        if (args.len != 1) return error.BadStep;
+        try expectNum("count", sheets, try num(args[0]));
+    } else if (eq(u8, verb, "expect-visible")) {
+        if (args.len != 0) return error.BadStep;
+        if (sheets != 1) return failf("label \"{s}\": {d} found, 1 expected", .{ l.arg, sheets });
+    } else return false;
+    return true;
+}
+
 /// `ime preedit "TEXT" [CURSOR]`, `ime commit "TEXT"`, `ime clear-commit "TEXT"`: an input
 /// method at the focused text field. A preedit starts or changes the composition and sends
 /// nothing; an empty one cancels it. A commit (or a cleared preedit and a commit in one pass,
@@ -4187,6 +4250,7 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
     const lr = try specLoc(rest);
     const l = lr.loc;
     const args = rest[lr.used..];
+    if (try lostTextStep(s, verb, l, args)) return;
     // Checks that need no single element.
     if (eq(u8, verb, "expect-absent")) {
         if (args.len != 0) return error.BadStep;
