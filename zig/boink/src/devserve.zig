@@ -10,7 +10,7 @@
 //! | `<base>/`, `<base>/index.html`       | the shell of `<out>/site/` with the dev client, or "building" |
 //! | `<base>/_boink/runtime.js`           | the server directory's runtime.js with the keep line       |
 //! | `<base>/_boink/boot.js`, `app.wasm`  | `<out>/site/_boink/boot.js`, `<out>/app.wasm`              |
-//! | `<base>/_boink/js/<file>`            | `<out>/site/_boink/js/<file>`: the components of the app   |
+//! | `<base>/_boink/js/<file>`            | `<out>/site/_boink/js/<file>`: the components and `fx/` effects |
 //! | `<base>/_boink/<add-on>.js`          | the server directory's add-on (site.zig `addon_names`)     |
 //! | `<base>/_boink/<file>`               | `<out>/site/packages/_boink/<file>`: of an npm package     |
 //! | `<base>/<path>`                      | a file of the app's www/; else the shell for a path with no file extension |
@@ -411,7 +411,9 @@ const Exchange = struct {
             if (eql(name, "app.wasm")) return x.fileOr404(try x.join(&.{ x.s.opts.out, "app.wasm" }), "application/wasm", true);
             if (std.mem.startsWith(u8, name, "js/")) {
                 const js_file = name["js/".len..];
-                if (!segmentOk(js_file, builtin.os.tag == .windows) or std.mem.indexOfScalar(u8, js_file, '/') != null) return x.notFound();
+                // `fx/` holds the effect modules.
+                const leaf = if (std.mem.startsWith(u8, js_file, "fx/")) js_file["fx/".len..] else js_file;
+                if (!segmentOk(leaf, builtin.os.tag == .windows) or std.mem.indexOfScalar(u8, leaf, '/') != null) return x.notFound();
                 return x.fileOr404(try x.join(&.{ x.s.opts.out, "site", sitem.dev_js_dir, js_file }), mimeType(js_file), false);
             }
             for (sitem.addon_names) |addon| {
@@ -1522,7 +1524,9 @@ test "runtime.js gets the keep line; the add-ons, the boot and dev.js" {
     try testing.expect((try f.get("/_boink/js/Chart.css")).has("content-type: text/css"));
     try f.write("out/site/_boink/js/.x", "hidden");
     try f.write("out/site/_boink/js/a/b.js", "deep");
-    for ([_][]const u8{ "/_boink/js/None.js", "/_boink/js/%2e%2e/boot.js", "/_boink/js/..%2fboot.js", "/_boink/js/boot.js", "/_boink/js/.x", "/_boink/js/a/b.js", "/_boink/js/" }) |p| try testing.expectEqual(404, (try f.get(p)).status);
+    try f.write("out/site/_boink/js/fx/Pdf.js", "effect");
+    try testing.expectEqualStrings("effect", (try f.get("/_boink/js/fx/Pdf.js?v=12ab34cd")).body);
+    for ([_][]const u8{ "/_boink/js/None.js", "/_boink/js/%2e%2e/boot.js", "/_boink/js/..%2fboot.js", "/_boink/js/boot.js", "/_boink/js/.x", "/_boink/js/a/b.js", "/_boink/js/fx/.x", "/_boink/js/fx/a/b.js", "/_boink/js/" }) |p| try testing.expectEqual(404, (try f.get(p)).status);
     try testing.expectEqualStrings("client", (try f.get("/__boink/dev.js?build=0")).body);
     try testing.expectEqualStrings("boot", (try f.get("/_boink/boot.js")).body);
     for ([_][]const u8{ "/_boink/other.js", "/_boink/gpu.js", "/_boink/nope" }) |p| try testing.expectEqual(404, (try f.get(p)).status);

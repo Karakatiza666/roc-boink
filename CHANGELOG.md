@@ -1,5 +1,11 @@
 ## Unreleased
 
+### JS effects: build check and site
+
+- `boink check` and `boink build` check each `Js.call` and `Js.events` against the `.js` or `.ts` file beside the Roc module: `JS EFFECT NAME`, `FILE`, `EXPORT`, and the warnings `DEFAULT` and `BUILTIN` (`// boink-allow:`). [JavaScript effects](site/content/web/javascript-effects.md#the-build-check).
+- A web site has the effect files in `_boink/fx/` and the boot option `fx` when the app calls one.
+- A build or check for Blitz, DVUI, macOS, Android or iOS of an app that imports an effect module fails with `JS EFFECT PLATFORM`.
+
 ### Core API: JS effects
 
 - New in core `Js`: typed endpoints that a JS file beside the Roc module implements (`Js.call`, `Js.events`), with `ask!`, `task`, `fire!`, `listen!`, `next!`, `Js.Handle`, typed errors and fakes (`Js.faked`, `Js.faked_await`). `Io.restrict` passes them only when all six groups are true. This change adds the Roc half; the web runtime and the build check follow. [JavaScript effects](site/content/web/javascript-effects.md).

@@ -157,6 +157,11 @@ fn defaultAt(toks: []const jsstrip.Token) ?usize {
     return null;
 }
 
+/// `export default`, or an export list with `default`.
+pub fn hasDefault(toks: []const jsstrip.Token) bool {
+    return defaultAt(toks) != null or exportsDefault(toks);
+}
+
 /// `export { chart as default }`, or `export { default } from` another file.
 fn exportsDefault(toks: []const jsstrip.Token) bool {
     var depth: i32 = 0;
