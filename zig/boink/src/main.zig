@@ -181,6 +181,8 @@ const Ctx = struct {
     near_name: bool = false,
     /// The component files that the templates use (jsfile.zig), from the app directory, for `boink check`.
     js_files: std.ArrayList([]const u8) = .empty,
+    /// The stylesheets of the templates of this run (jsfile.zig), for `boink dev`.
+    sheets: std.ArrayList(jsfilem.Sheet) = .empty,
     /// The files of npm packages that the templates name (pkgfile.zig); null: none so far.
     npm: ?*pkgfilem.Store = null,
     /// The templates that compile are of a package with templates (GM1).
@@ -966,6 +968,20 @@ fn writeNpmList(ctx: *Ctx, dir: []const u8) !bool {
     return true;
 }
 
+/// The component stylesheets of a build, a line for each: the file that the site takes, a tab and the
+/// file that the author edits. `boink dev` watches them (dev.zig `watchOf`).
+fn writeSheetList(ctx: *Ctx, dir: []const u8) !bool {
+    const path = try std.fs.path.join(ctx.a, &.{ dir, devm.css_file });
+    var text: std.ArrayList(u8) = .empty;
+    for (ctx.sheets.items) |x| try text.appendSlice(ctx.a, try bundlem.cat(ctx.a, &.{ x.copy, "\t", x.source, "\n" }));
+    if (text.items.len == 0) {
+        Io.Dir.cwd().deleteFile(ctx.io, path) catch {};
+        return false;
+    }
+    try writeIfChanged(ctx, path, text.items);
+    return true;
+}
+
 /// `boink site`: the files of packages that the templates named in the build of the wasm. False after a
 /// message.
 fn readNpmList(ctx: *Ctx, app_dir: []const u8, name: []const u8, dev: bool) !bool {
@@ -1015,7 +1031,7 @@ fn compileText(ctx: *Ctx, src: []const u8, path: []const u8, dir: []const u8, ex
     defer if (ctx.npm) |s| {
         _ = s.take();
     };
-    const r = gen.compile(ctx.a, src, .{ .npm = npm, .file = base, .module = module, .explain = explain, .schema = sc, .comps = comps, .js = .{ .a = ctx.a, .io = ctx.io, .dir = dir, .key = ctx.pkg_key, .copy_dir = ctx.pkg_copy, .used = &ctx.js_files }, .upstream = if (up) |u| u.map else null, .route = ctx.route, .file_prefix = try filePrefix(ctx, base), .output = if (ctx.browser) .browser else .whole, .static = try staticsOf(ctx, module, src), .static_html = ctx.parts_html, .app_uses = if (own) app_files.uses() else null }, &d) catch |e| switch (e) {
+    const r = gen.compile(ctx.a, src, .{ .npm = npm, .file = base, .module = module, .explain = explain, .schema = sc, .comps = comps, .js = .{ .a = ctx.a, .io = ctx.io, .dir = dir, .key = ctx.pkg_key, .copy_dir = ctx.pkg_copy, .used = &ctx.js_files, .sheets = &ctx.sheets }, .upstream = if (up) |u| u.map else null, .route = ctx.route, .file_prefix = try filePrefix(ctx, base), .output = if (ctx.browser) .browser else .whole, .static = try staticsOf(ctx, module, src), .static_html = ctx.parts_html, .app_uses = if (own) app_files.uses() else null }, &d) catch |e| switch (e) {
         error.Reported => {
             try ctx.err.appendSlice(ctx.a, d.out.items);
             return null;
@@ -2208,7 +2224,7 @@ fn writeDevSite(ctx: *Ctx, dir: []const u8, plan: SitePlan) !u8 {
     // The app may have its own icon now.
     for (sitem.icon_names) |icon| cwd.deleteFile(ctx.io, try std.fs.path.join(ctx.a, &.{ site, icon })) catch {};
     for (made.files) |f| {
-        if (std.mem.eql(u8, f.path, "index.html") or std.mem.eql(u8, f.path, "_boink/boot.js") or sitem.isIcon(f.path) or std.mem.startsWith(u8, f.path, sitem.dev_js_dir ++ "/")) {
+        if (std.mem.eql(u8, f.path, "index.html") or std.mem.eql(u8, f.path, "_boink/boot.js") or sitem.isIcon(f.path) or std.mem.startsWith(u8, f.path, sitem.dev_js_dir ++ "/") or std.mem.startsWith(u8, f.path, sitem.dev_css_dir ++ "/")) {
             const path = try std.fs.path.join(ctx.a, &.{ site, f.path });
             // A component of a package is in `_boink/js/<key>/`.
             try cwd.createDirPath(ctx.io, std.fs.path.dirname(path).?);
@@ -3427,6 +3443,8 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
         try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, c.name }), text);
         try keep.put(ctx.a, c.name, {});
     }
+    // After the packages, whose templates have stylesheets too.
+    if (at == null and try writeSheetList(ctx, dir)) try keep.put(ctx.a, devm.css_file, {});
     // Remove what an earlier run left (a template or module since deleted).
     var out_dir = try cwd.openDir(io, dir, .{ .iterate = true });
     defer out_dir.close(io);

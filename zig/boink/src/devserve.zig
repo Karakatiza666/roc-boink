@@ -3,7 +3,7 @@
 //!
 //! | Request                              | Answer                                                     |
 //! |--------------------------------------|------------------------------------------------------------|
-//! | `GET /__boink/events`                | the event stream (SSE): `hello`, then `reload`, `fail`, `specs`, `pages`, `server` |
+//! | `GET /__boink/events`                | the event stream (SSE): `hello`, then `reload`, `fail`, `specs`, `css`, `pages`, `server` |
 //! | `POST /__boink/keep`                 | the page's keep line, printed on the log; 204              |
 //! | `GET /__boink/dev.js`                | `dev-client.js` of the server directory                    |
 //! | `/`, when the base is not `/`        | 302 to the base                                            |
@@ -12,6 +12,7 @@
 //! | `<base>/_boink/boot.js`, `app.wasm`  | `<out>/site/_boink/boot.js`, `<out>/app.wasm`              |
 //! | `<base>/_boink/js/<file>`            | `<out>/site/_boink/js/<file>`: the components of the app   |
 //! | `<base>/_boink/js/<key>/<file>`      | the same, of the package `<key>` (`a/b` when nested; jsfile.zig) |
+//! | `<base>/_boink/css/[<key>/]<file>`   | `<out>/site/_boink/css/...`: the component stylesheets     |
 //! | `<base>/_boink/<add-on>.js`          | the server directory's add-on (site.zig `addon_names`)     |
 //! | `<base>/_boink/<file>`               | `<out>/site/packages/_boink/<file>`: of an npm package     |
 //! | `<base>/<path>`                      | a file of the app's www/; else the shell for a path with no file extension |
@@ -46,6 +47,8 @@ pub const Msg = union(enum) {
     specs: Specs,
     /// Static export: the pages of the last build have new files, the app is the same.
     pages,
+    /// A component stylesheet has a new text: its path below `_boink/css/`.
+    css: []const u8,
 };
 
 pub const Specs = struct { build: u32, seq: u32, data: []const u8 };
@@ -243,6 +246,7 @@ pub const Server = struct {
                 s.clearError();
                 break :blk f;
             },
+            .css => |path| try event(gpa, "css", .{ .path = path }),
             .fail => |t| blk: {
                 // The report keeps no terminal colours.
                 const report = try noColours(gpa, t);
@@ -425,10 +429,12 @@ const Exchange = struct {
             if (eql(name, "runtime.js")) return x.runtime(dir);
             if (eql(name, "boot.js")) return x.fileOr404(try x.join(&.{ x.s.opts.out, "site", "_boink", "boot.js" }), "text/javascript", false);
             if (eql(name, "app.wasm")) return x.fileOr404(try x.join(&.{ x.s.opts.out, "app.wasm" }), "application/wasm", true);
-            if (std.mem.startsWith(u8, name, "js/")) {
-                const js_file = name["js/".len..];
-                if (!jsPathOk(js_file, builtin.os.tag == .windows)) return x.notFound();
-                return x.fileOr404(try x.join(&.{ x.s.opts.out, "site", sitem.dev_js_dir, js_file }), mimeType(js_file), false);
+            // The components of `.js` files and the component stylesheets, which have the same paths.
+            for ([_][]const u8{ "js/", "css/" }, [_][]const u8{ sitem.dev_js_dir, sitem.dev_css_dir }) |prefix, dev_dir| {
+                if (!std.mem.startsWith(u8, name, prefix)) continue;
+                const rel_path = name[prefix.len..];
+                if (!jsPathOk(rel_path, builtin.os.tag == .windows)) return x.notFound();
+                return x.fileOr404(try x.join(&.{ x.s.opts.out, "site", dev_dir, rel_path }), mimeType(rel_path), false);
             }
             for (sitem.addon_names) |addon| {
                 if (name.len == addon.len + 3 and std.mem.startsWith(u8, name, addon) and std.mem.endsWith(u8, name, ".js"))
@@ -1556,6 +1562,11 @@ test "runtime.js gets the keep line; the add-ons, the boot and dev.js" {
     try f.write("out/site/_boink/js/.x", "hidden");
     try f.write("out/site/_boink/js/A/b.js", "deep");
     try f.write("out/site/_boink/js/charts/.x", "hidden");
+    try f.write("out/site/_boink/css/charts/Card.css", "card");
+    const sheet = try f.get("/_boink/css/charts/Card.css?v=1");
+    try testing.expectEqualStrings("card", sheet.body);
+    try testing.expect(sheet.has("content-type: text/css"));
+    try testing.expectEqual(404, (try f.get("/_boink/css/..%2fboot.js")).status);
     for ([_][]const u8{ "/_boink/js/None.js", "/_boink/js/%2e%2e/boot.js", "/_boink/js/..%2fboot.js", "/_boink/js/boot.js", "/_boink/js/.x", "/_boink/js/A/b.js", "/_boink/js/charts/.x", "/_boink/js/charts//Chart.js", "/_boink/js/../boot.js", "/_boink/js/charts/", "/_boink/js/" }) |p| try testing.expectEqual(404, (try f.get(p)).status);
     try testing.expectEqualStrings("client", (try f.get("/__boink/dev.js?build=0")).body);
     try testing.expectEqualStrings("boot", (try f.get("/_boink/boot.js")).body);
@@ -1692,11 +1703,13 @@ test "events reach every page, in order" {
     try f.s.post(.{ .fail = "no" });
     const big: [20000]u8 = @splat('s');
     try f.s.post(.{ .specs = .{ .build = 1, .seq = 2, .data = &big } });
+    try f.s.post(.{ .css = "charts/Card.css" });
     try f.s.post(.pages);
     for ([_]*Events{ &a, &b }) |e| {
         try testing.expectEqualStrings("event: reload\ndata: {\"build\":1,\"nokeep\":\"\"}", try e.next());
         try testing.expectEqualStrings("event: fail\ndata: {\"text\":\"no\"}", try e.next());
         try testing.expectEqualStrings("event: specs\ndata: {\"build\":1,\"seq\":2,\"data\":\"" ++ big ++ "\"}", try e.next());
+        try testing.expectEqualStrings("event: css\ndata: {\"path\":\"charts/Card.css\"}", try e.next());
         try testing.expectEqualStrings("event: pages\ndata: {\"pages\":1}", try e.next());
     }
 }

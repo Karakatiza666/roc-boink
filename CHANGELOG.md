@@ -1,5 +1,9 @@
 ## Unreleased
 
+### Component stylesheets
+
+- A file `Name.css` beside `Name.boink`, in the app or in a package, is the stylesheet of the component on the web. `boink build` writes each one that the app uses to `_boink/` and links it before your own CSS. `Web.single` inlines it. `boink dev` applies a saved stylesheet with no build and no reload (event `css`). [The stylesheet of a component](docs/GUIDE.md#the-stylesheet-of-a-component).
+
 ### Core API: grants
 
 - New core `Grant` and an optional `grants` field in `App`: the services that an app may use (`Grant.http`, `files`, `paths`, `clipboard`, `notifications`, `open_urls`, `open_files`, `processes`, `tcp`, `sqlite`, `env`, `print`, `microphone`, `camera`, `js`). `Grant.check` finds a list that is not valid, and `Grant.guard` limits a host call to the list: a call without its grant answers `not granted: Grant.NAME`. An app without `grants` can do everything, as before. The platforms use the check and the guard in a later step. [Grants](site/content/boink/grants.md).

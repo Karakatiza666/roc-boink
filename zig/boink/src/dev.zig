@@ -97,6 +97,7 @@ const app_pathm = @import("app_path.zig");
 const appserverm = @import("appserver.zig");
 const projectm = @import("project.zig");
 const schemam = @import("schema.zig");
+const jsfilem = @import("jsfile.zig");
 
 /// The web server's port without `--port`, and how many ports from it `dev` tries.
 const default_port: u16 = 8788;
@@ -385,8 +386,11 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
             // when the code is the same, else a build. Build.roc or a plugin's code: a build,
             // which builds the plugin runner again (level 1).
             const only_boink = s.other == good_other;
+            const css_changed = s.css != app_stamp.css;
+            // Nothing but the text of a stylesheet: the pages take it with no build.
+            const build_nothing = css_changed and s.boink == app_stamp.boink and s.other == app_stamp.other;
             app_stamp = s;
-            if (!(only_boink and try dev.markupOnly())) {
+            if (!build_nothing and !(only_boink and try dev.markupOnly())) {
                 if (o.max_builds > 0 and dev.builds >= o.max_builds) {
                     try say(io, "boink dev: stopped at a change after {d} builds (--max-builds)\n", .{dev.builds});
                     return 0;
@@ -400,6 +404,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
                 app_stamp = stamp(io, app_dir, &dev.watch);
                 if (!dev.failed) good_other = app_stamp.other;
             }
+            if (css_changed) try dev.swapSheets();
         }
         if (host == .web) {
             var w = stampWww(io, www);
@@ -613,6 +618,30 @@ const Dev = struct {
             try d.post(.{ .fail = why });
         }
         return true;
+    }
+
+    /// Put the changed component stylesheets into the dev site, and tell the pages. The copy of a
+    /// package takes the text too: a later write of the site reads it there.
+    fn swapSheets(d: *Dev) !void {
+        if (!d.site or d.good == 0) return;
+        var arena_state = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        defer arena_state.deinit();
+        const a = arena_state.allocator();
+        const cwd = Io.Dir.cwd();
+        for (d.watch.sheets) |x| {
+            const place = try jsfilem.placeOf(a, x.copy) orelse continue;
+            const path = try std.fmt.allocPrint(a, "{s}.css", .{try jsfilem.devStem(a, place)});
+            const served = try std.fs.path.join(a, &.{ d.out, "site", sitem.dev_css_dir, path });
+            // A stylesheet that no page links is not in the site.
+            const old = cwd.readFileAlloc(d.io, served, a, .limited(16 << 20)) catch continue;
+            const new = cwd.readFileAlloc(d.io, x.source, a, .limited(16 << 20)) catch continue;
+            if (std.mem.eql(u8, old, new)) continue;
+            const copy = try std.fs.path.join(a, &.{ d.app_dir, x.copy });
+            if (!std.mem.eql(u8, try std.fs.path.resolve(a, &.{copy}), x.source)) try writeFileAtomic(d.io, copy, &.{new});
+            try writeFileAtomic(d.io, served, &.{new});
+            try say(d.io, "boink dev: {s} with no build\n", .{path});
+            try d.post(.{ .css = path });
+        }
     }
 
     /// After a good build of the client: read the `server` of `Build.roc` (after a change), build
@@ -967,7 +996,7 @@ const Dev = struct {
     /// Tell the host: the one writer of `Msg` per host.
     fn post(d: *Dev, m: Msg) !void {
         // `reload` empties `dev-error` itself (`restart`, `Remote.reload`).
-        if (m != .specs) d.failed = m == .fail;
+        if (m != .specs and m != .css) d.failed = m == .fail;
         switch (d.host) {
             .web => try d.server.?.post(m),
             .blitz, .macos, .dvui => switch (m) {
@@ -978,7 +1007,7 @@ const Dev = struct {
                     const head = try std.fmt.bufPrint(&head_buf, "specs {d} {d}\n", .{ x.build, x.seq });
                     try writeFileAtomic(d.io, d.desk.specs, &.{ head, x.data });
                 },
-                .pages => {},
+                .pages, .css => {},
             },
             .android, .ios => switch (m) {
                 .reload => |r| try d.rem.?.reload(r.build),
@@ -988,7 +1017,7 @@ const Dev = struct {
                     const head = try std.fmt.bufPrint(&head_buf, "specs {d} {d}\n", .{ x.build, x.seq });
                     try d.rem.?.put("dev-specs", &.{ head, x.data });
                 },
-                .pages => {},
+                .pages, .css => {},
             },
         }
     }
@@ -1160,7 +1189,8 @@ pub fn errorsIn(report: []const u8) u64 {
 /// the extensions in `w.claims`) with the files of `w.folders` and in `w.deps`; one for the other
 /// files (not subdirectories, not dot files) with the files in `w.code`. 0 when it is not there.
 /// The order of the entries does not count.
-const Stamp = struct { boink: u64 = 0, other: u64 = 0 };
+/// `css`: the text of the component stylesheets; `other` has only whether each one is there.
+const Stamp = struct { boink: u64 = 0, other: u64 = 0, css: u64 = 0 };
 
 /// What the plugins of an app (PL1) add to the dev loop's watch, from the records of the
 /// last build in `<stage>`: the extensions they claim, their folders and their virtual modules
@@ -1173,6 +1203,8 @@ pub const Watch = struct {
     virtual: []const []const u8 = &.{},
     deps: []const []const u8 = &.{},
     code: []const []const u8 = &.{},
+    /// The component stylesheets: a change of their text needs no build.
+    sheets: []const jsfilem.Sheet = &.{},
 };
 
 /// The files in the bundle of the component files (bundle.zig), a line for each: `<stage>/js-files`.
@@ -1180,6 +1212,8 @@ const sources_file = "js-files";
 
 /// The files of npm packages that the templates name (main.zig `writeNpmList`): `<stage>/npm-files`.
 pub const npm_file = "npm-files";
+/// The component stylesheets of the last build (main.zig `writeSheetList`): `<stage>/css-files`.
+pub const css_file = "css-files";
 
 /// Record `sources` for `watchOf`. After a failed build the files of the last good one stay, because
 /// the messages name only some of the files.
@@ -1249,12 +1283,16 @@ pub fn watchOf(a: std.mem.Allocator, io: Io, app_dir: []const u8, stage_dir: []c
         var lines = std.mem.tokenizeScalar(u8, text, '\n');
         while (lines.next()) |l| if (std.mem.indexOfScalar(u8, l, '\t')) |tab| try code.append(a, try std.fs.path.join(a, &.{ app_dir, l[tab + 1 ..] }));
     } else |_| {}
-    w.code = code.items;
+    var sheets: std.ArrayList(jsfilem.Sheet) = .empty;
+    var sheet_lines = std.mem.tokenizeScalar(u8, cwd.readFileAlloc(io, try std.fs.path.join(a, &.{ stage_dir, css_file }), a, .limited(1 << 20)) catch "", '\n');
+    while (sheet_lines.next()) |l| if (std.mem.indexOfScalar(u8, l, '\t')) |tab| try sheets.append(a, .{ .copy = l[0..tab], .source = l[tab + 1 ..] });
+    w.sheets = sheets.items;
+    w.code = try dropSheets(a, &code, w.sheets);
     const build_src = cwd.readFileAlloc(io, try std.fs.path.join(a, &.{ app_dir, runnerm.build_file }), a, .limited(16 << 20)) catch return w;
     for ((try runnerm.sources(a, io, app_dir, build_src)).files) |f| try code.append(a, f.path);
     if (std.mem.indexOf(u8, build_src, npmm.op ++ ":") != null) try npmm.lockFiles(a, app_dir, &code);
     for (try runnerm.pinSites(a, build_src)) |site| try code.append(a, try std.fs.path.join(a, &.{ app_dir, site.path }));
-    w.code = code.items;
+    w.code = try dropSheets(a, &code, w.sheets);
     const pdir = try std.fs.path.join(a, &.{ stage_dir, "plugins" });
     var claims: std.ArrayList([]const u8) = .empty;
     var folders: std.ArrayList(foldersm.Folder) = .empty;
@@ -1294,6 +1332,23 @@ pub fn watchOf(a: std.mem.Allocator, io: Io, app_dir: []const u8, stage_dir: []c
     return w;
 }
 
+/// Take the component stylesheets out of `code`, and give what is left: a stylesheet of a local
+/// package is one of its files, and it is no code.
+fn dropSheets(a: std.mem.Allocator, code: *std.ArrayList([]const u8), sheets: []const jsfilem.Sheet) ![]const []const u8 {
+    var k: usize = 0;
+    for (code.items) |p| {
+        const file = try std.fs.path.resolve(a, &.{p});
+        for (sheets) |x| {
+            if (std.mem.eql(u8, x.source, file)) break;
+        } else {
+            code.items[k] = p;
+            k += 1;
+        }
+    }
+    code.shrinkRetainingCapacity(k);
+    return code.items;
+}
+
 fn claimedBy(name: []const u8, claims: []const []const u8) bool {
     if (std.mem.endsWith(u8, name, ".boink")) return true;
     if (@import("plugin.zig").isReadme(name)) return false;
@@ -1315,6 +1370,12 @@ fn stamp(io: Io, dir_path: []const u8, w: *const Watch) Stamp {
     var sum: Stamp = .{};
     for (w.deps) |p| sum.boink +%= stampFile(io, Io.Dir.cwd(), p);
     for (w.code) |p| sum.other +%= stampFile(io, Io.Dir.cwd(), p);
+    // A stylesheet that goes or comes changes the generated code, so it is in `other` too.
+    for (w.sheets) |x| {
+        const h = stampFile(io, Io.Dir.cwd(), x.source);
+        sum.css +%= h;
+        if (h != 0) sum.other +%= std.hash.Wyhash.hash(0, x.source);
+    }
     var dir = Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true }) catch return sum;
     defer dir.close(io);
     var it = dir.iterate();
@@ -1323,8 +1384,13 @@ fn stamp(io: Io, dir_path: []const u8, w: *const Watch) Stamp {
         if (!(e.kind == .file or e.kind == .sym_link)) continue;
         // A dep of a plugin in the app directory is counted once, with the templates.
         if (isDep(dir_path, e.name, w.deps)) continue;
-        const h = stampFile(io, dir, e.name);
-        if (claimedBy(e.name, w.claims)) sum.boink +%= h else sum.other +%= h;
+        // A stylesheet of the app is counted above; its `copy` is its name.
+        for (w.sheets) |x| {
+            if (std.mem.eql(u8, x.copy, e.name)) break;
+        } else {
+            const h = stampFile(io, dir, e.name);
+            if (claimedBy(e.name, w.claims)) sum.boink +%= h else sum.other +%= h;
+        }
     }
     // The route tree (RT3): a file added, removed or edited there is a build (level 1). Its
     // files are components of the router, and level 2 swaps no component module.
