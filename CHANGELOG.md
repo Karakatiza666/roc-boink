@@ -14,6 +14,7 @@ Games of [rocconstein](https://github.com/Karakatiza666/rocconstein) on Boink.
 - Tapes: `core.Tape` records the frame loop of a web page from its first frame, with the calls of its tasks and the texts of the page. A native program, DVUI, Blitz, macOS, iOS and Android play a tape.
 - `zig build sound-tool` builds `boink-sound`, an Opus encoder for sounds. The asset plugin does not use it yet.
 - An error in the Roc module of a plugin is told at the line of the plugin's file that it names.
+- DVUI: `Dvui.shapes_wire` gives the shapes of a `<canvas>` in a template: `<canvas shapes={Dvui.shapes_wire(shapes)} />`.
 
 ### Fixed
 

@@ -1401,7 +1401,11 @@ Dvui :: [].{
 	## Retained drawing: the shapes of the model, drawn every frame from the hole's
 	## last value (the hole runs only when the model changes).
 	canvas : List(Prop(s, Dvui.Canvas)), (s -> List(Dvui.Shape)) -> View(s)
-	canvas = |props, shapes| View.node("canvas", flat(props).append(Hole(11, "shapes", View.str_fn(|m| Str.join_with(shapes(m).map(shape_wire), "\n")))), [])
+	canvas = |props, shapes| View.node("canvas", flat(props).append(Hole(11, "shapes", View.str_fn(|m| Dvui.shapes_wire(shapes(m))))), [])
+
+	## The shapes for the markup of a template: `<canvas shapes={Dvui.shapes_wire(shapes)} />`.
+	shapes_wire : List(Dvui.Shape) -> Str
+	shapes_wire = |shapes| Str.join_with(shapes.map(shape_wire), "\n")
 
 	## The GPU surface of a canvas: `GpuDevice.surface!(name)` of the app gets a surface of the
 	## canvas's size in device pixels, and the canvas draws its picture at each `frame!`, under
