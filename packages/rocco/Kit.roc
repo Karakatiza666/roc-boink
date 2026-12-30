@@ -39,7 +39,9 @@ import RoccoFrame
 import RoccoGpu
 import RoccoInput
 import RoccoLand
+import RoccoMade
 import RoccoNet
+import RoccoObjects
 import RoccoSound
 import RoccoText
 import Show
@@ -166,10 +168,11 @@ Kit(w, a, ev, c) := {
 	## | `no_gpu` | write `Kit.run_without_gpu`. A game with no GPU then gets `Ready` all the same, for tests and servers |
 	## | `contexts` | runs before the actions of each turn, also in a pause, to turn contexts of the keys on and off from the controls, such as the pointer lock: `\|m, c\| m.turn_on(look, Look, c.pointer_locked())` |
 	## | `view` | what one player sees and does with no step: a camera, a selection, the gestures of the mouse or the fingers. It runs once in each frame, after the steps. `eye.frame` has the size, the controls and the time, and `eye.alpha` is where the picture is between the last two steps (`Store.fold_drawn3`). It writes into fields of the world that no save reads. A phase reads them only to take a command of the player |
-	## | `passes` | GPU work of each frame: smoke, sparks, a cloth. It gets the world and the encoder of the frame, writes the passes that run before the picture, and gives both back: `\|w, pen, eye\| (w1, pen1)`. It runs after `view`, once in each frame that draws. `show` then draws from the buffers |
+	## | `passes` | GPU work of each frame: smoke, sparks, a cloth. It gets the world and the encoder of the frame, writes the passes that run before the picture, and gives both back: `\|w, pen, eye, cues\| (w1, pen1)`. It runs after `view`, once in each frame that draws. `show` then draws from the buffers. `cues` has what all steps of the frame told, so a frame with three steps has the smoke of each shot |
+	## | `objects` | write `Kit.objects({ of, put, make! })`: the GPU objects that only this game draws with, such as marks or a small map (`RoccoObjects`). `Kit` makes them in the load, and gives them to each new world. Before that, and with no GPU, the world has those of `start`, such as `Marks.no_handles`, which draw nothing |
 	## | `menu` | the actions that move the focus of the page: `\|out, acts\| Menu.write(out, acts, [(Up, Up), ..])` |
 	## | `room` | instances of models and voices at once, before a list grows. The default is 4,096 and 64 |
-	## | `stream` | the cells of a large world and its `Zone`. `from`: write `Kit.workers(lanes!)` for cells that workers make, where `lanes!` opens the workers and gives their ports, or `Kit.land(Vale.vale)` for a land that the plugin `assets` baked. `seed`: of the world, for the workers. Another seed makes another world, and the old cells go at once. `looks`: write it in place of `seed` when the number changes only how the cells look, such as snow or a season. Each cell then stays in the picture until its new one is here. No step may read what differs. `ground`: write `Kit.ground` with the config of `Terrain`, and call `Show.terrain` |
+	## | `stream` | the cells of a large world and its `Zone`. `from`: write `Kit.workers(lanes!)` for cells that workers make, where `lanes!` opens the workers and gives their ports, or `Kit.land(Vale.vale)` for a land that the plugin `assets` baked. For a map of a fixed size write `stream: Kit.made_land(..)` in place of the record. `seed`: of the world, for the workers. Another seed makes another world, and the old cells go at once. `looks`: write it in place of `seed` when the number changes only how the cells look, such as snow or a season. Each cell then stays in the picture until its new one is here. No step may read what differs. `ground`: write `Kit.ground` with the config of `Terrain`, and call `Show.terrain` |
 	## | `troops` | write `Kit.troops({ figures: 4096, fallen: 8192 })` for crowds of animated figures, and call `Show.troops` and `Show.fallen` |
 	## | `net` | `RoccoNet.part` with the room of a match with other players. `Kit.online!` in `init!` then keeps its line to the relay |
 	Spec(w, a, ev, c) : {
@@ -195,13 +198,37 @@ Kit(w, a, ev, c) := {
 		no_gpu ?: Kit.NoGpuPart(Kit(w, a, ev, c)),
 		menu ?: List(U8), Actions(a) -> List(U8),
 		view ?: w, Actions(a), Kit.Eye -> w,
-		passes ?: w, Encoder, Kit.Eye -> (w, Encoder),
+		passes ?: w, Encoder, Kit.Eye, Cues(c) -> (w, Encoder),
+		objects ?: Kit.ObjectsPart(w, Kit(w, a, ev, c)),
 		contexts ?: Mapper(a), Controls -> Mapper(a),
 		room ?: { models : U64, voices : U64 },
-		stream ?: { cells : Cells.Config, zone : w -> Zone, seed ?: w -> U64, looks ?: w -> U64, from : Kit.CellSource(Kit(w, a, ev, c)), ground ?: Kit.GroundPart(Kit(w, a, ev, c)) },
+		stream ?: Kit.CellStream(w, Kit(w, a, ev, c)),
 		troops ?: Kit.TroopsPart(Kit(w, a, ev, c)),
 		live ?: [Off, On(Kit.LivePart(w, a, ev, c))],
 		net ?: RoccoNet.Part(w),
+	}
+
+	## The GPU objects of the game itself. Make it with `objects`.
+	ObjectsPart(w, s) : {
+		make! : RoccoGpu.Screen(s), Stage.Config, Stage.Parts => Try({}, Str),
+		# The new world with the objects of the old one.
+		keep : w, w -> w,
+	}
+
+	## `of` reads the objects from the world and `put` writes them. `make!` makes them, in the load.
+	objects : { of : w -> made, put : w, made -> w, make! : RoccoObjects(Kit(w, a, ev, c)) => Try(made, Str) } -> Kit.ObjectsPart(w, Kit(w, a, ev, c))
+	objects = |{ of, put, make! }| {
+		make!: |screen, config, parts| {
+			made = make!(RoccoObjects.new(screen, config, parts))?
+			screen.device.host().write!(
+				|k| {
+					{ user, events, cues, engine } = k.game
+					{ ..k, game: { user: put(user, made), events, cues, engine } }
+				},
+			)
+			Ok({})
+		},
+		keep: |old, next| put(next, of(old)),
 	}
 
 	## A frame that is about to be drawn, for `view` and `passes`.
@@ -259,6 +286,9 @@ Kit(w, a, ev, c) := {
 	packs : List(Handle.Pack) -> Kit.Packs(w, a, ev, c)
 	packs = |first| { first, index!: pack_index!, open!: open_packs!, load!: load_packs!, later!: watch_packs! }
 
+	## A world in cells. Write the record, or make it with `made_land`.
+	CellStream(w, s) : { cells : Cells.Config, zone : w -> Zone, seed ?: w -> U64, looks ?: w -> U64, from : Kit.CellSource(s), ground ?: Kit.GroundPart(s) }
+
 	## Where the cells of a streamed world come from. Make it with `workers` or `land`.
 	CellSource(s) : {
 		is_open : Cells -> Bool,
@@ -286,6 +316,27 @@ Kit(w, a, ev, c) := {
 	## has at most as many levels.
 	land : Handle.Land -> Kit.CellSource(s)
 	land = |handle| { is_open: |cells| cells.has_only(), open!: |io, cells| RoccoLand.open!(io, handle, cells), take: RoccoLand.take }
+
+	## The ground of a map of a fixed size, from (0, 0) to (`width`, `depth`) in metres: `stream: Kit.made_land(..)`,
+	## and `Show.terrain` in `show`. `height` gives the height at (x, z), and the steps of the game can call
+	## the same function. `material` gives the number of an entry of `materials`, of 1 to 64. The turns make the
+	## tiles, four in each and the coarse ones first, so there is no service in `App`. `Kit.workers` is for a world
+	## with no border, or for a function that takes milliseconds for a tile.
+	made_land : { width : F32, depth : F32, height : (F32, F32 -> F32), material : (F32, F32 -> U8), materials : List(Terrain.Material) } -> Kit.CellStream(w, Kit(w, a, ev, c))
+	made_land = |{ width, depth, height, material, materials }| {
+		made = { width, depth, height, material }
+		cells = RoccoMade.cells(made)
+		{
+			cells,
+			zone: |_| RoccoMade.zone,
+			from: {
+				is_open: |open| open.has_only(),
+				open!: |_, conf| Ok({ cells: { ..conf, only: These(RoccoMade.keys(made, conf.radii.len())) }, load!: |_, _| {} }),
+				take: |state, open, extra, stage| RoccoMade.take(made, state, open, extra, stage),
+			},
+			ground: Kit.ground({ edge: RoccoMade.edge, slots: cells.capacity, materials }),
+		}
+	}
 
 	## The terrain of a streamed world. Make it with `ground`.
 	GroundPart(s) : {
@@ -423,14 +474,17 @@ Kit(w, a, ev, c) := {
 	## Start a new game with this world. The clock starts at 0, and the cells of the old world
 	## are dropped.
 	play : Kit(w, a, ev, c), Kit.Spec(w, a, ev, c), w -> Kit(w, a, ev, c)
-	play = |k, spec, w1| { ..k, game: Game.start(Box.unbox(k.rules), w1), parts: k.parts.edit(|p| { ..p, cells: cells_for(spec, p.cells, w1) }) }
+	play = |k, spec, w1| {
+		{ ..k, game: Game.start(Box.unbox(k.rules), with_objects(spec, k.game.user, w1)), parts: k.parts.edit(|p| { ..p, cells: cells_for(spec, p.cells, w1) }) }
+	}
 
 	## Load a save: `read` makes the game from the one that runs, with `Reload.game` of the
 	## package `game` or `Save.read_game` of `save`. After an error the old game goes on. The
 	## cells of the old world are dropped.
 	reload : Kit(w, a, ev, c), Kit.Spec(w, a, ev, c), (Game.State(w, Actions(a), ev, c) -> Try(Game.State(w, Actions(a), ev, c), err)) -> Try(Kit(w, a, ev, c), err)
 	reload = |k, spec, read| {
-		game = read(k.game)?
+		{ user, events, cues, engine } = read(k.game)?
+		game = { user: with_objects(spec, k.game.user, user), events, cues, engine }
 		Ok({ ..k, game, parts: k.parts.edit(|p| { ..p, cells: cells_for(spec, p.cells, game.user) }) })
 	}
 
@@ -925,7 +979,7 @@ passed = |spec, state, enc, i|
 		(Ok(work), Vsync) => {
 			alpha = Game.alpha(state)
 			{ user, events, cues, engine } = state
-			(user1, enc1) = work(user, enc, { frame: i, alpha })
+			(user1, enc1) = work(user, enc, { frame: i, alpha }, cues)
 			({ user: user1, events, cues, engine }, enc1)
 		}
 		_ => (state, enc)
@@ -995,6 +1049,7 @@ first_load! = |io, spec| {
 	picture = match open_stage!(io, spec) {
 		Ok(opened) => {
 			picture!(io, spec, opened)?
+			made_objects!(spec, opened)?
 			Drawn
 		}
 		Err(why) =>
@@ -1081,6 +1136,20 @@ picture! = |io, spec, (screen, config, parts)| {
 	RoccoAssets.join!(io, branches_of, book_key)?
 	made_ground!(screen, config, parts, spec)
 }
+
+made_objects! : Kit.Spec(w, a, ev, c), (RoccoGpu.Screen(Kit(w, a, ev, c)), Stage.Config, Stage.Parts) => Try({}, Str)
+made_objects! = |spec, (screen, config, parts)|
+	match spec.?objects {
+		Ok(part) => (part.make!)(screen, config, parts)
+		Err(MissingField) => Ok({})
+	}
+
+with_objects : Kit.Spec(w, a, ev, c), w, w -> w
+with_objects = |spec, old, new|
+	match spec.?objects {
+		Ok(part) => (part.keep)(old, new)
+		Err(MissingField) => new
+	}
 
 branches_of : Lens(Kit(w, a, ev, c), List(RoccoAssets.Branch))
 branches_of = Lens.new(|k| k.branches, |k, f| { ..k, branches: f(k.branches) })

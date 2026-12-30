@@ -41,6 +41,15 @@ def passes(files):
     files["Kit.roc"] = drop(kit, "passed")
 
 
+def objects(files):
+    kit = swap(unfield(files["Kit.roc"], "objects"), "\t\t\tmade_objects!(spec, opened)?\n", "")
+    kit = swap(kit, "with_objects(spec, k.game.user, w1)", "w1")
+    kit = swap(kit, "with_objects(spec, k.game.user, user)", "user")
+    start = kit.index("	## The GPU objects of the game itself. Make")
+    kit = kit[:start] + kit[kit.index("	## A frame that is about to be drawn", start):]
+    files["Kit.roc"] = drop(drop(kit, "made_objects!"), "with_objects").replace("import RoccoObjects\n", "")
+
+
 def net(files):
     kit = swap(unfield(files["Kit.roc"], "net"), "(online, asks) = netted(spec, k0, i)", "(online, asks) = (k0, False)")
     start = kit.index("	## Keep the line of the room in `net`")
@@ -71,7 +80,7 @@ def troops(files):
 
 # The most bytes that a part costs a game without it. `troops` has more: the functions that free its
 # lists are in each game, because its state is in the type of the model.
-parts = {"view": (view, 200), "passes": (passes, 200), "net": (net, 200), "troops": (troops, 700)}
+parts = {"view": (view, 200), "passes": (passes, 200), "objects": (objects, 200), "net": (net, 200), "troops": (troops, 700)}
 
 
 def sections(wasm):

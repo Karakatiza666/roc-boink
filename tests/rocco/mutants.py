@@ -18,6 +18,7 @@ H = "Show.roc"
 P = "Held.roc"
 X = "Extra.roc"
 L = "RoccoLand.roc"
+M = "RoccoMade.roc"
 N = "RoccoNet.roc"
 muts = [
     ("spec: the labels have no path", F, '"game.${l}"', 'l'),
@@ -38,9 +39,11 @@ muts = [
     ("kit: a problem is told again", K, "told: if (i.reports.is_empty()) Nothing else View", "told: View"),
     ("kit: a pause by control is not told", K, " or paused != before", ""),
     ("kit: a lost device is no fault", K, 'DeviceLost(text) => "the GPU device was lost: ${text}"', "DeviceLost(_) => old"),
-    ("kit: play keeps the clock", K, "game: Game.start(Box.unbox(k.rules), w1)", "game: { ..k.game, user: w1 }"),
+    ("kit: play keeps the clock", K, "game: Game.start(Box.unbox(k.rules), with_objects(spec, k.game.user, w1))", "game: { ..k.game, user: with_objects(spec, k.game.user, w1) }"),
     ("kit: reload keeps the old game", K, "Ok({ ..k, game, parts", "Ok({ ..k, parts"),
     ("kit: no cue has a sound", K, "sounding = cued(spec, speakers.begin(RoccoSound.clock(i, game, Box.unbox(rules).step_ns)), library, game.cues)", "sounding = if (alpha < 2) speakers.begin(RoccoSound.clock(i, game, spec.game.step_ns)) else cued(spec, speakers, library, game.cues)"),
+    ("kit: the objects of the game are lost with `play`", K, "with_objects(spec, k.game.user, w1)", "w1"),
+    ("kit: the objects of the game are lost with `reload`", K, "with_objects(spec, k.game.user, user)", "user"),
     ("kit: the posts do not reach the list", K, "stage: stage1.records(enc2.bytes()).finish()", "stage: stage1.finish()"),
     ("kit: the cues go out in each frame", K, "game: Game.sent(game)", "game"),
     ("kit: the part of an empty pack", K, "if (p.total == 0) 0", "if (p.total == 0) 1"),
@@ -55,6 +58,9 @@ muts = [
     ("kit: the groups of the panel do not reach show", K, "groups: panel_groups(spec, extra)", "groups: 0"),
     ("kit: a game with no panel is changed by it", K, "if (k.extra.get().panels.is_empty()) k else", "if (k.extra.get().panels.is_empty() and k.paused) k else"),
     ("kit: a turn closes the panel", K, "panels: room.append(panel) }), game1)", "panels: room.append(if (Debug.is_open(panel)) Debug.none else panel) }), game1)"),
+    ("made: a tile is not on the metres of the function", M, "(land.height)(i.to_f32(), k.to_f32())", "(land.height)(k.to_f32(), i.to_f32())"),
+    ("made: all tiles come in one turn", M, "extra, uploaded, left - 1)", "extra, uploaded, left)"),
+    ("made: the last tile of a side is missing", M, "ceiling_to_u32_try", "floor_to_u32_try"),
     ("extra: a part for an empty place is lost", X, "if (place.is_empty()) Extra.new(parts) else", "if (place.is_empty()) Extra.none else"),
     ("extra: a game with no part has a place", X, "parts.crowds.is_empty() and parts.panels.is_empty()) Extra.none else", "parts.crowds.is_empty() and !parts.panels.is_empty()) Extra.none else"),
     ("extra: a taken part is still in its place", X, "(prev, { place: list })", "(prev, { place: if (list.is_empty()) list else [prev] })"),

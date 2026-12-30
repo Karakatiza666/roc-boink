@@ -159,6 +159,45 @@ expect {
 	Game.tick(k0.game) > 0 and Game.tick(k1.game) == 0 and Kit.world(k1).rocks.len() == 10
 }
 
+# A new world has the objects of the old one, here the score.
+expect {
+	owner : Kit.Spec(Dots.W, Dots.Act, Dots.Ev, Dots.Cue)
+	owner = {
+		canvas: "board",
+		picture: Dots.spec.picture,
+		keys: Dots.spec.keys,
+		game: Dots.spec.game,
+		start: Dots.spec.start,
+		show: Dots.spec.show,
+		objects: Kit.objects({ of: |w| w.score, put: |w, points| { ..w, score: points }, make!: |_| Ok(77) }),
+	}
+	ready = Fake.ready(owner, Dots.start(64))
+	k0 = { ..ready, game: { ..ready.game, user: { ..ready.game.user, score: 77 } } }
+	read = match Kit.reload(k0, owner, |game| if (game.user.score < 1000) Ok({ ..game, user: Dots.start(10) }) else Err(Broken)) {
+		Ok(k) => (Kit.world(k).score, Kit.world(k).rocks.len())
+		Err(Broken) => (0, 0)
+	}
+	Kit.world(Kit.play(k0, owner, Dots.start(10))).score == 77 and read == (77, 10) and Kit.world(Kit.play(k0, Dots.spec, Dots.start(10))).score == 0
+}
+
+# `passes` gets the cues of all steps of a frame, each one once: a hit gives 1 point and one cue, and
+# each cue gives 1,000 here. A frame of 50 ms has more than one step.
+expect {
+	burning : Kit.Spec(Dots.W, Dots.Act, Dots.Ev, Dots.Cue)
+	burning = {
+		canvas: "board",
+		picture: Dots.spec.picture,
+		keys: Dots.spec.keys,
+		game: Dots.spec.game,
+		start: Dots.spec.start,
+		show: Dots.spec.show,
+		passes: |w, pen, _, cues| ({ ..w, score: cues.fold(w.score, |n, _| n + 1000) }, pen),
+	}
+	end = List.repeat({}, 40).map_with_index(|_, n| n).fold(Fake.ready(burning, Dots.start(640)), |k, n| Kit.turn(burning, k, fire(3 * n)))
+	points = Kit.world(end).score
+	Game.tick(end.game) > 80 and points > 1000 and points // 1000 == points % 1000
+}
+
 # The shots after 8 turns with Space held.
 shots_of : DotsKit -> U64
 shots_of = |k| Kit.world([1, 2, 3, 4, 5, 6, 7, 8].fold(k, |acc, n| Kit.turn(Dots.spec, acc, fire(n)))).shots.len()
