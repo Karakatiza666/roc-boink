@@ -5,7 +5,8 @@
 // field of the top screen), `back` (the Back of the bar), `close` (the X of a sheet or a cover), `tab K` (a tap on a tab), `link URL`
 // (the system opens the URL: the app's own scheme comes back through onOpenURL), `alert LABEL` (an action of the alert of a dialog),
 // `tree` (nothing is done; one more log line 1.1 s after it, the mirror tree of the views and texts).
-// `mark TEXT` (nothing is done), `hide` (waits until the app was hidden and is active again).
+// `mark TEXT` (nothing is done), `until TEXT` (waits until the texts have it, at most 30 s), `hide` (waits until the app was hidden and is
+// active again).
 // In an app with a game or a surface each step has one more line, `ios game`, and there are more steps: `finger N down|move|up|cancel ID [DX DY]` (a
 // finger on the element with this id, DX and DY points from its corner; tests/ios/fingers.m makes the touch), `key HID down|up`,
 // `rotate landscape|portrait`, `rate N` (frames each second, 0 for all), `audio began|ended|reset` (what the system says about the
@@ -62,6 +63,13 @@ import UIKit
         case "link": if let u = URL(string: arg) { UIApplication.shared.open(u) } else { did = false }
         case "alert": did = Alerts.tap(arg)
         case "tree", "mark": break
+        case "until":
+            did = state(host).contains(arg)
+            if !did, waits < 300 {
+                waits += 1
+                return after(0.1) { nav(host, steps, k) }
+            }
+            waits = 0
         case "hide":
             logLine("[host] ios nav soon \(k) hide: waits")
             hides = true
@@ -78,6 +86,9 @@ import UIKit
         }
         after(1.5) { nav(host, steps, k + 1) }
     }
+
+    /// How often the step `until` has looked.
+    private static var waits = 0
 
     /// The app was not hidden since the step `hide`.
     private static var hides = false
