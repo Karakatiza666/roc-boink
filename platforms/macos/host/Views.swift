@@ -15,32 +15,49 @@ class Box: NSScrollView {
     var settled = false
 }
 
-/// `ui-scroll`: a vertical stack in a vertically scrolling view.
+/// `ui-scroll`: a stack in a scrolling view along its `axis`: `vertical` (the default), a
+/// `horizontal` row, or `both`, where the stack keeps its natural size and the view scrolls
+/// either way.
 final class ScrollBox: Box {
     let stack = NSStackView()
 
-    init() {
+    init(axis: String) {
         super.init(frame: .zero)
-        hasVerticalScroller = true
+        let horizontal = axis == "horizontal"
+        let both = axis == "both"
+        hasVerticalScroller = !horizontal
+        hasHorizontalScroller = horizontal || both
         autohidesScrollers = true
         drawsBackground = false
         let document = FlippedView()
         document.translatesAutoresizingMaskIntoConstraints = false
-        stack.orientation = .vertical
-        stack.alignment = .leading
+        stack.orientation = horizontal ? .horizontal : .vertical
+        stack.alignment = horizontal ? .centerY : .leading
         stack.translatesAutoresizingMaskIntoConstraints = false
         document.addSubview(stack)
         documentView = document
         appkitCount("constraints", 6)
-        NSLayoutConstraint.activate([
+        var pins = [
             stack.topAnchor.constraint(equalTo: document.topAnchor),
             stack.leadingAnchor.constraint(equalTo: document.leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: document.trailingAnchor),
             stack.bottomAnchor.constraint(equalTo: document.bottomAnchor),
             document.topAnchor.constraint(equalTo: contentView.topAnchor),
             document.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            document.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-        ])
+        ]
+        if both {
+            // The document is at least as big as the view, and as big as the stack when the stack is bigger.
+            let wide = document.trailingAnchor.constraint(greaterThanOrEqualTo: contentView.trailingAnchor)
+            let tall = document.bottomAnchor.constraint(greaterThanOrEqualTo: contentView.bottomAnchor)
+            wide.priority = .init(750)
+            tall.priority = .init(750)
+            pins += [wide, tall]
+        } else if horizontal {
+            pins.append(document.bottomAnchor.constraint(equalTo: contentView.bottomAnchor))
+        } else {
+            pins.append(document.trailingAnchor.constraint(equalTo: contentView.trailingAnchor))
+        }
+        NSLayoutConstraint.activate(pins)
     }
 
     required init?(coder: NSCoder) { fatal("ScrollBox is not archived") }
@@ -216,7 +233,7 @@ extension Host {
         case "ui-box":
             view = Surface()
         case "ui-scroll":
-            let box = ScrollBox()
+            let box = ScrollBox(axis: n.attrs["axis"] ?? "vertical")  // `axis` is static: the view is made with it
             box.setContentHuggingPriority(.init(1), for: .vertical)
             view = box
         case "ui-list":
@@ -253,9 +270,9 @@ extension Host {
             }
             view = scroll
         case "ui-checkbox":
-            view = NSButton(checkboxWithTitle: "", target: self, action: #selector(toggled(_:)))
+            view = ToggleButton(checkboxWithTitle: "", target: self, action: #selector(toggled(_:)))
         case "ui-radio":
-            view = NSButton(radioButtonWithTitle: "", target: self, action: #selector(radioPicked(_:)))
+            view = ToggleButton(radioButtonWithTitle: "", target: self, action: #selector(radioPicked(_:)))
         case "ui-slider":
             let slider = NSSlider(value: 0, minValue: 0, maxValue: 100, target: self, action: #selector(slid(_:)))
             slider.isContinuous = true
@@ -372,7 +389,7 @@ extension Host {
     /// a batch that only sets these needs a display, not a layout pass.
     static func paintOnly(_ name: String) -> Bool {
         switch name {
-        case "fill", "border", "radius", "color", "shadow", "material", "gradient": return true
+        case "fill", "border", "radius", "color", "tint", "shadow", "material", "gradient": return true
         // A name or a tooltip is not drawn at all.
         case "aria-label", "tooltip": return true
         // The invalid look is a border and a flag (FM11).
@@ -392,6 +409,8 @@ extension Host {
     func applyAttr(_ n: Node, _ name: String, _ value: String?) {
         // The menu elements have no view: their menu reads them (Menus.swift).
         if Host.isMenuElement(n) { return }
+        // A toolbar's items are made from their nodes (Toolbar.swift).
+        if Host.isToolbarPart(n) { return }
         // A dialog's parts have views only while its alert is up (Dialogs.swift).
         if Host.isDialogPart(n) && n.view == nil { return }
         // What a menu button shows is the first item of its menu.
@@ -460,6 +479,8 @@ extension Host {
             configure(box.stack, n)
         case (let box as Box, "opening-height"):
             setSize(box, "opening", value.map { Host.points($0, name) }, priority: .init(box.settled ? 49 : 300))
+        case (let box as Box, "opening-width"):
+            setSize(box, "width-opening", value.map { Host.points($0, name) }, priority: .init(box.settled ? 49 : 300))
         // Secure fields (Fields.swift)
         case (_, "secure"):
             (n.view as? SecureField)?.setSecure(value == "true", of: n, in: self)
@@ -490,7 +511,8 @@ extension Host {
             surface.insets = [e.top, e.left, e.bottom, e.right]
         // Text
         case (let label as NSTextField, "text-style"), (let label as NSTextField, "font-size"),
-             (let label as NSTextField, "weight"), (let label as NSTextField, "design"):
+             (let label as NSTextField, "weight"), (let label as NSTextField, "design"),
+             (let label as NSTextField, "face"):
             label.font = Host.font(n.attrs)
         case (let label as NSTextField, "color"):
             label.textColor = Host.color(value ?? "label")
@@ -552,10 +574,6 @@ extension Host {
                 text.string = value ?? ""
                 applySelection(n)
             }
-        case (let scroll as NSScrollView, "design") where n.name == "ui-text-area":
-            let size = NSFont.systemFontSize
-            (scroll.documentView as? NSTextView)?.font = (value ?? "proportional") == "proportional"
-                ? .systemFont(ofSize: size) : .monospacedSystemFont(ofSize: size, weight: .regular)
         // The accessible name (AXDescription: `accessibilityLabel`, NSAccessibilityProtocols.h).
         // A single-celled control is no element of its own ("NSControls are ignored when they
         // are single-celled", NSAccessibility.h `accessibilityIsIgnored`): its cell, which
@@ -615,6 +633,8 @@ extension Host {
             button.title = value ?? ""
         case (let button as NSButton, "bezel"):
             setBezel(button, value ?? "push")
+            // Which part a `tint` colours depends on the bezel.
+            applyTint(button, n.attrs["tint"])
         case (let button as NSButton, "role"):
             setRole(button, n, value ?? "normal")
         case (let button as NSButton, "submit"):
@@ -635,7 +655,7 @@ extension Host {
         case (let control as NSControl, "size"):
             let size = Host.controlSize(value ?? "regular")
             control.controlSize = size
-            if !(control is NSSlider) { control.font = .systemFont(ofSize: NSFont.systemFontSize(for: size)) }
+            if !(control is NSSlider) { control.font = Host.controlFont(n.attrs) }
         case (let control as NSControl, "enabled"):
             // A field that goes disabled commits its composition first.
             if value == "false" { commitComposition(of: n) }
@@ -774,6 +794,8 @@ extension Host {
         let base = NSFont.preferredFont(forTextStyle: textStyle(styleWord))
         let sizeWord = attrs["font-size"] ?? "standard"
         let size = sizeWord == "standard" ? base.pointSize : points(sizeWord, "font-size")
+        // A packaged face is one face of one weight: `design` and `weight` do not change it.
+        if let font = packagedFont(attrs["face"], size: size) { return font }
         let weightWord = attrs["weight"] ?? "standard"
         let design = attrs["design"] ?? "proportional"
         if weightWord == "standard" && design == "proportional" && sizeWord == "standard" { return base }
@@ -788,12 +810,7 @@ extension Host {
         case "heavy": weight = .heavy
         default: fatal("weight \(weightWord) is not in the grammar")
         }
-        switch design {
-        case "proportional": return .systemFont(ofSize: size, weight: weight)
-        case "monospaced-digits": return .monospacedDigitSystemFont(ofSize: size, weight: weight)
-        case "monospaced": return .monospacedSystemFont(ofSize: size, weight: weight)
-        default: fatal("design \(design) is not proportional, monospaced-digits or monospaced")
-        }
+        return systemFont(design: design, size: size, weight: weight)
     }
 
     static func textAlignment(_ word: String) -> NSTextAlignment {
@@ -1140,6 +1157,7 @@ extension Host {
         for box in unsettled {
             box.settled = true
             constraints[ObjectIdentifier(box)]?["opening"]?.priority = .init(49)
+            constraints[ObjectIdentifier(box)]?["width-opening"]?.priority = .init(49)
         }
     }
 
@@ -1348,7 +1366,7 @@ extension Host {
         guard selector == #selector(NSResponder.insertNewline(_:)), !(control is TokenInput),
               let n = byView[ObjectIdentifier(control)] else { return false }
         // A search field's Return is its own `submit`, not its form's.
-        if n.name == Host.elementName("search-field") {
+        if n.name == Host.elementName("search-field") || n.name == Host.toolbarSearchName {
             if n.listeners["submit"] != nil { dispatch("submit", at: n) }
             return true
         }

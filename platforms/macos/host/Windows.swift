@@ -118,7 +118,7 @@ extension Host {
     private func stopOutsideWindows() {
         let tops = root.children.flatMap { $0.name == Host.appName ? $0.children : [$0] }
         for n in tops {
-            guard let name = n.name, name != Host.shortcutName, shownNode(n) != nil else { continue }
+            guard let name = n.name, name != Host.shortcutName, shownNode(n) != nil || name == Host.toolbarName else { continue }
             fatal("<\(name.dropFirst("ui-".count))> is outside every <window>: while a <window> is mounted, each view must be in one")
         }
     }
@@ -570,6 +570,8 @@ extension Host {
 // MARK: - Keep running and reopen (design 0010 mac-shell 3.10, step MS-H1)
 
 extension Host {
+    var hasWindowInSight: Bool { windowPages.contains { $0.window.isVisible } }
+
     /// Whether the app stays with no window in sight (`boink_engine_keep_running`).
     func keepsRunning() -> Bool {
         let flags = windowPages.enumerated().map { windowFlags($0.element, main: $0.offset == 0) }

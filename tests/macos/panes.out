@@ -1,0 +1,139 @@
+> start
+= TEMPLATE 3 PROTO 31 ATTRDEF 15 HANDLER 6 SLOT 4 CLONE 5 TEXT 8 ATTR 8 PROP 1 | views 17 calls 20 blocks 5
+> dump
+(window
+  (app
+    (window :title "Notes"
+      (toolbar :style "unified"
+        (toolbar-button :key "add" :icon "symbol:square.and.pencil" "New Note")
+        (toolbar-button :key "clear" :icon "symbol:trash" :enabled "true" "Delete All")
+        (toolbar-menu :key "sort" :icon "symbol:arrow.up.arrow.down" :title "Sort"
+          (menu-item :checked "true" "Date")
+          (menu-item :checked "false" "Title"))
+        (toolbar-space :kind "flexible")
+        (toolbar-search :key "search" :placeholder "Search notes" :value ""))
+      (list
+        (row
+          (text "Groceries"))
+        (row
+          (text "Ideas")))
+      (text "2" " notes, by " "Date" ". Opened: " "" ". Sent: " "nothing" ".")
+      (button "Write"))))
+> toolbar
+toolbar window 0 style unified display standard
+  button "New Note" enabled
+  button "Delete All" enabled
+  menu "Sort" enabled
+  space flexible
+  search "Search notes" value ""
+> click toolbar-button "New Note"
+= CLONE 1 TEXT 2 | views 2 calls 4 blocks 6
+> menu-button toolbar-menu "Sort" "Title"
+= TEXT 1 ATTR 2 | views 0 calls 3 blocks 6
+> toolbar
+toolbar window 0 style unified display standard
+  button "New Note" enabled
+  button "Delete All" enabled
+  menu "Sort" enabled
+  space flexible
+  search "Search notes" value ""
+> fill toolbar-search "Id"
+= PROP 1 REMOVE 2 | views 0 calls 2 blocks 4
+> dump
+(window
+  (app
+    (window :title "Notes"
+      (toolbar :style "unified"
+        (toolbar-button :key "add" :icon "symbol:square.and.pencil" "New Note")
+        (toolbar-button :key "clear" :icon "symbol:trash" :enabled "true" "Delete All")
+        (toolbar-menu :key "sort" :icon "symbol:arrow.up.arrow.down" :title "Sort"
+          (menu-item :checked "false" "Date")
+          (menu-item :checked "true" "Title"))
+        (toolbar-space :kind "flexible")
+        (toolbar-search :key "search" :placeholder "Search notes" :value "Id"))
+      (list
+        (row
+          (text "Ideas")))
+      (text "3" " notes, by " "Title" ". Opened: " "" ". Sent: " "nothing" ".")
+      (button "Write"))))
+> menu "Edit" "Find..."
+= | views 0 calls 0 blocks 4
+> toolbar
+toolbar window 0 style unified display standard
+  button "New Note" enabled
+  button "Delete All" enabled
+  menu "Sort" enabled
+  space flexible
+  search "Search notes" value "Id" focused
+> submit toolbar-search
+= TEXT 1 | views 0 calls 1 blocks 4
+> dump
+(window
+  (app
+    (window :title "Notes"
+      (toolbar :style "unified"
+        (toolbar-button :key "add" :icon "symbol:square.and.pencil" "New Note")
+        (toolbar-button :key "clear" :icon "symbol:trash" :enabled "true" "Delete All")
+        (toolbar-menu :key "sort" :icon "symbol:arrow.up.arrow.down" :title "Sort"
+          (menu-item :checked "false" "Date")
+          (menu-item :checked "true" "Title"))
+        (toolbar-space :kind "flexible")
+        (toolbar-search :key "search" :placeholder "Search notes" :value "Id"))
+      (list
+        (row
+          (text "Ideas")))
+      (text "3" " notes, by " "Title" ". Opened: " "Id" ". Sent: " "nothing" ".")
+      (button "Write"))))
+> fill toolbar-search ""
+= CLONE 2 TEXT 2 PROP 1 | views 4 calls 4 blocks 6
+> click toolbar-button "Delete All"
+= TEXT 1 ATTR 1 REMOVE 3 | views 0 calls 3 blocks 3
+> toolbar
+toolbar window 0 style unified display standard
+  button "New Note" enabled
+  button "Delete All" disabled
+  menu "Sort" enabled
+  space flexible
+  search "Search notes" value "" focused
+> click button "Write"
+= TEMPLATE 1 PROTO 6 ATTRDEF 3 HANDLER 2 CLONE 1 ATTR 1 | views 4 calls 2 blocks 4
+> toolbar
+toolbar window 0 style unified display standard
+  button "New Note" enabled
+  button "Delete All" disabled
+  menu "Sort" enabled
+  space flexible
+  search "Search notes" value "" focused
+toolbar window 1 style automatic display label-only
+  button "Send" enabled
+> click toolbar-button "Send"
+= TEXT 1 | views 0 calls 1 blocks 4
+> dump
+(window
+  (app
+    (window :title "Notes"
+      (toolbar :style "unified"
+        (toolbar-button :key "add" :icon "symbol:square.and.pencil" "New Note")
+        (toolbar-button :key "clear" :icon "symbol:trash" :enabled "false" "Delete All")
+        (toolbar-menu :key "sort" :icon "symbol:arrow.up.arrow.down" :title "Sort"
+          (menu-item :checked "false" "Date")
+          (menu-item :checked "true" "Title"))
+        (toolbar-space :kind "flexible")
+        (toolbar-search :key "search" :placeholder "Search notes" :value ""))
+      (list)
+      (text "0" " notes, by " "Title" ". Opened: " "Id" ". Sent: " "a message" ".")
+      (button "Write"))
+    (window :title "Message"
+      (toolbar :display "label-only"
+        (toolbar-button :key "send" "Send"))
+      (text "A new message."))))
+> close-window 1
+close: event
+= REMOVE 1 | views 0 calls 1 blocks 3
+> toolbar
+toolbar window 0 style unified display standard
+  button "New Note" enabled
+  button "Delete All" disabled
+  menu "Sort" enabled
+  space flexible
+  search "Search notes" value "" focused

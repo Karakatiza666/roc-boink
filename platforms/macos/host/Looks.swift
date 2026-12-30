@@ -1,7 +1,8 @@
 // From roc-native-macos 0039172ee21a3c4ba0ce8ea326a69dbc15502186, UPL 1.0 (see platforms/macos/LICENSE-UPL)
-// The looks of a `ui-box` beyond a fill and a line around it: a material, a gradient, a
-// shadow and lines on single sides (design 0010 mac-controls 3.11). The words are those of
-// `Mac.roc` (`border_word`, `shadow_word`, `material_word`, `gradient_word`).
+// The looks of a `ui-box` beyond a fill and a line around it (a material, a gradient, a
+// shadow and lines on single sides), the `tint` of a control and the fonts of `design` and
+// `face` (design 0010 mac-controls 3.11). The words are those of `Mac.roc` (`border_word`,
+// `shadow_word`, `material_word`, `gradient_word`, `design_word`, `face_word`).
 
 import AppKit
 
@@ -224,6 +225,40 @@ final class BoxBackdrop: NSView {
     }
 }
 
+/// A checkbox or radio button, which takes a `tint` for its mark. AppKit draws the title of a
+/// tinted one in the light form of the colour, also in a dark window, so the title gets the
+/// colour of a plain one.
+final class ToggleButton: NSButton {
+    var tint: NSColor? {
+        didSet {
+            contentTintColor = tint
+            if tint != nil { colorTitle() }
+            // A plain title has no colour of its own.
+            else if oldValue != nil { title = String(title) }
+        }
+    }
+
+    override var title: String { didSet { colorTitle() } }
+    override var font: NSFont? { didSet { colorTitle() } }
+    override var isEnabled: Bool { didSet { colorTitle() } }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        colorTitle()
+    }
+
+    private func colorTitle() {
+        let title = title
+        guard tint != nil, !title.isEmpty else { return }
+        var look = attributedTitle.attributes(at: 0, effectiveRange: nil)
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let color = isEnabled ? NSColor.controlTextColor : .disabledControlTextColor
+            look[.foregroundColor] = NSColor(cgColor: color.cgColor)
+        }
+        attributedTitle = NSAttributedString(string: title, attributes: look)
+    }
+}
+
 extension Surface {
     /// A larger radius than half the box gives pointed ends, because Core Animation takes
     /// it as it is.
@@ -268,8 +303,74 @@ extension Surface {
 }
 
 extension Host {
-    /// `shadow`, `material` and `gradient` of a `ui-box`.
+    /// `tint` of a control. AppKit has no public colour for a switch, a stepper or a progress
+    /// bar, so they take none.
+    func applyTint(_ control: NSView?, _ word: String?) {
+        let color = word.map(Host.color)
+        switch control {
+        case let link as LinkButton: link.tint = color
+        case let toggle as ToggleButton: toggle.tint = color
+        // AppKit colours the bezel of a button that has one, and otherwise the title and symbol.
+        case let button as NSButton:
+            button.bezelColor = button.isBordered ? color : nil
+            button.contentTintColor = button.isBordered ? nil : color
+        case let segmented as NSSegmentedControl: segmented.selectedSegmentBezelColor = color
+        case let slider as NSSlider: slider.trackFillColor = color
+        case let meter as NSLevelIndicator: meter.fillColor = color
+        default: break
+        }
+    }
+
+    /// The font of the text of a button, a link, a text field or a text area: its `design` and
+    /// `face` at the size of the control's `size`.
+    static func controlFont(_ attrs: [String: String]) -> NSFont {
+        let size = NSFont.systemFontSize(for: controlSize(attrs["size"] ?? "regular"))
+        return packagedFont(attrs["face"], size: size) ?? systemFont(design: attrs["design"] ?? "proportional", size: size, weight: .regular)
+    }
+
+    static func systemFont(design: String, size: CGFloat, weight: NSFont.Weight) -> NSFont {
+        switch design {
+        case "proportional": return .systemFont(ofSize: size, weight: weight)
+        case "monospaced-digits": return .monospacedDigitSystemFont(ofSize: size, weight: weight)
+        case "monospaced": return .monospacedSystemFont(ofSize: size, weight: weight)
+        case "rounded": return designed(.rounded, size, weight)
+        case "serif": return designed(.serif, size, weight)
+        default: fatal("design \(design) is not proportional, monospaced-digits, monospaced, rounded or serif")
+        }
+    }
+
+    /// The system font in another design, or the plain one where the system has no such design.
+    private static func designed(_ design: NSFontDescriptor.SystemDesign, _ size: CGFloat, _ weight: NSFont.Weight) -> NSFont {
+        let plain = NSFont.systemFont(ofSize: size, weight: weight)
+        return plain.fontDescriptor.withDesign(design).flatMap { NSFont(descriptor: $0, size: size) } ?? plain
+    }
+
+    /// The font of a `face` word, or nil for `system` and for a name that no font file has.
+    static func packagedFont(_ word: String?, size: CGFloat) -> NSFont? {
+        guard let word, word != "system" else { return nil }
+        guard word.hasPrefix("packaged:") else { fatal("face \(word) is not system or packaged:NAME") }
+        return Assets.font(String(word.dropFirst("packaged:".count)), size: size)
+    }
+
+    /// `tint`, `design` and `face` of the controls, and `shadow`, `material` and `gradient`
+    /// of a `ui-box`.
     func applyLooksAttr(_ n: Node, _ name: String, _ value: String?) -> Bool {
+        switch name {
+        case "tint":
+            applyTint(n.control, value)
+            return true
+        case "design", "face":
+            // A `text` also has a size and a weight: Views.swift makes its font.
+            if let scroll = n.view as? NSScrollView, let text = scroll.documentView as? NSTextView {
+                text.font = Host.controlFont(n.attrs)
+                return true
+            }
+            guard n.name != "ui-text", let control = n.control as? NSControl else { return false }
+            control.font = Host.controlFont(n.attrs)
+            return true
+        default:
+            break
+        }
         guard let surface = n.view as? Surface else { return false }
         let word = value ?? "none"
         switch name {

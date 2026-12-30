@@ -1112,8 +1112,8 @@ step! = |page, st, s|
 			_ = page.evaluate!("(async () => { (await import(new URL('jobs.js', performance.getEntriesByType('navigation')[0].name).href)).jobStats(true); return '' })()").map_err(Str.inspect)?
 			Ok(st)
 		}
-		Host({ words: ["expect", "service-stats", name, n], .. }) => counted!(page, st, "service-stats", ["steps", "allocs", "bytes"], name, |k| "(await import(new URL('jobs.js', performance.getEntriesByType('navigation')[0].name).href)).jobStats()[${js_str(service_fields.get(k) ?? "")}]", n, Bool.False)
-		Host({ words: ["expect", "service-stats", name, "max", n], .. }) => counted!(page, st, "service-stats", ["steps", "allocs", "bytes"], name, |k| "(await import(new URL('jobs.js', performance.getEntriesByType('navigation')[0].name).href)).jobStats()[${js_str(service_fields.get(k) ?? "")}]", n, Bool.True)
+		Host({ words: ["expect", "service-stats", name, n], .. }) => counted!(page, st, "service-stats", ["steps", "allocs", "bytes", "services"], name, |k| "(await import(new URL('jobs.js', performance.getEntriesByType('navigation')[0].name).href)).jobStats()[${js_str(service_fields.get(k) ?? "")}]", n, Bool.False)
+		Host({ words: ["expect", "service-stats", name, "max", n], .. }) => counted!(page, st, "service-stats", ["steps", "allocs", "bytes", "services"], name, |k| "(await import(new URL('jobs.js', performance.getEntriesByType('navigation')[0].name).href)).jobStats()[${js_str(service_fields.get(k) ?? "")}]", n, Bool.True)
 		Host({ words: ["expect", "locks", want], .. }) => {
 			got = page.evaluate!("navigator.locks.query().then((q) => q.held.map((l) => (l.name.includes(':') ? l.name.slice(l.name.lastIndexOf(':') + 1) : 'unprefixed ' + l.name)).join(','))").map_err(Str.inspect)?
 			if (got == want) Ok(st) else Err("held locks: ${Emit.quote(got)}")
@@ -1291,7 +1291,7 @@ copy_names = ["list_bytes", "list_copied", "raw_bytes", "raw_copied"]
 
 ## The fields of jobs.js `jobStats` for the names of `service-stats`.
 service_fields : List(Str)
-service_fields = ["counted", "allocs", "abytes"]
+service_fields = ["counted", "allocs", "abytes", "services"]
 
 ## Counter NAME of `names` (its index `k` gives the JavaScript expression `js(k)`, which may
 ## await) is N, or at most N.

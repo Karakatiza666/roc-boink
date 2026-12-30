@@ -1016,7 +1016,7 @@ fn addMacosEngine(b: *std.Build) void {
 // engine, with a recording sink instead of the Swift host).
 //   zig build macos-linux    the host library into zig-out/macos-linux/libhost.a
 //   zig build macos-linux-test
-//                            examples/macos/counter, todos, fade, tasks, about, search, edits, dict, value, rec, loads_box, windows and menus with `boink build
+//                            examples/macos/counter, todos, fade, tasks, about, search, edits, dict, value, rec, loads_box, windows, menus and panes with `boink build
 //                            --target=x64glibc`, linked with it, each run on its step list
 //                            tests/macos/<app>.steps; the transcript (records by kind, views
 //                            made, hole calls, tree dumps) must equal tests/macos/<app>.out
@@ -1047,7 +1047,7 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
     const install = b.addInstallFileWithDir(host.getEmittedBin(), .{ .custom = "macos-linux" }, "libhost.a");
     b.step("macos-linux", "Build the Linux test host of the macOS platform (the engine adapter with a recording sink) into zig-out/macos-linux/libhost.a").dependOn(&install.step);
 
-    const step = b.step("macos-linux-test", "Build examples/macos/counter, todos, fade, tasks, about, search, edits, dict, value, rec, loads_box, windows and menus for x64glibc with boink, link them with the Linux test host, run tests/macos/<app>.steps and compare with tests/macos/<app>.out");
+    const step = b.step("macos-linux-test", "Build examples/macos/counter, todos, fade, tasks, about, search, edits, dict, value, rec, loads_box, windows, menus and panes for x64glibc with boink, link them with the Linux test host, run tests/macos/<app>.steps and compare with tests/macos/<app>.out");
     // `roc`: built with roc, not boink; `code`: the exit status the run must give.
     const apps = [_]struct { name: []const u8, module: []const u8, dir: []const u8 = "", roc: bool = false, code: u8 = 0 }{
         .{ .name = "counter", .module = "Counter" },
@@ -1072,6 +1072,8 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
         .{ .name = "windows", .module = "Notes" },
         // MS-M2: menus: the menu bar, a context menu, a menu button and menu keys.
         .{ .name = "menus", .module = "Notes" },
+        // MS-TB1: the toolbar and its search field.
+        .{ .name = "panes", .module = "Notes" },
         // MS-W2: a view outside every window, beside a mounted window, is a host stop (exit 3).
         .{ .name = "window_stray", .module = "Stray", .dir = "tests/macos/window_stray", .code = 3 },
         // MS-W2: the app ends when its last window goes.

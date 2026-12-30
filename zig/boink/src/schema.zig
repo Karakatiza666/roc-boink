@@ -1249,6 +1249,7 @@ pub const blitz: Schema = blk: {
         .{ .kind = "region", .doc = "the Blitz host does not report the user's region yet. `Region.current!` gives `Region.default` there." },
         .{ .kind = "match", .doc = "a media query of any text needs the CSS engine of a browser. Blitz reads the features of `<boink:media>`; keep a width in the model from `onsize` when the web has it." },
         .{ .kind = "listen", .doc = "it runs JS effects, which only the web has." },
+        .{ .kind = "paste", .doc = "a paste outside a text field does not reach a Blitz app yet. macOS has `<boink:paste>`." },
     };
     // No ResizeObserver and no IntersectionObserver in the Blitz host yet (web-apis 3.1.4).
     var events: [html.events.len][]const u8 = undefined;

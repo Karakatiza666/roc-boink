@@ -57,6 +57,13 @@ extension StepRun {
     /// `context-menu` and `menu-button` at node `n`, with the quoted titles of the path.
     func chooseMenu(_ verb: String, at n: Node, _ words: [String]) throws {
         let path = try menuPath(words[...], atLeast: 1)
+        if verb == "menu-button" && n.name == Host.toolbarMenuName {
+            guard let menu = host.toolbars.lazy.flatMap({ $0.items.values }).first(where: { $0.node === n })?.item as? NSMenuToolbarItem, let nodeMenu = menu.menu as? NodeMenu else { throw fail("the toolbar menu is on no toolbar") }
+            if !menu.isEnabled { throw fail("the menu button \"\(accessibleName(n))\" is disabled") }
+            nodeMenu.rebuild()
+            try choose(try appMenuItem(nodeMenu, path))
+            return
+        }
         if verb == "menu-button" {
             guard let button = n.view as? NSPopUpButton, let menu = button.menu as? NodeMenu else { throw fail("\(StepRun.tag(n)) is not a menu button") }
             if !button.isEnabled { throw fail("the menu button \"\(accessibleName(n))\" is disabled") }

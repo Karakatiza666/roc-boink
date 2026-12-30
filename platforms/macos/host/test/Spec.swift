@@ -59,7 +59,8 @@ extension StepRun {
     /// The macOS element tags of an accessibility role (the vocabulary of `packages/macos`).
     static func roleTags(_ role: String) -> [String]? {
         switch role {
-        case "button": return ["button", "file-button", "menu-button"]
+        case "button": return ["button", "file-button", "menu-button", "toolbar-button", "toolbar-menu"]
+        case "toolbar": return ["toolbar"]
         case "menubar": return ["menu-bar"]
         case "menu": return ["menu", "context-menu"]
         case "menuitem": return ["menu-item"]
@@ -72,7 +73,7 @@ extension StepRun {
         case "spinbutton": return ["stepper"]
         case "combobox": return ["dropdown", "combo-box"]
         case "listbox": return ["dropdown"]
-        case "searchbox": return ["search-field"]
+        case "searchbox": return ["search-field", "toolbar-search"]
         case "radiogroup": return ["segmented"]
         case "tablist": return ["segmented", "tabs"]
         case "tab": return ["tab"]
@@ -415,10 +416,61 @@ extension StepRun {
     func hostEvent(_ name: String, _ data: String) throws {
         let head = String(name.prefix { $0 != " " })
         guard StepRun.hostEvents.contains(head) else { throw fail("the test host has no event \"\(head)\"") }
+        let times = name.split(separator: " ").dropFirst().first.map(String.init)
+        if head == "paste-text" || head == "paste-files" { try pasteEvent(head, times, data) }
+        if head == "open-files" { try openEvent(data) }
         if head == "media" { try mediaEvent(data) }
         if head == "region" { try regionEvent(data) }
         if head == "notification-click" { clickEvent(data) }
         if head == "notification-permission" { try permissionEvent(data) }
+    }
+
+    /// `host-event "paste-text" "TEXT"` (`"paste-text N"`: TEXT N times) and `host-event
+    /// "paste-files" "NAME\tNAME"`: the user pastes where no text field takes it.
+    func pasteEvent(_ what: String, _ times: String?, _ data: String) throws {
+        var payload = ""
+        var files: [() -> String?] = []
+        if what == "paste-text" {
+            guard let n = times.map({ Int($0) }) ?? 1 else { throw Stop.bad }
+            payload = data.utf8.count * n > maxPasteBytes ? "too-large" : "text\n" + String(repeating: data, count: n)
+        } else {
+            files = try setupAdders(data)
+        }
+        probe.reset()
+        // A paste that nothing listens to is lost: no handles.
+        if host.pasteSubs.isEmpty { return }
+        if what == "paste-files" { payload = "files\n" + pickedPayload(files.map { $0() }) }
+        host.deliverPaste(payload)
+    }
+
+    /// `host-event "open-files" "NAME\tNAME"`: Finder or the Dock opens files with the app.
+    func openEvent(_ data: String) throws {
+        let files = try setupAdders(data)
+        probe.reset()
+        keepOpened(files)
+        host.drain()
+        // App.swift `openFiles`.
+        if host.openSubs.isEmpty && !host.hasWindowInSight { host.reopen() }
+    }
+
+    /// The setup files of `data`, tab-separated names, each as a file to add to the engine.
+    private func setupAdders(_ data: String) throws -> [() -> String?] {
+        try data.split(separator: "\t", omittingEmptySubsequences: false).map { part -> () -> String? in
+            let name = String(part)
+            guard let f = setupFiles.first(where: { $0.name == name }) else { throw fail("no file \"\(name)\" in the setup") }
+            return { StepRun.addSetupFile(f.name, f.mime, f.text) }
+        }
+    }
+
+    /// Give the setup file a handle: its `ID\tSIZE\tMIME\tNAME` line, or nil when refused.
+    static func addSetupFile(_ name: String, _ mime: String, _ text: String) -> String? {
+        let nm = Array(name.utf8), m = Array(mime.utf8), b = Array(text.utf8)
+        let id = nm.withUnsafeBufferPointer { np in
+            m.withUnsafeBufferPointer { mp in
+                b.withUnsafeBufferPointer { bp in boink_engine_test_file_add(np.baseAddress, np.count, mp.baseAddress, mp.count, bp.baseAddress, bp.count) }
+            }
+        }
+        return id == 0 ? nil : "\(id)\t\(b.count)\t\(mime)\t\(name)"
     }
 
     /// `host-event "region" "ID"`: the user picks another region (engine/svc_region.zig).
@@ -731,8 +783,7 @@ extension StepRun {
         case "expect-running":
             guard rest.isEmpty else { throw Stop.bad }
             if quitState == "done" { throw fail("the app has ended") }
-            let inSight = host.windowPages.contains { $0.window.isVisible }
-            if !inSight && !host.keepsRunning() { throw fail("no window is in sight and nothing keeps the app") }
+            if !host.hasWindowInSight && !host.keepsRunning() { throw fail("no window is in sight and nothing keeps the app") }
             return
         case "expect-leaving":
             guard rest.count == 1 else { throw Stop.bad }
@@ -1149,24 +1200,16 @@ extension StepRun {
         guard !names.isEmpty else { throw Stop.bad }
         let want = dropped ? "drop-zone" : "file-button"
         guard n.name == Host.elementName(want) else { throw fail("\(dropped ? "drop" : "files") needs a \(want), got \(StepRun.tag(n))") }
-        var refused = 0
-        var lines = ""
+        var lines: [String?] = []
         for w in names {
             guard StepRun.isQuoted(w) else { throw Stop.bad }
             let name = StepRun.unquoted(w)
             let folder = n.attrs["folder"] == "true"
             guard let f = folder ? (name: name, mime: "inode/directory", text: "") : setupFiles.first(where: { $0.name == name })
             else { throw fail("no file \"\(name)\" in the setup") }
-            let nm = Array(f.name.utf8), m = Array(f.mime.utf8), b = Array(f.text.utf8)
-            let id = nm.withUnsafeBufferPointer { np in
-                m.withUnsafeBufferPointer { mp in
-                    b.withUnsafeBufferPointer { bp in boink_engine_test_file_add(np.baseAddress, np.count, mp.baseAddress, mp.count, bp.baseAddress, bp.count) }
-                }
-            }
-            if id == 0 { refused += 1; continue }
-            lines += "\n\(id)\t\(b.count)\t\(f.mime)\t\(f.name)"
+            lines.append(StepRun.addSetupFile(f.name, f.mime, f.text))
         }
-        try send(n, "files", "\(refused)\(lines)")
+        try send(n, "files", pickedPayload(lines))
     }
 
     /// A string the engine lends (`boink_engine_test_storage_get`, `_saved`), or nil.
@@ -1572,6 +1615,8 @@ extension Host {
         media.removeAll()
         clickSubs.removeAll()
         reopenSubs.removeAll()
+        pasteSubs.removeAll()
+        openSubs.removeAll()
         heldQuestions.removeAll()
         boink_engine_ops_clear()
         boink_engine_deinit()

@@ -213,8 +213,8 @@ final class Node {
         case .text: return text
         case .comment: return ""
         // The items of a menu and the content of a popover are not text of the view around it,
-        // nor are a dialog's and a sheet's.
-        case .element: return children.reduce(into: "") { if !Host.holdsMenu($1) && !Host.isModal($1) && $1.name != Host.popoverName { $0 += $1.textContent } }
+        // nor are a dialog's, a sheet's and a toolbar's.
+        case .element: return children.reduce(into: "") { if !Host.holdsMenu($1) && $1.name != Host.toolbarName && !Host.isModal($1) && $1.name != Host.popoverName { $0 += $1.textContent } }
         }
     }
 
@@ -448,6 +448,8 @@ final class Host: NSObject, NSTextFieldDelegate {
     var menusDirty = false
     /// The mounted `popover` elements, in mount order (Popovers.swift).
     var popovers: [Popover] = []
+    /// The mounted `toolbar` elements, in mount order (Toolbar.swift).
+    var toolbars: [Toolbar] = []
 
     // The applier's state (Applier.swift).
     /// The TEMPLATE records by template number.
@@ -471,6 +473,10 @@ final class Host: NSObject, NSTextFieldDelegate {
     var clickSubs: [SourceKey] = []
     /// The `<boink:window event="reopen">` subscriptions in SUB order (`reopen`, Windows.swift).
     var reopenSubs: [SourceKey] = []
+    /// The `paste` subscriptions in SUB order (the newest gets a paste) and the `open`
+    /// subscriptions (Paste.swift).
+    var pasteSubs: [SourceKey] = []
+    var openSubs: [SourceKey] = []
     /// ST9: whether this host observes the key `storageKey` of the defaults (KVO, `observeValue`),
     /// and whether a change came that `drain` did not report yet.
     var storageObserved = false
@@ -638,6 +644,8 @@ final class Host: NSObject, NSTextFieldDelegate {
         regions.removeAll()
         clickSubs.removeAll()
         reopenSubs.removeAll()
+        pasteSubs.removeAll()
+        openSubs.removeAll()
         if started {
             // The unmount's records are not applied: the window is going.
             boink_engine_ops_clear()
@@ -678,6 +686,7 @@ final class Host: NSObject, NSTextFieldDelegate {
             if !applying && !halted { reportRegions() }
             if !applying && !halted && engineDepth == 0 && storageDirty { reportStorage() }
             if !applying && !halted && engineDepth == 0 { deliverClicks() }
+            if !applying && !halted && engineDepth == 0 { deliverOpens() }
         } while !queued.isEmpty && !halted
         // After the events: the pointer lock that `ctx.unlock_pointer!()` asked to end.
         if !applying && !halted { settlePointer() }
@@ -794,6 +803,7 @@ final class Host: NSObject, NSTextFieldDelegate {
             if d.name == Host.menuBarName { menusDirty = true }
             if Host.isModal(d) { dropModal(d) }
             if d.name == Host.popoverName { removePopover(d) }
+            if d.name == Host.toolbarName { removeToolbar(d) }
         }
     }
 }

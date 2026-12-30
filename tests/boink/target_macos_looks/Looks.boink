@@ -1,10 +1,10 @@
 <script lang="roc">
 import core.Ctx
 
-Model : { lifted : Bool }
+Model : { lifted : Bool, name : Str }
 
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { lifted: Bool.False }
+init! = |_args, _ctx| { lifted: Bool.False, name: "" }
 </script>
 
 <vstack spacing={16} padding={All(24)} align={Center} width={AtLeast(360)}>
@@ -26,5 +26,21 @@ init! = |_args, _ctx| { lifted: Bool.False }
 			<text>A blue shadow</text>
 		</box>
 	</vstack>
-	<checkbox title="Lift the card" bind:checked={lifted} />
+	<!-- Fonts: a system design, or a font file of `assets/fonts/` by its PostScript name. -->
+	<text id="clock" design={Rounded}>12:30</text>
+	<text id="quote" face={Packaged("NotoSans-Regular")} font-size={Fixed(15)}>A packaged font</text>
+	<text-field id="field" design={Serif} placeholder="Name" bind:value={name} />
+	<!-- A tint colours the bezel of a button, the mark of a checkbox and the track of a slider. -->
+	<button id="go" tint={if (lifted) Orange else Green} face={System} design={Monospaced}>Go</button>
+	<link id="guide" href="https://example.com" tint={Purple}>Guide</link>
+	<slider id="level" aria-label="Level" min={0} max={10} value={5} tint={Red} />
+	<checkbox id="lift" title="Lift the card" tint={Teal} bind:checked={lifted} />
+	<!-- A scroll area scrolls along its `axis`; `Both` keeps the stack's natural size. -->
+	<scroll id="board" axis={Both} opening-width={320} opening-height={96}>
+		<hstack spacing={8}>
+			<text>One</text>
+			<text>Two</text>
+			<text>Three</text>
+		</hstack>
+	</scroll>
 </vstack>

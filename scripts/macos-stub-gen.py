@@ -54,6 +54,7 @@ ROOTS = [
     ("libswiftObjectiveC.tbd", "usr/lib/swift/libswiftObjectiveC.tbd"),
     ("CoreFoundation.tbd", "System/Library/Frameworks/CoreFoundation.framework/CoreFoundation.tbd"),
     ("CoreGraphics.tbd", "System/Library/Frameworks/CoreGraphics.framework/CoreGraphics.tbd"),
+    ("CoreText.tbd", "System/Library/Frameworks/CoreText.framework/CoreText.tbd"),
     ("Foundation.tbd", "System/Library/Frameworks/Foundation.framework/Foundation.tbd"),
     ("QuartzCore.tbd", "System/Library/Frameworks/QuartzCore.framework/QuartzCore.tbd"),
     ("AppKit.tbd", "System/Library/Frameworks/AppKit.framework/AppKit.tbd"),

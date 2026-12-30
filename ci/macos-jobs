@@ -127,6 +127,7 @@ app search
 app loads_box
 app fade
 app menus
+app panes
 spec contacts search-select
 spec contacts scroll
 spec bulk bulk

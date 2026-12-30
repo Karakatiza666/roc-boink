@@ -63,6 +63,20 @@ import Codec
 ## ```
 ##
 ## `run_turn` runs a turn in Roc with no host: the sequential path, the same split, kernel and join.
+##
+## A stream is a service that gives items one ask at a time, with progress (`unfold`); `stream!`
+## reads it to its end. `fold_file!` gives a picked file to a service in pieces.
+##
+## ```roc
+## lines : Worker.Unfold(Str, U64)
+## lines = Worker.unfold("lines", Codec.msgpack({}), Codec.msgpack({}), |text| text.split_on("\n"), |rest|
+##     match rest {
+##         [] => End
+##         [first, .. as more] => Item(first.count_utf8_bytes(), more)
+##     })
+##
+## main = App.{ init!, view, services: [Worker.stream_service(lines)] }
+## ```
 Worker :: [].{
 
 	## A job as `main` lists it. `run` is pure.
@@ -157,6 +171,23 @@ Worker :: [].{
 		shared : List(U8),
 		chunks : List(List(U8)),
 	}
+
+	## A typed stream: its service and the codecs of its input and items (`unfold`).
+	Unfold(i, a) :: { service : Worker.Service, input : Codec(i), output : Codec(a) }
+
+	## How much of a stream's work is done, in the unit the step chooses.
+	Progress : { done : U64, total : U64 }
+
+	## What one step of a stream gives: an item, several items at once, or progress, each with the
+	## next state; or the end.
+	Yield(st, a) : [Item(a, st), Items(List(a), st), Progress(Worker.Progress, st), End]
+
+	## What `stream!` hands to its callback.
+	Event(a) : [Item(a), Progress(Worker.Progress)]
+
+	## Why `fold_file!` has no result: an `Error` of the service, or why the file was not read
+	## (`Io.read_file_range!`).
+	FoldError : [Unsupported(Str), Timeout, Lost(Str), Refused, Encode(Str), Decode(Str), Canceled, Gone, Unreadable(Str), TooLarge(U64)]
 
 	## An open service: what `call!` and `close!` take.
 	Port :: { id : U32 }
@@ -288,6 +319,57 @@ Worker :: [].{
 		if (a.status == 200) Ok(a.body) else Err(error_of(a))
 	}
 
+	## The stream `name`: `init` makes the first state from the input, `step` gives the next item,
+	## items or progress from a state, until `End`. List it in `main.services` with `stream_service`.
+	unfold : Str, Codec(i), Codec(a), (i -> st), (st -> Worker.Yield(st, a)) -> Worker.Unfold(i, a)
+	unfold = |name, input, output, init, step| {
+		streaming = Worker.service(
+			name,
+			|bytes|
+				match Codec.decode(input, bytes) {
+					Ok(v) => Ok(Running(init(v)))
+					Err(Invalid(why)) => Err("decode: ${why}")
+				},
+			|state, _ask| stream_step(output, step, state),
+		)
+		{ service: streaming, input, output }
+	}
+
+	## What `main.services` lists for this stream.
+	stream_service : Worker.Unfold(i, a) -> Worker.Service
+	stream_service = |s| s.service
+
+	## Open the stream `s` with `input`, hand each item and progress to `on_item!` until the end,
+	## and close it: also when this task is canceled or `on_item!` gives `Err(Canceled)`.
+	## `timeout_ms` of `spec` limits the whole stream; the time is checked between two answers,
+	## so it does not stop a step that never ends. `on_cancel` has no effect on a stream.
+	stream! : Io(s), Worker.Spec, Worker.Unfold(i, a), i, (Worker.Event(a), Io(s) => Try({}, [Canceled])) => Try({}, Worker.Error)
+	stream! = |io, spec, s, input, on_item!| {
+		bytes = Codec.encode(s.input, input) ? |Unencodable(why)| Encode(why)
+		deadline = deadline_of!(io, spec)
+		port = Worker.open!(io, s.service, bytes)?
+		result = read_stream!(io, deadline, port, s.output, on_item!)
+		Worker.close!(io, port)
+		result
+	}
+
+	## Give the picked file `file` to the service `s`: open it with `start`, send the file in
+	## pieces of 1 MiB at most, one message each, then an empty message, and give the answer to
+	## that one. The answers to the pieces are dropped. The service is closed at the end, also
+	## when this task is canceled. `timeout_ms` is as in `stream!`.
+	fold_file! : Io(s), Worker.Spec, Worker.Service, U32, List(U8) => Try(List(U8), Worker.FoldError)
+	fold_file! = |io, spec, s, file, start| {
+		deadline = deadline_of!(io, spec)
+		port =
+			match Worker.open!(io, s, start) {
+				Ok(p) => p
+				Err(e) => return Err(fold_error(e))
+			}
+		result = send_file!(io, deadline, port, file)
+		Worker.close!(io, port)
+		result
+	}
+
 	## Stop a service. Its messages that are not stepped yet are dropped; later ones are refused.
 	close! : Io(t), Worker.Port => {}
 	close! = |io, p| {
@@ -395,6 +477,159 @@ Worker :: [].{
 	idle_turn : Try(Box(Worker.Next), {}), Try(Box(Worker.Resume), {}) -> Worker.HostTurn
 	idle_turn = |run, join| no_turn(run, join, [])
 }
+
+# The most file bytes in one message of `fold_file!`.
+fold_piece_bytes : U64
+fold_piece_bytes = 1_048_576
+
+# The time on `io`'s clock after which a stream or a fold gives `Timeout`, or `None`.
+deadline_of! : Io(s), Worker.Spec => [None, At(I64)]
+deadline_of! = |io, spec| {
+	timeout = spec.?timeout_ms ?? 0
+	if timeout == 0 None else At(io.now!() + timeout.to_i64_wrap())
+}
+
+past! : Io(s), [None, At(I64)] => Bool
+past! = |io, deadline|
+	match deadline {
+		At(end) => io.now!() >= end
+		None => Bool.False
+	}
+
+read_stream! : Io(s), [None, At(I64)], Worker.Port, Codec(a), (Worker.Event(a), Io(s) => Try({}, [Canceled])) => Try({}, Worker.Error)
+read_stream! = |io, deadline, port, output, on_item!| {
+	var $ended = Bool.False
+	while !$ended {
+		if past!(io, deadline) {
+			return Err(Timeout)
+		}
+		reply = Worker.call!(io, port, [])?
+		match read_reply(output, reply)? {
+			Items(items) =>
+				for item in items {
+					on_item!(Item(item), io)?
+				}
+			Progress(p) => on_item!(Progress(p), io)?
+			End => {
+				$ended = Bool.True
+			}
+		}
+	}
+	Ok({})
+}
+
+send_file! : Io(s), [None, At(I64)], Worker.Port, U32 => Try(List(U8), Worker.FoldError)
+send_file! = |io, deadline, port, file| {
+	var $at = 0.U64
+	var $more = Bool.True
+	while $more {
+		if past!(io, deadline) {
+			return Err(Timeout)
+		}
+		piece =
+			match io.read_file_range!(file, $at, fold_piece_bytes) {
+				Ok(bytes) => bytes
+				Err(Canceled) => return Err(Canceled)
+				Err(Gone) => return Err(Gone)
+				Err(Unreadable(why)) => return Err(Unreadable(why))
+				Err(TooLarge(size)) => return Err(TooLarge(size))
+			}
+		$at = $at + piece.len()
+		$more = piece.len() == fold_piece_bytes
+		if !piece.is_empty() {
+			match Worker.call!(io, port, piece) {
+				Ok(_) => {}
+				Err(e) => return Err(fold_error(e))
+			}
+		}
+	}
+	Worker.call!(io, port, []).map_err(fold_error)
+}
+
+fold_error : Worker.Error -> Worker.FoldError
+fold_error = |e|
+	match e {
+		Unsupported(why) => Unsupported(why)
+		Timeout => Timeout
+		Lost(why) => Lost(why)
+		Refused => Refused
+		Encode(why) => Encode(why)
+		Decode(why) => Decode(why)
+		Canceled => Canceled
+	}
+
+# The state of a stream's service: `Ended` once the step gave `End`, so it is not asked again.
+# The step consumes the state, so it stays unique.
+stream_step : Codec(a), (st -> Worker.Yield(st, a)), [Running(st), Ended] -> ([Running(st), Ended], List(U8))
+stream_step = |output, step, state|
+	match state {
+		Ended => (Ended, [reply_end])
+		Running(st) =>
+			match step(st) {
+				Item(item, next) => (Running(next), items_reply(output, [item]))
+				Items(items, next) => (Running(next), items_reply(output, items))
+				Progress(p, next) => (Running(next), [reply_progress].concat(le_u64(p.done)).concat(le_u64(p.total)))
+				End => (Ended, [reply_end])
+			}
+	}
+
+# The first byte of a stream's answer.
+reply_end : U8
+reply_end = 0
+
+# Then each item: its length (u32 little endian) and its bytes.
+reply_items : U8
+reply_items = 1
+
+# Then `done` and `total` (u64 little endian).
+reply_progress : U8
+reply_progress = 2
+
+# Then why an item could not be encoded.
+reply_unencodable : U8
+reply_unencodable = 3
+
+items_reply : Codec(a), List(a) -> List(U8)
+items_reply = |output, items| {
+	var $out = [reply_items]
+	for item in items {
+		match Codec.encode(output, item) {
+			Ok(bytes) => {
+				$out = (bytes.len().append_le_bytes_to($out, 4) ?? $out).concat(bytes)
+			}
+			Err(Unencodable(why)) => return [reply_unencodable].concat(why.to_utf8())
+		}
+	}
+	$out
+}
+
+le_u64 : U64 -> List(U8)
+le_u64 = |n| n.append_le_bytes_to([], 8) ?? []
+
+# One answer of a stream's service, read.
+read_reply : Codec(a), List(U8) -> Try([Items(List(a)), Progress(Worker.Progress), End], Worker.Error)
+read_reply = |output, reply|
+	match reply.first() {
+		Ok(0) => Ok(End)
+		Ok(1) => {
+			var $items = []
+			var $at = 1
+			while $at < reply.len() {
+				len = (U32.from_le_bytes(reply, $at) ?? 0).to_u64()
+				match Codec.decode(output, reply.sublist({ start: $at + 4, len })) {
+					Ok(item) => {
+						$items = $items.append(item)
+					}
+					Err(Invalid(why)) => return Err(Decode(why))
+				}
+				$at = $at + 4 + len
+			}
+			Ok(Items($items))
+		}
+		Ok(2) => Ok(Progress({ done: U64.from_le_bytes(reply, 1) ?? 0, total: U64.from_le_bytes(reply, 9) ?? 0 }))
+		Ok(3) => Err(Encode(Str.from_utf8(reply.drop_first(1)) ?? ""))
+		_ => Err(Decode("not a stream answer"))
+	}
 
 # The service of `msg` (name, 0, start bytes) started, with its index in `services`.
 start_at : List(Worker.Service), List(U8) -> Try((U32, Worker.Run), Str)
@@ -655,3 +890,48 @@ expect
 		Ok(_) => Bool.False
 		Err(why) => why == "no service physics"
 	}
+
+
+# A stream on `run_turn`: each ask is a message; the answers are read back as `stream!` reads them.
+counting : Worker.Unfold(U64, U64)
+counting = Worker.unfold(
+	"counting",
+	Codec.msgpack({}),
+	Codec.msgpack({}),
+	|n| { n, next: 0 },
+	|st|
+		if st.next == st.n {
+			End
+		} else if st.next == 1 {
+			Items([st.next, st.next + 10], { ..st, next: st.next + 1 })
+		} else if st.next == 2 {
+			Progress({ done: st.next, total: st.n }, { ..st, next: st.next + 1 })
+		} else {
+			Item(st.next, { ..st, next: st.next + 1 })
+		},
+)
+
+# The answers to `asks` empty messages of the stream's service started with `input`.
+answers : Worker.Service, List(U8), U64 -> List(List(U8))
+answers = |s, input, asks| {
+	var $turn = Worker.serve([s], Err({}), s.name.to_utf8().append(0).concat(input))
+	var $out = []
+	for _ in 0.U64..<asks {
+		$turn = Worker.serve([s], $turn.run, [])
+		$out = $out.append($turn.answer)
+	}
+	$out
+}
+
+expect {
+	input = Codec.encode(counting.input, 4) ?? []
+	read = answers(Worker.stream_service(counting), input, 6).map(|r| read_reply(counting.output, r))
+	read == [Ok(Items([0])), Ok(Items([1, 11])), Ok(Progress({ done: 2, total: 4 })), Ok(Items([3])), Ok(End), Ok(End)]
+}
+
+expect {
+	s = Worker.stream_service(counting)
+	(s.start)([0xc1]).is_err()
+}
+
+expect read_reply(Codec.text, [9]) == Err(Decode("not a stream answer"))

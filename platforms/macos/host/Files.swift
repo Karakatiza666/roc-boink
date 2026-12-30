@@ -214,30 +214,44 @@ extension Host {
             DispatchQueue.main.async { self.deliverFiles(urls, at: n) }
             return
         }
-        let folder = n.attrs["folder"] == "true"
-        var refused = 0
-        var lines = ""
-        for url in urls where url.isFileURL {
-            if url.startAccessingSecurityScopedResource() { scopedURLs.append(url) }
-            guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey, .fileSizeKey]),
-                  (folder ? values.isDirectory : values.isRegularFile) == true else { continue }
-            let name = url.lastPathComponent
-            let mime = folder ? "inode/directory" : mimeType(url.pathExtension)
-            let size = folder ? 0 : UInt64(values.fileSize ?? 0)
-            let p = Array(url.path.utf8), nm = Array(name.utf8), m = Array(mime.utf8)
-            let id = p.withUnsafeBufferPointer { pp in
-                nm.withUnsafeBufferPointer { np in
-                    m.withUnsafeBufferPointer { mp in
-                        boink_engine_file_add(pp.baseAddress, pp.count, np.baseAddress, np.count, mp.baseAddress, mp.count, size)
-                    }
-                }
-            }
-            if id == 0 { refused += 1; continue }
-            lines += "\n\(id)\t\(size)\t\(mime)\t\(name)"
-        }
-        if lines.isEmpty && refused == 0 { return }  // no files: no event
-        dispatch("files", at: n, text: "\(refused)\(lines)")
+        let files = pickableFiles(urls, folder: n.attrs["folder"] == "true")
+        if files.isEmpty { return }  // no files: no event
+        dispatch("files", at: n, text: pickedPayload(files.map(addPickedFile)))
     }
+}
+
+/// A file that the engine can take.
+struct PickableFile {
+    let url: URL
+    let mime: String
+    let size: UInt64
+}
+
+/// The regular files among `urls` (with `folder`, the folders). The host keeps access to each
+/// security-scoped URL.
+func pickableFiles(_ urls: [URL], folder: Bool) -> [PickableFile] {
+    urls.filter(\.isFileURL).compactMap { url -> PickableFile? in
+        if url.startAccessingSecurityScopedResource() { scopedURLs.append(url) }
+        guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey, .fileSizeKey]),
+              (folder ? values.isDirectory : values.isRegularFile) == true else { return nil }
+        let mime = folder ? "inode/directory" : mimeType(url.pathExtension)
+        return PickableFile(url: url, mime: mime, size: folder ? 0 : UInt64(values.fileSize ?? 0))
+    }
+}
+
+/// Add `file` to the engine: its `ID\tSIZE\tMIME\tNAME` line, or nil when the engine keeps 64
+/// picked files already.
+func addPickedFile(_ file: PickableFile) -> String? {
+    let name = file.url.lastPathComponent
+    let p = Array(file.url.path.utf8), nm = Array(name.utf8), m = Array(file.mime.utf8)
+    let id = p.withUnsafeBufferPointer { pp in
+        nm.withUnsafeBufferPointer { np in
+            m.withUnsafeBufferPointer { mp in
+                boink_engine_file_add(pp.baseAddress, pp.count, np.baseAddress, np.count, mp.baseAddress, mp.count, file.size)
+            }
+        }
+    }
+    return id == 0 ? nil : "\(id)\t\(file.size)\t\(file.mime)\t\(name)"
 }
 
 /// A drop target for files around one child (`ui-drop-zone`): a dashed outline, in the accent

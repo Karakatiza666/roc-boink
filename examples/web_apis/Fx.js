@@ -45,6 +45,32 @@ export function ticks({ count }, fx) {
   };
 }
 
+export function named({ name }, fx) {
+  log(`started ${name}`);
+  const timer = setInterval(() => fx.emit(name), 20);
+  return () => {
+    clearInterval(timer);
+    log(`stopped ${name}`);
+  };
+}
+
+export function broken(_args, fx) {
+  setTimeout(() => {
+    fx.emit(1);
+    fx.end(fx.fail({ Refused: 'lost' }));
+    fx.end(fx.fail({ Refused: 'again' }));
+    fx.emit(2);
+  }, 20);
+}
+
+export function stillborn() {
+  throw new Error('no start');
+}
+
+export function handed(_args, fx) {
+  fx.emit(counter(100, fx));
+}
+
 export async function size(id, fx) {
   const file = fx.file(id);
   if (!file) throw fx.fail('Missing');

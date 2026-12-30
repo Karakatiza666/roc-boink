@@ -63,9 +63,39 @@ For a remembered folder, use `Files.folder(id)`.
 | `Files.preview!(io, id)` | Shows a preview of the file (Quick Look on MacOS) |
 | `Files.open!(io, id)` | Opens the file in its default app |
 
-## Paste data
+## Paste files, pictures and text
 
-`Files.pasted(event)` reads the data of a paste event and gives `Files.Pasted`: `Files({ files, refused })`, `Text(text)`, or `TooLarge` for a text over 1 MiB.
+On MacOS, `<boink:paste>` gets a paste that no text field takes. A focused text field or text area pastes by itself. If more than one `<boink:paste>` is mounted, the newest one gets the paste.
+
+```html
+<boink:paste on={|p| match p {
+	Files(got) => names = got.files.map(|f| f.name)
+	Text(text) => note = text
+	TooLarge => note = "too large"
+}} />
+```
+
+The event has the type `Files.Pasted`:
+
+| Value | When |
+|---|---|
+| `Files({ files, refused })` | Files from Finder, or a picture. A picture is one app file `Pasted picture.png`. `refused` counts the files over the limit of 64 handles |
+| `Text(text)` | A text of at most 1 MiB |
+| `TooLarge` | A longer text |
+
+`Files.pasted(event)` is the decoder of this event.
+
+## Files opened from Finder
+
+On MacOS, `<boink:open>` gets the files that Finder opens with the app, or that the user drops on the Dock icon. The handler gets the same record as `Ctx.picked`: `{ files, refused }`.
+
+```html
+<boink:open on={|got| opened = got.files} />
+```
+
+The host keeps the files that arrive while no `<boink:open>` is mounted, for example when the open starts the app. It keeps at most 64. Finder offers the app only for the document types of its `Info.plist`.
+
+With [`grants`](/docs/boink/grants), `<boink:paste>` and `<boink:open>` need `Grant.files`. Without it, the app stops when the element mounts.
 
 ## Errors
 
@@ -85,7 +115,7 @@ With [`grants`](/docs/boink/grants), every call needs `Grant.files`.
 
 | Platform | `core.Files` |
 |---|---|
-| MacOS | folders (`pick_folder!` to `make_folder_in!`), `<file-button folder>`, `remember!`, `recall!`, `forget!` and `make!`. `reveal!` (in Finder), `preview!` (Quick Look) and `open!` |
-| Web | not yet: the calls give `NotHere` |
-| Blitz and DVUI | no. Use the paths of `pf.File` |
-| iOS and Android | no |
+| MacOS | folders (`pick_folder!` to `make_folder_in!`), `<file-button folder>`, `remember!`, `recall!`, `forget!` and `make!`. `reveal!` (in Finder), `preview!` (Quick Look) and `open!`. `<boink:paste>` and `<boink:open>` |
+| Web | not yet: the calls give `NotHere`, and boink refuses `<boink:open>` |
+| Blitz and DVUI | no. Use the paths of `pf.File`. boink refuses `<boink:paste>` and `<boink:open>` |
+| iOS and Android | no. boink refuses `<boink:paste>` and `<boink:open>` |

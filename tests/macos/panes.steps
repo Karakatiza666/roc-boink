@@ -1,0 +1,26 @@
+# examples/macos/panes on the Linux test host (zig build macos-linux-test; the step verbs:
+# platforms/macos/engine/linux_host.zig): the toolbar elements are nodes of the tree with no
+# view; `toolbar` prints the toolbar of each window, `click` and `fill` work on the items, and
+# `menu "Edit" "Find..."` focuses the search field.
+start
+dump
+toolbar
+click toolbar-button "New Note"
+menu-button toolbar-menu "Sort" "Title"
+toolbar
+fill toolbar-search "Id"
+dump
+menu "Edit" "Find..."
+toolbar
+submit toolbar-search
+dump
+fill toolbar-search ""
+click toolbar-button "Delete All"
+toolbar
+# A second window has a toolbar of its own.
+click button "Write"
+toolbar
+click toolbar-button "Send"
+dump
+close-window 1
+toolbar

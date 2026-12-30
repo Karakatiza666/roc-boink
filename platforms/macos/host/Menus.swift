@@ -13,7 +13,7 @@
 // (`validateMenuItem`, Router.swift).
 //
 // Taken from upstream host/app/Menus.swift (`buildStandardBar` and its helpers) and changed:
-// no Find, sidebar, inspector, toolbar or development items, no key dispatch of the host's
+// Show Toolbar and Find... come and go with the toolbars, no sidebar, inspector or development items, no key dispatch of the host's
 // own (AppKit's main menu takes the keys), the Go menu of the router, and the menus of the
 // app's elements.
 
@@ -86,6 +86,39 @@ enum Menus {
         NSApp.servicesMenu = services
         NSApp.windowsMenu = window
         NSApp.helpMenu = help
+    }
+
+    /// View > Show Toolbar is in the bar while the app has a toolbar, and Edit > Find...
+    /// while a toolbar has a search field.
+    static func showToolbarItems(toolbar: Bool, find: Bool, target: Host) {
+        show("show-toolbar", toolbar, in: "view", before: "full-screen") {
+            let item = NSMenuItem(title: "Show Toolbar", action: #selector(NSWindow.toggleToolbarShown(_:)), keyEquivalent: "t")
+            item.keyEquivalentModifierMask = [.command, .option]
+            return item
+        }
+        show("find", find, in: "edit", before: nil) {
+            let item = NSMenuItem(title: "Find...", action: #selector(Host.findInToolbar(_:)), keyEquivalent: "f")
+            item.target = target
+            return item
+        }
+    }
+
+    /// Insert the item of `word` before the standard item `before` (nil: after Select All), or
+    /// take it out.
+    private static func show(_ word: String, _ wanted: Bool, in slot: String, before: String?, make: () -> NSMenuItem) {
+        guard let menu = slots[slot] else { return }
+        if let item = standards[word] {
+            if wanted { return }
+            menu.removeItem(item)
+            standards[word] = nil
+        } else if wanted {
+            let item = make()
+            item.identifier = hostItem
+            let next = before.flatMap { standards[$0] }.map { menu.index(of: $0) }
+            let after = standards["select-all"].map { menu.index(of: $0) + 1 }
+            menu.insertItem(item, at: next ?? after ?? menu.items.count)
+            standards[word] = item
+        }
     }
 
     /// Take out the items that the app added, and show the standard items that they hid.
@@ -265,6 +298,7 @@ extension Host {
     /// The elements that hold menu items: their items are no text of the view around them.
     static func holdsMenu(_ n: Node) -> Bool {
         n.name == menuBarName || n.name == menuName || n.name == contextMenuName || n.name == menuButtonName
+            || n.name == toolbarMenuName
     }
 
     /// The elements of a menu, which have no view. A `menu-button` has one.
@@ -437,6 +471,7 @@ extension Host {
 extension Host: NSMenuItemValidation {
     /// The host is also the target of the items of its pop-up buttons, which have no node.
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(findInToolbar(_:)) { return keyToolbarSearch != nil }
         guard let n = item.representedObject as? Node else { return true }
         return menuItemEnabled(n)
     }

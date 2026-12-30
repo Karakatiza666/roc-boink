@@ -4,10 +4,35 @@
 
 - A macOS app keeps running with no window in sight while a hidden `<window>` is mounted or the app has no Dock icon (`MacBundle.dock_icon(Bool.False)`, which now also removes the Dock icon while the app runs). `<boink:window event="reopen">` hears a click on the Dock icon. Spec steps `reopen` and `expect-running`. A quit that a sheet on a hidden window holds now shows that window. [Menu bar apps](site/content/macos/menu-bar-apps.md).
 
+### macOS: toolbar
+
+- New elements `<toolbar>`, `<toolbar-button>`, `<toolbar-menu>`, `<toolbar-search>` (with `bind:value`), `<toolbar-space>` and `<toolbar-toggle>`: the toolbar of a window. While an app has a toolbar, the View menu has Show Toolbar, and a search field adds Edit > Find.... Example: `examples/macos/panes`. [Toolbar](site/content/macos/toolbar.md).
+
 ### macOS: several windows
 
 - Each mounted `<window>` is a window, so an `{#each}` of windows gives an app several windows. The first one is the main window. The key window is the window that came to the front last: its `<shortcut>`, `<menu-bar>`, dialogs and file panels count. `ctx.focus!("#id")` brings the window of the element to the front. Windows at the `System` position cascade, and the windows of one `{#each}` merge into tabs. The app ends when its last window goes. A view outside every window is a host stop. [Windows](site/content/macos/windows.md).
 - Pointer events and hover work in a sheet and in a popover.
+### macOS: scroll axes
+
+- `scroll` takes `axis={Mac.ScrollAxis}`: `Vertical` (the default), `Horizontal`, or `Both`, where the stack keeps its natural size and the area scrolls both ways. `opening-width` sets the width an area asks for, as `opening-height` sets its height.
+
+### macOS: tint and fonts
+
+- `tint` colours a `button`, `link`, `checkbox`, `radio`, `slider`, `segmented` and `meter`.
+- `design` has `Rounded` and `Serif`, and `button`, `link` and `text-field` take it too.
+- `face={Packaged("Name")}` shows text in a font file of the app's `assets/fonts/`. The macOS platform links `CoreText`.
+- `design={MonospacedDigits}` on a `text-area` now makes only the digits monospaced, as it does on a `text`.
+### macOS: paste and open from Finder
+
+- New `<boink:paste on={|p| ...} />`: a paste that no text field takes, of files, a picture (as `Pasted picture.png`) or a text (`Files.Pasted`). New `<boink:open on={|got| ...} />`: the files that Finder or the Dock opens with the app, also those opened before it mounts. Both need `Grant.files` when the app has `grants`. Blitz, DVUI and mobile refuse both; the web refuses `<boink:open>`. Example: `examples/macos/paste_board`. [Files](site/content/boink/files.md).
+### Web: `<boink:listen>` and handles from JS components
+
+- `<boink:listen>` now runs its `Js.Events` stream in the browser: it starts with its block, stops with it and starts again when `args` change. [JavaScript effects](site/content/web/javascript-effects.md).
+- A function component gets a 4th argument, `fx`: `fx.own(object, free)` gives a `Js.Handle` that the component can `send` and an effect endpoint can take. [JavaScript components](site/content/web/javascript-components.md).
+### Worker streams and file folds
+
+- `core.Worker` has `unfold` and `stream!`: a service that gives items one ask at a time, with progress, on the web, macOS, iOS, Android, DVUI and Blitz. `fold_file!` gives a picked file to a service in pieces of 1 MiB. [Workers](site/content/macos/workers.md#streams-and-file-folds).
+- Web: a canceled task can close its service. Before, the close was dropped and the worker stayed.
 
 ### macOS: dialogs and sheets
 

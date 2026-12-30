@@ -7,11 +7,16 @@
 // |---------------------------------|-----------------|------------------------------------------------------|
 // | `'sl-switch'`                   | `<sl-switch>`   | loads the file when the first one is in the page     |
 // | `(node, props, send) => ({..})` | `<boink-js>`    | loads the file, calls it, `update` and `destroy`     |
+//
+// The 4th argument of the function is `fx`: `own(object, free)` gives a handle for Roc (core `Js`), which
+// `send` can carry to an effect endpoint. `free(object)` runs after `destroy`. The handle table is on the
+// root, where effects.js reads it.
 
 const nameOf = (id) => id.slice(id.indexOf('/') + 1);
 const report = (id, ...what) => console.error(`boink: ${nameOf(id)}:`, ...what);
 
 export function start(root, files) {
+  const handles = (root[Symbol.for('boink.handles')] ??= Object.assign(new Map(), { next: 1 }));
   const loads = new Map();
   const load = (id) => {
     if (!loads.has(id)) loads.set(id, files[id]());
@@ -99,7 +104,7 @@ export function start(root, files) {
     }
 
     async #start() {
-      const run = (this.#run = { node: document.createElement('div') });
+      const run = (this.#run = { node: document.createElement('div'), handles: [] });
       let make;
       try {
         make = (await load(this.dataset.js)).default;
@@ -115,10 +120,34 @@ export function start(root, files) {
         run.node.slot = this.#slot.name = 'js';
         this.append(run.node);
         run.shown = this.#props;
-        const glue = make(run.node, run.shown, (values) => this.#send(run, values)) ?? {};
+        const fx = { own: (object, free) => this.#own(run, object, free) };
+        const glue = make(run.node, run.shown, (values) => this.#send(run, values), fx) ?? {};
         if (typeof glue.then === 'function') throw new TypeError('the function gives a promise: give { update, destroy }, and wait inside');
         run.glue = glue;
       });
+    }
+
+    // A handle of this component: the JSON form of core `Js.Handle`. One made after `destroy` is freed at
+    // once, so its handle is `Gone`.
+    #own(run, object, free) {
+      const id = handles.next++;
+      handles.set(id, { object, free });
+      run.handles.push(id);
+      if (this.#run !== run) this.#free(run);
+      return { boink_handle: id };
+    }
+
+    #free(run) {
+      for (const id of run.handles.splice(0)) {
+        const h = handles.get(id);
+        // `Js.free!` can have freed it.
+        if (!handles.delete(id)) continue;
+        try {
+          h.free?.(h.object);
+        } catch (e) {
+          report(this.dataset.js, e);
+        }
+      }
     }
 
     // The binds take their values in one event, `js`. Then each name is an event `js-name` with its value
@@ -161,6 +190,7 @@ export function start(root, files) {
       } catch (e) {
         report(this.dataset.js, e);
       }
+      this.#free(run);
       run.node.remove();
     }
   }

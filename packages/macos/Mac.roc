@@ -86,7 +86,16 @@ Mac :: [].{
 
 	## Figures: `MonospacedDigits` keeps a changing number from jiggling;
 	## `Monospaced` sets every character in the fixed-pitch system face.
-	Design : [Proportional, MonospacedDigits, Monospaced]
+	Design : [Proportional, MonospacedDigits, Monospaced, Rounded, Serif]
+
+	## The font of an element's text: the system's, or the face of a font file in the app's
+	## `assets/fonts/` (TTF or OTF), by its PostScript name. A name that no font has shows the
+	## system font.
+	Face : [System, Packaged(Str)]
+
+	## The axes a `scroll` area scrolls along: `Vertical` (a vertical stack), `Horizontal`
+	## (a horizontal stack), or `Both` (the stack keeps its natural width and height).
+	ScrollAxis : [Vertical, Horizontal, Both]
 
 	## What text does when it does not fit its width.
 	TextOverflow : [Clip, TruncateHead, TruncateMiddle, TruncateTail, Wrap, WrapUpTo(U32)]
@@ -217,6 +226,18 @@ Mac :: [].{
 
 	## The standard menu that a `<menu slot>` adds its items to.
 	MenuSlot : [App, File, Edit, View, Window, Help]
+
+	## How a `<toolbar>` joins the title bar of its window.
+	ToolbarStyle : [Automatic, Unified, UnifiedCompact, Expanded]
+
+	## What the items of a `<toolbar>` show.
+	ToolbarDisplay : [Standard, IconOnly, IconAndLabel, LabelOnly]
+
+	## A `<toolbar-space>`: a gap, or the edge of a sidebar or inspector.
+	ToolbarSpace : [Fixed, Flexible, SidebarEdge, InspectorEdge]
+
+	## A side pane of a window, for a `<toolbar-toggle>`.
+	Pane : [Sidebar, Inspector]
 
 	## A standard command of a `<menu-item standard>`: in a context menu or
 	## a menu button the item does it; in the menu bar with an `onclick`,
@@ -484,6 +505,8 @@ Mac :: [].{
 		accepts_spacing = |_| {}
 		accepts_opening : Scroll -> {}
 		accepts_opening = |_| {}
+		accepts_axis : Scroll -> {}
+		accepts_axis = |_| {}
 	}
 
 	## The marker of `list`: a view-based NSTableView.
@@ -508,6 +531,10 @@ Mac :: [].{
 
 	## The marker of `button` and `submit_button`.
 	Button := [].{
+		accepts_design : Button -> {}
+		accepts_design = |_| {}
+		accepts_tint : Button -> {}
+		accepts_tint = |_| {}
 		accepts_control : Button -> {}
 		accepts_control = |_| {}
 		accepts_size : Button -> {}
@@ -524,6 +551,8 @@ Mac :: [].{
 
 	## The marker of `text-field`.
 	TextField := [].{
+		accepts_design : TextField -> {}
+		accepts_design = |_| {}
 		accepts_control : TextField -> {}
 		accepts_control = |_| {}
 		accepts_size : TextField -> {}
@@ -548,6 +577,8 @@ Mac :: [].{
 
 	## The marker of `checkbox`.
 	Checkbox := [].{
+		accepts_tint : Checkbox -> {}
+		accepts_tint = |_| {}
 		accepts_control : Checkbox -> {}
 		accepts_control = |_| {}
 		accepts_size : Checkbox -> {}
@@ -562,6 +593,8 @@ Mac :: [].{
 
 	## The marker of `slider`.
 	Slider := [].{
+		accepts_tint : Slider -> {}
+		accepts_tint = |_| {}
 		accepts_control : Slider -> {}
 		accepts_control = |_| {}
 		accepts_size : Slider -> {}
@@ -574,6 +607,8 @@ Mac :: [].{
 
 	## The marker of `dropdown` and `segmented`.
 	Choice := [].{
+		accepts_tint : Choice -> {}
+		accepts_tint = |_| {}
 		accepts_control : Choice -> {}
 		accepts_control = |_| {}
 		accepts_size : Choice -> {}
@@ -630,7 +665,7 @@ Mac :: [].{
 	box : List(Mac.Prop(s, Mac.Surface)), View(s) -> View(s)
 	box = |props, child| View.node("box", flat(props), [child])
 
-	## An NSScrollView around a vertical stack.
+	## An NSScrollView around a stack along its `axis` (vertical by default).
 	scroll : List(Mac.Prop(s, Mac.Scroll)), List(View(s)) -> View(s)
 	scroll = |props, children| View.node("scroll", flat(props), children)
 
@@ -786,6 +821,14 @@ Mac :: [].{
 	opening_height : U32 -> Mac.Prop(s, w) where [w.accepts_opening : w -> {}]
 	opening_height = |n| Mac.Prop.static("opening-height", n.to_str())
 
+	## The width a scroll area asks for until the window has been sized.
+	opening_width : U32 -> Mac.Prop(s, w) where [w.accepts_opening : w -> {}]
+	opening_width = |n| Mac.Prop.static("opening-width", n.to_str())
+
+	## The axes a scroll area scrolls along (`Vertical` is the default).
+	axis : Mac.ScrollAxis -> Mac.Prop(s, w) where [w.accepts_axis : w -> {}]
+	axis = |a| Mac.Prop.static("axis", Mac.scroll_axis_word(a))
+
 	# --- Props: text ---
 
 	## The text style of a text, or the size of a symbol as that text.
@@ -800,6 +843,14 @@ Mac :: [].{
 
 	design : Mac.Design -> Mac.Prop(s, w) where [w.accepts_design : w -> {}]
 	design = |d| Mac.Prop.static("design", Mac.design_word(d))
+
+	face : Mac.Face -> Mac.Prop(s, w) where [w.accepts_design : w -> {}]
+	face = |f| Mac.Prop.static("face", Mac.face_word(f))
+
+	## The colour of a control's bezel, mark, track or link text (on a `dropdown`, AppKit
+	## may not show it).
+	tint : Mac.Color -> Mac.Prop(s, w) where [w.accepts_tint : w -> {}]
+	tint = |c| Mac.Prop.static("tint", Mac.color_word(c))
 
 	color : Mac.Color -> Mac.Prop(s, w) where [w.accepts_ink : w -> {}]
 	color = |c| Mac.Prop.static("color", Mac.color_word(c))
@@ -994,6 +1045,14 @@ Mac :: [].{
 			Fixed(points) => points.to_str()
 		}
 
+	scroll_axis_word : Mac.ScrollAxis -> Str
+	scroll_axis_word = |a|
+		match a {
+			Vertical => "vertical"
+			Horizontal => "horizontal"
+			Both => "both"
+		}
+
 	weight_word : Mac.Weight -> Str
 	weight_word = |look|
 		match look {
@@ -1012,6 +1071,15 @@ Mac :: [].{
 			Proportional => "proportional"
 			MonospacedDigits => "monospaced-digits"
 			Monospaced => "monospaced"
+			Rounded => "rounded"
+			Serif => "serif"
+		}
+
+	face_word : Mac.Face -> Str
+	face_word = |font|
+		match font {
+			System => "system"
+			Packaged(name) => "packaged:${name}"
 		}
 
 	overflow_word : Mac.TextOverflow -> Str
@@ -1268,6 +1336,44 @@ Mac :: [].{
 			View => "view"
 			Window => "window"
 			Help => "help"
+		}
+
+	## The wire word of a toolbar's style.
+	toolbar_style_word : Mac.ToolbarStyle -> Str
+	toolbar_style_word = |style|
+		match style {
+			Automatic => "automatic"
+			Unified => "unified"
+			UnifiedCompact => "unified-compact"
+			Expanded => "expanded"
+		}
+
+	## The wire word of what a toolbar's items show.
+	toolbar_display_word : Mac.ToolbarDisplay -> Str
+	toolbar_display_word = |display|
+		match display {
+			Standard => "standard"
+			IconOnly => "icon-only"
+			IconAndLabel => "icon-and-label"
+			LabelOnly => "label-only"
+		}
+
+	## The wire word of a toolbar space.
+	toolbar_space_word : Mac.ToolbarSpace -> Str
+	toolbar_space_word = |space|
+		match space {
+			Fixed => "fixed"
+			Flexible => "flexible"
+			SidebarEdge => "sidebar-edge"
+			InspectorEdge => "inspector-edge"
+		}
+
+	## The wire word of a side pane.
+	pane_word : Mac.Pane -> Str
+	pane_word = |pane|
+		match pane {
+			Sidebar => "sidebar"
+			Inspector => "inspector"
 		}
 
 	## The wire word of a standard menu command.
@@ -1750,6 +1856,11 @@ expect {
 }
 
 ## A popover's edge in its grammar.
+expect [Automatic, Unified, UnifiedCompact, Expanded].map(Mac.toolbar_style_word) == ["automatic", "unified", "unified-compact", "expanded"]
+expect [Standard, IconOnly, IconAndLabel, LabelOnly].map(Mac.toolbar_display_word) == ["standard", "icon-only", "icon-and-label", "label-only"]
+expect [Fixed, Flexible, SidebarEdge, InspectorEdge].map(Mac.toolbar_space_word) == ["fixed", "flexible", "sidebar-edge", "inspector-edge"]
+expect [Sidebar, Inspector].map(Mac.pane_word) == ["sidebar", "inspector"]
+
 expect [Top, Bottom, Leading, Trailing].map(Mac.edge_word) == ["top", "bottom", "leading", "trailing"]
 
 ## The standard menus and commands of the menu elements in their grammar.
@@ -1828,6 +1939,21 @@ expect {
 	View.render(view, {}) == "<scroll opening-height=\"240\"><list><row><image symbol=\"star.fill\" scale=\"large\"></image></row></list><asset-image asset=\"logo.png\" scaling=\"fit\" aria-label=\"Logo\"></asset-image><dropdown choices=\"A\nB\" value=\"B\"></dropdown><progress indeterminate=\"\" value=\"1\"></progress><shortcut keys=\"cmd+k\"></shortcut></scroll>"
 }
 
+# The scroll axes: the words, and a scroll area with an axis and a width.
+expect {
+	actual = [Mac.scroll_axis_word(Vertical), Mac.scroll_axis_word(Horizontal), Mac.scroll_axis_word(Both)]
+	actual == ["vertical", "horizontal", "both"]
+}
+
+expect {
+	view : View({})
+	view = Mac.scroll(
+		[Mac.axis(Both), Mac.opening_width(480), Mac.opening_height(240)],
+		[Mac.image("star.fill", [])],
+	)
+	View.render(view, {}) == "<scroll axis=\"both\" opening-width=\"480\" opening-height=\"240\"><image symbol=\"star.fill\"></image></scroll>"
+}
+
 # --- each_lazy: the table form (WN) ---
 
 LazyModel : { rows : List(Str), shown : Lazy.Shown }
@@ -1888,4 +2014,27 @@ expect {
 		"linear:90:blue,adaptive:24404b:f0f0f0",
 	]
 	actual == expected
+}
+
+# The words of `design`, `face` and `tint`: the grammar that host/Looks.swift reads.
+expect {
+	actual = [
+		Mac.design_word(Rounded),
+		Mac.design_word(Serif),
+		Mac.face_word(System),
+		Mac.face_word(Packaged("Inter-Regular")),
+	]
+	actual == ["rounded", "serif", "system", "packaged:Inter-Regular"]
+}
+
+expect {
+	view : View({})
+	view = Mac.vstack(
+		[],
+		[
+			Mac.button([Mac.tint(Green), Mac.face(Packaged("Inter-Regular")), Mac.design(Rounded)], [View.text("Go")]),
+			Mac.checkbox("On", [Mac.tint(Red)]),
+		],
+	)
+	View.render(view, {}) == "<vstack><button tint=\"green\" face=\"packaged:Inter-Regular\" design=\"rounded\">Go</button><checkbox title=\"On\" tint=\"red\"></checkbox></vstack>"
 }

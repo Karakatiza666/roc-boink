@@ -1,0 +1,8 @@
+test "Looks: scroll axes"
+ok 1 expect-attr css "#board" "axis" "both"
+ok 2 expect-attr css "#board" "opening-width" "320"
+ok 3 expect-attr css "#board" "opening-height" "96"
+ok 4 check label "Lift the card"
+ok 5 expect-attr css "#board" "axis" "both"
+ok 6 expect-law
+passed 6 of 6

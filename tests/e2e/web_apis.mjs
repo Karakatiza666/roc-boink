@@ -438,6 +438,45 @@ const cases = {
     await is('`fx.file` reads the picked file; `read_file!` reads a file of `fx.add_file`', text(page, '#js-file-out'), `100 ${fixture.subarray(0, 4).toString('hex')}; made by JS`);
   },
 
+  async 'js-sub'() {
+    const page = await open();
+    const log = () => page.evaluate(() => globalThis.fx_log ?? []);
+    await page.click('#sub-toggle');
+    await is('the values reach `on`', text(page, '#sub-value'), 'a');
+    await page.click('#sub-rename');
+    await is('new arguments give the values of a new stream', text(page, '#sub-value'), 'b');
+    await is('after the old stream stopped', log, ['started a', 'stopped a', 'started b']);
+    await page.click('#sub-toggle');
+    await is('a closed `{#if}` runs the stop function', log, ['started a', 'stopped a', 'started b', 'stopped b']);
+
+    await page.click('#finite');
+    // `broken` sends its one value and failure, then a second failure and a value that come too late.
+    await is('`onfail` runs once', text(page, '#sub-fails'), 'Failed: Refused("lost").');
+    await is('`onend` runs', text(page, '#sub-ends'), 'end');
+    await is('the values of both streams, none after the failure', async () => (await text(page, '#sub-values')()).split(' ').sort(), ['', '1', '2', '3', 'b1']);
+    await is('a start that throws runs `onfail`', text(page, '#sub-crash'), 'The JavaScript threw: no start');
+
+    // The handle of a value belongs to the block of its tag.
+    await is('a value can carry a handle', text(page, '#held-has'), '1');
+    await page.click('#held-use');
+    await is('which an effect call takes', text(page, '#held-use-out'), '101');
+    await page.click('#finite');
+    await is('the end of the block frees it', async () => (await log()).filter((l) => l.startsWith('freed')), ['freed 101']);
+  },
+
+  async 'js-component-handle'() {
+    const page = await open();
+    const log = () => page.evaluate(() => globalThis.fx_log ?? []);
+    await page.click('#held');
+    await is('the component sends a handle', text(page, '#held-has'), '1');
+    await page.click('#held-use');
+    await is('an effect call gets the object', text(page, '#held-use-out'), '11');
+    await page.click('#held');
+    await is('`destroy` frees it', log, ['component freed 11']);
+    await page.click('#held-use');
+    await is('a later call is Gone', text(page, '#held-use-out'), 'The object was freed: Fx.bump: handle 1');
+  },
+
   async size() {
     const page = await open();
     const box = text(page, '#box-size');

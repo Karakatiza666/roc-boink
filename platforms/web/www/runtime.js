@@ -2187,6 +2187,11 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
         if (arg === 'online') return follow(() => navigator.onLine, [[window, 'online'], [window, 'offline']]);
         if (arg === 'visible') return follow(() => document.visibilityState === 'visible', [[document, 'visibilitychange']]);
         return follow(() => document.hasFocus(), [[window, 'focus'], [window, 'blur']]);
+      // `<boink:listen>`: effects.js runs the stream of `arg` and gives its stop function.
+      case 'js': {
+        const stop = streams('effects', 0, 0, arg, go);
+        return () => stop.then((f) => f.call?.());
+      }
       // `<boink:region>`: region.js sends the formats and gives its stop function.
       case 'boink:core.Region': {
         const stop = streams('region', 0, go);
@@ -2682,7 +2687,8 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
     // Worker submit (140), cancel (142) and service close (151) answer at once, so the id of a
     // job is made here; jobs.js gets them in order. Its waits (141, 150) are below.
     if (k === 140 || k === 142 || k === 151) {
-      if (!live) return 2;
+      // A canceled task still closes its service (core `Worker.stream!`).
+      if (!live && k !== 151) return 2;
       const id = k === 140 ? ++jobsMade : num;
       streams('jobs', k, id, text, u8().slice(cp, cp + cl), ioTasks.get(task));
       return answer(out, 200, '', id);

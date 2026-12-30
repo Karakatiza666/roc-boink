@@ -54,13 +54,14 @@ Model : { points : List(U32), picked : [None, Bar(U64)] }
 </Chart>
 ```
 
-Boink calls the function one time for each element, when the file has loaded. It gets three arguments:
+Boink calls the function one time for each element, when the file has loaded. It gets four arguments:
 
 | Argument | What it is |
 |---|---|
 | `node` | An empty `<div>` that only your code changes |
 | `props` | One object with the props and the binds |
 | `send` | A function that writes binds and runs [handlers](#events-of-a-function-component) |
+| `fx` | `fx.own(object, free)` makes a [handle](#give-roc-a-handle) for Roc |
 
 The function returns an object. Both of its parts are optional.
 
@@ -111,6 +112,36 @@ Model : { tracking : Bool, position : { lat : F64, lon : F64 } }
 | The value | It crosses as JSON and has the type that the handler uses. A value of another type runs no handler, and the console names the line, the file and the name |
 | With a bind | A name has a bind or a handler, not both (`COMPONENT EVENT`) |
 | One `send` with both | The binds write first. Then each handler runs, in the order of the names in the object |
+
+## Give Roc a handle
+
+A component that draws a map or an editor can give Roc the object, so that [JavaScript effects](/docs/web/javascript-effects) can work on it. `fx.own(object, free)` in the fourth argument gives a handle. Send it to the model:
+
+```js Editor.js
+export default (node, props, send, fx) => {
+	const editor = { text: node.appendChild(document.createElement('textarea')) };
+	send({ ready: fx.own(editor, () => editor.text.remove()) });
+};
+```
+
+<!-- with
+import core.Js
+import Editor
+Editors : [Editor]
+Model : { editor : List(Js.Handle(Editors)) }
+-->
+
+```boink
+<Editor onready={|handle| editor = [handle]} />
+```
+
+The model holds a `Js.Handle(t)`. An effect endpoint whose input has the handle gets the object itself.
+
+| Rule | Detail |
+|---|---|
+| End | `free(object)` runs after `destroy`, when the element is removed. A later effect call with the handle gives `Gone` |
+| `Js.free!` | Frees the handle earlier. `free` runs once |
+| What `fx` has | Only `own`. A component has no `signal` and no `fail` |
 
 ## Content between the tags
 

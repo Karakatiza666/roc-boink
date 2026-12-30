@@ -31,6 +31,8 @@ The example is `examples/macos/stopwatch`.
 | Case | Rule |
 |---|---|
 | Quit | A hidden window that is edited comes into sight and asks, as in [Close and Quit](/docs/macos/windows#close-and-quit) |
+| Files opened from Finder | A mounted [`<boink:open>`](/docs/boink/files) gets them, also in a hidden window. With none mounted and no window in sight, the app also gets `reopen`, and the host keeps the files until a `<boink:open>` mounts |
+| A toolbar | It hides with its window |
 | A hidden window with a recovery sheet | The sheet of the [text that the app did not get](/docs/macos/events) moves to a window in sight |
 | The main window without `onclose` closes | The app ends, also with hidden windows |
 
