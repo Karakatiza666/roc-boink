@@ -1,5 +1,9 @@
 ## Unreleased
 
+### Core API: region formats
+
+- New core `Region`: the formats that the user set on the system (kind 200). `Region.current!` reads them, and `integer`, `number`, `percent`, `bytes`, `date`, `time` and `local` format in pure Roc, so a view, a job and an `expect` can use them. `Region.default` has the ISO forms. No host reports a region yet (later steps), so `current!` gives `Region.default`.
+
 ### Core API: grants
 
 - New core `Grant` and an optional `grants` field in `App`: the services that an app may use (`Grant.http`, `files`, `paths`, `clipboard`, `notifications`, `open_urls`, `open_files`, `processes`, `tcp`, `sqlite`, `env`, `print`, `microphone`, `camera`, `js`). `Grant.check` finds a list that is not valid, and `Grant.guard` limits a host call to the list: a call without its grant answers `not granted: Grant.NAME`. An app without `grants` can do everything, as before. [Grants](site/content/boink/grants.md).
