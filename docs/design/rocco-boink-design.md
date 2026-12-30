@@ -1,6 +1,6 @@
 # rocconstein: the design of the game engine on Boink
 
-[rocconstein](https://github.com/Karakatiza666/rocconstein) is a game engine for Roc, made of pure Roc packages. Boink is a host that runs it. This document describes the engine and its connection to Boink as they are at rocconstein `e3de6c9` and roc-boink `3a15192dd`, with the Roc compiler `nightly-2026-12-28-23ebd0a`.
+[rocconstein](https://github.com/Karakatiza666/rocconstein) is a game engine for Roc, made of pure Roc packages. Boink is a host that runs it. This document describes the engine and its connection to Boink as they are at rocconstein `e3de6c9` and roc-boink `f6d0a686d`, with the Roc compiler `nightly-2026-12-28-23ebd0a`.
 
 The limits of each package are in its `README.md`. This document gives the purpose, the main types and calls, the reasons for the main decisions and the limits that matter most. Section 7 has measured numbers, and section 8 lists what is not built.
 
@@ -417,7 +417,7 @@ Decisions:
 
 - The engine has its own pack codecs for meshes, animations, textures and land heights, because the packs must be small and the decoders must be fast in wasm. The device makes the texture blocks that it supports (BC7, BC5, ASTC, EAC).
 - Each decoder is a file of its own, so an app that does not use a feature does not load its code.
-- A pack is ready with the small levels of its textures. The large levels follow while the game runs.
+- A pack is ready with the small levels of its textures (up to 64 texels), which the bake puts into the `.pack` file. The large levels follow while the game runs (`Library.next_detail`), and each texture sharpens in steps, so the picture does not jump.
 
 Limits: no motion of the root of a clip, and the buffers of a library do not grow.
 
@@ -672,7 +672,7 @@ main = App.{ init!, view, game: loop }
 
 init! : Str, Ctx(Model) => Model
 init! = |_, ctx| {
-	# the app also starts the task of its translations here
+	ctx.latest!("words", |io| translate!(io, English))
 	{ kit: Kit.start!(ctx, Dots.spec, kit) }
 }
 ```
@@ -690,6 +690,13 @@ Decisions:
 - The optional parts of `Kit` are fields of the spec that hold code, such as `models: Kit.draw_models`. A game without the field has no byte of the part. A `from` with a tag union, or a `match` on a flag, would keep the code of both branches.
 - `Held` keeps the large parts in a list of one item. A turn changes them there and does not copy them into the new model. The other form that Roc has, `Box`, allocates.
 - Name `Kit.loop` in a constant. A turn that names the spec makes its lists again.
+
+The start of a game:
+
+- `Kit` loads models, texts, audio and packs side by side, up to 4 packs at once. In the measured loads the requests that waited for each other took most of the time.
+- A web page of a game preloads its add-ons and `packs.index`, and the pack decoder starts when the index opens.
+- A large level of a texture that fails to load leaves the small one. The kit tries it again, and `Kit.fault` says why until a try succeeds.
+- The large levels come in the order of the priority of their packs. The kit does not know which texture is near or large on the screen.
 
 The [README of `rocco`](../../packages/rocco/README.md) has each field and method.
 
@@ -732,7 +739,17 @@ out = Lower.module(doc, { module: "Yard", ref: "scene.Ref" })
 problems = doc.errors()
 ```
 
-The reader is a pure package, so an editor can use it: an edit reads only the items that it can change. DVUI has `<code_editor>` for source text ([TEMPLATES](../dvui/TEMPLATES.md#a-code-editor)).
+The reader is a pure package, so an editor can use it: an edit reads only the items that it can change.
+
+DVUI has `<code_editor>` (`Dvui.code_editor`) for source text, with line numbers, coloured spans, marks with a message, a selection and indentation ([TEMPLATES](../dvui/TEMPLATES.md#a-code-editor)). The host sends each change to the app as an `Editor.Edit`, and the app keeps the text and the undo steps (`Editor.History` with `push`, `undo`, `redo` and `pause`).
+
+Decisions:
+
+- An event sends the edit and not the text, so a key in a text of 50 KB costs 0.5 ms and 6 bytes to the app (2026-12-29, safe build, loaded machine). A `text_area` sends the whole text.
+- Undo is in the app, so the app decides what one step is, and it can refuse an edit.
+- An app without the field `editor` has no editor code. boink adds the field when a template has the element.
+
+Limits: no line wrap, one caret, no folding, no search, no emoji in its font, and no `<code_editor>` for HTML targets, where `<textarea wrap="off">` with `Editor.change` serves. No test used a real input method in a window.
 
 ## 5. How violations are found
 
