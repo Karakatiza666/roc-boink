@@ -24,6 +24,8 @@ final class GpuSurface: NSView {
     private var sent: (name: String, width: UInt32, height: UInt32)?
     /// Whether the frame loop of the app draws on this surface.
     private(set) var ofFrameLoop = false
+    /// The engine has a new layer or size of this view: an idle frame loop can run again.
+    var onReport: (() -> Void)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -101,6 +103,7 @@ final class GpuSurface: NSView {
         GpuSurface.owners[name] = self
         sent = (name, width, height)
         send(name, Unmanaged.passUnretained(layer).toOpaque(), width, height, what)
+        onReport?()
     }
 
     /// Tell the engine where each surface is in the window, for the input of the frame loop. Before each

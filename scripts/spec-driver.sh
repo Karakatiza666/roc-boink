@@ -842,6 +842,7 @@ if [ $mutant = 1 ]; then
 		kill_host_mutant $f render-two-modes "a surface name in two modes" '^fail [0-9]* (until [0-9]* )?expect-text ' "at a picture or an error" || exit 1
 		kill_host_mutant tests/blitz/gpu_target/surface.scm render-target-size-kept "a Target surface that keeps its size" '^fail [0-9]* host "surface-center" ' "at the wider canvas" || exit 1
 		kill_host_mutant tests/spec/specs/frame_write.scm game-no-refresh "no labeled refresh after a turn" '^fail [0-9]* advance ' "at the first turn" || exit 1
+		kill_host_mutant tests/blitz/specs/frame_size.scm game-size-ignored "a new size leaves the frame loop idle" '^fail [0-9]* expect-text' "at the new size" || exit 1
 		kill_host_mutant tests/spec/specs/frame_tell.scm tell-dropped "a text of the page that the frame loop does not get" '^fail [0-9]* expect-text' "at the first text" || exit 1
 		# The services (jobs/services.rs, game.rs): the Blitz twins of the DVUI mutants above.
 		f=tests/spec/specs/service_frame.scm
