@@ -83,6 +83,7 @@
 
 ### Changed
 
+- macOS, iOS, Android: the wait of the platform `Worker.await!` is now `Io` kind 143 (it was 40, the clipboard kind of Blitz and DVUI). The API does not change. `Io.restrict` now puts the new system service kinds 180 to 226 in the groups `desktop`, `files` and `net`. These kinds answer status 3 on every host now.
 - `boink check`, `build`, `test`, `run`, `dev` and `site` take `app.roc` of the working directory when the arguments name no app file, and say so in their first line. Without that file they say that there is no `app.roc` and exit with code 2.
 - `core.Worker`: a steady service step makes no Roc allocation at --opt=speed and size (was 1: a box of the `Run` record, 12 bytes on wasm32, 24 on x64). The host holds the step, join and lane functions boxed: `Worker.HostTurn.run` and `join` are boxes of `Worker.Next` and `Worker.Resume`, and `kernel_step` takes a box of `Worker.ChunkRun`. For platforms only; apps do not change. A dev build makes one block per step (144 bytes in the steady service test).
 - Web GPU host: a frame list keeps its compute bind groups and texture views in a cache, keeps the decoded dispatch records of the last list, and writes `write_buffer` and `write_texture` bytes straight to the target when no earlier record of the submit used it. A release build has no error scope on a frame list, so a read does not wait for one; an error of the device is told as `CommandInvalid` of command 4294967295.

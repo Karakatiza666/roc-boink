@@ -36,7 +36,7 @@
 //! - **Time**: `boink_host_now` (ms since the Unix epoch; the fake clock in step runs).
 //!   The scheduler's clock is ns since the first start.
 //! - **Workers** (step M18, `workers.zig`): `Host.work!` hands a pure job to a worker
-//!   thread; kind 40 waits for its answer (a cancellation point), and a canceled or ended
+//!   thread; kind 143 waits for its answer (a cancellation point), and a canceled or ended
 //!   task cancels its jobs. Job timeouts are deadlines of `workers.zig` on this clock,
 //!   merged into the wake; an answer comes through the entry `boink_engine_work_done`.
 //! - **`core.Worker`** (kinds 140 to 142, hostlib/jobs): byte jobs on the job threads of
@@ -52,6 +52,8 @@
 //!   it answers status 3. A kind waits as 141 does: the GPU thread wakes the host
 //!   (`boink_host_work_wake`), `boink_engine_work_done` delivers the answer. A task's `Task`
 //!   resources go at its end. iOS (U7) answers status 3.
+//! - **System services** (kinds 180 to 226, design 0010): `svc_desktop.zig`, `svc_folders.zig`,
+//!   `svc_region.zig`, `svc_tcp.zig`, `svc_sqlite.zig`. Each answers status 3 now.
 //! - **Not here** (later steps): spawn, join, first and scopes (`Task` module), R9
 //!   snapshots of a freed block's model (a canceled task that reads through a block
 //!   that went reads the model now).
@@ -75,6 +77,11 @@ const sched_mod = @import("sched");
 const engine = @import("root.zig");
 const adapter = @import("adapter.zig");
 const workers = @import("workers.zig");
+const svc_desktop = @import("svc_desktop.zig");
+const svc_folders = @import("svc_folders.zig");
+const svc_region = @import("svc_region.zig");
+const svc_sqlite = @import("svc_sqlite.zig");
+const svc_tcp = @import("svc_tcp.zig");
 const jobs = @import("jobs");
 /// The GPU kinds have a path where the root says so (`boink_gpu`): the Android and macOS
 /// libraries and their recording sinks. Every other root (iOS) answers status 3.
@@ -575,7 +582,7 @@ pub fn leave() void {
     guard.leaveHost();
 }
 
-fn answer(status: u16, num: u64, text: []const u8) Answer {
+pub fn answer(status: u16, num: u64, text: []const u8) Answer {
     return .{ .status = status, .num = num, .text = if (text.len == 0) RocStr.empty() else RocStr.fromSlice(text, &engine.HOST), .body = Bytes.empty() };
 }
 
@@ -729,7 +736,6 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
         1 => return http(i, num, text, body),
         78 => return lockTake(i, text),
         82 => return save(i, num, text, body),
-        40 => return workWait(i, num),
         140 => return jobSubmit(i, text, body),
         141 => return jobWait(i, num),
         142 => {
@@ -752,11 +758,18 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
             const id = jobs.askPort(i.id, num, body) orelse return answer(12, 0, "");
             return jobWait(i, id);
         },
+        143 => return workWait(i, num),
+        // System services (design 0010): a file each, all status 3 until their step.
+        180...189 => return svc_desktop.call(kind, num, text, body),
+        190...199 => return svc_folders.call(kind, num, text, body),
+        200...209 => return svc_region.call(kind, num, text, body),
+        210...219 => return svc_tcp.call(kind, num, text, body),
+        220...226 => return svc_sqlite.call(kind, num, text, body),
         // GPU kinds of stage 1 (GPU14, GPU15): Android and macOS.
         // 136 `Gpu.submit!` and `Gpu.send!`, 137 `Gpu.limits!` and 138 `Gpu.wait!` go with them.
         120...131, 136...138 => return if (gpu_on) gpuCall(i, kind, num, text, body) else answer(3, 0, not_here),
         // The rest of the GPU and Worker range (GPU2): no path on this host yet (status 3).
-        132...135, 139, 143...149, 153...159 => return answer(3, 0, not_here),
+        132...135, 139, 144...149, 153...159 => return answer(3, 0, not_here),
         else => {
             // Files and storage: M11 and M13.
             note("t{d} kind {d}: not on this host yet", .{ i.serial, kind });
@@ -953,10 +966,10 @@ pub fn saveDone(id: u32, status: u16, where: []const u8) void {
     A.external("boink_engine_save_done", &doSaveDone, &a);
 }
 
-// ---------------------------------------------------------------- workers (kind 40, M18)
+// ---------------------------------------------------------------- workers (kind 143, M18)
 //
 // `Worker.submit!` hands a pure job to `workers.zig` (`Host.work!`), which runs it on a
-// worker thread; `Worker.await!` waits for its answer here (`Host.call!` kind 40, num the
+// worker thread; `Worker.await!` waits for its answer here (`Host.call!` kind 143, num the
 // job's id): status 3 done (then `Host.work_take!`), 2 canceled, 7 timed out, 11 lost (the
 // text says why), 12 refused. The wait is a cancellation point: a canceled asker cancels its
 // jobs (`onCancel`), and so does an asker that ends (`onEnd`).
@@ -1087,7 +1100,7 @@ extern fn clock_gettime(id: c_int, ts: *GpuTimespec) c_int;
 const GpuTimespec = extern struct { sec: i64, nsec: i64 };
 
 /// The text of status 3 for the GPU range.
-const not_here = if (builtin.abi.isAndroid()) "not on android" else if (builtin.os.tag == .ios) "not on ios" else "not on macos";
+pub const not_here = if (builtin.abi.isAndroid()) "not on android" else if (builtin.os.tag == .ios) "not on ios" else "not on macos";
 
 /// The loaded table of `libboink_gpu.dylib` (macOS); null until a load succeeds.
 var gpu_loaded: ?*const gpu_api.Api = null;
