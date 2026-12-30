@@ -2,7 +2,7 @@
 description: "Take keys and keyboard shortcuts in a DVUI app with the boink:key element."
 ---
 
-Use `<boink:key>` to react to the keyboard. It draws nothing and has no children. It listens while its block is mounted, so a shortcut can belong to one part of the window. Only DVUI has this element.
+Use `<boink:key>` to react to the keyboard. It draws nothing and has no children. It listens while its block is mounted, so a shortcut can belong to one part of the window. Web and Blitz apps have this element too, with [their own events](/docs/web/events).
 
 `event` and `on` are required. `keys` is required with `shortcut`, and not allowed with `keydown`.
 

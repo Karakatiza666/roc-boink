@@ -4379,6 +4379,7 @@ test {
     _ = routesm;
     _ = @import("scope.zig");
     _ = @import("schema.zig");
+    _ = @import("shortcut.zig");
     _ = @import("dev.zig");
     _ = @import("macapp.zig");
     _ = @import("flavor.zig");

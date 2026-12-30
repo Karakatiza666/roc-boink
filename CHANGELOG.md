@@ -1,5 +1,9 @@
 ## Unreleased
 
+### Added
+
+- Web and Blitz templates have `<boink:key>`: `event="keydown"` and `event="keyup"` give an `Html.KeyEvent`, and `event="shortcut" keys="mod+k, mod+shift+p"` takes a list of shortcuts, with the attribute `repeat`. One grammar of shortcuts for every target: `mod` is Command on Apple and Control elsewhere, and names are case-insensitive. On DVUI, `keys` takes `mod` too. [web events](site/content/web/events.md).
+
 ### Fixed
 
 - Web: on a busy page, a vsync turn of `App.game` could have an earlier time than the arrival turn before it. Its `gap_ns` then was a huge number, and an app that added it to a clock stopped with "Integer addition overflowed". The time of a turn now never goes back.

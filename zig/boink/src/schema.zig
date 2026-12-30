@@ -336,14 +336,21 @@ pub const Sub = struct {
     /// `bind:value={path}` and `onproblem={|p| ...}` (`value_type`: `Stored.Problem`). It lowers to a plain
     /// view, `View.persist(key, <lens of the path>, <the handler>)`, not to a `Sub`.
     persist: bool = false,
-    /// DV9 (`<boink:key>`): the key names of a shortcut; not empty makes the kind a key
-    /// subscription, `event="keydown"` or `event="shortcut" keys="ctrl+s"`.
+    /// DV9 (`<boink:key>`): the key names of a shortcut (shortcut.zig); not empty makes the
+    /// kind a key subscription, `event="keydown"` or `event="shortcut" keys="ctrl+s"`.
     key_names: []const []const u8 = &.{},
+    /// The values of `event` of a key subscription.
+    key_events: []const []const u8 = &.{},
+    /// A key subscription whose `keys` is a list and which takes `repeat`: the wire is
+    /// `shortcut\nREPEAT\nKEYS...`, not `shortcut\nKEYS`.
+    key_list: bool = false,
     /// The handler's `event`: a Roc expression of the event text `{ev}` (A9, `<boink:frame>`:
     /// `F64.from_str({ev}) ?? 0`, the time in ms); empty: the text itself.
     value: []const u8 = "",
     /// The type of `event`, for the language server.
     value_type: []const u8 = "Str",
+    /// The import that `value` needs.
+    import: []const u8 = "",
     doc: []const u8 = "",
 
     /// The word after `boink:` in the tag.
