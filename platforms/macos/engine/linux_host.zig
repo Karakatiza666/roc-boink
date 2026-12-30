@@ -44,9 +44,13 @@
 //!                                the active tab stays
 //!     expect-back N              `boink_engine_nav_back` is N (0 the app leaves, 1 free, 2 held by a leave guard)
 //!     expect-current-location "URL"  the router's current entry
-//!     close-window               a close request of the main window (MS-L1,
-//!                                `boink_engine_close_action`): prints `close: event`, `close: ask
-//!                                "Discard unsaved changes?"` or `close: the app ends`
+//!     close-window [N]           a close request of the main window, or of window N in mount
+//!                                order (MS-L1, MS-W2; `boink_engine_close_action`): prints
+//!                                `close: event`, `close: ask "Discard unsaved changes?"` or
+//!                                `close: the app ends`; a window with no close button fails
+//!     windows                    the windows in mount order (MS-W2): `window N "TITLE"` and the
+//!                                words `main`, `key`, `closable`, `edited`, `hidden`. A window
+//!                                that opens, or that `ctx.focus!` reaches, is the key window
 //!     quit                       Mod+Q: the steps of `boink_engine_quit_step`, each on a `quit:` line
 //!                                (`event`, `ask "..."`, `waiting`, `canceled`, `done`)
 //!     answer "TITLE"             Discard or Cancel on the sheet "Discard unsaved changes?"
@@ -726,8 +730,14 @@ const Sink = struct {
     hovered: std.ArrayList([2]u32) = .empty,
     /// The mounted `dialog` and `sheet` elements (handle, gen) in mount order (`syncModals`).
     modals: std.ArrayList([2]u32) = .empty,
-    /// The `window` elements that opened (handle, gen): each told its opening state (`openWindows`).
+    /// The `window` elements that opened (handle, gen), in mount order: each told its opening
+    /// state (`openWindows`).
     opened: std.ArrayList([2]u32) = .empty,
+    /// The windows in the order they came to the front (handle, gen): the last one that is
+    /// still mounted and visible is the key window (MS-W2, Windows.swift `raised`).
+    raised: std.ArrayList([2]u32) = .empty,
+    /// A `window` was mounted: the app ends when the last one goes (`syncWindows`).
+    had_windows: bool = false,
     /// The close guard and the quit (MS-L1, lifecycle.zig): the host's sheet "Discard unsaved
     /// changes?" while it is open, the windows the quit under way asked, and the quit's state.
     question: ?Question = null,
@@ -910,6 +920,7 @@ const Sink = struct {
         s.endTitles();
         boink_engine_ops_clear();
         syncModals(s);
+        syncWindows(s);
         // Last: the `media` reports of the batch's new subscriptions and of a changed appearance
         // (each is a turn of its own, with its own sync).
         defer s.reportMedia();
@@ -2144,13 +2155,11 @@ const Sink = struct {
         return "";
     }
 
-    /// The window's title (Applier.swift): the main window's `title` (the first `window`, in
-    /// the tree's order), else the text of the last mounted `<boink:title>`, else empty.
+    /// The window's title (Applier.swift): the main window's `title` (the first `window` in
+    /// mount order), else the text of the last mounted `<boink:title>`, else empty.
     fn windowTitle(s: *Sink) []const u8 {
-        var found: std.ArrayList(u32) = .empty;
-        defer found.deinit(gpa);
-        s.findAll(0, "window", null, &found);
-        if (found.items.len > 0) if (attrOf(s.node(found.items[0]), "title")) |title| return title;
+        const first = mainWindow(s);
+        if (first != 0) if (attrOf(s.node(first), "title")) |title| return title;
         return if (s.titles.items.len == 0) "" else s.titles.items[s.titles.items.len - 1].text;
     }
 
@@ -2414,7 +2423,8 @@ fn hearKey(s: *Sink, word: []const u8) Bad!void {
     // A `shortcut` that lists the word takes it, with or without a handler (Shortcuts.swift).
     var taken = false;
     for (found.items) |h| {
-        if (isBlocked(s, h)) continue;
+        // A `shortcut` in a window applies while that window is the key window (MS-W2).
+        if (isBlocked(s, h) or !inKeyWindow(s, h)) continue;
         const keys = Sink.attrOf(s.node(h), "keys") orelse continue;
         var it = std.mem.tokenizeScalar(u8, keys, ' ');
         const listed = while (it.next()) |k| {
@@ -2438,10 +2448,7 @@ fn isModal(n: *const Node) bool {
 
 /// Where the elements outside every window, dialog and sheet are: the main window.
 fn mainSurface(s: *Sink) u32 {
-    var found: std.ArrayList(u32) = .empty;
-    defer found.deinit(gpa);
-    s.findAll(0, "window", null, &found);
-    return if (found.items.len > 0) found.items[0] else 0;
+    return mainWindow(s);
 }
 
 /// The window, dialog or sheet that `h` is in.
@@ -2483,10 +2490,10 @@ fn isBlocked(s: *Sink, h: u32) bool {
     return s.modals.items.len > 0 and headModal(s, surfaceOf(s, h)) != NONE;
 }
 
-/// The topmost dialog or sheet of the main window, or NONE.
+/// The topmost dialog or sheet of the key window, or NONE.
 fn frontModal(s: *Sink) u32 {
     var front: u32 = NONE;
-    var on = mainSurface(s);
+    var on = keyWindow(s);
     while (headModal(s, on) != NONE) {
         front = headModal(s, on);
         on = front;
@@ -2677,11 +2684,21 @@ fn chooseMenuItem(s: *Sink, h: u32) Bad!void {
     return send(s, h, "click", "");
 }
 
+/// The `menu-bar` elements that the menu bar shows: those outside every window and those of
+/// the key window (MS-M3).
+fn keyBars(s: *Sink, bars: *std.ArrayList(u32)) void {
+    s.findAll(0, "menu-bar", null, bars);
+    var k: usize = 0;
+    while (k < bars.items.len) {
+        if (inKeyWindow(s, bars.items[k])) k += 1 else _ = bars.orderedRemove(k);
+    }
+}
+
 /// `menu "TITLE"... "ITEM"`: an item of the menu bar, chosen.
 fn chooseInBar(s: *Sink, path: []const []const u8) Bad!void {
     var bars: std.ArrayList(u32) = .empty;
     defer bars.deinit(gpa);
-    s.findAll(0, "menu-bar", null, &bars);
+    keyBars(s, &bars);
     return chooseMenuItem(s, try menuItemAt(s, bars.items, path));
 }
 
@@ -2713,7 +2730,7 @@ fn chooseInMenuButton(s: *Sink, h: u32, path: []const []const u8) Bad!void {
 fn menuKey(s: *Sink, word: []const u8) Bad!void {
     var bars: std.ArrayList(u32) = .empty;
     defer bars.deinit(gpa);
-    s.findAll(0, "menu-bar", null, &bars);
+    keyBars(s, &bars);
     var items: std.ArrayList(u32) = .empty;
     defer items.deinit(gpa);
     for (bars.items) |b| s.findAll(b, "menu-item", null, &items);
@@ -2730,7 +2747,7 @@ fn menuKey(s: *Sink, word: []const u8) Bad!void {
 fn expectMenuItem(s: *Sink, state: []const u8, path: []const []const u8) Bad!void {
     var bars: std.ArrayList(u32) = .empty;
     defer bars.deinit(gpa);
-    s.findAll(0, "menu-bar", null, &bars);
+    keyBars(s, &bars);
     const h = try menuItemAt(s, bars.items, path);
     const eq = std.mem.eql;
     const got: []const u8 = if (eq(u8, state, "enabled") or eq(u8, state, "disabled"))
@@ -2972,18 +2989,24 @@ fn endLock(s: *Sink) Bad!void {
 
 /// The calls the engine made in the turn that ended (`Ctx.release_pointer!`, `unlock_pointer!`).
 /// A `window` that opened in the last turn hears its opening state (`state`, else `normal`),
-/// one turn, as the Swift host sends it after the window's first layout (Windows.swift).
+/// one turn, as the Swift host sends it after the window's first layout (Windows.swift). It
+/// comes to the front, so it is the key window, unless it is hidden.
 fn openWindows(s: *Sink) Bad!void {
+    var k: usize = 0;
+    while (k < s.opened.items.len) {
+        if (alive(s, s.opened.items[k])) k += 1 else _ = s.opened.orderedRemove(k);
+    }
     var found: std.ArrayList(u32) = .empty;
     defer found.deinit(gpa);
     s.findAll(0, "window", null, &found);
     for (found.items) |h| {
         const e = [2]u32{ h, s.node(h).gen };
         const known = for (s.opened.items) |o| {
-            if (o[0] == e[0] and o[1] == e[1]) break true;
+            if (std.meta.eql(o, e)) break true;
         } else false;
         if (known) continue;
         s.opened.append(gpa, e) catch oom();
+        if (isVisible(s, h)) raise(s, h);
         if (s.route(h, "state") != null) try send(s, h, "state", Sink.attrOf(s.node(h), "state") orelse "normal");
     }
 }
@@ -3133,7 +3156,7 @@ fn focusTarget(n: *const Node) bool {
 fn findBySelector(s: *Sink, h: u32, sel: []const u8, last: bool, found: *u32) void {
     if (found.* != NONE and !last) return;
     const n = s.node(h);
-    if (h != 0 and focusTarget(n)) {
+    if (h != 0 and (focusTarget(n) or isWindow(n))) {
         const hit = if (sel.len > 1 and sel[0] == '#')
             std.mem.eql(u8, Sink.attrOf(n, "id") orelse "\x00", sel[1..])
         else if (std.mem.eql(u8, sel, "[invalid]"))
@@ -3146,12 +3169,16 @@ fn findBySelector(s: *Sink, h: u32, sel: []const u8, last: bool, found: *u32) vo
 }
 
 /// `ctx.focus!(selector)` (`first\nSELECTOR` or `last\nSELECTOR`): the first or last matching
-/// element becomes the first responder (the Swift host's `focusBySelector`).
+/// element becomes the first responder (the Swift host's `focusBySelector`). Its window comes
+/// to the front and is the key window, unless it is hidden (MS-W2); a `window` matches too.
 fn focusBySelector(s: *Sink, text: []const u8) Bad!void {
     const nl = std.mem.indexOfScalar(u8, text, '\n') orelse return;
     var found: u32 = NONE;
     findBySelector(s, 0, text[nl + 1 ..], s.mutant_focus_last or std.mem.eql(u8, text[0..nl], "last"), &found);
-    if (found != NONE and !hasFocus(s, found)) try moveFocus(s, found);
+    if (found == NONE) return;
+    const w = windowOf(s, found);
+    if (w != NONE and isVisible(s, w)) raise(s, w);
+    if (found != w and !hasFocus(s, found)) try moveFocus(s, found);
 }
 
 /// The pointer moves onto `h`: the hover chain, unless the pointer is captured or locked.
@@ -3729,10 +3756,14 @@ const QuitMark = struct { window: [2]u32, flags: u32 };
 /// was canceled, or the app ended (`done`: a quit, or the close of the main window).
 const QuitState = enum { none, waiting, canceled, done };
 
-/// The windows in mount order: the `window` elements, else the implicit window (node 0). The
-/// first is the main window; this host shows one window at a time, so it is the key window too.
+/// The windows in mount order: the `window` elements that opened, then the new ones in the
+/// tree's order, else the implicit window (node 0). The first is the main window.
 fn windowList(s: *Sink, out: *std.ArrayList(u32)) void {
-    s.findAll(0, "window", null, out);
+    for (s.opened.items) |o| if (alive(s, o)) out.append(gpa, o[0]) catch oom();
+    var found: std.ArrayList(u32) = .empty;
+    defer found.deinit(gpa);
+    s.findAll(0, "window", null, &found);
+    for (found.items) |h| if (std.mem.indexOfScalar(u32, out.items, h) == null) out.append(gpa, h) catch oom();
     if (out.items.len == 0) out.append(gpa, 0) catch oom();
 }
 
@@ -3743,11 +3774,117 @@ fn mainWindow(s: *Sink) u32 {
     return list.items[0];
 }
 
+fn isWindow(n: *const Node) bool {
+    return n.kind == ops.PROTO_ELEMENT and std.mem.eql(u8, n.name, "window");
+}
+
+/// A window is on the screen unless its `visible` is false.
+fn isVisible(s: *Sink, h: u32) bool {
+    return h == 0 or !std.mem.eql(u8, Sink.attrOf(s.node(h), "visible") orelse "true", "false");
+}
+
+/// Window `h` comes to the front: it is the key window now.
+fn raise(s: *Sink, h: u32) void {
+    const e = [2]u32{ h, s.node(h).gen };
+    for (s.raised.items, 0..) |r, k| if (std.meta.eql(r, e)) {
+        _ = s.raised.orderedRemove(k);
+        break;
+    };
+    s.raised.append(gpa, e) catch oom();
+}
+
+/// The key window: the last window raised that is still mounted and visible, else the main
+/// window.
+fn keyWindow(s: *Sink) u32 {
+    var k = s.raised.items.len;
+    while (k > 0) {
+        k -= 1;
+        const r = s.raised.items[k];
+        if (alive(s, r) and isWindow(s.node(r[0])) and isVisible(s, r[0])) return r[0];
+    }
+    return mainWindow(s);
+}
+
+/// The `window` that `h` is in, through its dialogs and sheets; NONE outside every window.
+fn windowOf(s: *Sink, h: u32) u32 {
+    var cur = h;
+    while (cur != NONE and cur != 0) : (cur = s.node(cur).parent) if (isWindow(s.node(cur))) return cur;
+    return NONE;
+}
+
+/// A `shortcut` or a `menu-bar` inside a window counts while that window is the key window;
+/// one outside every window counts in each (design 0010 mac-shell 3.5 and 3.7).
+fn inKeyWindow(s: *Sink, h: u32) bool {
+    const w = windowOf(s, h);
+    return w == NONE or w == keyWindow(s);
+}
+
+/// The batch's end (Windows.swift `syncWindows`): while a `window` is mounted, an element
+/// with a view outside every window is a host stop; the app ends when the last window goes.
+fn syncWindows(s: *Sink) void {
+    var found: std.ArrayList(u32) = .empty;
+    defer found.deinit(gpa);
+    s.findAll(0, "window", null, &found);
+    if (found.items.len == 0) {
+        if (s.had_windows and s.quit != .done) {
+            lifeLine("windows: the app ends\n");
+            s.quit = .done;
+        }
+        return;
+    }
+    s.had_windows = true;
+    for (s.node(0).kids.items) |kid| {
+        const n = s.node(kid);
+        if (n.kind == ops.PROTO_ELEMENT and std.mem.eql(u8, n.name, "app")) {
+            for (n.kids.items) |top| stopOutside(s, top);
+        } else stopOutside(s, kid);
+    }
+}
+
+/// The elements with no view that may be outside every window.
+const viewless_tops = [_][]const u8{ "window", "app", "menu-bar", "shortcut", "dialog", "sheet" };
+
+fn stopOutside(s: *Sink, h: u32) void {
+    const n = s.node(h);
+    if (n.kind != ops.PROTO_ELEMENT) return;
+    for (viewless_tops) |t| if (std.mem.eql(u8, n.name, t)) return;
+    var buf: [160]u8 = undefined;
+    const message = std.fmt.bufPrint(&buf, "<{s}> is outside every <window>: while a <window> is mounted, each view must be in one", .{n.name}) catch unreachable;
+    boink_host_fatal(message.ptr, message.len);
+}
+
+/// `windows`: a line for each window in mount order, with its title and its state words.
+fn printWindows(s: *Sink) void {
+    var list: std.ArrayList(u32) = .empty;
+    defer list.deinit(gpa);
+    windowList(s, &list);
+    const key = keyWindow(s);
+    print("windows {d}\n", .{list.items.len});
+    for (list.items, 0..) |h, i| {
+        print("  window {d} ", .{i});
+        quoted(if (h == 0) s.windowTitle() else Sink.attrOf(s.node(h), "title") orelse "");
+        if (i == 0) put(" main");
+        if (h == key) put(" key");
+        if (hasCloseButton(s, h, i == 0)) put(" closable");
+        const edited = windowFlags(s, h, i == 0) & lifecycle.WIN_EDITED != 0 or (i == 0 and boink_engine_leave_guards() > 0);
+        if (edited) put(" edited");
+        if (!isVisible(s, h)) put(" hidden");
+        put("\n");
+    }
+}
+
+/// The close button: on the main window, and on another window that has `onclose` (a window
+/// without it closes when the app unmounts it, design 0010 mac-shell 3.7).
+fn hasCloseButton(s: *Sink, h: u32, is_main: bool) bool {
+    return is_main or s.route(h, "close") != null;
+}
+
 /// The `BOINK_WIN_*` flags of window `h` (Windows.swift `windowFlags`).
 fn windowFlags(s: *Sink, h: u32, is_main: bool) u32 {
     const id = [2]u32{ h, s.node(h).gen };
     var flags: u32 = 0;
-    if (is_main) flags |= lifecycle.WIN_MAIN | lifecycle.WIN_KEY;
+    if (is_main) flags |= lifecycle.WIN_MAIN;
+    if (h == keyWindow(s)) flags |= lifecycle.WIN_KEY;
     if (h != 0) {
         if (s.route(h, "close") != null) flags |= lifecycle.WIN_ONCLOSE;
         if (Sink.attrOf(s.node(h), "edited")) |e| if (std.mem.eql(u8, e, "true")) {
@@ -3774,10 +3911,12 @@ fn markQuit(s: *Sink, id: [2]u32, flag: u32) void {
 
 /// A close request on window `h` (the close button, Mod+W, File > Close Window): a `close:`
 /// line with what the host does. A recovery sheet holds it (MC-S10), and so does a dialog or
-/// sheet of the window (MS-D1).
+/// sheet of the window (MS-D1). Only a window with a close button can ask.
 fn closeWindow(s: *Sink, h: u32) Bad!void {
     if (s.quit == .done) return failf("the app has ended", .{});
     if (s.question != null) return failf("the sheet \"Discard unsaved changes?\" is open", .{});
+    const is_main = h == mainWindow(s);
+    if (!hasCloseButton(s, h, is_main)) return failf("the window \"{s}\" has no close button: it has no onclose", .{Sink.attrOf(s.node(h), "title") orelse ""});
     if (s.lost_texts.items.len > 0) {
         lifeLine("close: held by the recovery sheet\n");
         s.close_held = true;
@@ -3788,7 +3927,7 @@ fn closeWindow(s: *Sink, h: u32) Bad!void {
         s.close_held = true;
         return;
     }
-    const flags = windowFlags(s, h, h == mainWindow(s));
+    const flags = windowFlags(s, h, is_main);
     const action: lifecycle.CloseAction = @fromBackingInt(@intCast(boink_engine_close_action(flags, boink_engine_leave_guards())));
     switch (action) {
         .event => {
@@ -3865,11 +4004,14 @@ fn stepQuit(s: *Sink) Bad!void {
             .event => {
                 lifeLine("quit: event\n");
                 markQuit(s, .{ h, s.node(h).gen }, lifecycle.WIN_ASKED);
+                // The host shows the window it asks, and makes it key.
+                if (h != 0) raise(s, h);
                 try send(s, h, "close", "quit");
             },
             .ask => {
                 lifeLine("quit: ask \"Discard unsaved changes?\"\n");
                 markQuit(s, .{ h, s.node(h).gen }, lifecycle.WIN_ASKED);
+                if (h != 0) raise(s, h);
                 s.question = .{ .window = .{ h, s.node(h).gen }, .quit = true };
                 return;
             },
@@ -4288,9 +4430,19 @@ fn stepAct(s: *Sink, w: []const []const u8) Bad!void {
         if (2 + l.used + 1 != w.len) return error.BadStep;
         try send(s, l.h, w[1], w[w.len - 1][1..]);
     } else if (eq(u8, verb, "close-window")) {
-        // MS-L1: the close button of the main window.
+        // MS-L1: the close button of the main window; MS-W2: `close-window N`, of window N in
+        // mount order (as `windows` lists them).
+        if (w.len > 2) return error.BadStep;
+        var list: std.ArrayList(u32) = .empty;
+        defer list.deinit(gpa);
+        windowList(s, &list);
+        const at = if (w.len == 2) std.fmt.parseInt(usize, w[1], 10) catch return error.BadStep else 0;
+        if (at >= list.items.len) return failf("there is no window {d}: {d} are open", .{ at, list.items.len });
+        try closeWindow(s, list.items[at]);
+    } else if (eq(u8, verb, "windows")) {
+        // MS-W2: the windows in mount order.
         if (w.len != 1) return error.BadStep;
-        try closeWindow(s, mainWindow(s));
+        printWindows(s);
     } else if (eq(u8, verb, "quit")) {
         if (w.len != 1) return error.BadStep;
         try startQuit(s);
@@ -4401,7 +4553,7 @@ fn devLoop(s: *Sink, ms: i64) void {
 
 /// The steps that change nothing and have no `=` line.
 fn quietStep(verb: []const u8) bool {
-    for ([_][]const u8{ "dump", "render", "select", "caret", "dev", "local-storage", "session-storage", "expect-storage", "expect-no-storage" }) |q| if (std.mem.eql(u8, verb, q)) return true;
+    for ([_][]const u8{ "dump", "render", "select", "caret", "windows", "dev", "local-storage", "session-storage", "expect-storage", "expect-no-storage" }) |q| if (std.mem.eql(u8, verb, q)) return true;
     return false;
 }
 

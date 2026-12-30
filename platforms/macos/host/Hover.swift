@@ -16,7 +16,8 @@
 
 import AppKit
 
-/// The window's content view: the one tracking area every hover comes from.
+/// The content view of a window, a sheet or a popover: the one tracking area every hover in it
+/// comes from.
 final class ContentView: NSView {
     weak var host: Host?
 
@@ -32,20 +33,24 @@ final class ContentView: NSView {
     // A spec run is driven by its steps alone (`move`, `hover`, `leave`),
     // never by wherever the person's pointer happens to be.
     private var live: Bool { !Host.scripted }
-    /// Hover is the main window's: the content of a sheet (Dialogs.swift) sends none.
-    private var main: Bool { window === host?.window }
+    /// The window it is in, when that is one of the host's (MS-W2: each window, sheet and
+    /// popover) and no sheet is over it.
+    private var hosting: NSWindow? {
+        guard let window, window.attachedSheet == nil, host?.hostsPointer(window) == true else { return nil }
+        return window
+    }
 
-    override func mouseMoved(with event: NSEvent) { if live && main { host?.pointer(at: event.locationInWindow, time: event.timestamp) } }
-    override func mouseEntered(with event: NSEvent) { if live && main { host?.pointer(at: event.locationInWindow, time: event.timestamp) } }
-    override func mouseExited(with event: NSEvent) { if live && main { host?.pointerLeft() } }
+    override func mouseMoved(with event: NSEvent) { if live, let w = hosting { host?.pointer(at: event.locationInWindow, in: w, time: event.timestamp) } }
+    override func mouseEntered(with event: NSEvent) { if live, let w = hosting { host?.pointer(at: event.locationInWindow, in: w, time: event.timestamp) } }
+    override func mouseExited(with event: NSEvent) { if live && hosting != nil { host?.pointerLeft() } }
 }
 
 extension Host {
     static let scripted = driven
 
-    /// The pointer is at `point`, in window coordinates, moved by an event
-    /// at `time` (`systemUptime`; a driven move is now).
-    func pointer(at point: NSPoint, time: Double = Bench.now()) {
+    /// The pointer is at `point`, in the coordinates of `window`, moved by an
+    /// event at `time` (`systemUptime`; a driven move is now).
+    func pointer(at point: NSPoint, in window: NSWindow, time: Double = Bench.now()) {
         bench?.moved(time)
         // The pointer is captured or locked: its moves go to one element, and no chain changes (Pointer.swift).
         if pointers.lock != nil || pointers.held.values.contains(where: { $0.capture != nil }) { return }

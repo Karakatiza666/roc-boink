@@ -33,7 +33,7 @@ const headers = {
   macos: 'examples/macos/counter/app.roc',
   mobile: 'tutorial/phone/01-first-app/app.roc',
 };
-// The element around a part of a file; a `<window>` has none.
+// The element around a part of a file; a `<window>` has none, nor do windows in a block (`{#each}`).
 const around = { dvui: 'column', macos: 'vstack', mobile: 'column' };
 const work = `.samples/${process.pid}`;
 const appOf = (group) => {
@@ -101,7 +101,7 @@ for (const file of files) {
 const total = jobs.length;
 function wrap(group, code) {
   const tag = around[group] ?? 'div';
-  return /^\s*<window\b/.test(code) ? code : `<${tag}>\n${code}\n</${tag}>`;
+  return /^\s*(\{#[^}]*\}\s*)*<window\b/.test(code) ? code : `<${tag}>\n${code}\n</${tag}>`;
 }
 const next = async () => {
   for (let j; (j = jobs.shift()); ) {

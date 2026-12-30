@@ -198,6 +198,8 @@ final class Node {
     var leaving = false
     /// Whether the node is in the host's `dirty` list.
     var marked = false
+    /// A `window`'s `tabbingIdentifier`: the template and proto it was cloned from.
+    var tabGroup: String?
     /// The children, in order.
     private(set) var children: [Node] = []
     var view: NSView?
@@ -348,8 +350,12 @@ final class Page: NSObject, NSWindowDelegate {
     func windowDidChangeScreen(_ note: Notification) { DispatchQueue.main.async { self.host?.refit() } }
     func windowDidBecomeMain(_ note: Notification) { host?.windowActivated(self, true) }
     func windowDidResignMain(_ note: Notification) { host?.windowActivated(self, false) }
-    // A `menu-bar` of a window counts while that window is the key window (Menus.swift).
-    func windowDidBecomeKey(_ note: Notification) { host?.syncMenuBar() }
+    // A `menu-bar` of a window counts while that window is the key window (Menus.swift), and so
+    // does a `shortcut` (Shortcuts.swift).
+    func windowDidBecomeKey(_ note: Notification) {
+        host?.raise(self)
+        host?.syncMenuBar()
+    }
     func windowDidResignKey(_ note: Notification) { host?.syncMenuBar() }
     func windowDidMiniaturize(_ note: Notification) { host?.reportState(self) }
     func windowDidDeminiaturize(_ note: Notification) { host?.reportState(self) }
@@ -383,6 +389,9 @@ final class Host: NSObject, NSTextFieldDelegate {
     var window: NSWindow { main.window }
     var page: NSScrollView { main.page }
     var document: FlippedView { main.document }
+    /// The pages in the order their windows came to the front: the last one still open and
+    /// visible is the key window (`keyPage`, Windows.swift).
+    var raised: [Page] = []
     /// Set while `sync` lays the pages out: a window event then is queued (`post`).
     var syncing = false
     /// The root container: node handle 0, the window's content.
@@ -496,6 +505,8 @@ final class Host: NSObject, NSTextFieldDelegate {
     /// (Windows.swift), so that the run goes on.
     var takeQuitReply: ((Bool) -> Void)?
     var takeDiscardedClose: ((Page) -> Void)?
+    /// A spec run takes the end of the app when its last `<window>` goes (Windows.swift).
+    var takeAppEnd: (() -> Void)?
     #endif
 
     init(window: NSWindow) {

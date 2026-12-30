@@ -23,7 +23,7 @@ init! = |_args, _ctx| { name: "", plan: "Free", news: False, volume: 40 }
 </vstack>
 ```
 
-The root is one element, usually a stack. There is no `<window>` element, because the app has one window, which takes its size from the content. `<boink:title>` sets its title.
+The root is one element, usually a stack. Then the app has one window, which takes its size from the content. `<boink:title>` sets its title. A `<window>` element gives the app a window of its own, and several of them give it several windows ([windows](/docs/macos/windows)).
 
 ## Elements
 

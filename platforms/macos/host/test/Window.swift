@@ -18,11 +18,20 @@
 //                       window closes, so the transcript is written first and the last line,
 //                       `close: the app terminates`, comes from the app's willTerminate
 //                       notification; still running 5 s later is a failed step
+//     windows           the windows in mount order (MS-W2), as the Linux test host prints them:
+//                       `windows N`, then `window I "TITLE"` with the words `main`, `key`,
+//                       `closable`, `edited`, `hidden`; the frame and the tab group of each go to
+//                       stderr. Two windows on the screen at one top-left fail the step (the
+//                       `system` position cascades), and so do two windows of one template element
+//                       in different tab groups
+//     close-window I    the close button of window I (`performClose`); the transcript has what
+//                       the host did (`close: event`, `close: ask "..."`, `close: closed`)
 
 import AppKit
+import BoinkEngine
 
 extension StepRun {
-    static let windowVerbs: Set<String> = ["keyloop", "resize", "fullscreen", "close"]
+    static let windowVerbs: Set<String> = ["keyloop", "resize", "fullscreen", "close", "windows", "close-window"]
     static let maxKeyLoop = 64
 
     /// Run `w` if it is a window step; false for any other verb.
@@ -40,6 +49,12 @@ extension StepRun {
         case "close":
             if w.count != 1 { throw Stop.bad }
             try closeWindow()
+        case "windows":
+            if w.count != 1 { throw Stop.bad }
+            try listWindows()
+        case "close-window":
+            guard w.count == 2, let at = Int(w[1]) else { throw Stop.bad }
+            try closeWindow(at)
         default:
             return false
         }
@@ -154,6 +169,73 @@ extension StepRun {
         _ = waitFor(5) { false }
         out.line("FAIL: close: the app still runs 5 s after performClose (window visible \(host.window.isVisible))")
         throw Stop.failed
+    }
+}
+
+extension StepRun {
+    /// `windows`: the windows in mount order, and the checks of their places and tab groups.
+    func listWindows() throws {
+        let all = host.windowPages
+        let key = host.keyPage
+        out.line("windows \(all.count)")
+        for (i, page) in all.enumerated() {
+            var words = ""
+            if i == 0 { words += " main" }
+            if page === key { words += " key" }
+            if page.window.styleMask.contains(.closable) { words += " closable" }
+            if page.window.isDocumentEdited { words += " edited" }
+            if !page.window.isVisible { words += " hidden" }
+            out.put("  window \(i) ")
+            out.quoted(page.window.title)
+            out.line(words)
+            let f = page.window.frame
+            fputs("boink-macos: window \(i): frame \(Int(f.minX)) \(Int(f.maxY)) \(Int(f.width))x\(Int(f.height)), tab group \(page.window.tabbingIdentifier)\n", __stderrp)
+        }
+        let shown = all.filter { $0.window.isVisible && $0.node != nil }
+        for (i, a) in shown.enumerated() {
+            for b in shown[(i + 1)...] {
+                if a.window.frame.origin.x == b.window.frame.origin.x && a.window.frame.maxY == b.window.frame.maxY {
+                    out.line("FAIL: windows: \"\(a.window.title)\" and \"\(b.window.title)\" open at one top-left")
+                    throw Stop.failed
+                }
+                if a.node?.tabGroup == b.node?.tabGroup && a.window.tabbingIdentifier != b.window.tabbingIdentifier {
+                    out.line("FAIL: windows: \"\(a.window.title)\" and \"\(b.window.title)\" are of one element and not in one tab group")
+                    throw Stop.failed
+                }
+            }
+        }
+    }
+
+    /// `close-window I`: the close button of window I (`performClose`, Windows.swift
+    /// `closeAsked`), with the action of engine/lifecycle.zig as the Linux test host prints it.
+    func closeWindow(_ at: Int) throws {
+        let all = host.windowPages
+        guard at >= 0, at < all.count else {
+            out.line("FAIL: close-window \(at): \(all.count) windows are open")
+            throw Stop.failed
+        }
+        let page = all[at]
+        guard page.window.styleMask.contains(.closable) else {
+            out.line("FAIL: close-window \(at): the window has no close button")
+            throw Stop.failed
+        }
+        if host.holdsLostText(page.window) || host.holdsModal(page.window) {
+            out.line("close: held by a sheet")
+            return
+        }
+        let flags = host.windowFlags(page, main: page === host.main)
+        switch boink_engine_close_action(flags, boink_engine_leave_guards()) {
+        case UInt32(BOINK_CLOSE_EVENT):
+            out.line("close: event")
+        case UInt32(BOINK_CLOSE_ASK):
+            out.line("close: ask \"\(DiscardQuestion.message)\"")
+        default:
+            // The app ends inside the close: what the steps wrote is out first.
+            out.line("close: the app ends")
+            out.flush()
+        }
+        page.window.performClose(nil)
+        host.drain()
     }
 }
 

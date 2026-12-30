@@ -97,10 +97,10 @@ extension Host {
         !modals.isEmpty && headModal(on: surface(of: n)) != nil
     }
 
-    /// The topmost dialog or sheet of the main window.
+    /// The topmost dialog or sheet of the key window (Windows.swift `keyPage`).
     func frontModal() -> Modal? {
         var front: Modal?
-        var on = mainSurface
+        var on = keyPage.node ?? root
         while let modal = headModal(on: on) {
             front = modal
             on = modal.node
@@ -108,8 +108,9 @@ extension Host {
         return front
     }
 
-    /// The window that takes the keys and new panels: the topmost sheet or alert of the main window.
-    var frontWindow: NSWindow { frontModal()?.window ?? window }
+    /// The window that takes the keys and new panels: the topmost sheet or alert of the key
+    /// window, else the key window.
+    var frontWindow: NSWindow { frontModal()?.window ?? keyPage.window }
 
     /// Whether a dialog or sheet is up on `window`, so it does not close.
     func holdsModal(_ window: NSWindow) -> Bool {

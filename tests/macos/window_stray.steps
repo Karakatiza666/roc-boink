@@ -1,0 +1,7 @@
+# tests/macos/window_stray on the Linux test host (zig build macos-linux-test, MS-W2): a text
+# outside every window, beside a mounted window, is a host stop with its sentence (exit 3), as in
+# Windows.swift `stopOutsideWindows`. Part 2 opened last, so it is the key window: its
+# Command-T adds the text.
+start
+windows
+press "cmd+t"

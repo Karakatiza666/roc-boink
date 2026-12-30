@@ -1,0 +1,14 @@
+# examples/macos/windows on the Swift test host (scripts/macos.sh windows windows, MS-W2): two note
+# windows from the `{#each}`, each an NSWindow of its own, at the cascade from the window before
+# and in one tab group (the `windows` step fails otherwise). `ctx.focus!` raises note 1, and the
+# close button of note 2 unmounts it. The `windows` and `close:` lines must equal
+# tests/macos/windows-windows.want, which the Linux test host gives for the same steps.
+start
+windows
+click button "New window"
+click button "New window"
+windows
+click button "Show note 1"
+windows
+close-window 2
+windows

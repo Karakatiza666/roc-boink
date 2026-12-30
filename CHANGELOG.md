@@ -1,5 +1,10 @@
 ## Unreleased
 
+### macOS: several windows
+
+- Each mounted `<window>` is a window, so an `{#each}` of windows gives an app several windows. The first one is the main window. The key window is the window that came to the front last: its `<shortcut>`, `<menu-bar>`, dialogs and file panels count. `ctx.focus!("#id")` brings the window of the element to the front. Windows at the `System` position cascade, and the windows of one `{#each}` merge into tabs. The app ends when its last window goes. A view outside every window is a host stop. [Windows](site/content/macos/windows.md).
+- Pointer events and hover work in a sheet and in a popover.
+
 ### macOS: dialogs and sheets
 
 - `<dialog>` (an NSAlert on its window, with `title`, `style`, `text` and 1 to 3 `button`) and `<sheet>` (a sheet window with any content) are up while they are mounted. Return, Escape and Mod+Period work, and the ones on one window wait in mount order. boink gives the warning CHILD COUNT for a written dialog with another number of buttons. [Dialogs and sheets](site/content/macos/dialogs.md).

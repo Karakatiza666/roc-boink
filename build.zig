@@ -1072,6 +1072,10 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
         .{ .name = "windows", .module = "Notes" },
         // MS-M2: menus: the menu bar, a context menu, a menu button and menu keys.
         .{ .name = "menus", .module = "Notes" },
+        // MS-W2: a view outside every window, beside a mounted window, is a host stop (exit 3).
+        .{ .name = "window_stray", .module = "Stray", .dir = "tests/macos/window_stray", .code = 3 },
+        // MS-W2: the app ends when its last window goes.
+        .{ .name = "window_end", .module = "Stray", .dir = "tests/macos/window_stray" },
         // GPU15: the GPU kinds with no libboink_gpu (status 3); with it: macos-gpu-test.
         .{ .name = "gpu-nolib", .module = "Groups", .dir = "tests/macos/gpu" },
         // F6: the frame loop with no libboink_gpu; with it: macos-gpu-test.

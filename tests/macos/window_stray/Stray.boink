@@ -1,0 +1,26 @@
+<script lang="roc">
+import core.Ctx
+
+# MS-W2 on the Linux test host. The one root is an `{#each}` whose items are a window or a text,
+# so boink cannot see that a text comes beside a window (its several-roots rule,
+# docs/BOINK_SCHEMA.md 31): Command-T in a window adds the text, and the host stops, as no
+# window shows it (tests/macos/window_stray.steps). Close unmounts a window; the app ends with
+# the last one (tests/macos/window_end.steps).
+Part : { id : U64, is_window : Bool }
+
+Model : { parts : List(Part) }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { parts: [{ id: 1, is_window: Bool.True }, { id: 2, is_window: Bool.True }] }
+</script>
+
+{#each parts as part (part.id)}
+	{#if part.is_window}
+		<window title={"Part ${part.id.to_str()}"}>
+			<button onclick={|_| parts = parts.drop_if(|p| p.id == part.id)}>Close {part.id}</button>
+			<shortcut keys={[Cmd(T)]} onkey={|_| parts = parts.append({ id: 3, is_window: Bool.False })} />
+		</window>
+	{:else}
+		<text>Outside</text>
+	{/if}
+{/each}

@@ -84,14 +84,15 @@ extension Host {
         if word == "escape" && closePopoverAsked() { return true }
         if let front = frontModal(), modalKey(front, word) { return true }
         let chorded = word.contains("cmd+") || word.contains("ctrl+")
-        // The key window is a second window or a popover; a main window behind a sheet is not it.
-        let typing = NSApp.keyWindow.flatMap { $0 === window ? nil : $0 } ?? frontWindow
+        // The key window is a popover or a panel; a window behind a sheet is not it.
+        let typing = NSApp.keyWindow.flatMap { $0 === keyPage.window ? nil : $0 } ?? frontWindow
         if !chorded, let editor = typing.firstResponder as? NSText, editor.isEditable { return false }
-        let name = Host.elementName("shortcut")
+        let name = Host.shortcutName
         var taken = false
         var events: [(UInt64, UInt32, [UInt8])] = []
         root.walk { n in
-            guard n.name == name, let keys = n.attrs["keys"], !isBlocked(n) else { return }
+            // A `shortcut` in a window applies while that window is the key window (MS-W2).
+            guard n.name == name, let keys = n.attrs["keys"], !isBlocked(n), inKeyWindow(n) else { return }
             guard keys.split(separator: " ").contains(where: { String($0) == word }) else { return }
             taken = true
             if let listener = n.listeners["key"], let block = route(n) {

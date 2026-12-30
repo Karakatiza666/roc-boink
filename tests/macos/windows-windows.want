@@ -1,0 +1,14 @@
+windows 1
+  window 0 "Untitled" main key closable
+windows 3
+  window 0 "Untitled" main closable
+  window 1 "Note 1" closable
+  window 2 "Note 2" key closable
+windows 3
+  window 0 "Untitled" main closable
+  window 1 "Note 1" key closable
+  window 2 "Note 2" closable
+close: event
+windows 2
+  window 0 "Untitled" main closable
+  window 1 "Note 1" key closable

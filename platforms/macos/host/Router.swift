@@ -99,20 +99,28 @@ extension Host {
 
     /// `ctx.focus!(selector)`: `first` or `last`, a newline and `#id` (the `id` attribute) or
     /// `[invalid]` (the `invalid` attribute is true). The first (or last) view in the tree's order
-    /// that matches and takes the focus becomes the first responder.
+    /// that matches and takes the focus becomes the first responder, or the `window` that
+    /// matches. Its window comes to the front and is the key window, unless it is hidden (MS-W2).
     func focusBySelector(_ text: String) {
         guard let nl = text.firstIndex(of: "\n") else { return }
         let last = text[..<nl] == "last"
         let selector = String(text[text.index(after: nl)...])
-        var found: NSView?
+        var found: (node: Node, view: NSView?)?
         root.walk { n in
-            guard let view = n.view, found == nil || last, Host.matches(n, selector) else { return }
+            guard found == nil || last, Host.matches(n, selector) else { return }
+            if n.name == Host.windowName {
+                found = (n, nil)
+                return
+            }
+            guard let view = n.view else { return }
             // A text area's text view is in its scroll view, a swapping secure field's field in
             // its container.
             let target = (view as? NSScrollView)?.documentView ?? (view as? SecureField)?.field ?? view
-            if target.acceptsFirstResponder { found = target }
+            if target.acceptsFirstResponder { found = (n, target) }
         }
-        if let found { _ = (found.window ?? window).makeFirstResponder(found) }
+        guard let found else { return }
+        if let page = windowPage(of: found.node), page.node?.attrs["visible"] != "false" { show(page) }
+        if let view = found.view { _ = (view.window ?? window).makeFirstResponder(view) }
     }
 
     static func matches(_ n: Node, _ selector: String) -> Bool {

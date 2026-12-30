@@ -15,7 +15,7 @@ A macOS app has the standard menu bar. You do not declare it, and it needs no co
 | Help | The search field of macOS |
 
 - The Edit menu acts on the text field or text area that has the focus.
-- Close Window closes the window. The app then ends, because it has one window.
+- Close Window closes the key window, as its close button does ([windows](/docs/macos/windows#close-and-quit)). The app ends when the main window closes.
 - A [`<shortcut>`](/docs/macos/events) takes its key before the menu. So a shortcut for Command-W runs, and the window stays open.
 - The titles of these items are in English.
 

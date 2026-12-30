@@ -1,0 +1,8 @@
+> start
+= TEMPLATE 3 PROTO 7 ATTRDEF 2 HANDLER 2 SLOT 2 CLONE 5 TEXT 2 ATTR 4 | views 6 calls 9 blocks 5
+> windows
+windows 2
+  window 0 "Part 1" main closable
+  window 1 "Part 2" key
+> press "cmd+t"
+fatal: <text> is outside every <window>: while a <window> is mounted, each view must be in one
