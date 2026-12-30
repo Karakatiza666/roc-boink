@@ -18,6 +18,7 @@
 - New: `Io.random_bytes!`, `Ctx.random_bytes!`, `Io.uuid!`, `Io.digest!`, `Io.to_hex`, `Io.digest_file_range!`, `Ctx.digest_file_range!` and `Http.file_part_body` (an upload of a part of a picked file).
 - Web: the clipboard, the random bytes, the digest of a part of a file and the upload of a part of a file work. [Clipboard](site/content/boink/clipboard.md).
 - `Io.restrict`: the media operations are in the `desktop` group; the waveform of a file is in `files`.
+- DVUI: the random bytes, the digest of a part of a file, `Http.file_body` and `Http.file_part_body` work (`file_body` failed before). A `Media` call says `not on DVUI`. In a shortcut, `mod` is Command on macOS and Control elsewhere.
 
 ### Added
 

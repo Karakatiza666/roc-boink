@@ -34,7 +34,10 @@ Reduced motion follows the system on Linux with GNOME, on Windows and on macOS. 
 | Subject | On DVUI |
 |---|---|
 | Files, processes, standard input | [There](/docs/dvui/system), not in a browser |
-| Streaming HTTP transfers and `file_body` | Not available |
+| Streaming HTTP transfers | Not available |
+| `file_body`, `file_part_body` | Work with a picked file |
+| [Clipboard](/docs/boink/clipboard) | `core.Clipboard` and `pf.Clipboard` |
+| [Microphone, camera and sound](/docs/boink/media) | Not available: each `Media` call says `not on DVUI` |
 | HTTPS with your own certificate | `BOINK_CA_FILE=cert.pem` adds it |
 | Screen readers | Not on Linux arm64 |
 | Desktop notifications | An error on Windows |
