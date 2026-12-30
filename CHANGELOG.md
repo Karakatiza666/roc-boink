@@ -9,6 +9,7 @@ Games of [rocconstein](https://github.com/Karakatiza666/rocconstein) on Boink.
 - `rocco`: a game starts with the small levels of its textures, its loads run side by side, and the large levels follow while it runs. A large level that fails is tried again. `RoccoWorker.close!` stops a physics service.
 - A web page of a game preloads the add-ons of its load and the index of its asset packs.
 - Level files: the package `rocl` reads a `.rocl` file, with an edit that reads only the items that it changes, and makes its Roc module. The plugin `plugins/rocl` does this in a build.
+- The program `rocl` for level files: `rocl check` (also `--json`), `tree`, `diff` by items and their owners, `fmt`, and `eval` for the rows of a level as bytes of the package `save`. It warns of a `turn` before the `at` of a placed prefab. Install it with `roc install rocl URL`.
 - `core.Controls` holds numbers only, and has the gamepads, touches, wheel, key labels and focus of menus. `core` has `Asset`, `Audio`, `Saves`, `TextRaster` and `Facts` on the web, DVUI, Blitz and macOS, and a game loop runs on macOS as on the other hosts.
 - Tapes: `core.Tape` records the frame loop of a web page from its first frame, with the calls of its tasks and the texts of the page. A native program, DVUI, Blitz, macOS, iOS and Android play a tape.
 - `zig build sound-tool` builds `boink-sound`, an Opus encoder for sounds. The asset plugin does not use it yet.
