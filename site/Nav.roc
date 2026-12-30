@@ -179,6 +179,8 @@ Nav :: {}.{
 				("boink/loads", "Loads and the cache"),
 				("boink/http", "HTTP"),
 				("boink/storage", "Storage"),
+				("boink/clipboard", "Clipboard"),
+				("boink/media", "Camera, microphone, playback"),
 				("boink/forms", "Forms"),
 				("boink/routing", "Routing"),
 			],

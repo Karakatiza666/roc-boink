@@ -200,6 +200,39 @@ Io(s) :: {
 	now! : Io(s) => I64
 	now! = |io| (io.call!)(5, 0, "", []).num.to_i64_wrap()
 
+	# ------------------------------------------------------------ random and digests
+
+	## `n` random bytes from the secure source of the host. `n` is at most 65536; a
+	## larger count gives no bytes.
+	random_bytes! : Io(s), U64 => List(U8)
+	random_bytes! = |io, n| (io.call!)(4, n, "", []).body
+
+	## A random UUID (version 4), as "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".
+	uuid! : Io(s) => Str
+	uuid! = |io| {
+		bytes = io.random_bytes!(16).map_with_index(
+			|b, i|
+				match i {
+					6 => b.bitwise_and(0x0f).bitwise_or(0x40)
+					8 => b.bitwise_and(0x3f).bitwise_or(0x80)
+					_ => b
+				},
+		)
+		hex = |start, len| Io.to_hex(bytes.sublist({ start, len }))
+		"${hex(0, 4)}-${hex(4, 2)}-${hex(6, 2)}-${hex(8, 2)}-${hex(10, 6)}"
+	}
+
+	## The hash of `bytes`. No bytes when the host cannot hash (a web page without https).
+	digest! : Io(s), [Sha1, Sha256, Sha384, Sha512], List(U8) => List(U8)
+	digest! = |io, alg, bytes| (io.call!)(16, 0, algorithm_name(alg), bytes).body
+
+	## Lowercase hex of `bytes`.
+	to_hex : List(U8) -> Str
+	to_hex = |bytes| {
+		digits = "0123456789abcdef".to_utf8()
+		Str.from_utf8_lossy(bytes.fold([], |acc, b| acc.append(digits.get((b // 16).to_u64()) ?? '0').append(digits.get((b % 16).to_u64()) ?? '0')))
+	}
+
 	# ------------------------------------------------------------ storage
 
 	## Read `stored`: its value, or why there is none (`Missing`, `Invalid`, `Failed`).
@@ -301,6 +334,11 @@ Io(s) :: {
 	## The hash of the picked file `file` (`Sha1`, `Sha256`, `Sha384`, `Sha512`).
 	digest_file! : Io(s), [Sha1, Sha256, Sha384, Sha512], U32 => Try(List(U8), [Canceled, Gone, Unreadable(Str), TooLarge(U64)])
 	digest_file! = |io, alg, file| file_bytes((io.call!)(81, file.to_u64(), algorithm_name(alg), []))
+
+	## The hash of at most `len` bytes of the picked file `file` from byte `start`, for an
+	## upload in parts (`Http.file_part_body`).
+	digest_file_range! : Io(s), [Sha1, Sha256, Sha384, Sha512], U32, U64, U64 => Try(List(U8), [Canceled, Gone, Unreadable(Str), TooLarge(U64)])
+	digest_file_range! = |io, alg, file, start, len| file_bytes((io.call!)(81, file.to_u64(), "${algorithm_name(alg)}\t${start.to_str()}\t${len.to_str()}", []))
 
 	## Save `bytes` as a file the user places: `name` is the suggested name. `Saved`
 	## gives where it went (the web gives the name: a download has no answer, so it
@@ -425,8 +463,9 @@ Io(s) :: {
 	## What a narrowed `Io` may do (`restrict`): `net` HTTP and WebSockets,
 	## `stdio` standard input and output and `exit!`, `files` the file system and
 	## picked files, `storage` local and session storage, `processes` child
-	## processes, `desktop` the clipboard, opening URLs, notifications,
-	## environment variables. Time, the model and starting tasks are always allowed.
+	## processes, `desktop` the clipboard, the microphone and camera, sounds, opening
+	## URLs, notifications, environment variables. Time, random bytes, digests, the model
+	## and starting tasks are always allowed.
 	Allow : { net : Bool, stdio : Bool, files : Bool, storage : Bool, processes : Bool, desktop : Bool }
 
 	## An `Io` that can do only what `allow` says: a denied operation answers
@@ -506,19 +545,20 @@ finish! = |io, result|
 	}
 
 # The kind groups of `restrict` (DESIGN.md 5.3): 1, 19 to 28 and 105 to 109 (HTTP
-# transfers) net; 10, 11, 15 stdio; 30 to 39 and 80 to 89 files; 70 to 79 storage;
-# 40 to 47 desktop; 50 to 59 processes; the rest (time, keys, the model, tasks) always.
+# transfers) net; 10, 11, 15 stdio; 30 to 39, 80 to 89 and 166 (the waveform of a file)
+# files; 70 to 79 storage; 40 to 47 and 160 to 179 (media, but 168, the permission state)
+# desktop; 50 to 59 processes; the rest (time, keys, the model, tasks) always.
 allowed : Io.Allow, U32 -> Bool
 allowed = |allow, kind|
 	if kind == 1 or (kind >= 19 and kind <= 28) or (kind >= 105 and kind <= 109) {
 		allow.net
 	} else if kind == 10 or kind == 11 or kind == 15 {
 		allow.stdio
-	} else if (kind >= 30 and kind <= 39) or (kind >= 80 and kind <= 89) {
+	} else if (kind >= 30 and kind <= 39) or (kind >= 80 and kind <= 89) or kind == 166 {
 		allow.files
 	} else if kind >= 70 and kind <= 79 {
 		allow.storage
-	} else if kind >= 40 and kind <= 47 {
+	} else if (kind >= 40 and kind <= 47) or (kind >= 160 and kind <= 179 and kind != 168) {
 		allow.desktop
 	} else if kind >= 50 and kind <= 59 {
 		allow.processes
