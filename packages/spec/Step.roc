@@ -704,6 +704,7 @@ Step := [
 			(Android, Press({ code, composing, altgraph, .. })) if code != "" or composing or altgraph => Ok("the Android test host presses a chord at the shortcuts (a declared <shortcut>); :code, :composing and :altgraph are options of the key events of the web, Blitz and spec runners")
 			(Android, ExpectReact(_)) => Ok("the Android test host reads no reactivity counters yet (RT1b: native, web, blitz, dvui and dvui-walk)")
 			(Android, ExpectAppKit(_)) => Ok("a count of AppKit views: the macOS runner reads it")
+			(Android, ExpectRect(_)) => Ok("the place of an AppKit view: the macOS runner reads it")
 			(Android, s) if !Step.macos_runs(s) => Ok("the Android test host does not read it")
 			(DvuiWalk, s) if !Step.dvui_walk_runs(s) => Ok(Step.not_yet(s, "DVUI walk"))
 			_ => Err(Runs)
@@ -808,6 +809,8 @@ Step := [
 			Ime(_) => Bool.True
 			StubHttp(_) | StubHttpReject(_) | RunEffect(_) | ExpectPendingEffects(_) => Bool.True
 			Frame(_) | StepSource(_) | ExpectSurfaces(_) | ExpectScene(_, _) => Bool.True
+			# The place of an element (MC-S15): the Mac runner alone, the Linux test host has no layout.
+			ExpectRect(_) => Bool.True
 			Menu(_) | ContextMenu(_, _) | MenuButton(_, _) | ExpectMenuItem(_) => Bool.True
 			# The close guard and the quit (MS-L1): the close of the main window and its outcome.
 			CloseWindow | ExpectHeld(_) | Quit | AnswerQuestion(_) | ExpectQuit(_) => Bool.True

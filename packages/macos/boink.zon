@@ -54,6 +54,8 @@
         .{ .name = "vstack", .attrs = .{ "spacing", "padding", "align", "distribution", "aria-label" }, .swap = true, .disclose = true, .doc = "a vertical NSStackView" },
         .{ .name = "hstack", .attrs = .{ "spacing", "padding", "align", "distribution", "aria-label" }, .swap = true, .disclose = true, .doc = "a horizontal NSStackView" },
         .{ .name = "form", .attrs = .{ "spacing", "padding", "align" }, .swap = true, .doc = "a vertical stack; Return or its submit button sends submit" },
+        .{ .name = "flow", .attrs = .{ "spacing", "line-spacing", "padding", "align" }, .swap = true, .doc = "children from the leading edge to the trailing edge, onto a new line where the width ends" },
+        .{ .name = "grid", .attrs = .{ "columns", "spacing", "padding" }, .swap = true, .doc = "equal-width columns, each row as tall as its tallest cell" },
         .{ .name = "box", .attrs = .{ "fill", "border", "radius", "shadow", "material", "gradient", "padding" }, .doc = "a rounded fill and border around one child" },
         .{ .name = "scroll", .attrs = .{ "opening-height", "opening-width", "axis", "spacing", "padding" }, .doc = "an NSScrollView around a stack along its `axis` (vertical by default)" },
         // A table element: each child is one NSTableView row, so each item of an `{#each}`
@@ -630,6 +632,9 @@
         .{ .name = "align", .tag = "form", .value = "Mac.horizontal_align_word({value})", .module = "macos.Mac", .words = .{ "leading", "center", "trailing", "fill" }, .doc = "Mac.HorizontalAlign: Leading, Center, Trailing, Fill" },
         .{ .name = "align", .tag = "hstack", .value = "Mac.vertical_align_word({value})", .module = "macos.Mac", .words = .{ "top", "center", "bottom", "first-baseline", "fill" }, .doc = "Mac.VerticalAlign: Top, Center, Bottom, FirstBaseline, Fill" },
         .{ .name = "align", .tag = "row", .value = "Mac.vertical_align_word({value})", .module = "macos.Mac", .words = .{ "top", "center", "bottom", "first-baseline", "fill" }, .doc = "Mac.VerticalAlign: Top, Center, Bottom, FirstBaseline, Fill" },
+        .{ .name = "align", .tag = "flow", .value = "Mac.horizontal_align_word({value})", .module = "macos.Mac", .words = .{ "leading", "center", "trailing", "fill" }, .doc = "Mac.HorizontalAlign: Leading, Center, Trailing, Fill (as Leading)" },
+        .{ .name = "line-spacing", .value = "U32.to_str({value})", .doc = "U32, points" },
+        .{ .name = "columns", .value = "Mac.columns_word({value})", .module = "macos.Mac", .doc = "Mac.Columns: Fixed(n), AtLeast(points)" },
         .{ .name = "distribution", .value = "Mac.distribution_word({value})", .module = "macos.Mac", .words = .{ "gravity", "fill", "fill-equally", "fill-proportionally", "equal-spacing", "equal-centering" }, .doc = "Mac.Distribution: Gravity, Fill, FillEqually, FillProportionally, EqualSpacing, EqualCentering" },
         .{ .name = "fill", .value = "Mac.color_word({value})", .module = "macos.Mac", .doc = "Mac.Color: Label, Accent, ControlBackground, Red, ..., Adaptive({ light, dark })" },
         .{ .name = "color", .value = "Mac.color_word({value})", .module = "macos.Mac", .doc = "Mac.Color: Label, Accent, ControlBackground, Red, ..., Adaptive({ light, dark })" },

@@ -975,6 +975,19 @@ extension StepRun {
             guard let got = n.attrs[name] else { throw fail("no attribute \"\(name)\"") }
             try expectStr(got, try text1(args, 1))
             return
+        case "expect-rect":
+            // X Y W H of the element's view in the window's content, from its top left, in points.
+            guard args.count == 4 else { throw Stop.bad }
+            let want = args.compactMap { Double($0) }
+            guard want.count == 4 else { throw Stop.bad }
+            guard let view = n.view, let content = view.window?.contentView else { throw fail("\(StepRun.tag(n)) is not on screen") }
+            let frame = view.convert(view.bounds, to: content)
+            let top = content.isFlipped ? Double(frame.origin.y) : Double(content.bounds.size.height - frame.origin.y - frame.size.height)
+            let got = [Double(frame.origin.x), top, Double(frame.size.width), Double(frame.size.height)]
+            if zip(got, want).contains(where: { abs($0 - $1) > 0.5 }) {
+                throw fail("the rect is \(got.map { Host.decimal($0) }.joined(separator: " "))")
+            }
+            return
         case "expect-no-attr":
             guard args.count == 1 else { throw Stop.bad }
             let name = try text1(args, 0)

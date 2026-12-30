@@ -3,6 +3,9 @@
 ### macOS: toolbar
 
 - New elements `<toolbar>`, `<toolbar-button>`, `<toolbar-menu>`, `<toolbar-search>` (with `bind:value`), `<toolbar-space>` and `<toolbar-toggle>`: the toolbar of a window. While an app has a toolbar, the View menu has Show Toolbar, and a search field adds Edit > Find.... Example: `examples/macos/panes`. [Toolbar](site/content/macos/toolbar.md).
+### macOS: flow and grid
+
+- New `<flow>`: children in lines that wrap at the width. New `<grid columns={Fixed(3)}>` or `columns={AtLeast(160)}`: equal columns. Specs for macOS have `expect-rect`, which only the Mac runner checks. [Templates](site/content/macos/templates.md).
 
 ### macOS: several windows
 

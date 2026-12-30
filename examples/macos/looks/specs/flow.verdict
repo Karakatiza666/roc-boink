@@ -1,0 +1,22 @@
+test "Looks: flow and grid"
+ok 1 expect-attr css "#tags" "spacing" "8"
+ok 2 expect-attr css "#tags" "line-spacing" "8"
+ok 3 expect-attr css "#cells" "columns" "fixed:3"
+ok 4 expect-attr css "#cells" "padding" "4 4 4 4"
+ok 5 expect-attr css "#tiles" "columns" "at-least:160"
+ok 6 expect-attr css "#actions" "align" "trailing"
+ok 7 expect-text css "text" @0 "One"
+ok 8 expect-text css "text" @1 "Two"
+ok 9 expect-text css "text" @2 "Three"
+ok 10 expect-text css "text" @3 "North"
+ok 11 check label "Lift the card"
+ok 12 expect-text css "text" @3 "Four"
+ok 13 expect-visible css "#four"
+ok 14 uncheck label "Lift the card"
+ok 15 expect-text css "text" @3 "North"
+ok 16 expect-absent css "#four"
+ok 17 expect-law
+ok 18 expect-rect css "#one" 24 24 80 20
+ok 19 expect-rect css "#two" 112 24 80 20
+ok 20 expect-rect css "#three" 24 52 80 20
+passed 20 of 20
