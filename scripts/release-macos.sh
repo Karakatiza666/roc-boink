@@ -581,7 +581,7 @@ self_test() {
 	sed -n '/^	targets: {/,/^	}/p' "$w/stage/main.roc"
 	core_url=https://example.invalid/9.9.9/$(cd "$w/out-stage" && ls roc-boink-core-*.tar.zst)
 	run_case name-in-no-stub fail NM_UNDEFINED="$fx/libhost.undefined"
-	for m in stub-missing extra-stub no-header x64glibc path-core no-license no-template no-gpu-lib no-wgpu no-gpu-license no-rust-text no-media-lib no-packs-lib no-audio-lib no-audio-license no-opus-lib no-opus-license no-media-sign no-packs-license; do
+	for m in stub-missing extra-stub no-header x64glibc path-core no-license no-template no-gpu-lib no-wgpu no-gpu-license no-rust-text no-media-lib no-packs-lib no-audio-lib no-audio-license no-notices no-opus-lib no-opus-license no-media-sign no-packs-license; do
 		rm -rf "$w/m"
 		cp -R "$w/stage" "$w/m"
 		case $m in
@@ -644,6 +644,10 @@ self_test() {
 		no-audio-lib)
 			rm "$w/m/media/arm64mac/$AUDIO_LIB"
 			mutant $m "no media/arm64mac/$AUDIO_LIB"
+			;;
+		no-notices)
+			rm "$w/m/NOTICES.md"
+			mutant $m "no NOTICES.md"
 			;;
 		no-audio-license)
 			rm "$w/m/media/AUDIO-LICENSES.md"

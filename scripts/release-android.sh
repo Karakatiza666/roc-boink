@@ -323,7 +323,7 @@ android_self_test() {
 	android_self_test_gpu "$w" "$rel" "$tdir" "$boink" || rc=1
 	# Mutants of the stage: each must fail android_stage_check.
 	core_url=$(url_of roc-boink-core "$rel")
-	for m in path-core no-archive no-bti no-license no-gpu-archive no-wgpu no-gpu-license no-gpu-text; do
+	for m in path-core no-archive no-bti no-license no-notices no-gpu-archive no-wgpu no-gpu-license no-gpu-text; do
 		rm -rf "$w/m"
 		cp -r "$stage/roc-boink-android" "$w/m"
 		case $m in
@@ -339,6 +339,7 @@ android_self_test() {
 				"$bin/llvm-ar" r ../android/lib/arm64-v8a/libboink_packs.a image.o
 			) ;;
 		no-license) rm "$w/m/LICENSE-APACHE" ;;
+		no-notices) rm "$w/m/NOTICES.md" ;;
 		no-gpu-archive) rm "$w/m/android/lib/arm64-v8a/libboink_gpu.a" ;;
 		no-wgpu) rm "$w/m/android/wgpu/x86_64/libwgpu_native.so" ;;
 		no-gpu-license) rm "$w/m/android/wgpu/THIRD_PARTY_LICENSES.md" ;;
