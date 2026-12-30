@@ -4,6 +4,10 @@
 
 - Each mounted `<window>` is a window, so an `{#each}` of windows gives an app several windows. The first one is the main window. The key window is the window that came to the front last: its `<shortcut>`, `<menu-bar>`, dialogs and file panels count. `ctx.focus!("#id")` brings the window of the element to the front. Windows at the `System` position cascade, and the windows of one `{#each}` merge into tabs. The app ends when its last window goes. A view outside every window is a host stop. [Windows](site/content/macos/windows.md).
 - Pointer events and hover work in a sheet and in a popover.
+### macOS: scroll axes
+
+- `scroll` takes `axis={Mac.ScrollAxis}`: `Vertical` (the default), `Horizontal`, or `Both`, where the stack keeps its natural size and the area scrolls both ways. `opening-width` sets the width an area asks for, as `opening-height` sets its height.
+
 ### macOS: tint and fonts
 
 - `tint` colours a `button`, `link`, `checkbox`, `radio`, `slider`, `segmented` and `meter`.

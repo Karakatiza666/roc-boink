@@ -103,6 +103,19 @@ AppKit has no color for a `switch`, a `stepper` or a `progress` bar, so they tak
 
 `Packaged(name)` takes the PostScript name of a font. Put the TTF or OTF file in the app's `assets/fonts/`, with its license. `boink bundle` copies it into the app. A face has one weight, so `design` and `weight` do not change it. If no font has the name, the app shows the system font and writes one line to the log.
 
+### Scroll areas
+
+```boink
+<scroll axis={Both} opening-width={480} opening-height={240}>
+	<image symbol="star.fill" />
+</scroll>
+```
+
+| Attribute | Values |
+|---|---|
+| `axis` | `Vertical` (the default): a vertical stack, as wide as the area. `Horizontal`: a horizontal row, as tall as the area. `Both`: the stack keeps its natural size, and the area scrolls both ways |
+| `opening-width`, `opening-height` | A number of points: the size the area asks for until the window has been sized |
+
 ### Passwords
 
 ```boink
