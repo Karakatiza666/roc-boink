@@ -833,6 +833,9 @@
     .refused_directives = .{
         .{ .prefix = "play", .doc = "the html targets play keyframes with CSS. Use `animate-*` in `class`, or `@keyframes` in your stylesheet." },
     },
+    .refused_subs = .{
+        .{ .kind = "notification", .doc = "a click on a notification does not reach a web or Blitz app. macOS has `<boink:notification>`." },
+    },
     .refused_attrs = .{
         .{ .tag = "*", .attr = "pose", .doc = "the html targets animate a state with CSS. Put the values in `class` or `style` and add a transition." },
     },

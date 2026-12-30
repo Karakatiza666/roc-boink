@@ -1,5 +1,11 @@
 ## Unreleased
 
+### macOS: notifications (core `Notify`)
+
+- `core.Notify` has `post!`, `cancel!` and `permission!` (`Io` kinds 180 to 182), with `Grant.notifications`. `<boink:notification on={|r| ...}>` gives the click on a notification or on one of its actions.
+- The Linux test host runs them (`expect-host`, `host-answer "notify-permission"`, `host-event "notification-click"`). A macOS app answers `Unsupported` until the notification center of the Swift host is here.
+- The web, Blitz, DVUI and mobile schemas refuse `<boink:notification>`. [Notifications](site/content/boink/notifications.md).
+
 ### Web: `ports.js` before `init!`, and warnings in dev and check builds
 
 - The runtime takes the handlers of `ports.js` (mount option `ports`) before `init!`, so a `port_send!` in `init!` arrives. The default export runs once, after the app has mounted. A function export also answers `Await.port_call!`.
