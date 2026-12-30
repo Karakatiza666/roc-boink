@@ -69,10 +69,11 @@ pub fn encode(arena: Allocator, samples: []const i16, source_channels: u32, rate
 
     var best: ?Found = null;
     var tried: u32 = 0;
-    // Lower rates first: a sound with no treble needs no more.
-    for (rates ++ .{rate}, 0..) |r, i| {
-        const is_own = i == rates.len;
-        if (!is_own and (r * 10 > rate * 9 or try lossOfRate(arena, pieces, r) > 0.6 * target)) continue;
+    // Lower rates first: a sound with no treble needs no more. The last one is above the source.
+    for (rates ++ .{ rate, 48_000 }, 0..) |r, i| {
+        const is_lower = i < rates.len;
+        if (is_lower and (r * 10 > rate * 9 or try lossOfRate(arena, pieces, r) > 0.6 * target)) continue;
+        if (i > rates.len and !losesTreble(rate)) continue;
         for (coderRates(r)) |c| {
             const coder_rate = c orelse continue;
             for (std.enums.values(Coder)) |coder| {
@@ -83,7 +84,7 @@ pub fn encode(arena: Allocator, samples: []const i16, source_channels: u32, rate
             }
         }
         tried += 1;
-        if (tried == @as(u32, if (effort == .quick) 1 else 2)) break;
+        if (tried >= @as(u32, if (effort == .quick) 1 else 2) and (is_lower or !losesTreble(rate))) break;
     }
     var setting = if (best) |b| b.setting else Setting{ .rate = rate, .coder_rate = 48_000, .coder = .music, .bitrate = max_bitrate };
     // The parts can be easier than the whole.
@@ -140,6 +141,13 @@ fn coderRates(rate: u32) [3]?u32 {
         if (r * 11 >= rate * 10) break r;
     } else rates[rates.len - 1];
     return .{ next, if (next < 24_000) 24_000 else null, if (next < 48_000) 48_000 else null };
+}
+
+/// libopus drops the top sixth of the band at 48 kHz. A sound of 32 kHz that runs through it at that rate loses all above
+/// 13.3 kHz, so it needs a resampling to 48 kHz. At 44.1 kHz the loss starts at 18.4 kHz. Lower rates have a rate of
+/// libopus near them that keeps the whole band.
+fn losesTreble(rate: u32) bool {
+    return rate > 26_400 and rate < 40_000;
 }
 
 fn piecesOf(arena: Allocator, sound: Sound, rate: u32) Allocator.Error![]Piece {
