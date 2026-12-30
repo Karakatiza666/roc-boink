@@ -10,7 +10,10 @@
 //! | the type of such a call never resolved | the report goes when there is another error (main.zig `unresolvedToo`) |
 const std = @import("std");
 
-const told = "with this message:";
+const told = "The crash happened ";
+/// The end of the last line before the message of a crash. A blank line follows. roc writes `with
+/// this message:`, and breaks the line anywhere when it is longer than 80 columns.
+const told_end = "message:";
 
 /// The sentence of a crash that is told at the line that its message names.
 pub const item_crashed = "This item crashed when the build ran this definition:";
@@ -30,16 +33,18 @@ pub fn sameCrash(blocks: []const []const u8, gone: []bool) void {
 
 fn crashMessage(block: []const u8) ?[]const u8 {
     const at = std.mem.indexOf(u8, block, told) orelse return null;
-    return std.mem.trim(u8, block[at + told.len ..], " \r\n");
+    const end = std.mem.indexOfPos(u8, block, at, told_end ++ "\n\n") orelse return null;
+    return std.mem.trim(u8, block[end + told_end.len ..], " \r\n");
 }
 
 /// The line `line N` or `(line N)` that the message of a crash names. `body`: the report with no header.
 /// The place in the module of the crash, which roc writes before the message, does not count.
 pub fn crashLine(body: []const []const u8) ?u32 {
-    const from = for (body, 0..) |l, i| {
-        if (std.mem.endsWith(u8, std.mem.trimEnd(u8, l, " \r"), told)) break i + 1;
+    const start = crashText(body) orelse return null;
+    const message = for (body[start..], start..) |l, i| {
+        if (std.mem.endsWith(u8, std.mem.trimEnd(u8, l, " \r"), told_end)) break i + 1;
     } else return null;
-    for (body[from..]) |l| {
+    for (body[message..]) |l| {
         const word = "line ";
         var at: usize = 0;
         while (std.mem.indexOfPos(u8, l, at, word)) |p| {
@@ -54,10 +59,10 @@ pub fn crashLine(body: []const []const u8) ?u32 {
 }
 
 /// The index of the line of `body` from which the crash is told: `The crash happened in ..`.
-pub fn crashText(body: []const []const u8) usize {
+pub fn crashText(body: []const []const u8) ?usize {
     return for (body, 0..) |l, i| {
-        if (std.mem.startsWith(u8, l, "The crash happened ")) break i;
-    } else 0;
+        if (std.mem.startsWith(u8, l, told)) break i;
+    } else null;
 }
 
 /// Roc could not find the type of the value, because of an error elsewhere.
@@ -104,7 +109,12 @@ test "crashLine: the line in the message, not the place in the module" {
         try std.testing.expectEqual(r.line, crashLine(&.{ "This definition crashed.", "", place, "", r.message }));
         try std.testing.expectEqual(@as(?u32, null), crashLine(&.{ "This definition crashed.", "", r.message }));
     }
-    try std.testing.expectEqual(@as(usize, 1), crashText(&.{ "a", place }));
+    try std.testing.expectEqual(@as(?u32, 20), crashLine(&.{ "The crash happened here:", "", "view = el(\"line 3\")", "       ^^", "", "with this message:", "", "    (line 20): no" }));
+    // roc breaks a line that is longer than 80 columns.
+    for ([_][2][]const u8{ .{ "The crash happened in the module Bindings (line 60, column 5), with this", "message:" }, .{ "The crash happened in the module BindingsOf (line 60, column 15), with", "this message:" } }) |broken| {
+        try std.testing.expectEqual(@as(?u32, 26), crashLine(&.{ "This definition crashed.", "", broken[0], broken[1], "", "    input: line 26: no" }));
+    }
+    try std.testing.expectEqual(@as(?usize, 1), crashText(&.{ "a", place }));
 }
 
 test "sameCrash: only the reports with the message of an item" {
@@ -114,6 +124,14 @@ test "sameCrash: only the reports with the message of an item" {
     const plain = "── ✗ type mismatch ── app.roc:5:1\n\nNo.\n";
     var gone: [4]bool = @splat(false);
     sameCrash(&.{ use, item, other, plain }, &gone);
+    try std.testing.expectEqualSlices(bool, &.{ true, false, false, false }, &gone);
+    const here = "── ✗ compile time crash ── app.roc:7:1\n\nThe crash happened here:\n\na = b\n    ^\n\nwith this message:\n\n    line 20: no\n";
+    gone = @splat(false);
+    sameCrash(&.{ here, item, other, plain }, &gone);
+    try std.testing.expectEqualSlices(bool, &.{ true, false, false, false }, &gone);
+    const broken = "── ✗ compile time crash ── app.roc:6:1\n\nThe crash happened in the module Bindings (line 60, column 5), with this\nmessage:\n\n    line 20: no\n";
+    gone = @splat(false);
+    sameCrash(&.{ broken, item, other, plain }, &gone);
     try std.testing.expectEqualSlices(bool, &.{ true, false, false, false }, &gone);
     gone = @splat(false);
     sameCrash(&.{ use, use, other, plain }, &gone);

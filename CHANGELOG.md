@@ -18,6 +18,7 @@ Games of [rocconstein](https://github.com/Karakatiza666/rocconstein) on Boink.
 
 ### Fixed
 
+- `.rocl` files: a crash of a constant with a line in its message showed at the definition and not at that line, when roc broke the sentence before the message. An input map had this for each mistake.
 - A task that an item of an `{#each}` over a computed list starts, as `{#each rows(files, picked) as r (r.id)}` with `onclick={|_, ctx| ctx.run!(|io| open!(r.id, io))}`, refreshed only that item after its write, and the other items stayed stale. The same held for an `{#each}` with a pattern. In a page or layout of `routes/` it held for a list with `ctx.at(rows)` in its items. All items now refresh when the write reaches the source of the list.
 - macOS, iOS and Android: `io.when!` did not wake after a write of a handler or a refresh of the frame loop, only after a write of a task. It now wakes after each of them, as on the web.
 - A lambda in a handler that reads the model, as `ctx.at(likes).run!(|io, w| count!(params.id, io, w))` or `n = rows.count_if(|r| r > limit)`, now reads a value that boink takes before the statement. Before, the lambda read the model variable itself. Roc from nightly 12-27 on refuses such code, and a task of an `{#each}` item held the whole model while it waited. In the condition of a `while` such a lambda is the new error WHILE READ.

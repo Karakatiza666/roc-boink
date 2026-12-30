@@ -3737,7 +3737,7 @@ fn translate(ctx: *Ctx, st0: *const Stage, text: []const u8) ![]u8 {
         if (named_line) |n| {
             // The item, the first line of the definition that ran, and the text of the crash.
             const item = std.mem.trimEnd(u8, lineOf(boink_src, n.line), " \r");
-            try o.appendSlice(ctx.a, try std.mem.concat(ctx.a, u8, &.{ "\n\n", std.mem.trimStart(u8, item, " \t"), "\n^\n\n" ++ made_report.item_crashed ++ "\n\n", std.mem.trimEnd(u8, lineOf(boink_src, p.line), " \r"), "\n\n", try std.mem.join(ctx.a, "\n", body[made_report.crashText(body)..]) }));
+            try o.appendSlice(ctx.a, try std.mem.concat(ctx.a, u8, &.{ "\n\n", std.mem.trimStart(u8, item, " \t"), "\n^\n\n" ++ made_report.item_crashed ++ "\n\n", std.mem.trimEnd(u8, lineOf(boink_src, p.line), " \r"), "\n\n", try std.mem.join(ctx.a, "\n", body[made_report.crashText(body) orelse 0 ..]) }));
             k = end - 1;
             continue;
         }

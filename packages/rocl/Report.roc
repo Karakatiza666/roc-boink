@@ -183,11 +183,16 @@ trimmed = |lines| {
 	if (single.last() == Ok("")) single.drop_last(1) else single
 }
 
-## The text behind `with this message:`, or `""`.
+## The text behind `with this message:`, or `""`. roc breaks that line anywhere when it is longer
+## than 80 columns.
 crash_message : List(Str) -> Str
 crash_message = |body|
-	match body.find_first_index(|l| l.ends_with("with this message:")) {
-		Ok(i) => joined(trimmed(body.drop_first(i + 1)).map(Str.trim))
+	match body.find_first_index(|l| l.starts_with("The crash happened ")) {
+		Ok(start) => {
+			told = body.drop_first(start)
+			end = told.find_first_index(|l| l.ends_with("message:")) ?? told.len()
+			joined(trimmed(told.drop_first(end + 1)).map(Str.trim))
+		}
 		Err(_) => ""
 	}
 
