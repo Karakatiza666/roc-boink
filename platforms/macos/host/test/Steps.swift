@@ -145,7 +145,7 @@ final class StepRun {
     static let appkitCounters = ["makeView", "constraints", "insertRows", "removeRows", "moveRow", "reload", "stringValue", "insertAnimated", "removeAnimated", "rowsChanged", "fadeInMarked", "finishWindowed", "animatedChangeNone", "noneDelta", "noneMarks", "noneFadedOut", "insertFade", "insertSlideUp", "insertSlideDown", "insertSlideLeft", "insertSlideRight", "insertGap", "removeFade", "removeSlideUp", "removeSlideDown", "removeSlideLeft", "removeSlideRight", "removeGap", "transitionFade", "transitionPush", "transitionMoveIn", "transitionReveal", "transitionFromLeft", "transitionFromRight", "transitionFromTop", "transitionFromBottom", "swapLayerFlipped", "swapViewFlipped", "discloseShow", "discloseHide", "discloseNeighbours", "springPlay", "playStart"]
     static let maxFires = 10_000
     /// The Mac-only steps, which print their own lines and no `=` line.
-    static let quietVerbs = quietEditVerbs.union(windowVerbs).union(axVerbs).union(menuVerbs).union(["undoprobe", "tabprobe", "tabpass", "taborder"])
+    static let quietVerbs = quietEditVerbs.union(windowVerbs).union(axVerbs).union(menuVerbs).union(toolbarVerbs).union(["undoprobe", "tabprobe", "tabpass", "taborder"])
 
     let host: Host
     let out = Transcript()
@@ -387,8 +387,8 @@ final class StepRun {
         case .comment:
             break
         case .element:
-            // A menu's items are not text of the view around it.
-            if Host.holdsMenu(n) { break }
+            // A menu's items are not text of the view around it, nor a toolbar's.
+            if Host.holdsMenu(n) || n.name == Host.toolbarName { break }
             gap = true
             // Nor are a dialog's and a sheet's (Dialogs.swift), nor a popover's.
             for child in n.children where !Host.isModal(child) && child.name != Host.popoverName { textWords(child, &out, &gap) }
@@ -658,6 +658,8 @@ final class StepRun {
             if try editStep(w) { return }
             // The menu bar (Menus.swift).
             if try menuStep(w) { return }
+            // The toolbars (Toolbar.swift).
+            if try toolbarStep(w) { return }
             // The window (Window.swift) and its accessibility tree (Accessibility.swift).
             if try windowStep(w) { return }
             if try axStep(w) { return }
@@ -682,6 +684,7 @@ final class StepRun {
             } else if verb == "toggle" {
                 data = checked(n) ? "false" : "true"
             }
+            if verb == "click" && n.name == Host.toolbarButtonName { try pressToolbarButton(n); return }
             try send(n, v.event, data)
         }
     }
@@ -691,7 +694,7 @@ final class StepRun {
     /// The views of the step: elements it made that are still there and have a view.
     func views() -> Int {
         // The menu elements have no view here, but count as the Linux test host counts them.
-        probe.made.filter { n in (n.view != nil || Host.isMenuElement(n)) && n.id.map { host.nodes[$0] === n } == true }.count
+        probe.made.filter { n in (n.view != nil || Host.isMenuElement(n) || Host.isToolbarPart(n)) && n.id.map { host.nodes[$0] === n } == true }.count
     }
 
     /// The `=` line of a step.

@@ -105,8 +105,8 @@ extension Host {
         // Popovers.swift).
         if n.name == Host.windowName || n.name == Host.appName || n.name == Host.popoverName { return nil }
         if Host.isMenuElement(n) { return nil }
-        // Nor is a dialog or a sheet (Dialogs.swift).
-        if Host.isModal(n) { return nil }
+        // Nor is a dialog or a sheet (Dialogs.swift), or a toolbar (Toolbar.swift).
+        if Host.isModal(n) || Host.isToolbarPart(n) { return nil }
         guard n.name == "ui-hover" else { return n }
         return n.children.lazy.filter { $0.name != nil }.compactMap(self.shownNode).first
     }

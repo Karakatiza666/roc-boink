@@ -132,6 +132,7 @@ Nav :: {}.{
 				("macos/templates", "AppKit elements"),
 				("macos/events", "AppKit events"),
 				("macos/menus", "Menu bar"),
+				("macos/toolbar", "Toolbar"),
 				("macos/windows", "Windows"),
 				("macos/dialogs", "Dialogs and sheets"),
 				("macos/lazy-lists", "Lazy lists"),

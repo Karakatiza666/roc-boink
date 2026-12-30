@@ -121,6 +121,14 @@
         .{ .name = "menu-item", .attrs = .{ "keys", "enabled", "checked", "icon", "standard", "aria-label" }, .doc = "an NSMenuItem titled by its text; sends click when it is chosen or its keys are pressed" },
         .{ .name = "context-menu", .doc = "the menu of a secondary click on its parent's view; no view" },
         .{ .name = "menu-button", .attrs = .{ "title", "icon", "enabled", "bezel", "size", "title-display", "aria-label" }, .doc = "a pull-down NSPopUpButton with a fixed title; its children are its menu" },
+        // MS-TB1 (design 0010 mac-shell 3.6): the toolbar of its window. The elements have no
+        // view: the host makes an NSToolbar and its items from them.
+        .{ .name = "toolbar", .attrs = .{ "style", "display" }, .doc = "the NSToolbar of its window while it is mounted (one for each window); no view" },
+        .{ .name = "toolbar-button", .attrs = .{ "key", "icon", "enabled", "aria-label" }, .doc = "an NSToolbarItem button titled by its text; sends click" },
+        .{ .name = "toolbar-menu", .attrs = .{ "key", "icon", "title", "enabled" }, .doc = "an NSMenuToolbarItem with a fixed `title`; its children are its menu" },
+        .{ .name = "toolbar-search", .attrs = .{ "key", "value", "placeholder", "aria-label" }, .doc = "an NSSearchToolbarItem (at most one in a toolbar); sends input, and submit on Return; turns on Edit > Find..." },
+        .{ .name = "toolbar-space", .attrs = .{"kind"}, .doc = "a gap of a toolbar, or the edge of a pane" },
+        .{ .name = "toolbar-toggle", .attrs = .{"pane"}, .doc = "AppKit's button that shows and hides a pane" },
         .{ .name = "popover", .attrs = .{ "edge", "aria-label" }, .doc = "an NSPopover at the element around it, while mounted; its children are its content (a vertical stack); sends close (Escape, a click outside)" },
     },
     // MS-W1: the top-level elements of an app (docs/BOINK_SCHEMA.md 31). A template with several
@@ -140,10 +148,17 @@
         .{ .tag = "tabs", .kids = .{"tab"}, .doc = "Each child of a `<tabs>` is a `<tab>`." },
         // MS-M2: menus hold only menu items, submenus and dividers.
         .{ .tag = "menu-bar", .kids = .{"menu"}, .doc = "A menu bar holds menus." },
-        .{ .tag = "menu", .parents = .{ "menu-bar", "menu", "context-menu", "menu-button" }, .kids = .{ "menu-item", "menu", "divider" }, .doc = "A menu is in a menu bar, a menu, a context menu or a menu button, and holds menu items, submenus and dividers." },
-        .{ .tag = "menu-item", .parents = .{ "menu", "context-menu", "menu-button" }, .doc = "A menu item is a choice of a menu." },
+        .{ .tag = "menu", .parents = .{ "menu-bar", "menu", "context-menu", "menu-button", "toolbar-menu" }, .kids = .{ "menu-item", "menu", "divider" }, .doc = "A menu is in a menu bar, a menu, a context menu, a menu button or a toolbar menu, and holds menu items, submenus and dividers." },
+        .{ .tag = "menu-item", .parents = .{ "menu", "context-menu", "menu-button", "toolbar-menu" }, .doc = "A menu item is a choice of a menu." },
         .{ .tag = "context-menu", .kids = .{ "menu-item", "menu", "divider" }, .doc = "A context menu holds menu items, submenus and dividers." },
         .{ .tag = "menu-button", .kids = .{ "menu-item", "menu", "divider" }, .doc = "A menu button holds menu items, submenus and dividers." },
+        // MS-TB1: a toolbar holds only its items, on a window (not in a sheet or popover).
+        .{ .tag = "toolbar", .kids = .{ "toolbar-button", "toolbar-menu", "toolbar-search", "toolbar-space", "toolbar-toggle" }, .not_within = .{ "sheet", "popover" }, .count = .{ .tag = "toolbar-search", .min = 0, .max = 1 }, .doc = "A toolbar is on a window, and holds toolbar buttons, menus, a search field, spaces and pane toggles." },
+        .{ .tag = "toolbar-button", .parents = .{"toolbar"}, .doc = "A toolbar button is an item of a toolbar." },
+        .{ .tag = "toolbar-menu", .parents = .{"toolbar"}, .kids = .{ "menu-item", "menu", "divider" }, .doc = "A toolbar menu is an item of a toolbar, and holds menu items, submenus and dividers." },
+        .{ .tag = "toolbar-search", .parents = .{"toolbar"}, .doc = "A toolbar search is an item of a toolbar." },
+        .{ .tag = "toolbar-space", .parents = .{"toolbar"}, .doc = "A toolbar space is an item of a toolbar." },
+        .{ .tag = "toolbar-toggle", .parents = .{"toolbar"}, .doc = "A toolbar toggle is an item of a toolbar." },
     },
     // The frame: every element (upstream `frame_attrs`).
     .attributes = .{ "width", "height", "squeeze", "id", "tooltip" },
@@ -200,6 +215,11 @@
         .{ .tag = "menu", .events = .{"click"}, .doc = "`onclick` on a `<menu>` is never sent: opening a menu is not a choice. Put the handler on a `<menu-item>` in it." },
         .{ .tag = "context-menu", .events = .{"click"}, .doc = "`onclick` on a `<context-menu>` is never sent: opening a menu is not a choice. Put the handler on a `<menu-item>` in it, or `oncontextmenu` on its parent." },
         .{ .tag = "menu-button", .events = .{"click"}, .doc = "`onclick` on a `<menu-button>` is never sent: a click opens its menu. Put the handler on a `<menu-item>` in it." },
+        .{ .tag = "toolbar", .events = .{"click"}, .doc = "`onclick` on a `<toolbar>` is never sent: a toolbar is not a control. Put the handler on a `<toolbar-button>` in it." },
+        .{ .tag = "toolbar-menu", .events = .{"click"}, .doc = "`onclick` on a `<toolbar-menu>` is never sent: a click opens its menu. Put the handler on a `<menu-item>` in it." },
+        .{ .tag = "toolbar-search", .events = .{"click"}, .doc = "`onclick` on a `<toolbar-search>` is never sent: it sends `input` and `submit`. Read the value with `bind:value` or `oninput={|v| ...}`." },
+        .{ .tag = "toolbar-space", .events = .{"click"}, .doc = "`onclick` on a `<toolbar-space>` is never sent: a space is not a control." },
+        .{ .tag = "toolbar-toggle", .events = .{"click"}, .doc = "`onclick` on a `<toolbar-toggle>` is never sent: AppKit shows and hides the pane itself." },
     },
     // EV5: the typed events, as html's (`import core.Input`): the pointer events and clicks are an
     // `Input.PointerEvent`, the wheel an `Input.WheelEvent`, `hover` and `lock` a `Bool`. An
@@ -383,6 +403,7 @@
         .{ .name = "value", .tag = "text-field", .hole = 12, .event = "input", .doc = "two-way: the text and an input handler" },
         .{ .name = "value", .tag = "text-area", .hole = 12, .event = "input", .doc = "two-way: the text and an input handler" },
         .{ .name = "value", .tag = "search-field", .hole = 12, .event = "input", .doc = "two-way: the text and an input handler" },
+        .{ .name = "value", .tag = "toolbar-search", .hole = 12, .event = "input", .doc = "two-way: the text and an input handler" },
         .{ .name = "value", .tag = "combo-box", .hole = 12, .event = "input", .doc = "two-way: the text (typed or picked) and an input handler" },
         .{ .name = "value", .tag = "editable-text", .hole = 12, .event = "change", .doc = "two-way: the text, written when an edit is committed" },
         .{ .name = "value", .tag = "token-field", .types = .{.list}, .hole = 12, .import = "import macos.Mac", .value = "Mac.choices_word({value})", .event = "change", .decode = "Mac.tokens({ev})", .doc = "two-way: the list of tokens (`List(Str)`) and a change handler" },
@@ -735,6 +756,11 @@
         .{ .name = "standard", .tag = "menu-item", .value = "Mac.standard_item_word({value})", .module = "macos.Mac", .words = .{ "about", "settings", "quit", "hide", "hide-others", "show-all", "close", "minimize", "zoom", "full-screen", "bring-all-to-front", "undo", "redo", "cut", "copy", "paste", "delete", "select-all" }, .doc = "Mac.StandardItem: About, Settings, Quit, Hide, HideOthers, ShowAll, Close, Minimize, Zoom, FullScreen, BringAllToFront, Undo, Redo, Cut, Copy, Paste, Delete, SelectAll" },
         .{ .name = "bezel", .tag = "menu-button", .value = "Mac.bezel_word({value})", .module = "macos.Mac", .words = .{ "push", "flexible-push", "toolbar", "accessory-bar", "badge", "circular", "small-square", "borderless" }, .doc = "Mac.Bezel: Push, FlexiblePush, Toolbar, AccessoryBar, Badge, Circular, SmallSquare, Borderless" },
         .{ .name = "edge", .tag = "popover", .value = "Mac.edge_word({value})", .module = "macos.Mac", .words = .{ "top", "bottom", "leading", "trailing" }, .doc = "Mac.Edge: Top, Bottom, Leading, Trailing: the side of the element the popover prefers (Bottom)" },
+        // MS-TB1: a toolbar's look, the kind of a space and the pane of a toggle.
+        .{ .name = "style", .tag = "toolbar", .value = "Mac.toolbar_style_word({value})", .module = "macos.Mac", .words = .{ "automatic", "unified", "unified-compact", "expanded" }, .doc = "Mac.ToolbarStyle: Automatic, Unified, UnifiedCompact, Expanded" },
+        .{ .name = "display", .tag = "toolbar", .value = "Mac.toolbar_display_word({value})", .module = "macos.Mac", .words = .{ "standard", "icon-only", "icon-and-label", "label-only" }, .doc = "Mac.ToolbarDisplay: Standard, IconOnly, IconAndLabel, LabelOnly" },
+        .{ .name = "kind", .tag = "toolbar-space", .value = "Mac.toolbar_space_word({value})", .module = "macos.Mac", .words = .{ "fixed", "flexible", "sidebar-edge", "inspector-edge" }, .doc = "Mac.ToolbarSpace: Fixed, Flexible, SidebarEdge, InspectorEdge" },
+        .{ .name = "pane", .tag = "toolbar-toggle", .value = "Mac.pane_word({value})", .module = "macos.Mac", .words = .{ "sidebar", "inspector" }, .doc = "Mac.Pane: Sidebar, Inspector" },
         // C4: the shortcuts of a `shortcut` element (docs/BOINK_SCHEMA.md 21.2).
         .{ .name = "keys", .value = "Mac.keys_word({value})", .module = "macos.Mac", .doc = "List(Mac.Shortcut): Cmd(N), CmdShift(Z), Plain(Escape), With([Control, Option], K)" },
     },

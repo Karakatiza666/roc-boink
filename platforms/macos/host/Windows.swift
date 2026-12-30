@@ -118,7 +118,7 @@ extension Host {
     private func stopOutsideWindows() {
         let tops = root.children.flatMap { $0.name == Host.appName ? $0.children : [$0] }
         for n in tops {
-            guard let name = n.name, name != Host.shortcutName, shownNode(n) != nil else { continue }
+            guard let name = n.name, name != Host.shortcutName, shownNode(n) != nil || name == Host.toolbarName else { continue }
             fatal("<\(name.dropFirst("ui-".count))> is outside every <window>: while a <window> is mounted, each view must be in one")
         }
     }

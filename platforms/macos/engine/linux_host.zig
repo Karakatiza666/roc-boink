@@ -937,6 +937,7 @@ const Sink = struct {
         boink_engine_ops_clear();
         syncModals(s);
         syncWindows(s);
+        syncToolbars(s);
         // Last: the `media` reports of the batch's new subscriptions and of a changed appearance
         // (each is a turn of its own, with its own sync).
         defer s.reportMedia();
@@ -2163,8 +2164,8 @@ const Sink = struct {
             }
             return;
         }
-        // A menu's items are not text of the view around it (MS-M2).
-        if (n.kind == ops.PROTO_ELEMENT and holdsMenu(n.name)) return;
+        // A menu's items are not text of the view around it (MS-M2), nor a toolbar's (MS-TB1).
+        if (n.kind == ops.PROTO_ELEMENT and (holdsMenu(n.name) or std.mem.eql(u8, n.name, "toolbar"))) return;
         gap.* = true;
         // Nor are a dialog's and a sheet's (MS-D1), nor a popover's (MS-P1).
         for (n.kids.items) |k| if (!isModal(s.node(k)) and !isPopover(s.node(k))) s.textWalk(k, out, gap);
@@ -2226,6 +2227,8 @@ const Sink = struct {
     /// The first element at or under `h`, in the tree's order, that takes the focus; NONE.
     fn firstFocusable(s: *Sink, h: u32) u32 {
         const n = s.node(h);
+        // A toolbar's search field is not in the window's key view loop (MS-TB1).
+        if (n.kind == ops.PROTO_ELEMENT and std.mem.eql(u8, n.name, "toolbar")) return NONE;
         if (h != 0 and takesFocus(n)) return h;
         for (n.kids.items) |k| {
             const f = s.firstFocusable(k);
@@ -2670,7 +2673,7 @@ fn checkNotBlocked(s: *Sink, h: u32) Bad!void {
 
 /// The elements that hold menu items: their items are no text of a view.
 fn holdsMenu(tag: []const u8) bool {
-    for ([_][]const u8{ "menu-bar", "menu", "context-menu", "menu-button" }) |t| if (std.mem.eql(u8, tag, t)) return true;
+    for ([_][]const u8{ "menu-bar", "menu", "context-menu", "menu-button", "toolbar-menu" }) |t| if (std.mem.eql(u8, tag, t)) return true;
     return false;
 }
 
@@ -2749,6 +2752,8 @@ fn keyBars(s: *Sink, bars: *std.ArrayList(u32)) void {
 
 /// `menu "TITLE"... "ITEM"`: an item of the menu bar, chosen.
 fn chooseInBar(s: *Sink, path: []const []const u8) Bad!void {
+    // Edit > Find... is the host's own item, there while a toolbar has a search field.
+    if (path.len == 2 and std.mem.eql(u8, path[0], "Edit") and std.mem.eql(u8, path[1], "Find...")) return findInToolbar(s);
     var bars: std.ArrayList(u32) = .empty;
     defer bars.deinit(gpa);
     keyBars(s, &bars);
@@ -2773,7 +2778,7 @@ fn chooseInContextMenu(s: *Sink, h: u32, path: []const []const u8) Bad!void {
 /// `menu-button LOC "ITEM"...`: the pull-down menu of the menu button `h`.
 fn chooseInMenuButton(s: *Sink, h: u32, path: []const []const u8) Bad!void {
     const n = s.node(h);
-    if (!std.mem.eql(u8, n.name, "menu-button")) return failf("{s} is not a menu button", .{n.name});
+    if (!std.mem.eql(u8, n.name, "menu-button") and !std.mem.eql(u8, n.name, "toolbar-menu")) return failf("{s} is not a menu button", .{n.name});
     if (Sink.attrOf(n, "enabled")) |e| if (std.mem.eql(u8, e, "false")) return failf("the menu button \"{s}\" is disabled", .{s.nameOf(h)});
     return chooseMenuItem(s, try menuItemAt(s, &.{h}, path));
 }
@@ -3192,7 +3197,7 @@ fn toggled(n: *const Node) []const u8 {
 
 /// A one-line text field, which `type`, `fill` and the caret steps edit.
 fn isTextField(name: []const u8) bool {
-    for ([_][]const u8{ "text-field", "search-field", "combo-box" }) |f| if (std.mem.eql(u8, name, f)) return true;
+    for ([_][]const u8{ "text-field", "search-field", "combo-box", "toolbar-search" }) |f| if (std.mem.eql(u8, name, f)) return true;
     return false;
 }
 
@@ -3894,6 +3899,97 @@ fn syncWindows(s: *Sink) void {
     }
 }
 
+// Toolbars (MS-TB1, design 0010 mac-shell 3.6). The Swift host makes an NSToolbar of each
+// `toolbar`, on the window it is in (Toolbar.swift); here the `toolbar` step prints the items
+// of each window's toolbar, and `menu "Edit" "Find..."` focuses the search field.
+
+/// The window of the toolbar `t`: the window it is in, else the main window.
+fn toolbarWindow(s: *Sink, t: u32) u32 {
+    const w = windowOf(s, t);
+    return if (w == NONE) mainWindow(s) else w;
+}
+
+/// The toolbar of window `w`, or NONE.
+fn toolbarOf(s: *Sink, w: u32) u32 {
+    var found: std.ArrayList(u32) = .empty;
+    defer found.deinit(gpa);
+    s.findAll(0, "toolbar", null, &found);
+    for (found.items) |t| if (toolbarWindow(s, t) == w) return t;
+    return NONE;
+}
+
+/// The batch's end (Toolbar.swift `syncToolbars`): a window has at most one toolbar, and a
+/// toolbar at most one search field.
+fn syncToolbars(s: *Sink) void {
+    var found: std.ArrayList(u32) = .empty;
+    defer found.deinit(gpa);
+    s.findAll(0, "toolbar", null, &found);
+    for (found.items, 0..) |t, k| for (found.items[0..k]) |before| {
+        if (toolbarWindow(s, t) != toolbarWindow(s, before)) continue;
+        const message = "<toolbar>: a window has one toolbar; this window has two";
+        boink_host_fatal(message.ptr, message.len);
+    };
+    for (found.items) |t| {
+        var searches: std.ArrayList(u32) = .empty;
+        defer searches.deinit(gpa);
+        s.findAll(t, "toolbar-search", null, &searches);
+        if (searches.items.len < 2) continue;
+        const message = "<toolbar>: a toolbar has at most one <toolbar-search>";
+        boink_host_fatal(message.ptr, message.len);
+    }
+}
+
+fn findInToolbar(s: *Sink) Bad!void {
+    const t = toolbarOf(s, keyWindow(s));
+    var found: std.ArrayList(u32) = .empty;
+    defer found.deinit(gpa);
+    if (t != NONE) s.findAll(t, "toolbar-search", null, &found);
+    if (found.items.len == 0) return failf("no item \"Find...\" in the menu", .{});
+    try checkNotBlocked(s, found.items[0]);
+    if (!hasFocus(s, found.items[0])) try moveFocus(s, found.items[0]);
+}
+
+/// `toolbar`: the toolbar of each window in mount order, with its items as AppKit shows them.
+fn printToolbars(s: *Sink) void {
+    var windows: std.ArrayList(u32) = .empty;
+    defer windows.deinit(gpa);
+    windowList(s, &windows);
+    for (windows.items, 0..) |w, i| {
+        const t = toolbarOf(s, w);
+        if (t == NONE) continue;
+        const bar = s.node(t);
+        print("toolbar window {d} style {s} display {s}\n", .{ i, Sink.attrOf(bar, "style") orelse "automatic", Sink.attrOf(bar, "display") orelse "standard" });
+        for (bar.kids.items) |h| printToolbarItem(s, h);
+    }
+}
+
+fn printToolbarItem(s: *Sink, h: u32) void {
+    const n = s.node(h);
+    if (n.kind != ops.PROTO_ELEMENT) return;
+    const enabled = !isBlocked(s, h) and !std.mem.eql(u8, Sink.attrOf(n, "enabled") orelse "true", "false");
+    const state = if (enabled) " enabled\n" else " disabled\n";
+    if (std.mem.eql(u8, n.name, "toolbar-button")) {
+        put("  button ");
+        quoted(s.textOf(h));
+        put(state);
+    } else if (std.mem.eql(u8, n.name, "toolbar-menu")) {
+        put("  menu ");
+        quoted(menuTitle(n));
+        put(state);
+    } else if (std.mem.eql(u8, n.name, "toolbar-search")) {
+        put("  search ");
+        quoted(Sink.attrOf(n, "placeholder") orelse "");
+        put(" value ");
+        quoted(Sink.attrOf(n, "value") orelse "");
+        if (hasFocus(s, h)) put(" focused");
+        put("\n");
+    } else if (std.mem.eql(u8, n.name, "toolbar-space")) {
+        print("  space {s}\n", .{Sink.attrOf(n, "kind") orelse "fixed"});
+    } else if (std.mem.eql(u8, n.name, "toolbar-toggle")) {
+        print("  toggle {s}\n", .{Sink.attrOf(n, "pane") orelse "sidebar"});
+    }
+}
+
 /// The elements with no view that may be outside every window.
 const viewless_tops = [_][]const u8{ "window", "app", "menu-bar", "shortcut", "dialog", "sheet" };
 
@@ -4496,6 +4592,10 @@ fn stepAct(s: *Sink, w: []const []const u8) Bad!void {
         // MS-W2: the windows in mount order.
         if (w.len != 1) return error.BadStep;
         printWindows(s);
+    } else if (eq(u8, verb, "toolbar")) {
+        // MS-TB1: the toolbars of the windows.
+        if (w.len != 1) return error.BadStep;
+        printToolbars(s);
     } else if (eq(u8, verb, "quit")) {
         if (w.len != 1) return error.BadStep;
         try startQuit(s);
@@ -4545,6 +4645,8 @@ fn stepAct(s: *Sink, w: []const []const u8) Bad!void {
         }
         var event = v.event;
         if (eq(u8, verb, "fill") and try fillEdit(s, l.h, data)) return;
+        if (eq(u8, verb, "click") and eq(u8, s.node(l.h).name, "toolbar-button") and !isEnabled(s.node(l.h)))
+            return failf("the toolbar button \"{s}\" is disabled", .{s.textOf(l.h)});
         if (eq(u8, verb, "click") and isEditableText(s, l.h)) {
             _ = try beginEdit(s, l.h);
             return;
@@ -4606,7 +4708,7 @@ fn devLoop(s: *Sink, ms: i64) void {
 
 /// The steps that change nothing and have no `=` line.
 fn quietStep(verb: []const u8) bool {
-    for ([_][]const u8{ "dump", "render", "select", "caret", "windows", "dev", "local-storage", "session-storage", "expect-storage", "expect-no-storage" }) |q| if (std.mem.eql(u8, verb, q)) return true;
+    for ([_][]const u8{ "dump", "render", "select", "caret", "windows", "toolbar", "dev", "local-storage", "session-storage", "expect-storage", "expect-no-storage" }) |q| if (std.mem.eql(u8, verb, q)) return true;
     return false;
 }
 
@@ -4620,7 +4722,8 @@ const Loc = struct { by: By, name: []const u8, arg: []const u8, nth: ?usize };
 /// The macOS element tags of an accessibility role (the vocabulary of `packages/macos`).
 fn roleTags(role: []const u8) ?[]const []const u8 {
     const eq = std.mem.eql;
-    if (eq(u8, role, "button")) return &.{ "button", "file-button", "menu-button" };
+    if (eq(u8, role, "button")) return &.{ "button", "file-button", "menu-button", "toolbar-button", "toolbar-menu" };
+    if (eq(u8, role, "toolbar")) return &.{"toolbar"};
     if (eq(u8, role, "checkbox")) return &.{"checkbox"};
     if (eq(u8, role, "textbox")) return &.{ "text-field", "text-area", "token-field" };
     if (eq(u8, role, "slider")) return &.{"slider"};
@@ -4630,7 +4733,7 @@ fn roleTags(role: []const u8) ?[]const []const u8 {
     if (eq(u8, role, "spinbutton")) return &.{"stepper"};
     if (eq(u8, role, "combobox")) return &.{ "dropdown", "combo-box" };
     if (eq(u8, role, "listbox")) return &.{"dropdown"};
-    if (eq(u8, role, "searchbox")) return &.{"search-field"};
+    if (eq(u8, role, "searchbox")) return &.{ "search-field", "toolbar-search" };
     if (eq(u8, role, "radiogroup")) return &.{"segmented"};
     if (eq(u8, role, "tablist")) return &.{ "segmented", "tabs" };
     if (eq(u8, role, "tab")) return &.{"tab"};

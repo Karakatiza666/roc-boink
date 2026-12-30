@@ -1,0 +1,42 @@
+<script lang="roc">
+import core.Ctx
+import macos.Mac
+
+# A toolbar (site/content/macos/toolbar.md): two buttons, a pull-down menu and a search field
+# in the window's title bar, and a second window with a toolbar of its own.
+Model : { notes : List(Str), sort : Str, query : Str, opened : Str, writing : Bool, sent : Str }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { notes: ["Groceries", "Ideas"], sort: "Date", query: "", opened: "", writing: Bool.False, sent: "nothing" }
+</script>
+
+<window title="Notes">
+	<toolbar style={Unified}>
+		<toolbar-button key="add" icon={Symbol("square.and.pencil")} onclick={|_| notes = notes.append("Untitled")}>New Note</toolbar-button>
+		<toolbar-button key="clear" icon={Symbol("trash")} enabled={!notes.is_empty()} onclick={|_| notes = []}>Delete All</toolbar-button>
+		<toolbar-menu key="sort" icon={Symbol("arrow.up.arrow.down")} title="Sort">
+			{#each ["Date", "Title"] as s (s)}
+				<menu-item checked={sort == s} onclick={|_| sort = s}>{s}</menu-item>
+			{/each}
+		</toolbar-menu>
+		<toolbar-space kind={Flexible} />
+		<toolbar-search key="search" placeholder="Search notes" bind:value={query} onsubmit={|_| opened = query} />
+	</toolbar>
+	<list>
+		{#each notes.keep_if(|n| n.contains(query)) as note (note)}
+			<row>
+				<text>{note}</text>
+			</row>
+		{/each}
+	</list>
+	<text>{notes.len().to_str()} notes, by {sort}. Opened: {opened}. Sent: {sent}.</text>
+	<button onclick={|_| writing = Bool.True}>Write</button>
+</window>
+{#if writing}
+	<window title="Message" onclose={|_| writing = Bool.False}>
+		<toolbar display={LabelOnly}>
+			<toolbar-button key="send" onclick={|_| sent = "a message"}>Send</toolbar-button>
+		</toolbar>
+		<text>A new message.</text>
+	</window>
+{/if}
