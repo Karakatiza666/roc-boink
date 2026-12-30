@@ -269,9 +269,7 @@ pub fn deinit() void {
         w.body.decref(&engine.HOST);
     }
     http_waits.deinit(gpa);
-    for (sockets.all.items) |x| if (x.state != .ended) askSocket(x.id, .drop, 1001, "");
-    sockets.deinit();
-    sockets = .{ .gpa = gpa };
+    if (socketCalls()) |s| s.reset();
     for (save_waits.items) |w| gpa.free(w.where);
     save_waits.deinit(gpa);
     // A fresh start drops the picked files; the storage maps stay (a spec's `reload`).
@@ -387,7 +385,7 @@ fn onEnd(t: *S.Task) void {
     t.info = null;
     workers.askerGone(t.id);
     jobs.askerGone(t.id);
-    socketsEnd(t.id);
+    if (socketCalls()) |s| s.end(t.id);
     // Its `Task` GPU resources go (design 6.3).
     if (gpu_on) gpuEndScope(t.id);
     if (media.running()) |m| m.table.end_scope(m.svc, t.id);
@@ -808,7 +806,7 @@ fn hostCall(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
             m.table.tell(m.svc, kind, num, body.ptr, body.len);
             return answer(200, 0, "");
         },
-        21, 22, 25, 28 => return socketNow(kind, num, text, body),
+        21, 22, 25, 28 => if (socketCalls()) |s| return s.now(kind, num, text, body),
         // `Ctx.root` (F4): the next `Host.start!` is owned by the root block.
         65 => {
             root_next = true;
@@ -860,9 +858,7 @@ fn hostCall(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
         1 => return http(i, num, text, body),
         // An `Io.restrict` without `net` answers this one itself.
         19 => return answer(200, 0, ""),
-        20 => return socketOpen(i, num, text),
-        23 => return socketTake(i, num, null),
-        24 => return socketTake(i, num, std.fmt.parseInt(u64, text, 10) catch 0),
+        20, 23, 24 => return if (socketCalls()) |s| s.wait(i, kind, num, text) else answer(0, 0, not_here),
         78 => return lockTake(i, text),
         82 => return save(i, num, text, body),
         40 => return workWait(i, num),
@@ -1737,15 +1733,50 @@ pub fn httpAnswer(id: u32, status: u16, head: []const u8, body: []const u8) void
 
 const Connections = sockets_mod.Sockets(TaskId, S.Waker);
 var sockets: Connections = .{ .gpa = gpa };
+var socket_host: sockets_mod.HostFn = undefined;
+
+/// The way from the rest of the engine to the connections. Only `boink_engine_sockets` names the functions,
+/// so the linker drops them from an app whose host does not call it.
+const SocketCalls = struct {
+    now: *const fn (kind: u32, id: u64, text: []const u8, body: []const u8) Answer = &socketNow,
+    wait: *const fn (i: *Info, kind: u32, num: u64, text: []const u8) Answer = &socketWait,
+    end: *const fn (id: TaskId) void = &socketsEnd,
+    reset: *const fn () void = &socketsReset,
+};
+var socket_calls: ?*const SocketCalls = null;
+
+/// Volatile, because the optimizer puts the functions in place of a pointer that has one value.
+fn socketCalls() ?*const SocketCalls {
+    return @as(*volatile ?*const SocketCalls, &socket_calls).*;
+}
+
+/// `boink_engine_sockets`.
+pub fn openSockets(host: sockets_mod.HostFn) void {
+    socket_host = host;
+    @as(*volatile ?*const SocketCalls, &socket_calls).* = &.{};
+}
 
 fn askSocket(id: u32, what: sockets_mod.Ask, num: u64, bytes: []const u8) void {
-    if (parts.given.socket) |f| f(id, @backingInt(what), num, bytes.ptr, bytes.len);
+    socket_host(id, @backingInt(what), num, bytes.ptr, bytes.len);
+}
+
+fn socketsReset() void {
+    for (sockets.all.items) |x| if (x.state != .ended) askSocket(x.id, .drop, 1001, "");
+    sockets.deinit();
+    sockets = .{ .gpa = gpa };
+}
+
+fn socketWait(i: *Info, kind: u32, num: u64, text: []const u8) Answer {
+    return switch (kind) {
+        20 => socketOpen(i, num, text),
+        23 => socketTake(i, num, null),
+        else => socketTake(i, num, std.fmt.parseInt(u64, text, 10) catch 0),
+    };
 }
 
 /// Kind 20: the longest message, and the text of BOINK_SOCKET_OPEN. 200 with the id and the protocol.
 /// The task owns the connection.
 fn socketOpen(i: *Info, max: u64, text: []const u8) Answer {
-    if (parts.given.socket == null) return answer(0, 0, "no WebSocket on this host");
     const seq = sched.beginWait() orelse return answer(2, 0, "");
     const x = sockets.open(i.id, max) catch oom();
     x.waiter = .{ .id = i.id, .seq = seq };

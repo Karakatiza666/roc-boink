@@ -33,12 +33,11 @@ import UIKit
             sockets.pointee.listen { id, what, num, bytes, len in
                 MainActor.assumeIsolated {
                     LiveHost.shared.call("socket") {
-                        boink_engine_socket(id, what, num, bytes, len)
+                        sockets.pointee.heard(id, what, num, bytes, len)
                         return 1
                     }
                 }
             }
-            parts.socket = sockets.pointee.ask
         }
         let text = TextEngine.table
         Bytes.with(assets ?? "") { a, assetsLen in

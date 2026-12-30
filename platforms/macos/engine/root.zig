@@ -537,6 +537,11 @@ export fn boink_engine_http_done(id: u32, status: u16, head_ptr: ?[*]const u8, h
     tasks.httpAnswer(id, status, bytes(head_ptr, head_len), bytes(body_ptr, body_len));
 }
 
+/// The host has a client for `pf.WebSocket` (sockets.zig). `ask` gets the BOINK_SOCKET_*. Before the start.
+export fn boink_engine_sockets(ask: *const fn (id: u32, what: u32, num: u64, bytes: ?[*]const u8, len: usize) callconv(.c) void) callconv(.c) void {
+    tasks.openSockets(ask);
+}
+
 /// What happened to a connection of `pf.WebSocket` (sockets.zig; main thread, outside the engine).
 export fn boink_engine_socket(id: u32, what: u32, num: u64, ptr: ?[*]const u8, len: usize) callconv(.c) void {
     tasks.socketEvent(id, what, num, bytes(ptr, len));
