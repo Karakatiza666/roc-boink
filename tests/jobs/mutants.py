@@ -21,6 +21,8 @@ muts = [
     ("a job answer is copied", "    job.body = r.out;\n    job.hold = r.hold;", "    job.body = gpa().dupe(u8, r.out) catch oom();\n    job.hold = r.hold;"),
     ("a held answer never goes", "    if (hold) |h| return cfg.drop.?(h);", "    if (hold) |_| return;"),
     ("the Roc allocations of a service step are not counted", "service_stats.add(step_roc[0], step_roc[1]);", "service_stats.add(0, step_roc[1]);"),
+    ("an answered job holds a quit", "j.holds_quit and j.state != .done", "j.holds_quit"),
+    ("a Finish port holds no quit", "n += @intFromBool(p.holds_quit);", "_ = p;"),
 ]
 
 

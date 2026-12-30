@@ -466,14 +466,16 @@ extension Host {
     /// nothing edited the app ends now; else the quit goes on between turns (`stepQuit`) and
     /// ends with `NSApp.reply(toApplicationShouldTerminate:)`.
     func quitAsked() -> NSApplication.TerminateReply {
-        if leavingFree { return .terminateNow }
+        // The quit waits for its work already.
+        if finishing != nil { return .terminateLater }
+        if leavingFree { return waitsForWork() ? .terminateLater : .terminateNow }
         // A quit is under way already: it gives the answer.
         if quitMarks != nil { return .terminateLater }
         quitMarks = [:]
         switch stepQuit() {
         case true?:
             quitMarks = nil
-            return .terminateNow
+            return waitsForWork() ? .terminateLater : .terminateNow
         case false?:
             quitMarks = nil
             return .terminateCancel
@@ -536,6 +538,21 @@ extension Host {
     private func continueQuit() {
         guard quitMarks != nil, let done = stepQuit() else { return }
         quitMarks = nil
+        if done && waitsForWork() { return }
+        replyToQuit(done)
+    }
+
+    /// True when the quit must wait for `on_quit: Finish` work: `finishing` answers it later.
+    func waitsForWork() -> Bool {
+        if quitWithoutWork || boink_engine_quit_work() == 0 { return false }
+        finishing = FinishingWork { [weak self] in
+            self?.finishing = nil
+            self?.replyToQuit(true)
+        }
+        return true
+    }
+
+    private func replyToQuit(_ done: Bool) {
         #if BOINK_TEST
         if let take = takeQuitReply {
             take(done)

@@ -1,5 +1,9 @@
 ## Unreleased
 
+### macOS: finish work on quit
+
+- New `on_quit ?: [Stop, Finish]` in `core.Worker.Spec` and the macOS `pf.Worker.Spec`. With `Finish`, a quit on macOS waits until the job ends or the service closes, and shows "Finishing work" with "Quit Now" after 2 s. The other platforms do not read it. The text of kinds 140 and 150 is now `NAME\tTIMEOUT_MS\tON_CANCEL\tMEMORY_MIB\tON_QUIT\tMARK`. Example: `examples/macos/workers` (specs/quit_finish.scm). [Workers](site/content/macos/workers.md).
+
 ### macOS: drag reorder of list rows
 
 - `reorder` on a `<list>` lets the user drag rows to another place in the list. `onreorder` gets an `Input.Reorder`, `{ from, to }`: the places dragged (the selected rows when the drag begins on one of them) and the place before which they go. `Input.apply_reorder` gives the new list. Spec step `(host drag-row "#ID" PLACE GAP)`. Example: `examples/macos/table` (specs/reorder.scm). [Lazy lists](site/content/macos/lazy-lists.md#drag-reorder).
