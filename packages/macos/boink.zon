@@ -55,7 +55,7 @@
         .{ .name = "hstack", .attrs = .{ "spacing", "padding", "align", "distribution", "aria-label" }, .swap = true, .disclose = true, .doc = "a horizontal NSStackView" },
         .{ .name = "form", .attrs = .{ "spacing", "padding", "align" }, .swap = true, .doc = "a vertical stack; Return or its submit button sends submit" },
         .{ .name = "box", .attrs = .{ "fill", "border", "radius", "shadow", "material", "gradient", "padding" }, .doc = "a rounded fill and border around one child" },
-        .{ .name = "scroll", .attrs = .{ "opening-height", "spacing", "padding" }, .doc = "an NSScrollView around a vertical stack" },
+        .{ .name = "scroll", .attrs = .{ "opening-height", "opening-width", "axis", "spacing", "padding" }, .doc = "an NSScrollView around a stack along its `axis` (vertical by default)" },
         // A table element: each child is one NSTableView row, so each item of an `{#each}`
         // in it is one element (`table`; docs/BOINK_SCHEMA.md 21.3).
         .{ .name = "list", .attrs = .{ "opening-height", "aria-label" }, .table = true, .doc = "a view-based NSTableView; each child is one row" },
@@ -619,6 +619,8 @@
         .{ .name = "material", .value = "Mac.material_word({value})", .module = "macos.Mac", .words = .{ "none", "sidebar", "menu", "popover", "hud-window", "header-view", "content-background", "under-window-background" }, .doc = "Mac.Material: NoMaterial, Sidebar, Menu, Popover, HudWindow, HeaderView, ContentBackground, UnderWindowBackground" },
         .{ .name = "gradient", .value = "Mac.gradient_word({value})", .module = "macos.Mac", .doc = "Mac.Gradient: NoGradient, Linear({ from, to, angle })" },
         .{ .name = "opening-height", .value = "U32.to_str({value})", .doc = "U32, points" },
+        .{ .name = "opening-width", .value = "U32.to_str({value})", .doc = "U32, points" },
+        .{ .name = "axis", .value = "Mac.scroll_axis_word({value})", .module = "macos.Mac", .words = .{ "vertical", "horizontal", "both" }, .doc = "Mac.ScrollAxis: Vertical, Horizontal, Both" },
         .{ .name = "text-style", .value = "Mac.text_style_word({value})", .module = "macos.Mac", .words = .{ "large-title", "title1", "title2", "title3", "headline", "subheadline", "body", "callout", "footnote", "caption1", "caption2" }, .doc = "Mac.TextStyle: LargeTitle, Title1, Title2, Title3, Headline, Subheadline, Body, Callout, Footnote, Caption1, Caption2" },
         .{ .name = "font-size", .value = "Mac.font_size_word({value})", .module = "macos.Mac", .doc = "Mac.FontSize: Standard, Fixed(n)" },
         .{ .name = "weight", .value = "Mac.weight_word({value})", .module = "macos.Mac", .words = .{ "standard", "light", "regular", "medium", "semibold", "bold", "heavy" }, .doc = "Mac.Weight: Standard, Light, Regular, Medium, Semibold, Bold, Heavy" },
