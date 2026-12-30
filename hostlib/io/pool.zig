@@ -1,5 +1,6 @@
-//! Blocking host work off the UI thread (docs/gpu/improve-C-effects-tooling.md 5,
-//! DESIGN.md "Batch 3C"): files, child processes, `xdg-open` and `notify-send`.
+//! The IO pool of the native hosts (hostlib/io; docs/gpu/improve-C-effects-tooling.md 5,
+//! DESIGN.md "Batch 3C"): blocking host work off the UI thread: files, child processes,
+//! `xdg-open` and `notify-send`. The DVUI host uses it now (platforms/dvui/host/tasks.zig).
 //!
 //! - **`Pool`**: worker threads (started on demand, at most `MAX_THREADS`, joined at
 //!   `deinit`) that run one `Job` each and post one completion to the job's waiter
@@ -10,8 +11,8 @@
 //!   `fsync` of the directory). A cancel before the rename removes the temp file and
 //!   leaves the old file. A read is limited (`num`, default 256 MiB): `TooLarge`.
 //! - **Picked files** (ST1b; kinds 80 to 82 of `tasks.zig`): `read_at` (`max` bytes from
-//!   `at`), `digest` (the hash named by `body`, `Store.digestFile`: no size bound) and `copy` (the
-//!   file `src` written to `path` as `write` does).
+//!   `at`), `digest` (the hash named by `body`, by the host's `DigestFn`: no size bound) and
+//!   `copy` (the file `src` written to `path` as `write` does).
 //! - **`run`**: a child process with its stdin from the job's bytes and its stdout and
 //!   stderr captured, bounded by `max` bytes together (more: the child is killed,
 //!   status 8). A cancel kills it: SIGTERM to its process group, SIGKILL after 2 s, then
@@ -34,12 +35,10 @@ const os = @import("os.zig");
 const sys = os.sys;
 const completion = @import("completion.zig");
 const Waiter = completion.Waiter;
-const Store = @import("store");
 
-fn noWriteBack(_: []const u8, _: ?[]const u8) void {}
-fn storeOom(_: []const u8) noreturn {
-    @panic("jobs: out of memory");
-}
+/// The hash named by `alg` of the whole file at `path`, in `out` (the native hosts' store:
+/// `Store.digestFile`). Runs on a worker thread; `gpa` is the pool's.
+pub const DigestFn = *const fn (gpa: std.mem.Allocator, path: [:0]const u8, alg: []const u8, out: *[64]u8) error{ UnknownAlg, Unreadable }![]const u8;
 
 pub const MAX_THREADS = 32;
 /// Default bound of `read` (`num` 0).
@@ -94,10 +93,12 @@ pub const Pool = struct {
     idle: usize = 0,
     stopping: bool = false,
     next_id: u64 = 1,
+    /// Null: a `digest` job fails.
+    digest: ?DigestFn,
 
     /// `p` must not move after this. `gpa` must be thread-safe.
-    pub fn init(p: *Pool, gpa: std.mem.Allocator, queue: *completion.Queue) void {
-        p.* = .{ .gpa = gpa, .queue = queue };
+    pub fn init(p: *Pool, gpa: std.mem.Allocator, queue: *completion.Queue, digest: ?DigestFn) void {
+        p.* = .{ .gpa = gpa, .queue = queue, .digest = digest };
     }
 
     /// Cancel every job (queued ones get a status-2 completion; running ones stop: a
@@ -330,12 +331,11 @@ pub const Pool = struct {
     }
 
     /// `digest`: the hash named by `body` (core `Ctx.Algorithm`) of the whole file, streamed
-    /// by the native hosts' store (`Store.digestFile`: no size bound, as the web's).
+    /// by the host's `DigestFn` (no size bound, as the web's).
     fn doDigest(p: *Pool, j: *Job) void {
-        var st = Store.init(.{ .gpa = p.gpa, .writeBack = noWriteBack, .fatal = storeOom });
-        const f: Store.File = .{ .id = 0, .name = &.{}, .mime = &.{}, .size = 0, .path = j.path, .bytes = null };
+        const digest = p.digest orelse return p.finish(j, status.failed, 0, "no digest on this host", &.{});
         var out: [64]u8 = undefined;
-        const h = st.digestFile(&f, j.body, Store.DIGEST_CHUNK, &out) catch |e| return p.finish(j, status.failed, 0, switch (e) {
+        const h = digest(p.gpa, j.path, j.body, &out) catch |e| return p.finish(j, status.failed, 0, switch (e) {
             error.UnknownAlg => "unknown digest",
             error.Unreadable => "cannot read the file",
         }, &.{});
@@ -967,6 +967,68 @@ fn pump(pr: *Proc, j: *Job) void {
     if (rel) pr.free();
 }
 
-test "mkdirAll and an atomic write, read, list" {
-    _ = Pool;
+const testing = std.testing;
+
+/// The next completion of `q` (at most 5 s).
+fn nextCompletion(q: *completion.Queue, efd: *os.EventFd) !*completion.Completion {
+    var tries: usize = 0;
+    while (tries < 50) : (tries += 1) {
+        var batch = q.drain();
+        if (batch.next()) |c| {
+            try testing.expect(batch.next() == null);
+            return c;
+        }
+        _ = efd.wait(100);
+    }
+    return error.NoCompletion;
+}
+
+fn testJob(kind: Kind, path: []const u8, body: []const u8) !*Job {
+    const j = try testing.allocator.create(Job);
+    j.* = .{ .waiter = .{ .task = 7, .seq = 1 }, .kind = kind };
+    j.path = try testing.allocator.dupeSentinel(u8, path, 0);
+    if (body.len > 0) j.body = try testing.allocator.dupe(u8, body);
+    return j;
+}
+
+fn testDigest(_: std.mem.Allocator, _: [:0]const u8, alg: []const u8, out: *[64]u8) error{ UnknownAlg, Unreadable }![]const u8 {
+    if (!std.mem.eql(u8, alg, "LEN")) return error.UnknownAlg;
+    out[0] = 42;
+    return out[0..1];
+}
+
+test "the pool writes, reads and digests a file off the calling thread" {
+    const gpa = testing.allocator;
+    var dir = testing.tmpDir(.{});
+    defer dir.cleanup();
+    const base = try dir.dir.realPathFileAlloc(testing.io, ".", gpa);
+    defer gpa.free(base);
+    const path = try std.fmt.allocPrint(gpa, "{s}/a.txt", .{base});
+    defer gpa.free(path);
+
+    var efd = try os.EventFd.init();
+    defer efd.deinit();
+    var queue = completion.Queue.init(gpa, completion.eventWaker(&efd));
+    defer queue.deinit();
+    var pool: Pool = undefined;
+    pool.init(gpa, &queue, testDigest);
+    defer pool.deinit();
+
+    _ = try pool.submit(try testJob(.write, path, "hello"));
+    const wrote = try nextCompletion(&queue, &efd);
+    defer queue.destroy(wrote);
+    try testing.expectEqual(status.ok, wrote.status);
+    try testing.expectEqual(@as(u64, 7), wrote.waiter.task);
+
+    _ = try pool.submit(try testJob(.read, path, ""));
+    const read = try nextCompletion(&queue, &efd);
+    defer queue.destroy(read);
+    try testing.expectEqual(status.ok, read.status);
+    try testing.expectEqualStrings("hello", read.body);
+
+    _ = try pool.submit(try testJob(.digest, path, "LEN"));
+    const digest = try nextCompletion(&queue, &efd);
+    defer queue.destroy(digest);
+    try testing.expectEqual(status.ok, digest.status);
+    try testing.expectEqualSlices(u8, &.{42}, digest.body);
 }

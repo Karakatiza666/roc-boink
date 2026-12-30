@@ -20,7 +20,7 @@
 //!   (the cursor hidden, motion past the screen edge) and off.
 const std = @import("std");
 const dvui = @import("dvui");
-const completion = @import("completion.zig");
+const completion = @import("hostio").completion;
 const tasks = @import("tasks.zig");
 const pointer = @import("pointer.zig");
 
