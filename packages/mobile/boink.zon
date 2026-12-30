@@ -248,6 +248,8 @@
     .refused_subs = .{
         .{ .kind = "listen", .doc = "it runs JS effects, which only the web has." },
         .{ .kind = "notification", .doc = "a click on a notification does not reach a mobile app yet. macOS has `<boink:notification>`." },
+        .{ .kind = "paste", .doc = "a paste outside a text field does not reach a mobile app yet. macOS has `<boink:paste>`." },
+        .{ .kind = "open", .doc = "files opened with a mobile app do not reach it yet. macOS has `<boink:open>`." },
         .{ .kind = "frame", .doc = "the mobile targets have no frame subscription. Use `pose` for a state." },
         // web-apis 3.1.4: the facts of the page and the media queries of a browser.
         .{ .kind = "status", .doc = "the mobile hosts do not send the state of the network yet. `<boink:media feature=\"app-state\">` says if the app is in front." },

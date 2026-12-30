@@ -40,6 +40,8 @@
     .refused_subs = .{
         .{ .kind = "listen", .doc = "it runs JS effects, which only the web has." },
         .{ .kind = "notification", .doc = "a click on a notification does not reach a DVUI app. macOS has `<boink:notification>`." },
+        .{ .kind = "paste", .doc = "the DVUI host sends a paste to its text fields only. macOS has `<boink:paste>`." },
+        .{ .kind = "open", .doc = "the DVUI host gets no files from the system when they are opened. It has `<boink:window event=\"files\">` for dropped files, and macOS has `<boink:open>`." },
         .{ .kind = "match", .doc = "a media query needs the CSS engine of a browser. DVUI reads the features of `<boink:media>`." },
     },
     // The lazy list: the host walks the rows in view of the scroll area and sizes the rest from the

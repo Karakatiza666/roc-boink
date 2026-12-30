@@ -1,0 +1,44 @@
+<script lang="roc">
+import core.Ctx
+import core.Files
+
+# What a paste that no text field takes gave (`<boink:paste>`), and the files that Finder or
+# the Dock opened with the app (`<boink:open>`). `Listen` mounts the `open` subscription: files
+# that came before are delivered then. `Second Listener` mounts a newer `paste` subscription,
+# which takes the paste while it is there.
+Model : { pasted : Str, second : Str, opened : Str, listening : Bool, stacked : Bool }
+
+file_list : { files : List(Ctx.FileInfo), refused : U64 } -> Str
+file_list = |got| {
+	names = got.files.map(|f| "${f.name} ${f.size.to_str()} ${f.mime}")
+	"${Str.join_with(names, ", ")} (${got.refused.to_str()} refused)"
+}
+
+describe : Files.Pasted -> Str
+describe = |pasted|
+	match pasted {
+		Files(got) => "files ${file_list(got)}"
+		Text(text) => "text of ${text.count_utf8_bytes().to_str()} bytes${if text.count_utf8_bytes() < 100 ": ${text}" else ""}"
+		TooLarge => "too large"
+	}
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { pasted: "nothing", second: "nothing", opened: "none", listening: Bool.False, stacked: Bool.False }
+</script>
+
+<vstack spacing={12} padding={All(20)}>
+	<text>pasted: {pasted}</text>
+	<text>second: {second}</text>
+	<text>opened: {opened}</text>
+	<hstack spacing={8}>
+		<button onclick={|_, _| listening = !listening}>Listen</button>
+		<button onclick={|_, _| stacked = !stacked}>Second Listener</button>
+	</hstack>
+	<boink:paste on={|p| pasted = describe(p)} />
+	{#if stacked}
+		<boink:paste on={|p| second = describe(p)} />
+	{/if}
+	{#if listening}
+		<boink:open on={|got| opened = file_list(got)} />
+	{/if}
+</vstack>

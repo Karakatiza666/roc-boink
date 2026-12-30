@@ -36,10 +36,10 @@ fn granted(name: []const u8) bool {
     return false;
 }
 
-/// True when element `name` (the schema's name) takes files and the grants do not list
-/// `files`: the host stops the app at its mount.
+/// True when element `name` (the schema's name, or `boink:paste` and `boink:open`) takes
+/// files and the grants do not list `files`: the host stops the app at its mount.
 pub fn elementRefused(name: []const u8) bool {
-    for ([_][]const u8{ "file-button", "drop-zone" }) |e| {
+    for ([_][]const u8{ "file-button", "drop-zone", "boink:paste", "boink:open" }) |e| {
         if (std.mem.eql(u8, name, e)) return !granted("files");
     }
     return false;
@@ -98,6 +98,7 @@ test "elements that take files need files" {
     set("sqlite");
     try std.testing.expect(elementRefused("file-button"));
     try std.testing.expect(elementRefused("drop-zone"));
+    try std.testing.expect(elementRefused("boink:paste") and elementRefused("boink:open"));
     try std.testing.expect(!elementRefused("button"));
     set("sqlite\nfiles");
     try std.testing.expect(!elementRefused("file-button"));

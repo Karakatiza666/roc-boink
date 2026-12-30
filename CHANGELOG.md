@@ -1,5 +1,9 @@
 ## Unreleased
 
+### macOS: paste and open from Finder
+
+- New `<boink:paste on={|p| ...} />`: a paste that no text field takes, of files, a picture (as `Pasted picture.png`) or a text (`Files.Pasted`). New `<boink:open on={|got| ...} />`: the files that Finder or the Dock opens with the app, also those opened before it mounts. Both need `Grant.files` when the app has `grants`. Blitz, DVUI and mobile refuse both; the web refuses `<boink:open>`. Example: `examples/macos/paste_board`. [Files](site/content/boink/files.md).
+
 ### macOS: dialogs and sheets
 
 - `<dialog>` (an NSAlert on its window, with `title`, `style`, `text` and 1 to 3 `button`) and `<sheet>` (a sheet window with any content) are up while they are mounted. Return, Escape and Mod+Period work, and the ones on one window wait in mount order. boink gives the warning CHILD COUNT for a written dialog with another number of buttons. [Dialogs and sheets](site/content/macos/dialogs.md).

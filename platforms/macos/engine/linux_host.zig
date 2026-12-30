@@ -644,6 +644,16 @@ extern fn boink_engine_test_region_wire(len: *usize) [*]const u8;
 /// A `notification` subscription (`<boink:notification>`, core `Notify`).
 const ClickSub = struct { block: u64, index: u32 };
 
+/// A `paste` or `open` subscription (`<boink:paste>`, `<boink:open>`).
+const FileSub = struct { block: u64, index: u32 };
+
+/// The names of the files that an `open-files` event keeps while no `open` subscription is
+/// mounted; more are refused.
+const MAX_KEPT_OPENS = 64;
+
+/// A text pasted where `<boink:paste>` listens that is longer is `too-large`.
+const MAX_PASTE_BYTES = 1 << 20;
+
 /// The clicks on notifications that are kept while no `notification` subscription is mounted.
 const MAX_KEPT_CLICKS = 16;
 
@@ -694,6 +704,12 @@ const Sink = struct {
     /// yet delivered.
     click_subs: std.ArrayList(ClickSub) = .empty,
     clicks: std.ArrayList([]u8) = .empty,
+    /// The `paste` subscriptions in SUB order (the newest gets a paste), the `open`
+    /// subscriptions, and the setup files opened while none is mounted.
+    paste_subs: std.ArrayList(FileSub) = .empty,
+    open_subs: std.ArrayList(FileSub) = .empty,
+    kept_opens: std.ArrayList([]u8) = .empty,
+    refused_opens: usize = 0,
     /// The mounted `title` subscriptions in SUB order.
     titles: std.ArrayList(TitleSub) = .empty,
     /// The title that stopped last in this batch keeps its place: the title that starts next takes it.
@@ -915,6 +931,7 @@ const Sink = struct {
         defer s.reportMedia();
         defer s.reportRegions();
         defer s.deliverClicks();
+        defer s.deliverOpens();
         defer s.settleSurfaces();
         defer if (s.anim_on) s.afterBatch();
         var rn: usize = 0;
@@ -992,6 +1009,30 @@ const Sink = struct {
                 s.calls += boink_engine_test_calls();
                 s.sync();
             }
+        }
+    }
+
+    /// Give the kept opened files to each `open` subscription; with none mounted, keep them.
+    fn deliverOpens(s: *Sink) void {
+        if (s.open_subs.items.len == 0 or (s.kept_opens.items.len == 0 and s.refused_opens == 0)) return;
+        // Taken off first: the turn's sync comes back here.
+        var names = s.kept_opens;
+        s.kept_opens = .empty;
+        defer {
+            for (names.items) |n| gpa.free(n);
+            names.deinit(gpa);
+        }
+        const refused = s.refused_opens;
+        s.refused_opens = 0;
+        var payload: std.ArrayList(u8) = .empty;
+        defer payload.deinit(gpa);
+        fileLines(&payload, names.items, refused);
+        var i: usize = 0;
+        while (i < s.open_subs.items.len) : (i += 1) {
+            const sub = s.open_subs.items[i];
+            if (boink_engine_fire(sub.block, sub.index, payload.items.ptr, payload.items.len) == 0) continue;
+            s.calls += boink_engine_test_calls();
+            s.sync();
         }
     }
 
@@ -1097,6 +1138,12 @@ const Sink = struct {
                     s.medias.append(gpa, .{ .block = op.block, .index = op.c, .app_state = std.mem.startsWith(u8, S.s2(arena, op), "app-state\n") }) catch oom();
                 } else if (std.mem.eql(u8, kind, "notification")) {
                     s.click_subs.append(gpa, .{ .block = op.block, .index = op.c }) catch oom();
+                } else if (std.mem.eql(u8, kind, "paste") or std.mem.eql(u8, kind, "open")) {
+                    const paste = std.mem.eql(u8, kind, "paste");
+                    const element = if (paste) "boink:paste" else "boink:open";
+                    if (engine.grants.elementRefused(element)) refuseElement(element);
+                    const list = if (paste) &s.paste_subs else &s.open_subs;
+                    list.append(gpa, .{ .block = op.block, .index = op.c }) catch oom();
                 } else if (std.mem.eql(u8, kind, "title")) {
                     const t: TitleSub = .{ .block = op.block, .index = op.c, .text = gpa.dupe(u8, S.s2(arena, op)) catch oom() };
                     if (s.title_gone) |i| {
@@ -1134,6 +1181,12 @@ const Sink = struct {
                     _ = s.regions.orderedRemove(i);
                     break;
                 };
+                for ([_]*std.ArrayList(FileSub){ &s.paste_subs, &s.open_subs }) |list| {
+                    for (list.items, 0..) |f, i| if (f.block == op.block and f.index == op.c) {
+                        _ = list.orderedRemove(i);
+                        break;
+                    };
+                }
                 for (s.click_subs.items, 0..) |c, i| if (c.block == op.block and c.index == op.c) {
                     _ = s.click_subs.orderedRemove(i);
                     break;
@@ -5185,6 +5238,86 @@ fn pick(s: *Sink, h: u32, dropped: bool, names: []const []const u8) Bad!void {
     return send(s, h, "files", payload.items);
 }
 
+/// The setup file `name`.
+fn setupFile(name: []const u8) ?SetupFile {
+    for (SETUP_FILES.items) |x| if (std.mem.eql(u8, x.name, name)) return x;
+    return null;
+}
+
+/// Give the setup files `names` handles, and write the refused count, then
+/// `ID\tSIZE\tMIME\tNAME` lines (core `Ctx.picked`) to `out`. `refused` counts those
+/// refused before.
+fn fileLines(out: *std.ArrayList(u8), names: []const []const u8, refused: usize) void {
+    var lines: std.ArrayList(u8) = .empty;
+    defer lines.deinit(gpa);
+    var total_refused = refused;
+    for (names) |name| {
+        const f = setupFile(name) orelse unreachable;
+        const id = boink_engine_test_file_add(f.name.ptr, f.name.len, f.mime.ptr, f.mime.len, f.text.ptr, f.text.len);
+        if (id == 0) {
+            total_refused += 1;
+            continue;
+        }
+        lines.print(gpa, "\n{d}\t{d}\t{s}\t{s}", .{ id, f.text.len, f.mime, f.name }) catch oom();
+    }
+    out.print(gpa, "{d}{s}", .{ total_refused, lines.items }) catch oom();
+}
+
+/// The names of `data`, tab-separated, each a file of the setup.
+fn setupNames(data: []const u8) Bad![]const []const u8 {
+    var names: std.ArrayList([]const u8) = .empty;
+    var it = std.mem.splitScalar(u8, data, '\t');
+    while (it.next()) |name| {
+        if (setupFile(name) == null) return failf("no file \"{s}\" in the setup", .{name});
+        names.append(gpa, name) catch oom();
+    }
+    return names.toOwnedSlice(gpa) catch oom();
+}
+
+/// `host-event "paste-text" "TEXT"` (`"paste-text N"`: TEXT N times) and `host-event
+/// "paste-files" "NAME\tNAME"`: the user pastes where no text field takes it. The newest
+/// `paste` subscription gets it.
+fn pasteEvent(s: *Sink, what: []const u8, times: ?[]const u8, data: []const u8) Bad!void {
+    var payload: std.ArrayList(u8) = .empty;
+    defer payload.deinit(gpa);
+    if (std.mem.eql(u8, what, "paste-text")) {
+        const n = if (times) |t| std.fmt.parseInt(usize, t, 10) catch return error.BadStep else 1;
+        if (data.len * n > MAX_PASTE_BYTES) {
+            payload.appendSlice(gpa, "too-large") catch oom();
+        } else {
+            payload.appendSlice(gpa, "text\n") catch oom();
+            for (0..n) |_| payload.appendSlice(gpa, data) catch oom();
+        }
+    }
+    const names = if (std.mem.eql(u8, what, "paste-files")) try setupNames(data) else &.{};
+    defer gpa.free(names);
+    s.resetCounts();
+    // A paste that nothing listens to is lost: no handles.
+    const sub = s.paste_subs.getLastOrNull() orelse return;
+    if (names.len > 0) {
+        payload.appendSlice(gpa, "files\n") catch oom();
+        fileLines(&payload, names, 0);
+    }
+    if (boink_engine_fire(sub.block, sub.index, payload.items.ptr, payload.items.len) == 0) return;
+    s.calls += boink_engine_test_calls();
+    s.sync();
+}
+
+/// `host-event "open-files" "NAME\tNAME"`: Finder or the Dock opens files with the app.
+fn openEvent(s: *Sink, data: []const u8) Bad!void {
+    const names = try setupNames(data);
+    defer gpa.free(names);
+    for (names) |name| {
+        if (s.kept_opens.items.len == MAX_KEPT_OPENS) {
+            s.refused_opens += 1;
+            continue;
+        }
+        s.kept_opens.append(gpa, gpa.dupe(u8, name) catch oom()) catch oom();
+    }
+    s.resetCounts();
+    s.deliverOpens();
+}
+
 /// The events a host can send (`host-event`). A NAME may carry a channel after a space.
 const HOST_EVENTS = [_][]const u8{ "paste-text", "paste-files", "open-files", "notification-click", "notification-permission", "region", "media", "quit" };
 
@@ -5196,6 +5329,8 @@ fn hostEvent(s: *Sink, name: []const u8, data: []const u8) Bad!void {
     for (HOST_EVENTS) |known| {
         if (std.mem.eql(u8, head, known)) break;
     } else return failf("the test host has no event \"{s}\"", .{head});
+    if (std.mem.eql(u8, head, "paste-text") or std.mem.eql(u8, head, "paste-files")) return pasteEvent(s, head, parts.next(), data);
+    if (std.mem.eql(u8, head, "open-files")) return openEvent(s, data);
     if (std.mem.eql(u8, head, "media")) return mediaEvent(s, data);
     if (std.mem.eql(u8, head, "region")) return regionEvent(s, data);
     if (std.mem.eql(u8, head, "notification-click")) return clickEvent(s, data);

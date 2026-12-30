@@ -460,6 +460,10 @@ final class Host: NSObject, NSTextFieldDelegate {
     var storageSubs: [SourceKey: String] = [:]
     /// The `notification` subscriptions (`<boink:notification>`) in SUB order (Notify.swift).
     var clickSubs: [SourceKey] = []
+    /// The `paste` subscriptions in SUB order (the newest gets a paste) and the `open`
+    /// subscriptions (Paste.swift).
+    var pasteSubs: [SourceKey] = []
+    var openSubs: [SourceKey] = []
     /// ST9: whether this host observes the key `storageKey` of the defaults (KVO, `observeValue`),
     /// and whether a change came that `drain` did not report yet.
     var storageObserved = false
@@ -624,6 +628,8 @@ final class Host: NSObject, NSTextFieldDelegate {
         media.removeAll()
         regions.removeAll()
         clickSubs.removeAll()
+        pasteSubs.removeAll()
+        openSubs.removeAll()
         if started {
             // The unmount's records are not applied: the window is going.
             boink_engine_ops_clear()
@@ -664,6 +670,7 @@ final class Host: NSObject, NSTextFieldDelegate {
             if !applying && !halted { reportRegions() }
             if !applying && !halted && engineDepth == 0 && storageDirty { reportStorage() }
             if !applying && !halted && engineDepth == 0 { deliverClicks() }
+            if !applying && !halted && engineDepth == 0 { deliverOpens() }
         } while !queued.isEmpty && !halted
         // After the events: the pointer lock that `ctx.unlock_pointer!()` asked to end.
         if !applying && !halted { settlePointer() }
