@@ -218,6 +218,18 @@ Mac :: [].{
 	## The standard menu that a `<menu slot>` adds its items to.
 	MenuSlot : [App, File, Edit, View, Window, Help]
 
+	## How a `<toolbar>` joins the title bar of its window.
+	ToolbarStyle : [Automatic, Unified, UnifiedCompact, Expanded]
+
+	## What the items of a `<toolbar>` show.
+	ToolbarDisplay : [Standard, IconOnly, IconAndLabel, LabelOnly]
+
+	## A `<toolbar-space>`: a gap, or the edge of a sidebar or inspector.
+	ToolbarSpace : [Fixed, Flexible, SidebarEdge, InspectorEdge]
+
+	## A side pane of a window, for a `<toolbar-toggle>`.
+	Pane : [Sidebar, Inspector]
+
 	## A standard command of a `<menu-item standard>`: in a context menu or
 	## a menu button the item does it; in the menu bar with an `onclick`,
 	## the app answers the command when no focused text field takes it.
@@ -1270,6 +1282,44 @@ Mac :: [].{
 			Help => "help"
 		}
 
+	## The wire word of a toolbar's style.
+	toolbar_style_word : Mac.ToolbarStyle -> Str
+	toolbar_style_word = |style|
+		match style {
+			Automatic => "automatic"
+			Unified => "unified"
+			UnifiedCompact => "unified-compact"
+			Expanded => "expanded"
+		}
+
+	## The wire word of what a toolbar's items show.
+	toolbar_display_word : Mac.ToolbarDisplay -> Str
+	toolbar_display_word = |display|
+		match display {
+			Standard => "standard"
+			IconOnly => "icon-only"
+			IconAndLabel => "icon-and-label"
+			LabelOnly => "label-only"
+		}
+
+	## The wire word of a toolbar space.
+	toolbar_space_word : Mac.ToolbarSpace -> Str
+	toolbar_space_word = |space|
+		match space {
+			Fixed => "fixed"
+			Flexible => "flexible"
+			SidebarEdge => "sidebar-edge"
+			InspectorEdge => "inspector-edge"
+		}
+
+	## The wire word of a side pane.
+	pane_word : Mac.Pane -> Str
+	pane_word = |pane|
+		match pane {
+			Sidebar => "sidebar"
+			Inspector => "inspector"
+		}
+
 	## The wire word of a standard menu command.
 	standard_item_word : Mac.StandardItem -> Str
 	standard_item_word = |item|
@@ -1750,6 +1800,11 @@ expect {
 }
 
 ## A popover's edge in its grammar.
+expect [Automatic, Unified, UnifiedCompact, Expanded].map(Mac.toolbar_style_word) == ["automatic", "unified", "unified-compact", "expanded"]
+expect [Standard, IconOnly, IconAndLabel, LabelOnly].map(Mac.toolbar_display_word) == ["standard", "icon-only", "icon-and-label", "label-only"]
+expect [Fixed, Flexible, SidebarEdge, InspectorEdge].map(Mac.toolbar_space_word) == ["fixed", "flexible", "sidebar-edge", "inspector-edge"]
+expect [Sidebar, Inspector].map(Mac.pane_word) == ["sidebar", "inspector"]
+
 expect [Top, Bottom, Leading, Trailing].map(Mac.edge_word) == ["top", "bottom", "leading", "trailing"]
 
 ## The standard menus and commands of the menu elements in their grammar.

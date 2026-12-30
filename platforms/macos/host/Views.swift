@@ -392,6 +392,8 @@ extension Host {
     func applyAttr(_ n: Node, _ name: String, _ value: String?) {
         // The menu elements have no view: their menu reads them (Menus.swift).
         if Host.isMenuElement(n) { return }
+        // A toolbar's items are made from their nodes (Toolbar.swift).
+        if Host.isToolbarPart(n) { return }
         // A dialog's parts have views only while its alert is up (Dialogs.swift).
         if Host.isDialogPart(n) && n.view == nil { return }
         // What a menu button shows is the first item of its menu.
@@ -1348,7 +1350,7 @@ extension Host {
         guard selector == #selector(NSResponder.insertNewline(_:)), !(control is TokenInput),
               let n = byView[ObjectIdentifier(control)] else { return false }
         // A search field's Return is its own `submit`, not its form's.
-        if n.name == Host.elementName("search-field") {
+        if n.name == Host.elementName("search-field") || n.name == Host.toolbarSearchName {
             if n.listeners["submit"] != nil { dispatch("submit", at: n) }
             return true
         }

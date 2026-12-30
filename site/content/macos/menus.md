@@ -8,8 +8,8 @@ A macOS app has the standard menu bar. You do not declare it, and it needs no co
 |---|---|
 | App (the name of the app) | About, Services, Hide (Command-H), Hide Others (Option-Command-H), Show All, Quit (Command-Q) |
 | File | Close Window (Command-W) |
-| Edit | Undo (Command-Z), Redo (Shift-Command-Z), Cut (Command-X), Copy (Command-C), Paste (Command-V), Delete, Select All (Command-A) |
-| View | Enter Full Screen (Control-Command-F) |
+| Edit | Undo (Command-Z), Redo (Shift-Command-Z), Cut (Command-X), Copy (Command-C), Paste (Command-V), Delete, Select All (Command-A), and Find... (Command-F) with a [toolbar search](/docs/macos/toolbar) |
+| View | Show Toolbar (Option-Command-T) with a [toolbar](/docs/macos/toolbar), Enter Full Screen (Control-Command-F) |
 | Go | Back (Command-[), Forward (Command-]), for the [history of the app](/docs/boink/routing) |
 | Window | Minimize (Command-M), Zoom, Bring All to Front, and the list of windows |
 | Help | The search field of macOS |
@@ -150,7 +150,7 @@ Attributes: `title`, `icon`, `enabled`, `bezel`, `size`, `title-display`, `aria-
 
 | Error | When |
 |---|---|
-| `NESTING` | A `menu-item` outside a `menu`, `context-menu` or `menu-button`; a `menu` outside a `menu-bar`, `menu`, `context-menu` or `menu-button`; text or another element in a `menu-bar`, `menu`, `context-menu` or `menu-button` |
+| `NESTING` | A `menu-item` outside a `menu`, `context-menu`, `menu-button` or `toolbar-menu`; a `menu` outside a `menu-bar`, `menu`, `context-menu`, `menu-button` or `toolbar-menu`; text or another element in a `menu-bar`, `menu`, `context-menu`, `menu-button` or `toolbar-menu` |
 | `KEYS` | `keys` is not one shortcut in static text |
 | `MENU KEY` | `keys` is a key of a standard item (above) |
 | `MENU KEY SHADOWED` (warning) | A `<shortcut>` of the same template has the same key |

@@ -59,7 +59,8 @@ extension StepRun {
     /// The macOS element tags of an accessibility role (the vocabulary of `packages/macos`).
     static func roleTags(_ role: String) -> [String]? {
         switch role {
-        case "button": return ["button", "file-button", "menu-button"]
+        case "button": return ["button", "file-button", "menu-button", "toolbar-button", "toolbar-menu"]
+        case "toolbar": return ["toolbar"]
         case "menubar": return ["menu-bar"]
         case "menu": return ["menu", "context-menu"]
         case "menuitem": return ["menu-item"]
@@ -72,7 +73,7 @@ extension StepRun {
         case "spinbutton": return ["stepper"]
         case "combobox": return ["dropdown", "combo-box"]
         case "listbox": return ["dropdown"]
-        case "searchbox": return ["search-field"]
+        case "searchbox": return ["search-field", "toolbar-search"]
         case "radiogroup": return ["segmented"]
         case "tablist": return ["segmented", "tabs"]
         case "tab": return ["tab"]

@@ -363,6 +363,7 @@ extension Host {
             }
             if n.name == Host.menuBarName { menusDirty = true }
             if n.name == Host.popoverName { addPopover(n) }
+            if n.name == Host.toolbarName { addToolbar(n) }
             // The windows of one template element (one `{#each}`) share a tab group (Windows.swift).
             if n.name == Host.windowName { n.tabGroup = "boink-window-\(op.a)-\(i)" }
             n.id = h
@@ -492,6 +493,7 @@ extension Host {
             markChildren(parent)
         }
         syncWindows()
+        syncToolbars()
         showEdited()
         presentLostTexts()
     }
@@ -499,7 +501,7 @@ extension Host {
     /// Make the views of `n` and the nodes under it that have none, each with its
     /// attributes in their ATTRDEF order. A list's rows are the table's (`realize`).
     func build(_ n: Node) {
-        if Host.isMenuElement(n) || Host.isDialogPart(n) { return }
+        if Host.isMenuElement(n) || Host.isDialogPart(n) || Host.isToolbarPart(n) { return }
         if n.view == nil, n.name != nil {
             makeView(n)
             relayout = true
