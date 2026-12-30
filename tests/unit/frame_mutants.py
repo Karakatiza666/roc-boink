@@ -116,7 +116,7 @@ muts = [
     ("caps: another default", R, 'limit("layers", 256)', 'limit("layers", 2048)'),
     ("follow: no surface", D, "${texture_text(t, bits, owner_text(Surface(sf)))}\\t${sf.id.to_str()} ", "${texture_text(t, bits, owner_text(Surface(sf)))}\\t"),
     ("texture: Screen passes", D, "if t.format == Screen {", "if t.format == Screen and t.layers == 9 {"),
-    ("texture: a block of one texel", D, "Bc5 | Bc7 | Bc7Srgb | Astc4x4 | Astc4x4Srgb => 4", "Bc5 | Bc7 | Bc7Srgb | Astc4x4 | Astc4x4Srgb => 1"),
+    ("texture: a block of one texel", D, "Astc4x4Srgb | EacRg11 => 4", "Astc4x4Srgb | EacRg11 => 1"),
     ("texture: a small level has no block", D, "(texels + side - 1) // side", "texels // side"),
     ("controls: released reads pressed", C, "c.more_word(23 + bit_of(key) // 32)", "c.more_word(8 + bit_of(key) // 32)"),
     ("controls: the last keys share a bit", C, "NumLock => 115", "NumLock => 114"),
