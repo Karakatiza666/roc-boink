@@ -58,7 +58,7 @@ def build(roc):
 def make_app(examples, files, engine):
     # A folder with the examples, their modules and an app that names the packages. It has a platform
     # that does not exist, because `rocl` must not need it.
-    packages = {"assets": "assets", "cpu": "phys-cpu", "input": "input", "phys": "phys", "rb": "core", "save": "save", "scene": "scene"}
+    packages = {"assets": "assets", "cpu": "phys-cpu", "input": "input", "phys": "phys", "rb": "core", "save": "save", "scene": "scene", "sound": "sound"}
     os.makedirs(APP)
     lines = "".join(f'\t{name}: "{os.path.relpath(os.path.join(engine, "packages", folder), APP)}/main.roc",\n' for name, folder in packages.items())
     write(os.path.join(APP, "app.roc"), 'app [main] {\n\tpf: platform "../none/main.roc",\n' + lines + "}\n")
@@ -260,7 +260,8 @@ def main():
     doc = shared.author_doc()
     blocks = {info: text for _, info, text in doc["blocks"](doc["read"](doc["DOC"])) if info and not info.startswith("in ")}
     examples = {name: text for name, text in blocks.items() if name.endswith(".rocl")}
-    examples["Arena.rocl"] = read(os.path.join(HERE, "arena/Arena.rocl"))
+    for folder in ("arena", "parts"):
+        examples |= {name: read(os.path.join(HERE, folder, name)) for name in sorted(os.listdir(os.path.join(HERE, folder))) if name.endswith(".rocl")}
     modules = {name: text for name, text in blocks.items() if name.endswith(".roc") and name + "l" not in examples}
     make_app(examples, modules, engine)
     rocl = Program(build(roc), roc)

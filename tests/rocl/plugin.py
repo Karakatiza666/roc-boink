@@ -6,6 +6,7 @@
 # | Case | Check |
 # | --- | --- |
 # | the examples and arena/ | `boink test` passes tests/author_doc/Checks.roc and arena/Same.roc: the bodies of prophunt3d and their state hashes |
+# | parts/ | the same for parts/Twins.roc: an input map, buses, a behaviour and layers, against the same parts in Roc |
 # | FAULTS | each report is at its line and column of the .rocl file, with these texts and this number of errors |
 # | a crash, a repair, the same crash | the check with roc's cache has the same report (roc-lang/roc #15281) |
 # | `boink lsp` | an error of the reader as you type, and errors of roc after a save, at the same places |
@@ -28,6 +29,23 @@ FAULTS = [
     ("Patrol", "Do.wait(2)", "Do.wait(2)\n\t\tDo.wait(1)", "13:3", 1, ["compile time crash", "line 13: the item above is a wait, which has no steps"]),
     ("Patrol", "Do.wait(2)", "rest = Do.wait(2)", "12:2", 1, ["missing method", "Hint: a `Do` cannot have a name."]),
     ("Crane", "&arm.luff", "&arm.lufff", "16:16", 1, ["does not have a field named lufff"]),
+    # An input map.
+    ("DotsKeys", "Key(Space)", "Key(Spce)", "26:23", 1, ["type mismatch", "Hint: Maybe Spce should be Space?"]),
+    ("DotsKeys", "Act.Fire, Key(Space)", "Act.Fire, Stick(Right)", "26:2", 1, ["line 26: play binds two axes to fire, which has index 8."]),
+    ("DotsKeys", ', ("press", Act.Press)', "", "43:2", 1, ["line 43: menu binds the action with index 13, which is not in the list of actions"]),
+    ("DotsKeys", "\tBinding.on(Act.Press, Pad(Confirm)).pressed()\n", "", "48:8", 1, ["no context binds press. Bind it to a source, or to `Unbound`"]),
+    ("DotsKeys", "Area(2)", "Area(3)", "49:8", 1, ["fire is bound to Area(3), and the list of areas has only 3."]),
+    ("DotsKeys", "\tBinding.on(Act.Fire, Pad(South))", "\t\tBinding.on(Act.Fire, Pad(South))", "27:3", 1, ["Hint: a `Binding` cannot own items."]),
+    # Buses: one with no owner, one with a name that another has, and a sound among them.
+    ("Buses", '\t\tMix.Bus.new.called("weather")', 'weather = Mix.Bus.new.called("weather")', "16:8", 1, ["no bus of the mix has the name weather. The names are world, steps."]),
+    ("Buses", 'called("steps")', 'called("weather")', "16:8", 1, ["two buses of the mix have the name weather"]),
+    ("Buses", 'Mix.Bus.new.called("steps").gain(0.8)', "Sound.of({ id: 7 })", "7:3", 1, ["Hint: a `Sound` cannot be owned by a `Bus`."]),
+    # Layers.
+    ("Walls", '"people"', '"things"', "6:10", 1, ["the layer things is in the list twice"]),
+    ("Walls", '"things", "view"]', '"things", "veiw"]', "9:66", 1, ["no layer veiw. The layers are things, people, view"]),
+    # A behaviour.
+    ("Round", "Job.Follow)", "Job.Folow)", "12:10", 1, ["invalid nominal tag", "[Call, Follow, Walk(U64)]"]),
+    ("Round", "\t\tDo.act(Job.Call)\n\t\tDo.wait(1)\n\t\tDo.act(Job.Follow)\n", "", "9:2", 1, ["line 9: `seq`, `first` and `loop` need at least one step"]),
 ]
 # What no report on a .rocl file has: the names that only the lowered module has.
 GENERATED = ["$p1", ".boink/app"]
@@ -70,6 +88,7 @@ import core.App
 import core.Ctx
 import html.Html exposing [el, text]
 import Same
+import Twins
 import Yard
 
 Model : {}
@@ -83,7 +102,9 @@ view = el("p", [], [text("${Yard.built.len().to_str()} things")])
 """)
     with open(os.path.join(HERE, "yard/Build.roc"), encoding="utf-8") as f:
         write("Build.roc", f.read().replace("../../../", "../../"))
-    shutil.copytree(os.path.join(HERE, "arena"), APP, dirs_exist_ok=True)
+    for folder in ("arena", "parts"):
+        shutil.copytree(os.path.join(HERE, folder), APP, dirs_exist_ok=True)
+        names += [n[:-5] for n in os.listdir(os.path.join(HERE, folder)) if n.endswith(".rocl")]
     found = {n: doc["read"](os.path.join(APP, n + ".rocl")) for n in names}
     assert len(found) >= 4
     return found
@@ -167,7 +188,7 @@ def main():
     bad = [] if re.search(r"^All \(\d+\) tests passed", out, re.M) else [f"boink test: {out}"]
     if not bad:
         bad = run_faults(boink, roc, rocl) + run_lsp(boink, roc, rocl)
-    print("\n".join(bad) if bad else f"rocl plugin: {len(rocl)} examples and {len(FAULTS)} faults pass")
+    print("\n".join(bad) if bad else f"rocl plugin: {len(rocl)} files and {len(FAULTS)} faults pass")
     sys.exit(1 if bad else 0)
 
 

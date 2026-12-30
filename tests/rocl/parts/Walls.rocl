@@ -1,0 +1,17 @@
+import phys.Phys
+import scene.Level
+import scene.Thing
+
+layers : Phys.Layers
+layers = Phys.Layers.new(["things", "people", "view"])
+
+wall : F32 -> Thing({})
+wall = |half| Thing.wall(half, 1.25, 0.3).tune(|s| { ..s, layer: layers.bits(["things", "view"]) })
+
+walls : Level.Built({})
+walls = level.build()
+
+level : Level({})
+level = Level.new({})
+	wall(2).at(0, 1.25, 4)
+	wall(4).at(0, 1.25, -4)

@@ -19,6 +19,7 @@ BOINK = os.path.dirname(os.path.dirname(HERE))
 DOC = os.path.join(BOINK, "docs/design/rocconstein-author-design.md")
 PACKAGES = {
     "assets": "assets", "cpu": "phys-cpu", "input": "input", "phys": "phys", "rb": "core", "scene": "scene",
+    "sound": "sound",
 }
 
 

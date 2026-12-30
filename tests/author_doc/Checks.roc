@@ -1,3 +1,4 @@
+import Buses
 import Crane
 import Keys
 import Patrol
@@ -11,6 +12,7 @@ import rb.Store
 import scene.Do
 import scene.Ref
 import scene.Rig
+import sound.Sound
 
 # What the examples of the author document mean, beside that they compile.
 Checks :: [].{}
@@ -46,6 +48,9 @@ expect {
 
 # The input map.
 expect Keys.play.bindings.len() == 3 and Keys.menu.modal
+
+# The number of a bus is its place in the tree.
+expect Sound.number(Buses.rain.to) == 3
 
 # The rig as rows: owners, lines and keys. The two lamps of the loop have names of their own.
 crane : Rig.Built(Crane.State)
