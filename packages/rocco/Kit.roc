@@ -38,6 +38,7 @@ import RoccoFrame
 import RoccoGpu
 import RoccoInput
 import RoccoLand
+import RoccoNet
 import RoccoSound
 import RoccoText
 import Show
@@ -87,9 +88,10 @@ Kit(w, a, ev, c) := {
 	## Whether the last mode that `mode` got is `Paused`. The view can read it to show a menu.
 	paused : Bool,
 
-	# Engine: whether the last turn changed `fault` or `paused`, the loads that run side by side, and
-	# whether the game asked for storage that the browser keeps.
-	told : Bool,
+	# Engine: what the last turn changed: nothing, `fault` or `paused` for the view, or the room of `net`
+	# for the task that sends. Then the loads that run side by side, and whether the game asked for
+	# storage that the browser keeps.
+	told : [Nothing, View, Net],
 	branches : List(RoccoAssets.Branch),
 	kept : Bool,
 
@@ -174,6 +176,7 @@ Kit(w, a, ev, c) := {
 	## | `room` | instances of models and voices at once, before a list grows. The default is 4,096 and 64 |
 	## | `stream` | the cells of a large world and its `Zone`. `from`: write `Kit.workers(lanes!)` for cells that workers make, where `lanes!` opens the workers and gives their ports, or `Kit.land(Vale.vale)` for a land that the plugin `assets` baked. `seed`: of the world, for the workers. `ground`: write `Kit.ground` with the config of `Terrain`, and call `Show.terrain` |
 	## | `troops` | write `Kit.troops({ figures: 4096, fallen: 8192 })` for crowds of animated figures, and call `Show.troops` and `Show.fallen` |
+	## | `net` | `RoccoNet.part` with the room of a match with other players. `Kit.online!` in `init!` then keeps its line to the relay |
 	Spec(w, a, ev, c) : {
 		canvas : Str,
 		picture : Stage.Config,
@@ -203,6 +206,7 @@ Kit(w, a, ev, c) := {
 		stream ?: { cells : Cells.Config, zone : w -> Zone, seed ?: w -> U64, from : Kit.CellSource(Kit(w, a, ev, c)), ground ?: Kit.GroundPart(Kit(w, a, ev, c)) },
 		troops ?: Kit.TroopsPart(Kit(w, a, ev, c)),
 		live ?: [Off, On(Kit.LivePart(w, a, ev, c))],
+		net ?: RoccoNet.Part(w),
 	}
 
 	## A frame that is about to be drawn, for `view` and `passes`.
@@ -392,6 +396,31 @@ Kit(w, a, ev, c) := {
 		io.latest!(task_key, |io2| Kit.load!(io2.focus(lens), rest))
 	}
 
+	## Keep the line of the room in `net` of the spec to a relay. Call it once in `init!`, after `start!`.
+	## The line opens when the game enters a room, and a lost one opens again. `url`: the address of the
+	## relay, read for each new line. `open!`: `|io, url| WebSocket.connect!(io, { url: url })` of the platform.
+	online! : Ctx(m), Kit.Spec(w, a, ev, c), Lens(m, Kit(w, a, ev, c)), { url : m -> Str, open! : Io(m), Str => Try({ conn : conn, ..o }, e) } => {}
+		where [
+			conn.send! : conn, [Text(Str), Binary(List(U8))] => Try(conn, e),
+			conn.receive_within! : conn, U64 => Try((conn, [Message([Text(Str), Binary(List(U8))]), TimedOut]), e),
+			conn.close! : conn, U16, Str => Try(conn, e),
+		]
+	online! = |ctx, spec, lens, { url, open! }|
+		match spec.?net {
+			Ok({ line, .. }) => {
+				room = |m| (line.room)(lens.read(m).game.user)
+				over_room = |m, f| lens.modify(m, |k| { ..k, game: { ..k.game, user: (line.over_room)(k.game.user, f) } })
+				ctx.latest!(
+					online_key,
+					|io| {
+						io.when!(|m| if (lens.read(m).status == Ready) Ok({}) else Err(Loads))?
+						RoccoNet.keep!(io, ctx, { room, over_room, url }, open!)
+					},
+				)
+			}
+			Err(MissingField) => {}
+		}
+
 	## Start a new game with this world. The clock starts at 0, and the cells of the old world
 	## are dropped.
 	play : Kit(w, a, ev, c), Kit.Spec(w, a, ev, c), w -> Kit(w, a, ev, c)
@@ -485,7 +514,7 @@ Kit(w, a, ev, c) := {
 			status: Loading(0),
 			fault: "",
 			paused: False,
-			told: False,
+			told: Nothing,
 			branches: [],
 			kept: False,
 			loads: spec.?packs.is_ok(),
@@ -565,14 +594,15 @@ Kit(w, a, ev, c) := {
 	idle : Kit(w, a, ev, c), Frame.Input -> Kit(w, a, ev, c)
 	idle = |k, i| {
 		{ game, parts, library, art, enc, devices, events, status, fault, paused, told: _, branches, kept, loads, panels, grounds, crowds, rules } = k
-		{ game, parts: parts.edit(|p| { ..p, stage: p.stage.turn().finish() }), library, art, enc, devices, events, status, fault: fault_of(fault, i.reports), paused, told: !i.reports.is_empty(), branches, kept, loads, panels, grounds, crowds, rules }
+		{ game, parts: parts.edit(|p| { ..p, stage: p.stage.turn().finish() }), library, art, enc, devices, events, status, fault: fault_of(fault, i.reports), paused, told: if (i.reports.is_empty()) Nothing else View, branches, kept, loads, panels, grounds, crowds, rules }
 	}
 
 	## The input, the arrivals and the fixed steps. What they post is in `enc`.
 	step : Kit.Spec(w, a, ev, c), Kit(w, a, ev, c), Frame.Input -> Kit(w, a, ev, c)
 	step = |spec, k0, i| {
 		before = k0.paused
-		(k, acts) = acted(spec, page_told(spec, k0, i), i)
+		(online, asks) = netted(spec, k0, i)
+		(k, acts) = acted(spec, page_told(spec, online, i), i)
 		{ game: game0, parts, library, art, enc, devices, events, status, fault, paused, told: _, branches, kept, loads, panels: panels0, grounds, crowds, rules } = controlled(spec, k, acts.first)
 		({ bindings, mapper, speakers, rumble, stage, models, cells, land_files }, place) = parts.take()
 		(panels, game) = debugged(spec, panels0, game0, i)
@@ -591,7 +621,7 @@ Kit(w, a, ev, c) := {
 			fault: fault_of(fault, i.reports),
 			paused,
 			# A text of the page changes what the view reads, also in a pause.
-			told: !i.reports.is_empty() or paused != before or (spec.?told.is_ok() and i.mail.told(False, |_, _| True)),
+			told: if (asks) Net else if (!i.reports.is_empty() or paused != before or page_spoke(spec, i)) View else Nothing,
 			branches,
 			kept,
 			loads,
@@ -645,11 +675,16 @@ Kit(w, a, ev, c) := {
 		{ game, parts: place.put({ bindings, mapper, speakers, rumble, stage: stage.records(enc.bytes()).finish(), models, cells, land_files }), library, art, enc, devices, events, status, fault, paused, told, branches, kept, loads, panels, grounds, crowds, rules }
 	}
 
-	## The output of a turn, for `Frame.loop`.
+	## The output of a turn, for `Frame.loop`. When the room of `net` has something to send, the task of
+	## `online!` runs now, and not at the next refresh of the view.
 	out : Kit(w, a, ev, c) -> Frame.Out
 	out = |k| {
 		o = RoccoFrame.out(k.parts.get().stage.commands(), k.game)
-		{ ..o, changed: if (k.told or k.parts.get().land_files.asks) o.changed.bitwise_or(0x8000_0000_0000_0000) else o.changed }
+		{
+			..o,
+			changed: if (k.told != Nothing or k.parts.get().land_files.asks) o.changed.bitwise_or(0x8000_0000_0000_0000) else o.changed,
+			run: if (k.told == Net) Wake else o.run,
+		}
 	}
 }
 
@@ -659,6 +694,9 @@ without_lists = |spec| { ..spec, game: { ..spec.game, stores: [], phases: [], hu
 
 task_key : Str
 task_key = "rocco.Kit"
+
+online_key : Str
+online_key = "rocco.net"
 
 no_handles : Models.Handles
 no_handles = { vertices: 0, skinned: 0, indices: 0, materials: 0, joints: 0, keys: 0, poses: 0, pose: 0, posed: 0, sampler: 0, blank: 0, records: 0, kinds: [], skinned_kinds: [], plain: 0, sheets: [] }
@@ -756,9 +794,46 @@ acted = |spec, k, i| {
 page_told : Kit.Spec(w, a, ev, c), Kit(w, a, ev, c), Frame.Input -> Kit(w, a, ev, c)
 page_told = |spec, k, i|
 	match spec.?told {
-		Ok(f) => i.mail.told(k, f)
+		Ok(f) =>
+		# Two calls, so that a game without `net` has no code of it.
+			match spec.?net {
+				Ok(part) => i.mail.told(k, |k1, text| if ((part.is_own)(text)) k1 else f(k1, text))
+				Err(MissingField) => i.mail.told(k, f)
+			}
 		Err(MissingField) => k
 	}
+
+# Gives the messages of the relay to the room, and sets the speed of the game to that of the match. True when the
+# task of `online!` has to look at the room now: it has something to send, or its line ended.
+netted : Kit.Spec(w, a, ev, c), Kit(w, a, ev, c), Frame.Input -> (Kit(w, a, ev, c), Bool)
+netted = |spec, k, i|
+	match spec.?net {
+		Ok(part) => {
+			{ world, any, drive } = (part.turn)(part.line, k.game.user, i)
+			game = { ..k.game, user: world }
+			driven = if (k.paused) game else Game.set_mode(game, mode_of(drive))
+			({ ..k, game: driven }, any or (part.asks)(part.line, world))
+		}
+		Err(MissingField) => (k, False)
+	}
+
+mode_of : RoccoNet.Drive -> Game.Mode
+mode_of = |drive|
+	match drive {
+		Speed(100) => Run
+		Speed(percent) => Slow(percent)
+		Skip(steps) => Steps(steps)
+	}
+
+# Whether the page told the game something. The texts of `online!` are not for the game.
+page_spoke : Kit.Spec(w, a, ev, c), Frame.Input -> Bool
+page_spoke = |spec, i|
+	spec.?told.is_ok() and (
+		match spec.?net {
+			Ok(part) => i.mail.told(False, |any, text| any or !(part.is_own)(text))
+			Err(MissingField) => i.mail.told(False, |_, _| True)
+		}
+	)
 
 controlled : Kit.Spec(w, a, ev, c), Kit(w, a, ev, c), Actions(a) -> Kit(w, a, ev, c)
 controlled = |spec, k, acts|

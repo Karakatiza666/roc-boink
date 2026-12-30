@@ -242,7 +242,7 @@ expect {
 	{ stage, models, cells, .. } = k.parts.get()
 	speakers = Speakers.new({ voices: 4 }).on_port(Fake.port).begin(RoccoSound.clock(input(9), k.game, 20))
 	field = Field({ width: 640, height: 360 })
-	seen = Show.make({ stage: stage.turn(), models, speakers, library, art, cells, alpha: 0.25, size, device: KeyboardMouse, groups: 0, grounds: [] }).eye(field).sprites(1, k.game.user.ships).parts()
+	seen = Show.make({ stage: stage.turn(), models, speakers, library, art, cells, alpha: 0.25, size, device: KeyboardMouse, groups: 0, grounds: [], crowds: [] }).eye(field).sprites(1, k.game.user.ships).parts()
 	drawn = Draw.batch(stage.turn().begin(field, size), art.sprites(), Blend(1), k.game.user.ships, 0.25).finish()
 	(_, heard) = seen.speakers.finish(Encoder.new({}))
 	(_, own) = speakers.hear_picture({ x: 320, y: 180, width: 640 }).finish(Encoder.new({}))
