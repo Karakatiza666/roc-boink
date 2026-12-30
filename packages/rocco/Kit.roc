@@ -305,15 +305,16 @@ Kit(w, a, ev, c) := {
 	debug : Debug.Spec(w), Book.InkId -> Kit.DebugPart(w, a, ev, c)
 	debug = |tools, ink| { tools, ink, new: Debug.new, turn: debug_turn, lines: Debug.lines, paint: Draw.paint, text: Debug.paint }
 
-	## How a game goes on after a change while `boink dev` runs. Make it with `Live.level` of the
-	## package `live`. `save` and `load` take the game over a new build (`Kit.keep`). `take` puts
-	## a new level into the game that runs: the file `data` of `assets/` has it, and an empty file
-	## means that the level of the build is the newest.
+	## How a game goes on after a change while `boink dev` runs. Make it with `Live.level` or
+	## `Live.tables` of the package `live`. `save` and `load` take the game over a new build
+	## (`Kit.keep`). `take` puts a new level or table into the game that runs: a file of `assets/`
+	## that `data` names has it, and `take` gets that name. An empty file means that the value of
+	## the build is the newest.
 	LivePart(w, a, ev, c) : {
-		data : Str,
+		data : List(Str),
 		save : Game.State(w, Actions(a), ev, c) -> List(U8),
 		load : Game.State(w, Actions(a), ev, c), List(U8) -> Try(Game.State(w, Actions(a), ev, c), Str),
-		take : Game.State(w, Actions(a), ev, c), List(U8) -> Try(Game.State(w, Actions(a), ev, c), Str),
+		take : Game.State(w, Actions(a), ev, c), Str, List(U8) -> Try(Game.State(w, Actions(a), ev, c), Str),
 	}
 
 	## The field `keep` of `App`: `boink dev` builds a change, and the game goes on from where it
@@ -484,7 +485,7 @@ Kit(w, a, ev, c) := {
 			Ok(loaded) => {
 				# The first step sees the newest level.
 				match spec.?live {
-					Ok(On(part)) => DevMode.run!(|{}| take_level!(io, spec, part))
+					Ok(On(part)) => DevMode.run!(|{}| take_data!(io, spec, part, part.data))
 					_ => {}
 				}
 				change!(io, |l| { ..l, status: Ready })
@@ -1158,34 +1159,36 @@ kept_packs = |why| "the new assets do not fit, the old ones stay: ${why}"
 reload_key : Str
 reload_key = "rocco.Kit.reload"
 
-# In `boink dev`: take the level of the file `part.data` after each change. A level that does not fit
-# leaves the game as it is, and `fault` tells why.
+# In `boink dev`: take the values of the files `part.data` after each change. A value that does not
+# fit leaves the game as it is, and `fault` tells why.
 watch_level! : Io(Kit(w, a, ev, c)), Kit.Spec(w, a, ev, c), Kit.LivePart(w, a, ev, c) => {}
 watch_level! = |io, spec, part|
 	DevMode.watch_assets!(
 		io,
 		level_key,
 		|_| {},
-		|own, paths, _| if (paths.contains(part.data)) take_level!(own, spec, part) else {},
+		|own, paths, _| take_data!(own, spec, part, part.data.keep_if(|name| paths.contains(name))),
 	)
 
-take_level! : Io(Kit(w, a, ev, c)), Kit.Spec(w, a, ev, c), Kit.LivePart(w, a, ev, c) => {}
-take_level! = |io, spec, part|
-	match RoccoAssets.file!(io, part.data) {
-		Ok([]) => {}
-		Ok(bytes) =>
-			io.write!(
-				|k|
-					match Kit.reload(k, spec, |game| (part.take)(game, bytes)) {
-						Ok(next) => if (k.fault.starts_with(old_level)) { ..next, fault: "" } else next
-						Err(why) => { ..k, fault: "${old_level}${why}" }
-					},
-			)
-		Err(why) => io.write!(|k| { ..k, fault: why })
+take_data! : Io(Kit(w, a, ev, c)), Kit.Spec(w, a, ev, c), Kit.LivePart(w, a, ev, c), List(Str) => {}
+take_data! = |io, spec, part, names|
+	for name in names {
+		match RoccoAssets.file!(io, name) {
+			Ok([]) => {}
+			Ok(bytes) =>
+				io.write!(
+					|k|
+						match Kit.reload(k, spec, |game| (part.take)(game, name, bytes)) {
+							Ok(next) => if (k.fault.starts_with(old_value(name))) { ..next, fault: "" } else next
+							Err(why) => { ..k, fault: "${old_value(name)}${why}" }
+						},
+				)
+			Err(why) => io.write!(|k| { ..k, fault: why })
+		}
 	}
 
-old_level : Str
-old_level = "the new level does not fit, the old one stays: "
+old_value : Str -> Str
+old_value = |name| "the new ${name} does not fit, the old one stays: "
 
 level_key : Str
 level_key = "rocco.Kit.level"

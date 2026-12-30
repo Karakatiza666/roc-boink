@@ -11,6 +11,7 @@ Games of [rocconstein](https://github.com/Karakatiza666/rocconstein) on Boink.
 - `rocco`: `RoccoAssets.To` has an optional `open!`, for a tool that loads the packs of another app.
 - Level files: the package `rocl` reads a `.rocl` file, with an edit that reads only the items that it changes, and makes its Roc module. The plugin `plugins/rocl` does this in a build.
 - `boink dev` on the web: a game with `live` in its `Kit.Spec` goes on when you change its `.rocl` level. A changed value goes to the running game with no build, and only the things whose rows changed start again. With `keep = Kit.keep(spec, kit)` the game also goes on after a build. The package `live` compares the rows. A release build has no code of it.
+- Tables in `.rocl` files (`scene.Table` of rocconstein) reach the running game too: `Live.table` in the field `tables` of `Live.level`, or `Live.tables` for a game with no level. `Kit.LivePart.data` is a list of files, and `take` gets the name of the file.
 - `boink dev --stdio`, for an editor that starts it: the messages go to standard output, and the session ends when standard input closes, also when the editor crashes. `boink dev` now says when the app in the page crashes, with its message, and when a desktop app ends by itself.
 - A crash of an item in a prefab of another `.rocl` file is told at that file.
 - `boink`: when roc crashes in a build, boink runs it again without its cache, then with one job (roc-lang/roc #14541). `boink dev` counts these repeats in its log.
@@ -26,6 +27,7 @@ Games of [rocconstein](https://github.com/Karakatiza666/rocconstein) on Boink.
 
 ### Fixed
 
+- `rocl check` after a crash of the compiler runs `check --no-cache` again, and no longer reads `check` as the name of a shorthand.
 - The check of a captured model could tell of a capture that was not there, when a number in the model had the value of an address, as the nanoseconds of a frame loop can.
 - `boink dev`: a file that was saved while a build ran was not built until the next change. It is now built after that build.
 - DVUI: a `ctx.store!` in the handler of `<boink:window event="quit">`, or in a click just before the window closes, was often lost, because the exit canceled it before it began. The exit now lets each task begin first, so the value is kept.

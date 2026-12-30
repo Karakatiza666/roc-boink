@@ -77,10 +77,13 @@ The parts that each turn writes (the input, the sounds, the rumble, the picture,
 | --- | --- |
 | a value in `Yard.rocl`, on the web | no build. The new walls are there, and each thing that did not change goes on from its state. A thing whose own place, kind, body or look changed enters again |
 | a value in `Yard.rocl`, on the desktop | a build, then the same |
+| a table (`scene.Table`) in a `.rocl` file, on the web | no build. The world has the new table, and the game makes again what it takes from it |
 | a type in `Yard.rocl`, or code | a build. The game goes on |
 | a second use of `Yard.built`, or a use of another value of `Yard` | each change of a value is a build, because this code has the old value. A line of `boink dev` says so |
 
 A game with `open!` starts again after a build, because `open!` makes its world. Without a build it goes on.
+
+Game data with no place, such as costs and lessons, is a `scene.Table`. `Live.table("Rules.rows", get, set)` names the table of the world, and `set` also makes what the game takes from it, such as flat lists of numbers. A game with a level writes `tables: [..]` in `Live.level`, and a game with no level writes `live: Live.tables({ tables, sections, rejoin })`. Each table needs `encoder_for : _` and `parser_for : _` in its tags, `Rules.built` at one place of the app outside of the `.rocl` files, and its name of the file in the code. A `.rocl` file may read `Rules.built` to check its own rows, but it must keep no number of that table. A new or a renamed row needs a build.
 
 ### Keys that the player changes
 
