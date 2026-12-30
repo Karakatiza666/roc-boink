@@ -4,7 +4,8 @@
 // spec with a `(host tape ...)` line).
 //
 // A page plays the tape that `keep` or `window.tapeToPlay` (base64) left for it. Any other page
-// records, and its first turn waits for `record()` unless `window.tapeAtOnce` is set.
+// records, and its first turn waits for `record()` unless `window.tapeAtOnce` is set. A tape of another
+// build of the game is refused when the game starts, unless `window.tapeOfAnyBuild` is set.
 //   testTape.started()    whether the loop has asked for a turn
 //   testTape.record()     the turns start
 //   testTape.save()       the tape as hex text
@@ -151,6 +152,21 @@
   const paths = new Map();
   const refuse = (why) => (differs ||= why);
 
+  // Why the build of the tape is not this one, or ''.
+  function otherBuild() {
+    if (tape.host !== 'web' || tape.code === R.code) return '';
+    const why = `the tape is of another build of the game (${tape.code}, this one is ${R.code})`;
+    if (tape.code.startsWith('app:')) return why;
+    // An older recorder wrote the hash alone, and in a game with packs that of their decoder.
+    if (`app:${tape.code}` === R.code) return '';
+    return `${why}, or an older recorder made it in a game with packs, where the hash is not that of the game: record it again`;
+  }
+  // Whether the tape plays in the game that runs now.
+  function plays() {
+    if (!window.tapeOfAnyBuild) refused ||= otherBuild();
+    return !refused;
+  }
+
   // After an answer the task goes on, up to its next call. The next record waits for that.
   function settle() {
     let rounds = 3;
@@ -244,6 +260,7 @@
 
   if (tape) {
     R.call = (kind, run, io) => {
+      if (!plays()) return run();
       const number = asked++;
       const wants = kinds[number];
       if (wants !== undefined && wants !== kind) refuse(`call ${number} of the game is of kind ${kind}, on the tape of kind ${wants}`);
@@ -261,6 +278,7 @@
       return answer.then((taped) => given(c, taped)).then((status) => (settle(), status));
     };
     R.frame = (turn, run, real) => {
+      if (!plays()) return noTurn(turn, real);
       walk();
       const r = records[next];
       if (settling || differs || r?.tag !== 0) return noTurn(turn, real);
@@ -288,7 +306,7 @@
     if (refused) return refused;
     if (!differs) return '';
     const why = [differs, ...notes];
-    if (tape.host === 'web' && tape.code !== R.code) why.push(`the tape is of another build of the game (${tape.code}, this one is ${R.code})`);
+    if (otherBuild()) why.push(otherBuild());
     if (pageAt >= 0) why.push(`a handler of the page ran before turn ${pageAt}: a page changes the game with Frame.tell!`);
     return why.join('; ');
   }
