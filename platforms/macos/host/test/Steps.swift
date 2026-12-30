@@ -158,6 +158,10 @@ final class StepRun {
     /// the app's flags (for `reload`).
     var setupFiles: [(name: String, mime: String, text: String)] = []
     var specFlags = ""
+    /// Spec mode, the close guard and the quit (MS-L1): the outcome of the last `close-window`
+    /// (`expect-held`: true when the window stayed) and the quit's state (`expect-quit`).
+    var closeHeld = false
+    var quitState = "none"
 
     enum Stop: Error { case bad, failed }
 
@@ -386,7 +390,8 @@ final class StepRun {
             // A menu's items are not text of the view around it.
             if Host.holdsMenu(n) { break }
             gap = true
-            for child in n.children { textWords(child, &out, &gap) }
+            // Nor are a dialog's and a sheet's (Dialogs.swift), nor a popover's.
+            for child in n.children where !Host.isModal(child) && child.name != Host.popoverName { textWords(child, &out, &gap) }
             gap = true
         }
     }

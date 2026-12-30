@@ -79,13 +79,19 @@ extension Host {
         if halted || composingKeys() { return false }
         // Escape ends the pointer lock (Pointer.swift).
         if lockKey(word) { return true }
+        // Escape asks an open popover that nothing covers to close (Popovers.swift); else the
+        // keys of a dialog or sheet are its own (Dialogs.swift). One Escape does one of the two.
+        if word == "escape" && closePopoverAsked() { return true }
+        if let front = frontModal(), modalKey(front, word) { return true }
         let chorded = word.contains("cmd+") || word.contains("ctrl+")
-        if !chorded, let editor = window.firstResponder as? NSText, editor.isEditable { return false }
+        // The key window is a second window or a popover; a main window behind a sheet is not it.
+        let typing = NSApp.keyWindow.flatMap { $0 === window ? nil : $0 } ?? frontWindow
+        if !chorded, let editor = typing.firstResponder as? NSText, editor.isEditable { return false }
         let name = Host.elementName("shortcut")
         var taken = false
         var events: [(UInt64, UInt32, [UInt8])] = []
         root.walk { n in
-            guard n.name == name, let keys = n.attrs["keys"] else { return }
+            guard n.name == name, let keys = n.attrs["keys"], !isBlocked(n) else { return }
             guard keys.split(separator: " ").contains(where: { String($0) == word }) else { return }
             taken = true
             if let listener = n.listeners["key"], let block = route(n) {

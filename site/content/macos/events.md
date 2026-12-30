@@ -35,7 +35,7 @@ An input method (for example Japanese or Chinese) composes text in a field befor
 
 ### Recovery sheet
 
-The app can remove a field while the input method composes in it, for example when a task deletes its row. The window then shows a sheet with the whole text of the field, which the person can edit. A field with no composition needs no sheet, because the model has each key.
+The app can remove a field while the input method composes in it, for example when a task deletes its row. The same applies to a `token-field` with a token that is still typed, and to an `editable-text` with a changed draft. The window then shows a sheet with the text that the app does not have, which the person can edit. A field with none needs no sheet, because the model has each key.
 
 | Button | Keys | Effect |
 |---|---|---|

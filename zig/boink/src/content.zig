@@ -32,6 +32,9 @@ pub const Warning = struct {
     message: []const u8,
 };
 
+/// The title of the warning of a nesting rule's `count`; its other problems are errors.
+pub const child_count_title = "CHILD COUNT";
+
 const full_mount = "so the hydration of a server-rendered page falls back to a full mount";
 
 const Walk = struct {
@@ -490,6 +493,7 @@ const NestWalk = struct {
         if (scopem.isComponentTag(tag)) return w.component(el);
         try w.place(el, tag);
         if (w.via != null) return; // a component's inner elements: in its own file
+        try w.childCount(el, tag);
         try w.up.append(w.a, tag);
         defer _ = w.up.pop();
         try w.nodes(el.kids);
@@ -517,6 +521,26 @@ const NestWalk = struct {
         const r = w.rule(x) orelse return;
         const kids = r.kids orelse return;
         if (!has(kids, tag)) try w.report(s, e, "`<{s}>` in `<{s}>`: {s} In `<{s}>` go only {s}.", .{ tag, x, r.doc, x, try orList(w.a, kids) });
+    }
+
+    /// The warning of a `count` rule: more `count.tag` children than `max` are written, or,
+    /// with no block or component that can add one, fewer than `min`.
+    fn childCount(w: *NestWalk, el: *const parse.Element, tag: []const u8) !void {
+        const r = w.rule(tag) orelse return;
+        const c = r.count orelse return;
+        var written: u32 = 0;
+        var more = false;
+        for (el.kids) |kid| switch (kid) {
+            .element => |k| {
+                const name = k.tag.text(w.text);
+                if (scopem.isComponentTag(name)) more = true else if (std.mem.eql(u8, name, c.tag)) written += 1;
+            },
+            .text, .const_ => {},
+            else => more = true,
+        };
+        if (written <= c.max and (more or written >= c.min)) return;
+        const msg = try std.fmt.allocPrint(w.a, "`<{s}>` with {d} `<{s}>` children: {s} It takes {d} to {d}, and the app stops when it shows another number.", .{ tag, written, c.tag, r.doc, c.min, c.max });
+        try w.out.append(w.a, .{ .start = el.tag.start, .end = el.tag.end, .title = child_count_title, .message = msg });
     }
 
     /// A component use: its root nodes in the place of the use, and the content of the

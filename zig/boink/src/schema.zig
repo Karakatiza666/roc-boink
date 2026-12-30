@@ -636,6 +636,9 @@ pub const HoleFree = struct {
     hint: []const u8 = "",
 };
 
+/// The range of the `tag` children of an element of a nesting rule.
+pub const Count = struct { tag: []const u8, min: u32, max: u32 };
+
 /// A nesting rule of the platform's elements (docs/BOINK_SCHEMA.md 30): an element of `tag`
 /// in the wrong place is the boink error NESTING (content.zig `checkNesting`).
 pub const Nest = struct {
@@ -647,6 +650,8 @@ pub const Nest = struct {
     not_within: []const []const u8 = &.{},
     /// The elements that can be children of `tag`, which then takes no text; null: any.
     kids: ?[]const []const u8 = null,
+    /// How many `tag` children `tag` takes; a count out of range is the warning CHILD COUNT.
+    count: ?Count = null,
     /// The reason, a sentence with its period.
     doc: []const u8,
 };
@@ -1517,7 +1522,9 @@ fn nestError(comptime r: Schema) ?[]const u8 {
         if (x.doc.len == 0) return "the nesting rule of `" ++ x.tag ++ "` needs `doc`";
         if (x.parents == null and x.kids == null and x.not_within.len == 0) return "the nesting rule of `" ++ x.tag ++ "` needs `parents`, `not_within` or `kids`";
         if (!r.closed) continue;
-        const lists = [_][]const []const u8{ &.{x.tag}, x.parents orelse &.{}, x.not_within, x.kids orelse &.{} };
+        if (x.count) |c| if (c.min > c.max) return "the `count` of `" ++ x.tag ++ "` has `min` over `max`";
+        const counted: []const []const u8 = if (x.count) |c| &.{c.tag} else &.{};
+        const lists = [_][]const []const u8{ &.{x.tag}, x.parents orelse &.{}, x.not_within, x.kids orelse &.{}, counted };
         for (lists) |list| for (list) |tag| if (r.element(tag) == null) return "the nesting rule of `" ++ x.tag ++ "` names `" ++ tag ++ "`, not an element";
     }
     return null;
@@ -1785,8 +1792,8 @@ test "schema: the subscriptions, core and html, in their order" {
     try std.testing.expectEqual(@as(usize, 6), core.subs.len);
     // LD8: the query cache node is gone on every frontend; `<boink:query>` is the error QUERY.
     try std.testing.expect(core.sub("query") == null and html.sub("query") == null and dvui.sub("query") == null);
-    // RT11: core's leave guard; macOS refuses it with a reason, Blitz and DVUI keep it.
-    try std.testing.expect(core.sub("leave").?.leave and blitz.sub("leave") != null and dvui.sub("leave") != null and dvui.refusedSub("leave") == null and macos.sub("leave") == null and macos.refusedSub("leave") != null);
+    // RT11: core's leave guard; Blitz, DVUI and macOS (MS-L1) keep it.
+    try std.testing.expect(core.sub("leave").?.leave and blitz.sub("leave") != null and dvui.sub("leave") != null and dvui.refusedSub("leave") == null and macos.sub("leave").?.leave and macos.refusedSub("leave") == null);
     try std.testing.expect(core.sub("window") == null and core.sub("effect").?.task and core.sub("task") == null and eql(core.sub("effect").?.kind, "task"));
     try std.testing.expect(!core.isVoid("br") and core.directive("style") == null);
     const every = html.sub("every").?;

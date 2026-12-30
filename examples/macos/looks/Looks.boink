@@ -1,0 +1,30 @@
+<script lang="roc">
+import core.Ctx
+
+Model : { lifted : Bool }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { lifted: Bool.False }
+</script>
+
+<vstack spacing={16} padding={All(24)} align={Center} width={AtLeast(360)}>
+	<!-- `FillAtMost`: as wide as the window allows, up to 480 points. -->
+	<vstack spacing={12} align={Fill} width={FillAtMost(480)}>
+		<box id="card" fill={WindowBackground} radius={12} shadow={if (lifted) Raised else Soft}>
+			<text>A soft shadow</text>
+		</box>
+		<box id="sidebar" radius={12} material={Sidebar}>
+			<text>A sidebar material</text>
+		</box>
+		<box id="sky" radius={12} gradient={Linear({ from: Blue, to: Purple, angle: 90 })}>
+			<text color={Adaptive({ light: 0xffffff, dark: 0xffffff })}>A gradient</text>
+		</box>
+		<box id="lines" border={Sides({ color: Separator, width: 1, top: Bool.True, bottom: Bool.True })}>
+			<text>Lines above and below</text>
+		</box>
+		<box id="own" shadow={Custom({ color: Blue, radius: 6, x: 0, y: 4, opacity: 0.5 })}>
+			<text>A blue shadow</text>
+		</box>
+	</vstack>
+	<checkbox title="Lift the card" bind:checked={lifted} />
+</vstack>

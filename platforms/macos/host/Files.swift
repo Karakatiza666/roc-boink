@@ -140,7 +140,7 @@ extension Host {
     func save(_ id: UInt32, _ suggested: String, _ bytes: Data?) {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = suggested
-        panel.beginSheetModal(for: window) { response in
+        panel.beginSheetModal(for: frontWindow) { response in
             guard response == .OK, let url = panel.url else {
                 self.saveDone(id, 7, "")
                 return
@@ -201,7 +201,7 @@ extension Host {
         panel.allowsMultipleSelection = !folder && n.attrs["multiple"] == "true"
         let types = Host.fileTypes(n.attrs["types"])
         if !folder && !types.isEmpty { panel.allowedFileTypes = types }
-        panel.beginSheetModal(for: window) { response in
+        panel.beginSheetModal(for: frontWindow) { response in
             guard response == .OK else { return }
             self.deliverFiles(panel.urls, at: n)
         }

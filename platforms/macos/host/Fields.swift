@@ -60,7 +60,7 @@ final class SecureField: NSView {
         for d in n.defs where d.name != "secure" && !AnimPlayer.isSpec(d.name) {
             if let value = n.attrs[d.name] { host.applyAttr(n, d.name, value) }
         }
-        guard let selection, host.window.makeFirstResponder(field) else { return }
+        guard let selection, (field.window ?? host.window).makeFirstResponder(field) else { return }
         field.currentEditor()?.selectedRange = selection
     }
 }
@@ -89,7 +89,15 @@ extension Host {
     /// The view of a `<text-field>`: with `secure` and no value (the word ""), a secure field;
     /// with `secure={Bool}`, a `SecureField`; without `secure`, a plain field.
     func makeTextField(_ n: Node) -> NSView {
+        watchSelections()
         switch n.attrs["secure"] {
+        case nil where n.attrs["selection"] != nil:
+            let field = CaretField(string: "")
+            field.focused = { [weak self, weak n] in
+                guard let self, let n else { return }
+                self.applySelection(n)
+            }
+            return wired(field, n)
         case nil:
             return wired(NSTextField(string: ""), n)
         case "":
@@ -125,7 +133,7 @@ extension Host {
     }
 
     /// The names of the one-line text fields.
-    static let textFieldNames: Set<String> = [elementName("text-field"), elementName("search-field"), elementName("combo-box")]
+    static let textFieldNames: Set<String> = [elementName("text-field"), elementName("search-field"), elementName("combo-box"), elementName("token-field")]
 
     /// `field` sends its events as node `n`'s.
     private func wired(_ field: NSTextField, _ n: Node) -> NSTextField {

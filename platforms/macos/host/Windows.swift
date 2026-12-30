@@ -7,6 +7,8 @@
 // first sync, when its content has a size; the others apply at each change. The window sends
 // `activate` (it becomes or stops being the main window), `state` (its opening state, then each
 // change by the user) and `close` (a close request; the window stays until the app unmounts it).
+// The close guard and the quit (step MS-L1) follow engine/lifecycle.zig: an edited window, and
+// the main window while a `<boink:leave>` is mounted, ask before they close or the app quits.
 //
 // This host shows one `<window>` at a time: a second one mounted at once is a stop that says so.
 //
@@ -15,6 +17,7 @@
 // `WindowDeclaration`) is the host's own here, in the grammar of `Mac.roc`.
 
 import AppKit
+import BoinkEngine
 
 /// A window's content size limits: what the content needs (`fit`), within the element's
 /// `min-size` and `max-size` and the room of its screen. Content sizes are independent of the
@@ -258,14 +261,186 @@ extension Host {
         post("state", at: n, text: state)
     }
 
-    /// The close button, Mod+W or File > Close Window: a `<window>` with `onclose` hears the
-    /// request and stays; one without it, and the implicit window, close. A window with a
-    /// recovery sheet stays and hears nothing (TextEditing.swift).
+    /// The close button, Mod+W or File > Close Window (`boink_engine_close_action`): a
+    /// `<window>` with `onclose` hears the request and stays; an edited window without it, and
+    /// the main window while a leave guard is mounted, ask "Discard unsaved changes?" first;
+    /// any other window closes. A window with a recovery sheet (TextEditing.swift), a dialog or a
+    /// sheet stays and hears nothing.
     func closeAsked(_ page: Page) -> Bool {
-        if holdsLostText(page.window) { return false }
-        guard let n = page.node, n.listeners["close"] != nil else { return true }
-        post("close", at: n, text: "close")
-        return false
+        if holdsLostText(page.window) || holdsModal(page.window) { return false }
+        let flags = windowFlags(page, main: page === main)
+        switch boink_engine_close_action(flags, boink_engine_leave_guards()) {
+        case UInt32(BOINK_CLOSE_EVENT):
+            if let n = page.node { post("close", at: n, text: "close") }
+            return false
+        case UInt32(BOINK_CLOSE_ASK):
+            askDiscard(page) { [weak self] discard in
+                guard discard, let self else { return }
+                // The changes are gone with the main window: the quit that follows holds nothing.
+                if page === self.main { self.leavingFree = true }
+                self.closeDiscarded(page)
+            }
+            return false
+        default:
+            return true
+        }
+    }
+}
+
+// MARK: - The close guard and the quit (design 0010 mac-shell 3.9, step MS-L1)
+
+/// The host's sheet "Discard unsaved changes?" on a window, with Discard and Cancel. Escape
+/// is Cancel.
+final class DiscardQuestion {
+    static let message = "Discard unsaved changes?"
+
+    let alert = NSAlert()
+    let page: Page
+
+    init(page: Page) {
+        self.page = page
+        alert.messageText = DiscardQuestion.message
+        alert.informativeText = "Your changes will be lost."
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "Discard").hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
+    }
+
+    /// The button with `title` (a spec run's `answer-question`).
+    func button(_ title: String) -> NSButton? { alert.buttons.first { $0.title == title } }
+}
+
+extension Host {
+    /// The pages in mount order: the `<window>` pages, else the implicit one. The first is the
+    /// main window.
+    var windowPages: [Page] { pages.isEmpty ? [implicit!] : pages }
+
+    /// The `BOINK_WIN_*` flags of `page` for engine/lifecycle.zig.
+    func windowFlags(_ page: Page, main isMain: Bool) -> UInt32 {
+        var flags: UInt32 = 0
+        if isMain { flags |= UInt32(BOINK_WIN_MAIN) }
+        if page.window.isKeyWindow { flags |= UInt32(BOINK_WIN_KEY) }
+        if let n = page.node {
+            if n.listeners["close"] != nil { flags |= UInt32(BOINK_WIN_ONCLOSE) }
+            if n.attrs["edited"] == "true" { flags |= UInt32(BOINK_WIN_EDITED) }
+        }
+        // A sheet: a `<dialog>` or `<sheet>`, the app's file panel, a recovery sheet or the
+        // Discard question.
+        if holdsModal(page.window) || page.window.attachedSheet != nil || question?.page === page { flags |= UInt32(BOINK_WIN_ASKING) }
+        flags |= quitMarks?[ObjectIdentifier(page)] ?? 0
+        return flags
+    }
+
+    /// The batch's end: the main window shows the edited dot while a leave guard is mounted,
+    /// else its `edited`.
+    func showEdited() {
+        let page = main
+        page.window.isDocumentEdited = page.node?.attrs["edited"] == "true" || boink_engine_leave_guards() > 0
+    }
+
+    /// The sheet "Discard unsaved changes?" on `page`'s window; `answer` gets true for Discard.
+    func askDiscard(_ page: Page, _ answer: @escaping (Bool) -> Void) {
+        let q = DiscardQuestion(page: page)
+        question = q
+        q.alert.beginSheetModal(for: page.window) { [weak self] response in
+            // After the sheet has ended, so the window has no attached sheet any more.
+            DispatchQueue.main.async {
+                if self?.question === q { self?.question = nil }
+                answer(response == .alertFirstButtonReturn)
+            }
+        }
+    }
+
+    /// `applicationShouldTerminate`: the first step of the quit (`boink_engine_quit_step`). With
+    /// nothing edited the app ends now; else the quit goes on between turns (`stepQuit`) and
+    /// ends with `NSApp.reply(toApplicationShouldTerminate:)`.
+    func quitAsked() -> NSApplication.TerminateReply {
+        if leavingFree { return .terminateNow }
+        // A quit is under way already: it gives the answer.
+        if quitMarks != nil { return .terminateLater }
+        quitMarks = [:]
+        switch stepQuit() {
+        case true?:
+            quitMarks = nil
+            return .terminateNow
+        case false?:
+            quitMarks = nil
+            return .terminateCancel
+        case nil:
+            return .terminateLater
+        }
+    }
+
+    /// The steps of the quit under way until one waits: true when the app may end, false when
+    /// the quit stops, nil while it waits for the user or the app.
+    @discardableResult
+    func stepQuit() -> Bool? {
+        let all = windowPages
+        let flags = all.enumerated().map { windowFlags($0.element, main: $0.offset == 0) }
+        var index: UInt32 = 0
+        let next = flags.withUnsafeBufferPointer { boink_engine_quit_step($0.baseAddress, $0.count, boink_engine_leave_guards(), &index) }
+        switch next {
+        case UInt32(BOINK_QUIT_DONE):
+            return true
+        case UInt32(BOINK_QUIT_EVENT):
+            let page = all[Int(index)]
+            markQuit(page, UInt32(BOINK_WIN_ASKED))
+            show(page)
+            if let n = page.node { post("close", at: n, text: "quit") }
+            // After the turn of the event: the app unmounted the window, saved, opened a sheet
+            // or kept the changes.
+            DispatchQueue.main.async { [weak self] in self?.continueQuit() }
+            return nil
+        case UInt32(BOINK_QUIT_ASK):
+            let page = all[Int(index)]
+            markQuit(page, UInt32(BOINK_WIN_ASKED))
+            show(page)
+            askDiscard(page) { [weak self] discard in
+                if discard { self?.markQuit(page, UInt32(BOINK_WIN_DISCARDED)) }
+                self?.continueQuit()
+            }
+            return nil
+        case UInt32(BOINK_QUIT_WAIT):
+            // The window's sheet, dialog or panel: the next step when it ends.
+            let window = all[Int(index)].window
+            var token: NSObjectProtocol?
+            token = NotificationCenter.default.addObserver(forName: NSWindow.didEndSheetNotification, object: window, queue: .main) { [weak self] _ in
+                if let token { NotificationCenter.default.removeObserver(token) }
+                DispatchQueue.main.async { self?.continueQuit() }
+            }
+            return nil
+        default:
+            return false
+        }
+    }
+
+    private func markQuit(_ page: Page, _ flag: UInt32) {
+        guard quitMarks != nil else { return }
+        quitMarks![ObjectIdentifier(page), default: 0] |= flag
+    }
+
+    /// The next step of a quit that waited; at its end, the answer to AppKit.
+    private func continueQuit() {
+        guard quitMarks != nil, let done = stepQuit() else { return }
+        quitMarks = nil
+        #if BOINK_TEST
+        if let take = takeQuitReply {
+            take(done)
+            return
+        }
+        #endif
+        NSApp.reply(toApplicationShouldTerminate: done)
+    }
+
+    /// The window closes after Discard on its sheet.
+    private func closeDiscarded(_ page: Page) {
+        #if BOINK_TEST
+        if let take = takeDiscardedClose {
+            take(page)
+            return
+        }
+        #endif
+        page.window.close()
     }
 
     /// The event `type` of the node `n`, as `dispatch` sends it; queued when it comes during a

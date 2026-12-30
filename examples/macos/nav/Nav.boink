@@ -5,7 +5,9 @@ import core.Router
 # The router on the macOS platform (RT6): the host keeps the history (Cmd+[ and Cmd+] go back and
 # forward, the Go menu shows what is there) and tells the app on the port `boink.nav`.
 # `Router.event` reads the text and `Router.apply` moves `nav`; `seen` counts the navigations.
-Model : { nav : Router.Nav, seen : U64 }
+# While the draft has text, `<boink:leave>` holds a navigation, and the close of the window and
+# Quit ask "Discard unsaved changes?" first.
+Model : { nav : Router.Nav, seen : U64, draft : Str }
 
 arrived : Router.Nav, Str -> Router.Nav
 arrived = |nav, e|
@@ -18,7 +20,7 @@ arrived = |nav, e|
 init! : Str, Ctx(Model) => Model
 init! = |flags, ctx| {
 	Router.start!(ctx, { base: "/", transitions: Bool.False, urls: Path })
-	{ nav: Router.start(flags.split_on("\n").first() ?? "", 0), seen: 0 }
+	{ nav: Router.start(flags.split_on("\n").first() ?? "", 0), seen: 0, draft: "" }
 }
 </script>
 
@@ -27,7 +29,9 @@ init! = |flags, ctx| {
 		nav = arrived(nav, e)
 		seen = seen + 1
 	}} />
+	<boink:leave when={draft != ""} />
 	<text>{nav.url} at {nav.at.to_str()} seen {seen.to_str()}</text>
+	<text-field bind:value={draft} placeholder="Draft" aria-label="Draft" />
 	<hstack spacing={8}>
 		<button onclick={|_, ctx| Router.push!(ctx, "/a?x=1")}>Push</button>
 		<button onclick={|_, ctx| Router.replace!(ctx, "/b")}>Replace</button>

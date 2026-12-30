@@ -112,7 +112,7 @@ extension Host {
             let target = (view as? NSScrollView)?.documentView ?? (view as? SecureField)?.field ?? view
             if target.acceptsFirstResponder { found = target }
         }
-        if let found { _ = window.makeFirstResponder(found) }
+        if let found { _ = (found.window ?? window).makeFirstResponder(found) }
     }
 
     static func matches(_ n: Node, _ selector: String) -> Bool {

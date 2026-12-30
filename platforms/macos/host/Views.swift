@@ -67,13 +67,6 @@ final class Label: NSTextField {
     }
 }
 
-/// A line drawn around a surface.
-enum Stroke {
-    case none
-    case solid(NSColor, Double)
-    case dashed(NSColor, Double)
-}
-
 /// `ui-box`: one child inside `insets`, over a rounded fill with a border.
 /// It draws with `NSColor`s in `draw(_:)`, where AppKit has set the view's
 /// appearance, so a semantic or adaptive colour follows light and dark mode.
@@ -87,10 +80,20 @@ class Surface: NSView {
                 layer.borderWidth = 0
                 layer.cornerRadius = 0
             }
+            updateBackdrop()
             needsDisplay = true
         }
     }
-    var radius: Double = 8 { didSet { needsDisplay = true } }
+    var radius: Double = 8 {
+        didSet {
+            updateBackdrop()
+            needsDisplay = true
+        }
+    }
+    /// A material, a gradient or a shadow (Looks.swift).
+    var looks = BoxLooks() { didSet { updateBackdrop() } }
+    /// The view of those looks and of single sides, behind the child.
+    var backdrop: BoxBackdrop?
     private(set) var child: NSView?
     private var pins: [NSLayoutConstraint] = []
     /// Top, leading, bottom, trailing (Doubles: a stored NSEdgeInsets would
@@ -140,6 +143,11 @@ class Surface: NSView {
         return true
     }
 
+    override func setFrameSize(_ size: NSSize) {
+        super.setFrameSize(size)
+        backdrop?.frame = bounds
+    }
+
     override func updateLayer() {
         guard let layer else { return }
         var lineWidth: Double = 0
@@ -164,7 +172,7 @@ class Surface: NSView {
     override func draw(_ dirtyRect: NSRect) {
         var lineWidth: Double = 0
         switch border {
-        case .none: break
+        case .none, .sides: break
         case let .solid(_, width), let .dashed(_, width): lineWidth = width
         }
         let rect = bounds.insetBy(dx: lineWidth / 2, dy: lineWidth / 2)
@@ -172,7 +180,7 @@ class Surface: NSView {
         fill.setFill()
         path.fill()
         switch border {
-        case .none:
+        case .none, .sides:
             break
         case let .solid(color, width):
             path.lineWidth = width
@@ -194,7 +202,8 @@ extension Host {
     func makeView(_ n: Node) {
         // `ui-hover` has no view: its child's stands in its place (Hover.swift). Nor has the
         // implicit `app` element, which holds the windows (Windows.swift).
-        guard n.view == nil, let name = n.name, name != "ui-hover", name != Host.appName, !Host.isMenuElement(n) else { return }
+        guard n.view == nil, let name = n.name, name != "ui-hover", name != Host.appName, !Host.isMenuElement(n),
+              !Host.isDialogPart(n) else { return }
         let view: NSView
         switch name {
         case "ui-hstack", "ui-vstack", "ui-form", "ui-row":
@@ -222,6 +231,10 @@ extension Host {
             view = NSButton(title: "", target: self, action: #selector(pressed(_:)))
         case "ui-text-field":
             view = makeTextField(n)  // Fields.swift
+        case "ui-token-field":
+            view = makeTokenField(n)  // TokenInput.swift
+        case "ui-editable-text":
+            view = makeEditableText(n)  // EditableText.swift
         case "ui-search-field":
             view = makeSearchField(n)
         case "ui-combo-box":
@@ -236,6 +249,7 @@ extension Host {
                 text.textContainerInset = NSSize(width: 4, height: 6)
                 text.delegate = self
                 byView[ObjectIdentifier(text)] = n
+                watchSelections()
             }
             view = scroll
         case "ui-checkbox":
@@ -321,9 +335,19 @@ extension Host {
             view = Overlay()  // Drawing.swift
         case "ui-gpu-surface":
             view = GpuSurface(frame: .zero)  // GpuSurface.swift
+        case "ui-sheet":
+            // The sheet's root stack; its page and window come at its first sync (Dialogs.swift).
+            let stack = Stack()  // Frames.swift
+            stack.orientation = .vertical
+            stack.alignment = .leading
+            stack.spacing = 8
+            view = stack
         case "ui-window":
             // The window's root stack; its page and NSWindow come at the batch's end (Windows.swift).
             view = makeWindowStack()
+        case "ui-popover":
+            // Its content; the NSPopover comes at the batch's end (Popovers.swift).
+            view = makePopoverStack()
         default:
             fatal("<\(name)> is not a native element this host knows")
         }
@@ -348,12 +372,13 @@ extension Host {
     /// a batch that only sets these needs a display, not a layout pass.
     static func paintOnly(_ name: String) -> Bool {
         switch name {
-        case "fill", "border", "radius", "color": return true
+        case "fill", "border", "radius", "color", "shadow", "material", "gradient": return true
         // A name or a tooltip is not drawn at all.
         case "aria-label", "tooltip": return true
         // The invalid look is a border and a flag (FM11).
         case "invalid": return true
         // A drawing surface's scene and look redraw it alone (Drawing.swift).
+        case "selection": return true
         case "scene", "background", "pacing", "trail", "reset", "space": return true
         default: return false
         }
@@ -367,6 +392,8 @@ extension Host {
     func applyAttr(_ n: Node, _ name: String, _ value: String?) {
         // The menu elements have no view: their menu reads them (Menus.swift).
         if Host.isMenuElement(n) { return }
+        // A dialog's parts have views only while its alert is up (Dialogs.swift).
+        if Host.isDialogPart(n) && n.view == nil { return }
         // What a menu button shows is the first item of its menu.
         if n.name == Host.menuButtonName, ["title", "icon", "title-display"].contains(name) {
             (n.view as? NSPopUpButton).flatMap { $0.menu as? NodeMenu }?.rebuild()
@@ -383,12 +410,16 @@ extension Host {
             if let page = page(of: n) { applyWindowAttr(page, name, value) }
             return
         }
+        // A popover's edge is read when it shows (Popovers.swift).
+        if n.name == Host.popoverName, name == "edge" { return }
         // Switches, steppers and a slider's `step` (Choices.swift).
         if applyChoiceAttr(n, name, value) { return }
         // Date, time and color pickers (Pickers.swift).
         if applyPickerAttr(n, name, value) { return }
         // Links, meters and spinners (Groups.swift).
         if applyGroupAttr(n, name, value) { return }
+        // The shadow, material and gradient of a box (Looks.swift).
+        if applyLooksAttr(n, name, value) { return }
         // A `secure={Bool}` field is a container (Fields.swift): the frame is the container's,
         // every other attribute is the field's in it.
         let view = ["width", "height", "squeeze"].contains(name) ? n.view : n.control
@@ -432,6 +463,19 @@ extension Host {
         // Secure fields (Fields.swift)
         case (_, "secure"):
             (n.view as? SecureField)?.setSecure(value == "true", of: n, in: self)
+        // Token fields and editable labels (TokenInput.swift, EditableText.swift)
+        case (let field as TokenInput, "value"):
+            if holdsValue(of: n) { break }
+            field.show(Host.choices(value))
+        case (let label as EditableLabel, "value"):
+            label.write(value ?? "")
+        case (let label as EditableLabel, "enabled"):
+            label.locked = value == "false"
+        case (let label as EditableLabel, "background"):
+            label.ground = value.map(Host.color)
+        // The caret of a text field or text area (Selection.swift)
+        case (_, "selection"):
+            applySelection(n)
         case (let field as NSTextField, "autofill"):
             field.contentType = value.flatMap(Host.contentType)
         // Surfaces
@@ -504,7 +548,10 @@ extension Host {
         case (let scroll as NSScrollView, "value") where n.name == "ui-text-area":
             // A value written while an input method composes waits (TextEditing.swift).
             if holdsValue(of: n) { break }
-            if let text = scroll.documentView as? NSTextView, text.string != (value ?? "") { text.string = value ?? "" }
+            if let text = scroll.documentView as? NSTextView, text.string != (value ?? "") {
+                text.string = value ?? ""
+                applySelection(n)
+            }
         case (let scroll as NSScrollView, "design") where n.name == "ui-text-area":
             let size = NSFont.systemFontSize
             (scroll.documentView as? NSTextView)?.font = (value ?? "proportional") == "proportional"
@@ -544,7 +591,11 @@ extension Host {
         // Controls
         case (let field as NSTextField, "value"):
             if holdsValue(of: n) { break }
-            if field.stringValue != (value ?? "") { appkitCount("stringValue"); field.stringValue = value ?? "" }
+            if field.stringValue != (value ?? "") {
+                appkitCount("stringValue")
+                field.stringValue = value ?? ""
+                applySelection(n)
+            }
         case (let field as NSTextField, "placeholder"):
             field.placeholderString = value
         // FM11: the most characters the field takes. A formatter refuses the typing that would
@@ -842,19 +893,6 @@ extension Host {
         return NSColor(srgbRed: red, green: green, blue: blue, alpha: 1)
     }
 
-    /// `none`, `line:WIDTH:COLOUR` or `dashed:WIDTH:COLOUR`.
-    static func stroke(_ word: String) -> Stroke {
-        if word == "none" { return .none }
-        let parts = word.split(separator: ":", maxSplits: 2).map(String.init)
-        guard parts.count == 3 else { fatal("border \(word) is not none, line:W:COLOUR or dashed:W:COLOUR") }
-        let width = points(parts[1], "border width")
-        switch parts[0] {
-        case "line": return .solid(color(parts[2]), width)
-        case "dashed": return .dashed(color(parts[2]), width)
-        default: fatal("border \(word) is not none, line:W:COLOUR or dashed:W:COLOUR")
-        }
-    }
-
     func setBezel(_ button: NSButton, _ word: String) {
         button.isBordered = word != "borderless"
         switch word {
@@ -905,12 +943,19 @@ extension Host {
         var exact: CGFloat?
         var least: CGFloat?
         var most: CGFloat?
+        var wanted: CGFloat?
         var fills = false
         let parts = word.split(separator: ":").map(String.init)
         switch parts.first ?? "" {
         case "auto" where parts.count == 1: break
         case "fill" where parts.count == 1: fills = true
         case "fill-at-least" where parts.count == 2: fills = true; least = Host.points(parts[1], side)
+        case "fill-at-most" where parts.count == 2:
+            // Not stretched by a required constraint (`stretches`): it takes `n` points where
+            // there is room, a preference that the stack and the window override.
+            fills = true
+            most = Host.points(parts[1], side)
+            wanted = most
         case "fixed" where parts.count == 2: exact = Host.points(parts[1], side)
         case "at-least" where parts.count == 2: least = Host.points(parts[1], side)
         case "at-most" where parts.count == 2: most = Host.points(parts[1], side)
@@ -922,6 +967,8 @@ extension Host {
         setSize(view, "\(side)-exact", exact)
         setSize(view, "\(side)-least", least)
         setSize(view, "\(side)-most", most)
+        // Below NSLayoutConstraint.Priority.windowSizeStayPut (500), so the window does not grow for it.
+        setSize(view, "\(side)-wanted", wanted, priority: .init(499))
         let natural = axis == .horizontal ? n.natural?.hugWidth : n.natural?.hugHeight
         view.setContentHuggingPriority(fills ? .init(1) : natural ?? .init(250), for: axis)
         if let parent = n.parent { markChildren(parent) }
@@ -930,8 +977,9 @@ extension Host {
     }
 
     /// Set (or, for nil, drop) one of a view's size constraints, by purpose:
-    /// `KEY-exact`, `KEY-least` and `KEY-most` bound a side; `opening` is a
-    /// scroll area's starting height, a preference.
+    /// `KEY-exact`, `KEY-least` and `KEY-most` bound a side; `KEY-wanted` is
+    /// the size of a `fill-at-most` side and `opening` a scroll area's starting
+    /// height, both preferences.
     func setSize(_ view: NSView, _ key: String, _ value: CGFloat?, priority: NSLayoutConstraint.Priority = .required) {
         let id = ObjectIdentifier(view)
         constraints[id]?[key]?.isActive = false
@@ -953,6 +1001,10 @@ extension Host {
         if c.isActive { appkitCount("constraints") }
         constraints[id, default: [:]][key] = c
     }
+
+    /// Whether a length word takes all the room its stack offers: `fill` or
+    /// `fill-at-least`. A `fill-at-most` side asks for its limit instead.
+    static func stretches(_ word: String) -> Bool { word == "fill" || word.hasPrefix("fill-at-least:") }
 
     /// Stretch `view` across `stack` (its width in a vertical stack, its
     /// height in a horizontal one), inside the stack's padding, or stop.
@@ -1022,6 +1074,7 @@ extension Host {
     func sync() {
         guard relayout || !dirty.isEmpty else { return }
         relayout = false
+        prepareModals()
         // Deepest first, so a stack is arranged after the stacks inside it
         // have decided whether they are framed and how big they are; one
         // that changes marks its parent, which a later round arranges.
@@ -1047,11 +1100,13 @@ extension Host {
         var unsettled: [Box] = []
         syncing = true
         defer { syncing = false }
-        // The implicit window while no `<window>` is mounted, else the page of each.
-        for page in pages.isEmpty ? [implicit!] : pages {
+        // The implicit window while no `<window>` is mounted, else the page of each, then the
+        // sheets'.
+        for page in (pages.isEmpty ? [implicit!] : pages) + sheetPages {
             let top = page.node ?? root
+            let isWindow = page.node?.name == Host.windowName
             let flexibleNow = layoutPass(top, &unsettled)
-            if page.node != nil && !page.opened { beginOpening(page) }
+            if isWindow && !page.opened { beginOpening(page) }
             if let content = page.window.contentView {
                 // Twice: the first pass gives wrapping labels their widths, and
                 // with them their heights (`Label`).
@@ -1063,7 +1118,7 @@ extension Host {
                 let fit = page.document.fittingSize
                 let current = content.frame.size
                 let size: NSSize
-                if page.node != nil {
+                if isWindow {
                     size = windowContentSize(page, fit: fit, keepHeight: flexibleNow && page.flexible)
                 } else {
                     let window = page.window
@@ -1075,8 +1130,11 @@ extension Host {
                 if size != current { page.window.setContentSize(size) }
             }
             page.flexible = flexibleNow
-            if page.node != nil && !page.opened { openWindow(page) }
+            if isWindow && !page.opened { openWindow(page) }
         }
+        presentModals()
+        // After the sheets are up: a popover in one needs its window on the screen.
+        syncPopovers(&unsettled)
         // The window now has room for each new scroll area's opening
         // height; from here on the window decides it.
         for box in unsettled {
@@ -1096,8 +1154,8 @@ extension Host {
             return true
         }
         var any = false
-        // A window's content is its own page's (`sync`).
-        for child in n.children where child.name != nil && child.name != Host.windowName {
+        // A window's and a sheet's content are their own pages', a popover's its own (`sync`).
+        for child in n.children where child.name != nil && child.name != Host.windowName && child.name != Host.popoverName && !Host.isModal(child) {
             if layoutPass(child, &unsettled) { any = true }
         }
         if let tabs = n.view as? TabsView { fitTabs(tabs, n) }
@@ -1107,7 +1165,7 @@ extension Host {
             // the stack's spare room: the stack fills (`.fill`) and the
             // child, which hugs least, grows.
             let along = stack.orientation == .vertical ? "height" : "width"
-            let grows = n.children.compactMap(shownNode).contains { $0.name == "ui-spacer" || ($0.attrs[along] ?? "auto").hasPrefix("fill") }
+            let grows = n.children.compactMap(shownNode).contains { $0.name == "ui-spacer" || Host.stretches($0.attrs[along] ?? "auto") }
             let distribution: NSStackView.Distribution = grows || (any && stack.orientation == .vertical) ? .fill : .gravityAreas
             if stack.distribution != distribution { stack.distribution = distribution }
         }
@@ -1118,8 +1176,9 @@ extension Host {
         attachContextMenus(owner)
         switch owner.view {
         case let stack as NSStackView:
-            // A window's root stack stretches its children across it, as the implicit window's.
-            arrange(stack, owner, fillAll: owner.name == Host.windowName)
+            // A window's or sheet's root stack stretches its children across it, as the
+            // implicit window's.
+            arrange(stack, owner, fillAll: owner.name == Host.windowName || owner.name == Host.sheetName)
         case let box as ScrollBox:
             arrange(box.stack, owner, fillAll: true)
         case let box as ListBox:
@@ -1174,7 +1233,9 @@ extension Host {
             switch child.kind {
             case .element:
                 guard let shown = shownNode(child), let v = shown.view else { return nil }
-                fills[ObjectIdentifier(v)] = all || (shown.attrs[across] ?? "auto").hasPrefix("fill")
+                let length = shown.attrs[across] ?? "auto"
+                // A stretched `fill-at-most` view would break its own limit.
+                fills[ObjectIdentifier(v)] = Host.stretches(length) || (all && !length.hasPrefix("fill-at-most:"))
                 return v
             case .comment: return nil
             case .text:
@@ -1260,6 +1321,8 @@ extension Host {
     func controlTextDidEndEditing(_ note: Notification) {
         guard let field = note.object as? NSTextField, let n = byView[ObjectIdentifier(field)] else { return }
         endComposition(of: n)
+        // AppKit has made a token of the typed text.
+        if let tokens = field as? TokenInput { tellTokens(tokens, of: n) }
         dispatch("blur", at: n)
     }
 
@@ -1269,6 +1332,10 @@ extension Host {
         guard let field = note.object as? NSTextField, let n = byView[ObjectIdentifier(field)] else { return }
         let editor = note.userInfo?["NSFieldEditor"] as? NSTextView ?? field.currentEditor() as? NSTextView
         textChanged(at: n, in: editor) { text in
+            if let tokens = field as? TokenInput {
+                tellTokens(tokens, of: n)
+                return
+            }
             (field as? SearchField)?.reported = text
             dispatch("input", at: n, text: text)
         }
@@ -1277,7 +1344,9 @@ extension Host {
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         // A key of a composition is the input method's: Return does not submit then.
         if textView.hasMarkedText() { return false }
-        guard selector == #selector(NSResponder.insertNewline(_:)), let n = byView[ObjectIdentifier(control)] else { return false }
+        // A token field's Return makes a token, and submits no form.
+        guard selector == #selector(NSResponder.insertNewline(_:)), !(control is TokenInput),
+              let n = byView[ObjectIdentifier(control)] else { return false }
         // A search field's Return is its own `submit`, not its form's.
         if n.name == Host.elementName("search-field") {
             if n.listeners["submit"] != nil { dispatch("submit", at: n) }

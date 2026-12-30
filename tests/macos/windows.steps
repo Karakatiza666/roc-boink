@@ -19,3 +19,17 @@ send activate window "false"
 # A close request: the app counts it and keeps the window.
 send close window "close"
 dump
+# MS-D1: two sheets wait in turn, and an alert takes the click of its button.
+click button "Contact and tags"
+click button "Cancel"
+click button "Done"
+click button "Delete note"
+click button "Keep"
+# MS-L1 (engine/lifecycle.zig): the close button goes to `onclose` (`close: event`). Quit with
+# unsaved text sends `close` with `quit` to the window (`quit: event`); the app keeps the text, so
+# the quit stops. With "Save when quitting" the app saves, and the quit is done.
+fill text-area "Bread"
+close-window
+quit
+toggle checkbox "Save when quitting"
+quit

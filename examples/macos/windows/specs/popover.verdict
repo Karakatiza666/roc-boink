@@ -1,0 +1,14 @@
+test "Windows: the details popover"
+ok 1 expect-count role popover "Note details" 0
+ok 2 fill label "Note" "Milk"
+ok 3 click role button "Details"
+ok 4 expect-count role popover "Note details" 1
+ok 5 expect-attr role popover "Note details" "edge" "bottom"
+ok 6 expect-count text "4 bytes of text" 1
+ok 7 press focused "Escape"
+ok 8 expect-count role popover "Note details" 0
+ok 9 click role button "Details"
+ok 10 click role button "Done"
+ok 11 expect-count role popover "Note details" 0
+ok 12 expect-law
+passed 12 of 12

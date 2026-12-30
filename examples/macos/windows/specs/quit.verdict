@@ -1,0 +1,13 @@
+test "Windows: a quit asks the edited window first"
+ok 1 fill label "Note" "Milk"
+ok 2 quit
+ok 3 expect-quit canceled
+ok 4 expect-visible text "Close requests: 0, quit requests: 1"
+ok 5 expect-attr role window "Untitled" "edited" "true"
+ok 6 check role checkbox "Save when quitting"
+ok 7 quit
+ok 8 expect-quit done
+ok 9 expect-visible text "Close requests: 0, quit requests: 2"
+ok 10 expect-attr role window "Untitled" "edited" "false"
+ok 11 expect-law
+passed 11 of 11

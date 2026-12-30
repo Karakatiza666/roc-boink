@@ -1,0 +1,10 @@
+test "Looks: size and box looks"
+ok 1 expect-attr css "#card" "shadow" "drop:8 0 2 0.15:adaptive:000000:000000"
+ok 2 expect-attr css "#sidebar" "material" "sidebar"
+ok 3 expect-attr css "#sky" "gradient" "linear:90:blue,purple"
+ok 4 expect-attr css "#lines" "border" "sides:1 0 1 0:separator"
+ok 5 expect-attr css "#own" "shadow" "drop:6 0 4 0.5:blue"
+ok 6 check label "Lift the card"
+ok 7 expect-attr css "#card" "shadow" "drop:16 0 6 0.25:adaptive:000000:000000"
+ok 8 expect-law
+passed 8 of 8

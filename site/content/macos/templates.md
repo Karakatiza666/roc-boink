@@ -32,7 +32,7 @@ The root is one element, usually a stack. There is no `<window>` element, becaus
 | Layout | `vstack`, `hstack`, `form`, `box`, `group-box`, `disclosure`, `tabs`, `tab`, `scroll`, `divider`, `spacer`, `overlay` |
 | Lists | `list`, `row` |
 | Text and pictures | `text`, `image` (an SF Symbol), `asset-image` |
-| Controls | `button`, `link`, `text-field`, `text-area`, `search-field`, `combo-box`, `checkbox`, `radio`, `switch`, `stepper`, `slider`, `dropdown`, `segmented`, `date-picker`, `time-picker`, `color-picker`, `meter`, `progress` |
+| Controls | `button`, `link`, `text-field`, `text-area`, `search-field`, `combo-box`, `token-field`, `editable-text`, `checkbox`, `radio`, `switch`, `stepper`, `slider`, `dropdown`, `segmented`, `date-picker`, `time-picker`, `color-picker`, `meter`, `progress` |
 | Files | `file-button`, `drop-zone` |
 | Other | `shortcut`, `hover`, `surface` (drawing), `gpu-surface` |
 
@@ -42,17 +42,38 @@ Attributes with braces take Roc values, and the compiler checks their types. Eve
 
 | Attribute | Values |
 |---|---|
-| `width`, `height` | `Auto`, `Fill`, `Fixed(n)`, `AtLeast(n)`, `AtMost(n)`, `FillAtLeast(n)` |
+| `width`, `height` | `Auto`, `Fill`, `Fixed(n)`, `AtLeast(n)`, `AtMost(n)`, `FillAtLeast(n)`, `FillAtMost(n)` |
 | `tooltip` | A string: the hover tip of the element (`toolTip`). `""` is none |
 | `padding` | `All(n)`, `Axes({ horizontal, vertical })` |
 | `spacing`, `radius` | A number of points |
 | `align` | In a `vstack`: `Leading`, `Center`, `Trailing`, `Fill`. In an `hstack`: `Top`, `Center`, `Bottom`, `FirstBaseline`, `Fill` |
 | `text-style` | `LargeTitle`, `Title1`, `Headline`, `Body`, `Caption1` and the other macOS text styles |
 | `color`, `fill` | System colors such as `Label`, `SecondaryLabel`, `Accent`, or `Adaptive({ light, dark })` |
+| `border` | On a `box`: `Line({ color, width })`, `Dashed({ color, width })`, `Sides({ color, width, top, leading, bottom, trailing })` or `NoBorder` |
+| `shadow`, `material`, `gradient` | On a `box`: see [Box looks](#box-looks) |
 | `secure` | On a `text-field`: no value, or a `Bool` in braces. The text is hidden |
 | `autofill` | On a `text-field`: `Username`, `Password`, `NewPassword`, `OneTimeCode`, `Email`, `Name`, `Phone` |
 | `min`, `max`, `step` | On a `slider` and a `stepper`: whole numbers. A `slider` with a `step` takes only the values `min`, `min` + `step`, ... |
 | `wraps` | On a `stepper`, no value: past `max` comes `min` |
+| `selection` | On a `text-field` and a `text-area`: an `Input.TextSelection`, `{ start, end }` in Unicode scalars |
+
+### Box looks
+
+```html
+<vstack width={FillAtMost(640)}>
+	<box fill={WindowBackground} radius={12} shadow={Soft} gradient={Linear({ from: Blue, to: Purple, angle: 90 })} border={Sides({ color: Separator, width: 1, top: Bool.True })}>
+		<text>Hello</text>
+	</box>
+</vstack>
+```
+
+`FillAtMost(n)` fills the room that the stack gives, but it is never more than `n` points. The `align` of the stack places the room that is left.
+
+| Attribute of `box` | Values |
+|---|---|
+| `shadow` | `Soft`, `Raised`, `NoShadow`, or `Custom({ color, radius, x, y, opacity })`. `y` goes down. A shadow takes no room |
+| `material` | `Sidebar`, `Menu`, `Popover`, `HudWindow`, `HeaderView`, `ContentBackground`, `UnderWindowBackground` or `NoMaterial`. The system material is behind the content |
+| `gradient` | `Linear({ from, to, angle })` or `NoGradient`. It draws over `fill`. `angle` is in degrees: `0` goes up, `90` goes to the trailing side |
 
 ### Passwords
 
@@ -98,6 +119,32 @@ Each radio has a `value`, and `bind:group` writes the picked one, so `size` can 
 ```
 
 A `search-field` has an icon and a clear button. Return sends its `submit`, not the `submit` of a form around it. A `combo-box` takes any text, and `choices` complete what the user types. A pick from the list sends `input` and then `change`.
+
+### Token field
+
+```boink
+<token-field aria-label="Tags" placeholder="Tags" bind:value={tags} />
+```
+
+`bind:value` takes a `List(Str)`. Without a bind, write `value={Mac.choices_word(tags)}`. The user makes a token with Return or a comma, and also when the focus leaves the field. The field sends `change` with the whole list (`onchange={|list| ...}`) each time the tokens change. Text that is not a token yet sends nothing. A token holds no line break.
+
+### Caret and selection
+
+```boink
+<text-field bind:value={code} selection={sel} onselectionchange={|s| sel = s} />
+```
+
+`selection` is an `Input.TextSelection`: `{ start, end }` in Unicode scalars. A caret has equal ends. The host writes it after the value. `onselectionchange` gives the selection that the user makes. If the app does not save it, the field keeps what the user selected until the app writes another selection.
+
+### Editable label
+
+```boink
+<editable-text aria-label="Title" bind:value={title} />
+```
+
+It reads as a label. A click or Return opens a field. In a list row, a click on the selected row opens it. Return, Tab and the loss of the focus commit the text: the label sends `change` once, if the text differs. Escape drops the draft. A click on a button does not commit, because the button takes no focus. With `enabled={Bool.False}`, no edit opens. `color` and `background` set the text color and the ground of the field.
+
+If the element goes while it holds text that the app does not have (a token that is still typed, or a changed draft), macOS shows the text on a [recovery sheet](/docs/macos/events).
 
 ### Link, meter and spinner
 
@@ -162,7 +209,8 @@ A picker sends `change` with the new value. A value that does not read changes n
 
 | Bind | Elements | Type of the field |
 |---|---|---|
-| `bind:value` | `text-field`, `text-area`, `search-field`, `combo-box` | `Str` |
+| `bind:value` | `text-field`, `text-area`, `search-field`, `combo-box`, `editable-text` | `Str` |
+| `bind:value` | `token-field` | `List(Str)` |
 | `bind:value` | `slider`, `stepper` | A number type |
 | `bind:value` | `date-picker`, `time-picker`, `color-picker` | `Str`, the value text |
 | `bind:value` | `tabs` | `Str`, the title of the tab |

@@ -1,5 +1,20 @@
 ## Unreleased
 
+### macOS: dialogs and sheets
+
+- `<dialog>` (an NSAlert on its window, with `title`, `style`, `text` and 1 to 3 `button`) and `<sheet>` (a sheet window with any content) are up while they are mounted. Return, Escape and Mod+Period work, and the ones on one window wait in mount order. boink gives the warning CHILD COUNT for a written dialog with another number of buttons. [Dialogs and sheets](site/content/macos/dialogs.md).
+### macOS: size and box looks
+
+- `width` and `height` take `FillAtMost(n)`: fill, but never more than `n` points.
+- `<box>` takes `shadow`, `material`, `gradient` and `border={Sides(...)}`. Example: `examples/macos/looks`. [Templates](site/content/macos/templates.md).
+### macOS: token field, caret, editable label
+
+- New element `<token-field bind:value={tags}>` (`List(Str)`), new element `<editable-text bind:value={title}>`, and `selection={...}` with `onselectionchange` on `<text-field>` and `<text-area>`. A half-typed token or a changed draft of a removed element is offered on the recovery sheet. [Templates](site/content/macos/templates.md).
+
+### macOS: popover
+
+- New element `<popover edge={...}>`: while it is mounted, an NSPopover points at the element around it. Escape and a click outside send `onclose`. [Windows](site/content/macos/windows.md).
+
 ### macOS: menus in the app
 
 - The macOS host makes the menus of `<menu-bar>` (in the standard menus by `slot`), `<context-menu>` and `<menu-button>`, with `keys`, check marks and `standard` commands. [Menus](site/content/macos/menus.md).
@@ -239,6 +254,7 @@
 - The IO pool of the DVUI host (files, picked-file reads, digests and copies, child processes), its completion queue and the shared part of its OS layer are now the host library `hostlib/io` (module `hostio`), so that the macOS engine can use them. No change for apps. `zig build hostio-test` runs their tests.
 - The `<window>` element: an app with a `<window>` has that window in place of the implicit one, with `title`, `subtitle`, `size`, `min-size`, `max-size`, `position`, `remember`, `resizable`, `title-bar`, `background`, `state`, `visible` and `edited`, and the events `onclose`, `onactivate` and `onstate` (new types `Mac.Size`, `Mac.WindowPosition`, `Mac.TitleBar`, `Mac.WindowState`, `Mac.CloseReason`). One window at a time for now. A template can have several windows at its root (boink: schema field `roots`, docs/BOINK_SCHEMA.md 31). [Windows](site/content/macos/windows.md).
 - Menus: `<menu-bar>`, `<menu title slot>`, `<menu-item keys enabled checked icon standard>`, `<context-menu>` and `<menu-button>` (new types `Mac.MenuSlot`, `Mac.StandardItem`). `keys` takes one shortcut of the core key syntax (`keys="mod+n"`). boink checks where the elements go (NESTING), refuses the keys of a standard item (error MENU KEY: `mod+q`, `mod+c` and others) and warns when a `<shortcut>` of the template has the same key (MENU KEY SHADOWED). A `<menu-bar>` can be a root node beside `<window>` elements. The Linux test host and its specs have the menus (spec steps `menu`, `context-menu`, `menu-button`, `expect-menu-item`; `press` gives a key to the menu bar after the shortcuts). The AppKit side follows in a later step. [Menus](site/content/macos/menus.md).
+- The close guard and Quit: `<boink:leave>` works on macOS. It holds the router, shows the edited dot of the main window, and makes the close of the main window and Quit ask "Discard unsaved changes?" first. An edited `<window>` asks too; one with `onclose` gets `Quit` before the app quits, and the quit continues when the app saves. The rules are in `platforms/macos/engine/lifecycle.zig` (C entries `boink_engine_close_action`, `boink_engine_quit_step`, `boink_engine_leave_guards`), which the Swift host and the Linux test host share. Spec steps: the core `close-window` and `expect-held` run on macOS, and the macOS steps `quit`, `answer-question` and `expect-quit` are new. [Windows](site/content/macos/windows.md#close-and-quit).
 - `platforms/macos/UPSTREAM.md` names a second upstream commit, roc-native-macos `0039172` (release 0.1.0, 2026-12-28) beside `1b4142f`; a taken file's header may name either, and `scripts/macos-upstream-check.sh` fails on any other commit.
 ### Added
 

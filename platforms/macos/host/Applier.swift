@@ -362,6 +362,7 @@ extension Host {
                 n = Node(.comment)
             }
             if n.name == Host.menuBarName { menusDirty = true }
+            if n.name == Host.popoverName { addPopover(n) }
             n.id = h
             n.block = op.block
             nodes[h] = n
@@ -475,10 +476,13 @@ extension Host {
         fresh = []
         for top in tops {
             guard let id = top.id, nodes[id] === top, let parent = top.parent else { continue }
+            mountModals(top)
             // A `hover` has no view: its child's stands in its place (Hover.swift). The implicit
             // `app` element holds windows as the root does (Windows.swift).
             var owner = parent
             while owner.name == Host.hoverName, let up = owner.parent { owner = up }
+            // A new button or text of a dialog changes its alert.
+            if owner.name == Host.dialogName { markChildren(parent); continue }
             if owner !== root && owner.name != Host.appName {
                 guard let view = owner.view, !(view is ListBox) else { continue }
             }
@@ -486,13 +490,14 @@ extension Host {
             markChildren(parent)
         }
         syncWindows()
+        showEdited()
         presentLostTexts()
     }
 
     /// Make the views of `n` and the nodes under it that have none, each with its
     /// attributes in their ATTRDEF order. A list's rows are the table's (`realize`).
-    private func build(_ n: Node) {
-        if Host.isMenuElement(n) { return }
+    func build(_ n: Node) {
+        if Host.isMenuElement(n) || Host.isDialogPart(n) { return }
         if n.view == nil, n.name != nil {
             makeView(n)
             relayout = true
@@ -595,9 +600,9 @@ extension Host {
             return
         }
         if kind == "leave" {
-            // An L3 `View.leave` (RT11): not on macOS yet (0.0.5: windowShouldClose,
-            // applicationShouldTerminate, isDocumentEdited, holding); the template element is
-            // refused by the schema. The host keeps no source for it.
+            // `<boink:leave>` (RT11): the engine counts the mounted guards (engine/nav.zig); the
+            // main window's edited dot (`showEdited`) and its close and Quit read the count
+            // (Windows.swift). The host keeps no source for it.
             #if BOINK_TEST
             fakeClock?.subs += 1
             #endif

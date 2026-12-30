@@ -44,6 +44,12 @@
 //!                                the active tab stays
 //!     expect-back N              `boink_engine_nav_back` is N (0 the app leaves, 1 free, 2 held by a leave guard)
 //!     expect-current-location "URL"  the router's current entry
+//!     close-window               a close request of the main window (MS-L1,
+//!                                `boink_engine_close_action`): prints `close: event`, `close: ask
+//!                                "Discard unsaved changes?"` or `close: the app ends`
+//!     quit                       Mod+Q: the steps of `boink_engine_quit_step`, each on a `quit:` line
+//!                                (`event`, `ask "..."`, `waiting`, `canceled`, `done`)
+//!     answer "TITLE"             Discard or Cancel on the sheet "Discard unsaved changes?"
 //!     scroll LOC FIRST COUNT     a lazy list: the places [FIRST, FIRST + COUNT) are mounted (the
 //!                                host's range; this host has no layout)
 //!     reply ID STATUS "BODY"     the host's answer of HTTP request ID (`boink_engine_http_done`);
@@ -95,6 +101,7 @@ const ops = @import("ops.zig");
 const anim = @import("anim_eval.zig");
 const scene = @import("scene_eval.zig");
 const spec_host = @import("spec_host.zig");
+const lifecycle = @import("lifecycle.zig");
 
 /// `root.zig` exports the test entries.
 pub const boink_test_entries = true;
@@ -178,6 +185,9 @@ extern fn boink_engine_nav_go(n: i32) u32;
 extern fn boink_engine_nav_push(url: [*]const u8, len: usize) void;
 extern fn boink_engine_nav_url(len: *usize) [*]const u8;
 extern fn boink_engine_nav_back() u32;
+extern fn boink_engine_leave_guards() u32;
+extern fn boink_engine_close_action(window: u32, guards: u32) u32;
+extern fn boink_engine_quit_step(windows: [*]const u32, n: usize, guards: u32, index: *u32) u32;
 extern fn boink_engine_nav_tab(k: u32) u32;
 extern fn boink_engine_ask(from: *u32, to: *u32, text: *[*]const u8, len: *usize) u32;
 extern fn boink_engine_lazy_find(block: u64, slot: u32, key: [*]const u8, len: usize) u32;
@@ -714,8 +724,20 @@ const Sink = struct {
     /// The nodes under the pointer that listen for `hover` (handle, gen), outermost first
     /// (`pointer-move`; Hover.swift's `hovered`).
     hovered: std.ArrayList([2]u32) = .empty,
+    /// The mounted `dialog` and `sheet` elements (handle, gen) in mount order (`syncModals`).
+    modals: std.ArrayList([2]u32) = .empty,
     /// The `window` elements that opened (handle, gen): each told its opening state (`openWindows`).
     opened: std.ArrayList([2]u32) = .empty,
+    /// The close guard and the quit (MS-L1, lifecycle.zig): the host's sheet "Discard unsaved
+    /// changes?" while it is open, the windows the quit under way asked, and the quit's state.
+    question: ?Question = null,
+    /// The outcome of the last close request (`expect-held`): the window stays (an event, or
+    /// the sheet that is open or was canceled), or it closed.
+    close_held: bool = false,
+    quit_marks: std.ArrayList(QuitMark) = .empty,
+    quit: QuitState = .none,
+    /// The quit under way waits for a dialog or sheet of the window it asked (`resumeQuit`).
+    quit_waits: bool = false,
     /// The pointers that are down (EV7, Pointer.swift `held`), the element that holds the pointer
     /// lock (handle, gen), and the variants of the two engine mutants (`BOINK_LINUX_MUTANT`:
     /// `click-before-action`, `capture-ignored`; scripts/spec-macos.sh).
@@ -760,6 +782,11 @@ const Sink = struct {
     mutant_menu_keys: bool = false,
     /// The texts of the recovery sheets that are up, in order (MC-S10, `dropLostText`).
     lost_texts: std.ArrayList([]u8) = .empty,
+    /// The text that the focused `token-field` or `editable-text` holds and the app has not
+    /// heard (MC-S11).
+    edit: ?FieldEdit = null,
+    /// The selection the user made in a field with the step `host "select"` (MC-S11).
+    selection: ?UserSelection = null,
     /// `BOINK_LINUX_MUTANT=lost-silent` (MC-S10, scripts/spec-macos.sh): the REMOVE of a
     /// composing field drops the text with no recovery sheet.
     mutant_lost_silent: bool = false,
@@ -882,6 +909,7 @@ const Sink = struct {
         while (k < o.len) k = s.apply(arena, o, k);
         s.endTitles();
         boink_engine_ops_clear();
+        syncModals(s);
         // Last: the `media` reports of the batch's new subscriptions and of a changed appearance
         // (each is a turn of its own, with its own sync).
         defer s.reportMedia();
@@ -1049,6 +1077,10 @@ const Sink = struct {
                 if (op.b >= n.attrs.len) std.debug.panic("sink: node {d} has no attribute {d}", .{ op.a, op.b });
                 n.attrs[op.b].value = S.s2(arena, op);
                 n.set[op.b] = true;
+                // A write of `selection` replaces the user's (Selection.swift `applySelection`).
+                if (s.selection) |sel| if (sel.field[0] == op.a and std.mem.eql(u8, n.attrs[op.b].name, "selection")) {
+                    s.selection = null;
+                };
                 if (std.mem.eql(u8, n.name, "surface")) s.surf_dirty.append(gpa, op.a) catch oom();
             },
             ops.BOOL => {
@@ -2070,7 +2102,8 @@ const Sink = struct {
         // A menu's items are not text of the view around it (MS-M2).
         if (n.kind == ops.PROTO_ELEMENT and holdsMenu(n.name)) return;
         gap.* = true;
-        for (n.kids.items) |k| s.textWalk(k, out, gap);
+        // Nor are a dialog's and a sheet's (MS-D1), nor a popover's (MS-P1).
+        for (n.kids.items) |k| if (!isModal(s.node(k)) and !isPopover(s.node(k))) s.textWalk(k, out, gap);
         gap.* = true;
     }
 
@@ -2096,6 +2129,9 @@ const Sink = struct {
         if (ariaLabel(n)) |name| return name;
         // A window's name is its title (NSWindow's AXTitle), not the text of its content.
         if (std.mem.eql(u8, n.name, "window")) return attrOf(n, "title") orelse "";
+        if (std.mem.eql(u8, n.name, "dialog")) return attrOf(n, "title") orelse "";
+        // A popover has no name but its `aria-label`.
+        if (isPopover(n)) return "";
         // A menu's name is its title, a standard menu's the menu's (NSMenu `title`).
         if (holdsMenu(n.name)) return menuTitle(n);
         // An element with a title that holds others is named by the title, not by their text.
@@ -2234,6 +2270,13 @@ fn locate(s: *Sink, w: []const []const u8) Bad!struct { h: u32, used: usize } {
     var found: std.ArrayList(u32) = .empty;
     defer found.deinit(gpa);
     s.findAll(0, tag, text, &found);
+    var k_shown: usize = 0;
+    for (found.items) |h| {
+        if (inWaitingModal(s, h)) continue;
+        found.items[k_shown] = h;
+        k_shown += 1;
+    }
+    found.shrinkRetainingCapacity(k_shown);
     if (nth) |k| {
         if (k >= found.items.len) {
             print("FAIL: {s} @{d}: {d} found\n", .{ tag, k, found.items.len });
@@ -2356,16 +2399,22 @@ fn chordWord(chord: []const u8, buf: []u8) ?[]const u8 {
 fn hearKey(s: *Sink, word: []const u8) Bad!void {
     // The keys of a composition are the input method's (Shortcuts.swift `composingKeys`).
     if (liveComposition(s) != null) return;
+    if (try editKey(s, word)) return;
     // Escape ends the pointer lock (the key monitor of Shortcuts.swift `hear`).
     if (s.locked[0] != NONE and std.mem.eql(u8, word, "escape")) return endLock(s);
+    if (std.mem.eql(u8, word, "escape") and try closePopoverAsked(s)) return;
+    const front = frontModal(s);
+    if (front != NONE and try modalKey(s, front, word)) return;
+    // A focused field behind a dialog or sheet is not the key window's.
     if (std.mem.indexOf(u8, word, "cmd+") == null and std.mem.indexOf(u8, word, "ctrl+") == null and
-        alive(s, s.focus)) return;
+        alive(s, s.focus) and !isBlocked(s, s.focus[0])) return;
     var found: std.ArrayList(u32) = .empty;
     defer found.deinit(gpa);
     s.findAll(0, "shortcut", null, &found);
     // A `shortcut` that lists the word takes it, with or without a handler (Shortcuts.swift).
     var taken = false;
     for (found.items) |h| {
+        if (isBlocked(s, h)) continue;
         const keys = Sink.attrOf(s.node(h), "keys") orelse continue;
         var it = std.mem.tokenizeScalar(u8, keys, ' ');
         const listed = while (it.next()) |k| {
@@ -2376,6 +2425,180 @@ fn hearKey(s: *Sink, word: []const u8) Bad!void {
     }
     // AppKit gives the key to the menu bar after the key monitor (MS-M2).
     if (!taken and !s.mutant_menu_keys) try menuKey(s, word);
+}
+
+// ---------------------------------------------------------------------------
+// Dialogs and sheets (MS-D1, design 0010 mac-shell 3.8), the model of Dialogs.swift: the
+// ones on one window wait in mount order, one up at a time, and what is behind it waits.
+// ---------------------------------------------------------------------------
+
+fn isModal(n: *const Node) bool {
+    return n.kind == ops.PROTO_ELEMENT and (std.mem.eql(u8, n.name, "dialog") or std.mem.eql(u8, n.name, "sheet"));
+}
+
+/// Where the elements outside every window, dialog and sheet are: the main window.
+fn mainSurface(s: *Sink) u32 {
+    var found: std.ArrayList(u32) = .empty;
+    defer found.deinit(gpa);
+    s.findAll(0, "window", null, &found);
+    return if (found.items.len > 0) found.items[0] else 0;
+}
+
+/// The window, dialog or sheet that `h` is in.
+fn surfaceOf(s: *Sink, h: u32) u32 {
+    var cur = s.node(h).parent;
+    while (cur != NONE and cur != 0) : (cur = s.node(cur).parent) {
+        const n = s.node(cur);
+        if (isModal(n) or std.mem.eql(u8, n.name, "window")) return cur;
+    }
+    return mainSurface(s);
+}
+
+/// The first mounted dialog or sheet on `surface`, or NONE.
+fn headModal(s: *Sink, surface: u32) u32 {
+    for (s.modals.items) |m| if (alive(s, m) and surfaceOf(s, m[0]) == surface) return m[0];
+    return NONE;
+}
+
+/// Whether the dialog or sheet `h` is the one up on its window, and so is a sheet that holds it.
+fn isFront(s: *Sink, h: u32) bool {
+    const under = surfaceOf(s, h);
+    if (headModal(s, under) != h) return false;
+    return !isModal(s.node(under)) or isFront(s, under);
+}
+
+/// Whether a locator cannot see `h`: it is, or is in, a dialog or sheet that waits.
+fn inWaitingModal(s: *Sink, h: u32) bool {
+    var cur = h;
+    while (cur != NONE and cur != 0) : (cur = s.node(cur).parent) if (isWaitingModal(s, cur)) return true;
+    return false;
+}
+
+fn isWaitingModal(s: *Sink, h: u32) bool {
+    return h != 0 and isModal(s.node(h)) and !isFront(s, h);
+}
+
+/// Whether `h` is behind a dialog or sheet.
+fn isBlocked(s: *Sink, h: u32) bool {
+    return s.modals.items.len > 0 and headModal(s, surfaceOf(s, h)) != NONE;
+}
+
+/// The topmost dialog or sheet of the main window, or NONE.
+fn frontModal(s: *Sink) u32 {
+    var front: u32 = NONE;
+    var on = mainSurface(s);
+    while (headModal(s, on) != NONE) {
+        front = headModal(s, on);
+        on = front;
+    }
+    return front;
+}
+
+/// The batch's end: the dialogs and sheets that went leave the queue, the new ones join it in
+/// the tree's order, and a dialog that is up has 1 to 3 buttons.
+fn syncModals(s: *Sink) void {
+    var k: usize = 0;
+    while (k < s.modals.items.len) {
+        if (alive(s, s.modals.items[k])) k += 1 else _ = s.modals.orderedRemove(k);
+    }
+    joinModals(s, 0);
+    for (s.modals.items) |m| {
+        const n = s.node(m[0]);
+        if (!std.mem.eql(u8, n.name, "dialog") or !isFront(s, m[0])) continue;
+        var buttons: usize = 0;
+        for (n.kids.items) |kid| buttons += @intFromBool(std.mem.eql(u8, s.node(kid).name, "button"));
+        if (buttons >= 1 and buttons <= 3) continue;
+        var buf: [64]u8 = undefined;
+        const message = std.fmt.bufPrint(&buf, "a <dialog> has 1 to 3 buttons, this one has {d}", .{buttons}) catch unreachable;
+        boink_host_fatal(message.ptr, message.len);
+    }
+}
+
+fn joinModals(s: *Sink, h: u32) void {
+    const n = s.node(h);
+    if (h != 0 and isModal(n)) {
+        const known = for (s.modals.items) |m| {
+            if (m[0] == h and m[1] == n.gen) break true;
+        } else false;
+        if (!known) s.modals.append(gpa, .{ h, n.gen }) catch oom();
+    }
+    for (n.kids.items) |kid| joinModals(s, kid);
+}
+
+fn isEnabled(n: *const Node) bool {
+    return !std.mem.eql(u8, Sink.attrOf(n, "enabled") orelse "true", "false");
+}
+
+/// The first enabled `button` with `role={Cancel}` in `h`, not in a dialog or sheet in it.
+fn cancelButton(s: *Sink, h: u32) u32 {
+    for (s.node(h).kids.items) |kid| {
+        const n = s.node(kid);
+        if (isModal(n)) continue;
+        if (std.mem.eql(u8, n.name, "button") and std.mem.eql(u8, Sink.attrOf(n, "role") orelse "", "cancel") and isEnabled(n)) return kid;
+        const found = cancelButton(s, kid);
+        if (found != NONE) return found;
+    }
+    return NONE;
+}
+
+/// A button pressed by a key: its `click` (a form's `submit` for a submit button).
+fn activateButton(s: *Sink, h: u32) Bad!void {
+    if (Sink.attrOf(s.node(h), "submit") != null) {
+        _ = try controlActs(s, h, .{});
+        return;
+    }
+    const wire = pointerWire(s, .{}, 1, 0, 1, 0, false);
+    defer gpa.free(wire);
+    var chain = pathOf(s, h);
+    defer chain.deinit(gpa);
+    _ = try bubble(s, chain.items, "click", wire, null);
+}
+
+/// A key while `front` is up (Dialogs.swift `modalKey`): true when it is taken.
+fn modalKey(s: *Sink, front: u32, word: []const u8) Bad!bool {
+    const eq = std.mem.eql;
+    if (eq(u8, word, "escape") or eq(u8, word, "cmd+period")) {
+        const cancel = cancelButton(s, front);
+        if (cancel != NONE) try activateButton(s, cancel) else if (s.route(front, "close") != null) try send(s, front, "close", "close");
+        return true;
+    }
+    if (!eq(u8, word, "return") or !eq(u8, s.node(front).name, "dialog")) return false;
+    for (s.node(front).kids.items) |kid| {
+        if (!eq(u8, s.node(kid).name, "button")) continue;
+        if (isEnabled(s.node(kid))) try activateButton(s, kid);
+        return true;
+    }
+    return false;
+}
+
+// Popovers (MS-P1, design 0010 mac-shell 3.12). A `popover` is a node like any other: the
+// Swift host shows it in an NSPopover (Popovers.swift). Its content is no text of the element
+// around it, and Escape asks it to close.
+
+fn isPopover(n: *const Node) bool {
+    return n.kind == ops.PROTO_ELEMENT and std.mem.eql(u8, n.name, "popover");
+}
+
+/// Escape sends `close` to the last mounted popover that has `onclose`; true when one did. A
+/// popover behind a dialog or sheet, or in one that waits, is not asked.
+fn closePopoverAsked(s: *Sink) Bad!bool {
+    var found: std.ArrayList(u32) = .empty;
+    defer found.deinit(gpa);
+    s.findAll(0, "popover", null, &found);
+    var i = found.items.len;
+    while (i > 0) {
+        i -= 1;
+        const h = found.items[i];
+        if (s.route(h, "close") == null or isBlocked(s, h) or inWaitingModal(s, h)) continue;
+        try send(s, h, "close", "close");
+        return true;
+    }
+    return false;
+}
+
+/// An action step needs an element that no dialog or sheet covers.
+fn checkNotBlocked(s: *Sink, h: u32) Bad!void {
+    if (isBlocked(s, h)) return failf("{s} waits behind a dialog or sheet", .{s.node(h).name});
 }
 
 // ---------------------------------------------------------------------------
@@ -2401,11 +2624,18 @@ fn menuTitle(n: *const Node) []const u8 {
     return "";
 }
 
+fn isEditStandard(word: []const u8) bool {
+    for ([_][]const u8{ "undo", "redo", "cut", "copy", "paste", "delete", "select-all" }) |w| if (std.mem.eql(u8, word, w)) return true;
+    return false;
+}
+
 /// A menu item AppKit lets the user choose: not `enabled=false`, and with an action (an
 /// `onclick` or a `standard` command); an item with neither is grey, as an NSMenuItem with
 /// no action.
 fn menuItemEnabled(s: *Sink, h: u32) bool {
     const n = s.node(h);
+    // Behind a dialog or sheet only the edit commands run (Menus.swift).
+    if (isBlocked(s, h) and !isEditStandard(Sink.attrOf(n, "standard") orelse "")) return false;
     if (Sink.attrOf(n, "enabled")) |e| if (std.mem.eql(u8, e, "false")) return false;
     return s.route(h, "click") != null or Sink.attrOf(n, "standard") != null;
 }
@@ -2691,7 +2921,8 @@ fn pathOf(s: *Sink, h: u32) std.ArrayList([2]u32) {
     while (cur != NONE and cur != 0) {
         const n = s.node(cur);
         out.append(gpa, .{ cur, n.gen }) catch oom();
-        cur = n.parent;
+        // A dialog or sheet is a window of its own.
+        cur = if (isModal(n)) NONE else n.parent;
     }
     return out;
 }
@@ -3180,7 +3411,7 @@ fn hasFocus(s: *Sink, h: u32) bool {
 /// a window's key view loop reaches without Full Keyboard Access).
 fn takesFocus(n: *const Node) bool {
     if (n.kind != ops.PROTO_ELEMENT) return false;
-    if (!isTextField(n.name) and !std.mem.eql(u8, n.name, "text-area")) return false;
+    if (!isTextField(n.name) and !std.mem.eql(u8, n.name, "text-area") and !std.mem.eql(u8, n.name, "token-field")) return false;
     const enabled = Sink.attrOf(n, "enabled") orelse "true";
     return !std.mem.eql(u8, enabled, "false");
 }
@@ -3208,13 +3439,16 @@ fn windowedRow(s: *Sink, h: u32) u32 {
 fn moveFocus(s: *Sink, to: u32) Bad!void {
     const old = s.focus;
     // The field that loses the focus keeps the composed text (`controlTextDidEndEditing`).
-    if (old[0] != to) try endComposition(s, true);
+    if (old[0] != to) {
+        try endComposition(s, true);
+        try commitEdit(s);
+    }
     try moveFocusTo(s, to);
     // FM11: a text field or text area that stops being the first responder sends `blur`
     // (`controlTextDidEndEditing`, `textDidEndEditing`; Views.swift).
     if (!s.mutant_blur and old[0] != NONE and old[0] != to and alive(s, old) and s.route(old[0], "blur") != null) {
         const name = s.node(old[0]).name;
-        if (isTextField(name) or std.mem.eql(u8, name, "text-area")) try send(s, old[0], "blur", "");
+        if (isTextField(name) or std.mem.eql(u8, name, "text-area") or std.mem.eql(u8, name, "token-field")) try send(s, old[0], "blur", "");
     }
 }
 
@@ -3301,32 +3535,409 @@ fn endComposition(s: *Sink, commit: bool) Bad!void {
 }
 
 // ---------------------------------------------------------------------------
+// Token fields, editable labels and the caret (MC-S11; TokenInput.swift, EditableText.swift,
+// Selection.swift)
+// ---------------------------------------------------------------------------
+
+/// The text a focused field holds that the app has not heard: a `token-field`'s half-typed
+/// token, or an `editable-text`'s draft with the text its edit began with.
+const FieldEdit = struct {
+    field: [2]u32,
+    before: []u8,
+    text: std.ArrayList(u8),
+
+    fn deinit(e: *FieldEdit) void {
+        gpa.free(e.before);
+        e.text.deinit(gpa);
+    }
+};
+
+/// The scalar offsets the user selected, until the app writes a `selection`.
+const UserSelection = struct { field: [2]u32, start: u64, end: u64 };
+
+/// The edit, unless its field went away.
+fn liveEdit(s: *Sink) ?*FieldEdit {
+    if (s.edit) |*e| {
+        if (alive(s, e.field)) return e;
+        e.deinit();
+        s.edit = null;
+    }
+    return null;
+}
+
+/// The edit of field `h`, begun now if there is none.
+fn editOf(s: *Sink, h: u32, begins_with: []const u8) *FieldEdit {
+    if (liveEdit(s)) |e| if (e.field[0] == h) return e;
+    if (s.edit) |*e| e.deinit();
+    var text: std.ArrayList(u8) = .empty;
+    text.appendSlice(gpa, begins_with) catch oom();
+    s.edit = .{ .field = .{ h, s.node(h).gen }, .before = gpa.dupe(u8, begins_with) catch oom(), .text = text };
+    return &s.edit.?;
+}
+
+/// Send `change` with the field's tokens and those of `typed` (split at commas and line ends),
+/// when they differ from the tokens it has.
+fn sendTokens(s: *Sink, h: u32, keep: []const u8, typed: []const u8) Bad!void {
+    var list: std.ArrayList(u8) = .empty;
+    defer list.deinit(gpa);
+    list.appendSlice(gpa, keep) catch oom();
+    var it = std.mem.tokenizeAny(u8, typed, ",\n");
+    while (it.next()) |part| {
+        const token = std.mem.trim(u8, part, " \t\r");
+        if (token.len == 0) continue;
+        if (list.items.len > 0) list.append(gpa, '\n') catch oom();
+        list.appendSlice(gpa, token) catch oom();
+    }
+    const have = Sink.attrOf(s.node(h), "value") orelse "";
+    if (std.mem.eql(u8, have, list.items) or s.route(h, "change") == null) return;
+    try send(s, h, "change", list.items);
+}
+
+/// Text typed into a token field: what a comma or a line end closes is a token, the rest stays.
+fn typeTokens(s: *Sink, h: u32, text: []const u8) Bad!void {
+    const e = editOf(s, h, "");
+    e.text.appendSlice(gpa, text) catch oom();
+    const cut = std.mem.lastIndexOfAny(u8, e.text.items, ",\n") orelse return;
+    const closed = gpa.dupe(u8, e.text.items[0..cut]) catch oom();
+    defer gpa.free(closed);
+    e.text.replaceRange(gpa, 0, cut + 1, "") catch oom();
+    try sendTokens(s, h, Sink.attrOf(s.node(h), "value") orelse "", closed);
+}
+
+/// The field's edit ends with a commit (Return, the loss of the focus).
+fn commitEdit(s: *Sink) Bad!void {
+    const e = liveEdit(s) orelse return;
+    var done = e.*;
+    s.edit = null;
+    defer done.deinit();
+    const h = done.field[0];
+    if (std.mem.eql(u8, s.node(h).name, "token-field")) return sendTokens(s, h, Sink.attrOf(s.node(h), "value") orelse "", done.text.items);
+    if (!std.mem.eql(u8, done.text.items, done.before) and s.route(h, "change") != null) try send(s, h, "change", done.text.items);
+}
+
+/// Return and Escape in a field with an edit. True: the field took the key.
+fn editKey(s: *Sink, word: []const u8) Bad!bool {
+    const e = liveEdit(s) orelse return false;
+    if (std.mem.eql(u8, word, "return")) {
+        try commitEdit(s);
+        return true;
+    }
+    if (!std.mem.eql(u8, word, "escape") or std.mem.eql(u8, s.node(e.field[0]).name, "token-field")) return false;
+    e.deinit();
+    s.edit = null;
+    return true;
+}
+
+fn isEditableText(s: *Sink, h: u32) bool {
+    return std.mem.eql(u8, s.node(h).name, "editable-text");
+}
+
+/// A click on an editable label: its edit begins (unless `enabled={false}`).
+fn beginEdit(s: *Sink, h: u32) Bad!bool {
+    if (std.mem.eql(u8, Sink.attrOf(s.node(h), "enabled") orelse "true", "false")) return false;
+    if (!hasFocus(s, h)) try moveFocus(s, h);
+    _ = editOf(s, h, Sink.attrOf(s.node(h), "value") orelse "");
+    return true;
+}
+
+/// `fill` of a token field (its tokens) or an editable label (the draft of its edit). False:
+/// another element.
+fn fillEdit(s: *Sink, h: u32, text: []const u8) Bad!bool {
+    if (std.mem.eql(u8, s.node(h).name, "token-field")) {
+        try sendTokens(s, h, "", text);
+        return true;
+    }
+    if (!isEditableText(s, h)) return false;
+    if (!try beginEdit(s, h)) return true;
+    const e = &s.edit.?;
+    e.text.clearRetainingCapacity();
+    e.text.appendSlice(gpa, text) catch oom();
+    return true;
+}
+
+/// The offsets of `word` (`START,END`), inside `value`'s scalars.
+fn selectionOf(word: []const u8, value: []const u8) Bad![2]u64 {
+    var it = std.mem.splitScalar(u8, word, ',');
+    const a = std.fmt.parseInt(u64, it.next() orelse return error.BadStep, 10) catch return error.BadStep;
+    const b = std.fmt.parseInt(u64, it.next() orelse return error.BadStep, 10) catch return error.BadStep;
+    const count: u64 = std.unicode.utf8CountCodepoints(value) catch value.len;
+    return .{ @min(a, b, count), @min(@max(a, b), count) };
+}
+
+/// The field's selection: the user's while the app wrote none since, else the app's, else
+/// the caret at the end.
+fn shownSelection(s: *Sink, h: u32) Bad![2]u64 {
+    const n = s.node(h);
+    const attr = Sink.attrOf(n, "selection") orelse "";
+    const value = Sink.attrOf(n, "value") orelse "";
+    if (s.selection) |sel| {
+        if (sel.field[0] == h and alive(s, sel.field)) return .{ sel.start, sel.end };
+    }
+    if (attr.len > 0) return selectionOf(attr, value);
+    const count: u64 = std.unicode.utf8CountCodepoints(value) catch value.len;
+    return .{ count, count };
+}
+
+/// `host "select" "#ID" A B`: the user selects the scalars A to B of the field `id`;
+/// `host "expect" "selection" "#ID" A B` reads the field's selection. False for another host
+/// line. The Spec.swift `selectionStep` twin.
+fn selectionStep(s: *Sink, rest: []const []const u8) Bad!bool {
+    const eq = std.mem.eql;
+    const expects = rest.len == 5 and eq(u8, try text1(rest, 0), "expect") and eq(u8, try text1(rest, 1), "selection");
+    if (!expects and !(rest.len == 4 and eq(u8, try text1(rest, 0), "select"))) return false;
+    const at: usize = if (expects) 2 else 1;
+    const h = try specOne(s, .{ .by = .css, .name = "css", .arg = try text1(rest, at), .nth = null });
+    const word = std.fmt.allocPrint(gpa, "{s},{s}", .{ try text1(rest, at + 1), try text1(rest, at + 2) }) catch oom();
+    defer gpa.free(word);
+    const n = s.node(h);
+    const value = Sink.attrOf(n, "value") orelse "";
+    const wanted = try selectionOf(word, value);
+    if (expects) {
+        const got = try shownSelection(s, h);
+        if (got[0] != wanted[0] or got[1] != wanted[1]) return failf("selection: got {d} {d}", .{ got[0], got[1] });
+        return true;
+    }
+    if (!takesFocus(n) or eq(u8, n.name, "token-field")) return failf("{s} is no text field or text area", .{n.name});
+    if (!hasFocus(s, h)) try moveFocus(s, h);
+    s.resetCounts();
+    s.selection = .{ .field = .{ h, s.node(h).gen }, .start = wanted[0], .end = wanted[1] };
+    if (s.route(h, "selectionchange") != null) {
+        const told = std.fmt.allocPrint(gpa, "{d},{d}", .{ wanted[0], wanted[1] }) catch oom();
+        defer gpa.free(told);
+        try send(s, h, "selectionchange", told);
+    }
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// The close guard and the quit (MS-L1, App.swift and Windows.swift; lifecycle.zig decides)
+// ---------------------------------------------------------------------------
+
+/// A `close:` or `quit:` line of the step list's transcript; a spec reads the state with
+/// `expect-held` and `expect-quit`.
+fn lifeLine(line: []const u8) void {
+    if (!SPEC) put(line);
+}
+
+/// The host's sheet "Discard unsaved changes?" on a window (handle, gen), for a close request
+/// or for a quit.
+const Question = struct { window: [2]u32, quit: bool };
+/// A window that the quit under way asked (handle, gen): `lifecycle.WIN_ASKED`, and
+/// `WIN_DISCARDED` after a Discard.
+const QuitMark = struct { window: [2]u32, flags: u32 };
+/// `expect-quit`: no quit was asked (`none`), one waits for the user (`waiting`), the last one
+/// was canceled, or the app ended (`done`: a quit, or the close of the main window).
+const QuitState = enum { none, waiting, canceled, done };
+
+/// The windows in mount order: the `window` elements, else the implicit window (node 0). The
+/// first is the main window; this host shows one window at a time, so it is the key window too.
+fn windowList(s: *Sink, out: *std.ArrayList(u32)) void {
+    s.findAll(0, "window", null, out);
+    if (out.items.len == 0) out.append(gpa, 0) catch oom();
+}
+
+fn mainWindow(s: *Sink) u32 {
+    var list: std.ArrayList(u32) = .empty;
+    defer list.deinit(gpa);
+    windowList(s, &list);
+    return list.items[0];
+}
+
+/// The `BOINK_WIN_*` flags of window `h` (Windows.swift `windowFlags`).
+fn windowFlags(s: *Sink, h: u32, is_main: bool) u32 {
+    const id = [2]u32{ h, s.node(h).gen };
+    var flags: u32 = 0;
+    if (is_main) flags |= lifecycle.WIN_MAIN | lifecycle.WIN_KEY;
+    if (h != 0) {
+        if (s.route(h, "close") != null) flags |= lifecycle.WIN_ONCLOSE;
+        if (Sink.attrOf(s.node(h), "edited")) |e| if (std.mem.eql(u8, e, "true")) {
+            flags |= lifecycle.WIN_EDITED;
+        };
+    }
+    if (s.question) |q| if (std.meta.eql(q.window, id)) {
+        flags |= lifecycle.WIN_ASKING;
+    };
+    if (headModal(s, h) != NONE) flags |= lifecycle.WIN_ASKING;
+    for (s.quit_marks.items) |m| if (std.meta.eql(m.window, id)) {
+        flags |= m.flags;
+    };
+    return flags;
+}
+
+fn markQuit(s: *Sink, id: [2]u32, flag: u32) void {
+    for (s.quit_marks.items) |*m| if (std.meta.eql(m.window, id)) {
+        m.flags |= flag;
+        return;
+    };
+    s.quit_marks.append(gpa, .{ .window = id, .flags = flag }) catch oom();
+}
+
+/// A close request on window `h` (the close button, Mod+W, File > Close Window): a `close:`
+/// line with what the host does. A recovery sheet holds it (MC-S10), and so does a dialog or
+/// sheet of the window (MS-D1).
+fn closeWindow(s: *Sink, h: u32) Bad!void {
+    if (s.quit == .done) return failf("the app has ended", .{});
+    if (s.question != null) return failf("the sheet \"Discard unsaved changes?\" is open", .{});
+    if (s.lost_texts.items.len > 0) {
+        lifeLine("close: held by the recovery sheet\n");
+        s.close_held = true;
+        return;
+    }
+    if (headModal(s, h) != NONE) {
+        lifeLine("close: held by a dialog or sheet\n");
+        s.close_held = true;
+        return;
+    }
+    const flags = windowFlags(s, h, h == mainWindow(s));
+    const action: lifecycle.CloseAction = @fromBackingInt(@intCast(boink_engine_close_action(flags, boink_engine_leave_guards())));
+    switch (action) {
+        .event => {
+            lifeLine("close: event\n");
+            s.close_held = true;
+            try send(s, h, "close", "close");
+        },
+        .ask => {
+            lifeLine("close: ask \"Discard unsaved changes?\"\n");
+            s.close_held = true;
+            s.question = .{ .window = .{ h, s.node(h).gen }, .quit = false };
+        },
+        .close => {
+            lifeLine("close: the app ends\n");
+            s.close_held = false;
+            s.quit = .done;
+        },
+    }
+}
+
+/// Quit (Mod+Q): the steps of `boink_engine_quit_step`, each on a `quit:` line, until one
+/// waits for the user or ends the quit. A recovery sheet refuses it (MC-S10).
+fn startQuit(s: *Sink) Bad!void {
+    if (s.quit == .done) return failf("the app has ended", .{});
+    if (s.quit == .waiting) return failf("a quit is under way", .{});
+    s.quit_marks.clearRetainingCapacity();
+    if (s.lost_texts.items.len > 0) {
+        lifeLine("quit: canceled by the recovery sheet\n");
+        s.quit = .canceled;
+        return;
+    }
+    s.quit = .waiting;
+    try stepQuit(s);
+}
+
+/// After each step: a quit that waits for a dialog or sheet goes on when none is left on the
+/// windows it asked (Windows.swift: the window's `didEndSheetNotification`).
+fn resumeQuit(s: *Sink) Bad!void {
+    if (!s.quit_waits or s.question != null) return;
+    for (s.quit_marks.items) |m| if (alive(s, m.window) and headModal(s, m.window[0]) != NONE) return;
+    try stepQuit(s);
+}
+
+fn stepQuit(s: *Sink) Bad!void {
+    s.quit_waits = false;
+    var list: std.ArrayList(u32) = .empty;
+    defer list.deinit(gpa);
+    var flags: std.ArrayList(u32) = .empty;
+    defer flags.deinit(gpa);
+    while (true) {
+        list.clearRetainingCapacity();
+        flags.clearRetainingCapacity();
+        windowList(s, &list);
+        for (list.items, 0..) |h, i| flags.append(gpa, windowFlags(s, h, i == 0)) catch oom();
+        var index: u32 = 0;
+        const next: lifecycle.QuitStep = @fromBackingInt(@intCast(boink_engine_quit_step(flags.items.ptr, flags.items.len, boink_engine_leave_guards(), &index)));
+        const h = list.items[index];
+        switch (next) {
+            .done => {
+                lifeLine("quit: done\n");
+                s.quit = .done;
+                return;
+            },
+            .cancel => {
+                lifeLine("quit: canceled\n");
+                s.quit = .canceled;
+                return;
+            },
+            .wait => {
+                lifeLine("quit: waiting\n");
+                s.quit_waits = true;
+                return;
+            },
+            .event => {
+                lifeLine("quit: event\n");
+                markQuit(s, .{ h, s.node(h).gen }, lifecycle.WIN_ASKED);
+                try send(s, h, "close", "quit");
+            },
+            .ask => {
+                lifeLine("quit: ask \"Discard unsaved changes?\"\n");
+                markQuit(s, .{ h, s.node(h).gen }, lifecycle.WIN_ASKED);
+                s.question = .{ .window = .{ h, s.node(h).gen }, .quit = true };
+                return;
+            },
+        }
+    }
+}
+
+/// A button of the sheet "Discard unsaved changes?": Discard closes the window (the app ends)
+/// or, in a quit, counts it as not edited; Cancel keeps it. A quit then takes its next step.
+fn answerQuestion(s: *Sink, title: []const u8) Bad!void {
+    const q = s.question orelse return failf("no question is open", .{});
+    const discard = std.mem.eql(u8, title, "Discard");
+    if (!discard and !std.mem.eql(u8, title, "Cancel")) return failf("the question has the buttons Discard and Cancel, not \"{s}\"", .{title});
+    s.question = null;
+    if (q.quit) {
+        if (discard) markQuit(s, q.window, lifecycle.WIN_DISCARDED);
+        return stepQuit(s);
+    }
+    if (discard) {
+        lifeLine("close: the app ends\n");
+        s.close_held = false;
+        s.quit = .done;
+    }
+}
+
+// ---------------------------------------------------------------------------
 // The recovery sheet (MC-S10, TextEditing.swift `LostText`)
 // ---------------------------------------------------------------------------
 
 const lost_text_message = "The text that you were editing is no longer in the window.";
 
-/// Before the REMOVE of the siblings `first ... last`: when the composing field is in them,
-/// its text would go with it. A `lost text "..."` line records the sheet that offers it.
-fn dropLostText(s: *Sink, first: u32, last: u32) void {
-    const c = liveComposition(s) orelse return;
+/// Whether node `h` goes with the REMOVE of the siblings `first ... last`.
+fn goesWith(s: *Sink, h: u32, first: u32, last: u32) bool {
     const parent = s.node(first).parent;
-    const from = s.indexIn(parent, first);
-    const to = s.indexIn(parent, last);
-    var h = c.field[0];
-    while (h != 0 and h != NONE and s.node(h).parent != parent) h = s.node(h).parent;
-    if (h == 0 or h == NONE) return;
-    const at = s.indexIn(parent, h);
-    if (at < from or at > to) return;
-    var done = c.*;
-    s.composition = null;
-    defer done.deinit();
-    if (s.mutant_lost_silent) return;
-    const text = done.shown();
+    var at = h;
+    while (at != 0 and at != NONE and s.node(at).parent != parent) at = s.node(at).parent;
+    if (at == 0 or at == NONE) return false;
+    const i = s.indexIn(parent, at);
+    return i >= s.indexIn(parent, first) and i <= s.indexIn(parent, last);
+}
+
+/// A `lost text "..."` line records the recovery sheet that offers `text`, which it keeps.
+fn showLostText(s: *Sink, text: []u8) void {
     put("lost text ");
     quoted(text);
     put("\n");
     s.lost_texts.append(gpa, text) catch oom();
+}
+
+/// Before the REMOVE of the siblings `first ... last`: the text of a field in them that the app
+/// has not heard would go with it (a composition, a token that is still typed, a changed draft
+/// of an editable label), so a recovery sheet offers it.
+fn dropLostText(s: *Sink, first: u32, last: u32) void {
+    if (liveEdit(s)) |e| if (goesWith(s, e.field[0], first, last)) {
+        var done = e.*;
+        s.edit = null;
+        defer done.deinit();
+        const token = std.mem.eql(u8, s.node(done.field[0]).name, "token-field");
+        const unheard = if (token) done.text.items.len > 0 else !std.mem.eql(u8, done.text.items, done.before);
+        if (unheard) showLostText(s, gpa.dupe(u8, done.text.items) catch oom());
+    };
+    const c = liveComposition(s) orelse return;
+    if (!goesWith(s, c.field[0], first, last)) return;
+    var done = c.*;
+    s.composition = null;
+    defer done.deinit();
+    if (s.mutant_lost_silent) return;
+    showLostText(s, done.shown());
 }
 
 /// A step at the recovery sheet, found by its labels: its message (`expect-visible`,
@@ -3371,6 +3982,10 @@ fn imeStep(s: *Sink, rest: []const []const u8) Bad!void {
     if (!preedit and !eq(u8, action, "commit") and !eq(u8, action, "clear-commit")) return error.BadStep;
     if (!alive(s, s.focus) or !takesFocus(s.node(s.focus[0]))) return failf("no text field or text area has the focus", .{});
     s.resetCounts();
+    if (eq(u8, s.node(s.focus[0]).name, "token-field")) {
+        if (!eq(u8, action, "commit")) return failf("a token-field takes `ime commit` only here", .{});
+        return typeTokens(s, s.focus[0], text);
+    }
     if (liveComposition(s) == null) {
         const value = Sink.attrOf(s.node(s.focus[0]), "value") orelse "";
         s.composition = .{ .field = s.focus, .before = gpa.dupe(u8, value) catch oom(), .at = @min(s.caret, value.len), .preedit = &.{} };
@@ -3434,6 +4049,11 @@ fn left(s: *Sink, late: bool) Bad!void {
 }
 
 fn step(s: *Sink, w: []const []const u8) Bad!void {
+    try stepAct(s, w);
+    try resumeQuit(s);
+}
+
+fn stepAct(s: *Sink, w: []const []const u8) Bad!void {
     const verb = w[0];
     const eq = std.mem.eql;
     if (eq(u8, verb, "start")) {
@@ -3667,6 +4287,17 @@ fn step(s: *Sink, w: []const []const u8) Bad!void {
         const l = try locate(s, w[2 .. w.len - 1]);
         if (2 + l.used + 1 != w.len) return error.BadStep;
         try send(s, l.h, w[1], w[w.len - 1][1..]);
+    } else if (eq(u8, verb, "close-window")) {
+        // MS-L1: the close button of the main window.
+        if (w.len != 1) return error.BadStep;
+        try closeWindow(s, mainWindow(s));
+    } else if (eq(u8, verb, "quit")) {
+        if (w.len != 1) return error.BadStep;
+        try startQuit(s);
+    } else if (eq(u8, verb, "answer")) {
+        // `answer "TITLE"`: a button of the sheet "Discard unsaved changes?".
+        if (w.len != 2 or !isQuoted(w[1])) return error.BadStep;
+        try answerQuestion(s, w[1][1..]);
     } else if (eq(u8, verb, "menu")) {
         // MS-M2: `menu "TITLE"... "ITEM"`, an item of the menu bar.
         var buf: [16][]const u8 = undefined;
@@ -3708,12 +4339,18 @@ fn step(s: *Sink, w: []const []const u8) Bad!void {
             data = if (checked(s.node(l.h))) "false" else "true";
         }
         var event = v.event;
+        if (eq(u8, verb, "fill") and try fillEdit(s, l.h, data)) return;
+        if (eq(u8, verb, "click") and isEditableText(s, l.h)) {
+            _ = try beginEdit(s, l.h);
+            return;
+        }
         if (eq(u8, verb, "fill") and isPicker(s.node(l.h).name)) event = "change";
         // A disclosure's `toggle` is its own event.
         if (eq(u8, verb, "toggle") and eq(u8, s.node(l.h).name, "disclosure")) {
             event = "toggle";
             data = toggled(s.node(l.h));
         }
+        try checkNotBlocked(s, l.h);
         try send(s, l.h, event, data);
     }
 }
@@ -3780,7 +4417,7 @@ fn roleTags(role: []const u8) ?[]const []const u8 {
     const eq = std.mem.eql;
     if (eq(u8, role, "button")) return &.{ "button", "file-button", "menu-button" };
     if (eq(u8, role, "checkbox")) return &.{"checkbox"};
-    if (eq(u8, role, "textbox")) return &.{ "text-field", "text-area" };
+    if (eq(u8, role, "textbox")) return &.{ "text-field", "text-area", "token-field" };
     if (eq(u8, role, "slider")) return &.{"slider"};
     if (eq(u8, role, "switch")) return &.{"switch"};
     if (eq(u8, role, "radio")) return &.{"radio"};
@@ -3800,6 +4437,9 @@ fn roleTags(role: []const u8) ?[]const []const u8 {
     if (eq(u8, role, "list")) return &.{"list"};
     if (eq(u8, role, "listitem")) return &.{"row"};
     if (eq(u8, role, "window")) return &.{"window"};
+    if (eq(u8, role, "dialog")) return &.{"dialog"};
+    if (eq(u8, role, "sheet")) return &.{"sheet"};
+    if (eq(u8, role, "popover")) return &.{"popover"};
     if (eq(u8, role, "menubar")) return &.{"menu-bar"};
     if (eq(u8, role, "menu")) return &.{ "menu", "context-menu" };
     if (eq(u8, role, "menuitem")) return &.{"menu-item"};
@@ -3857,6 +4497,7 @@ fn specMatch(s: *Sink, h: u32, l: Loc) bool {
 }
 
 fn specAll(s: *Sink, h: u32, l: Loc, out: *std.ArrayList(u32)) void {
+    if (isWaitingModal(s, h)) return;
     if (specMatch(s, h, l)) out.append(gpa, h) catch oom();
     if (hidesKids(s, h)) return;
     for (s.node(h).kids.items) |k| specAll(s, k, l, out);
@@ -3987,6 +4628,11 @@ fn awaitWork(s: *Sink) Bad!void {
 }
 
 fn specStep(s: *Sink, w: []const []const u8) Bad!void {
+    try specAct(s, w);
+    try resumeQuit(s);
+}
+
+fn specAct(s: *Sink, w: []const []const u8) Bad!void {
     const verb = w[0];
     const eq = std.mem.eql;
     const rest = w[1..];
@@ -4138,6 +4784,7 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
     if (eq(u8, verb, "host")) {
         // `host "sim"`: no record mode here (tasks run from their start); `host "expect" "running" "N"`.
         if (rest.len == 1 and eq(u8, try text1(rest, 0), "sim")) return;
+        if (try selectionStep(s, rest)) return;
         if (rest.len == 3 and eq(u8, try text1(rest, 0), "expect") and eq(u8, try text1(rest, 1), "running")) {
             const want = std.fmt.parseInt(u64, try text1(rest, 2), 10) catch return error.BadStep;
             return expectNum("running tasks", boink_engine_test_tasks(), want);
@@ -4243,6 +4890,36 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         s.loopsReduced();
         return;
     }
+    // The close guard and the quit (MS-L1): `close-window` (the main window) and its outcome
+    // `expect-held`, `quit`, `answer-question "TITLE"` and `expect-quit STATE`.
+    if (eq(u8, verb, "close-window")) {
+        if (rest.len != 0) return error.BadStep;
+        s.resetCounts();
+        return closeWindow(s, mainWindow(s));
+    }
+    if (eq(u8, verb, "expect-held")) {
+        if (rest.len != 1) return error.BadStep;
+        const want = try text1(rest, 0);
+        const got = if (s.close_held) "close" else "none";
+        if (!eq(u8, got, want)) return failf("the outcome is \"{s}\"", .{got});
+        return;
+    }
+    if (eq(u8, verb, "quit")) {
+        if (rest.len != 0) return error.BadStep;
+        s.resetCounts();
+        return startQuit(s);
+    }
+    if (eq(u8, verb, "answer-question")) {
+        if (rest.len != 1) return error.BadStep;
+        s.resetCounts();
+        return answerQuestion(s, try text1(rest, 0));
+    }
+    if (eq(u8, verb, "expect-quit")) {
+        if (rest.len != 1) return error.BadStep;
+        const want = std.meta.stringToEnum(QuitState, rest[0]) orelse return error.BadStep;
+        if (s.quit != want) return failf("the quit is {s}", .{@tagName(s.quit)});
+        return;
+    }
     // Menus (MS-M2): `menu "TITLE"... "ITEM"` chooses an item of the menu bar;
     // `expect-menu-item STATE "TITLE"... "ITEM"` reads one.
     if (eq(u8, verb, "menu")) {
@@ -4328,6 +5005,13 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
             defer gpa.free(shown);
             return expectStr(shown, try text1(args, 0));
         };
+        if (liveEdit(s)) |e| if (e.field[0] == h and isEditableText(s, h)) return expectStr(e.text.items, try text1(args, 0));
+        if (eq(u8, n.name, "token-field")) {
+            // The tokens, as a list in words.
+            const joined = std.mem.replaceOwned(u8, gpa, Sink.attrOf(n, "value") orelse "", "\n", ", ") catch oom();
+            defer gpa.free(joined);
+            return expectStr(joined, try text1(args, 0));
+        }
         return expectStr(Sink.attrOf(n, "value") orelse s.textOf(h), try text1(args, 0));
     } else if (eq(u8, verb, "expect-attr")) {
         if (args.len != 2) return error.BadStep;
@@ -4370,10 +5054,15 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         return;
     }
     // Actions: one event at the element.
+    try checkNotBlocked(s, h);
     s.resetCounts();
     if (eq(u8, verb, "click")) {
         // A click on a table row selects it; any other element gets the pointer's click (EV7).
         if (eq(u8, n.name, "row")) return send(s, h, "select", "");
+        if (isEditableText(s, h)) {
+            _ = try beginEdit(s, h);
+            return;
+        }
         return ptrClick(s, h, try parsePtr(args));
     } else if (eq(u8, verb, "context-click")) {
         var o = try parsePtr(args);
@@ -4416,6 +5105,7 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         return send(s, h, "submit", "");
     } else if (eq(u8, verb, "fill")) {
         if (args.len != 1) return error.BadStep;
+        if (try fillEdit(s, h, try text1(args, 0))) return;
         return send(s, h, if (isPicker(n.name)) "change" else "input", try text1(args, 0));
     } else if (eq(u8, verb, "select-option")) {
         if (args.len != 1) return error.BadStep;

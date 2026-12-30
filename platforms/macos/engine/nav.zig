@@ -151,6 +151,12 @@ pub fn leaveChanged(level: []const u8, up: bool) void {
     leaves[k] = if (up) leaves[k] + 1 else leaves[k] -| 1;
 }
 
+/// The mounted leave guards outside the screens of a stack, of every level: the window's close
+/// and the app's quit ask first while there is one (lifecycle.zig).
+pub fn guards() u32 {
+    return leaves[0] + leaves[1] + leaves[2];
+}
+
 fn levelOf(level: []const u8) usize {
     return @min(std.fmt.parseInt(usize, level, 10) catch 0, 2);
 }
