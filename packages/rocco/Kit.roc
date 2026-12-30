@@ -824,6 +824,8 @@ picture! = |io, spec, (screen, config, parts)| {
 	room = spec.?library ?? { ..Library.defaults, packs }
 	models = spec.?models ?? Kit.no_models
 	variant = if (config.caps.bc) Bc else if (config.caps.astc) Astc else Plain
+	# The task of an earlier load would put the packs of the new library into the old buffers.
+	io.cancel!(jobs_key)
 	io.write!(|k| { ..k, parts: k.parts.edit(|p| { ..p, stage: Stage.new(config).install(parts) }), library: Library.restart(k.library, { ..room, variant }) |> models.built_in })
 	number = io.read!(|k| free_number(k.branches, 0))
 	(models_key, book_key, index_key) = ("models ${number.to_str()}", "book ${number.to_str()}", "index ${number.to_str()}")
