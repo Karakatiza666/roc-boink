@@ -1,5 +1,9 @@
 ## Unreleased
 
+### macOS: pictures from user files
+
+- `<asset-image src={url}>` shows a picked, pasted or opened picture file. `url` is the `file://` URL of `Io.file_url!` or `Ctx.file_url!`. In a view: `Mac.src` and `Mac.src_of`. The file inspector example shows image files. [Templates](site/content/macos/templates.md).
+
 ### macOS: keep running, hidden windows, reopen
 
 - A macOS app keeps running with no window in sight while a hidden `<window>` is mounted or the app has no Dock icon (`MacBundle.dock_icon(Bool.False)`, which now also removes the Dock icon while the app runs). `<boink:window event="reopen">` hears a click on the Dock icon. Spec steps `reopen` and `expect-running`. A quit that a sheet on a hidden window holds now shows that window. [Menu bar apps](site/content/macos/menu-bar-apps.md).

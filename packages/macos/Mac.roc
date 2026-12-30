@@ -940,6 +940,15 @@ Mac :: [].{
 	scaling : Mac.ImageScaling -> Mac.Prop(s, w) where [w.accepts_picture : w -> {}]
 	scaling = |x| Mac.Prop.static("scaling", Mac.image_scaling_word(x))
 
+	## The `file://` URL of a picked file (`Io.file_url!`), which an `asset_image` shows in
+	## place of its asset. Empty: the asset.
+	src : Str -> Mac.Prop(s, w) where [w.accepts_picture : w -> {}]
+	src = |url| Mac.Prop.static("src", url)
+
+	## A `src` that follows the model.
+	src_of : (s -> Str) -> Mac.Prop(s, w) where [w.accepts_picture : w -> {}]
+	src_of = |f| Mac.Prop.one(Hole(11, "src", View.str_fn(f)))
+
 	# --- Props: events ---
 
 	on_click : (s -> s) -> Mac.Prop(s, w) where [w.accepts_press : w -> {}]
@@ -1979,12 +1988,13 @@ expect {
 		[
 			Mac.list([], [Mac.row([Mac.on_select(|m| m)], [Mac.image("star.fill", [Mac.scale(Large)])])]),
 			Mac.asset_image("logo.png", [Mac.scaling(Fit), Mac.aria_label("Logo")]),
+			Mac.asset_image("", [Mac.src_of(|_| "file:///tmp/a b.png")]),
 			Mac.dropdown(["A", "B"], [Mac.selected_of(|_| "B")]),
 			Mac.busy(|_| Bool.True, []),
 			Mac.shortcut([Cmd(K)], |_, m| m),
 		],
 	)
-	View.render(view, {}) == "<scroll opening-height=\"240\"><list><row><image symbol=\"star.fill\" scale=\"large\"></image></row></list><asset-image asset=\"logo.png\" scaling=\"fit\" aria-label=\"Logo\"></asset-image><dropdown choices=\"A\nB\" value=\"B\"></dropdown><progress indeterminate=\"\" value=\"1\"></progress><shortcut keys=\"cmd+k\"></shortcut></scroll>"
+	View.render(view, {}) == "<scroll opening-height=\"240\"><list><row><image symbol=\"star.fill\" scale=\"large\"></image></row></list><asset-image asset=\"logo.png\" scaling=\"fit\" aria-label=\"Logo\"></asset-image><asset-image asset=\"\" src=\"file:///tmp/a b.png\"></asset-image><dropdown choices=\"A\nB\" value=\"B\"></dropdown><progress indeterminate=\"\" value=\"1\"></progress><shortcut keys=\"cmd+k\"></shortcut></scroll>"
 }
 
 # The scroll axes: the words, and a scroll area with an axis and a width.

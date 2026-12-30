@@ -544,7 +544,9 @@ extension Host {
                 scale: Host.symbolScale(n.attrs["scale"] ?? "medium"))
         // Asset images (Assets.swift)
         case (let picture as Picture, "asset"):
-            picture.show(value ?? "")
+            picture.show(asset: value ?? "")
+        case (let picture as Picture, "src"):
+            picture.show(src: value ?? "")
         case (let picture as Picture, "scaling"):
             picture.scaling = Host.imageScaling(value ?? "fit")
         case (let picture as Picture, "aria-label"):
