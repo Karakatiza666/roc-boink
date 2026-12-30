@@ -2963,7 +2963,6 @@ A Roc package can hold `.boink` templates. boink compiles them for the app's tar
 charts/
   main.roc          package [Chart] { core: "<roc-boink-core URL>", html: "<roc-boink-html URL>" }
   Chart.boink       a component
-  Chart.roc         empty, for `roc bundle` only
   package.toml      optional: boink = "0.0.10"
 ```
 
@@ -2986,10 +2985,21 @@ import charts.Chart
 | Files | All in the root of the package, beside `main.roc` |
 | Where boink copies it | `.boink/<app>/pkg/<key>/`. `<key>` is the name in the header |
 | URL package | boink reads it from roc's package cache. When it is not there, boink runs `roc deps` |
-| `roc bundle` | It needs a file for each exposed module. Add an empty `Chart.roc` (`Chart :: [].{}`) beside `Chart.boink`. boink replaces it with the compiled template |
 | Core | The package and the app must name the same `core`. Else the build stops with CORE MISMATCH |
 | Newer boink | With `boink = "<version>"` in `package.toml`, an older boink warns PACKAGE BOINK |
 | JavaScript components | A component file of a package does not work yet (JS PACKAGE) |
+
+To make a release, run `boink bundle` in the package folder, or `boink bundle charts` from outside it. Put the archive that it writes on a web server: its URL is the package's version.
+
+| `boink bundle` | Detail |
+|---|---|
+| Check first | `boink check` of the package, for the html target or for `--target=<name>`. An error stops it |
+| Files of the archive | Each `.roc`, `.boink`, `.js`, `.ts`, `.css` file and `package.toml` in the root of the package. Not `Build.roc`, and no subfolders |
+| Compiled templates | `roc bundle` needs a `.roc` file for each exposed module, so the archive holds the compiled `Chart.roc` of each `Chart.boink`. boink compiles the templates again for each app. You do not write these files |
+| Dependencies | Name `core`, `html` and other packages by URL: `roc bundle` refuses a path out of the package |
+| Output | The archive in the working folder, or in `--output-dir=DIR`. boink prints its path |
+
+`boink bundle` of a macOS app is [another command](#a-macos-app-bundle). boink packs a package when you give a folder or a `.roc` file with a `package` header, or when the working folder has no `app.roc` and its `main.roc` is a package.
 
 ## A view built from data (`{@render e}`)
 

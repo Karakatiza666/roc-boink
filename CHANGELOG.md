@@ -14,6 +14,7 @@
 - A URL package can hold `.boink` templates. boink reads it from roc's package cache and compiles the templates for the app's target, as for a local package. [GUIDE](docs/GUIDE.md#share-components-in-a-package).
 - The error CORE MISMATCH: a package with templates names another `core` than the app.
 - The warning PACKAGE BOINK: a package's `package.toml` asks for a later boink (`boink = "<version>"`).
+- `boink bundle` in a package folder, or `boink bundle <dir>`, makes the archive of a release: it checks the package, then packs its `.roc`, `.boink`, `.js`, `.ts`, `.css` files and `package.toml`, with the compiled modules that `roc bundle` needs. [GUIDE](docs/GUIDE.md#share-components-in-a-package).
 
 ### Fixed
 
