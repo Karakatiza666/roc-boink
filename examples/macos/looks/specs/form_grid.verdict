@@ -1,0 +1,18 @@
+test "Looks: form grid"
+ok 1 expect-attr css "#signup" "spacing" "12"
+ok 2 expect-attr css "#signup" "padding" "8 8 8 8"
+ok 3 expect-visible css "#name-row"
+ok 4 expect-visible css "#note-row"
+ok 5 expect-absent css "#nick-row"
+ok 6 fill css "#name" "Ada"
+ok 7 expect-attr css "#name" "value" "Ada"
+ok 8 expect-attr css "#field" "value" "Ada"
+ok 9 check label "Lift the card"
+ok 10 expect-visible css "#nick-row"
+ok 11 expect-attr css "#nick" "width" "fill"
+ok 12 expect-attr css "#name" "value" "Ada"
+ok 13 uncheck label "Lift the card"
+ok 14 expect-absent css "#nick-row"
+ok 15 expect-visible css "#note-row"
+ok 16 expect-law
+passed 16 of 16

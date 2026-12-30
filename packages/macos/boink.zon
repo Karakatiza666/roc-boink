@@ -56,6 +56,8 @@
         .{ .name = "form", .attrs = .{ "spacing", "padding", "align" }, .swap = true, .doc = "a vertical stack; Return or its submit button sends submit" },
         .{ .name = "flow", .attrs = .{ "spacing", "line-spacing", "padding", "align" }, .swap = true, .doc = "children from the leading edge to the trailing edge, onto a new line where the width ends" },
         .{ .name = "grid", .attrs = .{ "columns", "spacing", "padding" }, .swap = true, .doc = "equal-width columns, each row as tall as its tallest cell" },
+        .{ .name = "form-grid", .attrs = .{ "spacing", "padding" }, .swap = true, .doc = "an NSGridView of the rows of a form: the first column (the labels) is trailing, the others leading" },
+        .{ .name = "form-row", .doc = "one row of a `<form-grid>`: its children are the cells; no view" },
         .{ .name = "box", .attrs = .{ "fill", "border", "radius", "shadow", "material", "gradient", "padding" }, .doc = "a rounded fill and border around one child" },
         .{ .name = "scroll", .attrs = .{ "opening-height", "opening-width", "axis", "spacing", "padding" }, .doc = "an NSScrollView around a stack along its `axis` (vertical by default)" },
         // A table element: each child is one NSTableView row, so each item of an `{#each}`
@@ -83,7 +85,7 @@
         .{ .name = "dropdown", .attrs = .{ "choices", "values", "value", "enabled", "size", "aria-label", "invalid" }, .doc = "an NSPopUpButton; `values` (with `bind:value`) is the list of the field's values, one for each choice" },
         .{ .name = "segmented", .attrs = .{ "choices", "values", "value", "enabled", "size", "aria-label", "invalid", "tint" }, .doc = "an NSSegmentedControl; `values` (with `bind:value`) is the list of the field's values, one for each choice" },
         .{ .name = "image", .attrs = .{ "symbol", "color", "text-style", "scale", "aria-label" }, .doc = "an NSImageView of an SF Symbol" },
-        .{ .name = "asset-image", .attrs = .{ "asset", "aria-label", "scaling" }, .doc = "an image of the app's assets" },
+        .{ .name = "asset-image", .attrs = .{ "asset", "src", "aria-label", "scaling" }, .doc = "an image of the app's assets (`asset`) or of a picked file (`src`, a `file://` URL of `file_url!`; it wins over `asset`)" },
         .{ .name = "progress", .attrs = .{ "max", "value", "indeterminate", "spinner", "size", "aria-label" }, .doc = "an NSProgressIndicator bar; `spinner` (no value): a spinning ring, determinate with a `value`" },
         .{ .name = "group-box", .attrs = .{ "title", "padding" }, .doc = "an NSBox with a title around one child" },
         .{ .name = "disclosure", .attrs = .{ "title", "open" }, .doc = "a disclosure triangle with its title, then its one child, shown while open; sends toggle" },
@@ -134,6 +136,8 @@
         .{ .name = "toolbar-search", .attrs = .{ "key", "value", "placeholder", "aria-label" }, .doc = "an NSSearchToolbarItem (at most one in a toolbar); sends input, and submit on Return; turns on Edit > Find..." },
         .{ .name = "toolbar-space", .attrs = .{"kind"}, .doc = "a gap of a toolbar, or the edge of a pane" },
         .{ .name = "toolbar-toggle", .attrs = .{"pane"}, .doc = "AppKit's button that shows and hides a pane" },
+        .{ .name = "status-item", .attrs = .{ "key", "icon", "title", "aria-label" }, .doc = "an NSStatusItem in the menu bar while mounted, app-wide; its menu items are its menu, else a click sends click; no view" },
+        .{ .name = "dock-tile", .attrs = .{ "badge", "progress" }, .doc = "the badge and the progress bar of the Dock icon; no view" },
         // MS-SP1 (design 0010 mac-shell 3.13): split views. A `split` is an NSSplitView of its
         // two children; `panes` makes its window's content an NSSplitViewController with a
         // sidebar, the content and an inspector.
@@ -146,7 +150,7 @@
     // MS-W1: the top-level elements of an app (docs/BOINK_SCHEMA.md 31). A template with several
     // root nodes, each a window or a `<boink:...>` node, has them in the implicit `app`
     // element, which has no view.
-    .roots = .{ .tag = "app", .tags = .{ "window", "menu-bar", "dialog", "sheet" }, .doc = "Only top-level elements (windows, menu bars, dialogs and sheets) can be root nodes beside each other." },
+    .roots = .{ .tag = "app", .tags = .{ "window", "menu-bar", "toolbar", "status-item", "dock-tile", "dialog", "sheet" }, .doc = "Only top-level elements (windows, menu bars, toolbars, status items, Dock tiles, dialogs and sheets) can be root nodes beside each other." },
     // MS-N1: where the elements go (docs/BOINK_SCHEMA.md 30).
     .nest = .{
         .{ .tag = "window", .parents = .{}, .doc = "A window is a top-level element of the app, not a view in a window." },
@@ -158,14 +162,19 @@
         // other child).
         .{ .tag = "tab", .parents = .{"tabs"}, .doc = "A tab is a page of a `<tabs>`." },
         .{ .tag = "tabs", .kids = .{"tab"}, .doc = "Each child of a `<tabs>` is a `<tab>`." },
+        // MC-S16: a `<form-row>` is a row of an NSGridView, which holds nothing else.
+        .{ .tag = "form-grid", .kids = .{"form-row"}, .doc = "Each child of a `<form-grid>` is a `<form-row>`." },
+        .{ .tag = "form-row", .parents = .{"form-grid"}, .doc = "A form row is a row of a `<form-grid>`." },
         // MC-S18: the columns of a table are the first children of its `<list>`; the rows follow.
         .{ .tag = "column", .parents = .{"list"}, .first = true, .doc = "A column is a column of a `<list>` table, and the columns come before the rows." },
         // MS-M2: menus hold only menu items, submenus and dividers.
         .{ .tag = "menu-bar", .kids = .{"menu"}, .doc = "A menu bar holds menus." },
-        .{ .tag = "menu", .parents = .{ "menu-bar", "menu", "context-menu", "menu-button", "toolbar-menu" }, .kids = .{ "menu-item", "menu", "divider" }, .doc = "A menu is in a menu bar, a menu, a context menu, a menu button or a toolbar menu, and holds menu items, submenus and dividers." },
-        .{ .tag = "menu-item", .parents = .{ "menu", "context-menu", "menu-button", "toolbar-menu" }, .doc = "A menu item is a choice of a menu." },
+        .{ .tag = "menu", .parents = .{ "menu-bar", "menu", "context-menu", "menu-button", "toolbar-menu", "status-item" }, .kids = .{ "menu-item", "menu", "divider" }, .doc = "A menu is in a menu bar, a menu, a context menu, a menu button, a toolbar menu or a status item, and holds menu items, submenus and dividers." },
+        .{ .tag = "menu-item", .parents = .{ "menu", "context-menu", "menu-button", "toolbar-menu", "status-item" }, .doc = "A menu item is a choice of a menu." },
         .{ .tag = "context-menu", .kids = .{ "menu-item", "menu", "divider" }, .doc = "A context menu holds menu items, submenus and dividers." },
         .{ .tag = "menu-button", .kids = .{ "menu-item", "menu", "divider" }, .doc = "A menu button holds menu items, submenus and dividers." },
+        .{ .tag = "status-item", .kids = .{ "menu-item", "menu", "divider" }, .doc = "A status item holds the items of its menu, or nothing." },
+        .{ .tag = "dock-tile", .kids = .{}, .doc = "A Dock tile holds nothing: it has `badge` and `progress`." },
         // MS-TB1: a toolbar holds only its items, on a window (not in a sheet or popover).
         .{ .tag = "toolbar", .kids = .{ "toolbar-button", "toolbar-menu", "toolbar-search", "toolbar-space", "toolbar-toggle" }, .not_within = .{ "sheet", "popover" }, .count = .{ .tag = "toolbar-search", .min = 0, .max = 1 }, .doc = "A toolbar is on a window, and holds toolbar buttons, menus, a search field, spaces and pane toggles." },
         .{ .tag = "toolbar-button", .parents = .{"toolbar"}, .doc = "A toolbar button is an item of a toolbar." },
@@ -233,6 +242,7 @@
         .{ .tag = "menu", .events = .{"click"}, .doc = "`onclick` on a `<menu>` is never sent: opening a menu is not a choice. Put the handler on a `<menu-item>` in it." },
         .{ .tag = "context-menu", .events = .{"click"}, .doc = "`onclick` on a `<context-menu>` is never sent: opening a menu is not a choice. Put the handler on a `<menu-item>` in it, or `oncontextmenu` on its parent." },
         .{ .tag = "menu-button", .events = .{"click"}, .doc = "`onclick` on a `<menu-button>` is never sent: a click opens its menu. Put the handler on a `<menu-item>` in it." },
+        .{ .tag = "dock-tile", .events = .{"click"}, .doc = "`onclick` on a `<dock-tile>` is never sent: a click on the Dock icon is `<boink:window event=\"reopen\">`." },
         .{ .tag = "toolbar", .events = .{"click"}, .doc = "`onclick` on a `<toolbar>` is never sent: a toolbar is not a control. Put the handler on a `<toolbar-button>` in it." },
         .{ .tag = "toolbar-menu", .events = .{"click"}, .doc = "`onclick` on a `<toolbar-menu>` is never sent: a click opens its menu. Put the handler on a `<menu-item>` in it." },
         .{ .tag = "toolbar-search", .events = .{"click"}, .doc = "`onclick` on a `<toolbar-search>` is never sent: it sends `input` and `submit`. Read the value with `bind:value` or `oninput={|v| ...}`." },
@@ -623,6 +633,11 @@
         // MS-D1: AppKit sizes an alert itself.
         .{ .tag = "dialog", .attr = "width", .any_value = true, .doc = "a dialog is an NSAlert, which sizes itself. For your own layout use a `<sheet>`." },
         .{ .tag = "dialog", .attr = "height", .any_value = true, .doc = "a dialog is an NSAlert, which sizes itself. For your own layout use a `<sheet>`." },
+        // MC-S16: a row of an NSGridView is no view.
+        .{ .tag = "form-row", .attr = "width", .any_value = true, .doc = "a form row has no view. Put `width` on a cell, a child of the row." },
+        .{ .tag = "form-row", .attr = "height", .any_value = true, .doc = "a form row has no view. Put `height` on a cell, a child of the row." },
+        .{ .tag = "form-row", .attr = "squeeze", .any_value = true, .doc = "a form row has no view. Put `squeeze` on a cell, a child of the row." },
+        .{ .tag = "form-row", .attr = "tooltip", .any_value = true, .doc = "a form row has no view. Put `tooltip` on a cell, a child of the row." },
     },
     .refused = .{
         // `.effectGap` opens a gap for a row that comes: a removal has no gap.
@@ -649,6 +664,7 @@
     // `tag` is for that element only and wins over the entry without one: `align` is a
     // `HorizontalAlign` in a vertical stack and a `VerticalAlign` in a horizontal one.
     .typed = .{
+        .{ .name = "progress", .tag = "dock-tile", .value = "Mac.dock_progress_word({value})", .module = "macos.Mac", .doc = "Mac.DockProgress: Idle, Indeterminate, Determinate({ completed : U64, total : U64 })" },
         .{ .name = "width", .value = "Mac.length_word({value})", .module = "macos.Mac", .doc = "Mac.Length: Auto, Fill, FillAtLeast(n), FillAtMost(n), Fixed(n), AtLeast(n), AtMost(n), Between({ min, max })" },
         .{ .name = "height", .value = "Mac.length_word({value})", .module = "macos.Mac", .doc = "Mac.Length: Auto, Fill, FillAtLeast(n), FillAtMost(n), Fixed(n), AtLeast(n), AtMost(n), Between({ min, max })" },
         .{ .name = "squeeze", .value = "Mac.squeeze_word({value})", .module = "macos.Mac", .words = .{ "standard", "yield", "resist" }, .doc = "Mac.Squeeze: Standard, Yield, Resist" },

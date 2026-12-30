@@ -1,0 +1,17 @@
+test "File inspector: an image file shows as a picture"
+ok 1 files role button "Choose Files…" "my photo.png" "notes.md"
+ok 2 expect-visible text "2 files"
+ok 3 expect-count css "asset-image" 0
+ok 4 click role button "Inspect" @0
+ok 5 expect-attr css "asset-image" "src" "file://<spec>/my photo.png"
+ok 6 expect-attr css "asset-image" "scaling" "fit"
+ok 7 expect-attr css "asset-image" "aria-label" "Preview of my photo.png"
+ok 8 click role button "Inspect" @1
+ok 9 expect-visible text "# Notes"
+ok 10 expect-count css "asset-image" 0
+ok 11 click role button "Inspect" @0
+ok 12 expect-count css "asset-image" 1
+ok 13 click role button "Clear"
+ok 14 expect-count css "asset-image" 0
+ok 15 expect-law
+passed 15 of 15

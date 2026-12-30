@@ -4,6 +4,16 @@
 
 - A `<list>` with `<column>` children is a table with a header. The children of each `<row>` are its cells, one for each column. A click on a sortable header sends `onsort` with an `Input.SortEvent` (`{ column, direction }`), and `sort={Mac.SortState}` shows the arrow. A column has `title`, `width`, `text-align`, `sortable`, `resizable` and `tooltip`; `autosave` on the list keeps the widths and the order that the user gives the columns. A lazy `{#each}` can have the columns beside it. Spec roles `table`, `row` and `columnheader`, and a `click` on a header. Example: `examples/macos/table`. [Lazy lists](site/content/macos/lazy-lists.md#tables-with-columns).
 
+### macOS: pictures from user files
+
+- `<asset-image src={url}>` shows a picked, pasted or opened picture file. `url` is the `file://` URL of `Io.file_url!` or `Ctx.file_url!`. In a view: `Mac.src` and `Mac.src_of`. The file inspector example shows image files. [Templates](site/content/macos/templates.md).
+### macOS: status items and the Dock tile
+
+- New `<status-item>`: an item in the menu bar with a menu or a click, which keeps the app running with no window in sight. New `<dock-tile>`: the badge and progress bar of the Dock icon (`Mac.DockProgress`). Spec step `status-item`. A `<toolbar>` outside every window is now on the main window, not a host stop. Example: `examples/macos/stopwatch`. [Menu bar apps](site/content/macos/menu-bar-apps.md).
+
+### macOS: form grid
+
+- New `<form-grid>` with `<form-row>` children: the rows of a form in an NSGridView, with the labels trailing and the fields leading. A `<form-row>` outside a `<form-grid>` is a boink error. [Templates](site/content/macos/templates.md).
 ### macOS: keep running, hidden windows, reopen
 
 - A macOS app keeps running with no window in sight while a hidden `<window>` is mounted or the app has no Dock icon (`MacBundle.dock_icon(Bool.False)`, which now also removes the Dock icon while the app runs). `<boink:window event="reopen">` hears a click on the Dock icon. Spec steps `reopen` and `expect-running`. A quit that a sheet on a hidden window holds now shows that window. [Menu bar apps](site/content/macos/menu-bar-apps.md).
