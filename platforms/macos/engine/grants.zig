@@ -8,7 +8,7 @@
 //! sets it again) is never freed, so a reader never sees freed memory.
 const std = @import("std");
 
-const gpa = std.heap.c_allocator;
+const gpa = std.heap.page_allocator;
 
 var lines: ?[]const u8 = null;
 var origin_lines: []const u8 = "";

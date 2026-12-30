@@ -11,13 +11,27 @@ import core.Grant
 import core.Template
 import Grants
 
-# Grants.boink with no Grant.files, so the file button stops the app.
+# Grants.boink with every grant but Grant.files, so the file button stops the app. With
+# app.roc it holds every grant mark, which scripts/spec-macos.sh looks for in the two archives.
 Model : Grants.Model
 
 main = App.{
 	init!, view, ops,
 	grants: [
 		Grant.http({ origins: ["https://api.example.com"] }),
+		Grant.paths,
+		Grant.clipboard,
+		Grant.notifications,
+		Grant.open_urls({ schemes: ["https"] }),
+		Grant.open_files,
+		Grant.processes({ programs: ["/usr/bin/true"] }),
+		Grant.tcp({ endpoints: [AnyEndpoint] }),
+		Grant.sqlite,
+		Grant.env({ names: ["HOME"] }),
+		Grant.print,
+		Grant.microphone,
+		Grant.camera,
+		Grant.js,
 	],
 }
 

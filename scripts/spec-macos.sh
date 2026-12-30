@@ -96,6 +96,15 @@ case " ${specs[*]} " in *examples/macos/grants/*)
 			echo "spec-macos: examples/macos/grants/nofiles.roc did not stop at the file button (exit $rc)" >&2
 			bad=1
 		fi
+		# `boink build` finds the grants of an app by their marks (core Grant): each one must be
+		# a byte run in the built program.
+		app_exe=$work/bin/$(echo examples/macos/grants/app.roc | tr / _ | sed 's/\.roc$//')
+		for name in sealed http files paths clipboard notifications open_urls open_files processes tcp sqlite env print microphone camera js; do
+			grep -aqF "boink:core.Grant.$name.mark" "$app_exe.a" "$work/bin/grants-nofiles.a" || {
+				echo "spec-macos: the grants example does not hold the mark of Grant.$name" >&2
+				bad=1
+			}
+		done
 	else
 		bad=1
 	fi
