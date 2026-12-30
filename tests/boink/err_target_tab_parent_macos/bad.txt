@@ -1,0 +1,14 @@
+── ● NESTING ── Bad.boink:7:3
+
+7 | 	<tab title="General"><text>a</text></tab>
+    	 ^
+
+`<tab>` in `<vstack>`: A tab is a page of a `<tabs>`. It goes in `<tabs>`.
+
+── ● NESTING ── Bad.boink:8:9
+
+8 | 	<tabs><text>b</text></tabs>
+    	       ^
+
+`<text>` in `<tabs>`: Each child of a `<tabs>` is a `<tab>`. In `<tabs>` go only `<tab>`.
+

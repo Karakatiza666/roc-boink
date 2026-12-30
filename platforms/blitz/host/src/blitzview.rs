@@ -612,6 +612,10 @@ pub struct BlitzView {
     pub el: Option<(usize, NodeId)>,
     /// What the element asks for.
     pub attrs: WinAttrs,
+    /// The words of `<boink:status>`: the OS window has the focus, and shows (not minimized
+    /// or covered). Both true with no OS window.
+    pub focused: bool,
+    pub visible: bool,
     /// Ops were applied since the last `take_dirty`.
     dirty: bool,
     /// The dev mode's error overlay (`set_overlay`): an element after `<body>`.
@@ -700,6 +704,8 @@ impl BlitzView {
             protos: HashMap::new(),
             el: None,
             attrs: WinAttrs { resizable: true, ..Default::default() },
+            focused: true,
+            visible: true,
             dirty: true,
             overlay: None,
             list: None,

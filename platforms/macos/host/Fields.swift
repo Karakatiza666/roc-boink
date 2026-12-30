@@ -80,8 +80,8 @@ final class SearchField: NSSearchField {
 
 extension Node {
     /// The view that is the element: the field inside a `SecureField`, the switch of a `SwitchRow`,
-    /// else `view`.
-    var control: NSView? { (view as? SecureField)?.field ?? (view as? SwitchRow)?.toggle ?? view }
+    /// the triangle of a `DisclosureView`, else `view`.
+    var control: NSView? { (view as? SecureField)?.field ?? (view as? SwitchRow)?.toggle ?? (view as? DisclosureView)?.button ?? view }
 }
 
 extension Host {

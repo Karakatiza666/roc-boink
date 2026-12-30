@@ -1,0 +1,9 @@
+<script lang="roc">
+Model : { level : I64 }
+</script>
+
+<!-- `<tab>` is a page of `<tabs>`, which holds nothing else. -->
+<vstack>
+	<tab title="General"><text>a</text></tab>
+	<tabs><text>b</text></tabs>
+</vstack>

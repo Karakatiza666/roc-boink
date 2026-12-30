@@ -2,6 +2,8 @@
 
 Status: accepted by the owner on 2026-12-27, with the file name as the tag name for both kinds of component and the form `export default 'sl-switch'`. The mechanism of [section 2](#2-web-components) is being built on the branch `web-components`. Labels: [measured] run in a throwaway app on this machine, [source] read in this repository or in the named package, [inferred] reasoning only, [plan] decided here and not tried.
 
+Note, 2026-12-30: a function component now has events (web-apis design 3.7). `on<name>` on the tag runs when the glue calls `send({ name: v })`. A name has a bind or a handler, not both (COMPONENT EVENT). jsfile.zig writes the handler as the event `js-name` of `<boink-js>` (`_` as `-`), and js.js sends that event after `js`, the event of the binds, with the one value as JSON. The text below that says a function component has no events is no longer true.
+
 ## 1. The decision
 
 A JavaScript file beside the templates is a component, and its name is the tag. `import Chart` finds `Chart.js`, as `import Card` finds `Card.boink`. The default export says what the file wraps: a function starts a library, a text names a web component.

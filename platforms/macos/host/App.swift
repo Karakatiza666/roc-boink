@@ -9,6 +9,7 @@
 // (`BOINK_STEPS`, test/Steps.swift); a dev build polls `boink dev`'s files (Dev.swift).
 
 import AppKit
+import BoinkEngine
 
 /// App Transport Security refuses plain HTTP unless `Info.plist` has an exception for the host:
 /// one line for each granted `http://` origin that has none, so the refusal is not a surprise.

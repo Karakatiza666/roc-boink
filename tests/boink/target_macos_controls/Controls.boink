@@ -4,10 +4,10 @@ import macos.Mac
 
 # The controls of the macOS schema. A static value is written into the markup, a value in
 # braces is a hole typed by its `Mac.*_word` encoder.
-Model : { user : Str, password : Str, hidden : Bool, hint : Mac.Autofill, on : Bool, copies : I64, level : I64, size : [Small, Large], topics : List(Str), query : Str, city : Str, cities : List(Str) }
+Model : { user : Str, password : Str, hidden : Bool, hint : Mac.Autofill, on : Bool, copies : I64, level : I64, size : [Small, Large], topics : List(Str), query : Str, city : Str, cities : List(Str), disk : F64, stars : F64, link : Str, advanced : Bool, page : Str, day : Str, at : Str, tint : Str }
 
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { user: "", password: "", hidden: Bool.True, hint: Password, on: Bool.False, copies: 1, level: 0, size: Small, topics: [], query: "", city: "", cities: ["Oslo"] }
+init! = |_args, _ctx| { user: "", password: "", hidden: Bool.True, hint: Password, on: Bool.False, copies: 1, level: 0, size: Small, topics: [], query: "", city: "", cities: ["Oslo"], disk: 40, stars: 3, link: "/a", advanced: Bool.False, page: "A", day: "2026-01-05", at: "09:30", tint: "#3366ff" }
 </script>
 
 <vstack>
@@ -30,4 +30,21 @@ init! = |_args, _ctx| { user: "", password: "", hidden: Bool.True, hint: Passwor
 	<search-field placeholder="Search" maxlength={40} enabled={on} size={Small} bind:value={query} onsubmit={|_| on = Bool.True} />
 	<combo-box choices={cities} placeholder="City" aria-label="City" bind:value={city} onchange={|v| city = v} />
 	<combo-box choices={["a", "b"]} value="a" />
+	<link href="https://example.com/help">Help</link>
+	<link href={link} enabled={on} aria-label="Go" onclick={|_| on = Bool.True}>Go</link>
+	<meter min={0} max={100} value={disk} low={20} high={80} optimum={10} />
+	<meter kind={Rating} max={5} value={stars} editable onchange={|v| stars = F64.from_str(v) ?? stars} />
+	<group-box title="Network" padding={All(12)}><text>a</text></group-box>
+	<disclosure title="Advanced" bind:open={advanced}><text>b</text></disclosure>
+	<disclosure title="Manual" open={on} ontoggle={|o| advanced = o}><text>c</text></disclosure>
+	<tabs aria-label="Pages" bind:value={page}>
+		<tab title="A"><text>a</text></tab>
+		{#if on}<tab title="B"><text>b</text></tab>{/if}
+	</tabs>
+	<tabs value="x" onchange={|v| page = v}><tab title="x"><text>x</text></tab></tabs>
+	<date-picker bind:value={day} min="2026-01-01" max={day} look={Calendar} enabled={on} />
+	<time-picker bind:value={at} seconds min="08:00" />
+	<color-picker value={tint} alpha aria-label="Tint" onchange={|v| tint = v} />
+	<progress spinner />
+	<progress spinner max={100} value={copies.to_str()} />
 </vstack>
