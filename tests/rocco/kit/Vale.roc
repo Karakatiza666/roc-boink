@@ -4,6 +4,7 @@ import math.Camera
 import rb.Game
 import rocco.Kit
 import rocco.RoccoFrame
+import rocco.RoccoMade
 import rocco.Show
 import stage.Stage
 import stream.Cells
@@ -48,16 +49,32 @@ Vale :: [].{
 		side: if (n > 5000) 100 else 32,
 	}
 
+	## The same world on a fixed land of 512 m from two functions.
+	made : Kit.Spec(Vale.W, Vale.Act, Vale.Ev, Vale.Cue)
+	made = { ..Vale.spec, stream: Kit.made_land({ width: 512, depth: 512, height: |x, _| x / 100, material: |_, _| 0, materials: ground.materials }) }
+
 	## The kit after the load task of the land.
 	loaded : Kit(Vale.W, Vale.Act, Vale.Ev, Vale.Cue), Vale.W -> Kit(Vale.W, Vale.Act, Vale.Ev, Vale.Cue)
-	loaded = |k, w| {
-		cells = match Cells.new({ ..conf, only: These(keys(w.side, 0, 0, [])) }) {
-			Ok(c) => filled(c.restart(0).look({ x: 0, y: 0, z: 0 }, w.zone, 0))
-			Err(Refused(_)) => crash "the cells of the vale"
-		}
-		gpu = { pipelines: [101, 102], buffers: [201, 202, 203], textures: [], samplers: [], groups: [301, 302] }
-		{ ..k, extra: k.extra.edit(|e| { ..e, grounds: [Terrain.new(ground).install(gpu, k.installed())] }), parts: k.parts.edit(|p| { ..p, cells }) }
+	loaded = |k, w| filled_kit(k, w, { ..conf, only: These(keys(w.side, 0, 0, [])) }, ground)
+
+	## The kit of `made` when each tile is there.
+	made_all : Kit(Vale.W, Vale.Act, Vale.Ev, Vale.Cue), Vale.W -> Kit(Vale.W, Vale.Act, Vale.Ev, Vale.Cue)
+	made_all = |k, w| {
+		land = { width: 512, depth: 512, height: |x, _| x / 100, material: |_, _| 0 }
+		cells = RoccoMade.cells(land)
+		filled_kit(k, w, { ..cells, only: These(RoccoMade.keys(land, cells.radii.len())) }, { ..ground, slots: cells.capacity })
 	}
+}
+
+# The kit with all cells of `config` and with its terrain on the GPU.
+filled_kit : Kit(Vale.W, Vale.Act, Vale.Ev, Vale.Cue), Vale.W, Cells.Config, Terrain.Config -> Kit(Vale.W, Vale.Act, Vale.Ev, Vale.Cue)
+filled_kit = |k, w, config, terrain| {
+	cells = match Cells.new(config) {
+		Ok(c) => filled(c.restart(0).look({ x: 0, y: 0, z: 0 }, w.zone, 0))
+		Err(Refused(_)) => crash "the cells of the vale"
+	}
+	gpu = { pipelines: [101, 102], buffers: [201, 202, 203], textures: [], samplers: [], groups: [301, 302] }
+	{ ..k, extra: k.extra.edit(|e| { ..e, grounds: [Terrain.new(terrain).install(gpu, k.installed())] }), parts: k.parts.edit(|p| { ..p, cells }) }
 }
 
 conf : Cells.Config

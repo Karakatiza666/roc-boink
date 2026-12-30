@@ -45,8 +45,9 @@ import Vale
 # | cove_own | a turn of the game: `Kit.step`, a record in `enc`, `Kit.show` |
 # | cove_kept | `cove`, and the game keeps what `Kit.installed`, `Kit.pads_lost` and `Kit.keys` gave in the turn before |
 # | vale | a land from files (Vale.roc), with a world of 1,024 or 10,000 cells |
+# | made | `vale` with the ground of `Kit.made_land`, when all its tiles are made |
 # | cove_bare | the 3D game with no `Kit` |
-Model : { dots : Kit(Dots.W, Dots.Act, Dots.Ev, Dots.Cue), cove : Kit(Cove.W, Cove.Act, Cove.Ev, Cove.Cue), vale : Kit(Vale.W, Vale.Act, Vale.Ev, Vale.Cue), bare : Cove.Bare, arrival : List(U8), empty : List(U8), mail : List(U8), now : U64, kept : { installed : Stage.Parts, lost : Bool, keys : Bindings(Cove.Act) } }
+Model : { dots : Kit(Dots.W, Dots.Act, Dots.Ev, Dots.Cue), cove : Kit(Cove.W, Cove.Act, Cove.Ev, Cove.Cue), vale : Kit(Vale.W, Vale.Act, Vale.Ev, Vale.Cue), made : Kit(Vale.W, Vale.Act, Vale.Ev, Vale.Cue), bare : Cove.Bare, arrival : List(U8), empty : List(U8), mail : List(U8), now : U64, kept : { installed : Stage.Parts, lost : Bool, keys : Bindings(Cove.Act) } }
 
 Case : Model, List(U8), U64 -> Model
 
@@ -61,6 +62,7 @@ init = |_, n| {
 	dots: Fake.ready(Dots.spec, Dots.start(n)),
 	cove: Fake.ready(Cove.spec, Cove.start(n)),
 	vale: Vale.loaded(Fake.ready(Vale.spec, Vale.start(n)), Vale.start(n)),
+	made: Vale.made_all(Fake.ready(Vale.made, Vale.start(n)), Vale.start(n)),
 	bare: Cove.Bare.new(Cove.start(n), Fake.parts, Fake.port),
 	arrival: Fake.fixed({ now_ns: 0, held: True, arrival: 7 }),
 	empty: [],
@@ -87,6 +89,19 @@ vale = |m, fixed, now| {
 	next = Frame.run(vale_loop, m, { fixed, events: [], readbacks: [], mail }).model
 	if next.vale.parts.get().stage.stats().items == 0 {
 		crash "the vale draws nothing"
+	}
+	{ ..next, now }
+}
+
+made_loop : Frame.Loop(Model)
+made_loop = Kit.loop(Vale.made, "made", Lens.new(|m| m.made, |m, f| { ..m, made: f(m.made) }))
+
+made : Case
+made = |m, fixed, now| {
+	mail = m.mail
+	next = Frame.run(made_loop, m, { fixed, events: [], readbacks: [], mail }).model
+	if next.made.parts.get().stage.stats().items == 0 {
+		crash "the made land draws nothing"
 	}
 	{ ..next, now }
 }
@@ -141,15 +156,15 @@ arrival_input = |m, now| {
 dots_arrival : Case
 dots_arrival = |m, _, now| {
 	i = arrival_input(m, now)
-	{ dots: k, cove: c, vale: v, bare, arrival, empty, mail, now: _, kept } = m
-	{ dots: Kit.turn(Dots.spec, k, i), cove: c, vale: v, bare, arrival, empty, mail, now, kept }
+	{ dots: k, cove: c, vale: v, made, bare, arrival, empty, mail, now: _, kept } = m
+	{ dots: Kit.turn(Dots.spec, k, i), cove: c, vale: v, made, bare, arrival, empty, mail, now, kept }
 }
 
 cove_arrival : Case
 cove_arrival = |m, _, now| {
 	i = arrival_input(m, now)
-	{ dots: d, cove: k, vale: v, bare, arrival, empty, mail, now: _, kept } = m
-	{ dots: d, cove: Kit.turn(Cove.spec, k, i), vale: v, bare, arrival, empty, mail, now, kept }
+	{ dots: d, cove: k, vale: v, made, bare, arrival, empty, mail, now: _, kept } = m
+	{ dots: d, cove: Kit.turn(Cove.spec, k, i), vale: v, made, bare, arrival, empty, mail, now, kept }
 }
 
 vsync_input : List(U8), List(U8), U64 -> Frame.Input
@@ -160,16 +175,16 @@ vsync_input = |fixed, mail, now| {
 
 cove_own : Case
 cove_own = |m, fixed, now| {
-	{ dots: d, cove: k0, vale: v, bare, arrival, empty, mail, now: _, kept } = m
+	{ dots: d, cove: k0, vale: v, made, bare, arrival, empty, mail, now: _, kept } = m
 	i = vsync_input(fixed, mail, now)
 	k1 = Kit.step(Cove.spec, k0, i)
 	k2 = { ..k1, enc: k1.enc.post(0x8000_0002, now, [1, 0, 0, 0]) }
-	{ dots: d, cove: Kit.show(Cove.spec, k2, i), vale: v, bare, arrival, empty, mail, now, kept }
+	{ dots: d, cove: Kit.show(Cove.spec, k2, i), vale: v, made, bare, arrival, empty, mail, now, kept }
 }
 
 cove_bare : Case
 cove_bare = |m, fixed, now| {
-	{ dots: d, cove: k, vale: v, bare, arrival, empty, mail, now: _, kept } = m
+	{ dots: d, cove: k, vale: v, made, bare, arrival, empty, mail, now: _, kept } = m
 	i = vsync_input(fixed, mail, now)
-	{ dots: d, cove: k, vale: v, bare: bare.turn(k.art, k.library, i), arrival, empty, mail, now, kept }
+	{ dots: d, cove: k, vale: v, made, bare: bare.turn(k.art, k.library, i), arrival, empty, mail, now, kept }
 }
