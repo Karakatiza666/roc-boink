@@ -44,6 +44,12 @@
 //!                                the active tab stays
 //!     expect-back N              `boink_engine_nav_back` is N (0 the app leaves, 1 free, 2 held by a leave guard)
 //!     expect-current-location "URL"  the router's current entry
+//!     close-window               a close request of the main window (MS-L1,
+//!                                `boink_engine_close_action`): prints `close: event`, `close: ask
+//!                                "Discard unsaved changes?"` or `close: the app ends`
+//!     quit                       Mod+Q: the steps of `boink_engine_quit_step`, each on a `quit:` line
+//!                                (`event`, `ask "..."`, `waiting`, `canceled`, `done`)
+//!     answer "TITLE"             Discard or Cancel on the sheet "Discard unsaved changes?"
 //!     scroll LOC FIRST COUNT     a lazy list: the places [FIRST, FIRST + COUNT) are mounted (the
 //!                                host's range; this host has no layout)
 //!     reply ID STATUS "BODY"     the host's answer of HTTP request ID (`boink_engine_http_done`);
@@ -95,6 +101,7 @@ const ops = @import("ops.zig");
 const anim = @import("anim_eval.zig");
 const scene = @import("scene_eval.zig");
 const spec_host = @import("spec_host.zig");
+const lifecycle = @import("lifecycle.zig");
 
 /// `root.zig` exports the test entries.
 pub const boink_test_entries = true;
@@ -178,6 +185,9 @@ extern fn boink_engine_nav_go(n: i32) u32;
 extern fn boink_engine_nav_push(url: [*]const u8, len: usize) void;
 extern fn boink_engine_nav_url(len: *usize) [*]const u8;
 extern fn boink_engine_nav_back() u32;
+extern fn boink_engine_leave_guards() u32;
+extern fn boink_engine_close_action(window: u32, guards: u32) u32;
+extern fn boink_engine_quit_step(windows: [*]const u32, n: usize, guards: u32, index: *u32) u32;
 extern fn boink_engine_nav_tab(k: u32) u32;
 extern fn boink_engine_ask(from: *u32, to: *u32, text: *[*]const u8, len: *usize) u32;
 extern fn boink_engine_lazy_find(block: u64, slot: u32, key: [*]const u8, len: usize) u32;
@@ -709,6 +719,14 @@ const Sink = struct {
     hovered: std.ArrayList([2]u32) = .empty,
     /// The `window` elements that opened (handle, gen): each told its opening state (`openWindows`).
     opened: std.ArrayList([2]u32) = .empty,
+    /// The close guard and the quit (MS-L1, lifecycle.zig): the host's sheet "Discard unsaved
+    /// changes?" while it is open, the windows the quit under way asked, and the quit's state.
+    question: ?Question = null,
+    /// The outcome of the last close request (`expect-held`): the window stays (an event, or
+    /// the sheet that is open or was canceled), or it closed.
+    close_held: bool = false,
+    quit_marks: std.ArrayList(QuitMark) = .empty,
+    quit: QuitState = .none,
     /// The pointers that are down (EV7, Pointer.swift `held`), the element that holds the pointer
     /// lock (handle, gen), and the variants of the two engine mutants (`BOINK_LINUX_MUTANT`:
     /// `click-before-action`, `capture-ignored`; scripts/spec-macos.sh).
@@ -3263,6 +3281,175 @@ fn endComposition(s: *Sink, commit: bool) Bad!void {
 }
 
 // ---------------------------------------------------------------------------
+// The close guard and the quit (MS-L1, App.swift and Windows.swift; lifecycle.zig decides)
+// ---------------------------------------------------------------------------
+
+/// A `close:` or `quit:` line of the step list's transcript; a spec reads the state with
+/// `expect-held` and `expect-quit`.
+fn lifeLine(line: []const u8) void {
+    if (!SPEC) put(line);
+}
+
+/// The host's sheet "Discard unsaved changes?" on a window (handle, gen), for a close request
+/// or for a quit.
+const Question = struct { window: [2]u32, quit: bool };
+/// A window that the quit under way asked (handle, gen): `lifecycle.WIN_ASKED`, and
+/// `WIN_DISCARDED` after a Discard.
+const QuitMark = struct { window: [2]u32, flags: u32 };
+/// `expect-quit`: no quit was asked (`none`), one waits for the user (`waiting`), the last one
+/// was canceled, or the app ended (`done`: a quit, or the close of the main window).
+const QuitState = enum { none, waiting, canceled, done };
+
+/// The windows in mount order: the `window` elements, else the implicit window (node 0). The
+/// first is the main window; this host shows one window at a time, so it is the key window too.
+fn windowList(s: *Sink, out: *std.ArrayList(u32)) void {
+    s.findAll(0, "window", null, out);
+    if (out.items.len == 0) out.append(gpa, 0) catch oom();
+}
+
+fn mainWindow(s: *Sink) u32 {
+    var list: std.ArrayList(u32) = .empty;
+    defer list.deinit(gpa);
+    windowList(s, &list);
+    return list.items[0];
+}
+
+/// The `BOINK_WIN_*` flags of window `h` (Windows.swift `windowFlags`).
+fn windowFlags(s: *Sink, h: u32, is_main: bool) u32 {
+    const id = [2]u32{ h, s.node(h).gen };
+    var flags: u32 = 0;
+    if (is_main) flags |= lifecycle.WIN_MAIN | lifecycle.WIN_KEY;
+    if (h != 0) {
+        if (s.route(h, "close") != null) flags |= lifecycle.WIN_ONCLOSE;
+        if (Sink.attrOf(s.node(h), "edited")) |e| if (std.mem.eql(u8, e, "true")) {
+            flags |= lifecycle.WIN_EDITED;
+        };
+    }
+    if (s.question) |q| if (std.meta.eql(q.window, id)) {
+        flags |= lifecycle.WIN_ASKING;
+    };
+    for (s.quit_marks.items) |m| if (std.meta.eql(m.window, id)) {
+        flags |= m.flags;
+    };
+    return flags;
+}
+
+fn markQuit(s: *Sink, id: [2]u32, flag: u32) void {
+    for (s.quit_marks.items) |*m| if (std.meta.eql(m.window, id)) {
+        m.flags |= flag;
+        return;
+    };
+    s.quit_marks.append(gpa, .{ .window = id, .flags = flag }) catch oom();
+}
+
+/// A close request on window `h` (the close button, Mod+W, File > Close Window): a `close:`
+/// line with what the host does. A recovery sheet holds it (MC-S10).
+fn closeWindow(s: *Sink, h: u32) Bad!void {
+    if (s.quit == .done) return failf("the app has ended", .{});
+    if (s.question != null) return failf("the sheet \"Discard unsaved changes?\" is open", .{});
+    if (s.lost_texts.items.len > 0) {
+        lifeLine("close: held by the recovery sheet\n");
+        s.close_held = true;
+        return;
+    }
+    const flags = windowFlags(s, h, h == mainWindow(s));
+    const action: lifecycle.CloseAction = @fromBackingInt(@intCast(boink_engine_close_action(flags, boink_engine_leave_guards())));
+    switch (action) {
+        .event => {
+            lifeLine("close: event\n");
+            s.close_held = true;
+            try send(s, h, "close", "close");
+        },
+        .ask => {
+            lifeLine("close: ask \"Discard unsaved changes?\"\n");
+            s.close_held = true;
+            s.question = .{ .window = .{ h, s.node(h).gen }, .quit = false };
+        },
+        .close => {
+            lifeLine("close: the app ends\n");
+            s.close_held = false;
+            s.quit = .done;
+        },
+    }
+}
+
+/// Quit (Mod+Q): the steps of `boink_engine_quit_step`, each on a `quit:` line, until one
+/// waits for the user or ends the quit. A recovery sheet refuses it (MC-S10).
+fn startQuit(s: *Sink) Bad!void {
+    if (s.quit == .done) return failf("the app has ended", .{});
+    if (s.quit == .waiting) return failf("a quit is under way", .{});
+    s.quit_marks.clearRetainingCapacity();
+    if (s.lost_texts.items.len > 0) {
+        lifeLine("quit: canceled by the recovery sheet\n");
+        s.quit = .canceled;
+        return;
+    }
+    s.quit = .waiting;
+    try stepQuit(s);
+}
+
+fn stepQuit(s: *Sink) Bad!void {
+    var list: std.ArrayList(u32) = .empty;
+    defer list.deinit(gpa);
+    var flags: std.ArrayList(u32) = .empty;
+    defer flags.deinit(gpa);
+    while (true) {
+        list.clearRetainingCapacity();
+        flags.clearRetainingCapacity();
+        windowList(s, &list);
+        for (list.items, 0..) |h, i| flags.append(gpa, windowFlags(s, h, i == 0)) catch oom();
+        var index: u32 = 0;
+        const next: lifecycle.QuitStep = @fromBackingInt(@intCast(boink_engine_quit_step(flags.items.ptr, flags.items.len, boink_engine_leave_guards(), &index)));
+        const h = list.items[index];
+        switch (next) {
+            .done => {
+                lifeLine("quit: done\n");
+                s.quit = .done;
+                return;
+            },
+            .cancel => {
+                lifeLine("quit: canceled\n");
+                s.quit = .canceled;
+                return;
+            },
+            .wait => {
+                lifeLine("quit: waiting\n");
+                return;
+            },
+            .event => {
+                lifeLine("quit: event\n");
+                markQuit(s, .{ h, s.node(h).gen }, lifecycle.WIN_ASKED);
+                try send(s, h, "close", "quit");
+            },
+            .ask => {
+                lifeLine("quit: ask \"Discard unsaved changes?\"\n");
+                markQuit(s, .{ h, s.node(h).gen }, lifecycle.WIN_ASKED);
+                s.question = .{ .window = .{ h, s.node(h).gen }, .quit = true };
+                return;
+            },
+        }
+    }
+}
+
+/// A button of the sheet "Discard unsaved changes?": Discard closes the window (the app ends)
+/// or, in a quit, counts it as not edited; Cancel keeps it. A quit then takes its next step.
+fn answerQuestion(s: *Sink, title: []const u8) Bad!void {
+    const q = s.question orelse return failf("no question is open", .{});
+    const discard = std.mem.eql(u8, title, "Discard");
+    if (!discard and !std.mem.eql(u8, title, "Cancel")) return failf("the question has the buttons Discard and Cancel, not \"{s}\"", .{title});
+    s.question = null;
+    if (q.quit) {
+        if (discard) markQuit(s, q.window, lifecycle.WIN_DISCARDED);
+        return stepQuit(s);
+    }
+    if (discard) {
+        lifeLine("close: the app ends\n");
+        s.close_held = false;
+        s.quit = .done;
+    }
+}
+
+// ---------------------------------------------------------------------------
 // The recovery sheet (MC-S10, TextEditing.swift `LostText`)
 // ---------------------------------------------------------------------------
 
@@ -3629,6 +3816,17 @@ fn step(s: *Sink, w: []const []const u8) Bad!void {
         const l = try locate(s, w[2 .. w.len - 1]);
         if (2 + l.used + 1 != w.len) return error.BadStep;
         try send(s, l.h, w[1], w[w.len - 1][1..]);
+    } else if (eq(u8, verb, "close-window")) {
+        // MS-L1: the close button of the main window.
+        if (w.len != 1) return error.BadStep;
+        try closeWindow(s, mainWindow(s));
+    } else if (eq(u8, verb, "quit")) {
+        if (w.len != 1) return error.BadStep;
+        try startQuit(s);
+    } else if (eq(u8, verb, "answer")) {
+        // `answer "TITLE"`: a button of the sheet "Discard unsaved changes?".
+        if (w.len != 2 or !isQuoted(w[1])) return error.BadStep;
+        try answerQuestion(s, w[1][1..]);
     } else if (eq(u8, verb, "menu")) {
         // MS-M2: `menu "TITLE"... "ITEM"`, an item of the menu bar.
         var buf: [16][]const u8 = undefined;
@@ -4203,6 +4401,36 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         if (rest.len != 1) return error.BadStep;
         s.reduced = if (eq(u8, rest[0], "reduce")) true else if (eq(u8, rest[0], "no-preference")) false else return error.BadStep;
         s.loopsReduced();
+        return;
+    }
+    // The close guard and the quit (MS-L1): `close-window` (the main window) and its outcome
+    // `expect-held`, `quit`, `answer-question "TITLE"` and `expect-quit STATE`.
+    if (eq(u8, verb, "close-window")) {
+        if (rest.len != 0) return error.BadStep;
+        s.resetCounts();
+        return closeWindow(s, mainWindow(s));
+    }
+    if (eq(u8, verb, "expect-held")) {
+        if (rest.len != 1) return error.BadStep;
+        const want = try text1(rest, 0);
+        const got = if (s.close_held) "close" else "none";
+        if (!eq(u8, got, want)) return failf("the outcome is \"{s}\"", .{got});
+        return;
+    }
+    if (eq(u8, verb, "quit")) {
+        if (rest.len != 0) return error.BadStep;
+        s.resetCounts();
+        return startQuit(s);
+    }
+    if (eq(u8, verb, "answer-question")) {
+        if (rest.len != 1) return error.BadStep;
+        s.resetCounts();
+        return answerQuestion(s, try text1(rest, 0));
+    }
+    if (eq(u8, verb, "expect-quit")) {
+        if (rest.len != 1) return error.BadStep;
+        const want = std.meta.stringToEnum(QuitState, rest[0]) orelse return error.BadStep;
+        if (s.quit != want) return failf("the quit is {s}", .{@tagName(s.quit)});
         return;
     }
     // Menus (MS-M2): `menu "TITLE"... "ITEM"` chooses an item of the menu bar;

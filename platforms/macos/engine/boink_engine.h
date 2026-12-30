@@ -231,6 +231,33 @@ void boink_engine_nav_state(uint32_t *at, uint32_t *count);
 const uint8_t *boink_engine_nav_url(size_t *len);
 uint32_t boink_engine_nav_back(void);
 
+/* The close guard and the quit (design 0010 mac-shell 3.9, engine/lifecycle.zig; pure, read
+ * only). A window's state is the flags BOINK_WIN_*. boink_engine_leave_guards: the mounted
+ * `<boink:leave>` guards (outside the screens of a stack): while there is one, the main window
+ * counts as edited. boink_engine_close_action: what a close request of a window does
+ * (BOINK_CLOSE_*). boink_engine_quit_step: the next step of a quit for `n` windows in mount
+ * order; for EVENT, ASK and WAIT `index` is the window. The host calls it before it answers
+ * applicationShouldTerminate (DONE: terminate now, CANCEL: do not, else terminate later) and
+ * after each turn that can change the answer, until it gives DONE or CANCEL. */
+#define BOINK_WIN_ONCLOSE 1u   /* the window has an `onclose` handler */
+#define BOINK_WIN_EDITED 2u    /* its `edited` is true */
+#define BOINK_WIN_MAIN 4u      /* the main window: the first `<window>`, else the implicit one */
+#define BOINK_WIN_KEY 8u       /* the key window */
+#define BOINK_WIN_ASKING 16u   /* a sheet, a dialog or a file panel is open on it */
+#define BOINK_WIN_ASKED 32u    /* this quit sent it `close` or showed it the Discard sheet */
+#define BOINK_WIN_DISCARDED 64u /* the user chose Discard on it in this quit */
+#define BOINK_CLOSE_CLOSE 0u   /* the window closes */
+#define BOINK_CLOSE_EVENT 1u   /* send `close` with `close`; the window stays */
+#define BOINK_CLOSE_ASK 2u     /* the sheet "Discard unsaved changes?": Discard closes, Cancel does nothing */
+#define BOINK_QUIT_DONE 0u     /* nothing holds the quit */
+#define BOINK_QUIT_EVENT 1u    /* show window `index`, make it key, send `close` with `quit` */
+#define BOINK_QUIT_ASK 2u      /* show window `index`, make it key, show the Discard sheet */
+#define BOINK_QUIT_WAIT 3u     /* window `index` has a sheet, a dialog or a panel open: wait */
+#define BOINK_QUIT_CANCEL 4u   /* the quit stops */
+uint32_t boink_engine_leave_guards(void);
+uint32_t boink_engine_close_action(uint32_t window, uint32_t guards);
+uint32_t boink_engine_quit_step(const uint32_t *windows, size_t n, uint32_t guards, uint32_t *index);
+
 /* What the app asked of the host in the turn that just ran; call until it returns 0 (read
  * only; main thread, outside the engine). 1, 2 or 3: a navigation (push, replace, pop) from
  * entry `from` to entry `to` (scroll positions are kept per entry), `text` the URL of entry `to`; 4: open `text` with the

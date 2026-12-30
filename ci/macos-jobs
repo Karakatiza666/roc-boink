@@ -193,6 +193,10 @@ spec sync exclusive-waiter
 spec sync query
 spec sync query-debounce
 spec nav history
+spec nav leave
+spec nav quit-free
+spec windows close
+spec windows quit
 timings
 edit todos
 edit-mutant todos

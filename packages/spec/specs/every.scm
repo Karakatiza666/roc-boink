@@ -140,4 +140,7 @@
       (menu "File" "New \"Note\"")
       (context-menu (text "A" :nth 1) "Sort" "Date")
       (menu-button (role button :name "Add") "Ring")
-      (expect-menu-item disabled "File" "Delete All"))))
+      (expect-menu-item disabled "File" "Delete All")
+      (quit)
+      (answer-question "Cancel")
+      (expect-quit canceled))))

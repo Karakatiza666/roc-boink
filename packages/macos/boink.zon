@@ -8,10 +8,10 @@
     // Target selection: an app whose platform file is in this directory (step T12). No
     // release yet.
     .platforms = .{"platforms/macos"},
-    // No `include` of core: its `<boink:port>`, `<boink:every>`, `<boink:effect>`, `<boink:title>`
-    // and `<boink:persist>` are copied into `subs` below (RT6: the macOS host runs
+    // No `include` of core: its `<boink:port>`, `<boink:every>`, `<boink:effect>`, `<boink:title>`,
+    // `<boink:leave>` and `<boink:persist>` are copied into `subs` below (RT6: the macOS host runs
     // the router's port `boink.nav`). Keep the entries equal to packages/core/boink.zon: a test in
-    // zig/boink/src/schema.zig compares them. `<boink:leave>` is refused (`refused_subs`).
+    // zig/boink/src/schema.zig compares them.
     // The animation engine (docs/TEMPLATE_TARGETS.md T18b, docs/ANIMATION_ENGINES.md 6.4): the
     // module of `transition:`, `in:`, `out:` and `animate:`, `packages/macos/MacAnim.roc`. The
     // macOS host plays its spec with Core Animation (T18c).
@@ -687,12 +687,8 @@
         .only = true,
         .doc = "a lazy list: the table of its list has a row for each place and mounts only the rows in view; `onrange` gets the rows in view",
     },
-    // RT11: core's leave guard is not on macOS yet (0.0.5: windowShouldClose,
-    // applicationShouldTerminate, isDocumentEdited and the router's holding). A template that
-    // uses it is the SUBSCRIPTION error with this reason; the host ignores an L3 `View.leave`.
     .refused_subs = .{
         .{ .kind = "listen", .doc = "it runs JS effects, which only the web has." },
-        .{ .kind = "leave", .doc = "the leave guard is not on macOS yet (0.0.5); the web and Blitz have it." },
         // web-apis 3.1.4: the facts of the page and the media queries of a browser.
         .{ .kind = "status", .doc = "the macOS host does not send the state of the app or the network yet; the web, Blitz and DVUI have it." },
         .{ .kind = "match", .doc = "a media query needs the CSS engine of a browser. macOS reads `prefers-color-scheme` with `<boink:media>`." },
@@ -710,6 +706,9 @@
         // The title of the window or document: the text of the element, with holes; the last mounted
         // one shows (`View.title`).
         .{ .kind = "title", .order = 8, .text = true, .doc = "the window title: text with holes, the last mounted shows" },
+        // The leave guard (RT11, MS-L1): it holds the router as on every platform, marks the main
+        // window edited, and makes its close and Quit ask first (engine/lifecycle.zig).
+        .{ .kind = "leave", .order = 9, .leave = true, .doc = "the leave guard: when={bool}, holds={Path|Query|Fragment}; leaving asks first while it is true" },
         // ST8: the stored model value (`View.persist`).
         .{ .kind = "persist", .order = 10, .persist = true, .value_type = "Stored.Problem", .doc = "keep a model value stored: stored={Stored key}, bind:value={path}, onproblem={|p| ...}; reads at mount, stores each change" },
         .{

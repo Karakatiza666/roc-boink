@@ -1,7 +1,7 @@
 // From roc-native-macos 1b4142f6f5ceea9915662bfb3568bdb12b0230c9, UPL 1.0 (see platforms/macos/LICENSE-UPL)
 // The application: one engine instance (A1) in the implicit window or in the app's `<window>`
-// elements (Windows.swift), the standard menu bar (Menus.swift), and the windows sized again
-// when their screens change (A2).
+// elements (Windows.swift), the standard menu bar (Menus.swift), the windows sized again
+// when their screens change (A2), and a quit that asks the edited windows first (MS-L1).
 //
 // Changed from upstream host/App.swift: no Reload (decision O6: no Command-R reload), no
 // `ROC_APPEARANCE` (step M20), no spec run (step M3), no benchmark (step M17); the engine
@@ -133,10 +133,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ note: Notification) { host?.stop() }
 }
 
-// The recovery sheet holds a quit (TextEditing.swift).
+// The recovery sheet holds a quit (TextEditing.swift); then the edited windows and the leave
+// guards ask first (Windows.swift `quitAsked`, engine/lifecycle.zig).
 extension AppDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        host?.lostTextsKeepApp() == true ? .terminateCancel : .terminateNow
+        guard let host else { return .terminateNow }
+        if host.lostTextsKeepApp() { return .terminateCancel }
+        return host.quitAsked()
     }
 }
 

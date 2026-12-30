@@ -154,6 +154,14 @@ Step := [
 
 	## The state of a menu-bar item: `enabled`, `disabled`, `checked` or `unchecked`.
 	ExpectMenuItem({ state : Str, path : List(Str) }),
+
+	## The close guard and the quit (macOS, MS-L1): Mod+Q; a button of the host's sheet
+	## "Discard unsaved changes?" (`Discard` or `Cancel`); the state of the quit: `none` (no
+	## quit asked), `waiting` (it waits for the user), `canceled` or `done` (the app ended, also
+	## by the close of the main window).
+	Quit,
+	AnswerQuestion(Str),
+	ExpectQuit(Str),
 	WorkerPool(U64),
 	AwaitWork,
 	ExpectWorkers(List({ name : Str, count : U64 })),
@@ -792,6 +800,8 @@ Step := [
 			StubHttp(_) | StubHttpReject(_) | RunEffect(_) | ExpectPendingEffects(_) => Bool.True
 			Frame(_) | StepSource(_) | ExpectSurfaces(_) | ExpectScene(_, _) => Bool.True
 			Menu(_) | ContextMenu(_, _) | MenuButton(_, _) | ExpectMenuItem(_) => Bool.True
+			# The close guard and the quit (MS-L1): the close of the main window and its outcome.
+			CloseWindow | ExpectHeld(_) | Quit | AnswerQuestion(_) | ExpectQuit(_) => Bool.True
 			WorkerPool(_) | AwaitWork | ExpectWorkers(_) => Bool.True
 			Files(_) | Drop(_) | Reload | ExpectStorage(_, _) | ExpectNoStorage(_) | ExpectSaved(_, _) => Bool.True
 			# The router's history (RT6): the host keeps its stack (`engine/nav.zig`).
@@ -964,6 +974,9 @@ Step := [
 			ContextMenu(_, _) => "context-menu"
 			MenuButton(_, _) => "menu-button"
 			ExpectMenuItem(_) => "expect-menu-item"
+			Quit => "quit"
+			AnswerQuestion(_) => "answer-question"
+			ExpectQuit(_) => "expect-quit"
 			WorkerPool(_) => "worker-pool"
 			AwaitWork => "await-work"
 			ExpectWorkers(_) => "expect-workers"
@@ -1139,7 +1152,7 @@ Step := [
 		}
 
 	host_steps : List(Str)
-	host_steps = ["ime", "drag", "screenshot", "mark", "delta", "bench", "labels", "slide", "dump", "expect-anim", "expect-leaving", "expect-rows", "expect-views", "expect-appkit", "frame", "step-source", "expect-surfaces", "expect-scene", "menu", "context-menu", "menu-button", "expect-menu-item", "worker-pool", "await-work", "expect-workers", "host", "dispatch"]
+	host_steps = ["ime", "drag", "screenshot", "mark", "delta", "bench", "labels", "slide", "dump", "expect-anim", "expect-leaving", "expect-rows", "expect-views", "expect-appkit", "frame", "step-source", "expect-surfaces", "expect-scene", "menu", "context-menu", "menu-button", "expect-menu-item", "quit", "answer-question", "expect-quit", "worker-pool", "await-work", "expect-workers", "host", "dispatch"]
 
 	## The host lines the web runner reads (`(only web (host ...))`): the test hooks of
 	## the old tests/e2e/parity.mjs that no other runner has. `resub` replays, in one
@@ -2756,6 +2769,14 @@ Step := [
 				Ok((ExpectMenuItem({ state, path }), c2))
 			},
 		},
+		# The quit (macOS step MS-L1): Mod+Q, the answer of the Discard sheet, the quit's state.
+		{ name: "quit", arity: Exactly(0), parse: Step.bare(Quit) },
+		{ name: "answer-question", arity: Exactly(1), parse: Step.one_text(|t| AnswerQuestion(t), "the title of a button of the question, Discard or Cancel") },
+		{
+			name: "expect-quit",
+			arity: Exactly(1),
+			parse: |c| Step.choice(c, "quit state", ["none", "waiting", "canceled", "done"].map(|w| (w, w))).map_ok(|(w, c1)| (ExpectQuit(w), c1)),
+		},
 		# Workers (macOS step M18, upstream's steps): the pool size, the wait for every job
 		# in flight, and the pool's counts.
 		{
@@ -3527,6 +3548,9 @@ expect steps_of("(test \"s\" (steps (only macos (expect-anim (text \"hi\" :nth 1
 ## Menus (MS-M2): a path of titles in the bar, a context menu and a menu button at an element,
 ## and a menu-bar item's state; each is a host step of the macOS runner.
 expect steps_of("(test \"s\" (steps (only macos (menu \"File\" \"New Note\") (context-menu (text \"A\") \"Delete\") (menu-button (role button :name \"Add\") \"More\" \"Ring\") (expect-menu-item checked \"Note\" \"Sort By\" \"Title\"))))") == [Menu(["File", "New Note"]), ContextMenu({ by: Text("A"), nth: Unique }, ["Delete"]), MenuButton({ by: Role({ role: "button", name: "Add" }), nth: Unique }, ["More", "Ring"]), ExpectMenuItem({ state: "checked", path: ["Note", "Sort By", "Title"] })]
+
+## The quit (MS-L1): host steps of the macOS runner; `close-window` and `expect-held` are core.
+expect steps_of("(test \"s\" (steps (close-window) (expect-held \"close\") (only macos (quit) (answer-question \"Discard\") (expect-quit done))))") == [CloseWindow, ExpectHeld("close"), Quit, AnswerQuestion("Discard"), ExpectQuit("done")]
 
 expect steps_of("(test \"s\" (steps (only macos (frame 100) (step-source \"synthetic.wave\" 2) (expect-surfaces 1 1 100) (expect-scene (css \"surface\") \"(save) (restore)\"))))") == [Frame(100), StepSource({ source: "synthetic.wave", count: 2 }), ExpectSurfaces({ shown: 1, ticking: 1, time: 100 }), ExpectScene({ by: Css("surface"), nth: Unique }, "(save) (restore)")]
 

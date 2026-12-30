@@ -222,7 +222,7 @@ Emit := [].{
 				[at, q(Step.chord_text(chord))].concat(opts)
 			}
 			Navigate(t) | ExpectLocation(t) | ExpectTitle(t) | ExpectHeld(t) | ExpectAllocs(t) | DevError(t) | Screenshot(t) | Mark(t) | ExpectTaskError(t) => [q(t)]
-			Back | Forward | CloseWindow | ExpectLaw | DevSave | Labels | Dump | AwaitWork | Reload | ExpectHydrated | ExpectAdopted | ExpectNoTaskErrors => []
+			Back | Forward | CloseWindow | Quit | ExpectLaw | DevSave | Labels | Dump | AwaitWork | Reload | ExpectHydrated | ExpectAdopted | ExpectNoTaskErrors => []
 			Files({ target, names }) | Drop({ target, names }) => [Emit.loc(target)].concat(names.map(q))
 			ExpectStorage(k, v) | ExpectSaved(k, v) => [q(k), q(v)]
 			ExpectPromise(t) | ExpectLawFail(t) => [q(t)]
@@ -295,6 +295,8 @@ Emit := [].{
 			Menu(path) => path.map(q)
 			ContextMenu(l, path) | MenuButton(l, path) => [Emit.loc(l)].concat(path.map(q))
 			ExpectMenuItem({ state, path }) => [state].concat(path.map(q))
+			AnswerQuestion(t) => [q(t)]
+			ExpectQuit(w) => [w]
 			WorkerPool(k) => [k.to_str()]
 			ExpectWorkers(ws) => ws.join_map(|w| [q(w.name), w.count.to_str()])
 			ExpectViews({ target, min, max }) => [Emit.loc(target), min.to_str(), max.to_str()]
@@ -499,7 +501,7 @@ Emit := [].{
 
 expect {
 	match Step.parse(every) {
-		Ok(spec) => spec.steps.len() == 125 and spec.setup.len() == 10
+		Ok(spec) => spec.steps.len() == 128 and spec.setup.len() == 10
 		Err(_) => Bool.False
 	}
 }
