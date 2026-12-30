@@ -133,7 +133,8 @@ class Picture:
 
     def at(self, x, y):
         up = y if self.h < 0 else self.h - 1 - y
-        b, g, r = self.d[self.start + up * self.row + x * self.size:][:3]
+        i = self.start + up * self.row + x * self.size
+        b, g, r = self.d[i:i + 3]
         return r, g, b
 
     def points(self, step):
