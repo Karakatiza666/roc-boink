@@ -3327,7 +3327,7 @@ boink test --specs-only --bless  # write the golden NAME.verdict beside each spe
 
 | Option | Meaning |
 |---|---|
-| `--host=H` | The host of the specs: `native` (the default) runs the app on TestHost, with no browser; `blitz` and `dvui` run it on the spec driver of that platform, with no window. The other values of `boink dev --host` come in a later version |
+| `--host=H` | The host of the specs: `native` (the default) runs the app on TestHost, with no browser; `blitz` and `dvui` run it on the spec driver of that platform, with no window; `macos` runs it on the test host of the macOS platform. The other values of `boink dev --host` come in a later version |
 | `--spec=GLOB` | Only the specs whose file name matches. `*` is any text, `?` is one character |
 | `--no-specs` | Only the `expect`s |
 | `--specs-only` | Only the specs |
@@ -3340,7 +3340,7 @@ boink test --specs-only --bless  # write the golden NAME.verdict beside each spe
 | 1 | An `expect` or a spec fails. A failed `roc test` stops the command before the specs |
 | 2 | A bad command line, a host that cannot run here, or no spec that matches `--spec` |
 
-Every template of `boink new` has a spec in `specs/`: the counter has `specs/counter.scm`, and the routed templates (`--routes`) have `specs/routes.scm`. `boink test` runs it on the native host, so a new app passes at once. Its spec names no app: the app is the one of the app directory.
+Every template of `boink new` has a spec in `specs/`: the counter has `specs/counter.scm`, and the routed templates (`--routes`) have `specs/routes.scm`. `boink test` runs it on the native host, so a new web app passes at once; a new macOS app runs it with `boink test --host=macos`. Its spec names no app: the app is the one of the app directory.
 
 A spec, `specs/counter.scm`, for the counter of `boink new`:
 
@@ -3390,6 +3390,19 @@ specs (native): 1 of 1 passed
 | What it needs | `cargo` (`scripts/blitz.sh spec-host` builds the host; the first build takes long) | zig (`zig build spec-dvui-host` builds the host) |
 | Its files | `.boink/test/blitz/` in the app directory | `.boink/test/dvui/` in the app directory |
 | Time limit | 60 s for each spec | 60 s for each spec |
+
+### The macOS host
+
+| Item | On x86_64 Linux | On an arm64 Mac |
+|---|---|---|
+| What runs the spec | The Linux test host: the engine of the macOS platform with a recording sink, no AppKit | The Swift test host, on AppKit views |
+| Which apps | Apps on the macOS platform of a Boink checkout | The same |
+| What it needs | zig (`zig build macos-linux` builds the host) | zig and Xcode (`scripts/macos.sh host test` builds the host), and a window server |
+| Its files | `.boink/test/macos/` in the app directory | The same |
+| Time limit | 60 s for each spec | 120 s for each spec |
+| What it does not run | `test-id` locators, checks of a served page, `wait` and `until`, `expect-react` | The same |
+
+On a Mac the test host replaces the host library of the checkout's macOS platform. Run `scripts/macos.sh host` before you build the app for use.
 
 A release bundle of a platform has no spec host yet: an app that names one can use only `--no-specs`.
 

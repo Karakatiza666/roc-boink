@@ -25,6 +25,11 @@
 - The error JS MISSING: a template of a package imports a module that is no file of the package, at the import line.
 - The error NPM DEP: a component file of a package imports an npm package that the app did not install.
 - A template can use a component template of a package by its tag: `import charts.Bars`, then `<Bars />`. Before, boink also imported a template `Bars` beside it and stopped with NAME TAKEN.
+
+### boink test on macOS
+
+- `boink test --host=macos` runs the specs of a macOS app: on x86_64 Linux on the Linux test host, on an arm64 Mac on the Swift test host. It runs apps on the macOS platform of a Boink checkout. [Test an app](docs/GUIDE.md#test-an-app).
+
 ### boink test on Blitz and DVUI
 
 - `boink test --host=blitz` and `--host=dvui` run the specs on the spec drivers of those platforms, with no window. A spec with no `(app ...)` of the host's kind tests the app under test. [Test an app](docs/GUIDE.md#test-an-app).
