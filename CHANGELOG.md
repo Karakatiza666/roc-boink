@@ -9,6 +9,8 @@ Games of [rocconstein](https://github.com/Karakatiza666/rocconstein) on Boink.
 - `rocco`: a game starts with the small levels of its textures, its loads run side by side, and the large levels follow while it runs. A large level that fails is tried again. `RoccoWorker.close!` stops a physics service.
 - A web page of a game preloads the add-ons of its load and the index of its asset packs.
 - `rocco`: `RoccoAssets.To` has an optional `open!`, for a tool that loads the packs of another app.
+- `rocco`: the function `view` of `Kit.Spec` runs once in each frame, for what one player sees and does with no step, such as a camera and a selection.
+- `core.Controls.pointer_over` says whether the pointer of a mouse is over the window. On the web, the secondary button on the canvas of a game opens no menu of the browser.
 - Level files: the package `rocl` reads a `.rocl` file, with an edit that reads only the items that it changes, and makes its Roc module. The plugin `plugins/rocl` does this in a build.
 - `boink dev` on the web: a game with `live` in its `Kit.Spec` goes on when you change its `.rocl` level. A changed value goes to the running game with no build, and only the things whose rows changed start again. With `keep = Kit.keep(spec, kit)` the game also goes on after a build. The package `live` compares the rows. A release build has no code of it.
 - Tables in `.rocl` files (`scene.Table` of rocconstein) reach the running game too: `Live.table` in the field `tables` of `Live.level`, or `Live.tables` for a game with no level. `Kit.LivePart.data` is a list of files, and `take` gets the name of the file.
