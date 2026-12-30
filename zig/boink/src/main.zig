@@ -65,6 +65,7 @@ const npmm = @import("npm.zig");
 const pkgfilem = @import("pkgfile.zig");
 const sitem = @import("site.zig");
 const exportm = @import("export.zig");
+const reachm = @import("reach.zig");
 const rebuild = @import("rebuild.zig");
 const statichtml = @import("statichtml.zig");
 const hostsm = @import("hosts.zig");
@@ -905,7 +906,7 @@ fn staticApp(ctx: *Ctx, app: []const u8, file: []const u8, copy: ?[]const u8) !?
     var files: std.ArrayList(staticm.Source) = .empty;
     var modules: std.ArrayList([]const u8) = .empty;
     for (ctx.emitted) |m| try modules.append(a, m.text);
-    for ((try boinkFiles(ctx, app_dir) orelse return null).items) |f| {
+    for ((try pagesOf(ctx, app) orelse return null).items) |f| {
         const src = cwd.readFileAlloc(ctx.io, f, a, .limited(16 << 20)) catch |e| {
             try ctx.err.print(a, "boink: cannot read {s}: {s}\n", .{ f, @errorName(e) });
             return null;
@@ -963,7 +964,7 @@ fn staticApp(ctx: *Ctx, app: []const u8, file: []const u8, copy: ?[]const u8) !?
         if (std.mem.eql(u8, e.name, runnerm.build_file) or std.mem.eql(u8, e.name, std.fs.path.basename(app))) continue;
         const src = try d.readFileAlloc(ctx.io, e.name, a, .limited(64 << 20));
         // Another app of the directory is not in this one.
-        if (std.mem.startsWith(u8, src, "app ") or std.mem.indexOf(u8, src, "\napp [") != null) continue;
+        if (reachm.isApp(src)) continue;
         try modules.append(a, src);
     }
     return .{
@@ -1066,6 +1067,31 @@ fn boinkFiles(ctx: *Ctx, dir_path: []const u8) !?std.ArrayList([]const u8) {
     }
     sortm.texts(files.items);
     return files;
+}
+
+/// The `.boink` files of the directory of `app`, sorted, without those that only another program there uses
+/// (reach.zig). The directory of a site with routes has all of them.
+fn pagesOf(ctx: *Ctx, app: []const u8) !?std.ArrayList([]const u8) {
+    const app_dir = std.fs.path.dirname(app) orelse ".";
+    const all = try boinkFiles(ctx, app_dir) orelse return null;
+    const app_src = readText(ctx, app) orelse return all;
+    if (all.items.len == 0 or devm.hasRoutes(ctx.io, app_dir)) return all;
+    var others: std.ArrayList([]const u8) = .empty;
+    var files: std.ArrayList(reachm.File) = .empty;
+    var dir = try Io.Dir.cwd().openDir(ctx.io, app_dir, .{ .iterate = true });
+    defer dir.close(ctx.io);
+    var it = dir.iterate();
+    while (try it.next(ctx.io)) |e| {
+        const is_roc = std.mem.endsWith(u8, e.name, ".roc");
+        if (!(e.kind == .file or e.kind == .sym_link) or !(is_roc or std.mem.endsWith(u8, e.name, ".boink"))) continue;
+        if (std.mem.eql(u8, e.name, runnerm.build_file) or std.mem.eql(u8, e.name, std.fs.path.basename(app))) continue;
+        const src = readText(ctx, try std.fs.path.join(ctx.a, &.{ app_dir, e.name })) orelse continue;
+        if (is_roc and reachm.isApp(src)) try others.append(ctx.a, src) else try files.append(ctx.a, .{ .module = try ctx.a.dupe(u8, std.fs.path.stem(e.name)), .src = src });
+    }
+    if (others.items.len == 0) return all;
+    var out: std.ArrayList([]const u8) = .empty;
+    for (all.items) |f| if (!try reachm.isForeign(ctx.a, app_src, others.items, files.items, std.fs.path.stem(f))) try out.append(ctx.a, f);
+    return out;
 }
 
 fn sameFile(ctx: *Ctx, path: []const u8, data: []const u8) !bool {
@@ -1931,6 +1957,30 @@ test "keepPlan: an app off the web gets `dev`, and each gets `keep`" {
     }
 }
 
+test "pagesOf: each program of a folder has its own pages" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    for ([_][2][]const u8{
+        .{ "app.roc", "app [main] {}\nimport Page\n" },
+        .{ "android.roc", "app [main] {}\nimport Phone\n" },
+        .{ "Page.boink", "<main></main>" },
+        .{ "Phone.boink", "<column></column>" },
+        .{ "Draft.boink", "" },
+    }) |f| try tmp.dir.writeFile(io, .{ .sub_path = f[0], .data = f[1] });
+    var ctx: Ctx = .{ .a = a, .io = io, .env = undefined };
+    for ([_][2][]const u8{ .{ "app.roc", "Page" }, .{ "android.roc", "Phone" } }) |c| {
+        const pages = (try pagesOf(&ctx, try std.fs.path.join(a, &.{ dir, c[0] }))).?.items;
+        try std.testing.expectEqual(2, pages.len);
+        try std.testing.expectEqualStrings("Draft", std.fs.path.stem(pages[0]));
+        try std.testing.expectEqualStrings(c[1], std.fs.path.stem(pages[1]));
+    }
+}
+
 test "stage: a DVUI build's app copy gets `ops` of the template that `view` names (DV13)" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -2417,7 +2467,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
         if (r.errors > 0) return 1;
     }
 
-    const boinks = try boinkFiles(ctx, app_dir) orelse return 2;
+    const boinks = try pagesOf(ctx, app) orelse return 2;
     if (boinks.items.len == 0) if (Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20))) |app_src| {
         if (try macosNoOps(ctx, app, app_src)) return 1;
     } else |_| {};
@@ -5275,6 +5325,7 @@ test "dedupe: equal reports once, the summary recounted at its width" {
 }
 
 test {
+    _ = reachm;
     _ = lex;
     _ = app_pathm;
     _ = plugin_pathm;

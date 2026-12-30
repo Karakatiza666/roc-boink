@@ -7,6 +7,7 @@ The features of Boink beyond the first app, one section each: shared state, task
 - [Install](#install)
 - [Editors](#editors)
 - [Script blocks: what is public](#script-blocks-what-is-public)
+- [One folder for several platforms](#one-folder-for-several-platforms)
 - [Shared state](#shared-state)
 - [Tasks](#tasks)
 - [Effects: `<boink:effect>`](#effects-boinkeffect)
@@ -176,6 +177,20 @@ boink migrate --library  # for a package of components: keep every type alias pu
 ```
 
 It changes the word, moves the known names into the `<script>`, and moves each type alias that another file names into `<script public>`. Give it all the directories that share a template in one run: `boink migrate app1 app2`. A package whose users are outside these directories needs `--library`.
+
+## One folder for several platforms
+
+A folder can have a program for each platform, and each program its own pages:
+
+```text
+app.roc       imports Page     the browser
+android.roc   imports Phone    a phone
+Page.boink    <main>...
+Phone.boink   <column>...
+Game.roc      both programs import it
+```
+
+`boink build android.roc` leaves `Page.boink` out, because only `app.roc` leads to it. So a page can use elements that another platform does not have. A program leads to the modules and components that it names, and to those that they name. boink compiles a page that no program names too, and tells its mistakes. In a folder with `routes/`, each program has all pages.
 
 ## Shared state
 
