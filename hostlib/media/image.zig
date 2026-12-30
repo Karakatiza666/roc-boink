@@ -19,7 +19,7 @@ pub const max_pixels = 1 << 26;
 
 pub const Error = error{ OutOfMemory, UnknownFormat, WebP, Cut, Damaged, TooLarge, Unsupported };
 
-pub fn message(e: Error) []const u8 {
+pub fn message(e: Error) [:0]const u8 {
     return switch (e) {
         error.OutOfMemory => "out of memory",
         error.UnknownFormat => "not a PNG or a JPEG",

@@ -1,4 +1,4 @@
-# Licenses of the C file of libboink_media
+# Licenses of the C file of libboink_packs
 
 `image.c` includes one C file. It is not in this repository. The build downloads it at a fixed commit (build.zig.zon)
 and checks the package hash of the download. The files of the sounds are in `AUDIO-LICENSES.md`.

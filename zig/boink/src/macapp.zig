@@ -350,14 +350,13 @@ fn placeMedia(c: Ctx, identity: []const u8, contents: []const u8, program: []con
         // The assets decide on the decoder of Opus sounds.
         if (switch (part) {
             .media => false,
+            .packs => !media.opensAssets(program),
             .audio => !media.opensAudio(program),
             .opus => !c.exists(try c.join(&.{ contents, "MacOS", library })),
         }) continue;
         const to = try c.join(&.{ frameworks, library });
-        for ([_][2][]const u8{
-            .{ library, to },
-            .{ part.notices(), try c.join(&.{ contents, "Resources", part.notices() }) },
-        }) |file| cwd.rename(try c.join(&.{ contents, "MacOS", file[0] }), cwd, file[1], c.io) catch
+        const notices: [2][]const u8 = if (part.notices()) |name| .{ name, try c.join(&.{ contents, "Resources", name }) } else .{ "", "" };
+        for ([_][2][]const u8{ .{ library, to }, notices }) |file| if (file[0].len > 0) cwd.rename(try c.join(&.{ contents, "MacOS", file[0] }), cwd, file[1], c.io) catch
             return c.fail(&.{ "the app ", part.use(), ", but boink build gave no ", file[0], " (see its message above)" });
         try sign(c, identity, to);
     }
