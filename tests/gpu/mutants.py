@@ -94,6 +94,7 @@ muts = [
     ("indirect: no validation of the counts", G, "extras.flags = c.WGPUInstanceFlag_ValidationIndirectCall;", "extras.flags = c.WGPUInstanceFlag_Empty;", "indirect"),
     # Passes, shapes and textures of a game (the "pass:", "WriteTexture", "compressed", "follow!",
     # "TimeSections", "submitHeld" and "kind 145" tests of gpu_test.zig).
+    ("pass: a transient texture is an ordinary one", G, "        if (bits & 32 != 0) u |= c.WGPUTextureUsage_TransientAttachment;\n", "", "pass: a transient"),
     ("pass: no resolve", G, "att.resolveTarget = views[1];", "", "pass: a resolve"),
     ("pass: the depth is kept with the color", G, "z.depthLoadOp = if (b.has(Begin.keep_depth))", "z.depthLoadOp = if (b.has(Begin.keep_color))", "pass: a resolve"),
     ("pass: a dropped color stays", G, "if (b.has(Begin.drop_color)) c.WGPUStoreOp_Discard", "if (b.has(Begin.drop_color)) c.WGPUStoreOp_Store", "pass: a resolve"),

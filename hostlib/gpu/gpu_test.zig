@@ -2420,6 +2420,34 @@ test "pass: a resolve of 4 samples, and color and depth kept and dropped apart" 
     }
 }
 
+test "pass: a transient color and depth are drawn and resolved, and cannot be kept" {
+    var x = try Scene.init() orelse return error.SkipZigTest;
+    defer x.f.s.stop();
+    const many = try made(call(x.f.s, 131, 4 << 32 | 4, "Rgba8\t36\t1\tapp\tD2\t1\t1\t4\t0", "", 0));
+    const depth = try made(call(x.f.s, 131, 4 << 32 | 4, "Depth32\t36\t1\tapp\tD2\t1\t1\t4\t0", "", 0));
+    const shape = comptime fullShape("Less\t1", "samples\t4\ntarget\tRgba8\tReplace");
+    const near_red = try x.pipeline(filler("1.0, 0.0, 0.0, 1.0", "0.2"), shape);
+    const far_blue = try x.pipeline(filler("0.0, 0.0, 1.0, 1.0", "0.8"), shape);
+    {
+        var l = try List.init();
+        defer l.deinit();
+        try x.fill(&l, .{ .color = many, .resolve = x.target, .flags = DROP_COLOR | DROP_DEPTH, .depth = depth }, &.{ near_red, far_blue });
+        try std.testing.expectEqual([_]u32{red_word}, try x.shot(&l, 1, .{5}));
+    }
+    for ([_]u32{ DROP_COLOR, DROP_DEPTH, DROP_COLOR | DROP_DEPTH | KEEP_COLOR, DROP_COLOR | DROP_DEPTH | KEEP_DEPTH }) |flags| {
+        var l = try List.init();
+        defer l.deinit();
+        try x.fill(&l, .{ .color = many, .resolve = x.target, .flags = flags, .depth = depth }, &.{near_red});
+        var a = x.f.submit(&l);
+        defer a.deinit(gpa);
+        try std.testing.expect(a.status != 200);
+    }
+    // The memory of a transient texture is only for passes.
+    var read = call(x.f.s, 131, 4 << 32 | 4, "Rgba8\t37\t1\tapp\tD2\t1\t1\t1\t0", "", 0);
+    defer read.deinit(gpa);
+    try std.testing.expect(read.status != 200);
+}
+
 test "pass: depth only with a bias, then a comparison sampler reads it" {
     var x = try Scene.init() orelse return error.SkipZigTest;
     defer x.f.s.stop();

@@ -2196,6 +2196,7 @@ const Gpu = struct {
         if (bits & 4 != 0) u |= c.WGPUTextureUsage_RenderAttachment;
         if (bits & 8 != 0) u |= c.WGPUTextureUsage_CopySrc;
         if (bits & 16 != 0) u |= c.WGPUTextureUsage_CopyDst;
+        if (bits & 32 != 0) u |= c.WGPUTextureUsage_TransientAttachment;
         return u;
     }
 

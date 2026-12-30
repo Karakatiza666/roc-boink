@@ -331,7 +331,7 @@ GpuDevice(s) :: { io : Io(s), id : U64 }.{
 	Sampler := { id : U64 }
 	Surface := { id : U64, width : U32, height : U32, mode : GpuDevice.Mode }
 	Usage : [Storage, Uniform, Vertex, Index, CopySrc, CopyDst, Indirect]      # Indirect: draw or dispatch arguments
-	TextureUsage : [Sampled, StorageWrite, Target, CopySrc, CopyDst]
+	TextureUsage : [Sampled, StorageWrite, Target, CopySrc, CopyDst, Transient]
 	Format : [Rgba8, Rgba8Srgb, Rgba16Float, R32Float, Depth32, R8, Rg8, Rg16Float, Bgra8, Bgra8Srgb, Rgba32Float, Depth24Stencil8]
 	Wrap : [Clamp, Repeat, Mirror]
 	Compare : [None, Less, LessEqual, Equal, GreaterEqual, Greater, NotEqual, Always, Never]
