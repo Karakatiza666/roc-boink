@@ -546,6 +546,14 @@ extension Host {
             #endif
             return
         }
+        if kind == "notification" {
+            // `<boink:notification>`: no notification is shown yet (core `Notify` answers
+            // status 3), so no click comes. The center and its delegate are mac-services SV9.
+            #if BOINK_TEST
+            fakeClock?.subs += 1
+            #endif
+            return
+        }
         if kind == "title" {
             // `<boink:title>`: the window shows the last mounted title; with none, the title it had.
             if titles.isEmpty { titleBase = window.title }

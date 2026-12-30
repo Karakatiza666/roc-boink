@@ -580,6 +580,12 @@ const Every = struct { block: u64, index: u32, period: i64, due: i64 };
 /// last (dark, or in the background), null before its first report.
 const Media = struct { block: u64, index: u32, app_state: bool, last: ?bool = null };
 
+/// A `notification` subscription (`<boink:notification>`, core `Notify`).
+const ClickSub = struct { block: u64, index: u32 };
+
+/// The clicks on notifications that are kept while no `notification` subscription is mounted.
+const MAX_KEPT_CLICKS = 16;
+
 /// A `title` subscription (`<boink:title>`, RT10): the text it sets; the last mounted one is the
 /// window's title.
 const TitleSub = struct { block: u64, index: u32, text: []u8, alive: bool = true };
@@ -622,6 +628,10 @@ const Sink = struct {
     /// The `media` subscriptions, and whether the system appearance is dark (`BOINK_APPEARANCE`,
     /// the `scheme` step).
     medias: std.ArrayList(Media) = .empty,
+    /// The `notification` subscriptions, and the data (`ID\x00ACTION`) of the clicks not
+    /// yet delivered.
+    click_subs: std.ArrayList(ClickSub) = .empty,
+    clicks: std.ArrayList([]u8) = .empty,
     /// The mounted `title` subscriptions in SUB order.
     titles: std.ArrayList(TitleSub) = .empty,
     /// The title that stopped last in this batch keeps its place: the title that starts next takes it.
@@ -807,6 +817,7 @@ const Sink = struct {
         // Last: the `media` reports of the batch's new subscriptions and of a changed appearance
         // (each is a turn of its own, with its own sync).
         defer s.reportMedia();
+        defer s.deliverClicks();
         defer s.settleSurfaces();
         defer if (s.anim_on) s.afterBatch();
         var rn: usize = 0;
@@ -843,6 +854,22 @@ const Sink = struct {
                 i = 0;
             } else {
                 _ = s.medias.orderedRemove(i);
+            }
+        }
+    }
+
+    /// Give each kept click to each `notification` subscription; with none mounted, keep them.
+    fn deliverClicks(s: *Sink) void {
+        while (s.clicks.items.len > 0 and s.click_subs.items.len > 0) {
+            // Taken off first: the turn's sync comes back here.
+            const data = s.clicks.orderedRemove(0);
+            defer gpa.free(data);
+            var i: usize = 0;
+            while (i < s.click_subs.items.len) : (i += 1) {
+                const sub = s.click_subs.items[i];
+                if (boink_engine_fire(sub.block, sub.index, data.ptr, data.len) == 0) continue;
+                s.calls += boink_engine_test_calls();
+                s.sync();
             }
         }
     }
@@ -941,6 +968,8 @@ const Sink = struct {
                 const kind = S.s1(arena, op);
                 if (std.mem.eql(u8, kind, "media")) {
                     s.medias.append(gpa, .{ .block = op.block, .index = op.c, .app_state = std.mem.startsWith(u8, S.s2(arena, op), "app-state\n") }) catch oom();
+                } else if (std.mem.eql(u8, kind, "notification")) {
+                    s.click_subs.append(gpa, .{ .block = op.block, .index = op.c }) catch oom();
                 } else if (std.mem.eql(u8, kind, "title")) {
                     const t: TitleSub = .{ .block = op.block, .index = op.c, .text = gpa.dupe(u8, S.s2(arena, op)) catch oom() };
                     if (s.title_gone) |i| {
@@ -974,6 +1003,10 @@ const Sink = struct {
             },
             ops.UNSUB => {
                 s.subs -= 1;
+                for (s.click_subs.items, 0..) |c, i| if (c.block == op.block and c.index == op.c) {
+                    _ = s.click_subs.orderedRemove(i);
+                    break;
+                };
                 for (s.medias.items, 0..) |m, i| if (m.block == op.block and m.index == op.c) {
                     _ = s.medias.orderedRemove(i);
                     break;
@@ -4032,6 +4065,20 @@ fn hostEvent(s: *Sink, name: []const u8, data: []const u8) Bad!void {
         if (std.mem.eql(u8, head, known)) break;
     } else return failf("the test host has no event \"{s}\"", .{head});
     if (std.mem.eql(u8, head, "media")) return mediaEvent(s, data);
+    if (std.mem.eql(u8, head, "notification-click")) return clickEvent(s, data);
+}
+
+/// `host-event "notification-click" "ID"` or `"ID\tACTION"`: the user clicks the
+/// notification `ID`, or its action.
+fn clickEvent(s: *Sink, data: []const u8) Bad!void {
+    if (s.clicks.items.len == MAX_KEPT_CLICKS) return failf("the host keeps at most {d} clicks", .{MAX_KEPT_CLICKS});
+    const tab = std.mem.indexOfScalar(u8, data, '\t');
+    const id = data[0 .. tab orelse data.len];
+    const action = if (tab) |t| data[t + 1 ..] else "";
+    const click = std.mem.concat(gpa, u8, &.{ id, "\x00", action }) catch oom();
+    s.clicks.append(gpa, click) catch oom();
+    s.resetCounts();
+    s.deliverClicks();
 }
 
 /// `host-event "media" "FEATURE VALUE"`: a change of a system setting.
