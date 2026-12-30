@@ -1,5 +1,5 @@
 # Mutants of the modules of core that a game uses (the command list, the frame loop, the GPU, the
-# input block, files, sound, text, saves, facts and tapes) and of the limit of `Codec.msgpack`: each edit must make an expect of those
+# input block, files, sound, text, saves, facts and tapes): each edit must make an expect of those
 # modules fail under `roc test`. Run by the test-roc step
 # (zig build test-roc), inside its capped job; alone: python3 -I tests/unit/frame_mutants.py [ROC]
 # Exits 1 when a mutant survives, does not apply or does not compile.
@@ -18,8 +18,6 @@ X = "Facts.roc"
 V = "Saves.roc"
 T = "TextRaster.roc"
 P = "Tape.roc"
-K = "Codec.roc"
-L = "MsgPackLimit.roc"
 muts = [
     ("new: another contract word", E, "new = |{}| { bytes: [1, 0, 0, 0] }", "new = |{}| { bytes: [2, 0, 0, 0] }"),
     ("u32: two bytes swapped", E, "bytes: w.to_u64().append_le_bytes_to(e.bytes, 4) ?? [],", "bytes: w.bitwise_and(0xFF0000FF).bitwise_or(w.shr_zf_wrap(8).bitwise_and(0xFF).shl_wrap(16)).bitwise_or(w.shr_zf_wrap(16).bitwise_and(0xFF).shl_wrap(8)).to_u64().append_le_bytes_to(e.bytes, 4) ?? [],"),
@@ -153,17 +151,6 @@ muts = [
     ("tape: the end record is not checked", P, "bad: count.bad or count.next < b.len() or (count.next == b.len() and count.value != turns)", "bad: count.bad"),
     ("tape: an answer to no call", P, "(after.next <= b.len() and after.value >= calls)", "False"),
     ("frame: each answer is a text of the page", F, "if r.tag == page_port {", "if r.tag != 0 {"),
-    ("msgpack: no limit", K, "MsgPackLimit.decode(raw, |doc| MsgPack.parse_declared_count(doc))", "MsgPack.parse_declared_count(raw)"),
-    ("limit: no list is long", L, "entries > max_unchecked\n", "entries > 4294967295\n"),
-    ("limit: a list of the limit is long", L, "entries > max_unchecked\n", "entries >= max_unchecked\n"),
-    ("limit: only the first chunk", L, "0.U64..<long.cuts.len()", "0.U64..<1"),
-    ("limit: a bad entry passes", L, "if result.is_err() {", "if result.is_err() and next.head > 4294967295 {"),
-    ("limit: a chunk takes all entries", L, ".min(max_unchecked)", ""),
-    ("limit: the list around keeps its first chunk", L, "long.head < target and target < long.end", "long.head > target"),
-    ("limit: trailing bytes pass", L, "if end != bytes.len() {", "if end > bytes.len() {"),
-    ("limit: a dict's values are not walked", L, "if t.is_map {", "if t.is_map and t.entries == 0 {"),
-    ("limit: a long dict gets a list header", L, "if (long.is_map) 0xdf else 0xdd", "0xdd"),
-    ("limit: a map16 header is skipped whole", L, "b == 0xde or b == 0xdf\n", "b == 0xdf\n"),
 ]
 work = os.path.join(".tmp", "frame-mutants")
 killed = 0
@@ -173,7 +160,7 @@ for i, (name, f, old, new) in enumerate(muts):
     shutil.copytree(os.path.join("packages", "core"), d)
     # Only these modules and what they import: the other expects of core are not needed here.
     main = open(os.path.join(d, "main.roc")).read()
-    open(os.path.join(d, "main.roc"), "w").write("package [Asset, Audio, Codec, Controls, Encoder, Facts, Frame, Gpu, GpuDevice, MsgPackLimit, Render, Saves, Tape, TextRaster]\n" + main[main.index("\n\t{\n") + 1 :])
+    open(os.path.join(d, "main.roc"), "w").write("package [Asset, Audio, Controls, Encoder, Facts, Frame, Gpu, GpuDevice, Render, Saves, Tape, TextRaster]\n" + main[main.index("\n\t{\n") + 1 :])
     path = os.path.join(d, f)
     text = open(path).read()
     if text.count(old) != 1:

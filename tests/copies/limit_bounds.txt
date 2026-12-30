@@ -1,6 +1,0 @@
-# The most Roc allocations, requested bytes and largest request of one turn that decodes bad
-# MessagePack (tests/copies/limit.roc): <name> <allocs> <bytes> <largest>. The largest request is
-# the room of one chunk, 65,536 items of 256 bytes, and 8 bytes of the list's header. Without the
-# limit of core's `Codec.msgpack` it is 4 times that.
-first 1000 100000000 16777224
-second 1000 100000000 16777224

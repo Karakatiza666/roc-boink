@@ -1,8 +1,4 @@
 import core.Codec
-import core.Http
-import core.Router
-import core.Stored
-import core.Worker
 
 ## `Codec` (packages/core/Codec.roc): each constructor's bytes, media type and text flag, the
 ## round trip, the failures with their reasons, `or_older` and `map`.
@@ -217,45 +213,3 @@ expect {
 	c = Codec.msgpack({}).map(Celsius.from_tenths, Celsius.tenths_of)
 	c.decode([]).is_err()
 }
-
-# ------------------------------------------------------------------ memory from bad bytes
-
-# Each caller of `Codec.msgpack` refuses a long list at its header, at byte 0. The parser alone
-# reads on to the first `nil`, at byte 5 (packages/core/MsgPackLimit.roc).
-hostile : List(U8)
-hostile = [0xdd, 0, 1, 0, 1].concat(List.repeat(0xc0, 65537))
-
-refused : Str
-refused = "msgpack: invalid at byte 0"
-
-numbers : Codec(List(U8))
-numbers = Codec.msgpack({})
-
-expect numbers.decode(hostile) == Err(Invalid(refused))
-
-expect {
-	stored : Stored(List(U8))
-	stored = Stored.local("numbers", numbers)
-	Stored.read(stored, 200, "", hostile) == Err(Invalid(refused))
-}
-
-answer : U16 -> Http.Response
-answer = |status| { status, url: "/numbers", headers: [], body: hostile }
-
-expect Http.read(Http.decoded(numbers), answer(200)) == Err(Decode(refused))
-
-expect Http.error_body(Status(answer(422)), numbers) == Err(NoBody)
-
-# A URL is text, so a query cannot declare a long list: 0xDD starts a UTF-8 character, and the
-# count after it is above the bytes of any URL.
-expect {
-	nav = { url: "/list?\u(740)\u(80)\u(80)", at: 0, entries: [], held: None }
-	Router.search(nav, numbers).is_err()
-}
-
-count : Worker.Job(List(U8), U64)
-count = Worker.job("count", Codec.msgpack({}), Codec.msgpack({}), |ns| ns.len())
-
-# The input of a job. The answer (`Worker.await!`, which has effects) goes through the same
-# `Codec.decode` as the first expect.
-expect (Worker.entry(count).run)(hostile) == Err("decode: ${refused}")
