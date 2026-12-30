@@ -4,7 +4,7 @@
 // for each column in template order. `ColumnWidths` and `ColumnHeader` are upstream's
 // `host/elements/ColumnWidths.swift` and `host/elements/ColumnHeader.swift`.
 //
-// Later steps hook in here: the selection model (S19) on `ListBox` (Lists.swift), drag reorder
+// Later steps hook in here: the selection model (S19, done) on `ListBox` (Lists.swift), drag reorder
 // (S20) as the table's drag source in `ListBox`, an outline (S21) and tiles (S22) as views of
 // their own that take `TableColumns` and `ColumnWidths` for their columns.
 
@@ -23,9 +23,22 @@ extension Host {
         if Host.isColumn(n), n.parent?.view is ListBox { markChildren(n) }
     }
 
+    /// A row's `selected` changed (MC-S19): its list shows the app's selection at the batch's
+    /// end (`ListBox.finish`). Called for a row with a view or without one (Applier.swift); not
+    /// when the table gives a row its views (`realize`), as the list read the value then.
+    func rowSelectedTouched(_ n: Node, _ name: String) {
+        guard applying, name == "selected", n.name == Host.elementName("row"), let list = n.parent, let box = list.view as? ListBox else { return }
+        box.usesSelected = true
+        markChildren(list)
+    }
+
     /// The attributes of a table that `applyAttr` does not handle. False: not one of them.
     func applyTableAttr(_ n: Node, _ name: String, _ value: String?) -> Bool {
-        guard n.view is ListBox, name == "sort" || name == "autosave" else { return false }
+        if name == "selected", n.name == Host.elementName("row"), n.parent?.view is ListBox {
+            rowSelectedTouched(n, name)
+            return true
+        }
+        guard n.view is ListBox, ["sort", "autosave", "selection"].contains(name) else { return false }
         // `finish` reads them from the node, after the batch's columns.
         markChildren(n)
         return true
@@ -45,6 +58,15 @@ final class ListTable: NSTableView {
     override func layout() {
         list?.columns?.widths.shareUnlessDragged(in: self)
         super.layout()
+    }
+
+    /// Return or Enter with no modifier activates the selected rows (MC-S19), when one of them
+    /// hears `activate`; any other key is the table's.
+    override func keyDown(with event: NSEvent) {
+        let returnKeys: Set<UInt16> = [36, 76]
+        let plain = event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
+        if returnKeys.contains(event.keyCode), plain, list?.activateSelected() == true { return }
+        super.keyDown(with: event)
     }
 }
 

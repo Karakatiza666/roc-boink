@@ -242,8 +242,9 @@ if [ $mutant = 1 ]; then
 	# `blur-silent` (a field that stops editing sends no `blur`, so it is never touched), and the
 	# input method mutant (MC-S9) `preedit-input` (a preedit sends `input`, so the model has it) and
 	# the recovery sheet mutant (MC-S10) `lost-silent` (a removed composing field loses its text), and
-	# the table mutant (MC-S18) `sort-column` (a header click reports the column after it).
-	for pair in route-dropped:nav:history focus-last:form:invalid blur-silent:form:invalid preedit-input:controls:ime lost-silent:controls:ime sort-column:table:sort; do
+	# the table mutants `sort-column` (MC-S18: a header click reports the column after it) and
+	# `places-unsorted` (MC-S19: `selectionchange` gives the places from the last).
+	for pair in route-dropped:nav:history focus-last:form:invalid blur-silent:form:invalid preedit-input:controls:ime lost-silent:controls:ime sort-column:table:sort places-unsorted:table:select; do
 		m=${pair%%:*} rest=${pair#*:}
 		app=examples/macos/${rest%%:*}/app.roc name=${rest#*:}
 		s=examples/macos/${rest%%:*}/specs/$name.scm

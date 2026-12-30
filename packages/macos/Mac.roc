@@ -263,6 +263,12 @@ Mac :: [].{
 	## order) in a direction. `onsort` gives the `Input.SortEvent` of a header click.
 	SortState : [NoSort, Sorted(Input.SortEvent)]
 
+	## How many rows of a `<list>` the user may select: none, one (`Single`, a list's
+	## default) or several (`Multiple`: Shift and Command clicks, Command-A). The rows that
+	## show as selected are the rows whose `selected` is true; `onselectionchange` gives
+	## the user's change as `Input.Places`.
+	Selection : [NoSelection, Single, Multiple]
+
 	## A standard command of a `<menu-item standard>`: in a context menu or
 	## a menu button the item does it; in the menu bar with an `onclick`,
 	## the app answers the command when no focused text field takes it.
@@ -1510,6 +1516,20 @@ Mac :: [].{
 			_ => { column: 0, direction: Asc }
 		}
 
+	## The wire word of a list's `selection`: `none`, `single` or `multiple`.
+	list_selection_word : Mac.Selection -> Str
+	list_selection_word = |selection|
+		match selection {
+			NoSelection => "none"
+			Single => "single"
+			Multiple => "multiple"
+		}
+
+	## The `Input.Places` of a list's `onselectionchange` event: the places of the selected
+	## rows from 0, in order, one space between two (`""`: none is selected).
+	places : Str -> Input.Places
+	places = |word| word.split_on(" ").keep_oks(|p| U64.from_str(p))
+
 	## The wire word of a selection: `selection={{ start, end }}` of a text field or text
 	## area, in Unicode scalars.
 	selection_word : Input.TextSelection -> Str
@@ -1983,6 +2003,9 @@ expect [Shown, Collapsed].map(Mac.pane_opening_word) == ["shown", "collapsed"]
 expect [NoSort, Sorted({ column: 0, direction: Asc }), Sorted({ column: 12, direction: Desc })].map(Mac.sort_state_word) == ["none", "asc:0", "desc:12"]
 expect Mac.sort_event("desc:2") == { column: 2, direction: Desc }
 expect Mac.sort_event("asc:0") == { column: 0, direction: Asc }
+expect [NoSelection, Single, Multiple].map(Mac.list_selection_word) == ["none", "single", "multiple"]
+expect Mac.places("0 5 250") == [0, 5, 250]
+expect Mac.places("") == []
 
 expect [Top, Bottom, Leading, Trailing].map(Mac.edge_word) == ["top", "bottom", "leading", "trailing"]
 

@@ -62,11 +62,11 @@
         .{ .name = "scroll", .attrs = .{ "opening-height", "opening-width", "axis", "spacing", "padding" }, .doc = "an NSScrollView around a stack along its `axis` (vertical by default)" },
         // A table element: each child is one NSTableView row, so each item of an `{#each}`
         // in it is one element (`table`; docs/BOINK_SCHEMA.md 21.3).
-        .{ .name = "list", .attrs = .{ "opening-height", "aria-label", "sort", "autosave" }, .table = true, .doc = "a view-based NSTableView; each child is one row, after its `column` children (a table with a header); sends sort" },
+        .{ .name = "list", .attrs = .{ "opening-height", "aria-label", "sort", "autosave", "selection" }, .table = true, .doc = "a view-based NSTableView; each child is one row, after its `column` children (a table with a header); sends sort and selectionchange" },
         // MC-S18: a column of a table. It has no view: the list makes an NSTableColumn of it, and
         // the children of each row are its cells, in column order.
         .{ .name = "column", .attrs = .{ "title", "text-align", "sortable", "resizable" }, .doc = "one NSTableColumn of its `list`, with a header; a row's children are its cells, one for each column in order; no view" },
-        .{ .name = "row", .attrs = .{ "spacing", "padding", "align" }, .doc = "one table row of a list, laid out as a horizontal stack; sends select" },
+        .{ .name = "row", .attrs = .{ "spacing", "padding", "align", "selected" }, .doc = "one table row of a list, laid out as a horizontal stack; sends select, and activate on a double click or Return" },
         .{ .name = "text", .attrs = .{ "text-style", "font-size", "weight", "design", "color", "overflow", "text-align", "face", "aria-live" }, .doc = "an NSTextField label of its text; `aria-live`: VoiceOver says its new text when it changes" },
         .{ .name = "button", .attrs = .{ "role", "enabled", "bezel", "icon", "title-display", "size", "submit", "aria-label", "tint", "design", "face" }, .doc = "an NSButton titled by its text" },
         // `aria-label` (text, AX4) is the accessible name; it wins over the text, title or symbol.
@@ -400,6 +400,15 @@
             .import = "import macos.Mac",
             .doc = "the window's state at its mount, then each change by the user: `Normal`, `Minimized`, `Zoomed`, `FullScreen`",
         },
+        // MC-S19: the rows the user selected in a list, by place.
+        .{
+            .events = .{"selectionchange"},
+            .tag = "list",
+            .value = "Mac.places({ev})",
+            .value_type = "Input.Places",
+            .import = "import macos.Mac",
+            .doc = "the user changed the selection of the list: the places of all selected rows from 0, in order (a place of a lazy list may be a row that is not mounted); `Lazy.pick(items, places)` gives the items",
+        },
         .{
             .events = .{"selectionchange"},
             .value = "Mac.text_selection({ev})",
@@ -680,6 +689,9 @@
         .{ .name = "sort", .tag = "list", .value = "Mac.sort_state_word({value})", .module = "macos.Mac", .doc = "Mac.SortState: NoSort, Sorted({ column, direction }): the header that shows the sort arrow" },
         .{ .name = "sortable", .tag = "column", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool: a click on the header sends sort (true)" },
         .{ .name = "resizable", .tag = "column", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool: the user can drag the edge of the header (true)" },
+        // MC-S19: the selection model of a list: how many rows, and which rows show as selected.
+        .{ .name = "selection", .tag = "list", .value = "Mac.list_selection_word({value})", .module = "macos.Mac", .words = .{ "none", "single", "multiple" }, .doc = "Mac.Selection: NoSelection, Single, Multiple: how many rows the user may select (Single)" },
+        .{ .name = "selected", .tag = "row", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool: the row shows as selected; the app owns it, and the host writes the table's selection only when it differs" },
         .{ .name = "align", .tag = "row", .value = "Mac.vertical_align_word({value})", .module = "macos.Mac", .words = .{ "top", "center", "bottom", "first-baseline", "fill" }, .doc = "Mac.VerticalAlign: Top, Center, Bottom, FirstBaseline, Fill" },
         .{ .name = "align", .tag = "flow", .value = "Mac.horizontal_align_word({value})", .module = "macos.Mac", .words = .{ "leading", "center", "trailing", "fill" }, .doc = "Mac.HorizontalAlign: Leading, Center, Trailing, Fill (as Leading)" },
         .{ .name = "line-spacing", .value = "U32.to_str({value})", .doc = "U32, points" },

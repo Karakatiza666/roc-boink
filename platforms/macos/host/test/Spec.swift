@@ -758,6 +758,7 @@ extension StepRun {
             let words = try (0..<rest.count).map { try text1(rest, $0) }
             if words == ["sim"] { return }
             if try selectionStep(words) { return }
+            if try selectRowsStep(words) { return }
             if words.count == 3, words[0] == "expect", words[1] == "fork-copies" || words[1] == "job-copies", let want = UInt64(words[2]) {
                 try expectNum(words[1], Int(boink_engine_test_copies(words[1] == "fork-copies" ? 0 : 1)), want)
                 return
@@ -885,6 +886,15 @@ extension StepRun {
             if word == "return" || word == "escape", let editor = host.window.firstResponder as? NSTextView,
                editor.delegate is TokenInput || editor.delegate is EditableLabel {
                 editor.doCommand(by: word == "return" ? #selector(NSResponder.insertNewline(_:)) : #selector(NSResponder.cancelOperation(_:)))
+                RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+                return
+            }
+            // Return at the list of the last row click (MC-S19): the table's key, after the
+            // shortcuts, while no text has the focus.
+            if word == "return", let box = lastList, box.window != nil, !(host.window.firstResponder is NSText) {
+                if !host.hearKey(word, isRepeat: false), let event = StepRun.keyEvent(word, windowNumber: host.window.windowNumber) {
+                    box.table.keyDown(with: event)
+                }
                 RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
                 return
             }
@@ -1112,9 +1122,12 @@ extension StepRun {
                 break
             }
             if verb == "click", n.name == Host.elementName("row"), let box = n.parent?.view as? ListBox {
-                // A click on a table row selects it, as the user does: the table's selection.
-                guard args.isEmpty else { throw Stop.bad }
-                box.select(n)
+                // A click on a table row selects it, as the user does: the table's selection;
+                // `:mods "Shift"` extends it from the last click, `:mods "Primary"` toggles the row.
+                let (i, _, _) = try pointerOptions(args, at: n)
+                guard i.mods & ~3 == 0 else { throw Stop.bad }
+                box.select(n, extend: i.mods & 2 != 0, toggle: i.mods & 1 != 0)
+                lastList = box
                 break
             }
             // Any other element gets the pointer's click (EV7): the pointer moves onto it, goes down and up.
@@ -1212,6 +1225,17 @@ extension StepRun {
                 v = host.onScale(slider.doubleValue, slider, n)
             }
             try send(n, "input", String(Int(v.rounded())))
+        case "dblclick":
+            // A double click on a table row (MC-S19): the click selects it, the table's
+            // `doubleAction` activates it.
+            guard args.isEmpty else { throw Stop.bad }
+            guard n.name == Host.elementName("row"), let box = n.parent?.view as? ListBox, let at = box.index(of: n) else {
+                throw fail("the macOS runner double clicks a list row only, not \(StepRun.tag(n))")
+            }
+            box.select(row: at)
+            lastList = box
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+            if !box.activate(rows: IndexSet(integer: at)) { throw fail("no activate handler on the row") }
         case "check", "uncheck":
             guard args.isEmpty else { throw Stop.bad }
             let want = verb == "check"
@@ -1245,6 +1269,29 @@ extension StepRun {
         }
         probe.reset()
         editor.setSelectedRange(wanted.range(in: editor.string))
+        RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+        return true
+    }
+
+    /// `host "select-rows" "#ID" PLACE...` (MC-S19): the user selects the rows at the places of
+    /// the list `id`, places of a lazy list that are not mounted too, as Command-A or a Shift
+    /// click past the mounted rows does. False for another host line. The linux_host.zig
+    /// `selectRowsStep` twin.
+    func selectRowsStep(_ words: [String]) throws -> Bool {
+        guard words.count >= 2, words[0] == "select-rows" else { return false }
+        let places = try words.dropFirst(2).map { word -> Int in
+            guard let place = Int(word), place >= 0 else { throw Stop.bad }
+            return place
+        }
+        let n = try specOne(SpecLoc(by: .css, name: "css", arg: words[1], nth: nil))
+        guard let box = n.view as? ListBox else { throw fail("\(StepRun.tag(n)) is not a list") }
+        if places.count > 1, n.attrs["selection"] != "multiple" { throw fail("the list takes one selected row (selection is not multiple)") }
+        if let last = places.max(), box.row(ofPlace: last) >= box.table.numberOfRows {
+            throw fail("the list has no place \(last)")
+        }
+        probe.reset()
+        box.select(places: places)
+        lastList = box
         RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
         return true
     }
