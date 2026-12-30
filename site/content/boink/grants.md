@@ -93,11 +93,24 @@ The operations on a stream, a connection, a process or a capture that a granted 
 
 `Grant.guard` is the same pure Roc code on every platform. `Io.restrict` is a different tool: it narrows the `Io` that you give to a library. `Grant` limits the whole app.
 
+## What `boink build` checks
+
+`boink build` reads the built program. It stops with an error in these cases:
+
+| Case | Apps | Services |
+|---|---|---|
+| The app has `grants` and uses a service without its grant | All platforms | `Sqlite`, `Tcp`, `Process`, `Files.remember!`, `Notify`, `Print`, `Js` (web) |
+| The app uses a service that the web platform does not have, with or without `grants` | Web | `Sqlite`, `Tcp`, `Process`, `Files.remember!` |
+
+The other calls, for example HTTP or the clipboard, fail only when the app runs.
+
+For the sandbox of a macOS app, see [App Sandbox](/docs/macos/bundle#app-sandbox).
+
 ## Where grants work
 
 | Part | Status |
 |---|---|
 | `Grant`, `App.grants`, `Grant.check`, `Grant.guard` | In core |
 | The check at start and the guard on host calls in each platform | A later step |
-| `boink build` reads the grants of the app, and refuses a service without its grant | A later step |
-| macOS: the App Sandbox entitlements from the grants | A later step |
+| `boink build` reads the grants of the app, and refuses a service without its grant | In `boink build` and `boink bundle` |
+| macOS: the App Sandbox entitlements from the grants | In `boink bundle` |
