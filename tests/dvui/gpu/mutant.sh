@@ -18,10 +18,11 @@
 # | hidden-runs | a hidden window does not stop the loop | the turns of the hidden window |
 # | throttled-dropped | P's `throttled` does not reach the loop | no stop and retry line |
 # | arrival-waits | no arrival turn while the loop runs | arrival no |
+# | surface-name-freed | the name of a canvas that goes is freed before its last use | the old picture in the canvas that came back, or a crash |
 # | events-to-main | the events of a child window go to the main window | the SDL click in the child window |
 set -u
 muts="shown-early software-always surface-silent display-readback frame-early no-slot-pacing canvas-not-drawn"
-muts="$muts timer-source empty-turn-no-frame hidden-runs throttled-dropped arrival-waits events-to-main"
+muts="$muts timer-source empty-turn-no-frame hidden-runs throttled-dropped arrival-waits events-to-main surface-name-freed"
 if [ "${1:-}" = --list ]; then
 	printf '%s\n' $muts
 	exit 0
@@ -68,6 +69,7 @@ hidden-runs) edit "$L" "c.SDL_WINDOW_OCCLUDED | c.SDL_WINDOW_MINIMIZED | c.SDL_W
 throttled-dropped) edit "$L" "if (Sdl.takeThrottled()) tasks.gameThrottled();" "_ = Sdl.takeThrottled();" ;;
 arrival-waits) edit "$T" "if (mode == .real and gameRunning() and game.vsync.due(now)) return;" "if (mode == .real and gameRunning()) return;" ;;
 events-to-main) edit "$B" "if (self.window == target) {" "if (self.window == target or true) {" ;;
+surface-name-freed) edit "$T" "            known = k.name;" "            gpa.free(k.name); known = null;" ;;
 	esac
 	n=$((n + 1))
 	timeout 900 "$zig" build -Droc="$roc" -Ddvui -Dgpu -Ddvui-gpu-host="$d/host" dvui-gpu-window --summary none > "$d/out.txt" 2>&1
