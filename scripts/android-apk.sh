@@ -61,7 +61,7 @@ identity() {
 	st=$OUT/store
 	mkdir -p "$STAGE/engine" "$STAGE/../licenses/android-ndk" "$STAGE/host/core/src" "$st"
 	cp platforms/android/apk.sh platforms/android/settings.gradle.kts platforms/android/gradle.properties "$STAGE/"
-	cp platforms/android/LICENSE-APACHE "$STAGE/../"
+	cp platforms/android/LICENSE-APACHE platforms/android/NOTICES.md "$STAGE/../"
 	cp platforms/android/engine/libboink_app.map "$STAGE/engine/"
 	cp -R platforms/android/host/app "$STAGE/host/"
 	cp -R platforms/android/host/core/src/main "$STAGE/host/core/src/"

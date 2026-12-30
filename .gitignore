@@ -48,3 +48,7 @@ platforms/android/build/
 
 .claude/skills/
 .pnpm-store/
+# The licenses that `boink build` puts beside a program built in place.
+/examples/**/licenses/
+/licenses/boink*.md
+/licenses/wgpu-native.md

@@ -123,7 +123,7 @@ has_opus() {
 	[ -n "$(find -L "$ASSETS" -type f -exec env LC_ALL=C grep -laF "$(printf '\216BkOpus\001')" {} +)" ]
 }
 
-# The notices every APK carries as assets/licenses/ (bionic crt BSD-2-Clause, Apache-2.0 of AndroidX); repo or bundle layout.
+# The notices every APK carries as assets/licenses/ (boink.md: the code of the platform, bionic crt BSD-2-Clause, Apache-2.0 of AndroidX); repo or bundle layout.
 # With a libwgpu_native.so in JNI_DIR, also wgpu-native.md (the file next to JNI_DIR).
 notices() { # BUILD_DIR JNI_DIR: prints the asset root
 	d=$1/license-assets/licenses
@@ -132,6 +132,8 @@ notices() { # BUILD_DIR JNI_DIR: prints the asset root
 	for r in "$HERE/../.." "$HERE/.."; do [ -f "$r/licenses/android-ndk/bionic-crt-BSD-2-Clause.txt" ] && break; done || true
 	cp "$r/licenses/android-ndk/bionic-crt-BSD-2-Clause.txt" "$d/" || { echo "apk.sh: no licenses/android-ndk/bionic-crt-BSD-2-Clause.txt" >&2; exit 2; }
 	for a in "$HERE/LICENSE-APACHE" "$HERE/../LICENSE-APACHE"; do [ -f "$a" ] && break; done || true
+	for n in "$HERE/NOTICES.md" "$HERE/../NOTICES.md"; do [ -f "$n" ] && break; done || true
+	cp "$n" "$d/boink.md" || { echo "apk.sh: no NOTICES.md of the platform" >&2; exit 2; }
 	cp "$a" "$d/apache-2.0-androidx.txt" || { echo "apk.sh: no LICENSE-APACHE" >&2; exit 2; }
 	if ls "$2"/*/libwgpu_native.so > /dev/null 2>&1; then
 		cp "$2/../wgpu-native.md" "$d/wgpu-native.md" || { echo "apk.sh: libwgpu_native.so in $2 and no wgpu-native.md next to it" >&2; exit 2; }

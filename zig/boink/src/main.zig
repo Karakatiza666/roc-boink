@@ -1778,7 +1778,7 @@ fn dvuiGpu(ctx: *Ctx, args: []const [:0]const u8) !?u8 {
         try ctx.err.print(ctx.a, "boink: {s} uses core GpuDevice, but there is no {s} in the platform bundle\n", .{ app, m });
         flushErr(ctx);
     }
-    if (r.placed) |p| try Io.File.stdout().writeStreamingAll(ctx.io, try std.fmt.allocPrint(ctx.a, "boink: {s} uses core GpuDevice: wgpu-native and {s} are beside it; ship them with it\n", .{ p, dvuigpum.notices }));
+    if (r.placed) |p| try Io.File.stdout().writeStreamingAll(ctx.io, try std.fmt.allocPrint(ctx.a, "boink: {s} uses core GpuDevice: wgpu-native is beside it, and licenses/{s}; ship them with it\n", .{ p, dvuigpum.notices }));
     return r.code;
 }
 
@@ -1819,7 +1819,7 @@ fn macosGpu(ctx: *Ctx, args: []const [:0]const u8, code: u8) !u8 {
         flushErr(ctx);
         return if (src.bundle) 1 else code;
     }
-    try Io.File.stdout().writeStreamingAll(ctx.io, try std.fmt.allocPrint(ctx.a, "boink: {s} uses core GpuDevice: libboink_gpu.dylib, libwgpu_native.dylib and {s} are beside it; ship them with it\n", .{ exe, macosgpum.notices }));
+    try Io.File.stdout().writeStreamingAll(ctx.io, try std.fmt.allocPrint(ctx.a, "boink: {s} uses core GpuDevice: libboink_gpu.dylib and libwgpu_native.dylib are beside it, and licenses/{s}; ship them with it\n", .{ exe, macosgpum.notices }));
     return code;
 }
 
@@ -1849,12 +1849,17 @@ fn nativeFiles(ctx: *Ctx, args: []const [:0]const u8, code: u8) !u8 {
         try ctx.err.print(ctx.a, "boink: {s} has assets/ and assets of its plugins, and a program reads one folder: build with --output into another folder\n", .{app});
         flushErr(ctx);
     }
+    // The programs of `boink dev` are in .boink, and go to no one.
+    if (r.no_notices and std.mem.indexOf(u8, exe, ".boink/") == null) {
+        try ctx.err.print(ctx.a, "boink: the platform of {s} has no NOTICES.md, so the program has no licenses/boink.md with the licenses of the code in it. The platform of a release has the file: build with it before you give the program to others\n", .{app});
+        flushErr(ctx);
+    }
     if (r.library) |p| {
         var names: []const u8 = "";
         var it = r.parts.iterator();
         while (it.next()) |part| {
             names = try std.fmt.allocPrint(ctx.a, "{s}libboink_{t}, ", .{ names, part });
-            if (part.notices()) |text| names = try std.fmt.allocPrint(ctx.a, "{s}{s}, ", .{ names, text });
+            if (part.notices()) |text| names = try std.fmt.allocPrint(ctx.a, "{s}licenses/{s}, ", .{ names, text });
         }
         try Io.File.stdout().writeStreamingAll(ctx.io, try std.fmt.allocPrint(ctx.a, "boink: {s} uses libraries of boink: {s}and the assets are beside it; ship them with it\n", .{ p, names }));
     }
@@ -2112,7 +2117,9 @@ fn writeSite(ctx: *Ctx, plan: SitePlan, code: u8) !u8 {
         try ctx.err.appendSlice(ctx.a, one.messages);
         if (one.errors > 0) return 1;
         const file = try std.fs.path.join(ctx.a, &.{ plan.app_dir, ctx.web.path });
-        try writeOutput(ctx, plan.app_dir, std.fs.path.dirname(ctx.web.path) orelse "", name, &.{.{ .path = std.fs.path.basename(ctx.web.path), .data = one.files[0].data }});
+        const files = try ctx.a.dupe(sitem.File, one.files);
+        files[0].path = std.fs.path.basename(ctx.web.path);
+        try writeOutput(ctx, plan.app_dir, std.fs.path.dirname(ctx.web.path) orelse "", name, files);
         flushErr(ctx);
         try Io.File.stdout().writeStreamingAll(ctx.io, try sitem.singleSummary(ctx.a, file, one.files[0].data.len));
         return code;
@@ -5298,6 +5305,7 @@ test {
     _ = @import("macosgpu.zig");
     _ = @import("media.zig");
     _ = @import("dvuigpu.zig");
+    _ = @import("notices.zig");
     _ = @import("dvuidev.zig");
     _ = @import("packlook.zig");
     _ = @import("known.zig");

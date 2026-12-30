@@ -1150,12 +1150,12 @@ bundle_media() { # exe dir
 	local texts=${MEDIA_DIR:-zig-out/media}/aarch64-macos
 	uses_media "$1" || return 0
 	media_libs "$2/Contents/Frameworks" || return 1
-	mkdir -p "$2/Contents/Resources"
+	mkdir -p "$2/Contents/Resources/licenses"
 	if opens_assets "$1"; then
-		packs_lib "$2/Contents/Frameworks" && cp "$texts/PACKS-LICENSES.md" "$2/Contents/Resources/boink-packs.md" || return 1
+		packs_lib "$2/Contents/Frameworks" && cp "$texts/PACKS-LICENSES.md" "$2/Contents/Resources/licenses/boink-packs.md" || return 1
 	fi
 	if opens_audio "$1"; then
-		audio_lib "$2/Contents/Frameworks" && cp "$texts/AUDIO-LICENSES.md" "$2/Contents/Resources/boink-audio.md" || return 1
+		audio_lib "$2/Contents/Frameworks" && cp "$texts/AUDIO-LICENSES.md" "$2/Contents/Resources/licenses/boink-audio.md" || return 1
 	fi
 }
 
@@ -1170,11 +1170,13 @@ bundle() { # app
 	mkdir -p "$dir/Contents/MacOS" "$dir/Contents/Resources"
 	cp "$exe" "$dir/Contents/MacOS/$name"
 	cp -R "$src" "$dir/Contents/Resources/assets"
+	mkdir "$dir/Contents/Resources/licenses"
+	cp platforms/macos/NOTICES.md "$dir/Contents/Resources/licenses/boink.md"
 	if uses_gpu "$exe"; then
 		local lic=${GPU_LICENSES:-${GPU_DIR:-zig-out/macos-gpu}/THIRD_PARTY_LICENSES.md}
 		[ -f "$lic" ] || { echo "macos: $app uses core GpuDevice: no $lic (zig build -Dgpu macos-gpu, or GPU_LICENSES)" >&2; return 1; }
 		gpu_libs "$dir/Contents/Frameworks"
-		cp "$lic" "$dir/Contents/Resources/wgpu-native.md"
+		cp "$lic" "$dir/Contents/Resources/licenses/wgpu-native.md"
 	fi
 	bundle_media "$exe" "$dir" || return 1
 	# The icon: the sizes of an .iconset from the 1024 px PNG, then iconutil.

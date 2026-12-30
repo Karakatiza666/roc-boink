@@ -84,6 +84,8 @@ mac = open("platforms/macos/THIRD_PARTY_LICENSES.md").read()
 for p in ("licenses/joy/LICENSE", "licenses/boink/", "zig-LICENSE", "musl-COPYRIGHT", "llvm-LICENSE.TXT"):
     if p not in mac:
         bad.append(f"platforms/macos/THIRD_PARTY_LICENSES.md does not name {p}")
+if subprocess.run([sys.executable, "-I", "scripts/app-notices.py", "--check"]).returncode:
+    bad.append("a NOTICES.md of a platform is old: python3 -I scripts/app-notices.py --write")
 for b in bad:
     print("licenses-check:", b, file=sys.stderr)
 sys.exit(1 if bad else 0)
