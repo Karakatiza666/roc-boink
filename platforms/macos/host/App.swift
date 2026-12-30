@@ -1,6 +1,6 @@
 // From roc-native-macos 1b4142f6f5ceea9915662bfb3568bdb12b0230c9, UPL 1.0 (see platforms/macos/LICENSE-UPL)
-// The application: one window hosting one engine instance (A1), a menu with Quit, and
-// the window sized again when its screen changes (A2).
+// The application: one window hosting one engine instance (A1), the standard menu bar
+// (Menus.swift), and the window sized again when its screen changes (A2).
 //
 // Changed from upstream host/App.swift: no Reload (decision O6: no Command-R reload), no
 // `ROC_APPEARANCE` (step M20), no spec run (step M3), no benchmark (step M17); the engine
@@ -101,38 +101,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationWillTerminate(_ note: Notification) { host?.stop() }
 }
 
-/// The standard Edit menu. Each item has a nil target, so AppKit sends the action down the
-/// responder chain and the focused text field or text view handles it.
-private func editMenuItem() -> NSMenuItem {
-    let edit = NSMenu(title: "Edit")
-    edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
-    let redo = edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "z")
-    redo.keyEquivalentModifierMask = [.command, .shift]
-    edit.addItem(.separator())
-    edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-    edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-    edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-    edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
-    let item = NSMenuItem(title: "Edit", action: nil, keyEquivalent: "")
-    item.submenu = edit
-    return item
-}
-
 @main
 struct Main {
     static func main() {
         let app = NSApplication.shared
         app.setActivationPolicy(.regular)
-        let menu = NSMenu()
-        let item = NSMenuItem()
-        item.submenu = NSMenu()
-        item.submenu?.addItem(withTitle: "Quit \(ProcessInfo.processInfo.processName)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        menu.addItem(item)
-        menu.addItem(editMenuItem())
         let delegate = AppDelegate()
-        // The Go menu of the router (Router.swift): Back and Forward, enabled from the history.
-        menu.addItem(delegate.goMenuItem())
-        app.mainMenu = menu
+        Menus.installStandardBar(delegate: delegate)
         app.delegate = delegate
         app.run()
     }
