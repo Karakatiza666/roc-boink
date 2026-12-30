@@ -102,8 +102,9 @@ extension Host {
         var found: NSView?
         root.walk { n in
             guard let view = n.view, found == nil || last, Host.matches(n, selector) else { return }
-            // A text area's text view is in its scroll view.
-            let target = (view as? NSScrollView)?.documentView ?? view
+            // A text area's text view is in its scroll view, a swapping secure field's field in
+            // its container.
+            let target = (view as? NSScrollView)?.documentView ?? (view as? SecureField)?.field ?? view
             if target.acceptsFirstResponder { found = target }
         }
         if let found { _ = window.makeFirstResponder(found) }

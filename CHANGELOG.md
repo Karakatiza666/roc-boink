@@ -1,5 +1,9 @@
 ## Unreleased
 
+### Added
+
+- macOS: `<text-field>` has `secure` (no value, or a `Bool` in braces, so a "Show password" box needs no `{#if}`) and `autofill` (`Mac.Autofill`), as on mobile. A secure field's text is masked in the transcript of the Swift step mode. Example: `examples/macos/controls`.
+
 ### Fixed
 
 - Web: on a busy page, a vsync turn of `App.game` could have an earlier time than the arrival turn before it. Its `gap_ns` then was a huge number, and an app that added it to a clock stopped with "Integer addition overflowed". The time of a turn now never goes back.

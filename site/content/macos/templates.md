@@ -48,6 +48,18 @@ Attributes with braces take Roc values, and the compiler checks their types. Eve
 | `align` | In a `vstack`: `Leading`, `Center`, `Trailing`, `Fill`. In an `hstack`: `Top`, `Center`, `Bottom`, `FirstBaseline`, `Fill` |
 | `text-style` | `LargeTitle`, `Title1`, `Headline`, `Body`, `Caption1` and the other macOS text styles |
 | `color`, `fill` | System colors such as `Label`, `SecondaryLabel`, `Accent`, or `Adaptive({ light, dark })` |
+| `secure` | On a `text-field`: no value, or a `Bool` in braces. The text is hidden |
+| `autofill` | On a `text-field`: `Username`, `Password`, `NewPassword`, `OneTimeCode`, `Email`, `Name`, `Phone` |
+
+### Passwords
+
+```boink
+<text-field secure autofill={Password} placeholder="Password" bind:value={password} />
+<text-field secure={!show} autofill={NewPassword} bind:value={new_password} />
+<checkbox title="Show password" bind:checked={show} />
+```
+
+`secure` with no value makes a secure field. `secure={Bool}` hides or shows the text of one field. The text, the caret and the focus stay. The names are those of the [mobile](/docs/mobile/controls) `text-field`.
 
 ## Binds
 

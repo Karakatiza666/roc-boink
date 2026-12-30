@@ -161,6 +161,10 @@ Mac :: [].{
 	## How a text field is drawn (NSTextField.BezelStyle).
 	FieldBezel : [Square, Rounded]
 
+	## What a text field holds, so the system can offer to fill it
+	## (NSTextContentType).
+	Autofill : [Username, Password, NewPassword, OneTimeCode, Email, Name, Phone]
+
 	## A modifier key of a shortcut.
 	Modifier : [Control, Option, Shift, Command]
 
@@ -1077,6 +1081,19 @@ Mac :: [].{
 			Rounded => "rounded"
 		}
 
+	## The wire word of an autofill hint.
+	autofill_word : Mac.Autofill -> Str
+	autofill_word = |hint|
+		match hint {
+			Username => "username"
+			Password => "password"
+			NewPassword => "new-password"
+			OneTimeCode => "one-time-code"
+			Email => "email"
+			Name => "name"
+			Phone => "phone"
+		}
+
 	# --- Drawing encoders (upstream `Ui.roc`; docs/architecture.adoc of upstream, "Drawing surfaces") ---
 
 	## A surface's `space`: `points` or `fit WIDTH HEIGHT`.
@@ -1385,6 +1402,12 @@ expect {
 	cases : List(Mac.Shortcut)
 	cases = [Cmd(N), CmdShift(Z), Plain(Escape), With([Command, Control, Option], PageDown), With([], Digit1)]
 	Mac.keys_word(cases) == "cmd+n shift+cmd+z escape ctrl+option+cmd+page-down 1"
+}
+
+## The autofill words are those of the schema's `autofill` and of mobile's.
+expect {
+	[Mac.autofill_word(Username), Mac.autofill_word(Password), Mac.autofill_word(NewPassword), Mac.autofill_word(OneTimeCode), Mac.autofill_word(Email), Mac.autofill_word(Name), Mac.autofill_word(Phone)]
+		== ["username", "password", "new-password", "one-time-code", "email", "name", "phone"]
 }
 
 ## A scene's marks in their grammar (upstream's expect of `scene_text`).
