@@ -2843,6 +2843,12 @@ fn addDvui(b: *std.Build, roc: []const u8) DvuiOptions {
         if (engine_last != engine_step) t.step.dependOn(engine_last);
         engine_last = &t.step;
     }
+    // The headers of pictures from outside an app.
+    const picture_unit = b.addRunArtifact(b.addTest(.{ .name = "dvui-picture", .root_module = b.createModule(.{
+        .root_source_file = b.path("platforms/dvui/host/picture.zig"),
+        .target = b.graph.host,
+    }) }));
+    engine_step.dependOn(&picture_unit.step);
     const host_obj = b.addObject(.{ .name = "dvui-host", .root_module = b.createModule(.{
         .root_source_file = b.path("platforms/dvui/host/main.zig"),
         .target = target,
@@ -3142,6 +3148,7 @@ fn addDvuiGpuWindow(b: *std.Build, roc: []const u8, with_dvui: bool, target: std
         .{ "canvas", "tests/dvui/apps/gpu_canvas.roc", false },
         .{ "plain-canvas", "tests/dvui/apps/gpu_canvas.roc", true },
         .{ "loop", "tests/dvui/apps/gpu_loop.roc", false },
+        .{ "odd-images", "tests/dvui/apps/odd_images.roc", false },
     }) |a| {
         const host_lib = if (a[2]) plain.lib else g.lib;
         const host_sdl = if (a[2]) plain.sdl else g.sdl;
@@ -3166,6 +3173,7 @@ fn addDvuiGpuWindow(b: *std.Build, roc: []const u8, with_dvui: bool, target: std
         cc.addArgs(&.{ "-lm", "-ldl", "-lpthread" });
     }
     for ([_][]const u8{ "run.sh", "counter.txt", "windows.txt", "canvas.txt", "loop.txt", "loop.png", "plain.txt", "fail.txt", "pngdiff.py", "counter.png", "counter-2.png", "windows.png", "canvas.png", "canvas-2.png" }) |f| run.addFileInput(b.path(b.fmt("tests/dvui/gpu/{s}", .{f})));
+    run.addFileInput(b.path("tests/dvui/window/odd-images.sh"));
     run.addFileInput(b.path("tests/gpu/x11.sh"));
     if (b.graph.environ_map.get("VK_ICD_FILENAMES") == null and b.graph.environ_map.get("VK_DRIVER_FILES") == null) {
         if (swiftshaderIcd(b)) |icd| run.setEnvironmentVariable("VK_ICD_FILENAMES", icd);
@@ -4125,6 +4133,15 @@ fn addDvuiWindow(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.Bu
         kept.has_side_effects = true;
         kept.stdio = .inherit;
         walk_step.dependOn(&kept.step);
+
+        // Pictures with odd headers do not stop the app.
+        const odd_app = link.app(b, roc, "offscreen", .{ .name = "odd_images", .src = "tests/dvui/apps/odd_images.roc" }, host_lib, sdl, ft_lib, ak_lib, quitstore.build);
+        const odd = b.addSystemCommand(&.{ "sh", "tests/dvui/window/odd-images.sh" });
+        odd.addFileArg(odd_app.exe);
+        odd.addFileInput(b.path("tests/dvui/window/odd-images.sh"));
+        odd.has_side_effects = true;
+        odd.stdio = .inherit;
+        walk_step.dependOn(&odd.step);
     }
 
     // dvui-test-window: tests/dvui/window/run.sh with the linked apps.

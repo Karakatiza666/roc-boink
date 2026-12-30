@@ -123,6 +123,12 @@ pub fn startGpu(app: []const u8, latency: u8, boot: *const fn () ?*anyopaque) ?u
     return null;
 }
 
+/// The most pixels of a side of a texture of the device; null before `startGpu`.
+pub fn maxTextureSide() ?u32 {
+    const d = (service orelse return null).device() orelse return null;
+    return d.limits.maxTextureDimension2D;
+}
+
 /// The loop waits for a record that P is done with (a `frame!` not yet shown).
 var wake_wanted = std.atomic.Value(bool).init(false);
 /// The SDL event type of that wake (`SDL_RegisterEvents`).

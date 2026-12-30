@@ -119,6 +119,7 @@ const checks = @import("checks.zig");
 const windows = @import("windows.zig");
 /// Slider points, file drops (batch 3B).
 const widgets = @import("widgets.zig");
+const picture = @import("picture.zig");
 /// The clipboard and the file choosers for tasks (batch 3C).
 const oshooks = @import("oshooks_sdl.zig");
 /// Window focus, appearance and quit subscriptions (widgets 3).
@@ -742,6 +743,7 @@ pub fn run(args_in: []const []const u8) u8 {
     if (comptime gpu_host) {
         Sdl.check = st.check;
         if (Sdl.startGpu(title, latency, &tasks.gpuBoot)) |code| return code;
+        if (Sdl.maxTextureSide()) |side| picture.max_side = @min(picture.max_side, side);
     }
     st.back = Sdl.initWindow(.{
         .io = st.threaded.io(),
