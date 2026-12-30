@@ -616,7 +616,7 @@ fn readOsMotion() void {
 }
 
 /// Widgets 3: the app is about to end (`reason`: `system`, `window`): every `on_quit`
-/// runs once (its write is applied; tasks it starts are canceled by the exit as any).
+/// runs once. Its write is applied; a task that it starts takes its first step in `tasks.shutdown`.
 fn quitSubs(reason: []const u8) void {
     if (st.quit_sent) return;
     st.quit_sent = true;

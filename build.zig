@@ -4116,6 +4116,15 @@ fn addDvuiWindow(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.Bu
         no_law.has_side_effects = true;
         no_law.stdio = .inherit;
         walk_step.dependOn(&no_law.step);
+
+        // A store that a handler starts just before the exit is in the file.
+        const quitstore = link.app(b, roc, "offscreen", .{ .name = "quitstore", .src = "tests/dvui/apps/quitstore.roc" }, host_lib, sdl, ft_lib, ak_lib, ticks.build);
+        const kept = b.addSystemCommand(&.{ "sh", "tests/dvui/window/quitstore.sh" });
+        kept.addFileArg(quitstore.exe);
+        kept.addFileInput(b.path("tests/dvui/window/quitstore.sh"));
+        kept.has_side_effects = true;
+        kept.stdio = .inherit;
+        walk_step.dependOn(&kept.step);
     }
 
     // dvui-test-window: tests/dvui/window/run.sh with the linked apps.
