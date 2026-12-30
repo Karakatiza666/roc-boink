@@ -1,6 +1,6 @@
 #!/bin/sh
 # dvui-gpu-window: the DVUI GPU host (window-gpu) with no display of the machine.
-# Usage: run.sh LIBWGPU COUNTER WINDOWS CANVAS PLAIN_CANVAS LOOP. The Vulkan ICD: VK_ICD_FILENAMES.
+# Usage: run.sh LIBWGPU COUNTER WINDOWS CANVAS PLAIN_CANVAS LOOP ODD_IMAGES. The Vulkan ICD: VK_ICD_FILENAMES.
 #
 # | Run | Video | Checks |
 # | --- | --- | --- |
@@ -12,12 +12,13 @@
 # | frame loop, one record held back | P reports `throttled`: the loop stops, retries and goes on |
 # | frame loop | x11: the turns advance on a real swapchain |
 # | canvas on the plain `window` host | offscreen | GPU kinds answer status 3 with the cause |
+# | odd pictures | offscreen | a picture over the limit of the device, or with an odd header, leaves the rest of the window (tests/dvui/window/odd-images.sh) |
 # | 5 failed starts | offscreen, dummy | the exact stderr line, exit code 1, no window |
 # | counter | x11 (an Xvfb of tests/gpu/x11.sh) | a real swapchain, its screenshot against the golden |
 #
 # UPDATE=1 writes the goldens from this run.
 abs() { case $1 in /*) echo "$1" ;; *) echo "$PWD/$1" ;; esac; }
-WGPU=$(abs "$1") COUNTER=$(abs "$2") WINDOWS=$(abs "$3") CANVAS=$(abs "$4") PLAIN=$(abs "$5") LOOP=$(abs "$6")
+WGPU=$(abs "$1") COUNTER=$(abs "$2") WINDOWS=$(abs "$3") CANVAS=$(abs "$4") PLAIN=$(abs "$5") LOOP=$(abs "$6") ODD=$(abs "$7")
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../../.." && pwd)
 DIR=$ROOT/.tmp/dvui-gpu
@@ -54,6 +55,8 @@ app() {
 shot() {
 	env UPDATE="${UPDATE:-}" python3 -I "$HERE/pngdiff.py" "$SCREENS/$1" "$HERE/${2:-$1}" || bad "screenshot $1"
 }
+
+BOINK_GPU_FALLBACK=1 BOINK_WGPU_LIB="$WGPU" sh "$HERE/../window/odd-images.sh" "$ODD" || bad "odd pictures"
 
 app counter "$COUNTER" "$HERE/counter.txt" offscreen
 shot counter.png
