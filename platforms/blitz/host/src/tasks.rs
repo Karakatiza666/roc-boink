@@ -2399,13 +2399,12 @@ pub fn call(kind: u32, num: u64, a: &mut Args) -> Answer {
         140..=142 => job_call(i, kind, num, a),
         120..=138 => gpu_call(i, kind, num, a),
         150..=152 => service_call(i, kind, num, a),
-        // The other GPU kinds (GPU2) and the other Worker kinds: not on this host yet (status 3).
-        139 | 143..=149 | 153..=159 => answer(3, 0, b"not on blitz", b""),
         // Core `Print`.
         186 | 187 => answer(3, 0, b"print: not on Blitz", b""),
         _ => {
+            // A kind with no service here answers 3 (`NotHere`), never 0.
             note(format!("t{serial} kind {kind}: unknown"));
-            answer(0, 0, b"unknown host operation", b"")
+            answer(3, 0, b"not on blitz", b"")
         }
     }
 }
@@ -3007,7 +3006,7 @@ pub fn ws_call(kind: u32, conn: u64, num: u64, a: &mut Args) -> Answer {
             }
             answer(200, 0, b"", b"")
         }
-        _ => answer(0, 0, b"unknown WebSocket operation", b""),
+        _ => answer(3, 0, b"unknown WebSocket operation", b""),
     }
 }
 
@@ -3105,7 +3104,7 @@ fn ws_call_real(kind: u32, conn: u64, num: u64, a: &mut Args) -> Answer {
         25 => res_answer(hostio::ws::close(conn, u16::try_from(num).unwrap_or(0), &a.body())),
         26 | 27 => res_answer(hostio::ws::ping(conn, kind == 27, a.body())),
         28 => res_answer(hostio::ws::buffered(conn)),
-        _ => answer(0, 0, b"unknown WebSocket operation", b""),
+        _ => answer(3, 0, b"unknown WebSocket operation", b""),
     }
 }
 
@@ -3565,7 +3564,7 @@ fn real_res_call(i: *mut Info, kind: u32, num: u64, a: &mut Args) -> Answer {
             };
             answer(if ok { 200 } else { 3 }, 0, b"", b"")
         }
-        _ => answer(0, 0, b"unknown host operation", b""),
+        _ => answer(3, 0, b"not on blitz", b""),
     }
 }
 
@@ -3601,7 +3600,7 @@ fn res_call(i: *mut Info, kind: u32, num: u64, a: &mut Args) -> Answer {
         51 => spawn_call(i, a),
         52 | 55 => proc_wait(i, kind, num, a),
         53 | 54 | 56 => proc_ctl(i, kind, num),
-        _ => answer(0, 0, b"unknown host operation", b""),
+        _ => answer(3, 0, b"not on blitz", b""),
     }
 }
 

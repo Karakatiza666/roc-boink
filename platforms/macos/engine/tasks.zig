@@ -823,12 +823,12 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
         // GPU kinds of stage 1 (GPU14, GPU15): Android and macOS.
         // 136 `Gpu.submit!` and `Gpu.send!`, 137 `Gpu.limits!` and 138 `Gpu.wait!` go with them.
         120...131, 136...138 => return if (gpu_on) gpuCall(i, kind, num, text, body) else answer(3, 0, not_here),
-        // The rest of the GPU and Worker range (GPU2): no path on this host yet (status 3).
-        132...135, 139, 144...149, 153...159 => return answer(3, 0, not_here),
+        // No standard input in an app: end of input (status 0, as on the web).
+        10 => return answer(0, 0, ""),
         else => {
-            // Files and storage: M11 and M13.
-            note("t{d} kind {d}: not on this host yet", .{ i.serial, kind });
-            return answer(0, 0, if (builtin.abi.isAndroid()) "not on the Android host yet" else "not on the macOS host yet");
+            // A kind with no service here answers 3 (`NotHere`), never 0.
+            note("t{d} kind {d}: not on this host", .{ i.serial, kind });
+            return answer(3, 0, not_here);
         },
     }
 }
