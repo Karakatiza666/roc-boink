@@ -151,7 +151,8 @@ boink_acts_with! = |boink_i, boink_m, boink_env, boink_d, _boink_ev, boink_ctx|
 		# Files.boink:29:54 click, item
 		0 => {
 			var $boink_m = boink_m
-			boink_ctx.run!(|io| open!(boink_item_0($boink_m, boink_env, boink_d).path, io))
+			boink_r1 = boink_item_0($boink_m, boink_env, boink_d).path
+			boink_ctx.run!(|io| open!(boink_r1, io))
 			$boink_m
 		}
 		# Files.boink:32:29 click, item

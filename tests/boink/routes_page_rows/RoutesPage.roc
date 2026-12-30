@@ -121,7 +121,8 @@ boink_acts_with! = |boink_i, boink_step, boink_props, boink_m, boink_env, boink_
 		# RoutesPage.boink:30:52 click, item
 		0 => {
 			var $boink_m = boink_m
-			boink_ctx.run!(boink_at_0(boink_props, boink_env, boink_d, |io, w| pick!(boink_item_0(boink_step, boink_props, $boink_m, boink_env, boink_d).id, io, w)))
+			boink_r1 = boink_item_0(boink_step, boink_props, $boink_m, boink_env, boink_d).id
+			boink_ctx.run!(boink_at_0(boink_props, boink_env, boink_d, |io, w| pick!(boink_r1, io, w)))
 			$boink_m
 		}
 		# RoutesPage.boink:31:54 click, item
@@ -129,7 +130,8 @@ boink_acts_with! = |boink_i, boink_step, boink_props, boink_m, boink_env, boink_
 			var $boink_m = boink_m
 			{
 				$boink_m = boink_over_1(boink_step, boink_props, $boink_m, boink_env, boink_d, |r| { ..r, on: !r.on })
-				boink_ctx.run!(boink_at_1(boink_props, boink_env, boink_d, |io, w| keep!(boink_item_1(boink_step, boink_props, $boink_m, boink_env, boink_d).id, io, w)))
+				boink_r1 = boink_item_1(boink_step, boink_props, $boink_m, boink_env, boink_d).id
+				boink_ctx.run!(boink_at_1(boink_props, boink_env, boink_d, |io, w| keep!(boink_r1, io, w)))
 			}
 			$boink_m
 		}
