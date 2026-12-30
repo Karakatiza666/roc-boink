@@ -653,8 +653,10 @@ fn noEngineHint(sc: *const Schema, a: Allocator, prefix: []const u8) ![]const u8
 /// (a pass prefix's arg too: `hover:bg`) and each `on<event>` must be in the schema. Not on a
 /// component or a `<boink:*>` node, whose names are their own.
 fn checkVocab(sc: *const Schema, a: Allocator, src: []const u8, el: *const parse.Element, diag: *Diag) E!void {
-    if (!sc.closed) return;
     const tag = el.tag.text(src);
+    if (sc != &schemam.dvui and std.mem.eql(u8, tag, "code_editor"))
+        return diag.report(el.tag.start, "UNKNOWN ELEMENT", "`<code_editor>` is an element of the dvui target. In HTML write `<textarea wrap=\"off\" value={{text}} oninput={{|new| ...}}>`: `Editor.change(text, new)` of core `Editor` is the edit, for `Editor.History`.", .{});
+    if (!sc.closed) return;
     if (scopem.isComponentTag(tag) or std.mem.startsWith(u8, tag, "boink:")) return;
     const e = sc.element(tag) orelse {
         var names: std.ArrayList([]const u8) = .empty;
@@ -22002,7 +22004,7 @@ test "targets (T6): a closed vocabulary; an unknown element, attribute or event 
         .{ .body = "<window><button onkeyup={|_| n = 1}>x</button></window>", .title = "UNKNOWN EVENT", .text = "`onkeyup`: the dvui target sends no event `keyup`. The events are the `events` list of the dvui schema.", .at = "onkeyup" },
         .{ .body = "<window><label style:color={s}>x</label></window>", .title = "UNKNOWN DIRECTIVE", .text = "`style:color`: there is no directive `style:`.", .at = "style:", .html = false },
         // T8: a `bind:` on an element with no entry names the elements that have it.
-        .{ .body = "<window><label bind:value={s}>x</label></window>", .title = "BIND", .text = "`bind:value`: `<label>` has no `bind:` entry in the dvui target. `bind:value` is on `<text_input>`, `<text_area>` and `<slider>`.", .at = "bind:", .html = false },
+        .{ .body = "<window><label bind:value={s}>x</label></window>", .title = "BIND", .text = "`bind:value`: `<label>` has no `bind:` entry in the dvui target. `bind:value` is on `<text_input>`, `<text_area>`, `<code_editor>` and `<slider>`.", .at = "bind:", .html = false },
         .{ .body = "<window><label bind:open={s}>x</label></window>", .title = "BIND", .text = "`bind:open`: `<label>` has no `bind:` entry in the dvui target. The dvui target has no `bind:open`.", .at = "bind:", .html = false },
     };
     for (cases) |c| {
@@ -22022,6 +22024,14 @@ test "targets (T6): a closed vocabulary; an unknown element, attribute or event 
             var dh: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
             _ = try compile(a, src, .{ .file = "M.boink", .module = "M" }, &dh);
         }
+    }
+    // The other targets name what to write in place of DVUI's code editor.
+    for ([_]*const schemam.Schema{ &schemam.html, &schemam.macos }) |sc| {
+        const src = head ++ "<code_editor bind:value={s} />";
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        try std.testing.expectError(error.Reported, compile(a, src, .{ .file = "M.boink", .module = "M", .schema = sc }, &d));
+        try std.testing.expectEqualStrings("UNKNOWN ELEMENT", d.items.items[0].title);
+        try std.testing.expect(std.mem.indexOf(u8, d.items.items[0].body, "`<textarea wrap=\"off\"") != null);
     }
     // AX4: `label` on an element that takes `aria-label` suggests it (macos).
     for ([_][2][]const u8{ .{ "asset-image", "<vstack><asset-image asset=\"a.png\" label=\"A\" /></vstack>" }, .{ "surface", "<vstack><surface label=\"Plot\" scene={[]} /></vstack>" } }) |c| {

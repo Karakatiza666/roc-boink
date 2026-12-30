@@ -92,6 +92,9 @@ Editor :: [].{
 		## a word, and so are letters deleted one after the other.
 		push : Editor.History, Editor.Edit -> Editor.History
 		push = |h, edit| {
+			if edit.removed == edit.added {
+				return h
+			}
 			joined = match h.past.last() {
 				Ok(last) if h.open => join(last, edit)
 				_ => Err(Apart)
@@ -223,6 +226,16 @@ expect {
 			forgot = u.history.push({ at: 0, removed: "", added: "x" }).redo("xabc").is_err()
 			u.text == "abc" and u.selection == { anchor: 3, caret: 3 } and again == Ok("a") and forgot
 		}
+		Err(_) => Bool.False
+	}
+}
+
+# An edit that changes nothing is no step: a page can get `input` twice for one change.
+expect {
+	replaced = Editor.change("a 😀", "a 😁")
+	h = Editor.History.new({}).push(replaced).push(Editor.change("a 😁", "a 😁"))
+	match h.undo("a 😁") {
+		Ok(u) => u.text == "a 😀"
 		Err(_) => Bool.False
 	}
 }

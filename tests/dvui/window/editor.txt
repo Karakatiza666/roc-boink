@@ -1,0 +1,6 @@
+# tests/dvui/apps/editor_look.roc, for editor.sh.
+screenshot "@SCREENS@/editor.png"
+click #select
+screenshot "@SCREENS@/editor-selected.png"
+click #dark
+screenshot "@SCREENS@/editor-dark.png"
