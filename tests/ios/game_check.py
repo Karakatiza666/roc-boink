@@ -4,11 +4,12 @@
     python3 -I tests/ios/game_check.py APP OUT_DIR [FINGERS]
 
 APP is `game` (tests/ios/game_tpl), `devices` (tests/macos/devices as an iOS app), `gpu` (tests/android/gpu_tpl) or `kill` (the game
-again: the system ends the process while it writes a save). The app dev.boink.APP is installed. FINGERS: the library of
+again: the system ends the process while it writes a save), and `dots` or `cove`: a game of rocconstein (tests/ios/games.sh). The app dev.boink.APP is installed. FINGERS: the library of
 tests/ios/fingers.m. The probe of Live/Probe.swift runs the steps; the lines of its log and the screenshots are checked."""
 import os
 import random
 import re
+import shutil
 import signal
 import struct
 import subprocess
@@ -39,6 +40,10 @@ class App:
         # When each line came.
         self.times = []
         env = dict(os.environ, SIMCTL_CHILD_BOINK_IOS_PROBE="nav:" + ",".join(steps))
+        self.gates = os.path.abspath(f"{out}/gates")
+        shutil.rmtree(self.gates, ignore_errors=True)
+        os.makedirs(self.gates)
+        env["SIMCTL_CHILD_BOINK_IOS_GATES"] = self.gates
         if fingers:
             env["SIMCTL_CHILD_DYLD_INSERT_LIBRARIES"] = os.path.abspath(fingers)
         self.process = subprocess.Popen(["xcrun", "simctl", "launch", "--console-pty", "--terminate-running-process", "booted", self.id],
@@ -114,6 +119,17 @@ class Picture:
         up = y if self.h < 0 else self.h - 1 - y
         b, g, r = self.d[self.start + up * self.row + x * self.size:][:3]
         return r, g, b
+
+    def points(self, step):
+        return [self.at(x, y) for y in range(0, abs(self.h), step) for x in range(0, self.w, step)]
+
+    def colours(self):
+        return len({(r // 16, g // 16, b // 16) for r, g, b in self.points(8)})
+
+    def unlike(self, other):
+        """The part of the points that differ."""
+        a, b = self.points(4), other.points(4)
+        return sum(max(abs(p - q) for p, q in zip(x, y)) > 24 for x, y in zip(a, b)) / len(a)
 
     def red(self):
         """The number of red pixels."""
@@ -303,8 +319,107 @@ def kill(out, fingers):
         app.end()
 
 
+def held(app, gate, *names):
+    """The pictures at the step `gate`, while the steps of the app wait."""
+    app.wait(rf"\[host\] ios nav soon \d+ gate {gate}: waits", 150)
+    return [app.shot(n) for n in names]
+
+
+def moving(app, gate, first):
+    """New pictures come while the steps wait at the gate. A picture that stands still has no other point."""
+    n, share = 0, 0.0
+    while n < 12 and share < 0.0005:
+        n, share = n + 1, app.shot(gate).unlike(first)
+    check(share >= 0.0005, f"{gate}: the picture moves: {share:.2%} of it after {n} more screenshots")
+    return share
+
+
+def leave(app, gate):
+    open(f"{app.gates}/{gate}", "w").close()
+
+
+def hide(app):
+    """Another app comes to the front for some seconds."""
+    at = app.lines.index(app.wait(r"ios nav soon \d+ hide: waits", 150))
+    simctl("launch", "booted", "com.apple.Preferences")
+    check(bool(app.wait(r"\[host\] hidden: frames=", 60, at)), "the app is hidden")
+    time.sleep(3)
+    simctl("launch", "booted", app.id)
+    check(bool(app.wait(r"\[host\] active: frames=", 60, at)), "the app is active again")
+
+
+def sounds(app, steps):
+    for k in [i + 1 for i, s in enumerate(steps) if s == "sound"]:
+        m = re.search(r"frames (-?\d+) peak ([\d.e-]+)", app.wait(rf"\[host\] ios sound {k}: ", 150))
+        check(bool(m) and int(m[1]) > 0 and float(m[2]) > 0.001, f"the device plays a sound {'after the return' if k > steps.index('hide') else 'in the game'}: {m and m[0]}")
+
+
+def finish(app, steps):
+    app.wait("ios nav done", 150)
+    late = [l for l in app.lines if "not done" in l]
+    check(not late, f"each step was done: {late}")
+    text = app.step(len(steps))
+    check("failed" not in text, f"the page tells no failure: {text}")
+    for l in [l for l in app.lines if re.search(r"gpu|wgpu|Metal|unsupported", l)][:20]:
+        print("     " + l[:300])
+    print("     " + next(l for l in reversed(app.lines) if "[host] ios game" in l))
+    app.end()
+
+
+def dots(out, fingers):
+    # The first finger is the stick, the second one shoots, the third one is on the pause sign.
+    steps = ["gone …", "until Play", "gate title", "press Play", "gone Play", "finger 1 down dots 20% 60%", "finger 1 move dots 32% 60%", "finger 2 down dots 80% 60%",
+             "gate play", "sound", "finger 2 up dots 80% 60%", "finger 1 up dots 32% 60%", "finger 3 down dots 94% 8%", "finger 3 up dots 94% 8%", "until Resume", "gate paused",
+             "press Resume", "gone Resume", "hide", "gate back", "sound", "mark end"]
+    app = App("dots", steps, out, fingers)
+    title, = held(app, "title", "title-start")
+    check(title.colours() > 8, f"the title is drawn: {title.colours()} colours")
+    leave(app, "title")
+    play, = held(app, "play", "play-start")
+    check(play.colours() > 12, f"the game is drawn: {play.colours()} colours, {play.unlike(title):.1%} other than the title")
+    moving(app, "play", play)
+    leave(app, "play")
+    held(app, "paused", "paused")
+    check("Resume" in app.step(15), "a finger on the pause sign stops the game: the page has Resume")
+    leave(app, "paused")
+    hide(app)
+    back, = held(app, "back", "back-start")
+    check(back.colours() > 12, f"the game is drawn after the return: {back.colours()} colours")
+    moving(app, "back", back)
+    leave(app, "back")
+    sounds(app, steps)
+    finish(app, steps)
+
+
+def cove(out, fingers):
+    # The first finger is the stick (the knight walks away from the camera), the second one turns the camera.
+    steps = ["gone loading", "gate start", "sound", "finger 1 down cove 20% 60%", "finger 1 move cove 20% 35%", "gate walked", "finger 1 up cove 20% 35%",
+             "finger 2 down cove 60% 30%", "finger 2 move cove 70% 30%", "finger 2 move cove 80% 30%", "gate looked", "finger 2 up cove 80% 30%",
+             "press Save", "until bytes", "press Load", "until loaded", "hide", "gate back", "sound", "mark end"]
+    app = App("cove", steps, out, fingers)
+    start, = held(app, "start", "start-start")
+    check(start.colours() > 50, f"the world is drawn: {start.colours()} colours")
+    idle = moving(app, "start", start)
+    leave(app, "start")
+    walked, = held(app, "walked", "walked")
+    leave(app, "walked")
+    looked, = held(app, "looked", "looked")
+    leave(app, "looked")
+    for what, a, b in (("the stick moves the knight", start, walked), ("a drag turns the camera", walked, looked)):
+        check(b.unlike(a) > max(0.1, 2 * idle), f"{what}: {b.unlike(a):.1%} of the picture is another, {idle:.1%} with no finger")
+    hide(app)
+    back, = held(app, "back", "back-start")
+    check(back.colours() > 50, f"the world is drawn after the return: {back.colours()} colours")
+    moving(app, "back", back)
+    leave(app, "back")
+    check(re.search(r"saved \d+ bytes", app.step(14)) is not None, f"the game is saved: {app.step(14)[-60:]}")
+    check("loaded" in app.step(16), "the save is loaded")
+    sounds(app, steps)
+    finish(app, steps)
+
+
 name, out = sys.argv[1], sys.argv[2]
 os.makedirs(out, exist_ok=True)
-{"game": game, "devices": devices, "gpu": gpu, "kill": kill}[name](out, sys.argv[3] if len(sys.argv) > 3 else None)
+{"game": game, "devices": devices, "gpu": gpu, "kill": kill, "dots": dots, "cove": cove}[name](out, sys.argv[3] if len(sys.argv) > 3 else None)
 print(f"game_check: {name}: " + (f"{len(failures)} failures" if failures else "pass"))
 sys.exit(1 if failures else 0)
