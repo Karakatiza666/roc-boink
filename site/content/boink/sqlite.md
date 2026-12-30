@@ -94,5 +94,5 @@ add_notes! = |io, db, texts|
 | Platform | SQLite |
 |---|---|
 | MacOS | yes, the library of the system |
-| DVUI | yes, built into the app |
+| DVUI | yes, built into the app; not in the headless simulation of specs, where the calls give `NotHere` (add the step `real`) |
 | Web, Blitz, iOS and Android | not yet: the calls give `NotHere` |

@@ -1,0 +1,9 @@
+test "Controls: link"
+ok 1 expect-visible role link "Settings"
+ok 2 click role link "Show more"
+ok 3 expect-visible text "Shown more 1 times"
+ok 4 click role link "Settings"
+ok 5 expect-current-location "/settings"
+ok 6 expect-visible text "Shown more 1 times"
+ok 7 expect-law
+passed 7 of 7
