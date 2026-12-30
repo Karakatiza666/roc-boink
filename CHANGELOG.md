@@ -72,6 +72,11 @@
 
 - `boink test --host=blitz` and `--host=dvui` run the specs on the spec drivers of those platforms, with no window. A spec with no `(app ...)` of the host's kind tests the app under test. [Test an app](docs/GUIDE.md#test-an-app).
 - Fixed: `boink build` of a DVUI template app that uses core `GpuDevice` waited for ever for its own stage lock.
+### macOS: SQLite
+
+- Core `Sqlite` now works on macOS, with the library of the system. `AppData` databases are in `Application Support`, and a database closes when the task that opened it ends.
+- The Linux test host of the macOS platform runs real SQL (the SQLite amalgamation), so specs test it.
+
 ### macOS: files off the main thread, processes, open, environment
 
 - The engine reads and hashes a picked file, and copies it for `save_copy!`, on a background thread, so a large file no longer stops the window.

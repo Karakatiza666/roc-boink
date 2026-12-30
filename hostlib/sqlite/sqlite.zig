@@ -198,7 +198,8 @@ pub const Service = struct {
             var n: usize = 0;
             while (n < db.todo.items.len) {
                 const r = db.todo.items[n];
-                if (r.task == owner and r.kind != .close) {
+                // A rollback that an earlier release queued stays.
+                if (r.task == owner and r.kind != .close and r.kind != .release) {
                     _ = db.todo.orderedRemove(n);
                     canceled.append(s.gpa, r) catch {};
                 } else n += 1;

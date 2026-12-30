@@ -1039,6 +1039,9 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
         },
     }) });
     addJobs(b, host.root_module);
+    addSqliteModule(b, host.root_module);
+    // Compiled into the archive itself: an app is linked with libhost.a alone.
+    addSqliteAmalgamationSource(b, host.root_module);
     addAndroidGpu(b, host.root_module);
     const install = b.addInstallFileWithDir(host.getEmittedBin(), .{ .custom = "macos-linux" }, "libhost.a");
     b.step("macos-linux", "Build the Linux test host of the macOS platform (the engine adapter with a recording sink) into zig-out/macos-linux/libhost.a").dependOn(&install.step);
@@ -1357,6 +1360,12 @@ fn sqliteAmalgamation(b: *std.Build, target: std.Build.ResolvedTarget, optimize:
     const mod = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true, .pic = true });
     addSqliteSource(dep, mod);
     return b.addLibrary(.{ .linkage = .static, .name = "sqlite3", .root_module = mod });
+}
+
+/// The amalgamation as a C source of `mod`. Nothing until the dependency is fetched.
+fn addSqliteAmalgamationSource(b: *std.Build, mod: *std.Build.Module) void {
+    const dep = b.lazyDependency("sqlite_amalgamation", .{}) orelse return;
+    addSqliteSource(dep, mod);
 }
 
 fn addSqliteSource(dep: *std.Build.Dependency, mod: *std.Build.Module) void {
@@ -2445,6 +2454,7 @@ fn macosEngineLib(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std
         }),
     });
     addJobs(b, lib.root_module);
+    addSqliteModule(b, lib.root_module);
     addAndroidGpu(b, lib.root_module);
     return lib;
 }
@@ -2667,6 +2677,14 @@ fn addJobs(b: *std.Build, m: *std.Build.Module) void {
         .optimize = m.optimize,
         .imports = &.{.{ .name = "sched", .module = sched }},
     }));
+}
+
+/// hostlib/sqlite for the engine module `m` (svc_sqlite.zig), over the `hostio` of `m`, so
+/// both use one completion queue. Call after `addJobs`.
+fn addSqliteModule(b: *std.Build, m: *std.Build.Module) void {
+    const sqlite = hostSqlite(b, m.resolved_target.?, m.optimize.?);
+    sqlite.addImport("hostio", m.import_table.get("hostio").?);
+    m.addImport("hostsqlite", sqlite);
 }
 
 /// Storage and picked files (hostlib/store.zig, M11, M13): the macOS adapter's store, shared
