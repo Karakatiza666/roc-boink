@@ -1,14 +1,15 @@
 # Mutants of zig/boink/src/devserve.zig: each edit must make its unit tests fail. Run by the
 # boink-test step (zig build boink-test); alone:
 #   python3 -I tests/boink/devserve_mutants.py tools/zig/zig
-# Each runs `zig test` on a copy, beside a site.zig that holds only the names it reads (seconds).
+# Each runs `zig test` on a copy, beside a site.zig and a jsfile.zig that hold only the names it reads
+# (seconds).
 # Exits 1 when a mutant survives or does not apply.
 import os, shutil, subprocess, sys
 
 muts = [
-    ("component: a file of a component is not served", 'std.mem.startsWith(u8, name, "js/")', "false"),
-    ("component-name: a hidden file of the components is served", "if (!segmentOk(js_file, builtin.os.tag == .windows) or std", "if (std"),
-    ("component-dir: a file of a directory below the components is served", " or std.mem.indexOfScalar(u8, js_file, '/') != null) return x.notFound();", ") return x.notFound();"),
+    ("component: a file of a component is not served", "if (!std.mem.startsWith(u8, name, prefix)) continue;", "if (!std.mem.startsWith(u8, name, prefix) or name.len > 0) continue;"),
+    ("component-name: a hidden file of the components is served", "return segmentOk(path[slash + 1 ..], windows);", "return true;"),
+    ("component-dir: a key directory of a component may be any name", "if (k.len == 0 or !std.ascii.isLower(k[0])) return false;", "if (k.len == 0) return false;"),
     ("npm: a hidden file of the packages is served", "if (!segmentOk(name, builtin.os.tag == .windows) or std", "if (std"),
     ("npm-css: a stylesheet of www/ has no URLs of packages", 'if (std.mem.endsWith(u8, sub, ".css") and try', "if (sub.len == 0 and try"),
     ("base: the base is always /", 'const base = try x.siteBase();', 'const base: []const u8 = "/";'),
@@ -29,7 +30,7 @@ muts = [
     ("reload-clears: a reload keeps the old error", "                s.state.nokeep = nokeep;\n                s.clearError();\n", "                s.state.nokeep = nokeep;\n"),
     ("reload-specs: a reload of the same build loses its markup", "if (s.state.build != r.build) s.clearSpecs();", "s.clearSpecs();"),
     ("range: a range gets the whole file", "part = parseRange(r, size);", "part = if (r.len == 0) parseRange(r, size) else .whole;"),
-    ("proxy-inject: the app server's HTML has no dev client", "and !head.is_compressed and fits) return injectClient", "and !head.is_compressed and fits and false) return injectClient"),
+    ("proxy-inject: the app server's HTML has no dev client", "and !head.is_compressed and fits and !x.s.opts.testing) return injectClient", "and !head.is_compressed and fits and false) return injectClient"),
     ("proxy-hold: a request does not wait for the app server", "const port = try waitForUpstreamPort(s, deadline) orelse return null;", "const port = s.upstream_port orelse return null;"),
     ("proxy-prefix: the prefix rule is inverted", "if (underPrefix(url, prefix)) break true;", "if (!underPrefix(url, prefix)) break true;"),
 ]
@@ -51,12 +52,17 @@ def main():
     with open("zig/boink/src/devserve.zig", encoding="utf-8") as h:
         src = h.read()
     with open("zig/boink/src/site.zig", encoding="utf-8") as h:
-        names = [l for l in h if l.startswith(("pub const addon_names ", "pub const icon_names ", "pub const boink_dir ", "pub const dev_js_dir ", "pub const dev_npm_dir "))]
+        names = [l for l in h if l.startswith(("pub const addon_names ", "pub const icon_names ", "pub const boink_dir ", "pub const dev_js_dir ", "pub const dev_npm_dir ", "pub const dev_css_dir "))]
     d = os.path.abspath(".tmp/mut/devserve")
     shutil.rmtree(d, ignore_errors=True)
     os.makedirs(d)
     with open(os.path.join(d, "site.zig"), "w", encoding="utf-8") as h:
         h.writelines(names)
+    with open("zig/boink/src/jsfile.zig", encoding="utf-8") as h:
+        js = h.read()
+    at = js.index("pub fn fxDir(")
+    with open(os.path.join(d, "jsfile.zig"), "w", encoding="utf-8") as h:
+        h.write(js[at:js.index("\n}\n", at) + 3])
     ok, out = run(zig, d, src)
     if not ok:
         print("the unit tests fail with no mutant:\n" + out[-3000:])
