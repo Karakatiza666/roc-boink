@@ -54,7 +54,11 @@ pub const Sources = struct {
 /// The decoder, for a module that has slice.zig.
 pub fn addDecoder(b: *std.Build, m: *Module, s: Sources) void {
     addIncludes(b, m, s);
-    m.addCSourceFiles(.{ .root = s.opus, .files = &both, .flags = &(common ++ .{ "-DDISABLE_FLOAT_API", "-Os" }) });
+    const t = m.resolved_target.?.result;
+    const all = common ++ .{ "-DDISABLE_FLOAT_API", "-Os" };
+    // Android on arm64: the app library has the BTI property only when each object has it.
+    const flags: []const []const u8 = if (t.abi.isAndroid() and t.cpu.arch == .aarch64) &(all ++ .{"-mbranch-protection=standard"}) else &all;
+    m.addCSourceFiles(.{ .root = s.opus, .files = &both, .flags = flags });
 }
 
 /// hostlib/opus/NAME.zig with the encoder and the decoders of all source files.

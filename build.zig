@@ -2866,7 +2866,7 @@ fn mediaModule(b: *std.Build, root: []const u8, target: std.Build.ResolvedTarget
     const flags: []const []const u8 = if (t.abi.isAndroid() and t.cpu.arch == .aarch64) &(common ++ .{"-mbranch-protection=standard"}) else &common;
     decode.addCSourceFile(.{ .file = b.path("hostlib/media/decode.c"), .flags = flags });
     module.addCSourceFile(.{ .file = b.path("hostlib/media/image.c"), .flags = flags });
-    if (t.abi.isAndroid() or t.os.tag == .ios) module.addCSourceFile(.{ .file = b.path("hostlib/media/opus_none.c"), .flags = &.{"-Os"} });
+    if (t.abi.isAndroid() or t.os.tag == .ios) module.addCSourceFile(.{ .file = b.path("hostlib/media/opus_none.c"), .flags = flags });
     if (!t.os.tag.isDarwin()) {
         module.addIncludePath((b.lazyDependency("miniaudio", .{}) orelse return null).path("."));
         module.addCSourceFile(.{ .file = b.path("hostlib/media/device.c"), .flags = flags });
