@@ -252,13 +252,16 @@ for src in tests/release/apps/spa examples/todomvc; do
     "_boink/locks.$(h8 "$dist/roc-boink-locks.js").js" \
     "_boink/app.$(h8 "$o/url-release.wasm").wasm" | LC_ALL=C sort)
   have=$(cd "$site" 2>/dev/null && find . -type f -printf '%P\n' | LC_ALL=C sort)
-  # Every wanted file is there; the only others are the host files of the site (RT16g) and the default favicon of an app with no icon (favicon.svg, favicon.ico).
+  # Every wanted file is there; the only others are the host files of the site (RT16g), licenses/boink.md and the default favicon of an app with no icon (favicon.svg, favicon.ico).
   missing=$(comm -23 <(printf '%s\n' "$want") <(printf '%s\n' "$have") | tr '\n' ' ')
-  extra=$(comm -13 <(printf '%s\n' "$want") <(printf '%s\n' "$have") | grep -vxE '_redirects|_headers|staticwebapp.config.json|.htaccess|favicon.svg|favicon.ico' | tr '\n' ' ')
+  extra=$(comm -13 <(printf '%s\n' "$want") <(printf '%s\n' "$have") | grep -vxE '_redirects|_headers|staticwebapp.config.json|.htaccess|favicon.svg|favicon.ico|licenses/boink.md' | tr '\n' ' ')
   ok=0
   [ -z "$missing" ] && [ -z "$extra" ] && [ -f "$r/.boink/app/site-manifest" ] && ok=1
   echo "site listing of $app: missing: ${missing:-none}; unexpected: ${extra:-none}" >&2
   row "$app" site "dist/ lists the boot and the release's runtime, add-ons and wasm by hash (missing: ${missing:-none}; unexpected: ${extra:-none})" $ok "$(sha "$site/index.html")" - - "$o/site.log"
+  ok=0
+  python3 -I tests/release/app_licenses.py --mutants "$site" >"$o/licenses.log" 2>&1 && ok=1
+  row "$app" licenses "dist/licenses has the texts of the code in the site ($(head -1 "$o/licenses.log"))" $ok "$(sha "$site/licenses/boink.md")" - - "$o/licenses.log"
 
   # check: boink builds on check/ of the bundle.
   user "$u" boink build --check --opt=size "${wasm[@]}" --output="$o/url-check.wasm" app.roc >"$o/url-check.log" 2>&1

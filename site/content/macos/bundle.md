@@ -54,6 +54,6 @@ Store your Apple account once with `xcrun notarytool store-credentials PROFILE`.
 
 ## GPU apps
 
-For an app that calls [`GpuDevice.open!`](/docs/boink/gpu), the command puts `libboink_gpu.dylib` and `libwgpu_native.dylib` in `Contents/Frameworks`, signs them, and puts the license list `wgpu-native.md` in `Contents/Resources`.
+For an app that calls [`GpuDevice.open!`](/docs/boink/gpu), the command puts `libboink_gpu.dylib` and `libwgpu_native.dylib` in `Contents/Frameworks`, signs them. The licenses of the code in the app are in `Contents/Resources/licenses`.
 
 To practice this in a small app, do the lesson [A release build](/tutorial/macos/app-bundle).

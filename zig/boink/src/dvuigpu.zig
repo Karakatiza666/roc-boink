@@ -1,7 +1,7 @@
 //! The DVUI GPU host (`window-gpu`) of `boink build` and `boink dev`. A DVUI window program that
 //! uses core `GpuDevice` (the mark of `open!` in the linked program) is built again on `gpu.roc`,
-//! the platform beside `main.roc` whose host draws with wgpu-native, and gets wgpu-native and its
-//! license list beside it. The release bundle has `gpu.roc`, `targets/T/libhost-gpu.a` and
+//! the platform beside `main.roc` whose host draws with wgpu-native, and gets wgpu-native beside
+//! it, with the license list in `licenses/`. The release bundle has `gpu.roc`, `targets/T/libhost-gpu.a` and
 //! `gpu/T/<library>` (scripts/release-dvui.sh). `.boink/<app>/dvui-gpu` records the choice, so
 //! only the build where an app gains or loses the mark runs roc twice.
 
@@ -10,6 +10,7 @@ const builtin = @import("builtin");
 const Io = std.Io;
 const stage = @import("stage.zig");
 const macosgpu = @import("macosgpu.zig");
+const noticesm = @import("notices.zig");
 
 pub const mark = macosgpu.mark;
 pub const notices = macosgpu.notices;
@@ -60,12 +61,11 @@ pub fn place(a: std.mem.Allocator, io: Io, dir: []const u8, t: []const u8, to: [
     const sources = [_][]const u8{ try std.fs.path.join(a, &.{ dir, "gpu", t, name }), try std.fs.path.join(a, &.{ dir, "gpu", notices }) };
     const cwd = Io.Dir.cwd();
     for (sources) |s| _ = cwd.statFile(io, s, .{}) catch return s;
-    for (sources, [_][]const u8{ name, notices }) |s, n| {
-        const dest = try std.fs.path.join(a, &.{ to, n });
-        // A new file: a running program keeps the old one.
-        cwd.deleteFile(io, dest) catch {};
-        try cwd.copyFile(s, cwd, dest, io, .{});
-    }
+    const dest = try std.fs.path.join(a, &.{ to, name });
+    // A new file: a running program keeps the old one.
+    cwd.deleteFile(io, dest) catch {};
+    try cwd.copyFile(sources[0], cwd, dest, io, .{});
+    try noticesm.place(a, io, sources[1], to, notices);
     return null;
 }
 
@@ -177,7 +177,7 @@ test "build: the GPU platform when the program has the mark, one run while the c
     try std.testing.expectEqualSlices(bool, &.{ false, true }, f.runs.items);
     try std.testing.expectEqualStrings(t.opts.exe, first.placed.?);
     _ = try tmp.dir.statFile(io, "app/libwgpu_native.so", .{});
-    _ = try tmp.dir.statFile(io, "app/wgpu-native.md", .{});
+    _ = try tmp.dir.statFile(io, "app/licenses/wgpu-native.md", .{});
     _ = try tmp.dir.statFile(io, "app/.boink/.gitignore", .{});
 
     // Keeps it: one run, on the GPU platform.

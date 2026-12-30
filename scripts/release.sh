@@ -305,6 +305,8 @@ strip_runtime "$web_dir/www/js.js" platforms/web/www/js.js
 cp platforms/web/www/{runtime.js,router.js,pointer.js,stream.js,locks.js,gpu.js,jobs.js,game.js,render.js,controls.js,pages.js,js.js,dev-client.js} "$web_dir/dev/www/"
 # A file for the bundle's root joins here: bundle() takes every file of the directory.
 notices "$web_dir"
+# licenses/boink.md of a site (zig/boink/src/site.zig).
+cp platforms/web/NOTICES.md "$web_dir/"
 # kernel32.lib (export/targets/x64win) is made from mingw-w64's .def files.
 mkdir -p "$web_dir/licenses/boink"
 cp zig/boink/licenses/mingw-w64-COPYING "$web_dir/licenses/boink/"

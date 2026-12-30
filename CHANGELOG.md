@@ -2,6 +2,7 @@
 
 ### Fixed
 
+- Apps for the web, Blitz, DVUI, macOS and iOS had no license texts of Boink and of the projects whose code is in them, and an Android app had only two of them. If you published an app of 0.0.9 or earlier, build it again, or add `LICENSE`, `THIRD_PARTY_NOTICES.md` and, for Blitz and DVUI, `THIRD_PARTY_LICENSES.md` and `licenses/` of the platform to it. Each build now puts the texts into a folder `licenses/`: in `dist/` of a site, beside a Blitz, DVUI or macOS program, in `Contents/Resources` of a `.app`, and in a phone app. Ship it with the app. `wgpu-native.md` of a GPU app is in this folder too. [GUIDE](docs/GUIDE.md#the-licenses-of-an-app).
 - `boink dev`: a file that was saved while a build ran was not built until the next change. It is now built after that build.
 - DVUI: a `<canvas gpu>` that left the page read freed memory, so the app could crash, or show the old picture when the canvas came back.
 - Plugins: with an absolute path of the plugin platform in `Build.roc`, boink looked for its host at a wrong path and told you to build it. roc's message is now shown: a platform needs a relative path or a URL.

@@ -19,6 +19,7 @@
 ./favicon.ico
 ./favicon.svg
 ./index.html
+./licenses/boink.md
 ./login.html
 ./login/index.html
 ./members.html

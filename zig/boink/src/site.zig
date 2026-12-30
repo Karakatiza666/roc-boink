@@ -53,6 +53,7 @@ const pluginm = @import("plugin.zig");
 const stagem = @import("stage.zig");
 const flavor = @import("flavor.zig");
 const hostsm = @import("hosts.zig");
+const noticesm = @import("notices.zig");
 const exportm = @import("export.zig");
 const sitemapm = @import("sitemap.zig");
 const default_icons = @import("default_icons");
@@ -198,6 +199,9 @@ fn placeComponents(m: *Maker) !void {
 
 const licenses_file = "npm-licenses.txt";
 
+/// The license texts of the platform's code. No page links them.
+const notices_path = noticesm.dir ++ "/" ++ noticesm.own;
+
 fn dataOf(files: []const bundlem.File, path: []const u8) []const u8 {
     for (files) |f| if (std.mem.eql(u8, f.path, path)) return f.data;
     unreachable;
@@ -240,6 +244,8 @@ pub const Addon = struct { name: []const u8, text: []const u8 };
 pub const Platform = struct {
     runtime: []const u8,
     addons: []const Addon = &.{},
+    /// NOTICES.md of the platform (notices.zig). Null: a release before the file.
+    notices: ?[]const u8 = null,
 };
 
 pub const Input = struct {
@@ -446,6 +452,7 @@ pub fn make(a: Allocator, io: Io, all: Input) !Made {
         try npm.append(a, path);
     }
     if (!in.dev and m.errors == 0) if (try licensesOf(&m)) |text| try m.put(licenses_file, text, "");
+    if (!in.dev) if (in.platform.notices) |text| try m.put(notices_path, text, "");
 
     // The shell.
     const shell: []const u8 = blk: {
@@ -1017,7 +1024,8 @@ fn inlineTemplate(a: Allocator, t: []const u8, files: []const File, used: []bool
     return o.items;
 }
 
-/// The one file of `Web.single` (RT16c): `Made.files` has it, at `web.path`.
+/// The one file of `Web.single` (RT16c): `Made.files[0]` has it, at `web.path`. A file after it
+/// is that of `licenses/`, for the folder of the page.
 ///
 ///     <!DOCTYPE html>
 ///     <html lang="en"><head> ... the CSP meta (the SHA-256 of the module), <style> ... </style></head>
@@ -1140,9 +1148,10 @@ pub fn makeSingle(a: Allocator, io: Io, all: Input) !Made {
         try d.warn(0, "WEB SINGLE ASSETS", "These files of `www/` are not in the file: {s}. A page of one file reads a file only where the CSS or the page names it (`url(img/x.png)`, `<link rel=\"icon\" href=\"favicon.ico\">`). Reference them by a full URL, or use Web.site.", .{rest.items});
         try m.out.appendSlice(a, d.out.items);
     }
-    const files = try a.alloc(File, 1);
-    files[0] = .{ .path = in.web.path, .data = html };
-    return .{ .files = files, .messages = m.out.items };
+    var files: std.ArrayList(File) = .empty;
+    try files.append(a, .{ .path = in.web.path, .data = html });
+    if (in.platform.notices) |text| try files.append(a, .{ .path = notices_path, .data = text });
+    return .{ .files = files.items, .messages = m.out.items };
 }
 
 /// The boot of the module: the wasm from the data block, the flags, the options and the add-ons.
@@ -1214,19 +1223,22 @@ pub fn write(a: Allocator, io: Io, app_dir: []const u8, dir: []const u8, manifes
     if (cwd.readFileAlloc(io, manifest, a, .limited(16 << 20))) |old| {
         var lines = std.mem.splitScalar(u8, old, '\n');
         var olds: std.ArrayList([]const u8) = .empty;
+        // The files that are not in `licenses/`.
+        var pages: usize = 0;
         var old_dir: ?[]const u8 = null;
         while (lines.next()) |l| {
             if (std.mem.startsWith(u8, l, dir_mark)) old_dir = plainDir(l[dir_mark.len..]);
             if (l.len == 0 or l[0] == '/' or l[0] == '\\' or hasDotDot(l)) continue;
             try olds.append(a, l);
+            pages += @intFromBool(!std.mem.startsWith(u8, l, noticesm.dir ++ "/"));
         }
         if (old_dir == null or std.mem.eql(u8, old_dir.?, plainDir(dir))) {
             try removeOld(a, io, out_dir, olds.items);
         } else for (olds.items) |l| {
             const p = if (std.mem.eql(u8, old_dir.?, ".")) l else try std.fs.path.join(a, &.{ old_dir.?, l });
             cwd.access(io, try std.fs.path.join(a, &.{ app_dir, p }), .{}) catch continue;
-            // One file (`Web.single`) by its name, a site by its directory.
-            left = if (olds.items.len == 1) p else try std.fmt.allocPrint(a, "{s}/", .{old_dir.?});
+            // The page of `Web.single` by its name, because its directory can be that of the app. A site by its directory.
+            left = if (pages == 1) p else try std.fmt.allocPrint(a, "{s}/", .{old_dir.?});
             break;
         }
     } else |_| {}
@@ -1375,7 +1387,8 @@ pub fn loadPlatform(a: Allocator, io: Io, env: *const std.process.Environ.Map, a
         const file = try std.fmt.allocPrint(a, "{s}.js", .{name});
         if (try readJs(a, io, www, file, repo)) |text| try ads.append(a, .{ .name = name, .text = text });
     }
-    return .{ .ok = .{ .runtime = runtime, .addons = ads.items } };
+    const notices = if (try noticesm.ofPlatform(a, io, std.fs.path.dirname(www).?)) |file| try Io.Dir.cwd().readFileAlloc(io, file, a, .limited(16 << 20)) else null;
+    return .{ .ok = .{ .runtime = runtime, .addons = ads.items, .notices = notices } };
 }
 
 /// `www/<file>`; in this repository (`repo`) without its comments (jsstrip.zig; the release
@@ -1665,6 +1678,24 @@ test "site: the add-on controls only when the wasm holds the mark of core Contro
     try std.testing.expect(std.mem.indexOf(u8, fileOf(read.files, "_boink/boot.js"), "controls: () => import('./controls.") != null);
 }
 
+test "licenses/: the notices of the platform in a site and beside a single file, and none with boink dev" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var in = testIn(null, .{});
+    in.platform.notices = "own";
+    try std.testing.expectEqualStrings("own", fileOf((try make(a, std.testing.io, in)).files, "licenses/boink.md"));
+    in.dev = true;
+    for ((try make(a, std.testing.io, in)).files) |f| try std.testing.expect(!std.mem.startsWith(u8, f.path, "licenses/"));
+    in.dev = false;
+    in.web = .{ .shape = .single, .path = "app.html" };
+    in.platform.runtime = "export async function mount() {}\n";
+    const one = try makeSingle(a, std.testing.io, in);
+    try std.testing.expectEqual(@as(u32, 0), one.errors);
+    try std.testing.expectEqual(@as(usize, 2), one.files.len);
+    try std.testing.expectEqualStrings("licenses/boink.md", one.files[1].path);
+}
+
 test "site: js.js and the component files that the wasm uses, and the messages of a platform and a file that cannot" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -1885,4 +1916,7 @@ test "site write: another output directory keeps its files and the user's, and t
     try std.testing.expectEqualStrings("b.html", (try write(a, io, root, "dist", manifest, &site)).?);
     // Only once: the next build knows only its own files.
     try std.testing.expect(try write(a, io, root, "dist/", manifest, &site) == null);
+    // The note names the page, and not the directory of the app.
+    _ = try write(a, io, root, "", manifest, &.{ .{ .path = "c.html", .data = "o" }, .{ .path = "licenses/boink.md", .data = "l" } });
+    try std.testing.expectEqualStrings("c.html", (try write(a, io, root, "dist", manifest, &site)).?);
 }

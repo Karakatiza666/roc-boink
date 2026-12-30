@@ -67,6 +67,7 @@ const urlschemem = @import("urlscheme.zig");
 const macosgpum = @import("macosgpu.zig");
 const macappm = @import("macapp.zig");
 const dvuigpum = @import("dvuigpu.zig");
+const noticesm = @import("notices.zig");
 const jsstripm = @import("jsstrip.zig");
 const helpm = @import("help.zig");
 
@@ -1505,11 +1506,11 @@ fn writeUrlScheme(ctx: *Ctx, code: u8, args: []const [:0]const u8, app_path: []c
 fn rocCmdBuild(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     if (!std.mem.eql(u8, sub, "build")) return rocCmdRun(ctx, sub, args);
     const plan = try sitePlan(ctx, args) orelse {
-        if (try dvuiGpu(ctx, args)) |code| return code;
+        if (try dvuiGpu(ctx, args)) |code| return shipNotices(ctx, args, code);
         const code = try rocCmdRun(ctx, sub, args);
         // 2 is a build with warnings, and here there is none: the program of an earlier build stays.
         if (ctx.static_html.len > 0 and !ctx.made and code == 2) return 1;
-        return macosGpu(ctx, args, code);
+        return shipNotices(ctx, args, try macosGpu(ctx, args, code));
     };
     ctx.site = &plan;
     defer ctx.site = null;
@@ -1546,7 +1547,7 @@ fn dvuiGpu(ctx: *Ctx, args: []const [:0]const u8) !?u8 {
         try ctx.err.print(ctx.a, "boink: {s} uses core GpuDevice, but there is no {s} in the platform bundle\n", .{ app, m });
         flushErr(ctx);
     }
-    if (r.placed) |p| try Io.File.stdout().writeStreamingAll(ctx.io, try std.fmt.allocPrint(ctx.a, "boink: {s} uses core GpuDevice: wgpu-native and {s} are beside it; ship them with it\n", .{ p, dvuigpum.notices }));
+    if (r.placed) |p| try Io.File.stdout().writeStreamingAll(ctx.io, try std.fmt.allocPrint(ctx.a, "boink: {s} uses core GpuDevice: wgpu-native is beside it, and licenses/{s}; ship them with it\n", .{ p, dvuigpum.notices }));
     return r.code;
 }
 
@@ -1586,7 +1587,30 @@ fn macosGpu(ctx: *Ctx, args: []const [:0]const u8, code: u8) !u8 {
         flushErr(ctx);
         return if (src.bundle) 1 else code;
     }
-    try Io.File.stdout().writeStreamingAll(ctx.io, try std.fmt.allocPrint(ctx.a, "boink: {s} uses core GpuDevice: libboink_gpu.dylib, libwgpu_native.dylib and {s} are beside it; ship them with it\n", .{ exe, macosgpum.notices }));
+    try Io.File.stdout().writeStreamingAll(ctx.io, try std.fmt.allocPrint(ctx.a, "boink: {s} uses core GpuDevice: libboink_gpu.dylib and libwgpu_native.dylib are beside it, and licenses/{s}; ship them with it\n", .{ exe, macosgpum.notices }));
+    return code;
+}
+
+/// After `boink build` (`code`: roc's exit): a Blitz, DVUI or macOS program gets the licenses of the
+/// code in it beside it (notices.zig).
+fn shipNotices(ctx: *Ctx, args: []const [:0]const u8, code: u8) !u8 {
+    if (code != 0 and code != 2) return code;
+    const app = appOf(args);
+    const src = Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20)) catch return code;
+    const which = schemam.forApp(src);
+    if (which != &schemam.macos and which != &schemam.blitz and which != &schemam.dvui) return code;
+    var spec = stagem.platformString(src) orelse return code;
+    // The platform of the build, when `--replace-dep` names another one.
+    for (args, 0..) |x, k| if (std.mem.eql(u8, x, "--replace-dep") and k + 2 < args.len and std.mem.eql(u8, args[k + 1], spec)) {
+        spec = args[k + 2];
+    };
+    var exe = outputArg(args) orelse std.fs.path.stem(app);
+    if (std.mem.endsWith(u8, exe, "/")) exe = try std.fs.path.join(ctx.a, &.{ exe, std.fs.path.stem(app) });
+    // The programs of `boink dev` are in .boink, and go to no one.
+    if (!try noticesm.ship(ctx.a, ctx.io, ctx.env, app, spec, exe) and std.mem.indexOf(u8, exe, ".boink/") == null) {
+        try ctx.err.print(ctx.a, "boink: the platform of {s} has no NOTICES.md, so the program has no licenses/boink.md with the licenses of the code in it. The platform of a release has the file: build with it before you give the program to others\n", .{app});
+        flushErr(ctx);
+    }
     return code;
 }
 
@@ -1806,7 +1830,9 @@ fn writeSite(ctx: *Ctx, plan: SitePlan, code: u8) !u8 {
         try ctx.err.appendSlice(ctx.a, one.messages);
         if (one.errors > 0) return 1;
         const file = try std.fs.path.join(ctx.a, &.{ plan.app_dir, ctx.web.path });
-        try writeOutput(ctx, plan.app_dir, std.fs.path.dirname(ctx.web.path) orelse "", name, &.{.{ .path = std.fs.path.basename(ctx.web.path), .data = one.files[0].data }});
+        const files = try ctx.a.dupe(sitem.File, one.files);
+        files[0].path = std.fs.path.basename(ctx.web.path);
+        try writeOutput(ctx, plan.app_dir, std.fs.path.dirname(ctx.web.path) orelse "", name, files);
         flushErr(ctx);
         try Io.File.stdout().writeStreamingAll(ctx.io, try sitem.singleSummary(ctx.a, file, one.files[0].data.len));
         return code;
@@ -4396,6 +4422,7 @@ test {
     _ = sortm;
     _ = @import("macosgpu.zig");
     _ = @import("dvuigpu.zig");
+    _ = noticesm;
     _ = @import("dvuidev.zig");
     _ = @import("known.zig");
     _ = @import("migrate.zig");

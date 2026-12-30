@@ -166,7 +166,7 @@ same "./Contents/Frameworks
 ./Contents/Frameworks/libboink_gpu.dylib
 ./Contents/Frameworks/libwgpu_native.dylib
 ./Contents/MacOS/Gpu
-./Contents/Resources/wgpu-native.md" "$(tree Gpu.app | grep 'Frameworks\|MacOS/\|wgpu-native\.md')" "gpu: the files of the libraries"
+./Contents/Resources/licenses/wgpu-native.md" "$(tree Gpu.app | grep 'Frameworks\|MacOS/\|wgpu-native\.md')" "gpu: the files of the libraries"
 flags="codesign --force --options runtime --timestamp --sign $id .Gpu.app.partial-0/Gpu.app"
 same "$flags/Contents/Frameworks/libboink_gpu.dylib
 $flags/Contents/Frameworks/libwgpu_native.dylib

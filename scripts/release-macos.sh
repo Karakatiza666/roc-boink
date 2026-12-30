@@ -258,6 +258,7 @@ check_stage() {
 	done
 	check_licenses "$top"
 	check_gpu "$top"
+	cmp -s $PF/NOTICES.md "$top/NOTICES.md" || die "the stage has no NOTICES.md, or another text than $PF/NOTICES.md"
 }
 
 # stage_platform TOP CORE_URL LIB: the platform bundle's tree in TOP, with LIB as its libhost.a
@@ -266,7 +267,7 @@ stage_platform() {
 	local top=$1 core_url=$2 lib=$3
 	rm -rf "$top"
 	mkdir -p "$top/targets/arm64mac"
-	cp $PF/main.roc $PF/Host.roc $PF/Worker.roc $PF/LICENSE-UPL $PF/THIRD_PARTY_LICENSES.md $PF/UPSTREAM.md "$top/"
+	cp $PF/main.roc $PF/Host.roc $PF/Worker.roc $PF/LICENSE-UPL $PF/THIRD_PARTY_LICENSES.md $PF/NOTICES.md $PF/UPSTREAM.md "$top/"
 	replace "$top/main.roc" 'core: "../../packages/core/main.roc",' "core: \"$core_url\","
 	# The Linux test target (an archive linked with engine/linux_host.zig) is the repository's.
 	replace "$top/main.roc" '		# The Linux test target (decision O1, step M0): the app alone as an archive. `zig
@@ -432,7 +433,8 @@ check_app() {
 		sh -c 'echo "xcrun --show-sdk-path here: $(xcrun --show-sdk-path 2>&1 | head -1)"; exec "$@"' sh \
 		perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 300 "$BOINK" build --output="$exe" app.roc) >&2 || code=$?
 	[ $code = 0 ] && [ -x "$exe" ] || die "check: $name did not build from the bundles with no SDK (exit $code)"
-	for f in $GPU_LIBS wgpu-native.md; do
+	[ -s "$(dirname "$exe")/licenses/boink.md" ] || die "check: $name has no licenses/boink.md beside it"
+	for f in $GPU_LIBS licenses/wgpu-native.md; do
 		if [ "$name" = gpu ]; then
 			[ -s "$(dirname "$exe")/$f" ] || die "check: $name uses core GpuDevice: no $f beside it"
 		else
@@ -443,7 +445,7 @@ check_app() {
 		for f in $GPU_LIBS; do
 			codesign -v "$(dirname "$exe")/$f" || die "check: $name: codesign -v $f failed"
 		done
-		echo "release-macos: check: $name: the GPU libraries and wgpu-native.md are beside it" >&2
+		echo "release-macos: check: $name: the GPU libraries and licenses/wgpu-native.md are beside it" >&2
 	else
 		echo "release-macos: check: $name: no GPU file beside it" >&2
 	fi
@@ -509,7 +511,7 @@ self_test() {
 	sed -n '/^	targets: {/,/^	}/p' "$w/stage/main.roc"
 	core_url=https://example.invalid/9.9.9/$(cd "$w/out-stage" && ls roc-boink-core-*.tar.zst)
 	run_case name-in-no-stub fail NM_UNDEFINED="$fx/libhost.undefined"
-	for m in stub-missing extra-stub no-header x64glibc path-core no-license no-template no-gpu-lib no-wgpu no-gpu-license no-rust-text; do
+	for m in stub-missing extra-stub no-header x64glibc path-core no-license no-template no-gpu-lib no-wgpu no-gpu-license no-rust-text no-notices; do
 		rm -rf "$w/m"
 		cp -R "$w/stage" "$w/m"
 		case $m in
@@ -536,6 +538,10 @@ self_test() {
 		path-core)
 			replace "$w/m/main.roc" "core: \"$core_url\"," 'core: "../../packages/core/main.roc",'
 			mutant $m "does not name core by"
+			;;
+		no-notices)
+			rm "$w/m/NOTICES.md"
+			mutant $m "no NOTICES.md"
 			;;
 		no-license)
 			rm "$w/m/licenses/boink/llvm-LICENSE.TXT"
@@ -591,15 +597,15 @@ boink_gpu_case() {
 		mkdir -p "$w/app-$app"
 		printf 'app [main] { pf: platform "%s" }\n' "$url" > "$w/app-$app/$app.roc"
 		(cd "$w/app-$app" && env -u GPU_DIR XDG_CACHE_HOME="$w/cache" "$BOINK" build --roc="$w/bin/fakeroc" "$app.roc") > "$w/app-$app.log" 2>&1 || { cat "$w/app-$app.log"; die "self-test: boink build of $app.roc failed"; }
-		got=$(cd "$w/app-$app" && ls | LC_ALL=C sort | tr '\n' ' ')
+		got=$(cd "$w/app-$app" && ls -d * licenses/* | grep -v '^licenses$' | LC_ALL=C sort | tr '\n' ' ')
 		case $app in
-		gpu) [ "$got" = "gpu gpu.roc libboink_gpu.dylib libwgpu_native.dylib wgpu-native.md " ] ;;
-		plain) [ "$got" = "plain plain.roc " ] ;;
+		gpu) [ "$got" = "gpu gpu.roc libboink_gpu.dylib libwgpu_native.dylib licenses/boink.md licenses/wgpu-native.md " ] ;;
+		plain) [ "$got" = "licenses/boink.md plain plain.roc " ] ;;
 		esac || { cat "$w/app-$app.log"; echo "release-macos: self-test FAIL: boink build of $app.roc left: $got"; rc=1; }
 		echo "release-macos: self-test: boink build of $app.roc leaves: $got"
 	done
 	# GPUREL2: the list that `boink build` leaves has every license text.
-	python3 -I scripts/wgpu_notices.py check "$w/app-gpu/wgpu-native.md" || { echo "release-macos: self-test FAIL: wgpu-native.md of boink build"; rc=1; }
+	python3 -I scripts/wgpu_notices.py check "$w/app-gpu/licenses/wgpu-native.md" || { echo "release-macos: self-test FAIL: wgpu-native.md of boink build"; rc=1; }
 	cmp -s "$pkg/gpu/libwgpu_native.dylib" "$w/app-gpu/libwgpu_native.dylib" || { echo "release-macos: self-test FAIL: not the bundle's libwgpu_native.dylib"; rc=1; }
 	# A bundle without a library: boink build fails.
 	rm "$pkg/gpu/libwgpu_native.dylib"

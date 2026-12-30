@@ -1139,11 +1139,13 @@ bundle() { # app
 	mkdir -p "$dir/Contents/MacOS" "$dir/Contents/Resources"
 	cp "$exe" "$dir/Contents/MacOS/$name"
 	cp -R "$src" "$dir/Contents/Resources/assets"
+	mkdir "$dir/Contents/Resources/licenses"
+	cp platforms/macos/NOTICES.md "$dir/Contents/Resources/licenses/boink.md"
 	if uses_gpu "$exe"; then
 		local lic=${GPU_LICENSES:-${GPU_DIR:-zig-out/macos-gpu}/THIRD_PARTY_LICENSES.md}
 		[ -f "$lic" ] || { echo "macos: $app uses core GpuDevice: no $lic (zig build -Dgpu macos-gpu, or GPU_LICENSES)" >&2; return 1; }
 		gpu_libs "$dir/Contents/Frameworks"
-		cp "$lic" "$dir/Contents/Resources/wgpu-native.md"
+		cp "$lic" "$dir/Contents/Resources/licenses/wgpu-native.md"
 	fi
 	# The icon: the sizes of an .iconset from the 1024 px PNG, then iconutil.
 	iconset=$ROOT/$OUT/$name.iconset

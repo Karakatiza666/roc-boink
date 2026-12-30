@@ -17,6 +17,7 @@ _headers
 favicon.ico
 favicon.svg
 index.html
+licenses/boink.md
 staticwebapp.config.json
 theme.css
 == index.html

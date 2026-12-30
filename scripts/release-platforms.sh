@@ -233,6 +233,7 @@ blitz_stage() { # STAGE CORE_URL
 		echo "[release-platforms] blitz $t: libhost.a $(stat -c %s "$st/targets/$t/libhost.a") B (stripped, $(stat -c %s "$lib") B before), the C runtime files $(du -sb --exclude=libhost.a "$st/targets/$t" | cut -f1) B" >&2
 	done
 	python3 -I scripts/blitz-licenses.py --bundle "$st" || die "the license files of the Blitz bundle"
+	python3 -I scripts/app-notices.py --stage blitz "$st" || die "the notices of the Blitz bundle"
 	stage_template blitz "$st"
 }
 # The app that check_platform builds: its body under header-blitz.roc.
