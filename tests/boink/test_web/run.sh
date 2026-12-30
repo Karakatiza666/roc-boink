@@ -12,6 +12,7 @@
 # | role     | the routed template on --host=native, a role link  | exit 0 (a `section` sent Dom.name_of round for ever) |
 # | ssr      | examples/ssr with server.roc in Build.roc, a page  | exit 0; the page is the app server's            |
 # | install  | --install-browser with BOINK_SPEC_BROWSER_DIR      | exit 0, nothing to install                      |
+# | package  | an effect of a package, --host=web                 | exit 0; `words/Words.shout` runs its JS, and a staged answer of that name replaces it |
 # | flavor   | --flavor=debug                                     | exit 2                                          |
 # Usage: run.sh <boink> <roc> <work dir> (from the repo root; the work dir is four levels deep).
 set -u
@@ -61,6 +62,56 @@ if [ $rc = 0 ] && has counter "specs (web): counter.scm  passed 6 of 6" && has c
 else
 	show counter
 	bad "counter: rc $rc"
+fi
+
+# A JS effect of a package (jsfx.zig): its name has the package's key, and the file is in the
+# site by that name.
+pkg=$work/pkg
+new_app "$pkg"
+rm "$pkg"/specs/counter.scm
+mkdir -p "$work/words"
+printf 'package [Words] {\n\tcore: "%s",\n}\n' "$(sed -n 's/^roc-boink-core //p' "$work/urls.txt")" >"$work/words/main.roc"
+printf 'import core.Js\n\nWords :: [].{\n\tshout : Js.Call(Str, Str, [Never])\n\tshout = Js.call("Words.shout")\n}\n' >"$work/words/Words.roc"
+printf 'export const shout = (text) => text.toUpperCase() + "!";\n' >"$work/words/Words.js"
+sed -i 's|^\tpf: platform|\twords: "../words/main.roc",\n&|; s|^import core.App|import words.Words\n&|' "$pkg/app.roc"
+cat >"$pkg/Counter.boink" <<'BOINK'
+<script lang="roc">
+import core.Ctx
+import words.Words
+
+Model : { word : Str }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { word: "" }
+</script>
+
+<div>
+	<button onclick={|_, ctx| ctx.run!(Words.shout.task("hi", |r| |m| { ..m, word: r ?? "failed" }))}>Shout</button>
+	<p id="word">{word}</p>
+</div>
+BOINK
+cat >"$pkg/specs/real.scm" <<'SCM'
+(test "the effect of a package runs its JS"
+  (setup (hosts web))
+  (steps
+    (click (role button :name "Shout"))
+    (expect-text (css "#word") "HI!")
+    (expect-js-call "words/Words.shout" 1 "\"hi\"")))
+SCM
+cat >"$pkg/specs/staged.scm" <<'SCM'
+(test "a staged answer of a package's effect"
+  (setup (hosts web))
+  (steps
+    (answer-js "words/Words.shout" ok "\"staged\"")
+    (click (role button :name "Shout"))
+    (expect-text (css "#word") "staged")))
+SCM
+boink_test package "$pkg" --host=web --specs-only
+if [ $rc = 0 ] && has package "specs (web): real.scm  passed 3 of 3" && has package "specs (web): staged.scm  passed 3 of 3"; then
+	ok "package: an effect of a package runs in the browser"
+else
+	show package
+	bad "package: rc $rc"
 fi
 
 sed -i 's/(expect-visible (text "1"))/(expect-visible (text "7"))/' "$app/specs/counter.scm"

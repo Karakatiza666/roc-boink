@@ -174,6 +174,38 @@ const res = await fetch(url, { signal: fx.signal }); // boink-allow: fetch
 
 A package can hold effect modules too. boink puts the key of the package before each name (`maps/Maps.geocode`), so module names of packages do not clash, and the file is `_boink/fx/maps-Maps.<hash>.js`.
 
+## Test with specs
+
+`boink test` runs the specs on the native host, with no browser. A spec answers each JS call and drives each stream itself. `boink test --host=web` runs the same spec in a browser: a name with a staged answer gets it, and each other name runs its real JavaScript. So a spec can test the Roc code alone, or both halves.
+
+```scheme
+(test "text of a PDF"
+  (setup)
+  (steps
+    (answer-js "Pdf.text" ok "{\"pages\":2,\"text\":\"Hi\"}")
+    (click (role button "Read"))
+    (expect-js-call "Pdf.text" 1 "{\"file\":3,\"max_pages\":20}")
+    (expect-text (css "#out") "Hi")))
+```
+
+| Step | Meaning |
+|---|---|
+| `answer-js NAME ok "JSON"`, `fail "JSON"`, `throw "message"` | The answer of the next call of `NAME`, such as `"Pdf.text"`. A package's name is `"maps/Maps.geocode"` |
+| `answer-js NAME hold` | The call waits until it is canceled |
+| `answer-js NAME handle` | The call answers a new handle |
+| `emit-js NAME "JSON"`, `emit-js NAME end`, `emit-js NAME fail "JSON"` | A value, the end or a failure on each running stream |
+| `expect-js-call NAME K "JSON"` | The input of the K-th call |
+| `expect-js-listening NAME N` | How many streams run |
+| `emit-component "Map" "ready" "JSON"` | A value that a JavaScript component sends. Native only: in a browser the component runs |
+
+| Note | |
+|---|---|
+| No answer | On the native host a call with no answer fails the spec |
+| `init!` | Put the answers for its calls first in the steps |
+| `latest!` | The native runner does not cancel the replaced call |
+| Streams | A stream with `answer-js NAME ok "{}"` starts without its JavaScript |
+| Build | JavaScript effect steps need the check or dev build. `--flavor=release` runs the real JavaScript |
+
 ## Test without JavaScript
 
 `Js.faked(io, fakes)` gives an `Io` whose JS calls answer from a list. `Js.faked_await(aw, fakes)` does the same for `TestHost.run_task!` and `settle!`. An endpoint with no fake gives `Missing`.

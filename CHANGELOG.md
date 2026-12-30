@@ -1,5 +1,9 @@
 ## Unreleased
 
+### Specs for JavaScript effects
+
+- New spec steps `answer-js`, `emit-js`, `expect-js-call`, `expect-js-listening` and `emit-component`, on the native runner and on `boink test --host=web`. [JavaScript effects](site/content/web/javascript-effects.md), docs/BOINK_SPECS.md 6.26.
+
 ### macOS: several windows
 
 - Each mounted `<window>` is a window, so an `{#each}` of windows gives an app several windows. The first one is the main window. The key window is the window that came to the front last: its `<shortcut>`, `<menu-bar>`, dialogs and file panels count. `ctx.focus!("#id")` brings the window of the element to the front. Windows at the `System` position cascade, and the windows of one `{#each}` merge into tabs. The app ends when its last window goes. A view outside every window is a host stop. [Windows](site/content/macos/windows.md).
