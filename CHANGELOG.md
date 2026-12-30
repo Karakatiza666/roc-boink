@@ -3,6 +3,11 @@
 ### macOS: dialogs and sheets
 
 - `<dialog>` (an NSAlert on its window, with `title`, `style`, `text` and 1 to 3 `button`) and `<sheet>` (a sheet window with any content) are up while they are mounted. Return, Escape and Mod+Period work, and the ones on one window wait in mount order. boink gives the warning CHILD COUNT for a written dialog with another number of buttons. [Dialogs and sheets](site/content/macos/dialogs.md).
+### macOS: size and box looks
+
+- `width` and `height` take `FillAtMost(n)`: fill, but never more than `n` points.
+- `<box>` takes `shadow`, `material`, `gradient` and `border={Sides(...)}`. Example: `examples/macos/looks`. [Templates](site/content/macos/templates.md).
+
 ### macOS: popover
 
 - New element `<popover edge={...}>`: while it is mounted, an NSPopover points at the element around it. Escape and a click outside send `onclose`. [Windows](site/content/macos/windows.md).
