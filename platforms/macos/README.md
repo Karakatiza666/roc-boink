@@ -54,7 +54,7 @@ The test build has the step mode (`BOINK_STEPS=FILE`), the spec mode, and counte
 
 An app with a `main.game` gets the keyboard, the mouse, gamepads and the names of the keys (core `Controls`): `host/Devices.swift` and `host/Pads.swift` give them to the engine through `boink_engine_input` and `boink_engine_pads`. `host/Parts.swift` gives the engine the folders of the assets and of the saves, and the text engine of `host/TextEngine.swift` (core `TextRaster`). `engine/boink_engine.h` has the contract, which the iOS and Android hosts share.
 
-Core `Asset`, `Audio`, `Saves` and `TextRaster` need `libboink_media.dylib` in `Contents/Frameworks` or beside the program. `scripts/macos.sh bundle` puts it there for an app that uses one of them, with the licence texts of `hostlib/media/LICENSES.md`. No other app has it. Without the library the calls answer `unsupported`. The saves are in `~/Library/Application Support/BUNDLE_ID/saves`.
+Core `Asset`, `Audio`, `Saves` and `TextRaster` need `libboink_media.dylib` in `Contents/Frameworks` or beside the program. `scripts/macos.sh bundle` puts it there for an app that uses one of them, with the licence texts of `hostlib/media/LICENSES.md`. No other app has it. An app that calls `Audio.open!` also needs `libboink_audio.dylib` in the same folder. Without the library the calls answer `unsupported`. The saves are in `~/Library/Application Support/BUNDLE_ID/saves`.
 
 GameController and CoreHaptics are loaded when a game starts, so the link inputs of an app do not name them.
 

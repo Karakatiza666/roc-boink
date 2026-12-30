@@ -38,7 +38,7 @@ fn begin(o: *const api.Options) error{OutOfMemory}!*Host {
         .ctx = o.ctx,
         .assets = if (o.opener) |x| .{ .opener = .{ .ctx = x.ctx, .open = x.open, .read = x.read, .close = x.close } } else if (h.assets.len > 0) .{ .folder = h.assets } else .none,
         .saves = if (h.saves.len > 0) h.saves else null,
-        .audio = .{ .silent = o.silent != 0 },
+        .audio = .{ .silent = o.silent },
         .paced = o.unpaced == 0,
     });
     return h;
@@ -101,8 +101,7 @@ fn hide(s: *anyopaque, hidden: u32) callconv(.c) void {
 }
 
 fn audio(s: *anyopaque, what: u32) callconv(.c) void {
-    const a = hostOf(s).s.audio.load(.acquire) orelse return;
-    if (what == 2) a.openAgain() else a.interrupt(what == 0);
+    hostOf(s).s.systemAudio(what);
 }
 
 fn flush(s: *anyopaque, ms: u32) callconv(.c) u32 {

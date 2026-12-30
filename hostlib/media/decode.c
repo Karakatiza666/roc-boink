@@ -1,5 +1,5 @@
 // The C decoders behind decode.zig, in one file: stb_vorbis (MIT or public domain), dr_mp3 and dr_wav
-// (public domain or MIT-0). LICENSES.md has their versions and texts. The build puts their folders on
+// (public domain or MIT-0). AUDIO-LICENSES.md has their versions and texts. The build puts their folders on
 // the include path. The structs of dr_mp3 and dr_wav stay on this side, so decode.zig needs no layout.
 #include <stdlib.h>
 

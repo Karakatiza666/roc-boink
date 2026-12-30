@@ -199,6 +199,26 @@ same "./Contents/Frameworks
 flags="codesign --force --options runtime --timestamp --sign $id .Media.app.partial-0/Media.app"
 same "$flags/Contents/Frameworks/libboink_media.dylib
 $flags" "$(grep '^codesign' "$LOG")" "media: the signatures"
+# The mixer with its licenses only for an app that opens it.
+FAKE_PROGRAM=boink:core.Audio.open!.media run --name=NoMixer
+expect 1 "libboink_audio.dylib in the platform bundle" "audio without the library"
+[ ! -e NoMixer.app ] || bad "audio without the library: NoMixer.app was written"
+echo dylib > "$pkg/arm64mac/libboink_audio.dylib"
+echo licenses > "$pkg/AUDIO-LICENSES.md"
+FAKE_PROGRAM=boink:core.Audio.open!.media run --name=Mixer --id=com.example.mixer --sign="$id"
+expect 0 "$id)" audio
+same "./Contents/Frameworks/libboink_audio.dylib
+./Contents/Frameworks/libboink_media.dylib
+./Contents/Resources/boink-audio.md
+./Contents/Resources/boink-media.md" "$(tree Mixer.app | grep 'Frameworks/\|\.md')" "audio: the files"
+flags="codesign --force --options runtime --timestamp --sign $id .Mixer.app.partial-0/Mixer.app"
+same "$flags/Contents/Frameworks/libboink_media.dylib
+$flags/Contents/Frameworks/libboink_audio.dylib
+$flags" "$(grep '^codesign' "$LOG")" "audio: the signatures"
+FAKE_PROGRAM=boink:core.Asset.open!.media run --name=Quiet
+expect 0 "" "media beside a mixer"
+same "./Contents/Frameworks/libboink_media.dylib
+./Contents/Resources/boink-media.md" "$(tree Quiet.app | grep 'Frameworks/\|\.md')" "media beside a mixer: the files"
 rm -r .boink
 unset XDG_CACHE_HOME
 

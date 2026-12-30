@@ -36,7 +36,7 @@ extern fn drwav_seek_to_pcm_frame(*anyopaque, u64) u32;
 pub const Error = error{ OutOfMemory, UnknownFormat, Cut, Damaged, TooManyChannels, Unsupported, NoSamples, NoOpus };
 
 /// The error as the text of a status 9.
-pub fn message(e: Error) []const u8 {
+pub fn message(e: Error) [:0]const u8 {
     return switch (e) {
         error.OutOfMemory => "out of memory",
         error.UnknownFormat => "not an Ogg Vorbis, MP3 or WAV file",
