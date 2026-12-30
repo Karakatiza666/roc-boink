@@ -1,0 +1,23 @@
+test "CopyBoard: copy and paste, by a handler and by code"
+ok 1 click role button "Paste"
+ok 2 expect-visible text "empty"
+ok 3 click role button "Copy"
+ok 4 click role button "Paste by code"
+ok 5 expect-visible text "text: from a handler"
+ok 6 click role button "Copy by code"
+ok 7 expect-visible text "written"
+ok 8 click role button "Paste"
+ok 9 expect-visible text "text: from a task"
+ok 10 click role button "Copy nothing"
+ok 11 click role button "Paste by code"
+ok 12 expect-visible text "empty"
+ok 13 host-answer "io 40" "" :status 5
+ok 14 click role button "Paste"
+ok 15 expect-visible text "denied"
+ok 16 expect-host "io 40 \"\""
+ok 17 host-answer "io 41" "the pasteboard is gone" :status 3
+ok 18 click role button "Copy by code"
+ok 19 expect-visible text "not here: the pasteboard is gone"
+ok 20 expect-host "io 41 \"from a task\""
+ok 21 expect-law
+passed 21 of 21

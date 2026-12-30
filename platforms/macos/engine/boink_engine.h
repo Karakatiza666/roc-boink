@@ -463,8 +463,8 @@ uint32_t boink_host_folder(uint32_t id, uint32_t op, const uint8_t *text, size_t
  * reads the plain text, 1 writes `text` (borrowed for the call). Answer at once with a status: 200
  * (a read sets *out and *out_len to the text, valid until the next call), 7 empty, 5 denied, 3 not
  * here (*out the reason). Or return 0 and answer later with boink_engine_clipboard_done(id, ...).
- * Called on the main thread, from a task's fiber: a host that cannot run its clipboard there
- * (Android's JNI, UIKit) returns 0. */
+ * Called on the main thread, from a task, on the main stack. A host that cannot answer at once
+ * (Android, iOS) returns 0. */
 uint32_t boink_host_clipboard(uint32_t id, uint32_t op, const uint8_t *text, size_t text_len, const uint8_t **out,
                               size_t *out_len);
 

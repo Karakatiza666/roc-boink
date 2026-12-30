@@ -3,6 +3,9 @@
 ### macOS: menus in the app
 
 - The macOS host makes the menus of `<menu-bar>` (in the standard menus by `slot`), `<context-menu>` and `<menu-button>`, with `keys`, check marks and `standard` commands. [Menus](site/content/macos/menus.md).
+### macOS: the clipboard runs
+
+- `core.Clipboard` reads and writes the text of the clipboard on macOS. Until now each call answered `NotHere`. A test build has a clipboard of its own, empty at the start. [Clipboard](site/content/boink/clipboard.md).
 
 ### Web: core Media and the playback binds run
 

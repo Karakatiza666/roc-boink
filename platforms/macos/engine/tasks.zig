@@ -1108,9 +1108,9 @@ const media_not_here = if (builtin.abi.isAndroid()) "the microphone and camera: 
 // Kinds 40 (`Clipboard.text!`) and 41 (`Clipboard.set_text!`): the host's clipboard
 // (`boink_host_clipboard`, op 0 reads, 1 writes `text`). The host answers at once (200 and
 // the text, 7 empty, 5 denied, 3 not here with the reason), or with 0 and later through
-// `boink_engine_clipboard_done` (Android and iOS: their clipboard is not reached from a
-// fiber); then the task waits as a save does. A canceled task reads nothing and writes
-// nothing (status 2). A failed write is also a log line (`Clipboard.copy!` drops its answer).
+// `boink_engine_clipboard_done` (Android and iOS); then the task waits as a save does. A
+// canceled task reads nothing and writes nothing (status 2). A failed write is also a log line
+// (`Clipboard.copy!` drops its answer).
 
 /// The host: `id` names a later answer; a read sets `out` and `out_len` (valid until the next call).
 extern fn boink_host_clipboard(id: u32, op: u32, text: [*]const u8, text_len: usize, out: *?[*]const u8, out_len: *usize) u32;
@@ -1119,14 +1119,21 @@ const ClipWait = struct { id: u32, task: TaskId, seq: u32, done: bool = false, s
 var clip_waits: std.ArrayList(ClipWait) = .empty;
 var clip_serial: u32 = 0;
 
+/// A call of the host's clipboard and its answer.
+const ClipCall = struct { id: u32, op: u32, text: []const u8, out: ?[*]const u8 = null, out_len: usize = 0, status: u32 = 0 };
+fn clipCallOnMain(ctx: *anyopaque) void {
+    const c: *ClipCall = @ptrCast(@alignCast(ctx));
+    c.status = boink_host_clipboard(c.id, c.op, c.text.ptr, c.text.len, &c.out, &c.out_len);
+}
+
 fn clipboard(i: *Info, kind: u32, text: []const u8) Answer {
     if (i.canceled) return answer(2, 0, "");
     clip_serial += 1;
     const id = clip_serial;
-    var out: ?[*]const u8 = null;
-    var out_len: usize = 0;
-    const now = boink_host_clipboard(id, if (kind == 41) 1 else 0, text.ptr, text.len, &out, &out_len);
-    if (now != 0) return clipAnswer(i, kind, @intCast(@min(now, std.math.maxInt(u16))), if (out) |p| p[0..out_len] else "");
+    var request: ClipCall = .{ .id = id, .op = if (kind == 41) 1 else 0, .text = text };
+    // AppKit runs on the main stack, not the task's fiber.
+    sched.callOnMain(&clipCallOnMain, &request);
+    if (request.status != 0) return clipAnswer(i, kind, @intCast(@min(request.status, std.math.maxInt(u16))), if (request.out) |p| p[0..request.out_len] else "");
     // The host answers in a later turn, so the wait is in place before its answer.
     const seq = sched.beginWait() orelse return answer(2, 0, "");
     clip_waits.append(gpa, .{ .id = id, .task = i.id, .seq = seq }) catch oom();
