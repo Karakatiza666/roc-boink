@@ -205,6 +205,20 @@ jobs:
           codesign --force --sign - .tmp/ios/sim/k3.app
           xcrun simctl install booted .tmp/ios/sim/k3.app
           python3 -I tests/ios/k3_check.py dev.boink.k3 out/live/k3
+      - name: WebSocket in the simulator
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          # The app of tests/android/websocket.py, built for iOS: only the platform of app.roc differs.
+          cp -R tests/android/socket_tpl examples/ios/socket
+          sed -i '' 's|platforms/android/main.roc|platforms/ios/main.roc|' examples/ios/socket/app.roc
+          zig-out/bin/boink build --roc=tools/roc/roc -j1 --target=arm64mac --opt=dev --output=.tmp/ios/socket.a examples/ios/socket/app.roc
+          for s in sim device; do scripts/ios.sh link $s .tmp/ios/socket.a .tmp/ios/$s/socket.app --bundle-id dev.boink.socket; done
+          # Only an app that opens a WebSocket has the client.
+          nm .tmp/ios/sim/socket.app/socket | grep -q BoinkSocket
+          ! nm .tmp/ios/sim/Counter.app/Counter | grep -q BoinkSocket
+          xcrun simctl install booted .tmp/ios/sim/socket.app
+          python3 -I tests/ios/websocket_check.py dev.boink.socket out/live/socket
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:

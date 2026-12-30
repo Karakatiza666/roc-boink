@@ -537,6 +537,11 @@ export fn boink_engine_http_done(id: u32, status: u16, head_ptr: ?[*]const u8, h
     tasks.httpAnswer(id, status, bytes(head_ptr, head_len), bytes(body_ptr, body_len));
 }
 
+/// What happened to a connection of `pf.WebSocket` (sockets.zig; main thread, outside the engine).
+export fn boink_engine_socket(id: u32, what: u32, num: u64, ptr: ?[*]const u8, len: usize) callconv(.c) void {
+    tasks.socketEvent(id, what, num, bytes(ptr, len));
+}
+
 /// Worker answers are waiting (M18: after `boink_host_work_wake`, on the main thread):
 /// deliver them; the tasks run before it returns.
 export fn boink_engine_work_done() callconv(.c) void {

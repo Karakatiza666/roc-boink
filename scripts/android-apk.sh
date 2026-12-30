@@ -65,6 +65,7 @@ identity() {
 	cp platforms/android/engine/libboink_app.map "$STAGE/engine/"
 	cp -R platforms/android/host/app "$STAGE/host/"
 	cp -R platforms/android/host/core/src/main "$STAGE/host/core/src/"
+	cp -R platforms/android/host/sockets "$STAGE/host/"
 	cp licenses/android-ndk/bionic-crt-BSD-2-Clause.txt "$STAGE/../licenses/android-ndk/"
 	keytool -genkeypair -keystore "$st/upload.jks" -alias upload -storepass boink-check -keypass boink-check \
 		-keyalg RSA -keysize 2048 -validity 2 -dname CN=boink-check >/dev/null 2>&1

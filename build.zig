@@ -1002,7 +1002,7 @@ fn addMacosEngine(b: *std.Build) void {
     turn.stdio = .inherit;
     test_step.dependOn(&turn.step);
     var last: ?*std.Build.Step = null;
-    for ([_][]const u8{ "platforms/macos/engine/ops.zig", "platforms/macos/engine/controls.zig", "platforms/macos/engine/text.zig", "platforms/macos/engine/nav.zig", "platforms/macos/engine/storage_sync.zig", "platforms/macos/engine/adapter_test.zig", "platforms/macos/engine/anim_eval.zig", "platforms/macos/engine/scene_eval.zig", "platforms/macos/engine/frame.zig" }) |f| {
+    for ([_][]const u8{ "platforms/macos/engine/ops.zig", "platforms/macos/engine/controls.zig", "platforms/macos/engine/sockets.zig", "platforms/macos/engine/text.zig", "platforms/macos/engine/nav.zig", "platforms/macos/engine/storage_sync.zig", "platforms/macos/engine/adapter_test.zig", "platforms/macos/engine/anim_eval.zig", "platforms/macos/engine/scene_eval.zig", "platforms/macos/engine/frame.zig" }) |f| {
         const mod = b.createModule(.{
             .root_source_file = b.path(f),
             .target = b.graph.host,
@@ -1855,6 +1855,8 @@ fn addAndroidDevice(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) voi
         .{ .name = "images", .dir = "tests/android/images", .module = "Images" },
         // GP4: dialogs of a routed app (tests/android/dialog.py).
         .{ .name = "dialog", .dir = "examples/android/dialog", .module = "" },
+        // `pf.WebSocket` (tests/android/websocket.py).
+        .{ .name = "socket", .dir = "tests/android/socket_tpl", .module = "Socket" },
         // `{@render e}`: the item value.
         .{ .name = "value", .dir = "examples/android/value", .module = "Value" },
         .{ .name = "persist", .dir = "examples/android/persist", .module = "Persist" },
@@ -2205,6 +2207,8 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
         .{ .name = "frame_tell", .module = "Game", .in = "tests" },
         // Tasks that follow the frame loop in the replay of a tape.
         .{ .name = "frame_tape", .module = "Game", .in = "tests" },
+        // `pf.WebSocket`: what the engine asks of the host, and what a task gets.
+        .{ .name = "socket", .module = "Socket", .in = "tests" },
     };
     const gpu_test = b.step("android-gpu-test", "The GPU kinds and the frame loop of the Android engine on the recording sink with the Linux x64 wgpu-native on a Vulkan ICD: tests/android/gpu-lib.steps and frame-gpu.steps (needs -Dgpu)");
     if (!gpuFlag(b)) gpu_test.dependOn(&b.addFail("android-gpu-test: give -Dgpu (it fetches wgpu-native, about 16 MB)").step);

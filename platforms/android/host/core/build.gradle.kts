@@ -9,6 +9,9 @@ layout.buildDirectory = repo.resolve(".tmp/android-host/core")
 
 kotlin { jvmToolchain(21) }
 
+// The WebSocket client of apps that open one (apk.sh).
+sourceSets["main"].kotlin.srcDir("../sockets/on")
+
 dependencies {
     implementation("androidx.compose.runtime:runtime:1.9.5")
     testImplementation("junit:junit:4.13.2")

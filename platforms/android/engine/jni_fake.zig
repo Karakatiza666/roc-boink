@@ -80,6 +80,11 @@ export fn boink_engine_http_done(id: u32, status: u16, _: [*c]const u8, _: usize
     _ = entry(std.fmt.bufPrint(&buf, "http-done {d} {d}", .{ id, status }) catch unreachable);
 }
 
+export fn boink_engine_socket(id: u32, what: u32, num: u64, bytes: [*c]const u8, len: usize) void {
+    var buf: [96]u8 = undefined;
+    _ = entry(std.fmt.bufPrint(&buf, "socket {d} {d} {d} {s}", .{ id, what, num, if (len == 0) "" else bytes[0..len] }) catch unreachable);
+}
+
 export fn boink_engine_save_done(id: u32, status: u16, _: [*c]const u8, _: usize) void {
     var buf: [64]u8 = undefined;
     _ = entry(std.fmt.bufPrint(&buf, "save-done {d} {d}", .{ id, status }) catch unreachable);
@@ -202,7 +207,7 @@ export fn boink_engine_host(p: [*c]const c.boink_host_parts) void {
     host_parts = p.*;
     if (p.*.text != null) host_text = p.*.text.*;
     const saves: []const u8 = if (p.*.saves_len > 0) p.*.saves[0..p.*.saves_len] else "";
-    frameLog("host flags {d} saves {s} opener {d} text {d}", .{ p.*.flags, saves, @intFromBool(p.*.opener != null), @intFromBool(p.*.text != null) });
+    frameLog("host flags {d} saves {s} opener {d} text {d} socket {d}", .{ p.*.flags, saves, @intFromBool(p.*.opener != null), @intFromBool(p.*.text != null), @intFromBool(p.*.socket != null) });
 }
 
 fn time(buf: []u8, ns: u64) []const u8 {
