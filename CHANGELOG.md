@@ -1,5 +1,19 @@
 ## Unreleased
 
+### Games
+
+Games of [rocconstein](https://github.com/Karakatiza666/rocconstein) on Boink.
+
+- `rocco`: `Kit` runs a whole game from one `Kit.Spec`: the canvas, the input, the fixed steps, the picture of `Show`, sounds, rumble, models and asset packs. A turn of `Kit.loop` allocates the new model and nothing else. The parts that a game can do without are fields of the spec, and a game that does not write a field does not have its code. `Held` keeps the large parts of a game that has no `Kit`, so that a turn does not copy them into the model. [README](packages/rocco/README.md)
+- `rocco`: `Kit.rebind` changes the keys of the player, and `Kit.keys`, `listening` and `heard` serve a form for it. `Kit.debug` is a panel with the allocations of each phase, probes and knobs. `Kit.run_without_gpu` steps a game with no GPU. `told` gets the texts of the page (`Frame.tell!`), so a tape starts from the menu. `Show.labels` draws names over heads.
+- `rocco`: a game starts with the small levels of its textures, its loads run side by side, and the large levels follow while it runs. A large level that fails is tried again. `RoccoWorker.close!` stops a physics service.
+- A web page of a game preloads the add-ons of its load and the index of its asset packs.
+- Level files: the package `rocl` reads a `.rocl` file, with an edit that reads only the items that it changes, and makes its Roc module. The plugin `plugins/rocl` does this in a build.
+- `core.Controls` holds numbers only, and has the gamepads, touches, wheel, key labels and focus of menus. `core` has `Asset`, `Audio`, `Saves`, `TextRaster` and `Facts` on the web, DVUI, Blitz and macOS, and a game loop runs on macOS as on the other hosts.
+- Tapes: `core.Tape` records the frame loop of a web page from its first frame, with the calls of its tasks and the texts of the page. A native program, DVUI, Blitz, macOS, iOS and Android play a tape.
+- `zig build sound-tool` builds `boink-sound`, an Opus encoder for sounds. The asset plugin does not use it yet.
+- An error in the Roc module of a plugin is told at the line of the plugin's file that it names.
+
 ### Fixed
 
 - macOS, iOS and Android: `io.when!` did not wake after a write of a handler or a refresh of the frame loop, only after a write of a task. It now wakes after each of them, as on the web.

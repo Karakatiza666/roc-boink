@@ -101,6 +101,7 @@ The world, the spec of the game and the function `show` stay the same in the fir
 | `RoccoGpu` | the device and the canvas, and the GPU objects of a `Gfx.Kit`. For a load task of a game with no `Kit`: `stage!`, `models!` and `run!` |
 | `RoccoAssets` | the loads of an asset `Library` |
 | `RoccoText` | the pictures and texts of a `Book` |
+| `RoccoLand` | the loads of the cells of a land from files, which `Kit.land` uses |
 | `RoccoWorker` | the physics service of `phys-worker`: open one, and `close!` it when the game changes to another |
 
 ## Cost
