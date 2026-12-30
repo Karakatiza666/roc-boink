@@ -1729,6 +1729,8 @@ const DvuiBuilds = struct {
         var argv: std.ArrayList([]const u8) = .empty;
         try argv.appendSlice(ctx.a, &.{ try std.process.executablePathAlloc(ctx.io, ctx.a), "build", "--replace-dep", d.old, d.new });
         for (b.args) |x| try argv.append(ctx.a, x);
+        // The child stages the same app: the lock of the plain build above would block it.
+        try releaseStageLocks(ctx.io);
         return spawnInherit(ctx, argv.items);
     }
 };

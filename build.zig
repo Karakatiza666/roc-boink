@@ -3326,6 +3326,8 @@ fn addSpecDvui(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget,
         .link_libc = true,
     }) });
     addTls(b, host_obj.root_module);
+    // `boink test --host=dvui` of this checkout links each app with this object (spectest.zig).
+    b.step("spec-dvui-host", "The DVUI spec host as an object, zig-out/spec-dvui/host.o (boink test --host=dvui)").dependOn(&b.addInstallFileWithDir(host_obj.getEmittedBin(), .{ .custom = "spec-dvui" }, "host.o").step);
     const run = b.addSystemCommand(&.{ "scripts/spec-driver.sh", "dvui", roc, b.graph.zig_exe });
     run.addFileArg(host_obj.getEmittedBin());
     run.setEnvironmentVariable("DVUI_ROC_TARGET", dvuiRocTarget(target));

@@ -73,7 +73,13 @@ Emit := [].{
 	## one `skip` line of a spec for other runners (`skip`). The web runner's
 	## setup (`page`, `hosts`, `bare`) is not in the lines.
 	driver : Str, Step.Host -> [Lines(Str), Verdict(Str)]
-	driver = |source, host| {
+	driver = |source, host| Emit.driver_for(source, host, Err(NoApp))
+
+	## `driver`, where a spec with no app of the runner's vocabulary runs the
+	## app `default_app` (`boink test`: the app under test) in place of the
+	## refusal.
+	driver_for : Str, Step.Host, Try(Str, [NoApp]) -> [Lines(Str), Verdict(Str)]
+	driver_for = |source, host, default_app| {
 		spec = match Step.parse(source) {
 			Ok(sp) => sp
 			Err(p) => return Verdict("error ${Scm.describe(p)}\n")
@@ -87,11 +93,16 @@ Emit := [].{
 			Ok(ps) => ps
 			Err(p) => return refused(p)
 		}
-		match Step.app_for(spec, host) {
+		want = Step.view_of(host)
+		run_setup = match (Step.app_for(spec, host), default_app) {
+			(Ok(_), _) => Ok(spec.setup)
+			(Err(_), Ok(path)) => Ok([App({ path, view: want })].concat(spec.setup))
+			(Err(why), Err(NoApp)) => Err(why)
+		}
+		match run_setup {
 			Err(why) => refused({ pos: { line: 1, column: 1 }, message: why })
-			Ok(_) => {
-				want = Step.view_of(host)
-				kept = spec.setup.keep_if(
+			Ok(all) => {
+				kept = all.keep_if(
 					|s|
 						match s {
 							App({ view, .. }) => view == want
@@ -587,6 +598,15 @@ expect {
 		Lines(lines) => Emit.read(lines).map_ok(|sp| sp.steps.map(|p| p.step)) == Ok([Click({ by: Css("#a"), nth: Nth(1) }, Step.ptr0), ExpectText({ by: Label("x # y"), nth: Unique }, "1")])
 		Verdict(_) => Bool.False
 	}
+}
+
+## With a default app, a spec that names none of the runner's vocabulary runs
+## it; its own app of that vocabulary wins.
+expect {
+	none = "(test \"n\" (setup (app \"a.roc\")) (steps (expect-law)))"
+	own = "(test \"o\" (setup (app \"b.roc\" dvui)) (steps (expect-law)))"
+	Emit.driver_for(none, Dvui, Ok("d.roc")) == Lines("test \"n\"\napp \"d.roc\" dvui\nexpect-law # 1:40\n")
+		and Emit.driver_for(own, Dvui, Ok("d.roc")) == Emit.driver(own, Dvui)
 }
 
 ## A runner that runs nothing gets its verdict lines: a refused step, no app of
