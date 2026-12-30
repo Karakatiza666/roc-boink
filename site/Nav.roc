@@ -129,6 +129,7 @@ Nav :: {}.{
 				("dvui/lazy-lists", "Lazy lists"),
 				("macos/templates", "AppKit elements"),
 				("macos/events", "AppKit events"),
+				("macos/menus", "Menu bar"),
 				("macos/lazy-lists", "Lazy lists"),
 				("macos/animation", "Core Animation"),
 				("mobile/elements", "Phone elements"),

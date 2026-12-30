@@ -103,7 +103,7 @@ The workflow `.github/workflows/macos.yml` runs on a push to `macos-ci` or `maco
 | `stubprobe` | `stubprobe` | MSP1: `counter` and `swap` linked with only generated `.tbd` stubs and roc's libSystem under `env -i` (no SDK), their specs run, the stubs checked by the overlay check; the logs, not the stubs, are the artifact. Starts at once |
 | `host` | `host` | `libhost.a` (cached on the hash of its inputs), the overlay check of its Swift symbols against the stubs, `counter` linked, the symbol check |
 | `apps` | `app NAME` | the test host, the app built and run on `tests/macos/NAME.steps`, the transcript diffed with `NAME.out` |
-| `apps` (checks) | `edit`, `edit-mutant`, `ax`, `ax-mutant`, `window`, `tab`, `tab-mutant`, `keys`, `shot` and the host mutants `pin-mutant`, `fade-in-mutant`, `reduce-motion-mutant`, `swap-reduce-mutant`, `swap-edge-mutant`, `disclose-layout-mutant`, `spring-mutant` (each `WORD APP`) | the Edit menu, the accessibility tree against `tests/macos/ax/APP.ax`, resize and close, the Tab order, undo and the key view loop, screenshots; a mutant is a test host with one behaviour removed, and the check must fail on it. `shot`, `window` (partly) and `keys` are reports |
+| `apps` (checks) | `edit`, `edit-mutant`, `menus`, `ax`, `ax-mutant`, `window`, `tab`, `tab-mutant`, `keys`, `shot` and the host mutants `pin-mutant`, `fade-in-mutant`, `reduce-motion-mutant`, `swap-reduce-mutant`, `swap-edge-mutant`, `disclose-layout-mutant`, `spring-mutant` (each `WORD APP`) | the Edit menu, the standard menu bar against `tests/macos/menus-APP.out`, the accessibility tree against `tests/macos/ax/APP.ax`, resize and close, the Tab order, undo and the key view loop, screenshots; a mutant is a test host with one behaviour removed, and the check must fail on it. `shot`, `window` (partly) and `keys` are reports |
 | `specs` | `spec APP NAME` | the app built, `APP/specs/NAME.scm` run in the spec mode, the verdict diffed with `NAME.verdict` |
 | `specs` (its bundles step) | `bundle APP` | `NAME.app` made and file-checked, its specs run on the bundle's executable |
 | `lives` | `live APP` | real HTTP to a `python3 -m http.server` on 127.0.0.1 (never the internet) |
@@ -139,7 +139,7 @@ Every Swift file compiles and runs on the runner (`macos-15`, Xcode 26.3), and t
 
 | Item | Why |
 |---|---|
-| Interactive use: a real pointer, key focus rings, menus other than Quit, window resizing by hand | the runner has no display or user |
+| Interactive use: a real pointer, key focus rings, menus opened by hand, window resizing by hand | the runner has no display or user |
 | Accessibility labels and roles | out of the good fits |
 | Smoothness of Core Animation and frame pacing | a VM has no reliable display timing |
 | Release build timings | the runner's times are noisy (`tests/macos/bench.md`); the pass rule of 3.3 needs a Mac |
