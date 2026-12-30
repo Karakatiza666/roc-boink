@@ -268,10 +268,10 @@ def devices(out, fingers):
 def gpu(out, fingers):
     steps = ["press kinds", "mark", "press surface", "mark", "press hold", "press stop", "press probe", "press long", "press stop-long", "press after", "mark", "press textures", "mark", "mark"]
     app = App("gpu", steps, out)
-    got = app.step(2)
+    # The page keeps each line. The first shaders can take longer than one step.
+    got = app.step(4)
     print("     " + got[-400:])
     check(KINDS in got, "the GPU kinds of the shared list")
-    got = app.step(4)
     check(re.search(r"one surface; target invalid; \d+x\d+; framed", got) is not None, "surface: " + got[-60:])
     g, picture = app.game(4), app.shot("gradient")
     s = g["scale"]
