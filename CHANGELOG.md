@@ -3,6 +3,10 @@
 ### Web: core Media and the playback binds run
 
 - The web runtime runs core `Media` (kinds 160 to 179) and the binds `paused`, `time`, `volume`, `muted` and `rate` of `<audio>` and `<video>` with the new add-on `media.js` (release asset `roc-boink-media.js`). Only an app that uses core `Media` gets it. A recording and a photo are picked files. A `boink-media:` URL in `src` shows the capture. `onloadedmetadata` gives `Media.Info`. [Media](site/content/boink/media.md).
+### `boink new --ssr`
+
+- `boink new <dir> --ssr` writes a server-rendered web app: `app.roc`, `server.roc` on basic-webserver (with `Ssr` of the `html` package), a `Build.roc` that names the server, `routes/` and a spec. `boink dev` runs client and server, and `boink build` writes `build/server`.
+- A release's `urls.txt` has two new rows, `basic-webserver` and `http`, for the header of `server.roc`.
 
 ### Web: `onsize` and `onvisible` run
 

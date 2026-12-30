@@ -414,6 +414,12 @@ with open(os.path.join(new, "manifest.json"), "w") as f:
     json.dump({"version": version, "commit": commit, "run": run, "roc": roc, "base_url": base, "files": files}, f, indent=2)
     f.write("\n")
 PY
+# The packages of the server of `boink new --ssr`, as CI tests them (release-apps.sh runs a
+# server on them). Rows after manifest.json: they are no bundle of this release.
+webserver=$(sed -n 's/^webserver=//p' scripts/e2e-deploy.sh)
+http=$(grep -o 'https://github.com/roc-lang/http/[^"]*' examples/ssr/server.roc)
+[ -n "$webserver" ] && [ -n "$http" ] || die "no basic-webserver pin in scripts/e2e-deploy.sh or http URL in examples/ssr/server.roc"
+printf 'basic-webserver %s\nhttp %s\n' "$webserver" "$http" >>"$new/urls.txt"
 (cd "$new" && find . -type f ! -name SHA256SUMS -printf '%P\n' | LC_ALL=C sort | xargs -d '\n' sha256sum >SHA256SUMS)
 
 # The release as an app sees it: an empty home, the bundles from the local server, then apps

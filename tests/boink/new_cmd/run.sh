@@ -13,6 +13,8 @@
 # 2b. (A3) The android app of `boink new`, with a list of local paths into this checkout, passes
 #    `boink check` (roc check on platforms/android); mutant: a type error in its Counter.boink fails.
 # 2c. The ios app, likewise, on platforms/ios; mutant likewise.
+# 2e. --ssr: the web-ssr template (not a --platform value, web only). On this checkout: boink
+#    check, test and build, the pages of the built server; mutant: a type error in server.roc fails.
 # 2d. The routed DVUI app, likewise, on platforms/dvui: `boink check` and `boink build`; mutant: a
 #    type error in its routes/Layout.boink fails.
 # 3. The messages: a dir that is not empty (names the dir), a dev build without --urls (a
@@ -30,7 +32,7 @@ work=$(cd "$work" && pwd)  # absolute: some lines cd into a template copy first
 fail=0
 bad() { echo "FAIL new_cmd: $*"; fail=1; }
 templates=$(ls "$root/templates/new" | LC_ALL=C sort | paste -sd'|')
-[ "$templates" = "android|blitz|blitz-routes|dvui|dvui-routes|ios|macos|web|web-routes" ] || bad "templates/new has $templates"
+[ "$templates" = "android|blitz|blitz-routes|dvui|dvui-routes|ios|macos|web|web-routes|web-ssr" ] || bad "templates/new has $templates"
 platforms="android|blitz|dvui|ios|macos|web"
 $chk resolve "$root/templates/new" "$here/urls.txt" "$here/manifest-macos.json" "$here/manifest-ios.json" || bad "resolve"
 cp -r "$root/templates/new" "$work/tpl-mut"
@@ -41,9 +43,13 @@ lists="$here/urls.txt $here/manifest-macos.json $here/manifest-ios.json"
 # The URL list that `boink new` takes for a platform.
 list_of() { case $1 in macos|ios) echo "$here/manifest-$1.json" ;; *) echo "$here/urls.txt" ;; esac; }
 $chk rules "$root/templates/new" $lists || bad "rules"
-for p in web web-routes blitz blitz-routes dvui dvui-routes macos android ios; do
+for p in web web-routes web-ssr blitz blitz-routes dvui dvui-routes macos android ios; do
   cp "$root/templates/new/$p/app.roc" "$work/parse-$p.roc"
   "$2" fmt "$work/parse-$p.roc" > "$work/parse-$p.log" 2>&1 || bad "$p/app.roc does not parse: $(cat "$work/parse-$p.log")"
+done
+for f in server Build; do
+  cp "$root/templates/new/web-ssr/$f.roc" "$work/parse-ssr-$f.roc"
+  "$2" fmt "$work/parse-ssr-$f.roc" > "$work/parse-ssr-$f.log" 2>&1 || bad "web-ssr/$f.roc does not parse: $(cat "$work/parse-ssr-$f.log")"
 done
 mutant() { # mutant NAME FILE SED-SCRIPT EXPECTED: the rules fail on a copy with FILE changed.
   rm -rf "$work/rm"; cp -r "$root/templates/new" "$work/rm"; sed -i "$3" "$work/rm/$2"
@@ -54,6 +60,11 @@ mutant boink web/Counter.boink '1s/^/# {{roc-boink-core}}\n/' "rule 1:"
 mutant body web/app.roc '$a # {{roc-boink-core}}' "rule 1:"
 mutant roc web/app.roc '2i \\troc: "{{roc-boink-core}}",' "rule 2:"
 mutant url dvui/app.roc 's#{{roc-boink-core}}#https://example.invalid/0.0.0/roc-boink-core-c1.tar.zst#' "rule 5:"
+mutant server web-ssr/server.roc '$a # {{roc-boink-core}}' "rule 1:"
+mutant third web-ssr/server.roc 's/{{http}}/{{roc-boink-nope}}/' "rule 3:"
+sed 's#github.com/roc-lang/http/#github.com/other/http/#' "$here/urls.txt" > "$work/foreign.txt"
+if $chk rules "$root/templates/new" "$work/foreign.txt" "$here/manifest-macos.json" "$here/manifest-ios.json" 2> "$work/foreign.log"; then bad "rules: a foreign third-party URL passed"
+else grep -qF "not a release of roc-lang" "$work/foreign.log" || bad "rules foreign: $(cat "$work/foreign.log")"; fi
 mutant key macos/app.roc 's/{{roc-boink-appkit}}/{{roc-boink-nope}}/' "rule 3:"
 rm -rf "$work/rm"; cp -r "$root/templates/new" "$work/rm"; rm -r "$work/rm/web/specs"
 if $chk rules "$work/rm" $lists 2> "$work/rm.log"; then bad "rules mutant spec passed"
@@ -76,6 +87,22 @@ else
   grep -qx 'dist/' "$work/routed/.gitignore" && grep -qx 'dist/' "$work/web/.gitignore" || bad "dist/ is not ignored (routed, web)"
   grep -qF 'writes the site into dist/' <<< "$out" || bad "routes: the next step does not name the site: $out"
 fi
+# `--ssr`: the web-ssr template; every header filled, only app.roc with the Roc pin.
+if ! out=$(timeout 20 "$boink" new "$work/ssr" --ssr --urls="$here/urls.txt" 2>&1); then bad "boink new --ssr: $out"
+else
+  grep -qF "cd $work/ssr && boink dev app.roc" <<< "$out" && grep -qF 'server into build/server' <<< "$out" || bad "ssr: the next step: $out"
+  $chk compare "$root/templates/new/web-ssr" "$work/ssr" "$here/urls.txt" || bad "compare ssr"
+  [ -d "$work/ssr/www" ] && grep -qx 'build/' "$work/ssr/.gitignore" || bad "ssr: no www/, or build/ is not ignored"
+  grep -qF 'roc:' "$work/ssr/server.roc" && bad "ssr: a roc: entry in server.roc"
+fi
+out=$(timeout 20 "$boink" new "$work/ssr-routes" --ssr --routes --urls="$here/urls.txt" 2>&1) && [ -f "$work/ssr-routes/server.roc" ] || bad "--ssr --routes: $out"
+msg=$(timeout 20 "$boink" new "$work/r6" --ssr --platform=blitz --urls="$here/urls.txt" 2>&1) && bad "--ssr with blitz was taken"
+grep -qF -- "--ssr makes a web app with a server: use --platform=web, not blitz" <<< "$msg" && [ ! -e "$work/r6" ] || bad "ssr blitz: $msg"
+msg=$(timeout 20 "$boink" new "$work/r7" --platform=web-ssr --urls="$here/urls.txt" 2>&1) && bad "web-ssr as a platform was taken"
+grep -qF "the platforms are $platforms" <<< "$msg" || bad "web-ssr as a platform: $msg"
+grep -v '^http ' "$here/urls.txt" > "$work/nohttp.txt"
+msg=$(timeout 20 "$boink" new "$work/nohttp" --ssr --urls="$work/nohttp.txt" 2>&1) && bad "--ssr with no http row was taken"
+grep -qF "$work/nohttp.txt has no URL of http" <<< "$msg" && [ ! -e "$work/nohttp" ] || bad "no http row: $msg"
 # --routes on Blitz: the blitz-routes template with the web one's routes tree, no www/, no site line.
 if ! out=$(timeout 20 "$boink" new "$work/routed-blitz" --routes --platform=blitz --urls="$here/urls.txt" 2>&1); then bad "boink new --routes --platform=blitz: $out"
 else
@@ -144,6 +171,34 @@ else
   sed -i 's/Route.href(About)/Route.href(Abut)/' "$locd/routes/Layout.boink"
   (cd "$locd" && timeout 300 "$aboink" check --roc="$aroc" app.roc > /dev/null 2>&1) && bad "mutant: a type error in the dvui routes/Layout.boink passed boink check"
 fi
+# The --ssr app on this checkout: check, build, the pages of the built server, and its spec.
+# basic-webserver and http are the pins of the SSR example (Roc downloads them once).
+locs=$work/ssr-local
+rels=$(python3 -I -c 'import os, sys; print(os.path.relpath(sys.argv[1], sys.argv[2]))' "$root" "$locs")
+webserver=$(sed -n 's/^webserver=//p' "$root/scripts/e2e-deploy.sh")
+http=$(grep -o 'https://github.com/roc-lang/http/[^"]*' "$root/examples/ssr/server.roc")
+printf 'roc-boink-web %s\nroc-boink-core %s\nroc-boink-html %s\nroc-boink-plugin %s\nroc-boink-plugin-api %s\nbasic-webserver %s\nhttp %s\n' \
+  "$rels/platforms/web/main.roc" "$rels/packages/core/main.roc" "$rels/packages/html/main.roc" "$rels/platforms/plugin/main.roc" "$rels/packages/plugin/main.roc" "$webserver" "$http" > "$work/local-ssr.txt"
+if ! out=$(timeout 20 "$boink" new "$locs" --ssr --urls="$work/local-ssr.txt" 2>&1); then bad "boink new --ssr (local): $out"
+else
+  out=$(cd "$locs" && timeout 400 "$aboink" check --roc="$aroc" app.roc 2>&1) || bad "boink check of the ssr app: $out"
+  out=$(cd "$locs" && timeout 500 "$aboink" test --roc="$aroc" app.roc 2>&1) && grep -qF "1 of 1 passed" <<< "$out" || bad "boink test of the ssr app: $out"
+  if ! out=$(cd "$locs" && timeout 500 "$aboink" build --roc="$aroc" app.roc 2>&1); then bad "boink build of the ssr app: $out"
+  else
+    port=$((8900 + RANDOM % 100))
+    (cd "$locs" && PORT=$port exec build/server > "$work/ssr-server.log" 2>&1) &
+    server=$!
+    timeout 30 bash -c 'until curl -s -o /dev/null "http://127.0.0.1:$1/"; do sleep 0.2; done' _ $port || bad "the ssr server did not start: $(cat "$work/ssr-server.log")"
+    get() { curl -s -m 20 -o "$work/ssr.body" -w '%{http_code}' "http://127.0.0.1:$port$1"; }
+    [ "$(get /about)" = 200 ] && grep -qF '<title>About</title>' "$work/ssr.body" && grep -qF 'The page of the URL /about' "$work/ssr.body" && grep -qF 'id="boink-flags"' "$work/ssr.body" || bad "ssr server /about: $(cat "$work/ssr.body")"
+    [ "$(get /nope)" = 404 ] && grep -qF 'Nothing at /nope' "$work/ssr.body" || bad "ssr server /nope: $(cat "$work/ssr.body")"
+    boot=$(get /_boink/boot.js)
+    [ "$boot" = 200 ] || bad "ssr server: boot.js answered $boot"
+    kill "$server" 2> /dev/null; wait "$server" 2> /dev/null
+  fi
+  sed -i 's/Ssr.check_size(flags)/Ssr.check_size(1)/' "$locs/server.roc"
+  (cd "$locs" && timeout 400 "$aboink" check --roc="$aroc" app.roc > /dev/null 2>&1) && bad "mutant: a type error in server.roc passed boink check"
+fi
 # The messages.
 msg=$(timeout 20 "$boink" new "$work/web" --urls="$here/urls.txt" 2>&1) && bad "a non-empty dir was taken"
 grep -qF "$work/web is not empty" <<< "$msg" || bad "non-empty: $msg"
@@ -178,6 +233,6 @@ grep -qF -- "--urls manifest-ios.json" <<< "$msg" || bad "ios hint: $msg"
 msg=$(timeout 20 "$boink" new "$work/x" --platform=foo 2>&1) && bad "an unknown platform was taken"
 grep -qF "the platforms are $platforms" <<< "$msg" || bad "unknown platform: $msg"
 msg=$(timeout 20 "$boink" 2>&1)
-grep -qF "boink new <dir> [--platform=$platforms] [--routes] [--urls=<file>]" <<< "$msg" || bad "usage: $msg"
+grep -qF "boink new <dir> [--platform=$platforms] [--routes] [--ssr] [--urls=<file>]" <<< "$msg" || bad "usage: $msg"
 [ $fail = 0 ] && echo "[new_cmd] passed"
 exit $fail

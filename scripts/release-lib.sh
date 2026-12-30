@@ -170,15 +170,21 @@ fetch() {
   fi
 }
 
+# The rows of urls.txt that are no bundle of a release: the packages of the server of
+# `boink new --ssr` (zig/boink/src/new.zig `third_party`). No check serves or fetches them.
+THIRD_PARTY="basic-webserver http"
+
 # fetch_all HOME WORK DIST: every bundle of DIST/urls.txt, in its order (core first), as the
 # kind that DIST/manifest.json gives it. Roc has a smaller size limit for a package than for a
 # platform, so a wrong kind can fail a large platform. An allow-list: only the kinds platform
 # and package are fetched, and a row of any other kind (tool: a boink archive; app: the boink
 # app bundle that Talon builds, scripts/release-boink-tool.sh; editor) is skipped, because no
-# app header names it. A row with no kind fails.
+# app header names it. A row of THIRD_PARTY is skipped too: Roc downloads it from its own
+# release. Any other row with no kind fails.
 fetch_all() {
   local name url kind
   while read -r name url; do
+    [[ " $THIRD_PARTY " != *" $name "* ]] || continue
     kind=$(python3 -I -c '
 import json, sys
 kinds = [f.get("kind") for f in json.load(open(sys.argv[1]))["files"] if f["name"] == sys.argv[2]]
