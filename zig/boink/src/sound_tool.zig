@@ -55,11 +55,11 @@ pub const Finder = struct {
     fn look(f: *Finder) !Result {
         const beside = try f.besidePath();
         const beside_hash = try runnerm.sha256Hex(f.a, f.io, beside);
-        if (beside_hash) |hash| if (f.is_dev or f.isPinned(hash)) return .{ .path = beside };
+        if (beside_hash) |hash| if (f.is_dev or f.isPinned(hash)) return f.runnable(beside);
         const want = f.pin orelse return f.fail("boink needs the program `boink-sound` to encode sounds, and there is none for {s}. Build the app on another machine.", .{machine});
         const folder = try stage.toolsDir(f.a, f.env) orelse return f.fail("boink needs the program `boink-sound` to encode sounds, and it is not at {s}. boink cannot download it, because {s}.", .{ beside, stage.no_cache_dir });
         const cached = try std.fs.path.join(f.a, &.{ folder, try std.fmt.allocPrint(f.a, "boink-sound-{s}{s}", .{ want[0..16], exe }) });
-        if (try runnerm.sha256Hex(f.a, f.io, cached)) |hash| if (f.isPinned(hash)) return .{ .path = cached };
+        if (try runnerm.sha256Hex(f.a, f.io, cached)) |hash| if (f.isPinned(hash)) return f.runnable(cached);
         const why = why: {
             if (f.is_dev) break :why "This boink is a dev build, with no release to download it from. `zig build sound-tool` makes it";
             const base = f.env.get("BOINK_RELEASE_BASE") orelse newm.release_base;
@@ -85,6 +85,13 @@ pub const Finder = struct {
             \\    to      {s}
             \\    or      {s}
         , .{ why, if (beside_hash != null) " The file beside boink is of another version." else "", newm.release_base, build_info.version, asset, want, cached, beside });
+    }
+
+    /// A browser saves a file without the right to run it.
+    fn runnable(f: *Finder, file: []const u8) !Result {
+        if (builtin.os.tag != .windows and (try Io.Dir.cwd().statFile(f.io, file, .{})).permissions.toMode() & 0o111 == 0)
+            Io.Dir.cwd().setFilePermissions(f.io, file, .executable_file, .{}) catch |e| return f.fail("boink cannot make {s} a program that it can run: {s}.", .{ file, @errorName(e) });
+        return .{ .path = file };
     }
 
     fn isPinned(f: *const Finder, hash: []const u8) bool {
@@ -180,6 +187,7 @@ test "the program beside boink, then the one in the cache, and never one with an
     try cwd.writeFile(testing.io, .{ .sub_path = none.beside.?, .data = Desk.good });
     var beside = try d.finder(false);
     try testing.expectEqualStrings(none.beside.?, (try beside.path()).path);
+    if (builtin.os.tag != .windows) try testing.expect((try cwd.statFile(testing.io, none.beside.?, .{})).permissions.toMode() & 0o111 != 0);
 }
 
 test "a machine without a program, and a dev build without one" {

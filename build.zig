@@ -199,7 +199,10 @@ pub fn build(b: *std.Build) void {
     boink_step = &boink_install.step;
     // The default install prefix: the scripts run from the repo root.
     boink_path = "zig-out/bin/boink";
-    b.step("boink", "Build the template compiler into zig-out/bin/boink").dependOn(&boink_install.step);
+    const boink_all = b.step("boink", "Build the template compiler into zig-out/bin/boink, with the encoder boink-sound beside it");
+    boink_all.dependOn(&boink_install.step);
+    // A dev boink has no release to download it from.
+    if (opus.Sources.of(b)) |sources| boink_all.dependOn(&b.addInstallArtifact(soundTool(b, sources, b.graph.host), .{}).step);
     // The boink plugin platform's host (PL1, platforms/plugin): a static library with no C
     // library, so `roc build` of an app's Build.roc links the plugin runner from it and the
     // app alone (platforms/plugin/main.roc `targets`). One library for each enabled row of
