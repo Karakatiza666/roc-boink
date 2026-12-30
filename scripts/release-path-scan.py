@@ -53,6 +53,14 @@ ALLOW = [
      rb"(/root|/Users/runner)/\.cargo/(registry/src/index\.crates\.io-[0-9a-f]+|git/checkouts/wgpu-[0-9a-f]+/[0-9a-f]+)/"),
     (r"roc-boink-dvui-platform(-.*)?\.tar\.zst", r"(^|/)gpu/x64mingw/wgpu_native\.dll$",
      rb"C:\\Users\\runneradmin\\\.cargo\\(registry\\src\\index\.crates\.io-[0-9a-f]+|git\\checkouts\\wgpu-[0-9a-f]+\\[0-9a-f]+)\\|D:\\a\\wgpu-native\\wgpu-native\\"),
+    # bin/web and bin/emit of a web spec archive (scripts/release-spec.sh) are Roc programs on
+    # basic-cli 0.33.0, whose prebuilt host roc links in. Its Rust panic locations name the crates'
+    # sources on basic-cli's build machine, and on macOS Rust's own CI. Each such text must also
+    # be in that host (BASIC_CLI below: check_basic_cli proves it), else the scan fails.
+    (r"boink-spec-web-[a-z0-9_]+-[a-z]+\.tar\.gz", r"^bin/(web|emit)$",
+     rb"/Users/niclas/dev/github-runner/home/\.cargo/registry/src/index\.crates\.io-[0-9a-f]+/|/Users/runner/work/rust/rust/(build|library)/"
+     rb"|/home/runner/work/_temp/[0-9a-f-]+/zig-x86_64-linux-[0-9.]+/lib/libunwind/|/home/runner/work/basic-cli/basic-cli\b"
+     rb"|/home/runner/work(?![/A-Za-z0-9._-])"),
 ]
 # The sha256 of each shipped wgpu-native library, by the end of its path in the bundle.
 PINNED = {
@@ -64,6 +72,14 @@ PINNED = {
     "gpu/x64mingw/wgpu_native.dll": "6b4577edc492c4f34aa2ad7786e57f7d12c7e337b5dbf0547fdb78d6a4802c49",
     "gpu/arm64mac/libwgpu_native.dylib": "7414649d0dae5d0db92f10dabd03e6bd71f707c20ccbb85b1ac02f879ccdad57",
 }
+# basic-cli 0.33.0 (the platform of tests/spec/web.roc and emit.roc): its directory in roc's
+# package cache (the bundle hash, which roc checks) and, for each system of a spec archive, its
+# libraries that roc links in (the host, and on Linux its libunwind) and their sha256.
+BASIC_CLI = ("basic-cli 0.33.0", "Fq5bDZLSFweKhmVmrg3pQQykCJmvqZsmijkN9fLwARv2", {
+    "x86_64-linux": [("targets/x64musl/libhost.a", "e1964ec09acc1857b8f24b42b663006b53dadcb3b135c0909e37515fc77c4e9b"),
+                     ("targets/x64musl/libunwind.a", "99bb43428246200d61e7b62c99134cdb4b9712b130db14cf107d889be2200bed")],
+    "aarch64-macos": [("targets/arm64mac/libhost.a", "9c17d3edfd008ba1da4614922586ce4bc6af80a5d705b630508f0a3bd092f0a9")],
+})
 # The pinned upstream copies: the zig-pkg directory (the dependency hash), and for each target of
 # the bundle the library in it and its sha256.
 ACCESSKIT = ("accesskit-c 0.23.0", "N-V-__8AAEFGZhErLHq9UH3Pw21WPLBLfjYaqLIboPjbQHTB", {
@@ -109,6 +125,31 @@ def check_accesskit(root, path, shipped):
             return "not %s of %s after the packaging transform (release-normalize.py)" % (name, target)
     finally:
         shutil.rmtree(work, ignore_errors=True)
+    return None
+
+
+def check_basic_cli(asset, data):
+    """None when every allowlisted text in DATA (a program of the spec archive ASSET) is also in
+    a pinned library of basic-cli for the archive's system, else why not."""
+    import hashlib
+    name, pkg, libs = BASIC_CLI
+    system = re.fullmatch(r"boink-spec-web-(.+)\.tar\.gz", asset).group(1)
+    if system not in libs:
+        return "no pinned host of %s for the system %r (BASIC_CLI)" % (name, system)
+    cache = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
+    upstream = []
+    for rel, sha in libs[system]:
+        src = os.path.join(cache, "roc", "packages", pkg, rel)
+        if not os.path.isfile(src):
+            return "no upstream copy %s (%s) to prove the texts are its: build tests/spec/web.roc first" % (src, name)
+        lib = open(src, "rb").read()
+        if hashlib.sha256(lib).hexdigest() != sha:
+            return "the upstream copy %s does not have the pinned sha256 of %s" % (src, name)
+        upstream.append(lib)
+    texts = {m.group(0) for a, p, t in ALLOW if re.fullmatch(a, asset) for m in re.finditer(t, data)}
+    missing = sorted(t for t in texts if not any(t in lib for lib in upstream))
+    if missing:
+        return "the text %r is not in the host of %s" % (missing[0].decode("latin-1"), name)
     return None
 
 
@@ -190,7 +231,12 @@ class Scan:
     def blob(self, asset, path, data, member=""):
         self.files += 1
         if not member and any(re.fullmatch(a, asset) and re.search(p, path) for a, p, _ in ALLOW):
-            why = check_pinned(path, data) if "wgpu_native" in path else check_accesskit(self.root, path, data)
+            if "wgpu_native" in path:
+                why = check_pinned(path, data)
+            elif asset.startswith("boink-spec-web-"):
+                why = check_basic_cli(asset, data)
+            else:
+                why = check_accesskit(self.root, path, data)
             if why:
                 self.fails.append("FAIL %s / %s / -: allowlisted file not proven: %s" % (asset, path, why))
         if data[:8] == b"!<arch>\n":

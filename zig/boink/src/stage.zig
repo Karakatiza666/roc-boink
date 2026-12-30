@@ -21,7 +21,8 @@
 //! platform, or none there: an error, so a tool is never built with the window host unawares.
 //!
 //! `boink test` on the native host (`specPlatform`): a web app on the test-only spec platform
-//! (platforms/spec), the directory `spec/` beside the web platform of a checkout.
+//! (platforms/spec), the directory `spec/` beside the web platform of a checkout. For a release
+//! URL, spectest.zig takes the bundle roc-boink-spec-platform of the release (specrelease.zig).
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -216,13 +217,13 @@ pub fn headless(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Ma
 /// The replacement that builds the web app `app` (its text `src`) on the spec platform of
 /// `boink test` (spectest.zig, the native host): for a path platform `P/web/<flavor>.roc`,
 /// `P/spec/main.roc` (its host source is `P/spec/host/main.zig`). `.none`: the app is not on the
-/// web platform. `.fail`: a URL platform (its release has no spec stage yet) or no spec platform
-/// beside the web one.
+/// web platform. `.fail`: a URL platform (spectest.zig finds the spec platform of a release, the
+/// bundle roc-boink-spec-platform) or no spec platform beside the web one.
 pub fn specPlatform(a: std.mem.Allocator, io: Io, app: []const u8, src: []const u8) !Pick {
     const row = flavor.appPlatform(src) orelse return .none;
     if (row.platform != .web) return .none;
     const pf = platformString(src).?;
-    if (isUrl(pf)) return .{ .fail = try std.fmt.allocPrint(a, "the release bundle {s} has no spec stage yet; specs run on a web platform of a Boink checkout", .{pf}) };
+    if (isUrl(pf)) return .{ .fail = try std.fmt.allocPrint(a, "{s} is a release URL: its spec platform is the bundle roc-boink-spec-platform of the release", .{pf}) };
     const cwd = try std.process.currentPathAlloc(io, a);
     const old = try std.fs.path.resolveAlloc(a, &.{ cwd, std.fs.path.dirname(app) orelse ".", pf });
     const new = try std.fs.path.resolveAlloc(a, &.{ std.fs.path.dirname(old).?, "..", "spec", "main.roc" });
