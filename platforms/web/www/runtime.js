@@ -438,7 +438,7 @@ function restartable(module, options) {
 // One instance of the app's module. `life`: its restart number `n` and the `limit`, `dead`
 // once it trapped, `trap` (called on a trap), `drop` (set here: what it owns goes), the
 // page's `records` and port handlers (`ports`, `calls`).
-async function boot(module, { wasm, root, addons, pages, title, flags = '', check = false, hydrate = false, storagePrefix = (typeof wasm === 'string' ? new URL(wasm, location).pathname : '') + ':', ports: handlers = {}, warn = false }, life) {
+async function boot(module, { wasm, root, addons, pages, title, flags = '', check = false, hydrate = false, storagePrefix = (typeof wasm === 'string' ? new URL(wasm, location).pathname : '') + ':', ports: handlers = {}, warn = false, fx }, life) {
   // The wait imports need the instance, so they call `wait` and `ioCall` (below) late.
   const instance = await WebAssembly.instantiate(module, imports(module, (...a) => wait(...a), (...a) => ioCall(...a)));
   const x = instance.exports;
@@ -507,16 +507,17 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
   // The handlers of ports.js, before `init!` runs; then what the page registered on an instance before this one.
   const given = Object.entries(handlers).filter(([name, f]) => name !== 'default' && typeof f === 'function');
   for (const [name, f] of [...given, ...life.ports]) outPorts.set(name, f);
-  // Files picked in file inputs, by id. The bytes stay in JS.
+  // Files picked in file inputs, by id (`files.next` the next one; effects.js adds files too). The bytes stay in JS.
   const files = new Map();
-  let nextFile = 1;
+  files.next = 1;
   // The add-ons of core Http's transfers (F10, stream.js: kinds 105 to 109) and of `Io.exclusive!`
   // (ST10, locks.js: 78 and 79) and of core GpuDevice and Gpu (gpu.js: 120 to 137) and of core
-  // Worker (jobs.js: 140 to 142, 150 to 152): `m[name](files, storagePrefix, root, module, signal, addon)` gives the handler, `(k, num, text,
+  // Worker (jobs.js: 140 to 142, 150 to 152) and of core Js (effects.js: 230 to 239, with the mount option `fx`):
+  // `m[name](files, storagePrefix, root, module, signal, addon, fx, warn)` gives the handler, `(k, num, text,
   // body, task, ac)` to [status, text, body, num]. A hold goes to the task's current scope, which
   // ends it with the task; `ac.signal` is the task's cancel. A missing add-on is a failure (status
   // 0; for gpu, 3: not on this page). `streams['=' + name]`: the loaded handler, for gpu's kind 127.
-  const streams = (name, ...a) => (streams[name] ??= addon(name).then((m) => (streams['=' + name] = m[name](files, storagePrefix, root, module, owned.signal, addon)))).then((f) => f(...a), (e) => [name == 'gpu' || name == 'jobs' ? 3 : 0, e.message]);
+  const streams = (name, ...a) => (streams[name] ??= addon(name).then((m) => (streams['=' + name] = m[name](files, storagePrefix, root, module, owned.signal, addon, fx, warn)))).then((f) => f(...a), (e) => [name == 'gpu' || name == 'jobs' ? 3 : 0, e.message]);
   // The id of the last job of `core.Worker` this instance asked for.
   let jobsMade = 0;
   // The pointer add-on (EV2, pointer.js): capture, lock, long press, the moves of a finger, the
@@ -2665,9 +2666,10 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
       streams('jobs', k, id, text, u8().slice(cp, cp + cl), ioTasks.get(task));
       return answer(out, 200, '', id);
     }
-    // The transfer kinds 105 to 109 (stream.js), the GPU kinds from 120 (gpu.js) and the job wait
-    // 141 (jobs.js) wait as kind 1 does; not 127 (a GPU free), which does not wait.
-    switch ((k > 77 && k < 80 || k > 104) && k != 127 ? 1 : k) {
+    // The transfer kinds 105 to 109 (stream.js), the GPU kinds from 120 (gpu.js), the job wait
+    // 141 (jobs.js) and the JS effects 230 to 239 (effects.js) wait as kind 1 does; not 127 (a GPU
+    // free), 231 (a JS handle free) and 234 (a JS stream stop), which do not wait.
+    switch ((k > 77 && k < 80 || k > 104) && k != 127 && k != 231 && k != 234 ? 1 : k) {
       case 0:
         return 0;
       case 4: {
@@ -2711,6 +2713,10 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
       case 127:
         // A GPU free: no add-on yet, no handle to free.
         return streams['=gpu']?.(k, num)[0] ?? 200;
+      case 231:
+      case 234:
+        // With no add-on yet there is no handle or stream.
+        return answer(out, ...(streams['=effects']?.(k, num) ?? [4]));
       case 21:
       case 22:
       case 25:
@@ -2793,7 +2799,7 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
     let rtext = '';
     let rnum = 0;
     try {
-      if (k > 77 && k < 80 || k > 104) [status, rtext = '', body = new Uint8Array(), rnum = 0] = await Promise.race([streams(k > 139 ? 'jobs' : k > 119 ? 'gpu' : k > 104 ? 'stream' : 'locks', k, num, text, c, t, ac), stop.then(() => [2])]);
+      if (k > 77 && k < 80 || k > 104) [status, rtext = '', body = new Uint8Array(), rnum = 0] = await Promise.race([streams(k > 229 ? 'effects' : k > 139 ? 'jobs' : k > 119 ? 'gpu' : k > 104 ? 'stream' : 'locks', k, num, text, c, t, ac), stop.then(() => [2])]);
       else if (k === 2) await Promise.race([sleep(num), stop]);
       else if (k === 3) {
         if (!budgetLeft()) await Promise.race([sleep(0), stop]);
@@ -3508,7 +3514,7 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
   function fileData(t) {
     const f = t.files && t.files[0];
     if (!f) return '';
-    const id = nextFile++;
+    const id = files.next++;
     files.set(id, f);
     return `${id}\t${f.size}\t${f.type}\t${f.name}`;
   }

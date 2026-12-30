@@ -69,6 +69,45 @@ An endpoint with no error of its own has the error type `[Never]`.
 
 `Js.free!(io, handle)` frees a handle before its scope ends. A later use gives `Gone`.
 
+## Write the JavaScript
+
+The file exports one function for each endpoint. The function gets the input and `fx`. It returns the answer, or a promise of it.
+
+```js
+// Pdf.js, the JavaScript of Pdf.roc.
+export async function text({ file, max_pages }, fx) {
+  const bytes = await fx.file(file).arrayBuffer();
+  if (bytes.byteLength === 0) throw fx.fail({ NotPdf: 'the file is empty' });
+  return { pages: 1, text: '...' };
+}
+```
+
+| Member of `fx` | Use |
+|---|---|
+| `signal` | An `AbortSignal`. It aborts when the task is canceled, or when the stream stops. Stop the work then |
+| `fail(value)` | Gives an error to throw. `value` is the JSON of the error type of the endpoint |
+| `own(object, free)` | Gives a handle for Roc. Put it in the answer. `free(object)` runs once, when the scope of the handle ends or Roc calls `Js.free!` |
+| `file(id)` | The `File` or `Blob` of a picked file id |
+| `add_file(blob, name)` | Makes a picked file id for `blob`. Roc reads it with `read_file!`, `file_url!` or `Http.file_body` |
+| `emit(value)` | A stream only: sends one value to Roc |
+| `end(error)` | A stream only: ends the stream. With `fx.fail(value)` or another error, the stream fails |
+
+A stream function starts the stream and returns its stop function. The stop function runs once: when the stream ends, at `stop!`, or when the scope of the listener ends.
+
+```js
+export function moves({ map }, fx) {
+  const send = () => fx.emit({ zoom: map.getZoom() });
+  map.on('moveend', send);
+  return () => map.off('moveend', send);
+}
+```
+
+A listener keeps at most 256 values that `next!` did not read. A new value then drops the oldest one. A dev or check build prints a warning one time.
+
+The top-level code of the file runs one time, at the first call. Keep the state of an SDK in a top-level variable. Use a handle for objects that you make many times, or that must be freed. When the app restarts after a crash, the runtime frees the handles of the old instance.
+
+A dev or check build prints a warning in the console when the JavaScript throws, when the answer has no JSON form, and when an endpoint is missing.
+
 ## Types and errors
 
 Values cross as JSON by the rules of [JavaScript components](/docs/web/javascript-components). The Roc types are the truth. Extra fields in an answer are ignored, so add a field on the JavaScript side first. Send a large integer as a `Str`.

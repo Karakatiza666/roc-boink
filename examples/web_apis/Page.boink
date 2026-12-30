@@ -5,7 +5,9 @@ import core.Ctx
 import core.Hmac
 import core.Http
 import core.Io
+import core.Js
 import html.Html
+import Fx
 
 # One field for each output that the test reads, and `file` the id of the picked file
 # (the digest and upload cases; 0 none).
@@ -40,6 +42,13 @@ Model : {
 	wide : Bool,
 	greeted : Str,
 	doubled : Str,
+	js_calls : Str,
+	js_slow : Str,
+	js_handle : Str,
+	js_gone : Str,
+	js_listen : Str,
+	js_endless : Str,
+	js_file : Str,
 }
 
 init! : Str, Ctx(Model) => Model
@@ -77,6 +86,13 @@ init! = |_flags, ctx| {
 	wide: Bool.False,
 	greeted: "",
 	doubled: "",
+	js_calls: "",
+	js_slow: "",
+	js_handle: "",
+	js_gone: "",
+	js_listen: "",
+	js_endless: "",
+	js_file: "",
 	}
 }
 
@@ -158,6 +174,120 @@ call_double! : Await => (Model -> Model)
 call_double! = |aw| {
 	answer = aw.port_call!("double", "21") ?? "no reply"
 	|m| { ..m, doubled: answer }
+}
+
+# ---- JS effects (Fx.roc, Fx.js) ----
+
+# The text of an outcome: `ok` of the answer, or the English line of the error.
+said : Try(a, Js.Error(e)), (a -> Str) -> Str
+said = |r, ok|
+	match r {
+		Ok(v) => ok(v)
+		Err(err) => Js.message(err)
+	}
+
+# An answer, a typed failure, a throw, an answer that does not decode, and `{}` from `undefined`.
+js_calls! : Io(Model) => Try({}, [Canceled])
+js_calls! = |io| {
+	echo = said(Fx.echo.ask!(io, { text: "hi", list: [1, 2, 3] }), |v| "${v.text} ${Str.join_with(v.list.map(|n| n.to_str()), ",")}")
+	refused = said(Fx.refuse.ask!(io, "no"), |_| "ok")
+	crashed = said(Fx.explode.ask!(io, "boom"), |_| "ok")
+	wrong = said(Fx.wrong.ask!(io, {}), |v| v.count.to_str())
+	nothing = said(Fx.nothing.ask!(io, {}), |{}| "empty")
+	io.write!(|m| { ..m, js_calls: Str.join_with([echo, refused, crashed, wrong, nothing], "\n") })
+	Ok({})
+}
+
+js_slow! : Io(Model) => Try({}, [Canceled])
+js_slow! = |io| {
+	answer = said(Fx.slow.ask!(io, 300), |v| v)
+	io.write!(|m| { ..m, js_slow: answer })
+	Ok({})
+}
+
+# Two bumps of a counter through a nested input. The scope end frees it.
+js_handle! : Io(Model) => Try({}, [Canceled])
+js_handle! = |io| {
+	text =
+		match Fx.counter.ask!(io, 5) {
+			Ok(c) => {
+				a = said(Fx.bump.ask!(io, { at: { counter: c } }), |n| n.to_str())
+				b = said(Fx.bump.ask!(io, { at: { counter: c } }), |n| n.to_str())
+				"${a} ${b}"
+			}
+			Err(err) => Js.message(err)
+		}
+	io.write!(|m| { ..m, js_handle: text })
+	Ok({})
+}
+
+# A bump after `free!`.
+js_gone! : Io(Model) => Try({}, [Canceled])
+js_gone! = |io| {
+	text =
+		match Fx.counter.ask!(io, 0) {
+			Ok(c) => {
+				Js.free!(io, c)
+				said(Fx.bump.ask!(io, { at: { counter: c } }), |n| n.to_str())
+			}
+			Err(err) => Js.message(err)
+		}
+	io.write!(|m| { ..m, js_gone: text })
+	Ok({})
+}
+
+# The values of a stream until its end, or `most` of them.
+ticks! : Io(Model), U32, U64 => Str
+ticks! = |io, count, most|
+	match Fx.ticks.listen!(io, { count: count }) {
+		Ok(listener) => read!(listener, most, "")
+		Err(err) => Js.message(err)
+	}
+
+read! : Js.Listener(U32, [Never]), U64, Str => Str
+read! = |listener, most, text|
+	if most == 0 {
+		text
+	} else {
+		match listener.next!() {
+			Ok(n) => read!(listener, most - 1, "${text}${n.to_str()} ")
+			Err(Ended) => "${text}ended"
+			Err(Canceled) => "${text}canceled"
+			Err(Failed(_)) => "${text}failed"
+			Err(JsErr(problem)) => "${text}${Js.message(JsErr(problem))}"
+		}
+	}
+
+# A stream of 3 values that ends, then a stream with no end, read twice: its scope stops it.
+js_listen! : Io(Model) => Try({}, [Canceled])
+js_listen! = |io| {
+	ended = ticks!(io, 3, 10)
+	io.write!(|m| { ..m, js_listen: ended })
+	Ok({})
+}
+
+js_endless! : Io(Model) => Try({}, [Canceled])
+js_endless! = |io| {
+	two = ticks!(io, 0, 2)
+	io.write!(|m| { ..m, js_endless: two })
+	Ok({})
+}
+
+# The JS reads the picked file `file`, and makes a file that Roc reads.
+js_file! : U32, Io(Model) => Try({}, [Canceled])
+js_file! = |file, io| {
+	size = said(Fx.size.ask!(io, file), |v| "${v.size.to_str()} ${v.head}")
+	made =
+		match Fx.make_file.ask!(io, "made by JS") {
+			Ok(id) =>
+				match io.read_file!(id) {
+					Ok(bytes) => Str.from_utf8_lossy(bytes)
+					Err(_) => "unreadable"
+				}
+			Err(err) => Js.message(err)
+		}
+	io.write!(|m| { ..m, js_file: "${size}; ${made}" })
+	Ok({})
 }
 
 # ---- keys ----
@@ -309,6 +439,24 @@ stream! = |req, io| {
 		<button id="crash" onclick={|_| link_outside = link_outside - 1000}>Crash</button>
 		<p id="greeted">{greeted}</p>
 		<p id="doubled">{doubled}</p>
+	</section>
+	<section id="effects">
+		<button id="js-calls" onclick={|_, ctx| ctx.run!(js_calls!)}>Calls</button>
+		<button id="js-slow" onclick={|_, ctx| ctx.latest!("slow", js_slow!)}>Slow</button>
+		<button id="js-handle" onclick={|_, ctx| ctx.run!(js_handle!)}>Handle</button>
+		<button id="js-gone" onclick={|_, ctx| ctx.run!(js_gone!)}>Gone</button>
+		<button id="js-listen" onclick={|_, ctx| ctx.run!(js_listen!)}>Listen</button>
+		<button id="js-endless" onclick={|_, ctx| ctx.run!(js_endless!)}>Endless</button>
+		<button id="js-file" onclick={|_, ctx|
+			id = file
+			ctx.run!(|io| js_file!(id, io))}>File</button>
+		<pre id="js-calls-out">{js_calls}</pre>
+		<p id="js-slow-out">{js_slow}</p>
+		<p id="js-handle-out">{js_handle}</p>
+		<p id="js-gone-out">{js_gone}</p>
+		<p id="js-listen-out">{js_listen}</p>
+		<p id="js-endless-out">{js_endless}</p>
+		<p id="js-file-out">{js_file}</p>
 	</section>
 	<section id="warn">
 		<input id="target" />

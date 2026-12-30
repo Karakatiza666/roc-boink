@@ -1,5 +1,9 @@
 ## Unreleased
 
+### Web: JS effects run
+
+- The web runtime runs JS effects in tasks: `ask!`, `task`, `fire!`, `listen!`, `next!`, `stop!` and `Js.free!`. The new add-on `effects.js` (release asset `roc-boink-effects.js`) loads only for an app that calls a JS effect, and each effect module loads at its first call. A cancel aborts `fx.signal`. Handles and streams end with the scope that got them. [JavaScript effects](site/content/web/javascript-effects.md#write-the-javascript).
+
 ### Web: `ports.js` before `init!`, and warnings in dev and check builds
 
 - The runtime takes the handlers of `ports.js` (mount option `ports`) before `init!`, so a `port_send!` in `init!` arrives. The default export runs once, after the app has mounted. A function export also answers `Await.port_call!`.

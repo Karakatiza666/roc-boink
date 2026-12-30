@@ -350,6 +350,59 @@ const cases = {
     await is('a release build prints nothing', () => released, []);
   },
 
+  async 'js-call'() {
+    const page = await open();
+    await page.click('#js-calls');
+    const lines = async () => (await text(page, '#js-calls-out')()).split('\n');
+    await is('five outcomes', async () => (await lines()).length, 5);
+    const [echo, refused, crashed, wrong, nothing] = await lines();
+    await is('an answer decodes', () => echo, 'hi 1,2,3');
+    await is('`fx.fail` is the typed failure', () => refused, 'Failed: Refused("no").');
+    await is('another throw is Thrown with its message', () => crashed, 'The JavaScript threw: boom');
+    await is('an answer of the wrong type is Undecodable with the endpoint', () => wrong.startsWith('The answer does not fit its type: Fx.wrong: '), true);
+    await is('`undefined` answers {}', () => nothing, 'empty');
+    await is('the JS module loaded once, from _boink/js/fx/ or _boink/fx/', () => page.evaluate(() => performance.getEntriesByType('resource').filter((r) => /\/fx\/Fx\./.test(r.name)).length), 1);
+  },
+
+  async 'js-cancel'() {
+    const page = await open();
+    const log = () => page.evaluate(() => globalThis.fx_log ?? []);
+    await page.click('#js-slow');
+    await page.click('#js-slow');
+    await is('the second call answers', text(page, '#js-slow-out'), 'done 2');
+    await is('the restart aborted the signal of the first, and only that', log, ['aborted 1 true']);
+  },
+
+  async 'js-handle'() {
+    const page = await open();
+    const log = () => page.evaluate(() => globalThis.fx_log ?? []);
+    await page.click('#js-handle');
+    await is('a handle in a nested input is the object', text(page, '#js-handle-out'), '6 7');
+    await is('the scope end frees it once', log, ['freed 7']);
+    await page.click('#js-gone');
+    await is('a use after `free!` is Gone', text(page, '#js-gone-out'), 'The object was freed: Fx.bump: handle 2');
+    await is('`free!` freed it, and the scope end did not again', log, ['freed 7', 'freed 0']);
+  },
+
+  async 'js-listen'() {
+    const page = await open();
+    const log = () => page.evaluate(() => globalThis.fx_log ?? []);
+    await page.click('#js-listen');
+    await is('`next!` reads 3 values, then Ended', text(page, '#js-listen-out'), '1 2 3 ended');
+    await is('the end ran the stop function', log, ['stopped 3']);
+    await page.click('#js-endless');
+    await is('two values of a stream with no end', text(page, '#js-endless-out'), '1 2 ');
+    await is('the scope end ran its stop function', log, ['stopped 3', 'stopped 0']);
+  },
+
+  async 'js-file'() {
+    const page = await open();
+    await pick(page);
+    await is('the file is picked', text(page, '#picked'), '1');
+    await page.click('#js-file');
+    await is('`fx.file` reads the picked file; `read_file!` reads a file of `fx.add_file`', text(page, '#js-file-out'), `100 ${fixture.subarray(0, 4).toString('hex')}; made by JS`);
+  },
+
   async upload() {
     const empty = await open();
     uploads.length = 0;
