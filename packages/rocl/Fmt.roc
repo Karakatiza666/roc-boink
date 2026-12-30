@@ -304,3 +304,9 @@ checked = |doc, text| {
 
 expect Fmt.layout(Doc.read("\n\na  = f(1)   \r\n  # one\n  b = g({\n     x: 1,\n\n\n     y: 2\n  }) # two\n    .at(1)\n    # three\n    .at({\n      z: 1 })\n    h(1)\n    # four\n\n\n# five\n  # six")) == Ok("a  = f(1)\n\t# one\n\tb = g({\n\t\t x: 1,\n\n\t\t y: 2\n\t}) # two\n\t\t\t.at(1)\n\t\t\t# three\n\t\t\t.at({\n\t\t\t\tz: 1 })\n\t\th(1)\n\t\t# four\n\n# five\n\t# six\n")
 expect Fmt.layout(Doc.read("a = f(1\n")) == Err(HasErrors)
+expect Fmt.layout(Doc.read("a = f(1)\n\t\t\t\t\t# deep\n\tg(1)\n")) == Ok("a = f(1)\n\t# deep\n\tg(1)\n")
+expect {
+	doc = Doc.read("a = A.a()\n\tf(&b,1)\n\t\t\t.at(2)\n\tb = g(1)\n")
+	formatted = "# rocl item 0\na = A.a()\n\n# rocl item 1\nit = f(rocl_ref_0_, 1)\n\t.at(2)\n\n# rocl item 2\nit = g(1)\n"
+	Fmt.with_roc(doc, formatted) == Ok("a = A.a()\n\tf(&b, 1)\n\t\t\t.at(2)\n\tb = g(1)\n")
+}

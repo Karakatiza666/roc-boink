@@ -175,6 +175,9 @@ test_file =
 	\\	# lint: ok, it stands on a slope
 	\\	hut(1).turn(Y, 1).at(1, 0, 0)
 	\\	Props.hut(1).turn(Y, 1).at(1, 0, 0)
+	\\small = |h| tiny(h)
+	\\tiny = |h| hut(h)
+	\\last = small(1).turn(Y, 1).at(1, 0, 0)
 
-expect Lint.warnings(Doc.read(test_file), []).map(|w| (w.line, w.col)) == [(8, 5), (10, 18)]
-expect Lint.warnings(Doc.read(test_file), [{ module: "Props", doc: Doc.read(test_file) }]).map(|w| w.line) == [8, 10, 15]
+expect Lint.warnings(Doc.read(test_file), []).map(|w| (w.line, w.col)) == [(8, 5), (10, 18), (18, 17)]
+expect Lint.warnings(Doc.read(test_file), [{ module: "Props", doc: Doc.read(test_file) }]).map(|w| w.line) == [8, 10, 15, 18]
