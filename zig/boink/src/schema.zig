@@ -297,6 +297,8 @@ pub fn isCssProperty(name: []const u8) bool {
 }
 
 /// The kinds of the holes of plain attributes with an expression.
+/// A `bind:` entry names its own hole kind: 15 is a media hole (`bind:paused` of `<audio>` and
+/// `<video>`), which the host gives to its media code, not to an attribute.
 pub const Holes = struct {
     attr: u8 = 0, // any attribute (`boink_str`)
     live: u8 = 0, // a `live_value` attribute (`boink_str`)
@@ -305,8 +307,13 @@ pub const Holes = struct {
 
 pub const Live = struct { tag: []const u8, attr: []const u8 };
 
-pub const Check = enum { any, int, words };
+/// The check of a subscription's argument. `media_query` (`<boink:match query>`): a media
+/// query with balanced parentheses; the browser checks the rest.
+pub const Check = enum { any, int, words, media_query };
 pub const Word = struct { name: []const u8, values: []const []const u8 };
+/// A word of a `words` argument that the target refuses, with the reason (DVUI has no
+/// `online` for `<boink:status of>`).
+pub const RefusedWord = struct { name: []const u8, doc: []const u8 };
 
 /// `<boink:<kind> arg="..." on={...} />`: a `Sub(kind, arg, On)`.
 pub const Sub = struct {
@@ -321,6 +328,8 @@ pub const Sub = struct {
     check: Check = .any,
     unit: []const u8 = "", // int: the unit in the message
     words: []const Word = &.{}, // words: the values, the default last
+    /// The words of other targets that this one refuses, each with its reason.
+    refused_words: []const RefusedWord = &.{},
     /// The event the handler gets: the argument (a port name, a window event), or the kind.
     event: enum { kind, arg } = .kind,
     /// The built-in task node `<boink:effect>` (`at`, `run`, `key`, `name`: docs/EFFECT_DESIGN.md 4).
@@ -351,6 +360,14 @@ pub const Sub = struct {
     value_type: []const u8 = "Str",
     /// The import that `value` needs.
     import: []const u8 = "",
+    /// A path after `on|` reads that part of the event (`<boink:window event="message"
+    /// on|data.text={|t| ...}>`): the `Try(_, [InvalidJson(Str)])` of `{ev}` that decodes the
+    /// part to the type of the handler's use (`Js.read({ev})`). Empty: no path reads.
+    read: []const u8 = "",
+    /// The import that `read` needs.
+    read_import: []const u8 = "",
+    /// With no `read`: why the target reads no part of the event (Blitz runs no JavaScript).
+    no_read: []const u8 = "",
     doc: []const u8 = "",
 
     /// The word after `boink:` in the tag.
@@ -1126,23 +1143,86 @@ pub const blitz: Schema = blk: {
         s.form = nw;
     }
     var kept: [html.subs.len]Sub = undefined;
-    for (html.subs, 0..) |x, i| {
-        kept[i] = x;
+    var n_kept: usize = 0;
+    for (html.subs) |x| {
+        // A media query of any text needs the CSS engine of a browser (`refused_subs` below).
+        if (eql(x.word(), "match")) continue;
+        var k = x;
         // Only the router's port: the name is one of the words, which add no value.
         if (eql(x.word(), "port")) {
-            kept[i].check = .words;
-            kept[i].words = &.{.{ .name = "boink.nav", .values = &.{} }};
-            kept[i].doc = "the router's port `boink.nav` (Blitz has no other port: a desktop app has no page to send them; keep the state in the model and call the OS through `pf.Desktop`, `pf.File` and `pf.Process`)";
+            k.check = .words;
+            k.words = &.{.{ .name = "boink.nav", .values = &.{} }};
+            k.doc = "the router's port `boink.nav` (Blitz has no other port: a desktop app has no page to send them; keep the state in the model and call the OS through `pf.Desktop`, `pf.File` and `pf.Process`)";
         }
+        if (eql(x.word(), "window")) {
+            k.read = "";
+            k.read_import = "";
+            k.no_read = "Blitz runs no JavaScript, so a window event has no parts to read: the handler gets the event text (the key of a key event)";
+        }
+        // The host reads two features of the window (ui.rs `media_value`).
+        if (eql(x.word(), "media")) {
+            k.words = x.words[0..2];
+            var refused: [x.words.len - 2]RefusedWord = undefined;
+            for (x.words[2..], 0..) |w, i| refused[i] = .{ .name = w.name, .doc = "the Blitz host reads `prefers-color-scheme` and `prefers-reduced-motion` only" };
+            const frozen = refused;
+            k.refused_words = &frozen;
+            k.doc = "a media feature (prefers-color-scheme, prefers-reduced-motion): feature, on";
+        }
+        if (eql(x.word(), "status")) {
+            k.words = &.{ .{ .name = "focused", .values = &.{} }, .{ .name = "visible", .values = &.{} } };
+            k.refused_words = &.{.{ .name = "online", .doc = "a desktop app on Blitz has no network state; an `Http` request that fails gives its error" }};
+            k.doc = "a fact of the window (focused, visible), at mount and on each change: of, on";
+        }
+        kept[n_kept] = k;
+        n_kept += 1;
     }
-    const subs = kept;
+    const subs = kept[0..n_kept].*;
     s.subs = &subs;
+    s.refused_subs = html.refused_subs ++ &[_]RefusedSub{
+        .{ .kind = "match", .doc = "a media query of any text needs the CSS engine of a browser. Blitz reads the features of `<boink:media>`; keep a width in the model from `onsize` when the web has it." },
+    };
+    // No ResizeObserver and no IntersectionObserver in the Blitz host yet (web-apis 3.1.4).
+    var events: [html.events.len][]const u8 = undefined;
+    var n_events: usize = 0;
+    for (html.events) |e| if (!eql(e, "size") and !eql(e, "visible")) {
+        events[n_events] = e;
+        n_events += 1;
+    };
+    const events_final = events[0..n_events].*;
+    s.events = &events_final;
+    s.retired_events = html.retired_events ++ &[_]RetiredEvent{
+        .{ .name = "size", .use = "the Blitz host does not watch the size of an element yet. Give the element its size in CSS (`width`, `flex`, a grid), so that the model does not need it." },
+        .{ .name = "visible", .use = "the Blitz host does not watch what is in view yet. A lazy list (`{#each ... lazy}`) mounts only the rows in view." },
+    };
+    // Blitz draws no audio and no video: the media binds of html are refusals here.
+    var binds: [html.bind.len + media_binds.len]Bind = undefined;
+    var n_binds: usize = 0;
+    for (html.bind) |b| if (!isMediaBind(b)) {
+        binds[n_binds] = b;
+        n_binds += 1;
+    };
+    for (media_binds) |name| {
+        binds[n_binds] = .{ .name = name, .tags = &.{ "audio", "video" }, .refuse = "`bind:" ++ name ++ "` on `<audio>` or `<video>`: Blitz draws no audio and no video, so the element plays nothing. Play a sound with `Media.play_sound!` on the web, or leave the element out of the desktop app." };
+        n_binds += 1;
+    }
+    const binds_final = binds[0..n_binds].*;
+    s.bind = &binds_final;
     s.refused_attrs = html.refused_attrs ++ &[_]RefusedAttr{
         .{ .tag = "select", .attr = "multiple", .doc = "Blitz draws a `<select>` as a drop-down list of one choice, so `multiple` does nothing there. Use checkboxes for a choice of many (docs/RECIPES.md, \"Desktop on Blitz\")." },
         .{ .tag = "select", .attr = "size", .over = 1, .doc = "Blitz draws a `<select>` as a drop-down list of one choice, so a `size` over 1 does nothing there. Remove `size`, or use radio buttons (docs/RECIPES.md, \"Desktop on Blitz\")." },
     };
     break :blk s;
 };
+
+/// The binds of `<audio>` and `<video>` (web-apis 3.1.3): one contract for every schema
+/// that has a playback element, with hole kind 15. The schema test "media bind contract"
+/// checks the names and the field types of each schema.
+pub const media_binds = [_][]const u8{ "paused", "time", "volume", "muted", "rate" };
+
+/// `b` is an entry of a media bind: for `<audio>` and `<video>`.
+fn isMediaBind(b: Bind) bool {
+    return has(b.tags, "audio") or eql(b.tag, "audio") or eql(b.tag, "video");
+}
 
 /// The mobile schema (`packages/mobile/boink.zon`): the union of the Android and iOS hosts.
 /// Not a target: `android` and `ios` are copies of it, as `blitz` is of `html`.
@@ -1540,7 +1620,7 @@ test "schema: html includes core; the lookups" {
     try std.testing.expect(s.retired("mouseover") != null and s.retired("keypress") != null and s.retired("click") == null and !s.isEvent("touchstart"));
     try std.testing.expect(s.isEvent("hover") and s.isEvent("lock") and s.isEvent("auxclick"));
     try std.testing.expect(eql(s.handlerModOn("capture").?[0], "pointerdown") and s.handlerModOn("prevent") == null);
-    try std.testing.expect(blitz.retired("touchstart") != null and blitz.value_events.len == s.value_events.len and dvui.retired_events.len == 0);
+    try std.testing.expect(blitz.retired("touchstart") != null and blitz.value_events.len == s.value_events.len and dvui.retired_events.len == 2);
     // EV5: the same ten events and typed values on macOS and DVUI; `|capture` and `|lock` on
     // `onpointerdown`; macOS takes `|prevent` on `onwheel` and `oncontextmenu` only, DVUI none.
     inline for (.{ macos, dvui }) |t| {
@@ -1583,7 +1663,7 @@ test "schema: html includes core; the lookups" {
     // The rows with `tags` are for those elements and for custom elements.
     try std.testing.expect(s.bindOf("textarea", "value", &.{}) == v and s.bindOf("select", "value", &.{}) == v and s.bindOf("my-input", "value", &.{}) == v);
     try std.testing.expect(s.bindOf("div", "value", &.{}) == null and s.bindOf("div", "checked", &radio) == null and s.bindOf("textarea", "checked", &.{}) == null);
-    try std.testing.expectEqual(@as(usize, 87), s.events.len);
+    try std.testing.expectEqual(@as(usize, 89), s.events.len);
 }
 
 test "schema: the subscriptions, core and html, in their order" {
@@ -1615,6 +1695,54 @@ test "schema: the subscriptions, core and html, in their order" {
     try std.testing.expectEqualStrings("F64", frame.value_type);
     try std.testing.expectEqualStrings("", every.value);
     try std.testing.expectEqualStrings("Str", every.value_type);
+}
+
+test "schema: media bind contract (web-apis 3.1.3): every schema with playback binds has the same names, hole 15 and value types" {
+    for (targets) |sc| {
+        var live: usize = 0;
+        for (sc.bind) |b| if (isMediaBind(b) and b.refuse.len == 0) {
+            live += 1;
+            if (!has(&media_binds, b.name) or b.hole != 15 or !eql(b.event, b.name)) {
+                std.debug.print("{s}: bad media bind {s}\n", .{ sc.name, b.name });
+                return error.TestUnexpectedResult;
+            }
+            // `paused` and `muted` are a `Bool`, the others a number.
+            const flag = eql(b.name, "paused") or eql(b.name, "muted");
+            try std.testing.expectEqualStrings(if (flag) "{ev} == \"true\"" else "Bind.value({ev}, {value})", b.decode);
+            try std.testing.expect(std.mem.indexOf(u8, b.value, "Media.bind_text(") != null);
+        };
+        // A schema with playback has each bind of the contract once; one without has none or refuses them.
+        if (live > 0) try std.testing.expectEqual(media_binds.len, live);
+        for (media_binds) |name| {
+            const b = sc.bindOf("video", name, &.{}) orelse continue;
+            if (live == 0) try std.testing.expect(b.refuse.len > 0);
+        }
+    }
+    try std.testing.expect(html.bindOf("audio", "time", &.{}).?.hole == 15 and html.bindOf("div", "time", &.{}) == null);
+    try std.testing.expect(blitz.bindOf("video", "paused", &.{}).?.refuse.len > 0);
+}
+
+test "schema: status, match, the media words and the observers per target (web-apis 3.1.4)" {
+    try std.testing.expectEqual(@as(usize, 3), html.sub("status").?.words.len);
+    try std.testing.expect(html.sub("match").?.check == .media_query and html.sub("window").?.read.len > 0);
+    try std.testing.expectEqual(@as(usize, 9), html.sub("media").?.words.len);
+    // Blitz: two facts, two features, no match, no path reads, no observers.
+    try std.testing.expectEqual(@as(usize, 2), blitz.sub("status").?.words.len);
+    try std.testing.expectEqual(@as(usize, 2), blitz.sub("media").?.words.len);
+    try std.testing.expectEqual(@as(usize, 7), blitz.sub("media").?.refused_words.len);
+    try std.testing.expect(blitz.sub("match") == null and blitz.refusedSub("match") != null);
+    try std.testing.expect(blitz.sub("window").?.read.len == 0 and blitz.sub("window").?.no_read.len > 0);
+    try std.testing.expect(!blitz.isEvent("size") and blitz.retired("size") != null and html.isEvent("size") and html.isEvent("visible"));
+    try std.testing.expect(has(blitz.handler_mods, "outside"));
+    // DVUI: focused only; macOS and mobile refuse both kinds with a reason.
+    try std.testing.expectEqual(@as(usize, 1), dvui.sub("status").?.words.len);
+    try std.testing.expect(dvui.refusedSub("match") != null and !has(dvui.handler_mods, "outside"));
+    for ([_]*const Schema{ &macos, &android, &ios }) |sc| {
+        try std.testing.expect(sc.sub("status") == null and sc.refusedSub("status") != null and sc.refusedSub("match") != null);
+        try std.testing.expect(!has(sc.handler_mods, "outside") and sc.handlerModDoc("outside").len > 0);
+    }
+    try std.testing.expectEqualStrings("Media.Info", html.eventValue("loadedmetadata").?.value_type);
+    try std.testing.expectEqualStrings("Input.Size", html.eventValue("size").?.value_type);
 }
 
 test "schema: the animation directives (D3, E5, E8) are html's and dvui's, each with its engine; core has none" {
@@ -1764,7 +1892,8 @@ test "schema: target selection from the platform line (D6)" {
     for ([_]*const Schema{ &dvui, &mobile, &android, &ios, &macos }) |t| try std.testing.expect(t.refusedDirective("play") == null and t.directive("play") != null);
     // RT5: the port stays, for the router's name only.
     try std.testing.expect(blitz.sub("port").?.check == .words and eql(blitz.sub("port").?.words[0].name, "boink.nav") and html.sub("port").?.check == .any);
-    try std.testing.expectEqual(html.subs.len, blitz.subs.len);
+    // Blitz refuses `<boink:match>` (web-apis 3.1.4).
+    try std.testing.expectEqual(html.subs.len, blitz.subs.len + 1);
     try std.testing.expect(targets[0] == &html);
 }
 

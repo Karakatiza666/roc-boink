@@ -144,6 +144,11 @@ Media :: [].{
 			height: U32.from_str(parts.get(2) ?? "") ?? 0,
 		}
 	}
+
+	## The text of a media hole (`bind:paused` and the other binds of `<audio>` and `<video>`),
+	## for the html bind table. It also puts the mark in the wasm, as `info` does.
+	bind_text : Str -> Str
+	bind_text = |text| text.drop_prefix(mark)
 }
 
 # `boink build` (zig/boink/src/site.zig) puts media.js in a web site only when the wasm holds
