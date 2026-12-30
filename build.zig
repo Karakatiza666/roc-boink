@@ -201,8 +201,8 @@ pub fn build(b: *std.Build) void {
     boink_path = "zig-out/bin/boink";
     const boink_all = b.step("boink", "Build the template compiler into zig-out/bin/boink, with the encoder boink-sound beside it");
     boink_all.dependOn(&boink_install.step);
-    // A dev boink has no release to download it from.
-    if (opus.Sources.of(b)) |sources| boink_all.dependOn(&b.addInstallArtifact(soundTool(b, sources, b.graph.host), .{}).step);
+    // The release of this version, from which boink downloads it, is not published yet.
+    if (opus.Sources.of(b)) |sources| boink_all.dependOn(&b.addInstallArtifact(ownSoundTool(b, sources), .{}).step);
     // The boink plugin platform's host (PL1, platforms/plugin): a static library with no C
     // library, so `roc build` of an app's Build.roc links the plugin runner from it and the
     // app alone (platforms/plugin/main.roc `targets`). One library for each enabled row of
@@ -2747,7 +2747,7 @@ fn addSoundTool(b: *std.Build, parent: *std.Build.Step) void {
     const step = b.step("opus-test", "Part of test-native: the unit tests of hostlib/opus, sounds in the Opus format");
     const sources = opus.Sources.of(b) orelse return;
     const dir = b.path("hostlib");
-    one.dependOn(&b.addInstallArtifact(soundTool(b, sources, b.graph.host), .{}).step);
+    one.dependOn(&b.addInstallArtifact(ownSoundTool(b, sources), .{}).step);
     const pins = b.addExecutable(.{ .name = "sound-pins", .root_module = b.createModule(.{ .root_source_file = b.path("hostlib/opus/pins.zig"), .target = b.graph.host }) });
     const write = b.addRunArtifact(pins);
     const check = b.addRunArtifact(pins);
@@ -2759,8 +2759,8 @@ fn addSoundTool(b: *std.Build, parent: *std.Build.Step) void {
     update.addCopyFileToSource(write.captureStdOut(.{}), "hostlib/opus/pins.zon");
     b.step("sound-pins", "Write the hashes of the programs of sound-tools into hostlib/opus/pins.zon").dependOn(&update.step);
     b.step("sound-pins-check", "Check that hostlib/opus/pins.zon has the hashes of the programs of sound-tools").dependOn(&check.step);
-    for ([_][]const u8{ "x86_64-linux-musl", "aarch64-linux-musl", "x86_64-windows-gnu", "aarch64-macos.15.0", "x86_64-macos.15.0" }) |triple| {
-        const target = b.resolveTargetQuery(std.Target.Query.parse(.{ .arch_os_abi = triple, .cpu_features = "baseline" }) catch @panic(triple));
+    for (sound_machines) |triple| {
+        const target = soundTarget(b, triple);
         const name = b.fmt("{t}-{t}", .{ target.result.cpu.arch, target.result.os.tag });
         const tool = soundTool(b, sources, target);
         each.dependOn(&b.addInstallArtifact(tool, .{ .dest_dir = .{ .override = .{ .custom = b.fmt("sound/{s}", .{name}) } } }).step);
@@ -2786,6 +2786,23 @@ fn addSoundTool(b: *std.Build, parent: *std.Build.Step) void {
         step.dependOn(&run.step);
     }
     parent.dependOn(step);
+}
+
+/// The machines with a `boink-sound` in the release, and a hash in hostlib/opus/pins.zon.
+const sound_machines = [_][]const u8{ "x86_64-linux-musl", "aarch64-linux-musl", "x86_64-windows-gnu", "aarch64-macos.15.0", "x86_64-macos.15.0" };
+
+fn soundTarget(b: *std.Build, triple: []const u8) std.Build.ResolvedTarget {
+    return b.resolveTargetQuery(std.Target.Query.parse(.{ .arch_os_abi = triple, .cpu_features = "baseline" }) catch @panic(triple));
+}
+
+/// The `boink-sound` of the release for this machine: boink runs only a program with the hash in pins.zon.
+fn ownSoundTool(b: *std.Build, sources: opus.Sources) *std.Build.Step.Compile {
+    const host = b.graph.host.result;
+    for (sound_machines) |triple| {
+        const target = soundTarget(b, triple);
+        if (target.result.cpu.arch == host.cpu.arch and target.result.os.tag == host.os.tag) return soundTool(b, sources, target);
+    }
+    return soundTool(b, sources, b.graph.host);
 }
 
 fn soundTool(b: *std.Build, sources: opus.Sources, target: std.Build.ResolvedTarget) *std.Build.Step.Compile {
