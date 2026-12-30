@@ -617,10 +617,6 @@ Kit(w, a, ev, c) := {
 					(Ok(part), Drawn) => (part.later!)(io)
 					_ => {}
 				}
-				match DevMode.only(|{}| io) {
-					On(host) => host.latest!(boxes_key, |task| tell_boxes!(task, []))
-					Off => {}
-				}
 				match spec.?live {
 					Ok(On(part)) => watch_level!(io, spec, part)
 					_ => {}
@@ -736,22 +732,6 @@ Kit(w, a, ev, c) := {
 		{ game, parts, library, art, enc, devices, events, status, fault, paused, told, branches, kept, loads, extra, rules } = k
 		({ bindings, mapper, speakers, rumble, stage, models, cells, land_files }, place) = parts.take()
 		{ game, parts: place.put({ bindings, mapper, speakers, rumble, stage: stage.records(enc.bytes()).finish(), models, cells, land_files }), library, art, enc, devices, events, status, fault, paused, told, branches, kept, loads, extra, rules }
-	}
-
-	## A model of the last picture that is a box, or a figure that is missing, because the game loads
-	## no pack with it: its id, and the pack, or "" with no pack index. A pack that loads is no
-	## mistake. In `boink dev` the kit puts it in `fault`.
-	unasked : Kit(w, a, ev, c) -> Try({ id : U32, pack : Str }, [None])
-	unasked = |k| {
-		figure = k.extra.get().crowds.map(|c| c.absent()).find_first(|id| id != 0) ?? 0
-		id = if (figure != 0) figure else k.parts.get().models.absent()
-		if id < 65536 {
-			Err(None)
-		} else if k.library.is_indexed() {
-			k.library.unwanted(id).map_ok(|pack| { id, pack }).map_err(|_| None)
-		} else {
-			Ok({ id, pack: "" })
-		}
 	}
 
 	## The output of a turn, for `Frame.loop`. When the room of `net` has something to send, the task of
@@ -1444,45 +1424,6 @@ reload! = |io, paths, old| {
 		}
 	}
 }
-
-# In `boink dev`: each pack whose models the game draws and does not load is once in `fault`, after
-# another fault is gone. Only numbers leave a read: a part of the model in a task makes the next
-# write copy it.
-tell_boxes! : Io(Kit(w, a, ev, c)), List(U32) => Try({}, [Canceled])
-tell_boxes! = |io, told| {
-	fresh = |k|
-		match Kit.unasked(k) {
-			Ok({ id, .. }) if k.fault == "" and !told.contains(id.shr_zf_wrap(16)) => Ok(id)
-			_ => Err(None)
-		}
-	_ = io.when!(fresh)?
-	# A game can ask for a pack some frames after it draws the model.
-	io.sleep!(500)?
-	match io.read!(fresh) {
-		Ok(id) => {
-			names = (RoccoAssets.file!(io, "packs.names") ?? []) |> Str.from_utf8_lossy
-			change!(io, |l| { ..l, fault: if (l.library.is_indexed()) box_text(id, l.library.unwanted(id) ?? "", names) else no_packs })
-			tell_boxes!(io, told.append(id.shr_zf_wrap(16)))
-		}
-		Err(None) => tell_boxes!(io, told)
-	}
-}
-
-box_text : U32, Str, Str -> Str
-box_text = |id, pack, names| {
-	start = "${id.to_str()} "
-	model = match names.split_on("\n").find_first(|line| line.starts_with(start)) {
-		Ok(line) => "the model `${line.drop_prefix(start)}`"
-		Err(_) => "model ${id.bitwise_and(0xFFFF).to_str()} of the pack `${pack}`"
-	}
-	"${model} has no picture, because nothing loads the pack `${pack}`: add its `pack` to `Kit.packs` in the spec, or call `Kit.want`"
-}
-
-expect box_text(131073, "houses", "65536 Foot.drummer\n131073 Houses.hall") == "the model `Houses.hall` has no picture, because nothing loads the pack `houses`: add its `pack` to `Kit.packs` in the spec, or call `Kit.want`"
-expect box_text(131073, "houses", "1310730 Houses.hall").starts_with("model 1 of the pack `houses` has")
-
-boxes_key : Str
-boxes_key = "rocco.Kit.boxes"
 
 kept_packs : Str -> Str
 kept_packs = |why| "the new assets do not fit, the old ones stay: ${why}"

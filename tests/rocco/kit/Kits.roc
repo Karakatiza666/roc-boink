@@ -5,7 +5,6 @@ import core.Lens
 import debug.Debug
 import debug.Setting
 import draw.Draw
-import draw.Models
 import input.Rebind
 import text.Book
 import rb.Game
@@ -17,7 +16,6 @@ import rocco.Show
 import sound.Speakers
 import stage.Stage
 import Cove
-import CovePacks
 import Dots
 import Fake
 
@@ -387,23 +385,6 @@ expect {
 		and lacks({ ..flat, models: Kit.draw_models }).contains("remove `models`")
 		and lacks({ ..flat, library: Library.defaults }).contains("`packs: Kit.packs([])`")
 		and lacks({ ..flat, library: Library.defaults, packs: Kit.packs([]) }) == ""
-}
-
-# `unasked` names the pack of a drawn model that nothing loads, but not one that is loaded or that the game wants.
-expect {
-	turned = |library| Kit.unasked(Kit.turn(Cove.spec, { ..Fake.ready(Cove.spec, Cove.start(500)), library }, input(1)))
-	bare = Library.new({ ..Library.defaults, packs: [Cove.cove_pack] }).builtin(Models.built_in({}))
-	idle = match bare.indexed(CovePacks.index ?? []) {
-		Ok(l) => l
-		Err(_) => crash "the index of the packs"
-	}
-	wanted = idle.want({ owner: 0, pack: Cove.cove_pack, priority: 1 })
-	named = |r|
-		match r {
-			Ok(m) => (m.id.shr_zf_wrap(16), m.pack)
-			Err(None) => (0, "nothing")
-		}
-	[Fake.library({}), wanted, idle, bare].map(|l| named(turned(l))) == [(0, "nothing"), (0, "nothing"), (1, "cove"), (1, "")]
 }
 
 # A game with no `packs` cannot load one, and says so.

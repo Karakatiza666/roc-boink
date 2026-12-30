@@ -38,8 +38,6 @@ A phase of the game has the cells of a streamed world (`RoccoFrame.here`) and th
 
 `Kit.status` is `Loading(part)`, `Ready` or `Failed(why)`. The game stands still until it is `Ready`. A file that fails to load is in `why` with its path. `Kit.restart!` tries again. The game starts with the small levels of its textures. The large levels follow while it runs, over a few frames each, a problem with them is in `fault`, and the kit tries them again.
 
-A model whose pack is not loaded is a box, and a figure of `troops` is missing. In `boink dev`, `fault` names the model and its pack when nothing in the game asks for the pack. `Kit.unasked` gives the same to a test.
-
 ## Optional parts
 
 A part of `Kit` that a game can do without is a field of the spec, and the field holds the code of the part. A game that does not write the field does not have that code in its wasm.
