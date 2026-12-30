@@ -3281,6 +3281,8 @@ boink test --specs-only --bless  # write the golden NAME.verdict beside each spe
 | 1 | An `expect` or a spec fails. A failed `roc test` stops the command before the specs |
 | 2 | A bad command line, a host that cannot run here, or no spec that matches `--spec` |
 
+Every template of `boink new` has a spec in `specs/`: the counter has `specs/counter.scm`, and the routed templates (`--routes`) have `specs/routes.scm`. `boink test` runs it on the native host, so a new app passes at once. Its spec names no app: the app is the one of the app directory.
+
 A spec, `specs/counter.scm`, for the counter of `boink new`:
 
 ```scheme

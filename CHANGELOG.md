@@ -1,5 +1,9 @@
 ## Unreleased
 
+### Templates: specs
+
+- Every template of `boink new` has a spec in `specs/`: `counter.scm` (the counter templates) and `routes.scm` (the routed templates). `boink test` runs it on the native host. [Test an app](docs/GUIDE.md#test-an-app).
+
 ### Core API: JS effects
 
 - New in core `Js`: typed endpoints that a JS file beside the Roc module implements (`Js.call`, `Js.events`), with `ask!`, `task`, `fire!`, `listen!`, `next!`, `Js.Handle`, typed errors and fakes (`Js.faked`, `Js.faked_await`). `Io.restrict` passes them only when all six groups are true. This change adds the Roc half; the web runtime and the build check follow. [JavaScript effects](site/content/web/javascript-effects.md).
