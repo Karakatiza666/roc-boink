@@ -23,7 +23,7 @@ In the template, the two kinds differ here:
 | `name={expr}`, `name="text"` | A field of `props` | A property or an attribute of the element |
 | `bind:name={path}` | A field of `props`, and `send` writes it | The property `name` of the element |
 | `id`, `class`, `style`, `data-*`, `aria-*` | On the element around `node` | On the element |
-| `on<event>={...}` | An error | A [handler for the element's event](/docs/web/custom-elements#events) |
+| `on<name>={...}` | A [handler for a value that `send` gives](#events-of-a-function-component) | A [handler for the element's event](/docs/web/custom-elements#events) |
 | Content between the tags | Shown until the function has started | The content of the element |
 
 ## A function component
@@ -60,7 +60,7 @@ Boink calls the function one time for each element, when the file has loaded. It
 |---|---|
 | `node` | An empty `<div>` that only your code changes |
 | `props` | One object with the props and the binds |
-| `send` | A function that writes binds |
+| `send` | A function that writes binds and runs [handlers](#events-of-a-function-component) |
 
 The function returns an object. Both of its parts are optional.
 
@@ -74,9 +74,43 @@ The function returns an object. Both of its parts are optional.
 - `update` also gets the values that you sent. Compare them first if a redraw costs much.
 - A move in a keyed [`{#each}`](/docs/boink/each#keys) keeps the element and what your function made.
 
-`send({ picked: value, zoom: 2 })` writes several binds in one change of the model. A name that the tag does not bind does nothing.
+`send({ picked: value, zoom: 2 })` writes several binds in one change of the model. A name that the tag has no bind and no handler for does nothing.
 
-The element around `node` is a `<boink-js>` with `display: block`. To style it, write `class` or `style` on the tag. The component has no events, so use `send` and `bind:`.
+The element around `node` is a `<boink-js>` with `display: block`. To style it, write `class` or `style` on the tag.
+
+## Events of a function component
+
+A bind is for state. A handler is for something that happens, such as an error or a tick. `on<name>` on the tag runs when the function calls `send({ name: value })`:
+
+```js Geo.js
+export default (node, props, send) => {
+	const id = navigator.geolocation.watchPosition(
+		(p) => send({ position: { lat: p.coords.latitude, lon: p.coords.longitude } }),
+		(e) => send({ failed: e.message }),
+		{ enableHighAccuracy: props.precise },
+	);
+	return { destroy: () => navigator.geolocation.clearWatch(id) };
+};
+```
+
+<!-- with
+import Geo
+Model : { tracking : Bool, position : { lat : F64, lon : F64 } }
+-->
+
+```boink
+{#if tracking}
+	<Geo precise={Bool.True} bind:position={position} onfailed={|message, ctx| ctx.log!(message)} />
+{/if}
+```
+
+| Rule | Detail |
+|---|---|
+| The handler | `on<name>={\|v\| ...}` or `on<name>={\|v, ctx\| ...}`. With `ctx`, it can log, start a task and so on |
+| The name | Small letters, digits and `_`, as the key that `send` gets: `send({ item_picked: 3 })` runs `onitem_picked` |
+| The value | It crosses as JSON and has the type that the handler uses. A value of another type runs no handler, and the console names the line, the file and the name |
+| With a bind | A name has a bind or a handler, not both (`COMPONENT EVENT`) |
+| One `send` with both | The binds write first. Then each handler runs, in the order of the names in the object |
 
 ## Content between the tags
 
@@ -268,7 +302,6 @@ Only the web runs JavaScript. A Blitz window, DVUI, macOS, Android and iOS show 
 | Limit | What to do |
 |---|---|
 | A package of templates cannot have a component file | Put the file and its use into the app |
-| A function component has no events | Call `send` and use `bind:` |
 | A template cannot call a function of a component | Put a value in the model and pass it as a prop |
 | With `Web.single`, a script in the `<body>` of `www/index.html` does not run | Write it in the `<head>` |
 | With `Web.single`, a component file that imports nothing can have `export` only before a declaration or `default` | Remove the other `export` forms |
@@ -284,7 +317,8 @@ Only the web runs JavaScript. A Blitz window, DVUI, macOS, Android and iOS show 
 | `JS BUNDLE` | Another error of esbuild, such as wrong syntax | Correct the file |
 | `NPM LICENSE` (warning) | A bundled package has no license file | Find out what you must publish with the site |
 | `JS DEFAULT` | The file has no default export, or one that is no function and no element name | Export a function, or a name with a hyphen |
-| `JS EVENT` | A handler on a function component | Use `send` and `bind:` |
+| `JS EVENT` | The name of a handler has a capital letter or `-`, or the handler has a path such as `\|detail` | Write `on<name>` with the key that `send` gets |
+| `COMPONENT EVENT` | A bind and a handler have one name, or a handler is there two times | Keep one |
 | `JS PROP` | A name is not a field name, such as `help-text`, or is there two times | Write `help_text`. Use the prop or the bind, not both |
 | `JS PROP` | A text with a hole, or a `bind:` without `{...}` | Write `name={expr}` or `bind:name={path}` |
 | `JS UNUSED` (warning) | Nothing in the file uses the tag of an `import` | Remove the `import` |

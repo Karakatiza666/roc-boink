@@ -2891,7 +2891,7 @@ Model : { points : List({ x : I64, y : F64 }), picked : [None, Point(U64)], dark
 | `name="text"` | A field of `props` | An attribute of the element |
 | `bind:name={path}` | A field of `props`, and `send({ name: value })` writes it | The property, in and out |
 | `id`, `class`, `style`, `data-*`, `aria-*` | On the element around `node` | On the element |
-| `on<event>={...}` | An error: use `send` and `bind:` | The events of the element |
+| `on<name>={...}` | Runs when `send({ name: value })` is called | The events of the element |
 | Content between the tags | The page shows it until the function has started, and after an error | The content of the element |
 
 ### A function
@@ -2900,7 +2900,8 @@ Model : { points : List({ x : I64, y : F64 }), picked : [None, Point(U64)], dark
 |---|---|
 | `node` | An empty `<div>` that only your code changes |
 | `props` | An object with the props and the binds. Each `update` gets a new one, and a change that you make to it does not change the model |
-| `send({ picked: v, zoom: 2 })` | Writes the binds that it names, in one change of the model. A name that the use does not bind does nothing |
+| `send({ picked: v, zoom: 2 })` | Writes the binds that it names, in one change of the model. Then runs the handlers `on<name>` of the other names. A name with no bind and no handler does nothing |
+| `on<name>={\|v\| ...}`, `{\|v, ctx\| ...}` | For something that happens, not for state. The name has small letters, digits and `_`. The value has the type that the handler uses; a value of another type runs no handler, and the console says so. A name has a bind or a handler, not both (COMPONENT EVENT) |
 | `update(props)` | Runs one time after a handler that changes a value in the props, and after `send` has returned. It also gets the values that you sent, so compare before you draw again if that costs much |
 | `destroy()` | Runs when the element goes. A move in a keyed `{#each}` keeps the instance |
 | An error | The console names the file. Boink calls `destroy` and shows the content between the tags |
@@ -2978,7 +2979,8 @@ export default (node, { data }) => {
 | NPM LICENSE (warning) | A package in the bundle has no licence file |
 | JS DEFAULT | No default export, or one that is no function and no name of a web component |
 | JS TAG (console) | Nothing defines the element that the file names, 5 seconds after the page has loaded |
-| JS EVENT, JS PROP | An `on<event>` on a function component. A prop that is no field name, or a name that is there two times |
+| JS EVENT, JS PROP | An `on<name>` on a function component whose name `send` cannot give, or with a path. A prop that is no field name, or a name that is there two times |
+| COMPONENT EVENT | On a function component: a bind and a handler of one name, or a handler two times |
 | JS UNUSED (warning) | An `import` whose tag the file does not use |
 
 ## Share components in a package

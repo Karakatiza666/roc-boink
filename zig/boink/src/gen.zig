@@ -77,7 +77,17 @@ fn hasMod(at: parse.Attr, src: []const u8, word: []const u8) bool {
 
 /// The words a handler takes after a bar (JF4): one mode word and the handler modifiers
 /// (EV1: `|capture` and `|lock` of a pointer handler; web-apis 3.9: `|outside`).
-const handler_words = [_][]const u8{ "shape", "full", "prevent", "stop", "capture", "lock", "outside" };
+pub const handler_words = [_][]const u8{ "shape", "full", "prevent", "stop", "capture", "lock", "outside" };
+
+/// `at` is the `onjs` that jsfile.zig writes on the element of a function component for its binds.
+fn isBindsAct(src: []const u8, el: *const parse.Element, at: parse.Attr) bool {
+    return el.sends != null and at.form == .on and std.mem.eql(u8, at.arg.text(src), "js");
+}
+
+/// `at` is the handler of a value that a function component sends (jsfile.zig).
+fn isComponentEvent(src: []const u8, el: *const parse.Element, at: parse.Attr) bool {
+    return el.sends != null and at.form == .on and std.mem.startsWith(u8, at.arg.text(src), jsfilem.sent_event);
+}
 
 /// The name of the custom element that `el` makes in the page; null: it makes none. The one place
 /// that says so: the rest takes the element, however the template names it.
@@ -3483,7 +3493,7 @@ pub const Gen = struct {
             };
             return g.leafBody(e.span.start, e.span.end, &.{t}, &.{rb});
         }
-        if (el.sends) |x| return g.sendBody(x);
+        if (isBindsAct(g.src, el, at.*)) return g.sendBody(el.sends.?);
         const e = at.value.expr;
         return g.classify(g.src, e.toks, true, e.span.start, e.span.end);
     }
@@ -13567,7 +13577,8 @@ pub const Gen = struct {
     /// not read (its type is then unknown).
     fn readExpr(g: *Gen, at: *const parse.Attr, el: *const parse.Element) E![]const u8 {
         if (g.attrKind(at.*) == .bind) return (try g.bindUse(at, el)).b.read;
-        if (selectorOf(g.opts.schema, g.src, el, at.*) == null) return "";
+        const from_component = isComponentEvent(g.src, el, at.*);
+        if (!from_component and selectorOf(g.opts.schema, g.src, el, at.*) == null) return "";
         const name = at.param.?.text(g.src);
         for (at.value.expr.toks) |t| if (isWord(g.src, t, name)) {
             // web-apis 3.7: a part of a subscription's event (`<boink:window on|data.text>`).
@@ -13589,7 +13600,12 @@ pub const Gen = struct {
         var ok: Buf = .{};
         try ok.f(g.a, "Ok({s}) => ", .{js_value});
         try ok.buf(g.a, try g.asExpr(blk));
-        const where = try g.strLit(try g.print("{s}: <{s} {s}>: ", .{ try g.lineStr(at.name.start), el.tag.text(g.src), at.name.text(g.src) }));
+        const source = if (isComponentEvent(g.src, el, at.*)) source: {
+            const name = try g.a.dupe(u8, at.arg.text(g.src)[jsfilem.sent_event.len..]);
+            std.mem.replaceScalar(u8, name, '-', '_');
+            break :source try g.print("{s} sends `{s}`", .{ el.sends.?.file, name });
+        } else try g.print("<{s} {s}>", .{ el.tag.text(g.src), at.name.text(g.src) });
+        const where = try g.strLit(try g.print("{s}: {s}: ", .{ try g.lineStr(at.name.start), source }));
         var err: Buf = .{};
         try err.f(g.a, "Err(InvalidJson(boink_why)) => {{\n\tCtx.log!(boink_ctx, Str.concat({s}, boink_why))\n\tboink_m\n}}", .{where});
         var out: Block = .{};
@@ -14269,7 +14285,7 @@ pub const Gen = struct {
         g.cur_typed = typed;
         defer g.cur_typed = null;
         // A value of a custom element that may not be of the type: the act runs with `boink_js`.
-        const sends = if (at_) |at| (if (g.attrKind(at.*) == .on) el.sends else null) else null;
+        const sends = if (at_) |at| (if (isBindsAct(g.src, el, at.*)) el.sends else null) else null;
         const read: []const u8 = if (sends != null) "" else if (at_) |at| try g.readExpr(at, el) else "";
         const logs = read.len > 0 or sends != null;
         if (pre) |pa| try g.pushParam(pa, "", false);
@@ -22335,6 +22351,66 @@ test "handler modifier outside (web-apis 3.9): mode bit 1024 and op n 128 on poi
     try expectRefused(a, &schemam.dvui, h, "<window><button onclick|outside={|_| seen = Bool.False}>x</button></window>", "MODIFIER", "`onclick|outside`: the dvui target cannot honor `|outside`: its host sends a press to the widget under the pointer only");
     try expectRefused(a, &schemam.macos, h, "<vstack><button onclick|outside={|_| seen = Bool.False}>x</button></vstack>", "MODIFIER", "`onclick|outside`: the macos target cannot honor `|outside`: the macOS host sends a press");
     try expectRefused(a, &schemam.android, h, "<column><button onclick|outside={|_| seen = Bool.False}>x</button></column>", "MODIFIER", "`onclick|outside`: the android target cannot honor `|outside`: a native control gets its own touches only");
+}
+
+test "component event: on<name> of a function component is the event js-name, with a Ctx; a bind of the name is refused" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "Geo.js", .data = "export default (node, props, send) => ({});" });
+    const files: jsfilem.Files = .{ .a = a, .io = std.testing.io, .dir = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path}) };
+    const head = "<script lang=\"roc\">\nimport Geo\nModel : { s : Str, n : U64 }\n</script>\n";
+    const compileWith = struct {
+        fn f(al: Allocator, fs: jsfilem.Files, src: []const u8, d: *Diag) ![]const u8 {
+            return (try compile(al, src, .{ .file = "M.boink", .module = "M", .js = fs }, d)).roc;
+        }
+    }.f;
+
+    const lowered = [_]struct { body: []const u8, has: []const []const u8, lacks: []const u8 = "" }{
+        .{ .body = "<main><Geo onfailed={|m| s = m} /></main>", .has = &.{ "\"js-failed\"", "match Js.read(boink_ev)", "Geo.js sends `failed`: ", "\nimport core.Js" }, .lacks = "boink_on(\"js\"" },
+        // `_` is `-` in the event, and the message names what the file sends.
+        .{ .body = "<main><Geo bind:s={s} onitem_picked={|v, ctx| ctx.log!(v)} /></main>", .has = &.{ "\"js-item-picked\"", "Geo.js sends `item_picked`: ", "Js.sent(boink_ev, \"s\")", "Ctx.log!" } },
+        // A parameter that the body does not read decodes nothing.
+        .{ .body = "<main><Geo onfailed={|_| n = n + 1} /></main>", .has = &.{"\"js-failed\""}, .lacks = "Js.read" },
+        // A prop of the same name goes to the file; the handler takes from it.
+        .{ .body = "<main><Geo failed={s} onfailed={|m| s = m} /></main>", .has = &.{ "\"js-failed\"", "failed: " } },
+    };
+    for (lowered) |c| {
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = try std.mem.concat(a, u8, &.{ head, c.body }) };
+        const out = compileWith(a, files, d.src, &d) catch |e| {
+            std.debug.print("{s}: {s}\n", .{ c.body, if (d.items.items.len > 0) d.items.items[0].body else "" });
+            return e;
+        };
+        for (c.has) |want| std.testing.expect(std.mem.indexOf(u8, out, want) != null) catch |e| {
+            std.debug.print("{s}: no `{s}` in\n{s}\n", .{ c.body, want, out });
+            return e;
+        };
+        if (c.lacks.len > 0 and std.mem.indexOf(u8, out, c.lacks) != null) {
+            std.debug.print("{s}: `{s}` in\n{s}\n", .{ c.body, c.lacks, out });
+            return error.TestUnexpectedResult;
+        }
+    }
+
+    for ([_][3][]const u8{
+        .{ "<main><Geo bind:failed={s} onfailed={|m| s = m} /></main>", "COMPONENT EVENT", "`onfailed` and `bind:failed` are both on this `<Geo>`" },
+        .{ "<main><Geo onfailed={|m| s = m} onfailed={|m| s = m} /></main>", "COMPONENT EVENT", "`onfailed` is on this `<Geo>` two times." },
+        .{ "<main><Geo onPick={|m| s = m} /></main>", "JS EVENT", "`onPick`: a handler of `<Geo>` is `on` and a name" },
+        .{ "<main><Geo onpick-up={|m| s = m} /></main>", "JS EVENT", "`onpick-up`: a handler of `<Geo>` is `on` and a name" },
+        .{ "<main><Geo onpick|detail={|m| s = m} /></main>", "JS EVENT", "`onpick|detail`: the handler of `<Geo>` gets the value" },
+    }) |c| {
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = try std.mem.concat(a, u8, &.{ head, c[0] }) };
+        if (compileWith(a, files, d.src, &d)) |out| {
+            std.debug.print("no message: {s}\n{s}\n", .{ c[0], out });
+            return error.TestUnexpectedResult;
+        } else |_| {}
+        const m = d.items.items[0];
+        std.testing.expect(std.mem.eql(u8, c[1], m.title) and std.mem.startsWith(u8, m.body, c[2])) catch |e| {
+            std.debug.print("{s}\ngot: {s}: {s}\n", .{ c[0], m.title, m.body });
+            return e;
+        };
+    }
 }
 
 test "window path reads (web-apis 3.7): on|data.text lowers to EVENT|PATH with Js.read; refused where no part is read" {
