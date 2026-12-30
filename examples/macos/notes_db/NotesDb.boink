@@ -1,0 +1,225 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+import core.Sqlite
+import core.Writer
+
+# A note store in `AppData("notes.db")`. Each button starts one task that opens the database,
+# and the text shows its answer. `Hold` keeps a transaction open under the key "job", so
+# `Stop` cancels it and its insert is rolled back.
+Model : { said : Str, files : List(Ctx.FileInfo), kept : List(Sqlite.Db) }
+
+notes! : Io(s) => Try(Sqlite.Db, Sqlite.Err)
+notes! = |io| {
+	db = Sqlite.open!(io, AppData("notes.db"))?
+	Sqlite.migrate!(io, db, ["CREATE TABLE note (id INTEGER PRIMARY KEY, text TEXT NOT NULL UNIQUE)"])?
+	Ok(db)
+}
+
+# Every note, in order.
+list! : Io(s), Sqlite.Db => Try(Str, Sqlite.Err)
+list! = |io, db| {
+	decode = |r| Sqlite.text(r, "text")
+	match Sqlite.query!(io, db, "SELECT text FROM note ORDER BY id", [], decode) {
+		Ok(texts) => Ok("notes: ${Str.join_with(texts, ",")}")
+		Err(Row(_)) => Err(Failed("a note that is not a text"))
+		Err(NotGranted) => Err(NotGranted)
+		Err(NotHere(why)) => Err(NotHere(why))
+		Err(Gone) => Err(Gone)
+		Err(Busy) => Err(Busy)
+		Err(Constraint(why)) => Err(Constraint(why))
+		Err(Sql(why)) => Err(Sql(why))
+		Err(Failed(why)) => Err(Failed(why))
+		Err(Canceled) => Err(Canceled)
+	}
+}
+
+add! : Io(s), Sqlite.Db, Str => Try({ changes : U64, last_id : I64 }, Sqlite.Err)
+add! = |io, db, text| Sqlite.exec!(io, db, "INSERT INTO note (text) VALUES (?)", [Text(text)])
+
+report! : Writer(Str), Try(Str, Sqlite.Err) => Try({}, [Canceled])
+report! = |w, result| {
+	match result {
+		Ok(said) => {
+			w.write!(|_| said)
+			Ok({})
+		}
+		Err(Canceled) => Err(Canceled)
+		Err(e) => {
+			w.write!(|_| Sqlite.describe(e))
+			Ok({})
+		}
+	}
+}
+
+save_body! : Io({}) => Try(Str, Sqlite.Err)
+save_body! = |io| {
+	db = notes!(io)?
+	_ = add!(io, db, "milk")?
+	second = add!(io, db, "eggs")?
+	said = list!(io, db)?
+	Ok("${said} (last id ${second.last_id.to_str()}, changes ${second.changes.to_str()})")
+}
+
+save! : Io({}), Writer(Str) => Try({}, [Canceled])
+save! = |io, w| report!(w, save_body!(io))
+
+show_body! : Io({}) => Try(Str, Sqlite.Err)
+show_body! = |io| list!(io, notes!(io)?)
+
+show! : Io({}), Writer(Str) => Try({}, [Canceled])
+show! = |io, w| report!(w, show_body!(io))
+
+# A second "milk" breaks the UNIQUE constraint.
+clash_body! : Io({}) => Try(Str, Sqlite.Err)
+clash_body! = |io| {
+	db = notes!(io)?
+	_ = add!(io, db, "milk")?
+	Ok("added a second milk")
+}
+
+clash! : Io({}), Writer(Str) => Try({}, [Canceled])
+clash! = |io, w| report!(w, clash_body!(io))
+
+say! : Io(Model), Str => {}
+say! = |io, said| io.write!(|m| { ..m, said })
+
+# The transaction holds the lock while it sleeps. The database stays in the model for `Peek`.
+hold! : Io(Model) => Try({}, [Canceled])
+hold! = |io| {
+	db = match notes!(io) {
+		Ok(opened) => opened
+		Err(Canceled) => return Err(Canceled)
+		Err(e) => {
+			say!(io, Sqlite.describe(e))
+			return Ok({})
+		}
+	}
+	io.write!(|m| { ..m, kept: [db] })
+	done = Sqlite.transaction!(io, db, |tx| {
+		match add!(tx, db, "tea") {
+			Ok(_) => {}
+			Err(Canceled) => return Err(Canceled)
+			Err(e) => return Err(Sql(Sqlite.describe(e)))
+		}
+		say!(tx, "holding")
+		tx.sleep!(60_000)?
+		Ok("committed")
+	})
+	match done {
+		Ok(said) => {
+			say!(io, said)
+			Ok({})
+		}
+		Err(Canceled) => Err(Canceled)
+		Err(Sql(why)) => {
+			say!(io, why)
+			Ok({})
+		}
+	}
+}
+
+# A query of another task on the database of `Hold`: it waits for the transaction, and after
+# the end of that task the database is closed.
+peek! : Io(Model) => Try({}, [Canceled])
+peek! = |io| {
+	for db in io.read!(|m| m.kept) {
+		match list!(io, db) {
+			Ok(said) => say!(io, "peek ${said}")
+			Err(Canceled) => return Err(Canceled)
+			Err(e) => say!(io, "peek: ${Sqlite.describe(e)}")
+		}
+	}
+	Ok({})
+}
+
+stop! : Io(Model) => Try({}, [Canceled])
+stop! = |io| {
+	say!(io, "stopped")
+	Ok({})
+}
+
+# 2500 rows come in three pages.
+pages_body! : Io({}) => Try(Str, Sqlite.Err)
+pages_body! = |io| {
+	db = Sqlite.open!(io, Memory)?
+	sql = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2500) SELECT i FROM n"
+	said = match Sqlite.query!(io, db, sql, [], |r| Sqlite.int(r, "i")) {
+		Ok(rows) => "rows ${rows.len().to_str()} last ${(rows.last() ?? 0).to_str()}"
+		Err(Canceled) => return Err(Canceled)
+		Err(_) => "query failed"
+	}
+	Sqlite.close!(io, db)
+	after = match Sqlite.exec!(io, db, "SELECT 1", []) {
+		Ok(_) => "still open"
+		Err(Canceled) => return Err(Canceled)
+		Err(e) => Sqlite.describe(e)
+	}
+	Ok("${said}; after close: ${after}")
+}
+
+pages! : Io({}), Writer(Str) => Try({}, [Canceled])
+pages! = |io, w| report!(w, pages_body!(io))
+
+# The picked file as a database.
+picked! : Io(Model) => Try({}, [Canceled])
+picked! = |io| {
+	for f in io.read!(|m| m.files) {
+		match picked_body!(io, f.id) {
+			Ok(said) => say!(io, said)
+			Err(Canceled) => return Err(Canceled)
+			Err(e) => say!(io, Sqlite.describe(e))
+		}
+	}
+	Ok({})
+}
+
+picked_body! : Io(s), U32 => Try(Str, Sqlite.Err)
+picked_body! = |io, id| {
+	db = Sqlite.open!(io, Picked(id))?
+	_ = Sqlite.exec!(io, db, "CREATE TABLE IF NOT EXISTS seen (n INTEGER); INSERT INTO seen VALUES (1)", [])?
+	rows = match Sqlite.query!(io, db, "SELECT count(*) AS n FROM seen", [], |r| Sqlite.int(r, "n")) {
+		Ok(counts) => counts
+		Err(Canceled) => return Err(Canceled)
+		Err(_) => return Err(Failed("query failed"))
+	}
+	Ok("picked: ${(rows.first() ?? 0).to_str()} rows")
+}
+
+# The host checks an `AppData` name itself (core refuses it before the host, so these are raw
+# calls of kind 220).
+names! : Io({}), Writer(Str) => Try({}, [Canceled])
+names! = |io, w| {
+	var $said = ""
+	for name in ["..", ".", "", "a/b", "../escape"] {
+		a = io.op!(220, 0, "data\t${name}", [])
+		$said = "${$said} ${a.status.to_str()}"
+	}
+	last = io.op!(220, 0, "data\t..", []).text
+	said = $said
+	why = Str.join_with(last.split_on("\t"), ": ")
+	w.write!(|_| "names:${said} ${why}")
+	Ok({})
+}
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { said: "none", files: [], kept: [] }
+</script>
+
+<vstack spacing={12} padding={All(20)}>
+	<text>{said}</text>
+	<hstack spacing={8}>
+		<button onclick={|_, ctx| ctx.at(said).run!(save!)}>Save</button>
+		<button onclick={|_, ctx| ctx.at(said).run!(show!)}>List</button>
+		<button onclick={|_, ctx| ctx.at(said).run!(clash!)}>Clash</button>
+		<button onclick={|_, ctx| ctx.latest!("job", hold!)}>Hold</button>
+		<button onclick={|_, ctx| ctx.run!(peek!)}>Peek</button>
+		<button onclick={|_, ctx| ctx.latest!("job", stop!)}>Stop</button>
+		<button onclick={|_, ctx| ctx.at(said).run!(pages!)}>Pages</button>
+		<button onclick={|_, ctx| ctx.at(said).run!(names!)}>Names</button>
+	</hstack>
+	<hstack spacing={8}>
+		<file-button onfiles={|e| files = Ctx.picked(e).files}>Choose File…</file-button>
+		<button onclick={|_, ctx| ctx.run!(picked!)}>Open Picked</button>
+	</hstack>
+</vstack>

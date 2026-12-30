@@ -7,7 +7,8 @@
 // `shortcut` lists is taken (the monitor returns nil, so AppKit does not get it) and each such
 // element's `key` handler gets the word. Other keys go on to AppKit as usual. A word with no
 // Command and no Control key does not match while a text field or text area edits text, so
-// the field keeps its keys.
+// the field keeps its keys. While an input method composes in a field, no word matches: the
+// keys are the input method's (design 0010 mac-controls 3.9, TextEditing.swift).
 
 import AppKit
 import BoinkEngine
@@ -64,6 +65,8 @@ extension Host {
     func hear(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown else { return false }
         keysHeard += 1
+        // The keys of a recovery sheet are its own (Command-D is Discard).
+        if lostTexts.contains(where: { $0.window === event.window }) { return false }
         guard let word = Host.keyWord(of: event) else { return false }
         return hearKey(word)
     }
@@ -71,7 +74,7 @@ extension Host {
     /// The word of a key: each `shortcut` element that lists it gets `key` with the word, in
     /// the tree's order, and takes it (true), with or without a handler.
     func hearKey(_ word: String) -> Bool {
-        if halted { return false }
+        if halted || composingKeys() { return false }
         // Escape ends the pointer lock (Pointer.swift).
         if lockKey(word) { return true }
         let chorded = word.contains("cmd+") || word.contains("ctrl+")

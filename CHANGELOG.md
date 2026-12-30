@@ -14,6 +14,17 @@
 
 - A package can hold effect modules (`Maps.roc` with `Maps.js`). boink copies it and puts its key before each name of the copy (`maps/Maps.geocode`). The site file is `_boink/fx/<key>-<Module>.<hash>.js`. [GUIDE](docs/GUIDE.md#share-components-in-a-package).
 - `boink dev` serves the effect files at `_boink/js/fx-modules/`, so a package with the key `fx` has no clash.
+### macOS: recovery sheet for a removed field
+
+- When the app removes a field while an input method composes in it, the window shows a sheet with the text, with Copy Text and Discard. While it is up, the window does not close and the app does not quit. [Events](site/content/macos/events.md).
+- The Linux test host records it as `lost text "..."`.
+
+### macOS: notifications (core `Notify`)
+
+- `core.Notify` has `post!`, `cancel!` and `permission!` (`Io` kinds 180 to 182), with `Grant.notifications`. `<boink:notification on={|r| ...}>` gives the click on a notification or on one of its actions.
+- The Linux test host runs them (`expect-host`, `host-answer "notify-permission"`, `host-event "notification-click"`). `host-answer "notify-permission" "ask"` holds the system's question open until `host-event "notification-permission"`.
+- macOS apps show the notifications (UNUserNotificationCenter): the permission question at the first post, actions, a post for a time, and clicks. An app without a bundle posts the title and the body with `osascript`. New link input `UserNotifications.tbd`.
+- The web, Blitz, DVUI and mobile schemas refuse `<boink:notification>`. [Notifications](site/content/boink/notifications.md).
 
 ### Web: `ports.js` before `init!`, and warnings in dev and check builds
 
@@ -38,6 +49,7 @@
 
 - New core `Files`: folders (`pick_folder!`, `list!`, `file_in!`, `folder_in!`, `write_in!`, `delete_in!`, `make_folder_in!`), access over launches (`remember!`, `recall!`, `forget!`), app files (`make!`), `reveal!`, `preview!` and `open!` (kinds 183 to 185 and 190 to 198), and the data of a paste (`Files.pasted`). A path that could leave its folder is `Denied`. Every host answers `NotHere` until its engine has these calls (later steps). [Folders and files](site/content/boink/files.md).
 ### JS components: events
+- macOS: folders (also with no symbolic link that leads out), `remember!`, `recall!`, `forget!` and `make!` work, with a security-scoped bookmark for each token. `reveal!`, `preview!` and `open!` answer `NotHere` for now. New example `examples/macos/photo_folder`.
 
 - A function component takes handlers: `on<name>={|v| ...}` or `{|v, ctx| ...}` runs when the file calls `send({ name: v })`. A name has a bind or a handler, not both (`COMPONENT EVENT`). Before, `on<event>` on a function component was an error. [JavaScript components](site/content/web/javascript-components.md#events-of-a-function-component).
 
@@ -97,6 +109,11 @@
 
 - `boink test --host=blitz` and `--host=dvui` run the specs on the spec drivers of those platforms, with no window. A spec with no `(app ...)` of the host's kind tests the app under test. [Test an app](docs/GUIDE.md#test-an-app).
 - Fixed: `boink build` of a DVUI template app that uses core `GpuDevice` waited for ever for its own stage lock.
+### macOS: SQLite
+
+- Core `Sqlite` now works on macOS, with the library of the system. `AppData` databases are in `Application Support`, and a database closes when the task that opened it ends.
+- The Linux test host of the macOS platform runs real SQL (the SQLite amalgamation), so specs test it.
+
 ### macOS: files off the main thread, processes, open, environment
 
 - The engine reads and hashes a picked file, and copies it for `save_copy!`, on a background thread, so a large file no longer stops the window.
@@ -172,6 +189,7 @@
 
 - The IO pool of the DVUI host (files, picked-file reads, digests and copies, child processes), its completion queue and the shared part of its OS layer are now the host library `hostlib/io` (module `hostio`), so that the macOS engine can use them. No change for apps. `zig build hostio-test` runs their tests.
 - The `<window>` element: an app with a `<window>` has that window in place of the implicit one, with `title`, `subtitle`, `size`, `min-size`, `max-size`, `position`, `remember`, `resizable`, `title-bar`, `background`, `state`, `visible` and `edited`, and the events `onclose`, `onactivate` and `onstate` (new types `Mac.Size`, `Mac.WindowPosition`, `Mac.TitleBar`, `Mac.WindowState`, `Mac.CloseReason`). One window at a time for now. A template can have several windows at its root (boink: schema field `roots`, docs/BOINK_SCHEMA.md 31). [Windows](site/content/macos/windows.md).
+- Menus: `<menu-bar>`, `<menu title slot>`, `<menu-item keys enabled checked icon standard>`, `<context-menu>` and `<menu-button>` (new types `Mac.MenuSlot`, `Mac.StandardItem`). `keys` takes one shortcut of the core key syntax (`keys="mod+n"`). boink checks where the elements go (NESTING), refuses the keys of a standard item (error MENU KEY: `mod+q`, `mod+c` and others) and warns when a `<shortcut>` of the template has the same key (MENU KEY SHADOWED). A `<menu-bar>` can be a root node beside `<window>` elements. The Linux test host and its specs have the menus (spec steps `menu`, `context-menu`, `menu-button`, `expect-menu-item`; `press` gives a key to the menu bar after the shortcuts). The AppKit side follows in a later step. [Menus](site/content/macos/menus.md).
 - `platforms/macos/UPSTREAM.md` names a second upstream commit, roc-native-macos `0039172` (release 0.1.0, 2026-12-28) beside `1b4142f`; a taken file's header may name either, and `scripts/macos-upstream-check.sh` fails on any other commit.
 ### Added
 
@@ -190,6 +208,7 @@
 - macOS: `<group-box>` and `<disclosure>` (`bind:open`).
 - macOS: `<tabs>` and `<tab>` (`bind:value`).
 - macOS: `<date-picker>`, `<time-picker>` and `<color-picker>`, with the value text of the web `input` (`bind:value`).
+- macOS: the text controls follow the input method rule of docs/RECIPES.md. A composition sends no `input`, its commit sends one, and a value that the app writes during a composition shows after a cancel. A shortcut does not match a key of a composition, and Return does not submit then. The macOS runner reads `(ime preedit ...)`, `(ime commit ...)` and `(ime clear-commit ...)`.
 
 ### Fixed
 

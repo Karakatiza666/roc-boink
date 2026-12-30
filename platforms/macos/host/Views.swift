@@ -487,6 +487,8 @@ extension Host {
             bar.controlSize = Host.controlSize(value ?? "regular")
         // Text area
         case (let scroll as NSScrollView, "value") where n.name == "ui-text-area":
+            // A value written while an input method composes waits (TextEditing.swift).
+            if holdsValue(of: n) { break }
             if let text = scroll.documentView as? NSTextView, text.string != (value ?? "") { text.string = value ?? "" }
         case (let scroll as NSScrollView, "design") where n.name == "ui-text-area":
             let size = NSFont.systemFontSize
@@ -526,6 +528,7 @@ extension Host {
             control.cell?.setAccessibilityLabel(Host.accessibleName(value))  // the cell's name (ax-mutant)
         // Controls
         case (let field as NSTextField, "value"):
+            if holdsValue(of: n) { break }
             if field.stringValue != (value ?? "") { appkitCount("stringValue"); field.stringValue = value ?? "" }
         case (let field as NSTextField, "placeholder"):
             field.placeholderString = value
@@ -568,6 +571,8 @@ extension Host {
             control.controlSize = size
             if !(control is NSSlider) { control.font = .systemFont(ofSize: NSFont.systemFontSize(for: size)) }
         case (let control as NSControl, "enabled"):
+            // A field that goes disabled commits its composition first.
+            if value == "false" { commitComposition(of: n) }
             switch value ?? "true" {
             case "true": control.isEnabled = true
             case "false": control.isEnabled = false
@@ -1231,18 +1236,28 @@ extension Host {
     }
 
     /// A text field stops editing (Return, Tab, a click elsewhere): its `blur` (FM11).
+    /// A text field stops editing (Return, Tab, a click elsewhere): a composition under way
+    /// ends with the text AppKit kept, then the field's `blur` (FM11).
     func controlTextDidEndEditing(_ note: Notification) {
         guard let field = note.object as? NSTextField, let n = byView[ObjectIdentifier(field)] else { return }
+        endComposition(of: n)
         dispatch("blur", at: n)
     }
 
+    /// A change of a field's text: its `input`, but not while an input method composes
+    /// (TextEditing.swift).
     func controlTextDidChange(_ note: Notification) {
         guard let field = note.object as? NSTextField, let n = byView[ObjectIdentifier(field)] else { return }
-        (field as? SearchField)?.reported = field.stringValue
-        dispatch("input", at: n, text: field.stringValue)
+        let editor = note.userInfo?["NSFieldEditor"] as? NSTextView ?? field.currentEditor() as? NSTextView
+        textChanged(at: n, in: editor) { text in
+            (field as? SearchField)?.reported = text
+            dispatch("input", at: n, text: text)
+        }
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        // A key of a composition is the input method's: Return does not submit then.
+        if textView.hasMarkedText() { return false }
         guard selector == #selector(NSResponder.insertNewline(_:)), let n = byView[ObjectIdentifier(control)] else { return false }
         // A search field's Return is its own `submit`, not its form's.
         if n.name == Host.elementName("search-field") {
@@ -1265,12 +1280,13 @@ extension Host: NSTextViewDelegate {
     /// left alone when the engine echoes the same text back.
     func textDidEndEditing(_ note: Notification) {
         guard let text = note.object as? NSTextView, let n = byView[ObjectIdentifier(text)] else { return }
+        endComposition(of: n)
         dispatch("blur", at: n)
     }
 
     func textDidChange(_ note: Notification) {
         guard let text = note.object as? NSTextView, let n = byView[ObjectIdentifier(text)] else { return }
-        dispatch("input", at: n, text: text.string)
+        textChanged(at: n, in: text) { dispatch("input", at: n, text: $0) }
     }
 }
 

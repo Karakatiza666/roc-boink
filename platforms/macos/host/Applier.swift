@@ -193,6 +193,13 @@ extension Host {
                 #endif
                 break
             }
+            if let i = clickSubs.firstIndex(of: Host.sourceKey(op.block, op.c)) {
+                clickSubs.remove(at: i)
+                #if BOINK_TEST
+                fakeClock?.subs -= 1
+                #endif
+                break
+            }
             if media.removeValue(forKey: Host.sourceKey(op.block, op.c)) != nil || storageSubs.removeValue(forKey: Host.sourceKey(op.block, op.c)) != nil {
                 #if BOINK_TEST
                 fakeClock?.subs -= 1
@@ -420,6 +427,8 @@ extension Host {
     private func remove(_ first: UInt32, _ last: UInt32) {
         let (parent, range) = siblingRange(first, last)
         let gone = Array(parent.children[range])
+        // Before anything goes: the editor still has the text.
+        keepLostTexts(under: gone)
         if let list = parent.view as? ListBox { for n in gone { list.removed(n) } }
         parent.removeChildren(range)
         for n in gone { forget(n) }
@@ -468,6 +477,7 @@ extension Host {
             markChildren(parent)
         }
         syncWindows()
+        presentLostTexts()
     }
 
     /// Make the views of `n` and the nodes under it that have none, each with its
@@ -541,6 +551,14 @@ extension Host {
             // handler that sent the command (engine/nav.zig); the host has no source to start.
             // A lazy each's range handler (WN) is the same: the list fires it itself, with the
             // index its LAZY record gives (Lists.swift `report`).
+            #if BOINK_TEST
+            fakeClock?.subs += 1
+            #endif
+            return
+        }
+        if kind == "notification" {
+            // `<boink:notification>`: `drain` gives it the kept clicks (Notify.swift).
+            clickSubs.append(Host.sourceKey(block, index))
             #if BOINK_TEST
             fakeClock?.subs += 1
             #endif

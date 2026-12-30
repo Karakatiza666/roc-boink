@@ -517,8 +517,21 @@ pub const Typed = struct {
     /// not apply.
     check: enum { any, keys } = .any,
     keys_form: KeysForm = .canonical,
+    /// `keys`: the shortcuts that a standard item of the host has first, so the element's own
+    /// never runs (error MENU KEY), unless the element's `owner_attr` is the entry's `owner`.
+    reserved: []const ReservedKeys = &.{},
+    owner_attr: []const u8 = "",
+    /// `keys`: the element whose `keys` hears a key before this one does (macOS `shortcut`,
+    /// whose value is a `List(Mac.Shortcut)` literal): the same shortcut on both in one
+    /// template is the warning MENU KEY SHADOWED.
+    shadowed_by: []const u8 = "",
     doc: []const u8 = "",
 };
+
+/// A shortcut of a standard item of the host (`Typed.reserved`). `keys` is in the grammar of
+/// shortcut.zig. `declared`: the host has the item only while a template has an element
+/// whose `owner_attr` is `owner` (macOS Settings, `mod+comma`).
+pub const ReservedKeys = struct { keys: []const u8, owner: []const u8, declared: bool = false };
 
 /// How a shortcut of a `keys` attribute is written for the host. `canonical`: `mod+shift+k`.
 /// `apple_word`: the words of the macOS host, `shift+cmd+k`.
@@ -1457,6 +1470,10 @@ pub fn resolve(comptime s: Schema) Schema {
             if (has(e.attrs, t.name)) break;
         } else @compileError("boink schema `" ++ s.name ++ "`: the typed attribute `" ++ t.name ++ "` is not an attribute");
         if (t.tag.len > 0 and r.element(t.tag) == null and r.closed) @compileError("boink schema `" ++ s.name ++ "`: the typed attribute `" ++ t.name ++ "` names `" ++ t.tag ++ "`, not an element");
+        if (t.check != .keys and (t.reserved.len > 0 or t.owner_attr.len > 0 or t.shadowed_by.len > 0)) @compileError("boink schema `" ++ s.name ++ "`: `reserved`, `owner_attr` and `shadowed_by` of `" ++ t.name ++ "` need `check = .keys`");
+        if (t.reserved.len > 0 and t.owner_attr.len == 0) @compileError("boink schema `" ++ s.name ++ "`: the `reserved` keys of `" ++ t.name ++ "` need an `owner_attr`");
+        if (t.owner_attr.len > 0 and r.closed and !r.isAttr(t.tag, t.owner_attr)) @compileError("boink schema `" ++ s.name ++ "`: the `owner_attr` `" ++ t.owner_attr ++ "` is not an attribute of `" ++ t.tag ++ "`");
+        if (t.shadowed_by.len > 0 and r.closed and !r.isAttr(t.shadowed_by, t.name)) @compileError("boink schema `" ++ s.name ++ "`: the `shadowed_by` element `" ++ t.shadowed_by ++ "` has no attribute `" ++ t.name ++ "`");
     }
     if (r.builder.rows) |rows| for ([_][]const u8{ rows.parent, rows.row, rows.group }) |t| if (t.len == 0) @compileError("boink schema `" ++ s.name ++ "`: a `rows` rule needs `parent`, `row` and `group`");
     for (r.elements, 0..) |e, i| {
@@ -1830,6 +1847,14 @@ test "schema: status, match, the media words and the observers per target (web-a
     }
     try std.testing.expectEqualStrings("Media.Info", html.eventValue("loadedmetadata").?.value_type);
     try std.testing.expectEqualStrings("Input.Size", html.eventValue("size").?.value_type);
+}
+
+test "schema: notification is a macOS sub with a typed click; the other targets refuse it (design 0010 3.4)" {
+    const sub = macos.sub("notification").?;
+    try std.testing.expectEqualStrings("Notify.Response", sub.value_type);
+    try std.testing.expect(sub.arg == null and macos.refusedSub("notification") == null);
+    for ([_]*const Schema{ &html, &blitz, &dvui, &android, &ios }) |sc|
+        try std.testing.expect(sc.sub("notification") == null and sc.refusedSub("notification") != null);
 }
 
 test "schema: the animation directives (D3, E5, E8) are html's and dvui's, each with its engine; core has none" {

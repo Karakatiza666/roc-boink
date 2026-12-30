@@ -1,0 +1,187 @@
+<script lang="roc">
+import core.Codec
+import core.Ctx
+import core.Files
+import core.Io
+import core.Stored
+import core.Writer
+
+# A folder of photos with core `Files`: Choose Folder picks it and lists it, Read Notes reads a
+# file in it, Make Album writes files in a new folder of it, and Delete Album deletes them.
+# Remember stores a token, and Reopen gets the folder back from it after a new start. Make
+# Report writes a file of the app and reads it.
+Shown : { folder : U32, listing : Str, said : Str }
+
+Model : { shown : Shown }
+
+token_store : Stored(Str)
+token_store = Stored.local("photo_folder.token", Codec.text)
+
+why : Files.Err -> Str
+why = |e|
+	match e {
+		Canceled => "canceled"
+		Gone => "gone"
+		Denied(t) => "denied: ${t}"
+		Failed(t) => "failed: ${t}"
+		NotGranted => "not granted"
+		NotHere(t) => t
+		Dismissed => "dismissed"
+	}
+
+row : Files.Entry -> Str
+row = |entry|
+	match entry.kind {
+		File => "${entry.name} ${entry.size.to_str()}"
+		Folder => "${entry.name}/"
+	}
+
+# What a task says, or why it stopped.
+say! : Writer(Shown), Try(Str, Files.Err) => Try({}, [Canceled])
+say! = |w, got| {
+	text = match got {
+		Ok(said) => said
+		Err(Canceled) => {
+			return Err(Canceled)
+		}
+		Err(e) => why(e)
+	}
+	w.write!(|shown| { ..shown, said: text })
+	Ok({})
+}
+
+list! : Io({}), Writer(Shown), Files.Folder => Try({}, Files.Err)
+list! = |io, w, dir| {
+	entries = Files.list!(io, dir)?
+	listing = Str.join_with(entries.map(row), ", ")
+	w.write!(|shown| { ..shown, folder: Files.id(dir), listing })
+	Ok({})
+}
+
+choose! : Io({}), Writer(Shown) => Try(Str, Files.Err)
+choose! = |io, w| {
+	dir = Files.pick_folder!(io)?
+	list!(io, w, dir)?
+	Ok("picked")
+}
+
+text_of! : Io({}), U32 => Try(Str, Files.Err)
+text_of! = |io, file| {
+	text = io.read_file_text!(file).map_err(|_| Failed("cannot read the file"))?
+	io.release_file!(file)
+	Ok(text)
+}
+
+read! : Io({}), Files.Folder, Str => Try(Str, Files.Err)
+read! = |io, dir, path| {
+	text = text_of!(io, Files.file_in!(io, dir, path)?)?
+	Ok("read ${path}: ${text}")
+}
+
+make_album! : Io({}), Writer(Shown), Files.Folder => Try(Str, Files.Err)
+make_album! = |io, w, dir| {
+	Files.make_folder_in!(io, dir, "albums/summer")?
+	Files.write_in!(io, dir, "albums/summer/index.txt", "beach".to_utf8())?
+	albums = Files.folder_in!(io, dir, "albums")?
+	inside = Files.list!(io, albums)?
+	text = text_of!(io, Files.file_in!(io, albums, "summer/index.txt")?)?
+	io.release_file!(Files.id(albums))
+	list!(io, w, dir)?
+	Ok("albums: ${Str.join_with(inside.map(row), ", ")} holds ${text}")
+}
+
+delete_album! : Io({}), Writer(Shown), Files.Folder => Try(Str, Files.Err)
+delete_album! = |io, w, dir| {
+	# A folder with files in it stays.
+	full = match Files.delete_in!(io, dir, "albums") {
+		Ok(_) => "deleted"
+		Err(e) => why(e)
+	}
+	Files.delete_in!(io, dir, "albums/summer/index.txt")?
+	Files.delete_in!(io, dir, "albums/summer")?
+	Files.delete_in!(io, dir, "albums")?
+	list!(io, w, dir)?
+	Ok("first ${full}, then deleted")
+}
+
+remember! : Io({}), Files.Folder => Try(Str, Files.Err)
+remember! = |io, dir| {
+	token = Files.remember!(io, Files.id(dir))?
+	io.store!(token_store, token).map_err(|_| Failed("cannot store the token"))?
+	Ok("remembered")
+}
+
+reopen! : Io({}), Writer(Shown) => Try(Str, Files.Err)
+reopen! = |io, w| {
+	match io.load!(token_store) {
+		Ok(token) =>
+			match Files.recall!(io, token) {
+				Ok(got) => {
+					list!(io, w, Files.folder(got.id))?
+					Ok("reopened ${got.name}${if got.moved ", moved" else ""}")
+				}
+				Err(Forgotten) => Ok("forgotten")
+				Err(Canceled) => Err(Canceled)
+				Err(Gone) => Err(Gone)
+				Err(Denied(t)) => Err(Denied(t))
+				Err(Failed(t)) => Err(Failed(t))
+				Err(NotGranted) => Err(NotGranted)
+				Err(NotHere(t)) => Err(NotHere(t))
+				Err(Dismissed) => Err(Dismissed)
+			}
+		Err(_) => Ok("nothing to reopen")
+	}
+}
+
+forget! : Io({}) => Try(Str, Files.Err)
+forget! = |io| {
+	token = io.load!(token_store).map_err(|_| Failed("nothing to forget"))?
+	Files.forget!(io, token)
+	Ok("access dropped")
+}
+
+report! : Io({}) => Try(Str, Files.Err)
+report! = |io| {
+	file = Files.make!(io, "report.txt", "3 photos".to_utf8())?
+	text = text_of!(io, file)?
+	Ok("report: ${text}")
+}
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { shown: { folder: 0, listing: "", said: "no folder" } }
+</script>
+
+<vstack spacing={12} padding={All(20)}>
+	<text>{shown.said}</text>
+	<text color={SecondaryLabel}>{shown.listing}</text>
+	<hstack spacing={8}>
+		<button onclick={|_, ctx| ctx.at(shown).run!(|io, w| say!(w, choose!(io, w)))}>Choose Folder…</button>
+		<button onclick={|_, ctx| ctx.at(shown).run!(|io, w| say!(w, reopen!(io, w)))}>Reopen</button>
+		<button onclick={|_, ctx| ctx.at(shown).run!(|io, w| say!(w, forget!(io)))}>Forget</button>
+		<button onclick={|_, ctx| ctx.at(shown).run!(|io, w| say!(w, report!(io)))}>Make Report</button>
+	</hstack>
+	{#if shown.folder > 0}
+		<hstack spacing={8}>
+			<button onclick={|_, ctx| {
+				dir = Files.folder(shown.folder)
+				ctx.at(shown).run!(|io, w| say!(w, read!(io, dir, "notes.txt")))
+			}}>Read Notes</button>
+			<button onclick={|_, ctx| {
+				dir = Files.folder(shown.folder)
+				ctx.at(shown).run!(|io, w| say!(w, read!(io, dir, "../secret")))
+			}}>Read Outside</button>
+			<button onclick={|_, ctx| {
+				dir = Files.folder(shown.folder)
+				ctx.at(shown).run!(|io, w| say!(w, make_album!(io, w, dir)))
+			}}>Make Album</button>
+			<button onclick={|_, ctx| {
+				dir = Files.folder(shown.folder)
+				ctx.at(shown).run!(|io, w| say!(w, delete_album!(io, w, dir)))
+			}}>Delete Album</button>
+			<button onclick={|_, ctx| {
+				dir = Files.folder(shown.folder)
+				ctx.at(shown).run!(|io, w| say!(w, remember!(io, dir)))
+			}}>Remember</button>
+		</hstack>
+	{/if}
+</vstack>

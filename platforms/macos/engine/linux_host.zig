@@ -102,6 +102,8 @@ pub const boink_test_entries = true;
 /// scripts/android-runtime.sh builds this root for Android, which has no GPU path here.
 pub const boink_gpu = !builtin.abi.isAndroid();
 pub const boink_gpu_load = boink_gpu;
+/// The SQLite kinds, on the amalgamation that build.zig compiles into this host.
+pub const boink_sqlite = true;
 /// The frame loop as on macOS: the steps `frame`, `frame-visible`, `frame-state`, `await-frame`.
 pub const boink_frames = boink_gpu;
 /// Zig panics go to `boink_host_fatal`, as in the Swift library.
@@ -179,6 +181,7 @@ extern fn boink_engine_nav_back() u32;
 extern fn boink_engine_nav_tab(k: u32) u32;
 extern fn boink_engine_ask(from: *u32, to: *u32, text: *[*]const u8, len: *usize) u32;
 extern fn boink_engine_lazy_find(block: u64, slot: u32, key: [*]const u8, len: usize) u32;
+extern fn boink_engine_desktop_done(id: u32, status: u16, text: [*]const u8, len: usize) void;
 extern fn boink_engine_live_blocks() u32;
 extern fn boink_engine_ops(len: *usize) [*]const ops.Op;
 extern fn boink_engine_arena(len: *usize) [*]const u8;
@@ -246,6 +249,48 @@ export fn boink_host_clipboard(_: u32, op: u32, text: [*]const u8, text_len: usi
     if (!CLIPBOARD_SET) return 7;
     out.* = CLIPBOARD.items.ptr;
     out_len.* = CLIPBOARD.items.len;
+    return 200;
+}
+
+/// Notifications (kinds 180 and 182): a run records them in the engine; this host gets only
+/// those whose permission a spec staged as `ask`, and answers them later (`host-event
+/// "notification-permission"`), in the order asked.
+var HELD_QUESTIONS: std.ArrayList(u32) = .empty;
+
+export fn boink_host_desktop(id: u32, kind: u32, _: [*]const u8, _: usize) u32 {
+    if (kind != 180 and kind != 182) return 3;
+    HELD_QUESTIONS.append(gpa, id) catch oom();
+    return 0;
+}
+
+/// Folder panels and bookmarks (kinds 190 and 195 to 197): no panel here, and a folder's
+/// bookmark is its path. The tokens stay until `forget!`, also over a `reload`.
+var BOOKMARKS: std.ArrayList([]const u8) = .empty;
+var BOOKMARK_ANSWER: std.ArrayList(u8) = .empty;
+
+export fn boink_host_folder(_: u32, op: u32, text_ptr: [*]const u8, text_len: usize, out: *?[*]const u8, out_len: *usize) u32 {
+    // A spec picks in the engine (`host-answer "pick-folder"`); without a spec the user
+    // dismisses the panel.
+    if (op == 190) return 7;
+    const text = text_ptr[0..text_len];
+    const known: ?usize = for (BOOKMARKS.items, 0..) |path, n| {
+        if (std.mem.eql(u8, path, text)) break n;
+    } else null;
+    BOOKMARK_ANSWER.clearRetainingCapacity();
+    switch (op) {
+        195 => {
+            if (known == null) BOOKMARKS.append(gpa, gpa.dupe(u8, text) catch oom()) catch oom();
+            BOOKMARK_ANSWER.appendSlice(gpa, text) catch oom();
+        },
+        196 => {
+            if (known == null) return 7;
+            BOOKMARK_ANSWER.print(gpa, "0\t{s}", .{text}) catch oom();
+        },
+        197 => if (known) |n| gpa.free(BOOKMARKS.swapRemove(n)),
+        else => return 3,
+    }
+    out.* = BOOKMARK_ANSWER.items.ptr;
+    out_len.* = BOOKMARK_ANSWER.items.len;
     return 200;
 }
 
@@ -580,6 +625,12 @@ const Every = struct { block: u64, index: u32, period: i64, due: i64 };
 /// last (dark, or in the background), null before its first report.
 const Media = struct { block: u64, index: u32, app_state: bool, last: ?bool = null };
 
+/// A `notification` subscription (`<boink:notification>`, core `Notify`).
+const ClickSub = struct { block: u64, index: u32 };
+
+/// The clicks on notifications that are kept while no `notification` subscription is mounted.
+const MAX_KEPT_CLICKS = 16;
+
 /// A `title` subscription (`<boink:title>`, RT10): the text it sets; the last mounted one is the
 /// window's title.
 const TitleSub = struct { block: u64, index: u32, text: []u8, alive: bool = true };
@@ -622,6 +673,10 @@ const Sink = struct {
     /// The `media` subscriptions, and whether the system appearance is dark (`BOINK_APPEARANCE`,
     /// the `scheme` step).
     medias: std.ArrayList(Media) = .empty,
+    /// The `notification` subscriptions, and the data (`ID\x00ACTION`) of the clicks not
+    /// yet delivered.
+    click_subs: std.ArrayList(ClickSub) = .empty,
+    clicks: std.ArrayList([]u8) = .empty,
     /// The mounted `title` subscriptions in SUB order.
     titles: std.ArrayList(TitleSub) = .empty,
     /// The title that stopped last in this batch keeps its place: the title that starts next takes it.
@@ -644,6 +699,8 @@ const Sink = struct {
     /// first responder of the Swift host. The caret (bytes) is a text field's.
     focus: [2]u32 = .{ NONE, 0 },
     caret: usize = 0,
+    /// An input method's composition in the focused text field (MC-S9, the `ime` steps).
+    composition: ?Composition = null,
     /// The windowed list row that holds the focus (`focusin` sent, no `focusout` yet;
     /// Lists.swift `focused`).
     focus_row: [2]u32 = .{ NONE, 0 },
@@ -688,6 +745,17 @@ const Sink = struct {
     /// `BOINK_LINUX_MUTANT=lazy-rows` (M11, scripts/spec-macos.sh): the table's row count of a lazy
     /// list is the rows mounted, not `len` (Lists.swift `numberOfRows`); `expect-rows` must fail.
     mutant_lazy_rows: bool = false,
+    /// `BOINK_LINUX_MUTANT=preedit-input` (MC-S9, scripts/spec-macos.sh): a preedit sends `input`
+    /// with the field's text, as `controlTextDidChange` did before the input method rule.
+    mutant_preedit_input: bool = false,
+    /// `BOINK_LINUX_MUTANT=menu-keys` (MS-M2, scripts/spec-macos.sh): a key that no `shortcut`
+    /// takes runs no menu item; keys.scm of examples/macos/menus must fail.
+    mutant_menu_keys: bool = false,
+    /// The texts of the recovery sheets that are up, in order (MC-S10, `dropLostText`).
+    lost_texts: std.ArrayList([]u8) = .empty,
+    /// `BOINK_LINUX_MUTANT=lost-silent` (MC-S10, scripts/spec-macos.sh): the REMOVE of a
+    /// composing field drops the text with no recovery sheet.
+    mutant_lost_silent: bool = false,
     /// The table of each `list` (Lists.swift `ListBox`), by the list's handle, and the AppKit
     /// table calls and diagnostics counted since the last action (`ak`, by `AK`).
     tables: std.AutoHashMapUnmanaged(u32, Table) = .empty,
@@ -718,7 +786,10 @@ const Sink = struct {
             s.mutant_focus_last = std.mem.eql(u8, m, "focus-last");
             s.mutant_blur = std.mem.eql(u8, m, "blur-silent");
             s.mutant_lazy_rows = std.mem.eql(u8, m, "lazy-rows");
+            s.mutant_preedit_input = std.mem.eql(u8, m, "preedit-input");
+            s.mutant_lost_silent = std.mem.eql(u8, m, "lost-silent");
             s.mutant_play_reduce = std.mem.eql(u8, m, "play-reduce");
+            s.mutant_menu_keys = std.mem.eql(u8, m, "menu-keys");
         }
         s.place(0, .{ .kind = ops.PROTO_ELEMENT, .name = "window", .attrs = &.{}, .set = &.{}, .parent = NONE, .tmpl = NONE, .base = 0, .block = NONE, .gen = 0 });
         return s;
@@ -807,6 +878,7 @@ const Sink = struct {
         // Last: the `media` reports of the batch's new subscriptions and of a changed appearance
         // (each is a turn of its own, with its own sync).
         defer s.reportMedia();
+        defer s.deliverClicks();
         defer s.settleSurfaces();
         defer if (s.anim_on) s.afterBatch();
         var rn: usize = 0;
@@ -843,6 +915,22 @@ const Sink = struct {
                 i = 0;
             } else {
                 _ = s.medias.orderedRemove(i);
+            }
+        }
+    }
+
+    /// Give each kept click to each `notification` subscription; with none mounted, keep them.
+    fn deliverClicks(s: *Sink) void {
+        while (s.clicks.items.len > 0 and s.click_subs.items.len > 0) {
+            // Taken off first: the turn's sync comes back here.
+            const data = s.clicks.orderedRemove(0);
+            defer gpa.free(data);
+            var i: usize = 0;
+            while (i < s.click_subs.items.len) : (i += 1) {
+                const sub = s.click_subs.items[i];
+                if (boink_engine_fire(sub.block, sub.index, data.ptr, data.len) == 0) continue;
+                s.calls += boink_engine_test_calls();
+                s.sync();
             }
         }
     }
@@ -941,6 +1029,8 @@ const Sink = struct {
                 const kind = S.s1(arena, op);
                 if (std.mem.eql(u8, kind, "media")) {
                     s.medias.append(gpa, .{ .block = op.block, .index = op.c, .app_state = std.mem.startsWith(u8, S.s2(arena, op), "app-state\n") }) catch oom();
+                } else if (std.mem.eql(u8, kind, "notification")) {
+                    s.click_subs.append(gpa, .{ .block = op.block, .index = op.c }) catch oom();
                 } else if (std.mem.eql(u8, kind, "title")) {
                     const t: TitleSub = .{ .block = op.block, .index = op.c, .text = gpa.dupe(u8, S.s2(arena, op)) catch oom() };
                     if (s.title_gone) |i| {
@@ -974,6 +1064,10 @@ const Sink = struct {
             },
             ops.UNSUB => {
                 s.subs -= 1;
+                for (s.click_subs.items, 0..) |c, i| if (c.block == op.block and c.index == op.c) {
+                    _ = s.click_subs.orderedRemove(i);
+                    break;
+                };
                 for (s.medias.items, 0..) |m, i| if (m.block == op.block and m.index == op.c) {
                     _ = s.medias.orderedRemove(i);
                     break;
@@ -1031,6 +1125,7 @@ const Sink = struct {
             },
             ops.REMOVE => {
                 const from = s.node(op.a).parent;
+                dropLostText(s, op.a, op.b);
                 const at = s.rowIndexes(from, op.a, op.b);
                 defer gpa.free(at);
                 const range = s.takeRange(op.a, op.b);
@@ -1934,6 +2029,8 @@ const Sink = struct {
             }
             return;
         }
+        // A menu's items are not text of the view around it (MS-M2).
+        if (n.kind == ops.PROTO_ELEMENT and holdsMenu(n.name)) return;
         gap.* = true;
         for (n.kids.items) |k| s.textWalk(k, out, gap);
         gap.* = true;
@@ -1961,6 +2058,8 @@ const Sink = struct {
         if (ariaLabel(n)) |name| return name;
         // A window's name is its title (NSWindow's AXTitle), not the text of its content.
         if (std.mem.eql(u8, n.name, "window")) return attrOf(n, "title") orelse "";
+        // A menu's name is its title, a standard menu's the menu's (NSMenu `title`).
+        if (holdsMenu(n.name)) return menuTitle(n);
         // An element with a title that holds others is named by the title, not by their text.
         if (isTitled(n.name)) if (attrOf(n, "title")) |title| return title;
         var out: std.ArrayList(u8) = .empty;
@@ -2217,6 +2316,8 @@ fn chordWord(chord: []const u8, buf: []u8) ?[]const u8 {
 /// with no Command and no Control key is left to a text field or text area that has the
 /// focus (the text-entry rule, Shortcuts.swift `hearKey`).
 fn hearKey(s: *Sink, word: []const u8) Bad!void {
+    // The keys of a composition are the input method's (Shortcuts.swift `composingKeys`).
+    if (liveComposition(s) != null) return;
     // Escape ends the pointer lock (the key monitor of Shortcuts.swift `hear`).
     if (s.locked[0] != NONE and std.mem.eql(u8, word, "escape")) return endLock(s);
     if (std.mem.indexOf(u8, word, "cmd+") == null and std.mem.indexOf(u8, word, "ctrl+") == null and
@@ -2224,14 +2325,160 @@ fn hearKey(s: *Sink, word: []const u8) Bad!void {
     var found: std.ArrayList(u32) = .empty;
     defer found.deinit(gpa);
     s.findAll(0, "shortcut", null, &found);
+    // A `shortcut` that lists the word takes it, with or without a handler (Shortcuts.swift).
+    var taken = false;
     for (found.items) |h| {
         const keys = Sink.attrOf(s.node(h), "keys") orelse continue;
         var it = std.mem.tokenizeScalar(u8, keys, ' ');
         const listed = while (it.next()) |k| {
             if (std.mem.eql(u8, k, word)) break true;
         } else false;
+        taken = taken or listed;
         if (listed and s.route(h, "key") != null) try send(s, h, "key", word);
     }
+    // AppKit gives the key to the menu bar after the key monitor (MS-M2).
+    if (!taken and !s.mutant_menu_keys) try menuKey(s, word);
+}
+
+// ---------------------------------------------------------------------------
+// Menus (MS-M2, design 0010 mac-shell 3.5). `menu-bar`, `menu`, `context-menu` and
+// `menu-button` hold `menu-item`s; the Swift host makes NSMenus of them (Menus.swift). Here
+// the steps `menu`, `context-menu` and `menu-button` choose an item by its path of titles,
+// and a key that no `shortcut` takes runs the enabled menu-bar item with those keys.
+// ---------------------------------------------------------------------------
+
+/// The elements that hold menu items: their items are no text of a view.
+fn holdsMenu(tag: []const u8) bool {
+    for ([_][]const u8{ "menu-bar", "menu", "context-menu", "menu-button" }) |t| if (std.mem.eql(u8, tag, t)) return true;
+    return false;
+}
+
+/// The title of a `menu`: its `title`, else the title of the standard menu of its `slot`
+/// (`App` for the app menu, whose real title is the app's name).
+fn menuTitle(n: *const Node) []const u8 {
+    if (Sink.attrOf(n, "title")) |title| return title;
+    const slot = Sink.attrOf(n, "slot") orelse return "";
+    const titles = [_][2][]const u8{ .{ "app", "App" }, .{ "file", "File" }, .{ "edit", "Edit" }, .{ "view", "View" }, .{ "window", "Window" }, .{ "help", "Help" } };
+    for (titles) |t| if (std.mem.eql(u8, t[0], slot)) return t[1];
+    return "";
+}
+
+/// A menu item AppKit lets the user choose: not `enabled=false`, and with an action (an
+/// `onclick` or a `standard` command); an item with neither is grey, as an NSMenuItem with
+/// no action.
+fn menuItemEnabled(s: *Sink, h: u32) bool {
+    const n = s.node(h);
+    if (Sink.attrOf(n, "enabled")) |e| if (std.mem.eql(u8, e, "false")) return false;
+    return s.route(h, "click") != null or Sink.attrOf(n, "standard") != null;
+}
+
+/// The menu item at the end of `path` in the menus of `holders`: menu titles, then the
+/// item's title. Each menu with a title of the path is searched, so the menus of one slot
+/// and of several menu bars merge, as in the bar.
+fn menuItemAt(s: *Sink, holders: []const u32, path: []const []const u8) Bad!u32 {
+    var level: std.ArrayList(u32) = .empty;
+    defer level.deinit(gpa);
+    level.appendSlice(gpa, holders) catch oom();
+    for (path, 0..) |title, k| {
+        const is_item = k + 1 == path.len;
+        var next: std.ArrayList(u32) = .empty;
+        for (level.items) |h| for (s.node(h).kids.items) |kid| {
+            const n = s.node(kid);
+            if (n.kind != ops.PROTO_ELEMENT) continue;
+            if (is_item and std.mem.eql(u8, n.name, "menu-item") and std.mem.eql(u8, s.nameOf(kid), title)) {
+                next.deinit(gpa);
+                return kid;
+            }
+            if (!is_item and std.mem.eql(u8, n.name, "menu") and std.mem.eql(u8, menuTitle(n), title)) next.append(gpa, kid) catch oom();
+        };
+        if (is_item or next.items.len == 0) {
+            next.deinit(gpa);
+            return failf("no {s} \"{s}\" in the menu", .{ if (is_item) "item" else "submenu", title });
+        }
+        level.deinit(gpa);
+        level = next;
+    }
+    return error.BadStep;
+}
+
+/// The user chooses the menu item `h`: it sends `click`. A disabled item cannot be chosen. A
+/// `standard` item with no `onclick` does the host's command, which this host does not have.
+fn chooseMenuItem(s: *Sink, h: u32) Bad!void {
+    if (!menuItemEnabled(s, h)) return failf("the menu item \"{s}\" is disabled", .{s.nameOf(h)});
+    if (s.route(h, "click") == null) return;
+    return send(s, h, "click", "");
+}
+
+/// `menu "TITLE"... "ITEM"`: an item of the menu bar, chosen.
+fn chooseInBar(s: *Sink, path: []const []const u8) Bad!void {
+    var bars: std.ArrayList(u32) = .empty;
+    defer bars.deinit(gpa);
+    s.findAll(0, "menu-bar", null, &bars);
+    return chooseMenuItem(s, try menuItemAt(s, bars.items, path));
+}
+
+/// `context-menu LOC "ITEM"...`: the innermost context menu at `h` (a `context-menu` child of
+/// `h` or of an element above it, as `NSView.menu` of the nearest view that has one).
+fn chooseInContextMenu(s: *Sink, h: u32, path: []const []const u8) Bad!void {
+    var at = h;
+    while (at != NONE) : (at = s.node(at).parent) {
+        for (s.node(at).kids.items) |kid| {
+            const n = s.node(kid);
+            if (n.kind == ops.PROTO_ELEMENT and std.mem.eql(u8, n.name, "context-menu"))
+                return chooseMenuItem(s, try menuItemAt(s, &.{kid}, path));
+        }
+        if (at == 0) break;
+    }
+    return failf("no context menu at {s} or above it", .{s.node(h).name});
+}
+
+/// `menu-button LOC "ITEM"...`: the pull-down menu of the menu button `h`.
+fn chooseInMenuButton(s: *Sink, h: u32, path: []const []const u8) Bad!void {
+    const n = s.node(h);
+    if (!std.mem.eql(u8, n.name, "menu-button")) return failf("{s} is not a menu button", .{n.name});
+    if (Sink.attrOf(n, "enabled")) |e| if (std.mem.eql(u8, e, "false")) return failf("the menu button \"{s}\" is disabled", .{s.nameOf(h)});
+    return chooseMenuItem(s, try menuItemAt(s, &.{h}, path));
+}
+
+/// A key that no `shortcut` took: the first enabled menu item of a menu bar whose `keys` is
+/// the word runs (NSMenu key equivalents). A disabled one takes the key and does nothing.
+fn menuKey(s: *Sink, word: []const u8) Bad!void {
+    var bars: std.ArrayList(u32) = .empty;
+    defer bars.deinit(gpa);
+    s.findAll(0, "menu-bar", null, &bars);
+    var items: std.ArrayList(u32) = .empty;
+    defer items.deinit(gpa);
+    for (bars.items) |b| s.findAll(b, "menu-item", null, &items);
+    for (items.items) |h| {
+        const keys = Sink.attrOf(s.node(h), "keys") orelse continue;
+        if (!std.mem.eql(u8, keys, word)) continue;
+        if (!menuItemEnabled(s, h)) return;
+        return chooseMenuItem(s, h);
+    }
+}
+
+/// The state of a menu-bar item for `expect-menu-item`: `enabled` or `disabled`, `checked` or
+/// `unchecked`.
+fn expectMenuItem(s: *Sink, state: []const u8, path: []const []const u8) Bad!void {
+    var bars: std.ArrayList(u32) = .empty;
+    defer bars.deinit(gpa);
+    s.findAll(0, "menu-bar", null, &bars);
+    const h = try menuItemAt(s, bars.items, path);
+    const eq = std.mem.eql;
+    const got: []const u8 = if (eq(u8, state, "enabled") or eq(u8, state, "disabled"))
+        (if (menuItemEnabled(s, h)) "enabled" else "disabled")
+    else if (eq(u8, state, "checked") or eq(u8, state, "unchecked"))
+        (if (checked(s.node(h))) "checked" else "unchecked")
+    else
+        return error.BadStep;
+    if (!eq(u8, got, state)) return failf("the item is {s}", .{got});
+}
+
+/// The quoted words of `w`, without their quotes; at least `min` of them.
+fn quotedPath(w: []const []const u8, min: usize, buf: [][]const u8) Bad![]const []const u8 {
+    if (w.len < min or w.len > buf.len) return error.BadStep;
+    for (0..w.len) |k| buf[k] = try text1(w, k);
+    return buf[0..w.len];
 }
 
 /// The element of `h` (handle, gen) is still mounted.
@@ -2922,6 +3169,8 @@ fn windowedRow(s: *Sink, h: u32) u32 {
 /// engine keeps the focused row mounted (the `pin` of the schema's `window`).
 fn moveFocus(s: *Sink, to: u32) Bad!void {
     const old = s.focus;
+    // The field that loses the focus keeps the composed text (`controlTextDidEndEditing`).
+    if (old[0] != to) try endComposition(s, true);
     try moveFocusTo(s, to);
     // FM11: a text field or text area that stops being the first responder sends `blur`
     // (`controlTextDidEndEditing`, `textDidEndEditing`; Views.swift).
@@ -2956,6 +3205,148 @@ fn moveFocusTo(s: *Sink, to: u32) Bad!void {
     }
     if (alive(s, old) and windowedRow(s, old[0]) == old[0] and s.route(old[0], "focusout") != null) try send(s, old[0], "focusout", "");
     if (alive(s, next) and s.route(next[0], "focusin") != null) try send(s, next[0], "focusin", "");
+}
+
+// ---------------------------------------------------------------------------
+// Input method compositions (MC-S9, TextEditing.swift)
+// ---------------------------------------------------------------------------
+
+/// An input method's composition in the focused text field: the preedit sits at the caret of
+/// the field's text from before. While it is under way the field sends no `input`, and a value
+/// the engine writes is the model's only (the Swift host holds it): the field shows `before`
+/// with the preedit. Its end is one `input` (a commit) or none (a cancel); after it the field
+/// shows the engine's value (`value`), which is the held one when no newer write came.
+const Composition = struct {
+    field: [2]u32,
+    before: []u8,
+    at: usize,
+    preedit: []u8,
+
+    fn deinit(c: *Composition) void {
+        gpa.free(c.before);
+        gpa.free(c.preedit);
+    }
+
+    /// The text the field shows (the caller frees it).
+    fn shown(c: *const Composition) []u8 {
+        return c.with(c.preedit);
+    }
+
+    /// The text from before with `text` at the caret (the caller frees it).
+    fn with(c: *const Composition, text: []const u8) []u8 {
+        return std.mem.concat(gpa, u8, &.{ c.before[0..c.at], text, c.before[c.at..] }) catch oom();
+    }
+};
+
+/// The composition, unless its field went away (the composition goes with it).
+fn liveComposition(s: *Sink) ?*Composition {
+    if (s.composition) |*c| {
+        if (alive(s, c.field)) return c;
+        c.deinit();
+        s.composition = null;
+    }
+    return null;
+}
+
+/// The composition ends: with `commit`, its preedit is the text, sent as one `input`; else
+/// it is canceled, and the field shows the engine's value again.
+fn endComposition(s: *Sink, commit: bool) Bad!void {
+    const c = liveComposition(s) orelse return;
+    var done = c.*;
+    s.composition = null;
+    defer done.deinit();
+    if (!commit) return;
+    const text = done.shown();
+    defer gpa.free(text);
+    s.caret = done.at + done.preedit.len;
+    if (s.route(done.field[0], "input") != null) try send(s, done.field[0], "input", text);
+}
+
+// ---------------------------------------------------------------------------
+// The recovery sheet (MC-S10, TextEditing.swift `LostText`)
+// ---------------------------------------------------------------------------
+
+const lost_text_message = "The text that you were editing is no longer in the window.";
+
+/// Before the REMOVE of the siblings `first ... last`: when the composing field is in them,
+/// its text would go with it. A `lost text "..."` line records the sheet that offers it.
+fn dropLostText(s: *Sink, first: u32, last: u32) void {
+    const c = liveComposition(s) orelse return;
+    const parent = s.node(first).parent;
+    const from = s.indexIn(parent, first);
+    const to = s.indexIn(parent, last);
+    var h = c.field[0];
+    while (h != 0 and h != NONE and s.node(h).parent != parent) h = s.node(h).parent;
+    if (h == 0 or h == NONE) return;
+    const at = s.indexIn(parent, h);
+    if (at < from or at > to) return;
+    var done = c.*;
+    s.composition = null;
+    defer done.deinit();
+    if (s.mutant_lost_silent) return;
+    const text = done.shown();
+    put("lost text ");
+    quoted(text);
+    put("\n");
+    s.lost_texts.append(gpa, text) catch oom();
+}
+
+/// A step at the recovery sheet, found by its labels: its message (`expect-visible`,
+/// `expect-absent`, `expect-count`) and its buttons (`click (label "Discard")` or
+/// `"Copy Text"`, of the first sheet). False for any other step or locator.
+fn lostTextStep(s: *Sink, verb: []const u8, l: Loc, args: []const []const u8) Bad!bool {
+    if (l.by != .label) return false;
+    const eq = std.mem.eql;
+    const sheets = s.lost_texts.items.len;
+    if (eq(u8, verb, "click")) {
+        if (sheets == 0 or !(eq(u8, l.arg, "Discard") or eq(u8, l.arg, "Copy Text"))) return false;
+        s.resetCounts();
+        gpa.free(s.lost_texts.orderedRemove(0));
+        return true;
+    }
+    if (!eq(u8, l.arg, lost_text_message)) return false;
+    if (eq(u8, verb, "expect-absent")) {
+        if (args.len != 0) return error.BadStep;
+        if (sheets != 0) return failf("{d} found", .{sheets});
+    } else if (eq(u8, verb, "expect-count")) {
+        if (args.len != 1) return error.BadStep;
+        try expectNum("count", sheets, try num(args[0]));
+    } else if (eq(u8, verb, "expect-visible")) {
+        if (args.len != 0) return error.BadStep;
+        if (sheets != 1) return failf("label \"{s}\": {d} found, 1 expected", .{ l.arg, sheets });
+    } else return false;
+    return true;
+}
+
+/// `ime preedit "TEXT" [CURSOR]`, `ime commit "TEXT"`, `ime clear-commit "TEXT"`: an input
+/// method at the focused text field. A preedit starts or changes the composition and sends
+/// nothing; an empty one cancels it. A commit (or a cleared preedit and a commit in one pass,
+/// which is one commit) puts TEXT in place of the preedit and sends one `input`. CURSOR, the
+/// caret in the preedit, has no effect here.
+fn imeStep(s: *Sink, rest: []const []const u8) Bad!void {
+    if (rest.len < 2 or !isQuoted(rest[1])) return error.BadStep;
+    const eq = std.mem.eql;
+    const action = rest[0];
+    const text = rest[1][1..];
+    const preedit = eq(u8, action, "preedit");
+    if (rest.len != 2 and !(preedit and rest.len == 3)) return error.BadStep;
+    if (!preedit and !eq(u8, action, "commit") and !eq(u8, action, "clear-commit")) return error.BadStep;
+    if (!alive(s, s.focus) or !takesFocus(s.node(s.focus[0]))) return failf("no text field or text area has the focus", .{});
+    s.resetCounts();
+    if (liveComposition(s) == null) {
+        const value = Sink.attrOf(s.node(s.focus[0]), "value") orelse "";
+        s.composition = .{ .field = s.focus, .before = gpa.dupe(u8, value) catch oom(), .at = @min(s.caret, value.len), .preedit = &.{} };
+    }
+    const c = &s.composition.?;
+    gpa.free(c.preedit);
+    c.preedit = gpa.dupe(u8, text) catch oom();
+    if (!preedit) return endComposition(s, true);
+    if (text.len == 0) return endComposition(s, false);
+    if (s.mutant_preedit_input) {
+        const shown = c.shown();
+        defer gpa.free(shown);
+        try send(s, c.field[0], "input", shown);
+    }
 }
 
 /// After a start: the first element that takes the focus, in the tree's order, gets it, as
@@ -3238,6 +3629,21 @@ fn step(s: *Sink, w: []const []const u8) Bad!void {
         const l = try locate(s, w[2 .. w.len - 1]);
         if (2 + l.used + 1 != w.len) return error.BadStep;
         try send(s, l.h, w[1], w[w.len - 1][1..]);
+    } else if (eq(u8, verb, "menu")) {
+        // MS-M2: `menu "TITLE"... "ITEM"`, an item of the menu bar.
+        var buf: [16][]const u8 = undefined;
+        try chooseInBar(s, try quotedPath(w[1..], 2, &buf));
+    } else if (eq(u8, verb, "context-menu") or eq(u8, verb, "menu-button")) {
+        // `context-menu LOC "ITEM"...`, `menu-button LOC "ITEM"...`: the locator is the tag
+        // and its text, then the path.
+        const l = try locate(s, w[1..]);
+        var buf: [16][]const u8 = undefined;
+        const path = try quotedPath(w[1 + l.used ..], 1, &buf);
+        if (eq(u8, verb, "menu-button")) try chooseInMenuButton(s, l.h, path) else try chooseInContextMenu(s, l.h, path);
+    } else if (eq(u8, verb, "press")) {
+        // `press "WORD"`: a key in the words of Shortcuts.swift (`cmd+n`).
+        if (w.len != 2 or !isQuoted(w[1])) return error.BadStep;
+        try hearKey(s, w[1][1..]);
     } else {
         // click, submit, toggle: LOC; fill, choose: LOC "TEXT".
         const Verb = struct { name: []const u8, event: []const u8, data: bool };
@@ -3334,7 +3740,7 @@ const Loc = struct { by: By, name: []const u8, arg: []const u8, nth: ?usize };
 /// The macOS element tags of an accessibility role (the vocabulary of `packages/macos`).
 fn roleTags(role: []const u8) ?[]const []const u8 {
     const eq = std.mem.eql;
-    if (eq(u8, role, "button")) return &.{ "button", "file-button" };
+    if (eq(u8, role, "button")) return &.{ "button", "file-button", "menu-button" };
     if (eq(u8, role, "checkbox")) return &.{"checkbox"};
     if (eq(u8, role, "textbox")) return &.{ "text-field", "text-area" };
     if (eq(u8, role, "slider")) return &.{"slider"};
@@ -3356,6 +3762,9 @@ fn roleTags(role: []const u8) ?[]const []const u8 {
     if (eq(u8, role, "list")) return &.{"list"};
     if (eq(u8, role, "listitem")) return &.{"row"};
     if (eq(u8, role, "window")) return &.{"window"};
+    if (eq(u8, role, "menubar")) return &.{"menu-bar"};
+    if (eq(u8, role, "menu")) return &.{ "menu", "context-menu" };
+    if (eq(u8, role, "menuitem")) return &.{"menu-item"};
     return null;
 }
 
@@ -3781,6 +4190,7 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
             return failf("got shown {d} ticking {d} time {d}", .{ list.items.len, ticking, s.frame_ms });
         return;
     }
+    if (eq(u8, verb, "ime")) return imeStep(s, rest);
     if (eq(u8, verb, "scheme")) {
         // `scheme dark|light`: the system appearance changes; each `media` subscription is told.
         if (rest.len != 1 or !(eq(u8, rest[0], "dark") or eq(u8, rest[0], "light"))) return error.BadStep;
@@ -3794,6 +4204,19 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         s.reduced = if (eq(u8, rest[0], "reduce")) true else if (eq(u8, rest[0], "no-preference")) false else return error.BadStep;
         s.loopsReduced();
         return;
+    }
+    // Menus (MS-M2): `menu "TITLE"... "ITEM"` chooses an item of the menu bar;
+    // `expect-menu-item STATE "TITLE"... "ITEM"` reads one.
+    if (eq(u8, verb, "menu")) {
+        var buf: [16][]const u8 = undefined;
+        const path = try quotedPath(rest, 2, &buf);
+        s.resetCounts();
+        return chooseInBar(s, path);
+    }
+    if (eq(u8, verb, "expect-menu-item")) {
+        if (rest.len < 1) return error.BadStep;
+        var buf: [16][]const u8 = undefined;
+        return expectMenuItem(s, rest[0], try quotedPath(rest[1..], 2, &buf));
     }
     if (eq(u8, verb, "press")) {
         // A chord at the focus (C4): `press focused "Meta+n"`. The locator form is not read.
@@ -3839,6 +4262,7 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
     const lr = try specLoc(rest);
     const l = lr.loc;
     const args = rest[lr.used..];
+    if (try lostTextStep(s, verb, l, args)) return;
     // Checks that need no single element.
     if (eq(u8, verb, "expect-absent")) {
         if (args.len != 0) return error.BadStep;
@@ -3860,6 +4284,12 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         return expectStr(s.textOf(h), try text1(args, 0));
     } else if (eq(u8, verb, "expect-value")) {
         if (args.len != 1) return error.BadStep;
+        // A composing field shows its text from before with the preedit at the caret.
+        if (liveComposition(s)) |c| if (c.field[0] == h) {
+            const shown = c.shown();
+            defer gpa.free(shown);
+            return expectStr(shown, try text1(args, 0));
+        };
         return expectStr(Sink.attrOf(n, "value") orelse s.textOf(h), try text1(args, 0));
     } else if (eq(u8, verb, "expect-attr")) {
         if (args.len != 2) return error.BadStep;
@@ -3911,6 +4341,11 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         var o = try parsePtr(args);
         o.button = 3;
         return ptrClick(s, h, o);
+    } else if (eq(u8, verb, "context-menu") or eq(u8, verb, "menu-button")) {
+        // MS-M2: `context-menu LOC "ITEM"...`, `menu-button LOC "ITEM"...`.
+        var buf: [16][]const u8 = undefined;
+        const path = try quotedPath(args, 1, &buf);
+        return if (eq(u8, verb, "menu-button")) chooseInMenuButton(s, h, path) else chooseInContextMenu(s, h, path);
     } else if (eq(u8, verb, "pointer-down")) {
         _ = try ptrDown(s, h, try parsePtr(args));
         return;
@@ -4021,7 +4456,7 @@ fn pick(s: *Sink, h: u32, dropped: bool, names: []const []const u8) Bad!void {
 }
 
 /// The events a host can send (`host-event`). A NAME may carry a channel after a space.
-const HOST_EVENTS = [_][]const u8{ "paste-text", "paste-files", "open-files", "notification-click", "region", "media", "quit" };
+const HOST_EVENTS = [_][]const u8{ "paste-text", "paste-files", "open-files", "notification-click", "notification-permission", "region", "media", "quit" };
 
 /// `host-event "NAME" "DATA"`: the outside world acts. The service of an event adds what
 /// its subscriptions hear; with none, the event changes nothing.
@@ -4032,6 +4467,32 @@ fn hostEvent(s: *Sink, name: []const u8, data: []const u8) Bad!void {
         if (std.mem.eql(u8, head, known)) break;
     } else return failf("the test host has no event \"{s}\"", .{head});
     if (std.mem.eql(u8, head, "media")) return mediaEvent(s, data);
+    if (std.mem.eql(u8, head, "notification-click")) return clickEvent(s, data);
+    if (std.mem.eql(u8, head, "notification-permission")) return permissionEvent(s, data);
+}
+
+/// `host-event "notification-click" "ID"` or `"ID\tACTION"`: the user clicks the
+/// notification `ID`, or its action.
+fn clickEvent(s: *Sink, data: []const u8) Bad!void {
+    if (s.clicks.items.len == MAX_KEPT_CLICKS) return failf("the host keeps at most {d} clicks", .{MAX_KEPT_CLICKS});
+    const tab = std.mem.indexOfScalar(u8, data, '\t');
+    const id = data[0 .. tab orelse data.len];
+    const action = if (tab) |t| data[t + 1 ..] else "";
+    const click = std.mem.concat(gpa, u8, &.{ id, "\x00", action }) catch oom();
+    s.clicks.append(gpa, click) catch oom();
+    s.resetCounts();
+    s.deliverClicks();
+}
+
+/// `host-event "notification-permission" "granted|denied"`: the user answers the oldest open
+/// question of the system.
+fn permissionEvent(s: *Sink, data: []const u8) Bad!void {
+    const granted = std.mem.eql(u8, data, "granted");
+    if (!granted and !std.mem.eql(u8, data, "denied")) return failf("a permission is granted or denied, not \"{s}\"", .{data});
+    if (HELD_QUESTIONS.items.len == 0) return failf("no notification question is open", .{});
+    s.resetCounts();
+    boink_engine_desktop_done(HELD_QUESTIONS.orderedRemove(0), if (granted) 200 else 5, "", 0);
+    s.sync();
 }
 
 /// `host-event "media" "FEATURE VALUE"`: a change of a system setting.

@@ -81,7 +81,7 @@ platform ""
 		# names libhost.a references (`scripts/release-macos.sh`, `scripts/macos-stub-gen.py`),
 		# so a user's link needs no SDK; roc's own libSystem.tbd covers libSystem.
 		arm64mac: {
-			inputs: ["libhost.a", app, "libobjc.tbd", "libswiftCore.tbd", "libswiftDispatch.tbd", "libswiftObjectiveC.tbd", "AppKit.tbd", "CoreFoundation.tbd", "CoreGraphics.tbd", "Foundation.tbd", "QuartzCore.tbd"],
+			inputs: ["libhost.a", app, "libobjc.tbd", "libswiftCore.tbd", "libswiftDispatch.tbd", "libswiftObjectiveC.tbd", "AppKit.tbd", "CoreFoundation.tbd", "CoreGraphics.tbd", "Foundation.tbd", "QuartzCore.tbd", "UserNotifications.tbd"],
 			output: Exe,
 		},
 		# The Linux test target (decision O1, step M0): the app alone as an archive. `zig

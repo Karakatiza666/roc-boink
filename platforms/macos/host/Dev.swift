@@ -37,6 +37,8 @@ extension Host {
             let f = window.frame
             let place = Array("\(Int(f.origin.x)) \(Int(f.origin.y)) \(Int(f.size.width)) \(Int(f.size.height))".utf8)
             place.withUnsafeBufferPointer { boink_engine_dev_save($0.baseAddress, $0.count) }
+            // `boink dev` replaces the app: a recovery sheet must not hold this quit.
+            lostTexts = []
             NSApp.terminate(nil)
         default:
             break

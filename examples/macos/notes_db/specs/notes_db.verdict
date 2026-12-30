@@ -1,0 +1,45 @@
+test "Notes: migrate, insert, constraint, a canceled transaction rolls back, pages, names, picked"
+ok 1 click role button "Save"
+ok 2 await-work
+ok 3 expect-visible text "notes: milk,eggs (last id 2, changes 1)"
+ok 4 click role button "Clash"
+ok 5 await-work
+ok 6 expect-visible text "constraint failed: UNIQUE constraint failed: note.text"
+ok 7 click role button "Hold"
+ok 8 await-work
+ok 9 expect-visible text "holding"
+ok 10 click role button "Peek"
+ok 11 expect-visible text "holding"
+ok 12 click role button "Stop"
+ok 13 await-work
+ok 14 expect-visible text "peek notes: milk,eggs"
+ok 15 click role button "Peek"
+ok 16 await-work
+ok 17 expect-visible text "peek: the database is closed"
+ok 18 click role button "List"
+ok 19 await-work
+ok 20 expect-visible text "notes: milk,eggs"
+ok 21 click role button "Pages"
+ok 22 await-work
+ok 23 expect-visible text "rows 2500 last 2500; after close: the database is closed"
+ok 24 click role button "Names"
+ok 25 await-work
+ok 26 expect-visible text "names: 6 6 6 6 6 failed: AppData takes a file name, not a path"
+ok 27 files role button "Choose File…" "seen.db"
+ok 28 click role button "Open Picked"
+ok 29 await-work
+ok 30 expect-visible text "Sqlite failed: the picked file is not on this disk"
+ok 31 host-answer "file-on-disk" ""
+ok 32 files role button "Choose File…" "seen.db"
+ok 33 click role button "Open Picked"
+ok 34 await-work
+ok 35 expect-visible text "picked: 1 rows"
+ok 36 click role button "Open Picked"
+ok 37 await-work
+ok 38 expect-visible text "picked: 2 rows"
+ok 39 reload
+ok 40 click role button "List"
+ok 41 await-work
+ok 42 expect-visible text "notes: milk,eggs"
+ok 43 expect-law
+passed 43 of 43
