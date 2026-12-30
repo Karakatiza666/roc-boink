@@ -1,0 +1,57 @@
+<script lang="roc" component>
+import core.Lazy
+
+# The outline of the table app (design 0010, mac-controls 3.17, step MC-S21): a tree of
+# folders. The app gives the folders in sight in pre-order, each with its depth; a folder
+# with children is a branch. `open` holds the ids of the open folders: a click on a triangle,
+# or Right and Left, sends `toggle`, and the app opens or closes the folder. `picked` holds
+# the ids of the selected folders.
+Binds : { open : List(U64), picked : List(U64) }
+
+Folder : { id : U64, name : Str, depth : U32, branch : Bool }
+
+folders : List(Folder)
+folders = [
+	{ id: 1, name: "Documents", depth: 0, branch: Bool.True },
+	{ id: 2, name: "Letters", depth: 1, branch: Bool.True },
+	{ id: 3, name: "Letter to Ann", depth: 2, branch: Bool.False },
+	{ id: 4, name: "Taxes", depth: 1, branch: Bool.False },
+	{ id: 5, name: "Pictures", depth: 0, branch: Bool.True },
+	{ id: 6, name: "Holiday", depth: 1, branch: Bool.False },
+	{ id: 7, name: "Music", depth: 0, branch: Bool.False },
+]
+
+# The folders in sight, in order: a folder shows when each folder above it is open. `hide`
+# is the depth of the last closed folder: the folders deeper than it after it do not show.
+visible : List(U64) -> List(Folder)
+visible = |open| {
+	start : { shown : List(Folder), hide : U32 }
+	start = { shown: [], hide: 1000 }
+	folders.fold(start, |acc, f| {
+		if (f.depth > acc.hide) {
+			acc
+		} else {
+			hide = if (f.branch and !(open.contains(f.id))) f.depth else 1000
+			{ shown: acc.shown.append(f), hide: hide }
+		}
+	}).shown
+}
+
+# A list of names as one line, or `none`.
+names : List(Folder) -> Str
+names = |items| if (items.is_empty()) "none" else Str.join_with(items.map(|f| f.name), ", ")
+</script>
+
+<vstack spacing={8} align={Fill}>
+	<text color={SecondaryLabel}>Folders in sight {names(visible(open))}</text>
+	<text color={SecondaryLabel}>Folders picked {names(folders.keep_if(|f| picked.contains(f.id)))}</text>
+	<outline id="folders" aria-label="Folders" opening-height={160} width={Fill}
+		onselectionchange={|at| picked = Lazy.pick(visible(open), at).map(|f| f.id)}>
+		{#each visible(open) as f (f.id)}
+			<row depth={f.depth} branch={f.branch} open={open.contains(f.id)} selected={picked.contains(f.id)}
+				ontoggle={|o| open = if (o) open.append(f.id) else open.drop_if(|x| x == f.id)}>
+				<text>{f.name}</text>
+			</row>
+		{/each}
+	</outline>
+</vstack>

@@ -1,5 +1,9 @@
 ## Unreleased
 
+### macOS: outline
+
+- New `<outline>`, an `NSOutlineView`. The app gives the rows it shows in pre-order. Each `<row>` has `depth={U32}` (0 at the top), `branch={Bool}` (a disclosure triangle) and `open={Bool}` (or `bind:open`). A click on the triangle, or Right and Left on the selected rows, sends `toggle` (`ontoggle={|open| ...}`); the app sets `open` and gives the children of the row or takes them away. Left on a row that is not open selects its parent. `selection`, `selected`, `onselectionchange` (places among the rows shown), `onactivate`, `column` children and `sort` are those of a `<list>`. `reorder` on an outline is refused, and an outline has no lazy rows. Spec roles `tree` and `treeitem`, `(press "ArrowRight")` and `(press "ArrowLeft")`. Example: `examples/macos/table` (Folders.boink, specs/outline.scm). [Lazy lists](site/content/macos/lazy-lists.md#outline).
+
 ### macOS: drag reorder of list rows
 
 - `reorder` on a `<list>` lets the user drag rows to another place in the list. `onreorder` gets an `Input.Reorder`, `{ from, to }`: the places dragged (the selected rows when the drag begins on one of them) and the place before which they go. `Input.apply_reorder` gives the new list. Spec step `(host drag-row "#ID" PLACE GAP)`. Example: `examples/macos/table` (specs/reorder.scm). [Lazy lists](site/content/macos/lazy-lists.md#drag-reorder).

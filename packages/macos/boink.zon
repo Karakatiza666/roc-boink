@@ -63,10 +63,13 @@
         // A table element: each child is one NSTableView row, so each item of an `{#each}`
         // in it is one element (`table`; docs/BOINK_SCHEMA.md 21.3).
         .{ .name = "list", .attrs = .{ "opening-height", "aria-label", "sort", "autosave", "selection", "reorder" }, .table = true, .doc = "a view-based NSTableView; each child is one row, after its `column` children (a table with a header); sends sort, selectionchange and reorder" },
+        // MC-S21: a tree of rows. The app gives the rows it shows, in pre-order, each with its
+        // `depth`; the host builds the tree of the NSOutlineView from the depths.
+        .{ .name = "outline", .attrs = .{ "opening-height", "aria-label", "sort", "autosave", "selection" }, .table = true, .doc = "an NSOutlineView; each child is one row, after its `column` children; a row's `depth` puts it under the row before it of one depth less; sends sort and selectionchange" },
         // MC-S18: a column of a table. It has no view: the list makes an NSTableColumn of it, and
         // the children of each row are its cells, in column order.
-        .{ .name = "column", .attrs = .{ "title", "text-align", "sortable", "resizable" }, .doc = "one NSTableColumn of its `list`, with a header; a row's children are its cells, one for each column in order; no view" },
-        .{ .name = "row", .attrs = .{ "spacing", "padding", "align", "selected" }, .doc = "one table row of a list, laid out as a horizontal stack; sends select, and activate on a double click or Return" },
+        .{ .name = "column", .attrs = .{ "title", "text-align", "sortable", "resizable" }, .doc = "one NSTableColumn of its `list` or `outline`, with a header; a row's children are its cells, one for each column in order; no view" },
+        .{ .name = "row", .attrs = .{ "spacing", "padding", "align", "selected", "depth", "branch", "open" }, .doc = "one table row of a list or an outline, laid out as a horizontal stack; sends select, and activate on a double click or Return; in an outline, toggle on a click of its triangle or the Right and Left keys" },
         .{ .name = "text", .attrs = .{ "text-style", "font-size", "weight", "design", "color", "overflow", "text-align", "face", "aria-live" }, .doc = "an NSTextField label of its text; `aria-live`: VoiceOver says its new text when it changes" },
         .{ .name = "button", .attrs = .{ "role", "enabled", "bezel", "icon", "title-display", "size", "submit", "aria-label", "tint", "design", "face" }, .doc = "an NSButton titled by its text" },
         // `aria-label` (text, AX4) is the accessible name; it wins over the text, title or symbol.
@@ -168,7 +171,7 @@
         .{ .tag = "form-grid", .kids = .{"form-row"}, .doc = "Each child of a `<form-grid>` is a `<form-row>`." },
         .{ .tag = "form-row", .parents = .{"form-grid"}, .doc = "A form row is a row of a `<form-grid>`." },
         // MC-S18: the columns of a table are the first children of its `<list>`; the rows follow.
-        .{ .tag = "column", .parents = .{"list"}, .first = true, .doc = "A column is a column of a `<list>` table, and the columns come before the rows." },
+        .{ .tag = "column", .parents = .{ "list", "outline" }, .first = true, .doc = "A column is a column of a `<list>` table or an `<outline>`, and the columns come before the rows." },
         // MS-M2: menus hold only menu items, submenus and dividers.
         .{ .tag = "menu-bar", .kids = .{"menu"}, .doc = "A menu bar holds menus." },
         .{ .tag = "menu", .parents = .{ "menu-bar", "menu", "context-menu", "menu-button", "toolbar-menu", "status-item" }, .kids = .{ "menu-item", "menu", "divider" }, .doc = "A menu is in a menu bar, a menu, a context menu, a menu button, a toolbar menu or a status item, and holds menu items, submenus and dividers." },
@@ -409,6 +412,15 @@
             .import = "import macos.Mac",
             .doc = "the user changed the selection of the list: the places of all selected rows from 0, in order (a place of a lazy list may be a row that is not mounted); `Lazy.pick(items, places)` gives the items",
         },
+        // MC-S21: the rows the user selected in an outline, by place among the rows it shows.
+        .{
+            .events = .{"selectionchange"},
+            .tag = "outline",
+            .value = "Mac.places({ev})",
+            .value_type = "Input.Places",
+            .import = "import macos.Mac",
+            .doc = "the user changed the selection of the outline: the places of all selected rows from 0 among the rows it shows, in order; `Lazy.pick(rows, places)` gives the items",
+        },
         .{
             .events = .{"selectionchange"},
             .value = "Mac.text_selection({ev})",
@@ -433,6 +445,14 @@
             .import = "import macos.Mac",
             .doc = "a click on a sortable header: `{ column, direction }`, the column from 0 in template order and `Asc` or `Desc` (a second click on the sorted column flips it); the app sorts its rows and sets `sort`",
         },
+        .{
+            .events = .{"sort"},
+            .tag = "outline",
+            .value = "Mac.sort_event({ev})",
+            .value_type = "Input.SortEvent",
+            .import = "import macos.Mac",
+            .doc = "a click on a sortable header of an outline: `{ column, direction }`, as on a `list`; the app sorts the children of each row and sets `sort`",
+        },
         // MC-S20: a drag of rows of a list to another place.
         .{
             .events = .{"reorder"},
@@ -446,7 +466,7 @@
             .events = .{"toggle"},
             .value = "{ev} == \"true\"",
             .value_type = "Bool",
-            .doc = "true when a disclosure opens, false when it closes",
+            .doc = "true when a disclosure or an outline row opens, false when it closes (an outline row: the user asks, and the app sets `open`)",
         },
         .{
             .events = .{"lock"},
@@ -487,6 +507,7 @@
         .{ .name = "checked", .tag = "checkbox", .hole = 11, .value = "if ({value}) \"true\" else \"false\"", .event = "change", .decode = "{ev} == \"true\"", .doc = "two-way: checked (Bool) and a change handler" },
         .{ .name = "checked", .tag = "switch", .hole = 11, .value = "if ({value}) \"true\" else \"false\"", .event = "change", .decode = "{ev} == \"true\"", .doc = "two-way: on (Bool) and a change handler" },
         .{ .name = "open", .tag = "disclosure", .hole = 11, .value = "if ({value}) \"true\" else \"false\"", .event = "toggle", .decode = "{ev} == \"true\"", .doc = "two-way: open (Bool) and a toggle handler" },
+        .{ .name = "open", .tag = "row", .hole = 11, .value = "if ({value}) \"true\" else \"false\"", .event = "toggle", .decode = "{ev} == \"true\"", .doc = "two-way: an outline row is open (Bool), and a toggle handler" },
         // `bind:group`, as html's (docs/BOINK_SCHEMA.md 16.9): a radio writes its `value`; a
         // checkbox adds or drops it from a list.
         .{ .name = "group", .tag = "radio", .hole = 11, .prop = "checked", .attr = "value", .value = "if ({value} == {attr}) \"true\" else \"false\"", .event = "change", .decode = "{attr}", .doc = "radio group: checked when the path equals the value; a change sets the path to the value" },
@@ -658,6 +679,9 @@
         .{ .tag = "form-row", .attr = "height", .any_value = true, .doc = "a form row has no view. Put `height` on a cell, a child of the row." },
         .{ .tag = "form-row", .attr = "squeeze", .any_value = true, .doc = "a form row has no view. Put `squeeze` on a cell, a child of the row." },
         .{ .tag = "form-row", .attr = "tooltip", .any_value = true, .doc = "a form row has no view. Put `tooltip` on a cell, a child of the row." },
+        // MC-S21: a drop in an outline is also a drop into a row, a move between levels that
+        // `Input.Reorder` (places in one flat list) cannot say.
+        .{ .tag = "outline", .attr = "reorder", .any_value = true, .doc = "an outline does not reorder its rows: a drop can go into another row, which a flat `Input.Reorder` cannot say. Use a `<list>` with `reorder`, or move the rows with your own buttons or menu items." },
     },
     .refused = .{
         // `.effectGap` opens a gap for a row that comes: a removal has no gap.
@@ -700,6 +724,11 @@
         .{ .name = "resizable", .tag = "column", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool: the user can drag the edge of the header (true)" },
         // MC-S19: the selection model of a list: how many rows, and which rows show as selected.
         .{ .name = "selection", .tag = "list", .value = "Mac.list_selection_word({value})", .module = "macos.Mac", .words = .{ "none", "single", "multiple" }, .doc = "Mac.Selection: NoSelection, Single, Multiple: how many rows the user may select (Single)" },
+        // MC-S21: an outline, and the tree of its rows.
+        .{ .name = "sort", .tag = "outline", .value = "Mac.sort_state_word({value})", .module = "macos.Mac", .doc = "Mac.SortState: NoSort, Sorted({ column, direction }): the header that shows the sort arrow" },
+        .{ .name = "selection", .tag = "outline", .value = "Mac.list_selection_word({value})", .module = "macos.Mac", .words = .{ "none", "single", "multiple" }, .doc = "Mac.Selection: NoSelection, Single, Multiple: how many rows the user may select (Single)" },
+        .{ .name = "depth", .tag = "row", .value = "U32.to_str({value})", .doc = "U32: the level of an outline row, 0 at the top; a row one deeper than the row before it is its child" },
+        .{ .name = "branch", .tag = "row", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool: the outline row shows a disclosure triangle (it can have children)" },
         .{ .name = "selected", .tag = "row", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool: the row shows as selected; the app owns it, and the host writes the table's selection only when it differs" },
         .{ .name = "align", .tag = "row", .value = "Mac.vertical_align_word({value})", .module = "macos.Mac", .words = .{ "top", "center", "bottom", "first-baseline", "fill" }, .doc = "Mac.VerticalAlign: Top, Center, Bottom, FirstBaseline, Fill" },
         .{ .name = "align", .tag = "flow", .value = "Mac.horizontal_align_word({value})", .module = "macos.Mac", .words = .{ "leading", "center", "trailing", "fill" }, .doc = "Mac.HorizontalAlign: Leading, Center, Trailing, Fill (as Leading)" },
@@ -764,7 +793,7 @@
         .{ .name = "kind", .value = "Mac.meter_kind_word({value})", .module = "macos.Mac", .words = .{ "continuous", "discrete", "rating", "relevancy" }, .doc = "Mac.MeterKind: Continuous, Discrete, Rating, Relevancy" },
         .{ .name = "editable", .words = .{""}, .doc = "no value: the user sets the level" },
         .{ .name = "spinner", .words = .{""}, .doc = "no value: a spinning ring" },
-        .{ .name = "open", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool: the disclosure is open" },
+        .{ .name = "open", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool: the disclosure, or the branch row of an outline, is open (the app then gives its children after it)" },
         // The bounds of a date or time picker are value texts, not the whole numbers above.
         .{ .name = "min", .tag = "date-picker", .doc = "Str: `YYYY-MM-DD`" },
         .{ .name = "max", .tag = "date-picker", .doc = "Str: `YYYY-MM-DD`" },

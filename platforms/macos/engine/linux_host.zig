@@ -73,6 +73,9 @@
 //! `host "select-rows" "#ID" PLACE...` selects places that need not be mounted.
 //! With `reorder` on a list, `host "drag-row" "#ID" PLACE GAP` drags the row at PLACE before
 //! the row at GAP (MC-S20, `dragRowStep`): `reorder` at the list.
+//! An `outline` is a table too (MC-S21, Outline.swift): its rows are the rows it shows, with the
+//! selection, activate and columns of a list. `press "ArrowRight"` and `"ArrowLeft"` at the
+//! outline of the last row click send `toggle` to the selected branch rows (`outlineKey`).
 //!     reply ID STATUS "BODY"     the host's answer of HTTP request ID (`boink_engine_http_done`);
 //!                                an answer of a request not waited for any more is dropped
 //!     left                       the outro of every leaving block ended (LEAVE order):
@@ -642,6 +645,9 @@ const Table = struct {
     selected: std.ArrayList(u32) = .empty,
     /// The place of the last click without Shift: where a Shift click's range starts.
     anchor: ?u32 = null,
+    /// An outline's selected rows (handle, gen), so its selection moves with the rows as
+    /// AppKit's does when the outline loads them again (MC-S21, `OutlineBox.finish`).
+    held: std.ArrayList([2]u32) = .empty,
 };
 
 const Node = struct {
@@ -1220,7 +1226,7 @@ const Sink = struct {
                     if (p.kind == ops.PROTO_ELEMENT and std.mem.eql(u8, p.name, "text")) for (attrs) |a| {
                         if (std.mem.eql(u8, a.name, "aria-live")) s.live_texts.append(gpa, .{ .node = h, .gen = s.node(h).gen }) catch oom();
                     };
-                    if (p.kind == ops.PROTO_ELEMENT and std.mem.eql(u8, p.name, "list")) s.tables.put(gpa, h, .{ .bulk = true }) catch oom();
+                    if (p.kind == ops.PROTO_ELEMENT and isTableName(p.name)) s.tables.put(gpa, h, .{ .bulk = true }) catch oom();
                     if (p.parent == NONE) {
                         s.insertBefore(h, op.c);
                         s.tableInserted(h);
@@ -1243,8 +1249,8 @@ const Sink = struct {
                 };
                 if (std.mem.eql(u8, n.name, "surface")) s.surf_dirty.append(gpa, op.a) catch oom();
                 // MC-S19: the list shows a row's new `selected` at the batch's end (Tables.swift
-                // `rowSelectedTouched`).
-                if (std.mem.eql(u8, n.name, "row") and n.parent != NONE and std.mem.eql(u8, n.attrs[op.b].name, "selected")) {
+                // `rowSelectedTouched`); an outline reads its rows again (MC-S21, `outlineRowTouched`).
+                if (std.mem.eql(u8, n.name, "row") and n.parent != NONE and isRowStateAttr(s.node(n.parent).name, n.attrs[op.b].name)) {
                     if (s.tables.getPtr(n.parent)) |t| t.dirty = true;
                 }
             },
@@ -1401,6 +1407,7 @@ const Sink = struct {
                 var it = std.mem.tokenizeScalar(u8, arena[op.s1_off..][0..op.s1_len], ' ');
                 for (&f) |*x| x.* = std.fmt.parseInt(i64, it.next() orelse "0", 10) catch std.debug.panic("sink: a LAZY record with a bad number", .{});
                 const list = s.node(op.c).parent;
+                if (!std.mem.eql(u8, s.node(list).name, "list")) std.debug.panic("sink: a LAZY record whose anchor {d} is not in a list", .{op.c});
                 const t = s.tables.getPtr(list) orelse std.debug.panic("sink: a LAZY record whose anchor {d} is not in a list", .{op.c});
                 t.lazy = .{
                     .block = op.block,
@@ -1544,7 +1551,7 @@ const Sink = struct {
         defer gpa.free(kids);
         var started = false;
         var on = false;
-        const table = std.mem.eql(u8, s.node(p).name, "list");
+        const table = isTableName(s.node(p).name);
         for (kids) |h| {
             if (h == first) on = true;
             // A table row plays no layer: the table fades it (Anim.swift).
@@ -1559,6 +1566,8 @@ const Sink = struct {
     fn tableRow(s: *Sink, op: AnimOp, h: u32, list: u32, base: u32) void {
         const n = s.node(h);
         if (n.kind != ops.PROTO_ELEMENT) return;
+        // An outline row has no intro and no outro (Anim.swift): the outline loads its rows again.
+        if (std.mem.eql(u8, s.node(list).name, "outline")) return;
         const t = s.tables.getPtr(list) orelse return;
         const own = n.base == base;
         switch (op) {
@@ -1725,6 +1734,7 @@ const Sink = struct {
             }
             const t = s.tables.getPtr(l).?;
             t.dirty = false;
+            if (std.mem.eql(u8, s.node(l).name, "outline")) checkOutline(s, l);
             if (t.bulk and !t.windowed and t.lazy != null) t.windowed = true;
             if (t.bulk) {
                 t.queue.clearRetainingCapacity();
@@ -1749,7 +1759,10 @@ const Sink = struct {
             } else if (t.bulk) {
                 s.tick(.reload);
             }
+            const is_outline = std.mem.eql(u8, s.node(l).name, "outline");
+            if (is_outline) placeHeld(s, l, t);
             s.showSelected(l, t);
+            if (is_outline) holdSelected(s, l, t);
             t.realized = true;
             t.bulk = false;
             t.changes = 0;
@@ -2641,8 +2654,10 @@ fn hearKey(s: *Sink, word: []const u8) Bad!void {
         taken = taken or listed;
         if (listed and s.route(h, "key") != null) try send(s, h, "key", word);
     }
-    // Return goes to the table of the last row click after the key monitor (MC-S19).
+    // Return goes to the table of the last row click after the key monitor (MC-S19), and Right
+    // and Left to an outline (MC-S21).
     if (!taken and std.mem.eql(u8, word, "return") and try activateSelected(s)) return;
+    if (!taken and (std.mem.eql(u8, word, "right") or std.mem.eql(u8, word, "left")) and try outlineKey(s, std.mem.eql(u8, word, "right"))) return;
     // AppKit gives the key to the menu bar after the key monitor (MS-M2).
     if (!taken and !s.mutant_menu_keys) try menuKey(s, word);
 }
@@ -5263,6 +5278,9 @@ fn roleTags(role: []const u8) ?[]const []const u8 {
     if (eq(u8, role, "table") or eq(u8, role, "grid")) return &.{"list"};
     if (eq(u8, role, "row")) return &.{"row"};
     if (eq(u8, role, "columnheader")) return &.{"column"};
+    // MC-S21: an outline is a tree, its rows are its items.
+    if (eq(u8, role, "tree")) return &.{"outline"};
+    if (eq(u8, role, "treeitem")) return &.{"row"};
     if (eq(u8, role, "window")) return &.{"window"};
     if (eq(u8, role, "dialog")) return &.{"dialog"};
     if (eq(u8, role, "sheet")) return &.{"sheet"};
@@ -5304,6 +5322,8 @@ fn specMatch(s: *Sink, h: u32, l: Loc) bool {
         .css => return if (l.arg.len > 1 and l.arg[0] == '#') std.mem.eql(u8, Sink.attrOf(n, "id") orelse "\x00", l.arg[1..]) else std.mem.eql(u8, n.name, l.arg),
         .role => {
             const tags = roleTags(l.name) orelse return false;
+            // A tree's item is a row of an outline (MC-S21), not of a list.
+            if (std.mem.eql(u8, l.name, "treeitem") and (n.parent == NONE or !std.mem.eql(u8, s.node(n.parent).name, "outline"))) return false;
             for (tags) |t| if (std.mem.eql(u8, n.name, t)) return l.arg.len == 0 or std.mem.eql(u8, s.nameOf(h), l.arg);
             return false;
         },
@@ -5440,13 +5460,26 @@ fn isColumn(n: *const Node) bool {
     return n.kind == ops.PROTO_ELEMENT and std.mem.eql(u8, n.name, "column");
 }
 
+/// An element whose children are table rows: a `list`, or an `outline` (MC-S21).
+fn isTableName(name: []const u8) bool {
+    return std.mem.eql(u8, name, "list") or std.mem.eql(u8, name, "outline");
+}
+
+/// An attribute of a row that its table reads at the batch's end: `selected`, and in an
+/// outline the tree's `depth`, `branch` and `open` (Outline.swift `outlineRowAttributes`).
+fn isRowStateAttr(table: []const u8, attr: []const u8) bool {
+    if (std.mem.eql(u8, attr, "selected")) return true;
+    if (!std.mem.eql(u8, table, "outline")) return false;
+    return std.mem.eql(u8, attr, "depth") or std.mem.eql(u8, attr, "branch") or std.mem.eql(u8, attr, "open");
+}
+
 /// A click on the header of `column` (Tables.swift `pressColumn`): `sort` at its list with the
 /// column's place among the list's columns, ascending unless the list's `sort` is ascending
 /// on this column already. A column with `sortable` false, or a list without `onsort`, sends
 /// nothing.
 fn sortClick(s: *Sink, column: u32) Bad!void {
     const list = s.node(column).parent;
-    if (list == NONE or !std.mem.eql(u8, s.node(list).name, "list")) return failf("the column is not in a list", .{});
+    if (list == NONE or !isTableName(s.node(list).name)) return failf("the column is not in a list", .{});
     if (std.mem.eql(u8, Sink.attrOf(s.node(column), "sortable") orelse "true", "false")) return failf("the column is not sortable", .{});
     var place: u32 = 0;
     for (s.node(list).kids.items) |k| {
@@ -5586,6 +5619,7 @@ fn tellSelection(s: *Sink, list: u32, row: u32, next: []const u32) Bad!void {
     if (std.mem.eql(u32, t.selected.items, next)) return;
     t.selected.clearRetainingCapacity();
     t.selected.appendSlice(gpa, next) catch oom();
+    if (std.mem.eql(u8, s.node(list).name, "outline")) holdSelected(s, list, t);
     var word: std.ArrayList(u8) = .empty;
     defer word.deinit(gpa);
     for (next, 0..) |_, i| {
@@ -5622,6 +5656,110 @@ fn activateSelected(s: *Sink) Bad!bool {
     return activatePlaces(s, list, places);
 }
 
+// ---------------------------------------------------------------------------
+// An outline (MC-S21, Outline.swift): the rows it shows in pre-order, each with its `depth`;
+// a `branch` row is `open` or not, and the app owns it.
+// ---------------------------------------------------------------------------
+
+fn rowFlag(n: *const Node, name: []const u8) bool {
+    return std.mem.eql(u8, Sink.attrOf(n, name) orelse "false", "true");
+}
+
+/// `OutlineBox.indexRows`: a row is at most one deeper than the row before it, and a row is
+/// under an open branch. Else the Swift host stops (`fatal`), and so does this one.
+fn checkOutline(s: *Sink, l: u32) void {
+    // For each level above the row: whether its row is an open branch.
+    var open: std.ArrayList(bool) = .empty;
+    defer open.deinit(gpa);
+    var place: u32 = 0;
+    for (s.node(l).kids.items) |k| {
+        const n = s.node(k);
+        if (!isTableRow(n) or n.leaving) continue;
+        const word = Sink.attrOf(n, "depth") orelse "0";
+        const depth = std.fmt.parseInt(u32, word, 10) catch std.debug.panic("sink: outline {d}: row {d} has depth {s}", .{ l, place, word });
+        if (depth > open.items.len) std.debug.panic("sink: outline {d}: row {d} has depth {s}: a row is at most one deeper than the row before it", .{ l, place, word });
+        open.shrinkRetainingCapacity(depth);
+        if (open.items.len > 0 and !open.items[open.items.len - 1]) std.debug.panic("sink: outline {d}: row {d} is under a row that is not an open branch", .{ l, place });
+        open.append(gpa, rowFlag(n, "branch") and rowFlag(n, "open")) catch oom();
+        place += 1;
+    }
+}
+
+/// Keep the rows of the outline's selected places (`held`).
+fn holdSelected(s: *Sink, l: u32, t: *Table) void {
+    t.held.clearRetainingCapacity();
+    for (t.selected.items) |place| {
+        const row = rowAtPlace(s, l, place);
+        if (row != NONE) t.held.append(gpa, .{ row, s.node(row).gen }) catch oom();
+    }
+}
+
+/// The selected places are those of the held rows that are still shown, where they are now.
+fn placeHeld(s: *Sink, l: u32, t: *Table) void {
+    t.selected.clearRetainingCapacity();
+    for (t.held.items) |r| {
+        if (!alive(s, r)) continue;
+        if (rowPlace(s, l, r[0])) |place| placePut(&t.selected, place);
+    }
+}
+
+/// `toggle` at outline row `row` with `open`, when it is a branch that is not so already and it
+/// hears `toggle` (`OutlineBox.ask`). False: nothing sent.
+fn askToggle(s: *Sink, row: u32, open: bool) Bad!bool {
+    const n = s.node(row);
+    if (!rowFlag(n, "branch") or rowFlag(n, "open") == open) return false;
+    if (s.route(row, "toggle") == null) return false;
+    try send(s, row, "toggle", if (open) "true" else "false");
+    return true;
+}
+
+/// The row before the row at `place` of outline `l` that is one depth less, or NONE.
+fn parentRow(s: *Sink, l: u32, place: u32) u32 {
+    var mounted: std.ArrayList([2]u32) = .empty;
+    defer mounted.deinit(gpa);
+    mountedPlaces(s, l, &mounted);
+    const rowDepth = struct {
+        fn of(n: *const Node) u32 {
+            return std.fmt.parseInt(u32, Sink.attrOf(n, "depth") orelse "0", 10) catch 0;
+        }
+    }.of;
+    var at: usize = 0;
+    while (at < mounted.items.len and mounted.items[at][1] != place) at += 1;
+    if (at == mounted.items.len) return NONE;
+    const depth = rowDepth(s.node(mounted.items[at][0]));
+    while (at > 0) {
+        at -= 1;
+        if (rowDepth(s.node(mounted.items[at][0])) < depth) return mounted.items[at][0];
+    }
+    return NONE;
+}
+
+/// Right (`open`) or Left at the outline of the last row click (`OutlineTable.keyDown`,
+/// `OutlineBox.discloseSelected`): each selected branch that is not so already hears `toggle`;
+/// Left with none to close selects the parent of the first selected row, as a click on it.
+/// False when the last row click was not in an outline or no row is selected.
+fn outlineKey(s: *Sink, open: bool) Bad!bool {
+    if (!alive(s, s.key_list)) return false;
+    const l = s.key_list[0];
+    if (!std.mem.eql(u8, s.node(l).name, "outline")) return false;
+    const t = s.tables.getPtr(l) orelse return false;
+    if (t.selected.items.len == 0) return false;
+    const places = gpa.dupe(u32, t.selected.items) catch oom();
+    defer gpa.free(places);
+    const list_id = s.key_list;
+    var asked = false;
+    for (places) |place| {
+        if (!alive(s, list_id)) break;
+        const row = rowAtPlace(s, l, place);
+        if (row != NONE and try askToggle(s, row, open)) asked = true;
+    }
+    if (!open and !asked and alive(s, list_id)) {
+        const parent = parentRow(s, l, places[0]);
+        if (parent != NONE) try rowClick(s, parent, .{});
+    }
+    return true;
+}
+
 /// `host "select-rows" "#ID" PLACE...` (Lists.swift `select(places:)`): the user selects the
 /// places of the list `id`, a lazy list's places that are not mounted too, as Command-A or a
 /// Shift click past the mounted rows does. `select` goes to the row at the last place when it
@@ -5630,7 +5768,7 @@ fn activateSelected(s: *Sink) Bad!bool {
 fn selectRowsStep(s: *Sink, rest: []const []const u8) Bad!bool {
     if (rest.len < 2 or !std.mem.eql(u8, try text1(rest, 0), "select-rows")) return false;
     const list = try specOne(s, .{ .by = .css, .name = "css", .arg = try text1(rest, 1), .nth = null });
-    if (!std.mem.eql(u8, s.node(list).name, "list")) return failf("{s} is not a list", .{s.node(list).name});
+    if (!isTableName(s.node(list).name)) return failf("{s} is not a list", .{s.node(list).name});
     var next: std.ArrayList(u32) = .empty;
     defer next.deinit(gpa);
     for (rest[2..], 2..) |_, i| {

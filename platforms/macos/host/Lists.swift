@@ -40,9 +40,10 @@ import BoinkEngine
 /// to the row the table names (`selectedRow`) and `selectionchange` to the list with the places
 /// of all selected rows, from 0 (`places(ofRows:)`). A double click or Return sends `activate`
 /// to the rows (`activate(rows:)`). With `reorder` on the list the user drags rows to another
-/// place (MC-S20, Tables.swift). An outline and tiles (S21, S22) are to take the same model:
-/// the words of `selection`, `selected` and the events, with their own view's row indices.
-final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
+/// place (MC-S20, Tables.swift). An outline (MC-S21, Outline.swift) takes the same model, and
+/// tiles (S22) are to: the words of `selection`, `selected` and the events, with their own
+/// view's row indices.
+final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate, RowCells {
     static let bulkLimit = 64
     let table = ListTable()
     unowned let host: Host
@@ -664,29 +665,9 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
         return place < views.count ? views[place] : nil
     }
 
-    /// Put `view` in `cell`, 4 points in from its edges; a table's column's `text-align` puts it
-    /// at that edge (or the middle) when it is narrower than the column.
+    /// Put `view` in `cell` (Tables.swift `holdInCell`), with its column's `text-align`.
     private func hold(_ view: NSView?, in cell: NSTableCellView, place: Int) {
-        for old in cell.subviews where old !== view { old.removeFromSuperview() }
-        guard let view, view.superview !== cell else { return }
-        view.removeFromSuperview()
-        view.translatesAutoresizingMaskIntoConstraints = false
-        cell.addSubview(view)
-        appkitCount("constraints", 4)
-        let leading = view.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 4)
-        let trailing = view.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -4)
-        var across = [leading, trailing]
-        switch columns.flatMap({ place < $0.nodes.count ? $0.nodes[place].attrs["text-align"] : nil }) {
-        case "center"?:
-            across = [view.centerXAnchor.constraint(equalTo: cell.centerXAnchor), view.leadingAnchor.constraint(greaterThanOrEqualTo: cell.leadingAnchor, constant: 4)]
-        case "trailing"?:
-            across = [trailing, view.leadingAnchor.constraint(greaterThanOrEqualTo: cell.leadingAnchor, constant: 4)]
-        default: break
-        }
-        NSLayoutConstraint.activate([
-            view.topAnchor.constraint(equalTo: cell.topAnchor, constant: 4),
-            view.bottomAnchor.constraint(equalTo: cell.bottomAnchor, constant: -4),
-        ] + across)
+        holdInCell(view, cell, align: columns?.textAlign(ofPlace: place))
     }
 
     /// A row of a table changed (its children, or its context menu): each cell the table has
