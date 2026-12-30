@@ -1661,3 +1661,41 @@ Three entries of the core schema (`packages/core/boink.zon`, `subs`) are element
 | SUBSCRIPTION | `when` is missing or is not an expression; another attribute on `<boink:leave>`; the kind on a target that refuses it (macOS and DVUI: the message gives the `doc` of the refusing entry as the reason) |
 
 A frontend refuses an included kind with an entry of its own in `subs` that has only a `kind` and a `doc` (macOS and DVUI do so for `leave`). The host counts the mounted guards of each level, so no Roc runs on a navigation ([docs/GUIDE.md](GUIDE.md) "Routing"). The web host is `router.js` with `runtime.js`; Blitz has its own count and the close dialog.
+
+## 30. Nesting rules: schema field `nest`
+
+A platform can say where its elements go. A template that breaks a rule is the boink error NESTING at the tag. The language server shows the same message. No shipped schema has rules yet.
+
+```zig
+.nest = .{
+    .{ .tag = "menu-item", .parents = .{ "menu", "context-menu" }, .doc = "A menu item is a choice of a menu." },
+    .{ .tag = "menu-bar", .kids = .{"menu"}, .doc = "A menu bar holds menus." },
+    .{ .tag = "window", .parents = .{}, .doc = "A window is not a child of a view." },
+    .{ .tag = "sheet", .not_within = .{ "sheet", "popover" }, .doc = "A sheet opens on a window." },
+},
+```
+
+| Field | Meaning |
+|---|---|
+| `tag` | The element of the rule. One rule for each element |
+| `parents` | The elements that `tag` can be a child of. Empty: only the root of the template. Not set: any place |
+| `not_within` | The elements that `tag` cannot be inside of, at any depth |
+| `kids` | The elements that can be children of `tag`. Then `tag` takes no text and no text hole. Not set: any child |
+| `doc` | The reason, one sentence with its period. The message shows it, with the allowed elements |
+
+A rule needs `doc` and at least one of `parents`, `not_within` and `kids`. In a closed schema, each name must be an element. The rules of an included schema apply too.
+
+The check reads the template as follows.
+
+| Part | Parent that the rules see |
+|---|---|
+| `{#if}`, `{#each}`, `{#key}`, `{#await}`, `{#match}` | The element around the block |
+| `{@render}` of a snippet | The element around the render |
+| The body of a snippet, at its definition | Not known |
+| The root of a component file or of a route file | Not known |
+| The root nodes of a component, at its use | The element around the use. The error is at the use |
+| The content between the tags of a use | Not known. `not_within` still sees the elements around the use |
+| `<boink:...>` nodes | Not checked |
+
+A parent that is not known breaks no `parents` or `kids` rule. Only the root nodes of a component are checked at its use: a `not_within` rule does not see an element deeper in a component.
+

@@ -1,5 +1,9 @@
 ## Unreleased
 
+### boink
+
+- A platform schema can say where its elements go (`nest`: `parents`, `not_within`, `kids`); a template that breaks a rule is the error NESTING, in `boink check` and in the editor. docs/BOINK_SCHEMA.md 30.
+
 ### macOS
 
 - `platforms/macos/UPSTREAM.md` names a second upstream commit, roc-native-macos `0039172` (release 0.1.0, 2026-12-28) beside `1b4142f`; a taken file's header may name either, and `scripts/macos-upstream-check.sh` fails on any other commit.
