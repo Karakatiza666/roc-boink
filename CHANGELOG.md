@@ -1,5 +1,9 @@
 ## Unreleased
 
+### Keys attributes
+
+- boink: a schema can mark an attribute as a shortcut (`check = .keys`). boink checks the text at compile time (error `KEYS`) and writes it for the host; `apple_word` is the macOS form (`mod+shift+k` is `shift+cmd+k`). No shipped element uses it yet. [Key syntax](site/content/boink/keys.md).
+
 ### Core API: clipboard, camera and microphone, random bytes, digests
 
 - New core modules `Clipboard` (`text!`, `set_text!`, `copy!`, `paste!`), `Media` (streams, recordings, photos, waveforms, sounds, permissions, devices) and `Hmac` (`sign!`, `same`), one API for all platforms. A host that cannot do a call answers with a reason. [Clipboard](site/content/boink/clipboard.md), [Media](site/content/boink/media.md).

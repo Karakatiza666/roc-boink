@@ -1662,3 +1662,32 @@ Three entries of the core schema (`packages/core/boink.zon`, `subs`) are element
 | SUBSCRIPTION | `when` is missing or is not an expression; another attribute on `<boink:leave>`; the kind on a target that refuses it (macOS and DVUI: the message gives the `doc` of the refusing entry as the reason) |
 
 A frontend refuses an included kind with an entry of its own in `subs` that has only a `kind` and a `doc` (macOS and DVUI do so for `leave`). The host counts the mounted guards of each level, so no Roc runs on a navigation ([docs/GUIDE.md](GUIDE.md) "Routing"). The web host is `router.js` with `runtime.js`; Blitz has its own count and the close dialog.
+
+## 30. Shortcut attributes: schema fields `check` and `keys_form` of `typed` (MS-K1)
+
+A `typed` entry with `check = .keys` makes its attribute one shortcut in the grammar of `zig/boink/src/shortcut.zig` ([Key syntax](../site/content/boink/keys.md)). The entry's `value` and `words` do not apply. No element of a shipped schema has such an entry yet: macOS menu items will. The tests of gen.zig use a copy of the macOS schema with two test elements.
+
+| `keys_form` | Output for `Mod+Shift+K` | For |
+|---|---|---|
+| `canonical` (default) | `mod+shift+k` | a host that reads the grammar itself |
+| `apple_word` | `shift+cmd+k` | the macOS host: the words of `Shortcuts.swift` and `Mac.key_word` |
+
+`apple_word` rules:
+
+| Topic | Rule |
+|---|---|
+| Modifiers | Order `ctrl`, `option`, `shift`, `cmd`. `mod` and `cmd` are `cmd`; `alt` is `option` |
+| Keys with another word | `enter` is `return`, `backspace` is `delete`, `delete` is `forward-delete`, `page_up` is `page-up`, `page_down` is `page-down`, `bracket_left` is `bracket-left`, `bracket_right` is `bracket-right` |
+| `insert` | A Mac keyboard has no such key: error `KEYS` |
+| Words that the host does not read yet | `semicolon`, `quote`, `backquote`, `backslash`, `bracket-left`, `bracket-right`: `Shortcuts.swift` and `Mac.Key` do not have them. The host of the menu items must turn them into key equivalents |
+
+The error `KEYS` is at the attribute:
+
+| When |
+|---|
+| The text is not a shortcut: an unknown name, a repeated modifier, no key, two keys, `mod` with `ctrl` or `cmd` |
+| The form has no word for the key |
+| The text is a list (`mod+k, mod+p`) |
+| The value is an expression or a text with holes |
+
+`<boink:key>` does not use this field. Its errors stay under the title `SUBSCRIPTION`.
