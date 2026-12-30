@@ -350,16 +350,36 @@ pub fn read(s: *Store, f: *const File, at: u64, len: u64, whole: bool) error{ To
 /// The bytes `digestFile` reads at a time.
 pub const DIGEST_CHUNK: usize = 64 * 1024;
 
-/// Kind 81: the hash of a file by the algorithm named in `alg`, streamed in chunks of
+/// The `text` of kind 81: the algorithm, or `ALG\tSTART\tLEN` for `len` bytes of the file
+/// from byte `start` (the part ends at the end of the file).
+pub const DigestSpec = struct {
+    alg: []const u8,
+    start: u64 = 0,
+    len: u64 = std.math.maxInt(u64),
+
+    pub fn parse(text: []const u8) DigestSpec {
+        var it = std.mem.splitScalar(u8, text, '\t');
+        var spec: DigestSpec = .{ .alg = it.first() };
+        if (it.next()) |start| {
+            spec.start = std.fmt.parseInt(u64, start, 10) catch 0;
+            spec.len = std.fmt.parseInt(u64, it.next() orelse "", 10) catch 0;
+        }
+        return spec;
+    }
+};
+
+/// Kind 81: the hash of a file, or a part of it, as `text` says (`DigestSpec`), streamed in chunks of
 /// `chunk` bytes (`DIGEST_CHUNK` in the host). It has no size bound and never holds the
 /// whole file, as the web's digest of a Blob. `error.UnknownAlg`, or `error.Unreadable`
 /// when the file cannot be opened or read.
-pub fn digestFile(s: *Store, f: *const File, alg: []const u8, chunk: usize, out: *[64]u8) error{ UnknownAlg, Unreadable }![]const u8 {
+pub fn digestFile(s: *Store, f: *const File, text: []const u8, chunk: usize, out: *[64]u8) error{ UnknownAlg, Unreadable }![]const u8 {
+    const spec: DigestSpec = .parse(text);
     inline for (algorithms) |e| {
-        if (std.ascii.eqlIgnoreCase(alg, e[0])) {
+        if (std.ascii.eqlIgnoreCase(spec.alg, e[0])) {
             var h = e[1].init(.{});
             if (f.bytes) |b| {
-                h.update(b);
+                const from: usize = @intCast(@min(spec.start, b.len));
+                h.update(b[from..][0..@intCast(@min(spec.len, b.len - from))]);
             } else {
                 const gpa = s.hooks.gpa;
                 const path = gpa.dupeSentinel(u8, f.path, 0) catch s.oom();
@@ -369,14 +389,16 @@ pub fn digestFile(s: *Store, f: *const File, alg: []const u8, chunk: usize, out:
                 defer _ = close(fd);
                 const buf = gpa.alloc(u8, chunk) catch s.oom();
                 defer gpa.free(buf);
-                var at: u64 = 0;
-                while (true) {
-                    const r = pread(fd, buf.ptr, buf.len, @intCast(at));
+                var at: u64 = spec.start;
+                var left: u64 = spec.len;
+                while (left > 0) {
+                    const r = pread(fd, buf.ptr, @intCast(@min(buf.len, left)), std.math.cast(i64, at) orelse break);
                     if (r < 0) return error.Unreadable;
                     if (r == 0) break;
                     const n: usize = @intCast(r);
                     h.update(buf[0..n]);
                     at += n;
+                    left -= n;
                 }
             }
             h.final(out[0..e[1].digest_length]);
@@ -592,6 +614,31 @@ test "ids go on after dropFiles" {
     try testing.expect(s.find(1) == null);
     // The store stays.
     try testing.expectEqualStrings("yes", s.get(1, "kept").?);
+}
+
+test "digestFile of a range of a file, on disk and in memory" {
+    var dir = testing.tmpDir(.{});
+    defer dir.cleanup();
+    const data = "0123456789abcdefghijklmnopqrstuvwxyz";
+    try dir.dir.writeFile(testing.io, .{ .sub_path = "part.bin", .data = data });
+    const path = try dir.dir.realPathFileAlloc(testing.io, "part.bin", testing.allocator);
+    defer testing.allocator.free(path);
+    var s = testStore();
+    defer s.deinit();
+    const on_disk = s.addPath(path, "part.bin", "", data.len);
+    const in_memory = s.addBytes("part.bin", "", data);
+    var got: [64]u8 = undefined;
+    var want: [64]u8 = undefined;
+    // Chunks of 3, so a part ends inside a chunk; the last case starts past the end.
+    const cases = [_]struct { []const u8, []const u8 }{
+        .{ "SHA-256\t10\t20", data[10..30] },
+        .{ "SHA-256\t30\t99", data[30..] },
+        .{ "SHA-256\t99\t5", "" },
+    };
+    for ([_]u32{ on_disk, in_memory }) |id| for (cases) |c| {
+        const h = try s.digestFile(s.find(id).?, c[0], 3, &got);
+        try testing.expectEqualSlices(u8, digest("SHA-256", c[1], &want).?, h);
+    };
 }
 
 test "digestFile streams in chunks and has no size bound (MC7)" {
