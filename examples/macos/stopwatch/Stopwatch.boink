@@ -8,6 +8,8 @@ import core.Codec
 # runner's fake clock, so a spec reads exact times). The laps are kept in the app's local
 # store under "laps", one time a line (`Ctx.store!`; UserDefaults on the Mac): `init!`
 # reads them back (`Ctx.load!`), so a reload keeps them. Reset clears them.
+# A close of the window only hides it (step MS-H1): the watch runs on, and a click on the Dock
+# icon shows it again.
 # A lap: its number (1 the first) and its time.
 Lap : { n : U64, cs : U64 }
 
@@ -15,7 +17,7 @@ Lap : { n : U64, cs : U64 }
 laps_store : Stored(Str)
 laps_store = Stored.local("laps", Codec.text)
 
-Model : { cs : U64, running : Bool, laps : List(Lap) }
+Model : { cs : U64, running : Bool, laps : List(Lap), shown : Bool }
 
 # Hundredths of a second as M:SS.CC.
 clock : U64 -> Str
@@ -53,44 +55,49 @@ laps_label = |laps|
 init! : Str, Ctx(Model) => Model
 init! = |_args, ctx| {
 	ctx.load!(laps_store, |r| |m| { ..m, laps: r.map_ok(decode) ?? [] })
-	{ cs: 0, running: Bool.False, laps: [] }
+	{ cs: 0, running: Bool.False, laps: [], shown: Bool.True }
 }
 </script>
 
-<vstack spacing={16} align={Fill} padding={All(4)}>
-	<box padding={All(12)}>
-		<text font-size={Fixed(60)} weight={Medium} design={MonospacedDigits}>{clock(cs)}</text>
-	</box>
-	<hstack spacing={8}>
-		<button onclick={|_, ctx| {
-			cs = 0
-			running = Bool.False
-			laps = []
-			ctx.forget!(laps_store, |_| |m| m)
-		}}>Reset</button>
-		<button enabled={running} onclick={|_, ctx| {
-			ctx.store!(laps_store, encode(lapped(laps, cs)), |_| |m| m)
-			laps = lapped(laps, cs)
-		}}>Lap</button>
-		<button onclick={|_| running = !running}>{if running "Stop" else "Start"}</button>
-	</hstack>
-	<hstack spacing={8}>
-		<text text-style={Headline}>Laps</text>
-		<spacer />
-		<text color={SecondaryLabel} text-style={Caption1}>{laps_label(laps)}</text>
-	</hstack>
-	<box border={Line({ color: Separator, width: 1 })} radius={8} padding={All(12)} width={Fill}>
-		<vstack spacing={4}>
-			{#if laps.is_empty()}
-				<text color={TertiaryLabel}>Press Lap while the watch runs.</text>
-			{:else}
-				{#each laps as lap (lap.n)}
-					<text design={MonospacedDigits}>{lap_text(lap)}</text>
-				{/each}
-			{/if}
-		</vstack>
-	</box>
-	{#if running}
-		<boink:every ms="10" on={|_| cs = cs + 1} />
+<window title="Stopwatch" visible={shown} onclose={|_| shown = Bool.False}>
+	<vstack spacing={16} align={Fill} padding={All(4)}>
+		<box padding={All(12)}>
+			<text font-size={Fixed(60)} weight={Medium} design={MonospacedDigits}>{clock(cs)}</text>
+		</box>
+		<hstack spacing={8}>
+			<button onclick={|_, ctx| {
+				cs = 0
+				running = Bool.False
+				laps = []
+				ctx.forget!(laps_store, |_| |m| m)
+			}}>Reset</button>
+			<button enabled={running} onclick={|_, ctx| {
+				ctx.store!(laps_store, encode(lapped(laps, cs)), |_| |m| m)
+				laps = lapped(laps, cs)
+			}}>Lap</button>
+			<button onclick={|_| running = !running}>{if running "Stop" else "Start"}</button>
+		</hstack>
+		<hstack spacing={8}>
+			<text text-style={Headline}>Laps</text>
+			<spacer />
+			<text color={SecondaryLabel} text-style={Caption1}>{laps_label(laps)}</text>
+		</hstack>
+		<box border={Line({ color: Separator, width: 1 })} radius={8} padding={All(12)} width={Fill}>
+			<vstack spacing={4}>
+				{#if laps.is_empty()}
+					<text color={TertiaryLabel}>Press Lap while the watch runs.</text>
+				{:else}
+					{#each laps as lap (lap.n)}
+						<text design={MonospacedDigits}>{lap_text(lap)}</text>
+					{/each}
+				{/if}
+			</vstack>
+		</box>
+		{#if running}
+			<boink:every ms="10" on={|_| cs = cs + 1} />
+		{/if}
+	</vstack>
+	{#if !shown}
+		<boink:window event="reopen" on={|_| shown = Bool.True} />
 	{/if}
-</vstack>
+</window>

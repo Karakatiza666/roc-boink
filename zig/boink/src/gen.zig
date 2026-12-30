@@ -22896,6 +22896,15 @@ test "boink:listen: what is missing or extra is an error" {
     for (cases) |c| try expectRefused(a, &schemam.html, h, try std.mem.concat(a, u8, &.{ "<main>", c.body, "</main>" }), c.title, c.text);
 }
 
+test "macos: <boink:window> hears reopen, and no other event" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const h = "<script lang=\"roc\">\nModel : { shown : Bool }\ninit! : Str, Ctx(Model) => Model\ninit! = |_, _| { shown: Bool.False }\n</script>\n";
+    try expectLowers(a, &schemam.macos, h, "<vstack><boink:window event=\"reopen\" on={|_| shown = Bool.True} /></vstack>", &.{"Sub(\"window\", \"reopen\", "});
+    try expectRefused(a, &schemam.macos, h, "<vstack><boink:window event=\"files\" on={|_| shown = Bool.True} /></vstack>", "SUBSCRIPTION", "`event` of `<boink:window>`");
+}
+
 test "boink:listen: only the web runs JS; the other targets refuse the tag with the reason" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();

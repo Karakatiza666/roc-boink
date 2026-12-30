@@ -40,6 +40,10 @@ private func stopIfSandboxIsMissing() {
 
 // MARK: - The application
 
+/// False for a menu-bar-only app: `MacBundle.dock_icon(Bool.False)` makes `boink bundle`
+/// write `LSUIElement`.
+var hasDockIcon: Bool { Bundle.main.object(forInfoDictionaryKey: "LSUIElement") as? Bool != true }
+
 /// The app's window. AppKit keeps a window within its screen's visible area when it is
 /// shown, so the size a window settles at would depend on the display a driven run is
 /// on. In a driven run the window keeps the size the host gives it, within the room of
@@ -61,6 +65,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func openFiles(_ urls: [URL]) {
         keepOpenedURLs(urls)
         host?.drain()
+        // AppKit sends no reopen for an open with files: with no window in sight and no
+        // `<boink:open>` to hear them, `reopen` lets the app mount one.
+        if !urls.isEmpty, let host, host.openSubs.isEmpty, !host.hasWindowInSight { host.reopen() }
     }
 
     /// A link of the app's URL scheme (`CFBundleURLTypes`): at the start it is the route the app
@@ -134,7 +141,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// itself made. A window that moves to another screen is its page's (Host.swift).
     func applicationDidChangeScreenParameters(_ note: Notification) { DispatchQueue.main.async { self.host?.refit() } }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool { true }
+    /// The app stays with a hidden `<window>` or with no Dock icon (`Host.keepsRunning`).
+    func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool { host?.keepsRunning() != true }
+
+    /// A click on the Dock icon, or a second open from Finder. True: AppKit still brings back
+    /// a minimized window.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        host?.reopen()
+        return true
+    }
 
     /// Closing the window or quitting tears the engine down once.
     func applicationWillTerminate(_ note: Notification) { host?.stop() }
@@ -154,7 +169,7 @@ extension AppDelegate {
 struct Main {
     static func main() {
         let app = NSApplication.shared
-        app.setActivationPolicy(.regular)
+        app.setActivationPolicy(hasDockIcon ? .regular : .accessory)
         stopIfSandboxIsMissing()
         let delegate = AppDelegate()
         installNotificationDelegate()

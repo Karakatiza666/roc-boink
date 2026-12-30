@@ -238,7 +238,10 @@ uint32_t boink_engine_nav_back(void);
  * (BOINK_CLOSE_*). boink_engine_quit_step: the next step of a quit for `n` windows in mount
  * order; for EVENT, ASK and WAIT `index` is the window. The host calls it before it answers
  * applicationShouldTerminate (DONE: terminate now, CANCEL: do not, else terminate later) and
- * after each turn that can change the answer, until it gives DONE or CANCEL. */
+ * after each turn that can change the answer, until it gives DONE or CANCEL; `index` of CANCEL
+ * is the window that holds the quit.
+ * boink_engine_keep_running (mac-shell 3.10): 1 when the app stays with no window in sight:
+ * a window is HIDDEN, `status_items` is above 0, or `dock_icon` is 0. */
 #define BOINK_WIN_ONCLOSE 1u   /* the window has an `onclose` handler */
 #define BOINK_WIN_EDITED 2u    /* its `edited` is true */
 #define BOINK_WIN_MAIN 4u      /* the main window: the first `<window>`, else the implicit one */
@@ -246,6 +249,7 @@ uint32_t boink_engine_nav_back(void);
 #define BOINK_WIN_ASKING 16u   /* a sheet, a dialog or a file panel is open on it */
 #define BOINK_WIN_ASKED 32u    /* this quit sent it `close` or showed it the Discard sheet */
 #define BOINK_WIN_DISCARDED 64u /* the user chose Discard on it in this quit */
+#define BOINK_WIN_HIDDEN 128u   /* its `visible` is false (a window the user closed is not hidden) */
 #define BOINK_CLOSE_CLOSE 0u   /* the window closes */
 #define BOINK_CLOSE_EVENT 1u   /* send `close` with `close`; the window stays */
 #define BOINK_CLOSE_ASK 2u     /* the sheet "Discard unsaved changes?": Discard closes, Cancel does nothing */
@@ -257,6 +261,7 @@ uint32_t boink_engine_nav_back(void);
 uint32_t boink_engine_leave_guards(void);
 uint32_t boink_engine_close_action(uint32_t window, uint32_t guards);
 uint32_t boink_engine_quit_step(const uint32_t *windows, size_t n, uint32_t guards, uint32_t *index);
+uint32_t boink_engine_keep_running(const uint32_t *windows, size_t n, uint32_t status_items, uint32_t dock_icon);
 
 /* What the app asked of the host in the turn that just ran; call until it returns 0 (read
  * only; main thread, outside the engine). 1, 2 or 3: a navigation (push, replace, pop) from

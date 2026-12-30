@@ -473,6 +473,8 @@ final class Host: NSObject, NSTextFieldDelegate {
     var storageSubs: [SourceKey: String] = [:]
     /// The `notification` subscriptions (`<boink:notification>`) in SUB order (Notify.swift).
     var clickSubs: [SourceKey] = []
+    /// The `<boink:window event="reopen">` subscriptions in SUB order (`reopen`, Windows.swift).
+    var reopenSubs: [SourceKey] = []
     /// The `paste` subscriptions in SUB order (the newest gets a paste) and the `open`
     /// subscriptions (Paste.swift).
     var pasteSubs: [SourceKey] = []
@@ -643,6 +645,7 @@ final class Host: NSObject, NSTextFieldDelegate {
         media.removeAll()
         regions.removeAll()
         clickSubs.removeAll()
+        reopenSubs.removeAll()
         pasteSubs.removeAll()
         openSubs.removeAll()
         if started {

@@ -1,5 +1,9 @@
 ## Unreleased
 
+### macOS: keep running, hidden windows, reopen
+
+- A macOS app keeps running with no window in sight while a hidden `<window>` is mounted or the app has no Dock icon (`MacBundle.dock_icon(Bool.False)`, which now also removes the Dock icon while the app runs). `<boink:window event="reopen">` hears a click on the Dock icon. Spec steps `reopen` and `expect-running`. A quit that a sheet on a hidden window holds now shows that window. [Menu bar apps](site/content/macos/menu-bar-apps.md).
+
 ### macOS: toolbar
 
 - New elements `<toolbar>`, `<toolbar-button>`, `<toolbar-menu>`, `<toolbar-search>` (with `bind:value`), `<toolbar-space>` and `<toolbar-toggle>`: the toolbar of a window. While an app has a toolbar, the View menu has Show Toolbar, and a search field adds Edit > Find.... Example: `examples/macos/panes`. [Toolbar](site/content/macos/toolbar.md).

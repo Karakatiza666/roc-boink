@@ -449,6 +449,8 @@ extension StepRun {
         probe.reset()
         keepOpened(files)
         host.drain()
+        // App.swift `openFiles`.
+        if host.openSubs.isEmpty && !host.hasWindowInSight { host.reopen() }
     }
 
     /// The setup files of `data`, tab-separated names, each as a file to add to the engine.
@@ -771,6 +773,17 @@ extension StepRun {
             // A quit that waited for a sheet goes on in a later turn.
             if quitState == "waiting" { settleSheets() }
             if quitState != rest[0] { throw fail("the quit is \(quitState)") }
+            return
+        case "reopen":
+            guard rest.isEmpty else { throw Stop.bad }
+            if quitState == "done" { throw fail("the app has ended") }
+            probe.reset()
+            host.reopen()
+            return
+        case "expect-running":
+            guard rest.isEmpty else { throw Stop.bad }
+            if quitState == "done" { throw fail("the app has ended") }
+            if !host.hasWindowInSight && !host.keepsRunning() { throw fail("no window is in sight and nothing keeps the app") }
             return
         case "expect-leaving":
             guard rest.count == 1 else { throw Stop.bad }
@@ -1614,6 +1627,7 @@ extension Host {
         sources.removeAll()
         media.removeAll()
         clickSubs.removeAll()
+        reopenSubs.removeAll()
         pasteSubs.removeAll()
         openSubs.removeAll()
         heldQuestions.removeAll()

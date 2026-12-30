@@ -48,6 +48,10 @@
 //!                                order (MS-L1, MS-W2; `boink_engine_close_action`): prints
 //!                                `close: event`, `close: ask "Discard unsaved changes?"` or
 //!                                `close: the app ends`; a window with no close button fails
+//!     reopen                     a click on the Dock icon (MS-H1): `<boink:window
+//!                                event="reopen">` hears it
+//!     expect-running             the app has not ended, and it has a window in sight or stays
+//!                                without one (a hidden window)
 //!     windows                    the windows in mount order (MS-W2): `window N "TITLE"` and the
 //!                                words `main`, `key`, `closable`, `edited`, `hidden`. A window
 //!                                that opens, or that `ctx.focus!` reaches, is the key window
@@ -191,6 +195,7 @@ extern fn boink_engine_nav_url(len: *usize) [*]const u8;
 extern fn boink_engine_nav_back() u32;
 extern fn boink_engine_leave_guards() u32;
 extern fn boink_engine_close_action(window: u32, guards: u32) u32;
+extern fn boink_engine_keep_running(windows: [*]const u32, n: usize, status_items: u32, dock_icon: u32) u32;
 extern fn boink_engine_quit_step(windows: [*]const u32, n: usize, guards: u32, index: *u32) u32;
 extern fn boink_engine_nav_tab(k: u32) u32;
 extern fn boink_engine_ask(from: *u32, to: *u32, text: *[*]const u8, len: *usize) u32;
@@ -647,6 +652,7 @@ extern fn boink_engine_test_region_wire(len: *usize) [*]const u8;
 
 /// A `notification` subscription (`<boink:notification>`, core `Notify`).
 const ClickSub = struct { block: u64, index: u32 };
+const ReopenSub = struct { block: u64, index: u32 };
 
 /// A `paste` or `open` subscription (`<boink:paste>`, `<boink:open>`).
 const FileSub = struct { block: u64, index: u32 };
@@ -707,6 +713,8 @@ const Sink = struct {
     /// The `notification` subscriptions, and the data (`ID\x00ACTION`) of the clicks not
     /// yet delivered.
     click_subs: std.ArrayList(ClickSub) = .empty,
+    /// The `<boink:window event="reopen">` subscriptions, which the step `reopen` fires.
+    reopen_subs: std.ArrayList(ReopenSub) = .empty,
     clicks: std.ArrayList([]u8) = .empty,
     /// The `paste` subscriptions in SUB order (the newest gets a paste), the `open`
     /// subscriptions, and the setup files opened while none is mounted.
@@ -1150,6 +1158,9 @@ const Sink = struct {
                     s.medias.append(gpa, .{ .block = op.block, .index = op.c, .app_state = std.mem.startsWith(u8, S.s2(arena, op), "app-state\n") }) catch oom();
                 } else if (std.mem.eql(u8, kind, "notification")) {
                     s.click_subs.append(gpa, .{ .block = op.block, .index = op.c }) catch oom();
+                } else if (std.mem.eql(u8, kind, "window")) {
+                    // The only event is `reopen` (the schema checks).
+                    s.reopen_subs.append(gpa, .{ .block = op.block, .index = op.c }) catch oom();
                 } else if (std.mem.eql(u8, kind, "paste") or std.mem.eql(u8, kind, "open")) {
                     const paste = std.mem.eql(u8, kind, "paste");
                     const element = if (paste) "boink:paste" else "boink:open";
@@ -1201,6 +1212,10 @@ const Sink = struct {
                 }
                 for (s.click_subs.items, 0..) |c, i| if (c.block == op.block and c.index == op.c) {
                     _ = s.click_subs.orderedRemove(i);
+                    break;
+                };
+                for (s.reopen_subs.items, 0..) |r, i| if (r.block == op.block and r.index == op.c) {
+                    _ = s.reopen_subs.orderedRemove(i);
                     break;
                 };
                 for (s.medias.items, 0..) |m, i| if (m.block == op.block and m.index == op.c) {
@@ -4043,6 +4058,7 @@ fn windowFlags(s: *Sink, h: u32, is_main: bool) u32 {
     if (s.question) |q| if (std.meta.eql(q.window, id)) {
         flags |= lifecycle.WIN_ASKING;
     };
+    if (!isVisible(s, h)) flags |= lifecycle.WIN_HIDDEN;
     if (headModal(s, h) != NONE) flags |= lifecycle.WIN_ASKING;
     for (s.quit_marks.items) |m| if (std.meta.eql(m.window, id)) {
         flags |= m.flags;
@@ -4142,6 +4158,8 @@ fn stepQuit(s: *Sink) Bad!void {
             },
             .cancel => {
                 lifeLine("quit: canceled\n");
+                // The host shows the window that holds the quit.
+                if (h != 0) raise(s, h);
                 s.quit = .canceled;
                 return;
             },
@@ -4184,6 +4202,48 @@ fn answerQuestion(s: *Sink, title: []const u8) Bad!void {
         s.close_held = false;
         s.quit = .done;
     }
+}
+
+// ---------------------------------------------------------------------------
+// Keep running and reopen (MS-H1, App.swift; lifecycle.zig decides)
+// ---------------------------------------------------------------------------
+
+/// A click on the Dock icon (`applicationShouldHandleReopen`): each `reopen` subscription
+/// hears it, one turn each. A subscription whose block is gone is dropped.
+fn reopen(s: *Sink) void {
+    var i: usize = 0;
+    while (i < s.reopen_subs.items.len) {
+        const sub = s.reopen_subs.items[i];
+        const data = "reopen";
+        if (boink_engine_fire(sub.block, sub.index, data.ptr, data.len) == 0) {
+            _ = s.reopen_subs.orderedRemove(i);
+            continue;
+        }
+        s.calls += boink_engine_test_calls();
+        s.sync();
+        i += 1;
+    }
+}
+
+fn hasWindowInSight(s: *Sink) bool {
+    var list: std.ArrayList(u32) = .empty;
+    defer list.deinit(gpa);
+    windowList(s, &list);
+    for (list.items) |h| if (isVisible(s, h)) return true;
+    return false;
+}
+
+/// `expect-running`: the app has not ended, and it has a window in sight or is one that stays
+/// without (`boink_engine_keep_running`; a test host has a Dock icon and no status item).
+fn expectRunning(s: *Sink) Bad!void {
+    if (s.quit == .done) return failf("the app has ended", .{});
+    var list: std.ArrayList(u32) = .empty;
+    defer list.deinit(gpa);
+    windowList(s, &list);
+    var flags: std.ArrayList(u32) = .empty;
+    defer flags.deinit(gpa);
+    for (list.items, 0..) |h, i| flags.append(gpa, windowFlags(s, h, i == 0)) catch oom();
+    if (!hasWindowInSight(s) and boink_engine_keep_running(flags.items.ptr, flags.items.len, 0, 1) == 0) return failf("no window is in sight and nothing keeps the app", .{});
 }
 
 // ---------------------------------------------------------------------------
@@ -5228,6 +5288,16 @@ fn specAct(s: *Sink, w: []const []const u8) Bad!void {
         if (s.quit != want) return failf("the quit is {s}", .{@tagName(s.quit)});
         return;
     }
+    if (eq(u8, verb, "reopen")) {
+        if (rest.len != 0) return error.BadStep;
+        if (s.quit == .done) return failf("the app has ended", .{});
+        s.resetCounts();
+        return reopen(s);
+    }
+    if (eq(u8, verb, "expect-running")) {
+        if (rest.len != 0) return error.BadStep;
+        return expectRunning(s);
+    }
     // Menus (MS-M2): `menu "TITLE"... "ITEM"` chooses an item of the menu bar;
     // `expect-menu-item STATE "TITLE"... "ITEM"` reads one.
     if (eq(u8, verb, "menu")) {
@@ -5571,6 +5641,9 @@ fn openEvent(s: *Sink, data: []const u8) Bad!void {
     }
     s.resetCounts();
     s.deliverOpens();
+    // As App.swift `openFiles`: with no window in sight and no `open` subscription, `reopen`
+    // lets the app mount one.
+    if (s.open_subs.items.len == 0 and !hasWindowInSight(s)) reopen(s);
 }
 
 /// The events a host can send (`host-event`). A NAME may carry a channel after a space.
