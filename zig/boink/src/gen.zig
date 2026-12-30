@@ -19644,7 +19644,7 @@ fn compileOnce(a: Allocator, src0: []const u8, opts: Options, diag: *Diag) E!Out
     const loaded = try lowerLoads(a, src0, &file, opts, diag);
     // Before the components of `.js` files, which get their attributes as one record.
     const named = if (opts.npm) |files| try pkgfilem.lower(.{ .a = a, .diag = diag, .src = loaded.src, .file = &file, .files = files, .schema = opts.schema }) else loaded.src;
-    const js: jsfilem.Out = if (opts.js) |files| try jsfilem.lower(.{ .a = a, .diag = diag, .src = named, .file = &file, .files = files, .schema = opts.schema }) else .{ .src = named };
+    const js: jsfilem.Out = if (opts.js) |files| try jsfilem.lower(.{ .a = a, .diag = diag, .src = named, .file = &file, .files = files, .schema = opts.schema, .module = opts.module }) else .{ .src = named };
     const src = js.src;
     try checkMods(opts.schema, a, src, file.nodes, .{}, diag);
     try checkHoleFree(opts.schema, a, src, file.nodes, diag);

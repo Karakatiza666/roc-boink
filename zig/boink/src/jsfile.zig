@@ -34,6 +34,28 @@ pub fn mark(a: Allocator, key: []const u8, name: []const u8) ![]const u8 {
     return std.fmt.allocPrint(a, "boink:js/{s}/{s}.js", .{ key, name });
 }
 
+// ---- the stylesheet of a component ----
+//
+// `Card.css` beside `Card.boink` is the stylesheet of the component. On the web, the elements of the
+// component get `data-css` with `cssMark`, so the mark is in the wasm (or in an exported page) of an app
+// that uses the component: by it site.zig finds the stylesheets to link.
+
+pub const css_mark_prefix = "boink:css/";
+
+/// The value of `data-css`: as `mark`, for `Card.css`.
+pub fn cssMark(a: Allocator, key: []const u8, name: []const u8) ![]const u8 {
+    if (key.len == 0) return std.fmt.allocPrint(a, css_mark_prefix ++ "{s}.css", .{name});
+    return std.fmt.allocPrint(a, css_mark_prefix ++ "{s}/{s}.css", .{ key, name });
+}
+
+/// A component stylesheet of a build, which `boink dev` watches (dev.zig).
+pub const Sheet = struct {
+    /// From the app directory: the file that the site takes (`Card.css`, or the one of a package copy).
+    copy: []const u8,
+    /// The file that the author edits.
+    source: []const u8,
+};
+
 // ---- the JS files of packages ----
 //
 // A package's JS files are in its copy in the app's work directory, so esbuild reads them inside the
@@ -131,6 +153,8 @@ pub const Files = struct {
     /// Gets the path (from the app directory) of each component file that a template uses. `boink
     /// check` bundles them.
     used: ?*std.ArrayList([]const u8) = null,
+    /// Gets the stylesheet of the template, if it has one.
+    sheets: ?*std.ArrayList(Sheet) = null,
 
     /// The templates are a package's: by the build, or by the `main.roc` beside them.
     fn inPackage(f: Files) bool {
@@ -353,6 +377,8 @@ pub const In = struct {
     file: *parse.File,
     files: Files,
     schema: *const schemam.Schema,
+    /// The module name of the template: `Card` of `Card.boink`.
+    module: []const u8 = "",
 };
 
 /// `src` with the tail, and the imports that name no Roc module.
@@ -405,6 +431,74 @@ const P = struct {
         const v = try p.wrote(at, value);
         try p.out.append(p.a, '\n');
         return .{ .name = n, .form = .plain, .prefix = "", .arg = n, .mods = &.{}, .value = .{ .text = v } };
+    }
+
+    /// Give the template's stylesheet, if it has one, its place in the DOM and in `Files.sheets`.
+    fn stylesheet(p: *P) E!void {
+        const f = p.in.files;
+        const module = p.in.module;
+        // Only the web links a component stylesheet: the other targets ignore the file.
+        if (!eql(u8, p.in.schema.name, "html") or !f.has(module, ".css")) return;
+        if (!try p.markElements(p.in.file.nodes, try cssMark(p.a, f.key, module)))
+            return p.in.diag.warn(0, "CSS UNUSED", "`{s}.css` is not linked: `{s}.boink` has no element of its own, only components. Put an element around them.", .{ module, module });
+        const sheets = f.sheets orelse return;
+        const file = try std.fmt.allocPrint(f.a, "{s}.css", .{module});
+        const site_copy = if (f.copy_dir.len == 0) file else try std.fmt.allocPrint(f.a, "{s}/{s}", .{ f.copy_dir, file });
+        for (sheets.items) |x| if (eql(u8, x.copy, site_copy)) return;
+        try sheets.append(f.a, .{ .copy = site_copy, .source = try std.fs.path.resolve(f.a, &.{ f.dir, file }) });
+    }
+
+    /// `data-css` on each outermost element of `ns`, the content of components and of blocks too.
+    /// False when there is none.
+    fn markElements(p: *P, ns: []parse.Node, value: []const u8) E!bool {
+        var found = false;
+        for (ns) |*n| switch (n.*) {
+            .element => |*el| {
+                const tag = p.text(el.tag);
+                if (eql(u8, tag, "boink:head")) continue;
+                if (scopem.isComponentTag(tag) or std.mem.startsWith(u8, tag, "boink:")) {
+                    if (try p.markElements(el.kids, value)) found = true;
+                    continue;
+                }
+                const attr = try p.static(el.tag.start, "data-css", value);
+                el.attrs = try std.mem.concat(p.a, parse.Attr, &.{ el.attrs, &.{attr} });
+                found = true;
+            },
+            .if_ => |x| {
+                for (x.arms) |arm| if (try p.markElements(arm.body, value)) {
+                    found = true;
+                };
+                if (x.else_) |b| if (try p.markElements(b, value)) {
+                    found = true;
+                };
+            },
+            .each => |x| {
+                if (try p.markElements(x.body, value)) found = true;
+                if (x.else_) |b| if (try p.markElements(b, value)) {
+                    found = true;
+                };
+            },
+            .key => |x| if (try p.markElements(x.body, value)) {
+                found = true;
+            },
+            .snippet => |x| if (try p.markElements(x.body, value)) {
+                found = true;
+            },
+            .render => |x| if (x.fallback) |b| if (try p.markElements(b, value)) {
+                found = true;
+            },
+            .await_ => |x| {
+                if (try p.markElements(x.pending, value)) found = true;
+                for ([_]?parse.AwaitPart{ x.then_, x.catch_ }) |part| if (part) |pt| if (try p.markElements(pt.body, value)) {
+                    found = true;
+                };
+            },
+            .match_ => |x| for (x.cases) |cs| if (try p.markElements(cs.body, value)) {
+                found = true;
+            },
+            .text, .expr, .const_ => {},
+        };
+        return found;
     }
 
     fn nodes(p: *P, ns: []parse.Node) E![]parse.Node {
@@ -638,6 +732,7 @@ pub fn lower(in: In) E!Out {
     try p.out.appendSlice(in.a, in.src);
     if (in.diag.tail.items.len == 0) in.diag.tail_at = @intCast(in.src.len);
     in.file.nodes = try p.nodes(in.file.nodes);
+    try p.stylesheet();
     var names: std.ArrayList([]const u8) = .empty;
     for (p.imports) |x| {
         if (!x.used) try in.diag.warn(x.at, "JS UNUSED", "Nothing in this file uses `<{s}>`, so the page does not load `{s}`. Remove the import.", .{ x.name, x.file });
@@ -831,4 +926,62 @@ test "jsfile lower: JS MISSING at the import line of a package, and not for the 
     // The app can have modules that no file has (routes, plugins): roc tells.
     const app = try lowerIn(a, &.{}, src, "", &used);
     try std.testing.expect(app.out != null);
+}
+
+test "css mark: each outermost element of a component with a stylesheet, on the web only" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "Card.css", .data = "p{}" });
+    const dir = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+
+    const Case = struct { module: []const u8 = "Card", schema: *const schemam.Schema = &schemam.html, body: []const u8, marks: usize, warns: bool = false };
+    for ([_]Case{
+        // Only the outer element, not what is inside it.
+        .{ .body = "<div><p><b>x</b></p></div>", .marks = 1 },
+        .{ .body = "{#if a}<p>x</p>{:else if b}<b>y</b>{:else}<i>z</i>{/if}", .marks = 3 },
+        .{ .body = "{#each xs as x}<p>x</p>{:else}<b>none</b>{/each}", .marks = 2 },
+        .{ .body = "{#match m}{:case A}<p>x</p>{:case B}<b>y</b>{/match}", .marks = 2 },
+        // The content of another component is this file's own markup.
+        .{ .body = "<Panel><p>x</p><b>y</b></Panel>", .marks = 2 },
+        .{ .body = "<Panel />", .marks = 0, .warns = true },
+        .{ .body = "<boink:head><meta name=\"x\" content=\"y\" /></boink:head><main>x</main>", .marks = 1 },
+        // No `Other.css`.
+        .{ .module = "Other", .body = "<p>x</p>", .marks = 0 },
+        .{ .schema = &schemam.dvui, .body = "<label>x</label>", .marks = 0 },
+        .{ .schema = &schemam.blitz, .body = "<p>x</p>", .marks = 0 },
+    }) |c| {
+        var diag: diagm.Diag = .{ .gpa = a, .file = "Card.boink", .src = c.body };
+        var ps: parse.Parser = .{ .src = c.body, .gpa = a, .diag = &diag, .schema = c.schema };
+        var file = try ps.parseFile();
+        var sheets: std.ArrayList(Sheet) = .empty;
+        const out = try lower(.{ .a = a, .diag = &diag, .src = c.body, .file = &file, .schema = c.schema, .module = c.module, .files = .{ .a = a, .io = io, .dir = dir, .sheets = &sheets } });
+        errdefer std.debug.print("the case: {s} {s}\n", .{ c.module, c.body });
+        try std.testing.expectEqual(c.marks, std.mem.count(u8, out.src, "data-css=boink:css/Card.css"));
+        try std.testing.expectEqual(c.warns, std.mem.indexOf(u8, diag.out.items, "CSS UNUSED") != null);
+        try std.testing.expectEqual(@intFromBool(c.marks > 0), sheets.items.len);
+    }
+}
+
+test "css mark: a stylesheet of a package copy has the key in its mark and two paths" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "Card.css", .data = "p{}" });
+    const dir = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    var diag: diagm.Diag = .{ .gpa = a, .file = "Card.boink", .src = "<p>x</p>" };
+    var ps: parse.Parser = .{ .src = "<p>x</p>", .gpa = a, .diag = &diag, .schema = &schemam.html };
+    var file = try ps.parseFile();
+    var sheets: std.ArrayList(Sheet) = .empty;
+    const out = try lower(.{ .a = a, .diag = &diag, .src = "<p>x</p>", .file = &file, .schema = &schemam.html, .module = "Card", .files = .{ .a = a, .io = io, .dir = dir, .key = "charts/ui", .copy_dir = ".boink/app/pkg/charts/pkg/ui", .sheets = &sheets } });
+    try std.testing.expect(std.mem.indexOf(u8, out.src, "data-css=boink:css/charts/ui/Card.css") != null);
+    try std.testing.expectEqual(1, sheets.items.len);
+    try std.testing.expectEqualStrings(".boink/app/pkg/charts/pkg/ui/Card.css", sheets.items[0].copy);
+    try std.testing.expectEqualStrings(try std.fs.path.resolve(a, &.{ dir, "Card.css" }), sheets.items[0].source);
 }

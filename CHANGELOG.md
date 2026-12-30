@@ -3,6 +3,9 @@
 ### Web: `onsize` and `onvisible` run
 
 - The web runtime runs `onsize` and `onvisible` with the new add-on `observe.js` (release asset `roc-boink-observe.js`), which loads at the first such handler. One `ResizeObserver` and one `IntersectionObserver` serve the page. [Events](site/content/web/events.md).
+### Component stylesheets
+
+- A file `Name.css` beside `Name.boink`, in the app or in a package, is the stylesheet of the component on the web. `boink build` writes each one that the app uses to `_boink/` and links it before your own CSS. `Web.single` inlines it. `boink dev` applies a saved stylesheet with no build and no reload (event `css`). [The stylesheet of a component](docs/GUIDE.md#the-stylesheet-of-a-component).
 
 ### Web: JS effects run
 
