@@ -169,7 +169,7 @@ Kit(w, a, ev, c) := {
 	## | `passes` | GPU work of each frame: smoke, sparks, a cloth. It gets the world and the encoder of the frame, writes the passes that run before the picture, and gives both back: `\|w, pen, eye\| (w1, pen1)`. It runs after `view`, once in each frame that draws. `show` then draws from the buffers |
 	## | `menu` | the actions that move the focus of the page: `\|out, acts\| Menu.write(out, acts, [(Up, Up), ..])` |
 	## | `room` | instances of models and voices at once, before a list grows. The default is 4,096 and 64 |
-	## | `stream` | the cells of a large world and its `Zone`. `from`: write `Kit.workers(lanes!)` for cells that workers make, where `lanes!` opens the workers and gives their ports, or `Kit.land(Vale.vale)` for a land that the plugin `assets` baked. `seed`: of the world, for the workers. `ground`: write `Kit.ground` with the config of `Terrain`, and call `Show.terrain` |
+	## | `stream` | the cells of a large world and its `Zone`. `from`: write `Kit.workers(lanes!)` for cells that workers make, where `lanes!` opens the workers and gives their ports, or `Kit.land(Vale.vale)` for a land that the plugin `assets` baked. `seed`: of the world, for the workers. Another seed makes another world, and the old cells go at once. `looks`: write it in place of `seed` when the number changes only how the cells look, such as snow or a season. Each cell then stays in the picture until its new one is here. No step may read what differs. `ground`: write `Kit.ground` with the config of `Terrain`, and call `Show.terrain` |
 	## | `troops` | write `Kit.troops({ figures: 4096, fallen: 8192 })` for crowds of animated figures, and call `Show.troops` and `Show.fallen` |
 	## | `net` | `RoccoNet.part` with the room of a match with other players. `Kit.online!` in `init!` then keeps its line to the relay |
 	Spec(w, a, ev, c) : {
@@ -198,7 +198,7 @@ Kit(w, a, ev, c) := {
 		passes ?: w, Encoder, Kit.Eye -> (w, Encoder),
 		contexts ?: Mapper(a), Controls -> Mapper(a),
 		room ?: { models : U64, voices : U64 },
-		stream ?: { cells : Cells.Config, zone : w -> Zone, seed ?: w -> U64, from : Kit.CellSource(Kit(w, a, ev, c)), ground ?: Kit.GroundPart(Kit(w, a, ev, c)) },
+		stream ?: { cells : Cells.Config, zone : w -> Zone, seed ?: w -> U64, looks ?: w -> U64, from : Kit.CellSource(Kit(w, a, ev, c)), ground ?: Kit.GroundPart(Kit(w, a, ev, c)) },
 		troops ?: Kit.TroopsPart(Kit(w, a, ev, c)),
 		live ?: [Off, On(Kit.LivePart(w, a, ev, c))],
 		net ?: RoccoNet.Part(w),
@@ -713,7 +713,11 @@ seed_of = |spec, world|
 		Ok(s) =>
 			match s.?seed {
 				Ok(seed) => seed(world)
-				Err(MissingField) => 0
+				Err(MissingField) =>
+					match s.?looks {
+						Ok(looks) => looks(world)
+						Err(MissingField) => 0
+					}
 			}
 		Err(MissingField) => 0
 	}
@@ -731,7 +735,11 @@ streamed = |spec, land, cells, enc, world, stage, extra, i|
 				Err(MissingField) => looked.take(i.mail, stage.turn(), |same, _, _| same)
 			}
 			(land1, filled, stage2) = (s.from.take)(land, taken, extra, stage1)
-			(asked, enc1) = filled.ask(enc, seed_of(spec, world))
+			kept = match s.?looks {
+				Ok(looks) => filled.renew(looks(world))
+				Err(MissingField) => filled
+			}
+			(asked, enc1) = kept.ask(enc, seed_of(spec, world))
 			(land1, asked, enc1, stage2)
 		}
 		Err(MissingField) => (land, cells, enc, stage.turn())

@@ -13,6 +13,7 @@ Games of [rocconstein](https://github.com/Karakatiza666/rocconstein) on Boink.
 - Android: `FRAME_TIMES=1` of `apk.sh` writes the times of the frames of a game to the log, also in a release APK: the turn, the commands, the wait for the window and each render pass on the GPU. Another app has no report.
 - `GpuDevice.TextureUsage` has `Transient`, for a depth texture or a picture with 4 samples that no pass keeps. On a phone it takes no memory: 68 MB less for a game with a full screen on a Pixel 8 Pro.
 - A web page of a game preloads the add-ons of its load and the index of its asset packs.
+- `rocco`: `stream` of `Kit.Spec` has `looks` in place of `seed` for a number that changes only how the cells look, such as snow. Each cell stays in the picture until its new one is here.
 - `rocco`: `RoccoAssets.To` has an optional `open!`, for a tool that loads the packs of another app.
 - `Frame.tell!` takes a `Cmd` too, so a component sends a text to the game with `<boink:effect do>`.
 - `rocco`: the function `view` of `Kit.Spec` runs once in each frame, for what one player sees and does with no step, such as a camera and a selection.
