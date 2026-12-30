@@ -1,5 +1,12 @@
 ## Unreleased
 
+### macOS: tint and fonts
+
+- `tint` colours a `button`, `link`, `checkbox`, `radio`, `slider`, `segmented` and `meter`.
+- `design` has `Rounded` and `Serif`, and `button`, `link` and `text-field` take it too.
+- `face={Packaged("Name")}` shows text in a font file of the app's `assets/fonts/`. The macOS platform links `CoreText`.
+- `design={MonospacedDigits}` on a `text-area` now makes only the digits monospaced, as it does on a `text`.
+
 ### macOS: dialogs and sheets
 
 - `<dialog>` (an NSAlert on its window, with `title`, `style`, `text` and 1 to 3 `button`) and `<sheet>` (a sheet window with any content) are up while they are mounted. Return, Escape and Mod+Period work, and the ones on one window wait in mount order. boink gives the warning CHILD COUNT for a written dialog with another number of buttons. [Dialogs and sheets](site/content/macos/dialogs.md).

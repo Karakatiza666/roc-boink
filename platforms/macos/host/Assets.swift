@@ -2,6 +2,7 @@
 // Assets: the files an app ships in its `assets/` directory, found by name.
 
 import AppKit
+import CoreText
 
 // MARK: - Finding an asset
 
@@ -90,6 +91,38 @@ enum Assets {
     private static func kind(_ path: String) -> UInt16 {
         var info = stat()
         return stat(path, &info) == 0 ? info.st_mode & 0o170000 : 0
+    }
+}
+
+// MARK: - Fonts
+
+extension Assets {
+    /// Registers every TTF and OTF file of `assets/fonts/` for this process, at the first
+    /// `face` the app shows.
+    private static let registeredFonts: Void = {
+        guard let directory else { return }
+        let folder = "\(directory)/fonts"
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? [] {
+            let lower = name.lowercased()
+            guard lower.hasSuffix(".ttf") || lower.hasSuffix(".otf") else { continue }
+            let url = NSURL(fileURLWithPath: "\(folder)/\(name)") as CFURL
+            if !CTFontManagerRegisterFontsForURL(url, .process, nil) {
+                fputs("boink-macos: Core Text does not register the font file assets/fonts/\(name)\n", __stderrp)
+            }
+        }
+    }()
+
+    private static var unknownFonts: Set<String> = []
+
+    /// The font of the PostScript name `name` among the app's and the system's, or nil (logged
+    /// once for a name).
+    static func font(_ name: String, size: CGFloat) -> NSFont? {
+        _ = registeredFonts
+        if let font = NSFont(name: name, size: size) { return font }
+        if unknownFonts.insert(name).inserted {
+            fputs("boink-macos: no font has the PostScript name \"\(name)\" (a face of assets/fonts/): the system font is used\n", __stderrp)
+        }
+        return nil
     }
 }
 

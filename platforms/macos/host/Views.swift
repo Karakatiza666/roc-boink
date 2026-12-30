@@ -253,9 +253,9 @@ extension Host {
             }
             view = scroll
         case "ui-checkbox":
-            view = NSButton(checkboxWithTitle: "", target: self, action: #selector(toggled(_:)))
+            view = ToggleButton(checkboxWithTitle: "", target: self, action: #selector(toggled(_:)))
         case "ui-radio":
-            view = NSButton(radioButtonWithTitle: "", target: self, action: #selector(radioPicked(_:)))
+            view = ToggleButton(radioButtonWithTitle: "", target: self, action: #selector(radioPicked(_:)))
         case "ui-slider":
             let slider = NSSlider(value: 0, minValue: 0, maxValue: 100, target: self, action: #selector(slid(_:)))
             slider.isContinuous = true
@@ -372,7 +372,7 @@ extension Host {
     /// a batch that only sets these needs a display, not a layout pass.
     static func paintOnly(_ name: String) -> Bool {
         switch name {
-        case "fill", "border", "radius", "color", "shadow", "material", "gradient": return true
+        case "fill", "border", "radius", "color", "tint", "shadow", "material", "gradient": return true
         // A name or a tooltip is not drawn at all.
         case "aria-label", "tooltip": return true
         // The invalid look is a border and a flag (FM11).
@@ -490,7 +490,8 @@ extension Host {
             surface.insets = [e.top, e.left, e.bottom, e.right]
         // Text
         case (let label as NSTextField, "text-style"), (let label as NSTextField, "font-size"),
-             (let label as NSTextField, "weight"), (let label as NSTextField, "design"):
+             (let label as NSTextField, "weight"), (let label as NSTextField, "design"),
+             (let label as NSTextField, "face"):
             label.font = Host.font(n.attrs)
         case (let label as NSTextField, "color"):
             label.textColor = Host.color(value ?? "label")
@@ -552,10 +553,6 @@ extension Host {
                 text.string = value ?? ""
                 applySelection(n)
             }
-        case (let scroll as NSScrollView, "design") where n.name == "ui-text-area":
-            let size = NSFont.systemFontSize
-            (scroll.documentView as? NSTextView)?.font = (value ?? "proportional") == "proportional"
-                ? .systemFont(ofSize: size) : .monospacedSystemFont(ofSize: size, weight: .regular)
         // The accessible name (AXDescription: `accessibilityLabel`, NSAccessibilityProtocols.h).
         // A single-celled control is no element of its own ("NSControls are ignored when they
         // are single-celled", NSAccessibility.h `accessibilityIsIgnored`): its cell, which
@@ -615,6 +612,8 @@ extension Host {
             button.title = value ?? ""
         case (let button as NSButton, "bezel"):
             setBezel(button, value ?? "push")
+            // Which part a `tint` colours depends on the bezel.
+            applyTint(button, n.attrs["tint"])
         case (let button as NSButton, "role"):
             setRole(button, n, value ?? "normal")
         case (let button as NSButton, "submit"):
@@ -635,7 +634,7 @@ extension Host {
         case (let control as NSControl, "size"):
             let size = Host.controlSize(value ?? "regular")
             control.controlSize = size
-            if !(control is NSSlider) { control.font = .systemFont(ofSize: NSFont.systemFontSize(for: size)) }
+            if !(control is NSSlider) { control.font = Host.controlFont(n.attrs) }
         case (let control as NSControl, "enabled"):
             // A field that goes disabled commits its composition first.
             if value == "false" { commitComposition(of: n) }
@@ -774,6 +773,8 @@ extension Host {
         let base = NSFont.preferredFont(forTextStyle: textStyle(styleWord))
         let sizeWord = attrs["font-size"] ?? "standard"
         let size = sizeWord == "standard" ? base.pointSize : points(sizeWord, "font-size")
+        // A packaged face is one face of one weight: `design` and `weight` do not change it.
+        if let font = packagedFont(attrs["face"], size: size) { return font }
         let weightWord = attrs["weight"] ?? "standard"
         let design = attrs["design"] ?? "proportional"
         if weightWord == "standard" && design == "proportional" && sizeWord == "standard" { return base }
@@ -788,12 +789,7 @@ extension Host {
         case "heavy": weight = .heavy
         default: fatal("weight \(weightWord) is not in the grammar")
         }
-        switch design {
-        case "proportional": return .systemFont(ofSize: size, weight: weight)
-        case "monospaced-digits": return .monospacedDigitSystemFont(ofSize: size, weight: weight)
-        case "monospaced": return .monospacedSystemFont(ofSize: size, weight: weight)
-        default: fatal("design \(design) is not proportional, monospaced-digits or monospaced")
-        }
+        return systemFont(design: design, size: size, weight: weight)
     }
 
     static func textAlignment(_ word: String) -> NSTextAlignment {

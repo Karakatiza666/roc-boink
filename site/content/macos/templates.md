@@ -51,6 +51,8 @@ Attributes with braces take Roc values, and the compiler checks their types. Eve
 | `color`, `fill` | System colors such as `Label`, `SecondaryLabel`, `Accent`, or `Adaptive({ light, dark })` |
 | `border` | On a `box`: `Line({ color, width })`, `Dashed({ color, width })`, `Sides({ color, width, top, leading, bottom, trailing })` or `NoBorder` |
 | `shadow`, `material`, `gradient` | On a `box`: see [Box looks](#box-looks) |
+| `tint` | A color of a control: see [Tint and fonts](#tint-and-fonts) |
+| `design`, `face` | The font: see [Tint and fonts](#tint-and-fonts) |
 | `secure` | On a `text-field`: no value, or a `Bool` in braces. The text is hidden |
 | `autofill` | On a `text-field`: `Username`, `Password`, `NewPassword`, `OneTimeCode`, `Email`, `Name`, `Phone` |
 | `min`, `max`, `step` | On a `slider` and a `stepper`: whole numbers. A `slider` with a `step` takes only the values `min`, `min` + `step`, ... |
@@ -74,6 +76,32 @@ Attributes with braces take Roc values, and the compiler checks their types. Eve
 | `shadow` | `Soft`, `Raised`, `NoShadow`, or `Custom({ color, radius, x, y, opacity })`. `y` goes down. A shadow takes no room |
 | `material` | `Sidebar`, `Menu`, `Popover`, `HudWindow`, `HeaderView`, `ContentBackground`, `UnderWindowBackground` or `NoMaterial`. The system material is behind the content |
 | `gradient` | `Linear({ from, to, angle })` or `NoGradient`. It draws over `fill`. `angle` is in degrees: `0` goes up, `90` goes to the trailing side |
+
+### Tint and fonts
+
+```boink
+<button tint={Green}>Go</button>
+<text design={Rounded}>12:30</text>
+<text face={Packaged("NotoSans-Regular")} font-size={Fixed(15)}>Hello</text>
+```
+
+| Element | `tint` colours |
+|---|---|
+| `button` | The bezel, or the title and symbol of a button with no bezel |
+| `checkbox`, `radio` | The mark |
+| `segmented` | The selected segment |
+| `slider` | The track |
+| `link` | The text |
+| `meter` | The level. The `low` and `high` colors stay |
+
+AppKit has no color for a `switch`, a `stepper` or a `progress` bar, so they take no `tint`.
+
+| Attribute | Elements | Values |
+|---|---|---|
+| `design` | `text`, `text-field`, `text-area`, `button`, `link` | `Proportional`, `MonospacedDigits`, `Monospaced`, `Rounded`, `Serif` |
+| `face` | The same | `System`, or `Packaged(name)` |
+
+`Packaged(name)` takes the PostScript name of a font. Put the TTF or OTF file in the app's `assets/fonts/`, with its license. `boink bundle` copies it into the app. A face has one weight, so `design` and `weight` do not change it. If no font has the name, the app shows the system font and writes one line to the log.
 
 ### Passwords
 
