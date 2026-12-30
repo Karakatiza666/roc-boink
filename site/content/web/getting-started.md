@@ -1,8 +1,8 @@
 ---
-description: "Install boink and Roc, make a web app, see an edit appear in the browser, and build the site."
+description: "Install boink and Roc, create a web app, see your edits apply live in the browser, and build a static site."
 ---
 
-A web app of Boink is one WebAssembly program and a directory of static files. `boink` makes both. You need two programs: `boink`, which compiles templates and runs the tools, and `roc`, the compiler of the language. You do not need Node.js or a bundler, and there is no JavaScript to write.
+A Boink web app compiles to a single WebAssembly module, served along with a directory of static files, and `boink` builds both. You need two programs: `boink`, which compiles templates and runs the development tools, and `roc`, the Roc compiler. You need neither Node.js nor a bundler, and you write no JavaScript.
 
 ## Install
 
@@ -12,9 +12,9 @@ On Linux (x64 and arm64), macOS on Apple silicon and Windows (x64), install `boi
 tln tool install Karakatiza666/roc-boink/boink@0.0.9 --roc pinned
 ```
 
-Write `/boink` after the name of the repository, because without it the tool gets the name `roc-boink`. `--roc pinned` builds boink with the version of Roc that the release was tested with.
+Write `/boink` after the repository name, otherwise the tool is installed as `roc-boink`. The `--roc pinned` flag builds boink with the Roc version that the release was tested with.
 
-Then get that version of [Roc](https://github.com/roc-lang/roc/releases), `nightly-2026-12-16`, and put it on your `PATH`. You can also give its path to a command with `--roc=<path>`.
+Then get that version of [Roc](https://github.com/roc-lang/roc/releases), `nightly-2026-12-16`, and put it on your `PATH`, or pass its location to a command with `--roc=<path>`.
 
 ## Make an app
 
@@ -24,19 +24,19 @@ cd my-app
 boink dev app.roc
 ```
 
-Open the address that `boink dev` prints. It is `http://127.0.0.1:8788/` when that port is free. You see a counter with two buttons.
+Open the address that `boink dev` prints, which is `http://127.0.0.1:8788/` when that port is free. You see a counter with two buttons.
 
-For an app with URLs, write `boink new my-site --routes`. Then each directory in `routes/` with a `Page.boink` is a page. See [Routing](/docs/boink/routing).
+For an app with URL routing, run `boink new my-site --routes`. Each directory in `routes/` that has a `Page.boink` is then a page. See [Routing](/docs/boink/routing).
 
 ## Look inside
 
 | File | What it is |
 |---|---|
-| `Counter.boink` | The view and its data. You work here |
-| `app.roc` | Names the web platform and the packages, and connects the view to them |
-| `.gitignore` | Leaves out `.boink/`, where boink keeps its generated files, and `dist/` |
+| `Counter.boink` | The view and its data. This is where you work |
+| `app.roc` | Names the web platform and the packages, and wires the view to them |
+| `.gitignore` | Excludes `.boink/`, where boink keeps its generated files, and `dist/` |
 
-`Counter.boink` has a script and one root element:
+`Counter.boink` consists of a script and one root element:
 
 ```boink Counter.boink
 <script lang="roc">
@@ -55,16 +55,16 @@ init! = |_args, _ctx| { count: 0 }
 </div>
 ```
 
-The elements are the HTML elements, with their usual attributes. A handler is `on` and the name of the event. Put CSS files, images and your own `index.html` in the directory `www/` beside `app.roc`. See [Assets and index.html](/docs/web/assets).
+The elements are the standard HTML elements, with their usual attributes. An event handler attribute is `on` followed by the name of the event. Put CSS files, images and your own `index.html` in the `www/` directory beside `app.roc`. See [Assets and index.html](/docs/web/assets).
 
 ## Change something
 
 Leave `boink dev` running. Press the plus button a few times, then edit `Counter.boink`:
 
-1. Write `<p>Clicks so far</p>` before the first button, and save. The page changes at once, because markup needs no build.
-2. Change `count + 1` to `count + 10`, and save. This is code, so boink builds the app again. Your number is still there.
+1. Add `<p>Clicks so far</p>` before the first button, and save. The page changes immediately, because a markup change needs no build.
+2. Change `count + 1` to `count + 10`, and save. This is a code change, so boink rebuilds the app, and your count is preserved.
 
-When you make a mistake, boink shows the error with its line in the `.boink` file. See [Dev mode](/docs/web/dev-mode).
+When you make a mistake, boink reports the error at its line in the `.boink` file. See [Dev mode](/docs/web/dev-mode).
 
 ## Check, test and build
 
@@ -74,11 +74,11 @@ boink test app.roc
 boink build app.roc
 ```
 
-`check` finds type errors. `test` runs the `expect` lines of your modules. `build` writes a site.
+`check` reports type errors, `test` runs the `expect`s in your modules, and `build` produces a deployable site.
 
 ## Build the site
 
-`boink build` writes the directory `dist/`, which any static host can serve. To try it:
+`boink build` writes the site to the `dist/` directory, which any static host can serve. To try it locally:
 
 ```sh
 python3 -m http.server -d dist 8080
@@ -86,18 +86,18 @@ python3 -m http.server -d dist 8080
 
 | Path | What it is |
 |---|---|
-| `index.html`, `404.html` | The page that starts the app |
-| `_boink/` | The program, the runtime and `boot.js`, which starts them |
-| Everything from `www/` | Your files, as they are |
+| `index.html`, `404.html` | The page that loads the app |
+| `_boink/` | The compiled app, the runtime, and `boot.js`, which starts them |
+| Everything from `www/` | Your files, copied unchanged |
 
-The names in `_boink/` carry a hash of the content, except `boot.js`. So a browser may keep these files for a long time, and a new version never mixes with an old one.
+Except for `boot.js`, the file names in `_boink/` include a hash of their content. A browser can therefore cache these files for a long time, and a new version never mixes with an old one.
 
 > [!NOTE]
-> Your web host must send `.js` files as `text/javascript` and `.wasm` files as `application/wasm`.
+> Your web host must serve `.js` files as `text/javascript` and `.wasm` files as `application/wasm`.
 
 ## What the browser needs
 
-Every current browser can run an app that has no [tasks](/docs/boink/tasks), such as the counter. An app that sends HTTP or waits in a task needs JSPI (JavaScript Promise Integration), a way for WebAssembly to wait for JavaScript:
+Every current browser can run an app that has no [tasks](/docs/boink/tasks), such as the counter. An app that sends HTTP requests or waits in a task needs JSPI (JavaScript Promise Integration), which lets WebAssembly suspend while JavaScript completes an async operation:
 
 - Chrome and Edge 137 or later
 - Firefox 153 or later
@@ -107,8 +107,8 @@ In an older browser such an app does not start.
 
 ## Next steps
 
-- [`.boink` files](/docs/boink/boink-files) describes what a script contains and what other files can use.
+- [`.boink` files](/docs/boink/boink-files) describes what a script contains and what it exposes to other files.
 - [Editors](/docs/boink/editors) sets up VS Code or Zed.
-- [The tutorial](/tutorial/basics/hello) teaches one idea at a time.
-- The page that `boink build` writes starts empty, and the program draws it in the browser. To have the text there before the program runs, use [static export](/docs/web/static-export) or [server rendering](/docs/web/ssr).
-- [Release build](/docs/web/release) has the options of a build and the headers of a host, and [One HTML file](/docs/web/single-file) puts the whole app in a file that you can send.
+- [The tutorial](/tutorial/basics/hello) teaches one concept at a time.
+- The page that `boink build` writes starts empty, and the app renders it in the browser. To have the content in the HTML before the app runs, use [static export](/docs/web/static-export) or [server rendering](/docs/web/ssr).
+- [Release build](/docs/web/release) covers the build options and the headers that a host should send, and [One HTML file](/docs/web/single-file) packs the whole app into a single file that you can share.

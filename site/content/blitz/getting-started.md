@@ -1,22 +1,22 @@
 ---
-description: "Make a desktop app with Boink on Blitz, which draws HTML and CSS in a native window: what to install, your first window and the differences from the web."
+description: "Build a native desktop app with Boink on Blitz, which renders HTML and CSS in a native window: installation, your first window, and the differences from the web."
 ---
 
-On Blitz your app is a native program with its own window. You write the same `.boink` templates, HTML elements and CSS as for the web. [Blitz](https://github.com/DioxusLabs/blitz) draws them. There is no browser and no WebAssembly.
+On Blitz your app is a native program with its own window. You write the same `.boink` templates, HTML elements and CSS as for the web, and the [Blitz](https://github.com/DioxusLabs/blitz) rendering engine draws them, with no browser and no WebAssembly.
 
 ## Install
 
-You need two programs: `boink`, which compiles templates and runs the tools, and `roc`, the compiler of the language. On Linux (x64 and arm64) and Windows (x64), install `boink` with Talon 0.0.5 or later:
+You need two programs: `boink`, which compiles templates and runs the development tools, and `roc`, the Roc compiler. On Linux (x64 and arm64) and Windows (x64), install `boink` with Talon 0.0.5 or later:
 
 ```sh
 tln tool install Karakatiza666/roc-boink/boink@0.0.9 --roc pinned
 ```
 
-Write `/boink` after the name of the repository, because without it the tool gets the name `roc-boink`. `--roc pinned` builds boink with the version of Roc that the release was tested with.
+Write `/boink` after the repository name, otherwise the tool is installed as `roc-boink`. The `--roc pinned` flag builds boink with the Roc version that the release was tested with.
 
-Then get that version of [Roc](https://github.com/roc-lang/roc/releases), `nightly-2026-12-16`, and put it on your `PATH`. You can also give its path to a command with `--roc=<path>`. `boink new` downloads the list of the release files with `curl`.
+Then get that version of [Roc](https://github.com/roc-lang/roc/releases), `nightly-2026-12-16`, and put it on your `PATH`, or pass its location to a command with `--roc=<path>`. `boink new` uses `curl` to download the list of release files.
 
-A window also needs a graphics driver:
+Opening a window also requires a graphics driver:
 
 | System | Released platform | A window also needs |
 |---|---|---|
@@ -32,15 +32,15 @@ cd my-window
 boink dev app.roc
 ```
 
-A window opens with a counter. The directory has these files:
+A window opens with a counter. The project has these files:
 
 | File | What it is |
 |---|---|
-| `Counter.boink` | The view and its data. You work here |
-| `app.roc` | Names the Blitz platform and the packages, and connects the view to them |
-| `.gitignore` | Leaves out `.boink/`, where boink keeps its generated files |
+| `Counter.boink` | The view and its data. This is where you work |
+| `app.roc` | Names the Blitz platform and the packages, and wires the view to them |
+| `.gitignore` | Excludes `.boink/`, where boink keeps its generated files |
 
-You write the view as you write a web page:
+You write the view as you would write a web page:
 
 ```boink Counter.boink
 <script lang="roc">
@@ -59,16 +59,16 @@ init! = |_args, _ctx| { count: 0 }
 </div>
 ```
 
-The first argument of `init!` contains the arguments of the command line, one on each line. For an app with pages, add `--routes` to `boink new`. See [Routing](/docs/boink/routing).
+The first argument of `init!` holds the command-line arguments, one per line. For an app with multiple pages, add `--routes` to `boink new`. See [Routing](/docs/boink/routing).
 
 ## Change something
 
 Leave `boink dev` running. Press the plus button a few times, then edit `Counter.boink`:
 
-1. Write `<boink:title>Counter: {count}</boink:title>` before the first button, and save. The window gets a [title](/docs/boink/boink-title) at once, because markup needs no build.
-2. Change `count + 1` to `count + 10`, and save. This is code, so boink builds the app and starts it again. Your number is still there.
+1. Add `<boink:title>Counter: {count}</boink:title>` before the first button, and save. The window gets a [title](/docs/boink/boink-title) immediately, because a markup change needs no build.
+2. Change `count + 1` to `count + 10`, and save. This is a code change, so boink rebuilds and restarts the app, and your count is preserved.
 
-When you make a mistake, boink shows the error with its line in the `.boink` file. See [Dev mode](/docs/blitz/dev-mode).
+When you make a mistake, boink reports the error at its line in the `.boink` file. See [Dev mode](/docs/blitz/dev-mode).
 
 ## Check, test and build
 
@@ -78,7 +78,7 @@ boink test app.roc
 boink build --output=my-window app.roc
 ```
 
-`check` finds type errors. `test` runs the `expect` lines of your modules, and needs no display. `build` writes the program. To give it to other people, see [Release bundle](/docs/blitz/release).
+`check` reports type errors. `test` runs the `expect`s in your modules, and needs no display. `build` writes the executable. To distribute it, see [Release bundle](/docs/blitz/release).
 
 ## What differs from the web
 

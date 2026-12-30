@@ -1,8 +1,8 @@
 ---
-description: "A .boink file contains a script, markup and styles, and it declares what other files can use from it."
+description: "A .boink file is a single-file component: a script, markup and styles, with an explicit set of what other files can use."
 ---
 
-A `.boink` file contains one view with its code: a script in Roc, and markup. boink turns `Counter.boink` into the Roc module `Counter`, so the name of the file starts with a capital letter.
+A `.boink` file is a single-file component: one view together with its code, written as a Roc script and HTML-like markup. boink compiles `Counter.boink` into the Roc module `Counter`, so the file name starts with a capital letter.
 
 ## The parts of a file
 
@@ -32,9 +32,9 @@ init! = |_args, _ctx| { count: 0 }
 | Markup | Elements, [blocks](/docs/boink/if) such as `{#if}`, and Roc expressions in `{...}` |
 | `<style>` | CSS, inside the root element. On the web and Blitz only. See [CSS on the web](/docs/web/css) and [on Blitz](/docs/blitz/css) |
 
-The markup has one root element. Two elements side by side at the top are the error `ONE ROOT`. Put an element around them.
+The markup has one root element. Two sibling elements at the top level are the error `ONE ROOT`, so wrap them in an element.
 
-The script is plain Roc, so `import` works as usual. `import core.Ctx` imports a module of a package that `app.roc` names, and `import Card` imports the file `Card.boink` or `Card.roc` beside it.
+The script is plain Roc, so `import` works as usual. `import core.Ctx` imports a module of a package that `app.roc` names, and `import Card` imports `Card.boink` or `Card.roc` from the same directory.
 
 ## Kinds of file
 
@@ -46,7 +46,7 @@ The script is plain Roc, so `import` works as usual. `import core.Ctx` imports a
 
 ## Names that boink reads
 
-boink reads some names of a script from outside the file. Write them in the `<script>`. Other files can use them without a further declaration.
+boink reads certain names of a script from outside the file. Declare them in `<script>`, and other files can use them without further declaration.
 
 | File | Values | Types |
 |---|---|---|
@@ -58,11 +58,11 @@ boink reads some names of a script from outside the file. Write them in the `<sc
 
 To give the model type another name, write `<script lang="roc" model="State">`.
 
-A misspelled name, such as `gaurd` in a page, is a definition that nothing reads. boink warns with `NEAR NAME`.
+A misspelled name, such as `gaurd` in a page, is a definition that nothing reads, and boink warns with `NEAR NAME`.
 
 ## Share your own names
 
-Everything else in the `<script>` is private to the file. What another file needs goes in `<script public>`. This component puts the type of its data and a value of that type there:
+Everything else in `<script>` is private to the file. Put what other files need in `<script public>`. This component exposes the type of its data and a value of that type there:
 
 ```boink Card.boink
 <script lang="roc" component>
@@ -79,7 +79,7 @@ empty = |name| { name, count: 0 }
 <button onclick={|_| card.count = card.count + 1}>{card.name}: {card.count}</button>
 ```
 
-Another file writes the name of the module in front of each name:
+Another file qualifies each name with the module name:
 
 ```boink Shop.boink
 <script lang="roc">
@@ -97,14 +97,14 @@ init! = |_args, _ctx| { tea: Card.empty("Tea") }
 </main>
 ```
 
-Inside `Card.boink`, both script blocks and the markup use these names with no prefix. One name cannot be in both blocks (`NAME CLASH`).
+Inside `Card.boink`, both script blocks and the markup use these names without a prefix. A name cannot be defined in both blocks (`NAME CLASH`).
 
 ## See the Roc code
 
-`boink emit` prints the Roc module that boink makes from a file. You do not need it to write an app.
+`boink emit` prints the Roc module that boink generates from a file. You do not need it to write an app:
 
 ```sh
 boink emit Counter.boink
 ```
 
-`boink dev`, `check`, `build` and `test` do this step for you.
+`boink dev`, `check`, `build` and `test` run this step for you.

@@ -50,7 +50,7 @@ xcrun notarytool submit Notes.zip --keychain-profile PROFILE --wait
 xcrun stapler staple Notes.app
 ```
 
-Store your Apple account once with `xcrun notarytool store-credentials PROFILE`. Nobody has run `boink bundle` or these steps on a Mac yet.
+Store your Apple account once with `xcrun notarytool store-credentials PROFILE`. CI runs `boink bundle` on a Mac, but nobody has run these notarization steps yet.
 
 ## GPU apps
 

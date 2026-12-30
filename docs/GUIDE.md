@@ -3214,7 +3214,7 @@ xcrun notarytool submit Notes.zip --keychain-profile PROFILE --wait
 xcrun stapler staple Notes.app
 ```
 
-`xcrun notarytool store-credentials PROFILE` stores your Apple account under the name `PROFILE` once. `stapler` attaches Apple's ticket to the app, so make the archive that you give to others after that step. `boink bundle` and these steps have not been run on a Mac yet.
+`xcrun notarytool store-credentials PROFILE` stores your Apple account under the name `PROFILE` once. `stapler` attaches Apple's ticket to the app, so make the archive that you give to others after that step. CI runs `boink bundle` on a Mac, but these notarization steps have not been run yet.
 
 ## An iOS app
 

@@ -1,43 +1,43 @@
 ---
-description: "Run boink dev for a web app, and learn about the server, what each kind of change does to the open page and errors."
+description: "Run boink dev for a web app: the dev server, how each kind of change updates the open page, and how errors are shown."
 ---
 
-`boink dev` builds your app, serves it and sends each change to the open page. It needs only `boink` and `roc`.
+`boink dev` builds your app, serves it and pushes every change to the open page. It needs only `boink` and `roc`.
 
 ```sh
 boink dev app.roc
 ```
 
-boink prints the address at once. It is `http://127.0.0.1:8788/` by default. When port 8788 is in use, boink takes the next free one, up to 8807, and reports it. To open a route first, give it after `--`, and use `--port=9000` for another port:
+boink prints the address immediately, `http://127.0.0.1:8788/` by default. When port 8788 is in use, boink takes the next free one, up to 8807, and prints it. To open a specific route first, pass it after `--`, and use `--port=9000` to choose another port:
 
 ```sh
 boink dev --port=9000 app.roc -- /about
 ```
 
-A port that you name with `--port` must be free. If it is not free, the command stops with `port 9000 is already in use`.
+A port that you choose with `--port` must be free, otherwise the command stops with `port 9000 is already in use`.
 
-Press Ctrl-C to stop. For the flags of the command, see [The boink command](/docs/boink/command#dev). In your [editor](/docs/boink/editors), `boink lsp` shows the errors as you type.
+Press Ctrl-C to stop. For the flags of the command, see [The boink command](/docs/boink/command#dev). In your [editor](/docs/boink/editors), `boink lsp` shows errors as you type.
 
 ## What a change does
 
 | You change | The page |
 |---|---|
-| Markup | Takes the new markup at once. No build runs, and the model stays |
-| Code | Is loaded again after a build, with its model |
-| A file in `www/`, also in a subdirectory | Is loaded again, with no build |
-| The text of a file that a [plugin](/docs/boink/plugins) claims, such as Markdown | Takes it as markup |
-| Something that does not compile | Shows the report in a panel. The last good build keeps running |
+| Markup | Applies the new markup immediately. No build runs, and the model is preserved |
+| Code | Reloads after a rebuild, with its model restored |
+| A file in `www/`, including subdirectories | Reloads, with no build |
+| The text of a file that a [plugin](/docs/boink/plugins) claims, such as Markdown | Applies it like a markup change |
+| Something that does not compile | Shows the error report in an overlay panel, while the last good build keeps running |
 | The fix | Removes the panel |
 
-A path without a file extension gets the app's page, so the [routes](/docs/web/routing) work after a reload. The server answers byte range requests for `www/` files and the program, so a `<video>` can seek.
+A path without a file extension is served the app's page, so [routes](/docs/web/routing) keep working after a reload. The server answers byte range requests for `www/` files and the compiled app, so a `<video>` can seek.
 
-An app with [static export](/docs/web/static-export) behaves differently: each URL gets its own HTML file, and static text has its own rules.
+An app with [static export](/docs/web/static-export) behaves differently: each URL gets its own HTML file, and static text follows its own rules.
 
 ## How the model is kept
 
-After a code change the app gets the model that it had. boink saves the model as JSON text and reads it back after the build. When the new build cannot read the text, for example because a field has another name, the app starts with the model of `init!`.
+After a code change, boink restores the model that the app had: it serializes the model to JSON before the rebuild and parses it back afterwards. If the new build cannot parse it, for example because a field was renamed, the app starts with the model that `init!` returns.
 
-To save or read the model in your own way, write `keep` in `app.roc` and give it to `main`. This is what boink does without it:
+To serialize the model your own way, define `keep` in `app.roc` and pass it to `main`. This is the default behavior without it:
 
 ```roc app.roc
 main = App.{ init!, view, ops, keep }
@@ -49,12 +49,12 @@ keep = {
 }
 ```
 
-The second argument of `load` is the model of `init!`. With it you can keep only a part of the old model. A model with a type that has no JSON form needs its own `keep`, and boink names that type. A release build ignores `keep`.
+The second argument of `load` is the model that `init!` returns, so you can restore only a part of the old model. A model that contains a type with no JSON representation needs its own `keep`, and boink names that type. Release builds ignore `keep`.
 
-When the model is not kept, the page shows a notice with the reason.
+When the model cannot be restored, the page shows a notice with the reason.
 
 ## Who can reach it
 
-The server listens on `127.0.0.1` only. It answers when the `Host` header is `127.0.0.1`, `localhost` or `[::1]`, with any port, so a forwarded port of a container or of `ssh -L` works. Other names get 403, which stops another website from reading your dev server.
+The server listens on `127.0.0.1` only. It accepts requests whose `Host` header is `127.0.0.1`, `localhost` or `[::1]`, with any port, so a forwarded port from a container or `ssh -L` works. Any other host name gets a 403, which prevents other websites from reading your dev server.
 
-It sends no `Cross-Origin-Opener-Policy` or `Cross-Origin-Embedder-Policy` header. An app that needs `SharedArrayBuffer` needs these headers, so this server is not enough for it.
+The server sends no `Cross-Origin-Opener-Policy` or `Cross-Origin-Embedder-Policy` header. An app that uses `SharedArrayBuffer` needs these headers, so this server is not sufficient for it.
