@@ -1353,7 +1353,7 @@ fn sqliteAmalgamation(b: *std.Build, target: std.Build.ResolvedTarget, optimize:
     const dep = b.lazyDependency("sqlite_amalgamation", .{}) orelse return null;
     const mod = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true, .pic = true });
     mod.addCSourceFile(.{
-        .file = dep.path("sqlite-amalgamation-3550000/sqlite3.c"),
+        .file = dep.path("sqlite3.c"),
         .flags = &.{
             "-DSQLITE_THREADSAFE=1", // serialized, as the system library of Apple
             "-DSQLITE_DQS=0", // a double-quoted text is a name, never a string
