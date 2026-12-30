@@ -12,7 +12,7 @@
 # swap, a rebuild with the model kept, a compile error on the app, the fix, Ctrl-C, an app that runs already; times in the summary.
 # Job game: the devices, files, sounds, saves, texts, GPU and frame loop of a game (tests/ios/game_check.py); a commit message with
 # [only ios game] runs this job alone.
-# The job `games` plays dots and cove of rocconstein in the simulator. It runs only with [only ios games], and then alone.
+# The job `games` checks the sound of the app of `game`, then plays dots and cove of rocconstein in the simulator. It runs only with [only ios games], and then alone.
 name: ios
 on:
   push:
