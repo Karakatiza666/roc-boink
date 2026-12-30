@@ -128,4 +128,31 @@ A place is the index of the row in the list of the `{#each}`, so `Lazy.pick(item
 
 The spec step `(host select-rows "#ID" PLACE ...)` selects the places of the list `#ID` as the user does, places that are not mounted too. `(click ROW :mods "Shift")` and `(click ROW :mods "Primary")` are the Shift and Command clicks, `(dblclick ROW)` the double click.
 
+## Drag reorder
+
+`reorder` on a `list` lets the user drag rows to another place in the list. The app moves its items.
+
+```boink Order.boink
+<script lang="roc">
+import core.Input
+
+Model : { tasks : List(Str) }
+</script>
+
+<list aria-label="Tasks" selection={Multiple} reorder onreorder={|r| tasks = Input.apply_reorder(tasks, r)} opening-height={240}>
+	{#each tasks as t (t)}
+		<row><text>{t}</text></row>
+	{/each}
+</list>
+```
+
+| Attribute or event | On | Values |
+|---|---|---|
+| `reorder` | `list` | No value. The user can drag rows of this list |
+| `onreorder` | `list` | Gets an `Input.Reorder`, `{ from, to }`: the places dragged, and the place before which they go, both in the list before the move |
+
+A drag that begins on a selected row takes all selected rows. `Input.apply_reorder(items, r)` moves them and keeps their order. Use the list that the `{#each}` shows. If the app sorts the rows, keep the shown order and remove the sort, as `examples/macos/table` does. A row cannot go to another list.
+
+The spec step `(host drag-row "#ID" PLACE GAP)` drags the row at `PLACE` of the list `#ID` and drops it before the row at `GAP`. The row at `PLACE` must be mounted.
+
 To practice this in a small app, do the lesson [Lists](/tutorial/macos/lists).

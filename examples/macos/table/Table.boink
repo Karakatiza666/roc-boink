@@ -1,5 +1,6 @@
 <script lang="roc">
 import core.Ctx
+import core.Input
 import core.Lazy
 import macos.Mac
 
@@ -11,6 +12,9 @@ import macos.Mac
 # The selection (MC-S19): the list takes several selected rows. `onselectionchange` gives the
 # places of the selected rows; the app keeps their ids (`picked`) and each row shows
 # `selected` from them. A double click or Return on a row opens it (`onactivate`).
+#
+# The drag reorder (MC-S20): `reorder` lets the user drag the selected rows to another place.
+# The app keeps the order it shows with the move in it (`Input.apply_reorder`) and no sort.
 File : { id : U64, name : Str, size : U64, kind : Str }
 
 Model : { files : List(File), sort : Mac.SortState, chosen : Str, picked : List(U64), places : List(U64), opened : List(Str) }
@@ -69,6 +73,7 @@ init! = |_args, _ctx| { files: (1.U64..<301).iter().map(file).collect(), sort: N
 <vstack spacing={8} padding={All(16)} align={Fill}>
 	<text color={SecondaryLabel}>{sort_text(sort)}</text>
 	<text color={SecondaryLabel}>{if (chosen == "") "No file chosen" else "Chosen ${chosen}"}</text>
+	<text color={SecondaryLabel}>First {line(sorted(files, sort).take_first(5).map(|f| f.name))}</text>
 	<text color={SecondaryLabel}>Places {line(places.map(|p| p.to_str()))}</text>
 	<text color={SecondaryLabel}>Picked {line(files.keep_if(|f| picked.contains(f.id)).map(|f| f.name))}</text>
 	<text color={SecondaryLabel}>Opened {line(opened)}</text>
@@ -77,6 +82,10 @@ init! = |_args, _ctx| { files: (1.U64..<301).iter().map(file).collect(), sort: N
 		selection={Multiple} onselectionchange={|at| {
 			places = at
 			picked = Lazy.pick(sorted(files, sort), at).map(|f| f.id)
+		}}
+		reorder onreorder={|r| {
+			files = Input.apply_reorder(sorted(files, sort), r)
+			sort = NoSort
 		}}>
 		<column title="Name" width={AtLeast(160)} />
 		<column title="Size" width={Fixed(90)} text-align={Trailing} />

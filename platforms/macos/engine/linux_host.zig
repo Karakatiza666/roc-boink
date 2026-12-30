@@ -71,6 +71,8 @@
 //! `click` on a row selects it (`:mods "Shift"` and `"Primary"` too, `rowClick`), `dblclick`
 //! activates it, `press "Enter"` activates the selected rows of the last list clicked, and
 //! `host "select-rows" "#ID" PLACE...` selects places that need not be mounted.
+//! With `reorder` on a list, `host "drag-row" "#ID" PLACE GAP` drags the row at PLACE before
+//! the row at GAP (MC-S20, `dragRowStep`): `reorder` at the list.
 //!     reply ID STATUS "BODY"     the host's answer of HTTP request ID (`boink_engine_http_done`);
 //!                                an answer of a request not waited for any more is dropped
 //!     left                       the outro of every leaving block ended (LEAVE order):
@@ -5646,6 +5648,42 @@ fn selectRowsStep(s: *Sink, rest: []const []const u8) Bad!bool {
     return true;
 }
 
+/// `host "drag-row" "#ID" PLACE GAP` (MC-S20, Tables.swift): the user drags the row at PLACE of
+/// the list `id` and drops it before the row at GAP. The press selects the row unless it is
+/// selected, the drag takes all selected rows, and the list hears `reorder` with their places
+/// and GAP, both in the list before the move. False for another host line. The Spec.swift
+/// `dragRowStep` twin.
+fn dragRowStep(s: *Sink, rest: []const []const u8) Bad!bool {
+    if (rest.len != 4 or !std.mem.eql(u8, try text1(rest, 0), "drag-row")) return false;
+    const list = try specOne(s, .{ .by = .css, .name = "css", .arg = try text1(rest, 1), .nth = null });
+    if (!std.mem.eql(u8, s.node(list).name, "list")) return failf("{s} is not a list", .{s.node(list).name});
+    if (Sink.attrOf(s.node(list), "reorder") == null) return failf("the list has no reorder", .{});
+    const place = std.fmt.parseInt(u32, try text1(rest, 2), 10) catch return error.BadStep;
+    const gap = std.fmt.parseInt(u32, try text1(rest, 3), 10) catch return error.BadStep;
+    if (gap > placeCount(s, list)) return failf("the list has no place {d}", .{gap});
+    const row = rowAtPlace(s, list, place);
+    if (row == NONE) return failf("the list has no mounted row at place {d}", .{place});
+    const list_id: [2]u32 = .{ list, s.node(list).gen };
+    s.key_list = list_id;
+    s.resetCounts();
+    const pressed = [_]u32{place};
+    if (selectionMode(s.node(list)) != .none and !placeHas(s.tables.get(list).?.selected.items, place)) {
+        s.tables.getPtr(list).?.anchor = place;
+        try tellSelection(s, list, row, &pressed);
+    }
+    if (!alive(s, list_id) or s.route(list, "reorder") == null) return true;
+    const selected = s.tables.get(list).?.selected.items;
+    var word: std.ArrayList(u8) = .empty;
+    defer word.deinit(gpa);
+    for (if (placeHas(selected, place)) selected else &pressed, 0..) |p, i| {
+        if (i > 0) word.append(gpa, ' ') catch oom();
+        word.print(gpa, "{d}", .{p}) catch oom();
+    }
+    word.print(gpa, "\t{d}", .{gap}) catch oom();
+    try send(s, list, "reorder", word.items);
+    return true;
+}
+
 /// One step of a spec: the verbs of `Step.macos_runs`. A failed expect is `error.Failed`
 /// with its reason in REASON; a verb the runner does not read is `error.BadStep`.
 /// The counts of `expect-workers`, in the order of `boink_engine_test_workers`.
@@ -5827,6 +5865,7 @@ fn specAct(s: *Sink, w: []const []const u8) Bad!void {
         if (rest.len == 1 and eq(u8, try text1(rest, 0), "sim")) return;
         if (try selectionStep(s, rest)) return;
         if (try selectRowsStep(s, rest)) return;
+        if (try dragRowStep(s, rest)) return;
         if (rest.len == 3 and eq(u8, try text1(rest, 0), "expect") and eq(u8, try text1(rest, 1), "running")) {
             const want = std.fmt.parseInt(u64, try text1(rest, 2), 10) catch return error.BadStep;
             return expectNum("running tasks", boink_engine_test_tasks(), want);

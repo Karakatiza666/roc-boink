@@ -836,7 +836,8 @@ Step := [
 	## `expect running N` (the running tasks), the task layer's lines of DVUI,
 	## `expect fork-copies N` and `expect job-copies N` (the lists the job glue copied), and
 	## `select "#ID" A B` and `expect selection "#ID" A B` (a field's selection, in scalars),
-	## and `select-rows "#ID" PLACE...` (the rows of a list the user selects).
+	## `select-rows "#ID" PLACE...` (the rows of a list the user selects) and
+	## `drag-row "#ID" PLACE GAP` (a row the user drags before another).
 	macos_host : List(Str) -> Bool
 	macos_host = |words|
 		match words {
@@ -849,6 +850,8 @@ Step := [
 			["expect", "selection", _, a, b] => U64.from_str(a).is_ok() and U64.from_str(b).is_ok()
 			# MC-S19: the user selects rows of a list by place, mounted or not.
 			["select-rows", _, .. as places] => places.all(|p| U64.from_str(p).is_ok())
+			# MC-S20: the user drags a row of a list before another.
+			["drag-row", _, place, gap] => U64.from_str(place).is_ok() and U64.from_str(gap).is_ok()
 			_ => Bool.False
 		}
 
@@ -3895,4 +3898,5 @@ android_steps = |body| {
 # MC-S19: the macOS runner reads a double click and the places a user selects in a list.
 expect Step.macos_host(["select-rows", "#files", "0", "250"]) and Step.macos_host(["select-rows", "#files"])
 expect !Step.macos_host(["select-rows", "#files", "x"])
+expect Step.macos_host(["drag-row", "#files", "0", "3"]) and !Step.macos_host(["drag-row", "#files", "0"])
 expect Step.macos_runs(DblClick({ by: Css("row"), nth: Unique }))

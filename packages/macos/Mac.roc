@@ -1530,6 +1530,15 @@ Mac :: [].{
 	places : Str -> Input.Places
 	places = |word| word.split_on(" ").keep_oks(|p| U64.from_str(p))
 
+	## The `Input.Reorder` of a list's `onreorder` event: the places dragged with a space
+	## between two, a tab, and the place before which they go. Anything else moves nothing.
+	reorder_event : Str -> Input.Reorder
+	reorder_event = |word|
+		match word.split_on("\t") {
+			[from, to] => { from: Mac.places(from), to: U64.from_str(to) ?? 0 }
+			_ => { from: [], to: 0 }
+		}
+
 	## The wire word of a selection: `selection={{ start, end }}` of a text field or text
 	## area, in Unicode scalars.
 	selection_word : Input.TextSelection -> Str
@@ -2006,6 +2015,8 @@ expect Mac.sort_event("asc:0") == { column: 0, direction: Asc }
 expect [NoSelection, Single, Multiple].map(Mac.list_selection_word) == ["none", "single", "multiple"]
 expect Mac.places("0 5 250") == [0, 5, 250]
 expect Mac.places("") == []
+expect Mac.reorder_event("1 3\t0") == { from: [1, 3], to: 0 }
+expect Mac.reorder_event("") == { from: [], to: 0 }
 
 expect [Top, Bottom, Leading, Trailing].map(Mac.edge_word) == ["top", "bottom", "leading", "trailing"]
 

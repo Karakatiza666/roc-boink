@@ -319,7 +319,7 @@ A `form-grid` puts its rows in shared columns. Each `form-row` is one row, and i
 
 A `list` with `column` children is a table with a header. The children of each `row` are its cells, one for each column in order. A click on a sortable header sends `sort` with an `Input.SortEvent`, and `sort={Mac.SortState}` shows the arrow. See [Tables with columns](/docs/macos/lazy-lists#tables-with-columns).
 
-`selection={Multiple}` on a `list` lets the user select several rows. `onselectionchange` gives their places, and `selected={Bool}` on each `row` shows the app's selection. A double click or Return sends `activate` to a row. See [Selection](/docs/macos/lazy-lists#selection).
+`selection={Multiple}` on a `list` lets the user select several rows. `onselectionchange` gives their places, and `selected={Bool}` on each `row` shows the app's selection. A double click or Return sends `activate` to a row. See [Selection](/docs/macos/lazy-lists#selection). With `reorder` the user drags rows, and `onreorder` gives the move. See [Drag reorder](/docs/macos/lazy-lists#drag-reorder).
 
 ## Binds
 

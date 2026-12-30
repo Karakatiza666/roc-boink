@@ -39,7 +39,8 @@ import BoinkEngine
 /// table's selection only where a row's `selected` differs from it. A user change sends `select`
 /// to the row the table names (`selectedRow`) and `selectionchange` to the list with the places
 /// of all selected rows, from 0 (`places(ofRows:)`). A double click or Return sends `activate`
-/// to the rows (`activate(rows:)`). An outline and tiles (S21, S22) are to take the same model:
+/// to the rows (`activate(rows:)`). With `reorder` on the list the user drags rows to another
+/// place (MC-S20, Tables.swift). An outline and tiles (S21, S22) are to take the same model:
 /// the words of `selection`, `selected` and the events, with their own view's row indices.
 final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
     static let bulkLimit = 64
@@ -105,7 +106,7 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
     /// The row count the table was last told.
     private var shownTotal = 0
     /// The list element, which hears the `scroll` event.
-    private weak var owner: Node?
+    private(set) weak var owner: Node?
     /// The report last sent, so the same one is not sent again.
     private var reportQueued = false
     /// A row the user selected outside the mounted ones: selected for the
@@ -130,6 +131,9 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
     var usesSelected = false
     /// The table row of the last click without Shift: where a Shift click's range starts.
     private var anchorRow: Int?
+    /// The rows of the drag in progress (MC-S20), each with the node it showed when the drag
+    /// began (nil: a placeholder).
+    var dragged: [(row: Int, node: Node?)] = []
 
     init(host: Host) {
         self.host = host
@@ -468,6 +472,7 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
     func finish(_ owner: Node) {
         self.owner = owner
         syncColumns(owner)
+        takesDrags(owner.attrs["reorder"] != nil)
         applySelectionMode(owner.attrs["selection"])
         // A list made in this batch had no `inserted` calls: its mount is a reload, which
         // finds the LAZY record of a lazy list.
@@ -865,6 +870,10 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
         }
         return places
     }
+
+    /// The place before which the gap above table row `row` is: the rows above it that do not
+    /// wait for their outro.
+    func place(ofGap row: Int) -> Int { row - leavingRows().filter { $0 < row }.count }
 
     /// The table row of `place`.
     func row(ofPlace place: Int) -> Int {

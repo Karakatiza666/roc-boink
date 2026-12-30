@@ -4,9 +4,12 @@
 // for each column in template order. `ColumnWidths` and `ColumnHeader` are upstream's
 // `host/elements/ColumnWidths.swift` and `host/elements/ColumnHeader.swift`.
 //
-// Later steps hook in here: the selection model (S19, done) on `ListBox` (Lists.swift), drag reorder
-// (S20) as the table's drag source in `ListBox`, an outline (S21) and tiles (S22) as views of
-// their own that take `TableColumns` and `ColumnWidths` for their columns.
+// The drag reorder of rows (step MC-S20), at the end of this file, is upstream's
+// `host/elements/RowDrag.swift` for the rows of one list.
+//
+// Later steps hook in here: the selection model (S19, done) on `ListBox` (Lists.swift), an outline
+// (S21) and tiles (S22) as views of their own that take `TableColumns` and `ColumnWidths` for
+// their columns.
 
 import AppKit
 import BoinkEngine
@@ -38,7 +41,7 @@ extension Host {
             rowSelectedTouched(n, name)
             return true
         }
-        guard n.view is ListBox, ["sort", "autosave", "selection"].contains(name) else { return false }
+        guard n.view is ListBox, ["sort", "autosave", "selection", "reorder"].contains(name) else { return false }
         // `finish` reads them from the node, after the batch's columns.
         markChildren(n)
         return true
@@ -392,4 +395,75 @@ final class ColumnHeader: NSTableHeaderView {
     private static let strip: CGFloat = 0.28
     /// No grey of the strip in a light window is darker than this.
     private static let paper: CGFloat = 0.94
+}
+
+// MARK: - Drag reorder (MC-S20)
+
+/// What a dragged row puts on the pasteboard. The list keeps which rows the drag holds, so this
+/// says nothing, and no other app can take it.
+private final class LiftedRow: NSObject, NSPasteboardWriting {
+    static let type = NSPasteboard.PasteboardType("boink.row")
+
+    func writableTypes(for pasteboard: NSPasteboard) -> [NSPasteboard.PasteboardType] { [Self.type] }
+    func pasteboardPropertyList(forType type: NSPasteboard.PasteboardType) -> Any? { NSNumber(value: 0) }
+}
+
+/// AppKit follows the pointer and draws the line between rows; the list hears which rows the
+/// drag began with and where it ended, and sends `reorder` with both as places.
+extension ListBox {
+    /// The list has `reorder`: its rows can be dragged to another place in it.
+    var reorders: Bool { table.registeredDraggedTypes.contains(LiftedRow.type) }
+
+    func takesDrags(_ on: Bool) {
+        guard on != reorders else { return }
+        guard on else { return table.unregisterDraggedTypes() }
+        table.registerForDraggedTypes([LiftedRow.type])
+        table.setDraggingSourceOperationMask(.move, forLocal: true)
+        table.setDraggingSourceOperationMask([], forLocal: false)
+    }
+
+    func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> (any NSPasteboardWriting)? {
+        guard reorders, node(at: row)?.leaving != true else { return nil }
+        return LiftedRow()
+    }
+
+    func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession, willBeginAt point: NSPoint, forRowIndexes rows: IndexSet) {
+        dragBegan(rows)
+    }
+
+    /// The drag takes the table rows `rows`: all selected rows when it began on one of them.
+    func dragBegan(_ rows: IndexSet) {
+        dragged = rows.map { (row: $0, node: node(at: $0)) }
+    }
+
+    func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession, endedAt point: NSPoint, operation: NSDragOperation) {
+        dragged = []
+    }
+
+    /// Rows go to another place in their own list only.
+    private func takesRows(_ info: any NSDraggingInfo) -> Bool {
+        reorders && (info.draggingSource as? ListTable) === table
+    }
+
+    func tableView(_ tableView: NSTableView, validateDrop info: any NSDraggingInfo, proposedRow row: Int,
+                   proposedDropOperation operation: NSTableView.DropOperation) -> NSDragOperation {
+        guard takesRows(info) else { return [] }
+        if operation == .on {
+            // A drop goes between rows: above or below the row the pointer is on.
+            let isBelow = row >= 0 && table.convert(info.draggingLocation, from: nil).y > table.rect(ofRow: row).midY
+            table.setDropRow(row < 0 ? table.numberOfRows : isBelow ? row + 1 : row, dropOperation: .above)
+        }
+        return .move
+    }
+
+    func tableView(_ tableView: NSTableView, acceptDrop info: any NSDraggingInfo, row: Int, dropOperation: NSTableView.DropOperation) -> Bool {
+        guard takesRows(info), !host.applying, !halted, let owner else { return false }
+        // A batch during the drag that put other rows where the dragged ones were ends it.
+        guard dragged.allSatisfy({ node(at: $0.row) === $0.node }) else { return false }
+        let from = places(ofRows: IndexSet(dragged.map { $0.row }))
+        guard !from.isEmpty else { return false }
+        let word = from.map(String.init).joined(separator: " ")
+        host.dispatch("reorder", at: owner, text: "\(word)\t\(place(ofGap: row))")
+        return true
+    }
 }

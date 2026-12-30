@@ -1,5 +1,6 @@
 <script lang="roc">
 import core.Ctx
+import core.Input
 import macos.Mac
 
 # The table of the macOS schema: a `list` with `column` children. A static value is written
@@ -22,7 +23,8 @@ init! = |_args, _ctx| { names: ["a", "b"], sort: Sorted({ column: 0, direction: 
 	</list>
 	<!-- A table that is not lazy, with no sort. MC-S19: the selection in braces, the places
 	     of the selected rows (`Input.Places`), a row's `selected` and its activate. -->
-	<list sort={NoSort} selection={mode} onselectionchange={|places| picked = places}>
+	<!-- MC-S20: `reorder` and its event (`Input.Reorder`). -->
+	<list sort={NoSort} selection={mode} onselectionchange={|places| picked = places} reorder onreorder={|r| names = Input.apply_reorder(names, r)}>
 		<column title="One" />
 		{#each names as n, i (n)}
 			<row selected={picked.contains(i)} onactivate={|_| opened = n}><text>{n}</text></row>
