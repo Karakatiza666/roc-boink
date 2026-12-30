@@ -754,13 +754,15 @@ extension StepRun {
             throw fail("no request \"\(want)\"; the oldest one is \(String(decoding: UnsafeBufferPointer(start: r, count: len), as: UTF8.self))")
         case "host":
             // `host "sim"`: no record mode here (tasks run from their start); `host "expect" "running" "N"`;
-            // `host "expect" "fork-copies" "N"` and `"job-copies"`: lists the job glue copied (hostlib/jobs).
+            // `host "expect" "fork-copies" "N"` and `"job-copies"`: lists the job glue copied (hostlib/jobs);
+            // `"job-heaps"` and `"job-heap-bytes"`: the heaps of jobs and services (hostlib/jobs/heap.zig).
             let words = try (0..<rest.count).map { try text1(rest, $0) }
             if words == ["sim"] { return }
             if try selectionStep(words) { return }
             if try selectRowsStep(words) { return }
-            if words.count == 3, words[0] == "expect", words[1] == "fork-copies" || words[1] == "job-copies", let want = UInt64(words[2]) {
-                try expectNum(words[1], Int(boink_engine_test_copies(words[1] == "fork-copies" ? 0 : 1)), want)
+            let counters = ["fork-copies", "job-copies", "job-heaps", "job-heap-bytes"]
+            if words.count == 3, words[0] == "expect", let which = counters.firstIndex(of: words[1]), let want = UInt64(words[2]) {
+                try expectNum(words[1], Int(boink_engine_test_copies(UInt32(which))), want)
                 return
             }
             guard words.count == 3, words[0] == "expect", words[1] == "running", let want = UInt64(words[2]) else { throw Stop.bad }

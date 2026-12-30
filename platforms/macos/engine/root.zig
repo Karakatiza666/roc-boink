@@ -112,9 +112,11 @@ export fn roc_alloc(len: usize, alignment: usize) callconv(.c) *anyopaque {
     guard.enterHost();
     defer guard.leaveHost();
     // A `core.Worker` job (hostlib/jobs): the canary ran above; a stop or no memory leaves the job.
+    // Its heap (hostlib/jobs/heap.zig) when it has one, past its limit it is lost.
     if (jobs.onJob()) |t| {
         jobs.check(t);
         if (alignment > 16) jobs.lost(t, "roc_alloc: alignment > 16");
+        if (jobs.heapAlloc(t, len)) |p| return p;
         return malloc(len) orelse jobs.lost(t, "out of memory");
     }
     if (alignment > 16) fatal("roc_alloc: alignment > 16");
@@ -123,6 +125,8 @@ export fn roc_alloc(len: usize, alignment: usize) callconv(.c) *anyopaque {
 export fn roc_dealloc(p: *anyopaque, _: usize) callconv(.c) void {
     guard.enterHost();
     defer guard.leaveHost();
+    // A block of a job's heap: also the answer list of a job that ended, freed here.
+    if (jobs.heapFree(p)) return;
     free(p);
 }
 export fn roc_realloc(p: *anyopaque, n: usize, _: usize) callconv(.c) *anyopaque {
@@ -132,10 +136,9 @@ export fn roc_realloc(p: *anyopaque, n: usize, _: usize) callconv(.c) *anyopaque
     }
     guard.enterHost();
     defer guard.leaveHost();
-    if (jobs.onJob()) |t| {
-        jobs.check(t);
-        return realloc(p, n) orelse jobs.lost(t, "out of memory");
-    }
+    if (jobs.onJob()) |t| jobs.check(t);
+    if (jobs.heapRealloc(p, n, &malloc)) |m| return m.p;
+    if (jobs.onJob()) |t| return realloc(p, n) orelse jobs.lost(t, "out of memory");
     return realloc(p, n) orelse fatal("roc_realloc: out of memory");
 }
 export fn roc_dbg(b: [*]const u8, l: usize) callconv(.c) void {
@@ -817,8 +820,15 @@ fn testWorkerPool(n: u32) callconv(.c) void {
 }
 /// `host expect fork-copies N`, `host expect job-copies N`: the fork chunks and results (0) or
 /// the job answers (1) that the glue copied because they were not unique (perf-010 P13, F8).
+/// `host expect job-heaps N`, `host expect job-heap-bytes N`: the heaps of jobs and services
+/// that live (2) and the bytes of slabs they hold (3), hostlib/jobs/heap.zig (SV28).
 fn testCopies(which: u32) callconv(.c) u64 {
-    return if (which == 0) jobs.fork_copies.load(.monotonic) else jobs.job_copies.load(.monotonic);
+    return switch (which) {
+        0 => jobs.fork_copies.load(.monotonic),
+        1 => jobs.job_copies.load(.monotonic),
+        2 => jobs.heap.heaps.load(.monotonic),
+        else => jobs.heap.held_bytes.load(.monotonic),
+    };
 }
 /// `expect-workers`: limit, live, running, queued, started, answered, lost, stopped,
 /// timed out, dropped.

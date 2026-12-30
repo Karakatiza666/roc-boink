@@ -1175,6 +1175,8 @@ The Blitz spec host counts the same turns (platforms/blitz/host/src/framestats.r
 | `(host expect copies NAME [max] N)` | web, DVUI, Blitz | the bytes at the frame boundary since the last `frame-stats reset` (since the start if none) |
 | `(host service-stats reset)` | web, DVUI | zeroes the service step counts |
 | `(host expect service-stats NAME [max] N)` | web, DVUI | a service step count since the last `service-stats reset` |
+| `(host expect job-heaps N)` | macOS | the heaps of `core.Worker` jobs and services that live now, also those an answer keeps (hostlib/jobs/heap.zig) |
+| `(host expect job-heap-bytes N)` | macOS | the bytes of memory those heaps hold |
 
 | `state-lists` name | Value |
 | --- | --- |

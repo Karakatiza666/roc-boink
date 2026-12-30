@@ -12,7 +12,9 @@
 //! - **`roc_crashed`.** On a fiber: abandon the task (R14). On the main stack: fatal.
 //! - Job threads (`core.Worker`, hostlib/jobs): `roc_job` runs on them, so `live` and
 //!   `total` are atomic. In a job, an allocation is a stop point, a crash or a lack of memory
-//!   loses the job only, and `dbg` and `expect` write to standard error.
+//!   loses the job only, and `dbg` and `expect` write to standard error. A job and a service
+//!   allocate in a heap of their own (hostlib/jobs/heap.zig, `jobs.heapAlloc`): its blocks are
+//!   not in `live` or `total`, and the heap goes whole when the job ends.
 //! - **Boxed functions** are called with `callErased` (the same ABI as the wasm host)
 //!   and dropped with `abi.decrefErasedCallable`. The callee borrows the function and
 //!   consumes its argument.
@@ -95,6 +97,11 @@ export fn roc_alloc(len: usize, alignment: usize) callconv(.c) ?*anyopaque {
         if (job) |t| jobs.lost(t, "roc_alloc: alignment > 16");
         guard.fatal("roc_alloc: alignment > 16");
     }
+    // A job's own heap (hostlib/jobs/heap.zig): not in `live`, it goes whole with the job.
+    if (job) |t| if (jobs.heapAlloc(t, len)) |p| {
+        count(len);
+        return p;
+    };
     const p = malloc(len) orelse {
         if (job) |t| jobs.lost(t, "out of memory");
         guard.fatal("out of memory");
@@ -110,6 +117,7 @@ export fn roc_dealloc(p: ?*anyopaque, alignment: usize) callconv(.c) void {
     _ = alignment;
     guard.enterHost();
     defer guard.leaveHost();
+    if (p) |q| if (jobs.heapFree(q)) return;
     _ = live.fetchSub(1, .monotonic);
     Live.drop(p);
     free(p);
@@ -122,6 +130,14 @@ export fn roc_realloc(p: ?*anyopaque, n: usize, alignment: usize) callconv(.c) ?
     const job = jobs.onJob();
     if (job) |t| jobs.check(t);
     count(n);
+    if (p) |old| if (jobs.heapRealloc(old, n, &malloc)) |m| {
+        // The answer list of an ended job moved to the shared heap.
+        if (m.shared) {
+            _ = live.fetchAdd(1, .monotonic);
+            Live.add(m.p, n);
+        }
+        return m.p;
+    };
     Live.drop(p);
     const q = realloc(p, n) orelse {
         if (job) |t| jobs.lost(t, "out of memory");
