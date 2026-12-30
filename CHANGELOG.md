@@ -44,6 +44,7 @@
 
 ### New
 
+- `rocco`: a large world can come from files. `stream` of `Kit.Spec` has the field `from`: `Kit.workers(lanes!)` for cells that workers make, in place of `lanes!`, or `Kit.land(Vale.land)` for a land that the plugin `assets` of rocconstein baked. `seed` is optional. `Show.height_at` gives the height of the ground, or says that it is not loaded there. The kind 7 of a `Packed` slice has the heights and materials of a land with a bound of the error, `boink-pack` writes it, and a web page loads `packs.heights.wasm` (4.5 KB with Brotli) only at the first such slice.
 - DVUI: `<code_editor>` (`Dvui.code_editor`), an editor for source text with line numbers, colours for parts of the text, marks with a message, a selection that the app reads and sets, indentation with Tab, and undo in the app. Core `Editor` has the types and `Editor.History`, which also serve a `<textarea>` on the web. An app without the element does not contain its code. [TEMPLATES](docs/dvui/TEMPLATES.md#a-code-editor)
 - DVUI: `wrap` on a `text_area`. `wrap="clip"` (`Dvui.wrap(Clip)`) keeps each line whole, and the area scrolls sideways. The CSS `white-space: nowrap` does the same.
 - DVUI: a `text_input` or `text_area` of more than 4096 bytes keeps its layout between frames, so a key costs the lines on the screen and not the whole text.

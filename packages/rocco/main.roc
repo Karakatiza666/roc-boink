@@ -2,6 +2,7 @@
 ## `Show` is what its frame shows. The other modules are the parts that `Kit` is made of, for a
 ## game that needs another order: `RoccoFrame`, `RoccoInput` and `RoccoSound` join the frame of
 ## Boink to the engine, `RoccoGpu` makes the GPU objects of a kit, `RoccoAssets` loads packs,
+## `RoccoLand` loads the cells of a land,
 ## `RoccoText` makes the pictures of the texts, `RoccoWorker` has the physics service, and `Held`
 ## keeps a part of the model that a turn changes in place.
 ## An app that uses this package names each rocconstein package that it also imports by the
@@ -9,7 +10,7 @@
 ## The rocconstein paths are the checkout of `.rocconstein-version` (scripts/fetch-rocconstein.sh)
 ## until rocconstein 0.1.0 is released (README.md). Apps import this package as `rocco`.
 package
-	[Held, Kit, RoccoAssets, RoccoFrame, RoccoGpu, RoccoInput, RoccoSound, RoccoText, RoccoWorker, Show]
+	[Held, Kit, RoccoAssets, RoccoFrame, RoccoGpu, RoccoInput, RoccoLand, RoccoSound, RoccoText, RoccoWorker, Show]
 	{
 		anim: "../../.tmp/rocconstein/packages/anim/main.roc",
 		assets: "../../.tmp/rocconstein/packages/assets/main.roc",
