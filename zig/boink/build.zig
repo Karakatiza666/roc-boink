@@ -2,7 +2,8 @@ const std = @import("std");
 
 // The one build of boink (BK1). The root build.zig and every script that builds boink use it:
 //   zig build              boink into zig-out/bin/boink
-//   zig build test         unit tests (scanner, markup, script scan)
+//   zig build test         unit tests (scanner, markup, script scan); -Dtest-filter=<text> runs
+//                          only the tests whose name holds the text
 //   zig build specs-tool   tests/blitz/dev/specs.zig (the markup module) into zig-out/bin/specs-tool
 // Options: -Dtarget, -Dcpu, -Doptimize (default ReleaseSafe), -Dstrip, -Dsrc=<dir> (main.zig
 // from another copy of src/, for the mutants of scripts/dev-blitz.sh).
@@ -24,7 +25,8 @@ pub fn build(b: *std.Build) void {
     addModules(b, mod, "../../", version);
     const exe = b.addExecutable(.{ .name = "boink", .root_module = mod });
     b.installArtifact(exe);
-    const unit = b.addTest(.{ .root_module = mod });
+    const test_filter = b.option([]const u8, "test-filter", "Run only the unit tests whose name holds this text");
+    const unit = b.addTest(.{ .root_module = mod, .filters = if (test_filter) |f| b.dupeStrings(&.{f}) else &.{} });
     const unit_run = b.addRunArtifact(unit);
     // The test of the CSP hash in docs/RECIPES.md reads that file.
     unit_run.addFileInput(b.path("../../docs/RECIPES.md"));
