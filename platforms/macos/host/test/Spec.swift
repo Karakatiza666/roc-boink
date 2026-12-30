@@ -64,7 +64,7 @@ extension StepRun {
         case "menu": return ["menu", "context-menu"]
         case "menuitem": return ["menu-item"]
         case "checkbox": return ["checkbox"]
-        case "textbox": return ["text-field", "text-area"]
+        case "textbox": return ["text-field", "text-area", "token-field"]
         case "slider": return ["slider"]
         case "switch": return ["switch"]
         case "radio": return ["radio"]
@@ -665,6 +665,7 @@ extension StepRun {
             // `host "expect" "fork-copies" "N"` and `"job-copies"`: lists the job glue copied (hostlib/jobs).
             let words = try (0..<rest.count).map { try text1(rest, $0) }
             if words == ["sim"] { return }
+            if try selectionStep(words) { return }
             if words.count == 3, words[0] == "expect", words[1] == "fork-copies" || words[1] == "job-copies", let want = UInt64(words[2]) {
                 try expectNum(words[1], Int(boink_engine_test_copies(words[1] == "fork-copies" ? 0 : 1)), want)
                 return
@@ -771,6 +772,14 @@ extension StepRun {
             probe.reset()
             let chord = StepRun.unquoted(rest[1])
             guard let word = StepRun.chordWord(chord) else { throw fail("\"\(chord)\" is not a shortcut of Mac.Key") }
+            // Return and Escape in a token field or an editable label are the field editor's:
+            // a driven window is not key, so AppKit's own delivery is not used.
+            if word == "return" || word == "escape", let editor = host.window.firstResponder as? NSTextView,
+               editor.delegate is TokenInput || editor.delegate is EditableLabel {
+                editor.doCommand(by: word == "return" ? #selector(NSResponder.insertNewline(_:)) : #selector(NSResponder.cancelOperation(_:)))
+                RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+                return
+            }
             try pressKey(word)
             return
         case "ime":
@@ -798,7 +807,9 @@ extension StepRun {
                 editor.setMarkedText(text, selectedRange: NSRange(location: head.utf16.count, length: 0), replacementRange: replacing)
                 if text.isEmpty { editor.unmarkText() }
             case ("commit", 2):
-                editor.insertText(text, replacementRange: atMarks)
+                // With no preedit, the text goes in at the caret, as a preedit does.
+                let at = editor.hasMarkedText() ? atMarks : NSRange(location: NSMaxRange(editor.selectedRange()), length: 0)
+                editor.insertText(text, replacementRange: at)
             case ("clear-commit", 2):
                 editor.setMarkedText("", selectedRange: NSRange(location: 0, length: 0), replacementRange: atMarks)
                 editor.insertText(text, replacementRange: atMarks)
@@ -890,6 +901,14 @@ extension StepRun {
                 try expectStr(axValue(e), try text1(args, 0))
                 return
             }
+            if let tokens = n.view as? TokenInput {
+                try expectStr(tokens.tokens.joined(separator: ", "), try text1(args, 0))
+                return
+            }
+            if let draft = (n.view as? EditableLabel)?.draft {
+                try expectStr(draft, try text1(args, 0))
+                return
+            }
             try expectStr(n.attrs["value"] ?? text(n), try text1(args, 0))
             return
         case "expect-attr":
@@ -958,6 +977,11 @@ extension StepRun {
             guard args.isEmpty else { throw Stop.bad }
             try send(n, verb, "")
         case "click", "context-click":
+            if verb == "click", let label = n.view as? EditableLabel {
+                guard args.isEmpty else { throw Stop.bad }
+                _ = label.begin()
+                break
+            }
             if verb == "click", n.name == Host.elementName("row"), let box = n.parent?.view as? ListBox {
                 // A click on a table row selects it, as the user does: the table's selection.
                 guard args.isEmpty else { throw Stop.bad }
@@ -1030,6 +1054,19 @@ extension StepRun {
             settleFocus()
         case "fill":
             guard args.count == 1 else { throw Stop.bad }
+            if let tokens = n.view as? TokenInput {
+                // The words between commas are the field's tokens.
+                let list = try text1(args, 0).split(separator: ",").map { TokenInput.clean($0) }.filter { !$0.isEmpty }
+                tokens.objectValue = list.map { TokenText($0) }
+                host.tellTokens(tokens, of: n)
+                break
+            }
+            if let label = n.view as? EditableLabel {
+                // The text is the draft of the label's edit, which a commit sends.
+                guard label.begin(), let editor = label.currentEditor() as? NSTextView else { break }
+                editor.insertText(try text1(args, 0), replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+                break
+            }
             // A picker tells of a new value with `change`.
             try send(n, StepRun.pickerTags.contains(StepRun.tag(n)) ? "change" : "input", try text1(args, 0))
         case "select-option":
@@ -1055,6 +1092,32 @@ extension StepRun {
         default:
             throw Stop.bad
         }
+    }
+
+    /// `host "select" "#ID" A B`: the user selects the scalars A to B of the field `id`;
+    /// `host "expect" "selection" "#ID" A B` reads the field's selection. False for another
+    /// host line. The linux_host.zig `selectionStep` twin.
+    func selectionStep(_ words: [String]) throws -> Bool {
+        let expects = words.count == 5 && words[0] == "expect" && words[1] == "selection"
+        guard expects || (words.count == 4 && words[0] == "select") else { return false }
+        let rest = words.dropFirst(expects ? 2 : 1)
+        let locator = rest[rest.startIndex]
+        guard let a = UInt64(rest[rest.startIndex + 1]), let b = UInt64(rest[rest.startIndex + 2]) else { throw Stop.bad }
+        let n = try specOne(SpecLoc(by: .css, name: "css", arg: locator, nth: nil))
+        guard let view = focusView(n) else { throw fail("\(StepRun.tag(n)) is no text field or text area") }
+        if !hasFocus(n), !(view.window ?? host.window).makeFirstResponder(view) { throw fail("\(StepRun.tag(n)) does not take the focus") }
+        settleFocus()
+        guard let editor = host.textEditor(of: n) else { throw fail("\(StepRun.tag(n)) has no editor") }
+        let wanted = ScalarSelection(a, b)
+        if expects {
+            let got = ScalarSelection(range: editor.selectedRange(), in: editor.string)
+            if got != wanted { throw fail("selection: got \(got.start) \(got.end)") }
+            return true
+        }
+        probe.reset()
+        editor.setSelectedRange(wanted.range(in: editor.string))
+        RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+        return true
     }
 
     /// `files LOC NAME...` (a file button) and `drop LOC NAME...` (a drop zone): the setup's

@@ -32,7 +32,7 @@ The root is one element, usually a stack. There is no `<window>` element, becaus
 | Layout | `vstack`, `hstack`, `form`, `box`, `group-box`, `disclosure`, `tabs`, `tab`, `scroll`, `divider`, `spacer`, `overlay` |
 | Lists | `list`, `row` |
 | Text and pictures | `text`, `image` (an SF Symbol), `asset-image` |
-| Controls | `button`, `link`, `text-field`, `text-area`, `search-field`, `combo-box`, `checkbox`, `radio`, `switch`, `stepper`, `slider`, `dropdown`, `segmented`, `date-picker`, `time-picker`, `color-picker`, `meter`, `progress` |
+| Controls | `button`, `link`, `text-field`, `text-area`, `search-field`, `combo-box`, `token-field`, `editable-text`, `checkbox`, `radio`, `switch`, `stepper`, `slider`, `dropdown`, `segmented`, `date-picker`, `time-picker`, `color-picker`, `meter`, `progress` |
 | Files | `file-button`, `drop-zone` |
 | Other | `shortcut`, `hover`, `surface` (drawing), `gpu-surface` |
 
@@ -53,6 +53,7 @@ Attributes with braces take Roc values, and the compiler checks their types. Eve
 | `autofill` | On a `text-field`: `Username`, `Password`, `NewPassword`, `OneTimeCode`, `Email`, `Name`, `Phone` |
 | `min`, `max`, `step` | On a `slider` and a `stepper`: whole numbers. A `slider` with a `step` takes only the values `min`, `min` + `step`, ... |
 | `wraps` | On a `stepper`, no value: past `max` comes `min` |
+| `selection` | On a `text-field` and a `text-area`: an `Input.TextSelection`, `{ start, end }` in Unicode scalars |
 
 ### Passwords
 
@@ -98,6 +99,32 @@ Each radio has a `value`, and `bind:group` writes the picked one, so `size` can 
 ```
 
 A `search-field` has an icon and a clear button. Return sends its `submit`, not the `submit` of a form around it. A `combo-box` takes any text, and `choices` complete what the user types. A pick from the list sends `input` and then `change`.
+
+### Token field
+
+```boink
+<token-field aria-label="Tags" placeholder="Tags" bind:value={tags} />
+```
+
+`bind:value` takes a `List(Str)`. Without a bind, write `value={Mac.choices_word(tags)}`. The user makes a token with Return or a comma, and also when the focus leaves the field. The field sends `change` with the whole list (`onchange={|list| ...}`) each time the tokens change. Text that is not a token yet sends nothing. A token holds no line break.
+
+### Caret and selection
+
+```boink
+<text-field bind:value={code} selection={sel} onselectionchange={|s| sel = s} />
+```
+
+`selection` is an `Input.TextSelection`: `{ start, end }` in Unicode scalars. A caret has equal ends. The host writes it after the value. `onselectionchange` gives the selection that the user makes. If the app does not save it, the field keeps what the user selected until the app writes another selection.
+
+### Editable label
+
+```boink
+<editable-text aria-label="Title" bind:value={title} />
+```
+
+It reads as a label. A click or Return opens a field. In a list row, a click on the selected row opens it. Return, Tab and the loss of the focus commit the text: the label sends `change` once, if the text differs. Escape drops the draft. A click on a button does not commit, because the button takes no focus. With `enabled={Bool.False}`, no edit opens. `color` and `background` set the text color and the ground of the field.
+
+If the element goes while it holds text that the app does not have (a token that is still typed, or a changed draft), macOS shows the text on a [recovery sheet](/docs/macos/events).
 
 ### Link, meter and spinner
 
@@ -162,7 +189,8 @@ A picker sends `change` with the new value. A value that does not read changes n
 
 | Bind | Elements | Type of the field |
 |---|---|---|
-| `bind:value` | `text-field`, `text-area`, `search-field`, `combo-box` | `Str` |
+| `bind:value` | `text-field`, `text-area`, `search-field`, `combo-box`, `editable-text` | `Str` |
+| `bind:value` | `token-field` | `List(Str)` |
 | `bind:value` | `slider`, `stepper` | A number type |
 | `bind:value` | `date-picker`, `time-picker`, `color-picker` | `Str`, the value text |
 | `bind:value` | `tabs` | `Str`, the title of the tab |

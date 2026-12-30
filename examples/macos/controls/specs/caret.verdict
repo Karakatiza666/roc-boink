@@ -1,0 +1,14 @@
+test "Controls: caret"
+ok 1 expect-attr role textbox "Code" "selection" "0,0"
+ok 2 click role button "Select the middle"
+ok 3 expect-attr role textbox "Code" "selection" "1,3"
+ok 4 focus role textbox "Code"
+ok 5 host "expect" "selection" "#code" "1" "3"
+ok 6 host "select" "#code" "2" "5"
+ok 7 expect-visible text "Selection 2 to 5"
+ok 8 expect-attr role textbox "Code" "selection" "2,5"
+ok 9 host "expect" "selection" "#code" "2" "5"
+ok 10 click role button "Select the middle"
+ok 11 host "expect" "selection" "#code" "1" "3"
+ok 12 expect-law
+passed 12 of 12

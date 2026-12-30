@@ -185,6 +185,8 @@ final class Node {
     /// and codes. `attrs` holds the values of those that are set.
     var defs: [AttrDef] = []
     /// Event name to handler, from the HANDLER records of the node's proto.
+    /// The selection the app has of this node's editor (Selection.swift).
+    var toldSelection: String?
     var listeners: [String: Listener] = [:]
     /// How its view hugged and resisted when it was made (Views.swift).
     var natural: Natural?
@@ -396,6 +398,8 @@ final class Host: NSObject, NSTextFieldDelegate {
     var hovered: [Node] = []
     /// The compositions of an input method under way, by node (TextEditing.swift).
     var compositions: [ObjectIdentifier: TextEditing] = [:]
+    /// The selection observer of `selection` and `selectionchange` is set (Selection.swift).
+    var watchingSelections = false
     /// The recovery sheets of removed fields that composed, in order (TextEditing.swift).
     var lostTexts: [LostText] = []
     /// The close guard and the quit (Windows.swift, engine/lifecycle.zig): the sheet "Discard

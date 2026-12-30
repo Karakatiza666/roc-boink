@@ -170,8 +170,12 @@ extension Host {
         compositions.removeValue(forKey: ObjectIdentifier(n))
         let text = shownText(of: n)
         if !c.isBefore(text) {
-            (n.control as? SearchField)?.reported = text
-            dispatch("input", at: n, text: text)
+            if let tokens = n.control as? TokenInput {
+                tellTokens(tokens, of: n)
+            } else {
+                (n.control as? SearchField)?.reported = text
+                dispatch("input", at: n, text: text)
+            }
         }
         if c.held { showModelValue(at: n) }
     }
@@ -209,6 +213,10 @@ extension Host {
             return
         }
         let value = n.attrs["value"] ?? ""
+        if let tokens = n.control as? TokenInput {
+            tokens.show(Host.choices(value))
+            return
+        }
         guard let editor = textEditor(of: n) else {
             applyAttr(n, "value", value)
             return
@@ -221,14 +229,31 @@ extension Host {
         editor.string = value
         editor.setSelectedRange(ScalarSelection.preserving(selection, oldLength: old.utf16.count, in: value))
         (n.control as? SearchField)?.reported = value
+        applySelection(n)
     }
 
-    /// Before the REMOVE of the nodes `gone`: the text of a field in them that composes would
-    /// go with it, so a recovery sheet offers it (`presentLostTexts`). A field with no marked
-    /// text needs none: the app has each key already. A secure field composes nothing on macOS.
+    /// Before the REMOVE of the nodes `gone`: the text of a field in them that the app has not
+    /// heard would go with it, so a recovery sheet offers it (`presentLostTexts`): the marked
+    /// text of a composition, a token that is still typed, a changed draft of an editable label.
+    /// Any other field needs none: the app has each key already. A secure field composes nothing
+    /// on macOS.
     func keepLostTexts(under gone: [Node]) {
         for top in gone {
             top.walk { n in
+                if let label = n.view as? EditableLabel {
+                    if let draft = label.changedDraft { lostTexts.append(LostText(draft, from: label.window, host: self)) }
+                    label.cancel()
+                    return
+                }
+                if let tokens = n.view as? TokenInput {
+                    let draft = tokens.draft
+                    if !draft.isEmpty {
+                        lostTexts.append(LostText(draft, from: tokens.window, host: self))
+                        compositions.removeValue(forKey: ObjectIdentifier(n))
+                        tokens.discardDraft()
+                    }
+                    return
+                }
                 guard composition(of: n) != nil, !(n.control is NSSecureTextField),
                       let editor = textEditor(of: n), editor.hasMarkedText() else { return }
                 let lost = LostText(editor.string, from: n.view?.window, host: self)

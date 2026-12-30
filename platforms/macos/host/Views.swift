@@ -222,6 +222,10 @@ extension Host {
             view = NSButton(title: "", target: self, action: #selector(pressed(_:)))
         case "ui-text-field":
             view = makeTextField(n)  // Fields.swift
+        case "ui-token-field":
+            view = makeTokenField(n)  // TokenInput.swift
+        case "ui-editable-text":
+            view = makeEditableText(n)  // EditableText.swift
         case "ui-search-field":
             view = makeSearchField(n)
         case "ui-combo-box":
@@ -236,6 +240,7 @@ extension Host {
                 text.textContainerInset = NSSize(width: 4, height: 6)
                 text.delegate = self
                 byView[ObjectIdentifier(text)] = n
+                watchSelections()
             }
             view = scroll
         case "ui-checkbox":
@@ -357,6 +362,7 @@ extension Host {
         // The invalid look is a border and a flag (FM11).
         case "invalid": return true
         // A drawing surface's scene and look redraw it alone (Drawing.swift).
+        case "selection": return true
         case "scene", "background", "pacing", "trail", "reset", "space": return true
         default: return false
         }
@@ -437,6 +443,19 @@ extension Host {
         // Secure fields (Fields.swift)
         case (_, "secure"):
             (n.view as? SecureField)?.setSecure(value == "true", of: n, in: self)
+        // Token fields and editable labels (TokenInput.swift, EditableText.swift)
+        case (let field as TokenInput, "value"):
+            if holdsValue(of: n) { break }
+            field.show(Host.choices(value))
+        case (let label as EditableLabel, "value"):
+            label.write(value ?? "")
+        case (let label as EditableLabel, "enabled"):
+            label.locked = value == "false"
+        case (let label as EditableLabel, "background"):
+            label.ground = value.map(Host.color)
+        // The caret of a text field or text area (Selection.swift)
+        case (_, "selection"):
+            applySelection(n)
         case (let field as NSTextField, "autofill"):
             field.contentType = value.flatMap(Host.contentType)
         // Surfaces
@@ -509,7 +528,10 @@ extension Host {
         case (let scroll as NSScrollView, "value") where n.name == "ui-text-area":
             // A value written while an input method composes waits (TextEditing.swift).
             if holdsValue(of: n) { break }
-            if let text = scroll.documentView as? NSTextView, text.string != (value ?? "") { text.string = value ?? "" }
+            if let text = scroll.documentView as? NSTextView, text.string != (value ?? "") {
+                text.string = value ?? ""
+                applySelection(n)
+            }
         case (let scroll as NSScrollView, "design") where n.name == "ui-text-area":
             let size = NSFont.systemFontSize
             (scroll.documentView as? NSTextView)?.font = (value ?? "proportional") == "proportional"
@@ -549,7 +571,11 @@ extension Host {
         // Controls
         case (let field as NSTextField, "value"):
             if holdsValue(of: n) { break }
-            if field.stringValue != (value ?? "") { appkitCount("stringValue"); field.stringValue = value ?? "" }
+            if field.stringValue != (value ?? "") {
+                appkitCount("stringValue")
+                field.stringValue = value ?? ""
+                applySelection(n)
+            }
         case (let field as NSTextField, "placeholder"):
             field.placeholderString = value
         // FM11: the most characters the field takes. A formatter refuses the typing that would
@@ -1266,6 +1292,8 @@ extension Host {
     func controlTextDidEndEditing(_ note: Notification) {
         guard let field = note.object as? NSTextField, let n = byView[ObjectIdentifier(field)] else { return }
         endComposition(of: n)
+        // AppKit has made a token of the typed text.
+        if let tokens = field as? TokenInput { tellTokens(tokens, of: n) }
         dispatch("blur", at: n)
     }
 
@@ -1275,6 +1303,10 @@ extension Host {
         guard let field = note.object as? NSTextField, let n = byView[ObjectIdentifier(field)] else { return }
         let editor = note.userInfo?["NSFieldEditor"] as? NSTextView ?? field.currentEditor() as? NSTextView
         textChanged(at: n, in: editor) { text in
+            if let tokens = field as? TokenInput {
+                tellTokens(tokens, of: n)
+                return
+            }
             (field as? SearchField)?.reported = text
             dispatch("input", at: n, text: text)
         }
@@ -1283,7 +1315,9 @@ extension Host {
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         // A key of a composition is the input method's: Return does not submit then.
         if textView.hasMarkedText() { return false }
-        guard selector == #selector(NSResponder.insertNewline(_:)), let n = byView[ObjectIdentifier(control)] else { return false }
+        // A token field's Return makes a token, and submits no form.
+        guard selector == #selector(NSResponder.insertNewline(_:)), !(control is TokenInput),
+              let n = byView[ObjectIdentifier(control)] else { return false }
         // A search field's Return is its own `submit`, not its form's.
         if n.name == Host.elementName("search-field") {
             if n.listeners["submit"] != nil { dispatch("submit", at: n) }

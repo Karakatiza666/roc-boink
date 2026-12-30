@@ -63,8 +63,11 @@
         .{ .name = "text", .attrs = .{ "text-style", "font-size", "weight", "design", "color", "overflow", "text-align" }, .doc = "an NSTextField label of its text" },
         .{ .name = "button", .attrs = .{ "role", "enabled", "bezel", "icon", "title-display", "size", "submit", "aria-label" }, .doc = "an NSButton titled by its text" },
         // `aria-label` (text, AX4) is the accessible name; it wins over the text, title or symbol.
-        .{ .name = "text-field", .attrs = .{ "value", "placeholder", "enabled", "bezel", "size", "aria-label", "invalid", "maxlength", "secure", "autofill" }, .doc = "an editable NSTextField (`secure`: an NSSecureTextField); sends input, and blur when it stops editing" },
-        .{ .name = "text-area", .attrs = .{ "value", "design", "aria-label", "invalid" }, .doc = "an NSTextView in an NSScrollView; sends input, and blur when it stops editing" },
+        // MC-S11: a list of tokens, and a label that becomes a field.
+        .{ .name = "token-field", .attrs = .{ "value", "placeholder", "enabled", "aria-label", "invalid" }, .doc = "an NSTokenField: `value` is its list of tokens (`Mac.choices_word`); Return and a comma make one; sends change" },
+        .{ .name = "editable-text", .attrs = .{ "value", "color", "background", "enabled", "aria-label", "invalid" }, .doc = "a label that becomes a field on a click or Return (in a list row, a click on the selected row); sends change once on commit, Escape drops the draft" },
+        .{ .name = "text-field", .attrs = .{ "value", "placeholder", "enabled", "bezel", "size", "aria-label", "invalid", "maxlength", "secure", "autofill", "selection" }, .doc = "an editable NSTextField (`secure`: an NSSecureTextField); sends input, and blur when it stops editing" },
+        .{ .name = "text-area", .attrs = .{ "value", "design", "aria-label", "invalid", "selection" }, .doc = "an NSTextView in an NSScrollView; sends input, and blur when it stops editing" },
         .{ .name = "checkbox", .attrs = .{ "title", "checked", "value", "enabled", "title-display", "size", "aria-label", "invalid" }, .doc = "a checkbox NSButton; `value` is its item of a `bind:group` list" },
         .{ .name = "radio", .attrs = .{ "value", "checked", "enabled", "size", "aria-label", "invalid" }, .doc = "a radio NSButton titled by its text; `value` with `bind:group` picks one of a group" },
         .{ .name = "search-field", .attrs = .{ "value", "placeholder", "enabled", "size", "aria-label", "invalid", "maxlength" }, .doc = "an NSSearchField (icon, clear button); sends input, submit on Return (to itself, not to a form) and blur" },
@@ -144,6 +147,8 @@
     .live_value = .{
         .{ .tag = "text-field", .attr = "value" },
         .{ .tag = "text-area", .attr = "value" },
+        .{ .tag = "token-field", .attr = "value" },
+        .{ .tag = "editable-text", .attr = "value" },
         .{ .tag = "search-field", .attr = "value" },
         .{ .tag = "combo-box", .attr = "value" },
         .{ .tag = "slider", .attr = "value" },
@@ -157,11 +162,13 @@
     },
     // `on<event>`: the events that the host sends (upstream docs/architecture.adoc, "the
     // host"); `key` is the shortcut event of C4.
-    .events = .{ "click", "input", "change", "blur", "submit", "select", "hover", "key", "shader", "files", "pointerdown", "pointerup", "pointermove", "pointercancel", "auxclick", "contextmenu", "wheel", "lock", "close", "activate", "state", "toggle" },
+    .events = .{ "click", "input", "change", "blur", "submit", "select", "hover", "key", "shader", "files", "pointerdown", "pointerup", "pointermove", "pointercancel", "auxclick", "contextmenu", "wheel", "lock", "close", "activate", "state", "toggle", "selectionchange" },
     // EV5 (G1): on a value control the event that is its value change has no handler: the
     // error VALUE EVENT. AppKit sends `click` only from a button's action; the other controls
     // send `input` or `change`, so an `onclick` on them compiles and never runs.
     .value_events = .{
+        .{ .tag = "token-field", .events = .{"click"}, .doc = "`onclick` on a `<token-field>` is never sent: it sends `change`. Read the tokens with `bind:value` or `onchange={|v| ...}`; a click handler on the row around it runs after the change." },
+        .{ .tag = "editable-text", .events = .{"click"}, .doc = "`onclick` on an `<editable-text>` is never sent: a click opens its edit. Read the text with `bind:value` or `onchange={|v| ...}`." },
         .{ .tag = "checkbox", .events = .{"click"}, .doc = "`onclick` on a `<checkbox>` is never sent (AppKit sends `click` only from a button): it sends `change`. Read the value with `bind:checked` or `onchange={|v| ...}`; a click handler on the row around it runs after the change." },
         .{ .tag = "radio", .events = .{"click"}, .doc = "`onclick` on a `<radio>` is never sent (AppKit sends `click` only from a button): it sends `change`. Read the value with `bind:group` or `onchange={|v| ...}`; a click handler on the row around it runs after the change." },
         .{ .tag = "slider", .events = .{"click"}, .doc = "`onclick` on a `<slider>` is never sent (AppKit sends `click` only from a button): it sends `input`. Read the value with `bind:value` or `oninput={|v| ...}`; a click handler on the row around it runs after the change." },
@@ -333,6 +340,21 @@
             .doc = "the window's state at its mount, then each change by the user: `Normal`, `Minimized`, `Zoomed`, `FullScreen`",
         },
         .{
+            .events = .{"selectionchange"},
+            .value = "Mac.text_selection({ev})",
+            .value_type = "Input.TextSelection",
+            .import = "import macos.Mac",
+            .doc = "the selection of a text field or text area: `{ start, end }` in Unicode scalars, equal for a caret",
+        },
+        .{
+            .events = .{"change"},
+            .tag = "token-field",
+            .value = "Mac.tokens({ev})",
+            .value_type = "List(Str)",
+            .import = "import macos.Mac",
+            .doc = "the field's tokens after a change",
+        },
+        .{
             .events = .{"toggle"},
             .value = "{ev} == \"true\"",
             .value_type = "Bool",
@@ -352,6 +374,9 @@
         .{ .name = "value", .tag = "text-area", .hole = 12, .event = "input", .doc = "two-way: the text and an input handler" },
         .{ .name = "value", .tag = "search-field", .hole = 12, .event = "input", .doc = "two-way: the text and an input handler" },
         .{ .name = "value", .tag = "combo-box", .hole = 12, .event = "input", .doc = "two-way: the text (typed or picked) and an input handler" },
+        .{ .name = "value", .tag = "editable-text", .hole = 12, .event = "change", .doc = "two-way: the text, written when an edit is committed" },
+        .{ .name = "value", .tag = "token-field", .types = .{.list}, .hole = 12, .import = "import macos.Mac", .value = "Mac.choices_word({value})", .event = "change", .decode = "Mac.tokens({ev})", .doc = "two-way: the list of tokens (`List(Str)`) and a change handler" },
+        .{ .name = "value", .tag = "token-field", .types = .{ .str, .entry, .value, .bool, .number }, .refuse = "`bind:value` of a `{type}` field on a `<token-field>`: its value is a list of tokens. Declare the field a `List(Str)`." },
         .{ .name = "value", .tag = "tabs", .hole = 12, .event = "change", .doc = "two-way: the selected title and a change handler" },
         .{ .name = "value", .tag = "date-picker", .hole = 12, .event = "change", .doc = "two-way: the value text and a change handler" },
         .{ .name = "value", .tag = "time-picker", .hole = 12, .event = "change", .doc = "two-way: the value text and a change handler" },
@@ -401,6 +426,8 @@
             .{ .tag = "date-picker" },
             .{ .tag = "time-picker" },
             .{ .tag = "color-picker" },
+            .{ .tag = "token-field" },
+            .{ .tag = "editable-text" },
         },
         .container = "form",
         // FM9: the field's `max_len` hint, as the limit of the typing (the empty text is none).
@@ -591,6 +618,11 @@
         .{ .name = "invalid", .value = "if ({value}) \"true\" else \"false\"", .static = false, .doc = "Bool: the field is invalid (AXInvalid, the error ring)" },
         .{ .name = "maxlength", .value = "U32.to_str({value})", .doc = "U32: the most characters the field takes (typing past it is refused)" },
         // `secure` with no value is a secure field; `secure={Bool}` swaps the field's kind in place.
+        // MC-S11: the ground of an editable label's field, and the caret of a text field or text
+        // area. A token field's `value` is a live value, so it takes no typed entry: it is
+        // `Mac.choices_word(list)`, which `bind:value` writes.
+        .{ .name = "background", .tag = "editable-text", .value = "Mac.color_word({value})", .module = "macos.Mac", .doc = "Mac.Color: the ground of the field while it is edited" },
+        .{ .name = "selection", .value = "Mac.selection_word({value})", .module = "macos.Mac", .doc = "Input.TextSelection: `{ start, end }` in Unicode scalars" },
         .{ .name = "secure", .value = "if ({value}) \"true\" else \"false\"", .words = .{""}, .doc = "no value, or a Bool in braces: the text is hidden, for a password" },
         .{ .name = "autofill", .value = "Mac.autofill_word({value})", .module = "macos.Mac", .words = .{ "username", "password", "new-password", "one-time-code", "email", "name", "phone" }, .doc = "Mac.Autofill: Username, Password, NewPassword, OneTimeCode, Email, Name, Phone" },
         .{ .name = "bezel", .tag = "button", .value = "Mac.bezel_word({value})", .module = "macos.Mac", .words = .{ "push", "flexible-push", "toolbar", "accessory-bar", "badge", "circular", "small-square", "borderless" }, .doc = "Mac.Bezel: Push, FlexiblePush, Toolbar, AccessoryBar, Badge, Circular, SmallSquare, Borderless" },

@@ -1,5 +1,9 @@
 ## Unreleased
 
+### macOS: token field, caret, editable label
+
+- New element `<token-field bind:value={tags}>` (`List(Str)`), new element `<editable-text bind:value={title}>`, and `selection={...}` with `onselectionchange` on `<text-field>` and `<text-area>`. A half-typed token or a changed draft of a removed element is offered on the recovery sheet. [Templates](site/content/macos/templates.md).
+
 ### macOS: popover
 
 - New element `<popover edge={...}>`: while it is mounted, an NSPopover points at the element around it. Escape and a click outside send `onclose`. [Windows](site/content/macos/windows.md).
