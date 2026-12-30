@@ -1,0 +1,6 @@
+# tests/macos/split_third on the Linux test host (zig build macos-linux-test, MS-SP1): a split
+# with two children shows them; a third child is a host stop with its sentence (exit 3), as in
+# Panes.swift `holdPanes`.
+start
+split
+click button "Add"

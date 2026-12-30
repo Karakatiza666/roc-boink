@@ -243,6 +243,15 @@ Mac :: [].{
 	## A side pane of a window, for a `<toolbar-toggle>`.
 	Pane : [Sidebar, Inspector]
 
+	## How a `<split>` puts its two panes: beside each other or one above the other.
+	SplitAxis : [SideBySide, Stacked]
+
+	## The divider of a `<split>`.
+	Divider : [Thin, Thick, PaneSplitter]
+
+	## Whether a `<sidebar>` or an `<inspector>` shows when its window opens.
+	PaneOpening : [Shown, Collapsed]
+
 	## A standard command of a `<menu-item standard>`: in a context menu or
 	## a menu button the item does it; in the menu bar with an `onclick`,
 	## the app answers the command when no focused text field takes it.
@@ -1387,6 +1396,31 @@ Mac :: [].{
 			Inspector => "inspector"
 		}
 
+	## The wire word of a split's axis.
+	split_axis_word : Mac.SplitAxis -> Str
+	split_axis_word = |split_axis|
+		match split_axis {
+			SideBySide => "side-by-side"
+			Stacked => "stacked"
+		}
+
+	## The wire word of a split's divider.
+	divider_word : Mac.Divider -> Str
+	divider_word = |divider_style|
+		match divider_style {
+			Thin => "thin"
+			Thick => "thick"
+			PaneSplitter => "pane-splitter"
+		}
+
+	## The wire word of a pane's opening state.
+	pane_opening_word : Mac.PaneOpening -> Str
+	pane_opening_word = |opening|
+		match opening {
+			Shown => "shown"
+			Collapsed => "collapsed"
+		}
+
 	## The wire word of a standard menu command.
 	standard_item_word : Mac.StandardItem -> Str
 	standard_item_word = |item|
@@ -1871,6 +1905,9 @@ expect [Automatic, Unified, UnifiedCompact, Expanded].map(Mac.toolbar_style_word
 expect [Standard, IconOnly, IconAndLabel, LabelOnly].map(Mac.toolbar_display_word) == ["standard", "icon-only", "icon-and-label", "label-only"]
 expect [Fixed, Flexible, SidebarEdge, InspectorEdge].map(Mac.toolbar_space_word) == ["fixed", "flexible", "sidebar-edge", "inspector-edge"]
 expect [Sidebar, Inspector].map(Mac.pane_word) == ["sidebar", "inspector"]
+expect [SideBySide, Stacked].map(Mac.split_axis_word) == ["side-by-side", "stacked"]
+expect [Thin, Thick, PaneSplitter].map(Mac.divider_word) == ["thin", "thick", "pane-splitter"]
+expect [Shown, Collapsed].map(Mac.pane_opening_word) == ["shown", "collapsed"]
 
 expect [Top, Bottom, Leading, Trailing].map(Mac.edge_word) == ["top", "bottom", "leading", "trailing"]
 

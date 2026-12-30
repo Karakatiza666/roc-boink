@@ -1072,8 +1072,10 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
         .{ .name = "windows", .module = "Notes" },
         // MS-M2: menus: the menu bar, a context menu, a menu button and menu keys.
         .{ .name = "menus", .module = "Notes" },
-        // MS-TB1: the toolbar and its search field.
+        // MS-TB1, MS-SP1: the toolbar and its search field, the split view and the side panes.
         .{ .name = "panes", .module = "Notes" },
+        // MS-SP1: a third child of a split is a host stop (exit 3).
+        .{ .name = "split_third", .module = "Third", .dir = "tests/macos/split_third", .code = 3 },
         // MS-W2: a view outside every window, beside a mounted window, is a host stop (exit 3).
         .{ .name = "window_stray", .module = "Stray", .dir = "tests/macos/window_stray", .code = 3 },
         // MS-W2: the app ends when its last window goes.

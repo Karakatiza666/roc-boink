@@ -34,14 +34,14 @@ The example is `examples/macos/panes`.
 | `toolbar-menu` | `key`, `icon`, `title`, `enabled` | `menu-item`, `menu`, `divider` | A pull-down menu with the label `title`. |
 | `toolbar-search` | `key`, `placeholder`, `aria-label` | none | A search field, at most one. It sends `input` (`bind:value`, `oninput`) and, on Return, `submit`. Escape clears it. |
 | `toolbar-space` | `kind` | none | A gap, or the edge of a side pane. |
-| `toolbar-toggle` | `pane` | none | The system button that shows and hides a side pane. |
+| `toolbar-toggle` | `pane` | none | The system button that shows and hides a side pane of a [`panes`](/docs/macos/panes). |
 
 | Attribute | Values | Meaning |
 |---|---|---|
 | `key` | static text | The name of the item. Two items of a toolbar cannot have the same `key`. |
 | `style` | `Mac.ToolbarStyle`: `Automatic` (default), `Unified`, `UnifiedCompact`, `Expanded` | How the toolbar joins the title bar. |
 | `display` | `Mac.ToolbarDisplay`: `Standard` (default), `IconOnly`, `IconAndLabel`, `LabelOnly` | What the items show. |
-| `kind` | `Mac.ToolbarSpace`: `Fixed` (default), `Flexible`, `SidebarEdge`, `InspectorEdge` | The gap. `SidebarEdge` and `InspectorEdge` follow the edges of side panes. |
+| `kind` | `Mac.ToolbarSpace`: `Fixed` (default), `Flexible`, `SidebarEdge`, `InspectorEdge` | The gap. `SidebarEdge` and `InspectorEdge` follow the edges of the side panes of a [`panes`](/docs/macos/panes). |
 | `pane` | `Mac.Pane`: `Sidebar` (default), `Inspector` | The pane of the toggle. |
 
 ## Commands
