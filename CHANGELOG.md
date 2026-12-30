@@ -17,6 +17,10 @@
 
 - New core `Os`: `open!` opens a URL or a file in its default program, `env!` reads an environment variable, and `announce!` says a text with the screen reader (kinds 45, 47 and 188). [System calls](site/content/boink/system.md).
 - `Process` moves from the Blitz and DVUI platforms to core, with the same calls and kinds (50 to 56). `pf.Process` and the `open!` and `env!` of `pf.Desktop` pass the calls on to core. They are deprecated in 0.0.10 and go in 0.0.11.
+### Host library: TCP
+
+- New `hostlib/net` (module `hostnet`): TCP and TLS connections of the native hosts for core `Tcp`, a thread per connection, with backpressure in both directions. No host answers the `Tcp` kinds yet. The byte transports of the DVUI host move there.
+
 ### Host library: SQLite
 
 - New `hostlib/sqlite` for the native hosts: on Apple it loads the system `libsqlite3.dylib` at the first open; on Linux and Windows it links the SQLite amalgamation 3.55.0 (a lazy dependency with a pinned hash). Each database has its own thread, a transaction lock, a cache of 64 statements and pages of 1000 rows or 1 MiB. The engines use it in later steps (core `Sqlite`, kinds 220 to 226). Test: `zig build hostlib-sqlite-test`. [hostlib](hostlib/README.md).
