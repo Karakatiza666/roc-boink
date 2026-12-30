@@ -1,0 +1,11 @@
+# The focus of a field out of the view (app off_view.roc): the step scrolls to it as a user
+# does, and no more frames are drawn.
+focus #right
+idle 600 200
+write "r"
+expect attr #near value "r"
+focus #below
+idle 600 200
+focus #near
+idle 600 200
+expect law

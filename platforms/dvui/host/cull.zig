@@ -94,6 +94,14 @@ pub const List = struct {
     /// with nothing measured), the places in view the last frame (`start end len pin`; pin
     /// NONE: none) and whether the range handler heard them, the pending `scroll_to!`.
     places: std.ArrayList(u32) = .empty,
+    /// A lazy list: the items before the anchor, and of them those before the first mounted
+    /// row (`collect`). `head`: the items before the rows, which have no place; the rows are
+    /// `items[head..head + places.len]`, and what comes after the anchor follows them.
+    before: usize = 0,
+    before_first: usize = 0,
+    head: usize = 0,
+    /// The size of the last mounted row.
+    row_size: f32 = 0,
     mean: f32 = 24,
     shown: [4]u32 = .{ 0, 0, 0, NONE },
     heard: bool = false,
@@ -210,8 +218,12 @@ fn findList(w: *Walker, h: u32) u32 {
 fn collect(w: *Walker, l: *List, h: u32) void {
     l.items.clearRetainingCapacity();
     l.others.clearRetainingCapacity();
+    const lz = w.tree.lazyOf(h);
+    const anchor = if (lz != null) w.tree.lazy_at.get(h).? else NONE;
     var c = w.tree.node(h).first;
     while (c != NONE) : (c = w.tree.node(c).next) {
+        if (c == anchor) l.before = l.items.items.len;
+        if (lz != null and c == lz.?.first) l.before_first = l.items.items.len;
         // Widgets 3: a tree row under a collapsed branch is not an item (walked as an
         // other: it draws nothing).
         const nd = w.tree.node(c);
@@ -251,29 +263,49 @@ fn sums(w: *Walker, l: *List, gap: f32, lz: ?*const LazyRec) void {
     l.pos.resize(w.gpa, l.items.items.len + 1) catch oom();
     const unit = mean + gap;
     if (lz) |z| places(w, l, z);
-    // The first item of a lazy list is at its place: the places before it have the mean size.
-    var p: f32 = if (lz != null and l.items.items.len > 0) @as(f32, @floatFromInt(l.places.items[0])) * unit else 0;
+    const rows_end = l.head + l.places.items.len;
+    var p: f32 = 0;
     for (l.items.items, 0..) |h, i| {
+        // A lazy list: the places before its first row and after its last have the mean size,
+        // and the pinned row is not next to the others.
+        if (lz) |z| p += @as(f32, @floatFromInt(skipped(l, z, i))) * unit;
         l.pos.items[i] = p;
         p += sizeOf(w, h, mean) + gap;
-        // The pinned row is not next to the others: the places between have the mean size.
-        if (lz != null and i + 1 < l.items.items.len) {
-            const dp = l.places.items[i + 1] - l.places.items[i];
-            if (dp > 1) p += @as(f32, @floatFromInt(dp - 1)) * unit;
-        }
     }
+    // Rows with nothing below them: the walk gives the places after them to the last spacer.
+    if (lz) |z| if (rows_end < l.items.items.len or l.places.items.len == 0) {
+        p += @as(f32, @floatFromInt(skipped(l, z, l.items.items.len))) * unit;
+    };
     l.pos.items[l.items.items.len] = p;
+    if (l.places.items.len > 0) l.row_size = sizeOf(w, l.items.items[rows_end - 1], mean);
     l.sums_dirty = false;
 }
 
-/// The place of each item of a lazy list: the engine's rows are at places `[start, end)` in
-/// order, and the pinned row (out of them) first when above, last when below. Items that do not
-/// fit that (a row with no or several drawn roots) are at the places in a run from `start`.
+/// The places that no item stands for between item `i - 1` and item `i` of a lazy list. Item
+/// `items.len` is its end.
+fn skipped(l: *const List, z: *const LazyRec, i: usize) u32 {
+    const n = l.places.items.len;
+    if (n == 0) return if (i == l.head) z.len else 0;
+    if (i == l.head) return l.places.items[0];
+    if (i > l.head and i < l.head + n) return l.places.items[i - l.head] -| (l.places.items[i - l.head - 1] + 1);
+    if (i == l.head + n) return z.len -| (l.places.items[n - 1] + 1);
+    return 0;
+}
+
+/// The place of each row of a lazy list: the engine's rows are at places `[start, end)` in
+/// order, and the pinned row (out of them) first when above, last when below. What stands
+/// before the first row, such as the head of a table, has no place. Rows that do not fit that
+/// (a row with no or several drawn roots) are at the places in a run from `start`.
 fn places(w: *Walker, l: *List, z: *const LazyRec) void {
-    const n = l.items.items.len;
-    l.places.resize(w.gpa, n) catch oom();
     const out = z.pin != NONE and (z.pin < z.start or z.pin >= z.end);
-    const fits = n == z.end - z.start + @intFromBool(out);
+    const mounted: usize = z.end - z.start + @intFromBool(out);
+    // With one drawn root for each row both counts agree; a row of several roots has its
+    // first node before all of them, and a row that begins with a slot has drawn nodes before
+    // that slot's anchor.
+    l.head = @min(l.before_first, l.before -| mounted);
+    const n = l.before - l.head;
+    l.places.resize(w.gpa, n) catch oom();
+    const fits = n == mounted;
     const above = out and z.pin < z.start;
     for (l.places.items, 0..) |*pl, i| {
         pl.* = if (!fits or !out) z.start + @as(u32, @intCast(i)) else if (above) (if (i == 0) z.pin else z.start + @as(u32, @intCast(i)) - 1) else (if (i == n - 1) z.pin else z.start + @as(u32, @intCast(i)));
@@ -285,13 +317,14 @@ fn places(w: *Walker, l: *List, z: *const LazyRec) void {
 fn placeAt(l: *const List, z: *const LazyRec, gap: f32, y: f32) u32 {
     if (z.len == 0) return 0;
     const unit = @max(l.mean + gap, 1);
-    const n = l.items.items.len;
-    const pos = l.pos.items;
+    const n = l.places.items.len;
+    const pos = l.pos.items[l.head..];
     var at: f32 = undefined;
     if (n == 0 or y < pos[0]) {
-        at = @floor(@max(y, 0) / unit);
+        const rows_top = if (n == 0) pos[0] - @as(f32, @floatFromInt(z.len)) * unit else pos[0] - @as(f32, @floatFromInt(l.places.items[0])) * unit;
+        at = @floor(@max(y - rows_top, 0) / unit);
     } else {
-        // The last item that starts at or before y.
+        // The last row that starts at or before y.
         var lo: usize = 0;
         var hi: usize = n;
         while (lo + 1 < hi) {
@@ -299,8 +332,8 @@ fn placeAt(l: *const List, z: *const LazyRec, gap: f32, y: f32) u32 {
             if (pos[mid] <= y) lo = mid else hi = mid;
         }
         const first: f32 = @floatFromInt(l.places.items[lo]);
-        // The item's own end (its size and gap), then the places the mean covers.
-        const own = (if (lo + 1 < n) pos[lo + 1] - pos[lo] - @as(f32, @floatFromInt(l.places.items[lo + 1] - l.places.items[lo] - 1)) * unit else pos[n] - pos[lo]);
+        // The row's own end (its size and gap), then the places the mean covers.
+        const own = if (lo + 1 < n) pos[lo + 1] - pos[lo] - @as(f32, @floatFromInt(l.places.items[lo + 1] - l.places.items[lo] - 1)) * unit else l.row_size + gap;
         at = if (y < pos[lo] + own) first else first + 1 + @floor((y - pos[lo] - own) / unit);
     }
     return @intCast(@min(@as(u64, @intFromFloat(@max(at, 0))), z.len - 1));
@@ -309,27 +342,23 @@ fn placeAt(l: *const List, z: *const LazyRec, gap: f32, y: f32) u32 {
 /// The start of place `p` of a lazy list and its size (the mean unless mounted).
 fn placeBox(w: *Walker, l: *const List, p: u32, gap: f32) struct { top: f32, size: f32, mounted: bool } {
     const unit = l.mean + gap;
-    const n = l.items.items.len;
+    const n = l.places.items.len;
     for (l.places.items, 0..) |q, i| {
-        if (q == p) return .{ .top = l.pos.items[i], .size = sizeOf(w, l.items.items[i], l.mean), .mounted = true };
+        if (q == p) return .{ .top = l.pos.items[l.head + i], .size = sizeOf(w, l.items.items[l.head + i], l.mean), .mounted = true };
     }
-    // Not mounted: from the nearest mounted place before it, else from the top.
-    var base: f32 = 0;
-    var from: u32 = 0;
+    // Not mounted: from the nearest mounted row before it, else from where the rows begin.
     var i: usize = n;
     while (i > 0) {
         i -= 1;
         if (l.places.items[i] < p) {
-            base = l.pos.items[i + 1];
-            from = l.places.items[i] + 1;
-            break;
+            const at = l.head + i;
+            const end = l.pos.items[at] + sizeOf(w, l.items.items[at], l.mean) + gap;
+            return .{ .top = end + @as(f32, @floatFromInt(p - l.places.items[i] - 1)) * unit, .size = l.mean, .mounted = false };
         }
     }
-    if (n > 0 and p < l.places.items[0]) {
-        base = 0;
-        from = 0;
-    }
-    return .{ .top = base + @as(f32, @floatFromInt(p - from)) * unit, .size = l.mean, .mounted = false };
+    var top: f32 = 0;
+    for (l.items.items[0..l.head]) |h| top += sizeOf(w, h, l.mean) + gap;
+    return .{ .top = top + @as(f32, @floatFromInt(p)) * unit, .size = l.mean, .mounted = false };
 }
 
 /// Bring a list up to date: its items (after a structural change) and its sums.
@@ -482,21 +511,25 @@ fn walkList(w: *Walker, h: u32, cc: Ctx) void {
             last = @min(e + 1, count - 1);
         }
     }
-    const lead = spacer(1, dir, pos[first]);
-    const lrs = lead.rectScale();
-    const lead_at = if (dir == .vertical) lrs.r.y else lrs.r.x;
-    const inner_at = if (dir == .vertical) sc.inner.y else sc.inner.x;
-    l.origin = (lead_at - inner_at) / @max(lrs.s, 0.0001);
+    // The space of the places before the first row. A lazy list has it where its rows begin,
+    // any other list before its first walked item.
+    const unit = l.mean + gap;
+    const lead_item = if (lz != null) l.head else first;
+    const lead_size = if (lz) |z| @as(f32, @floatFromInt(skipped(l, z, l.head))) * unit else pos[first];
+    var lrs: dvui.RectScale = undefined;
     var changed = false;
     var buf: [16]u8 = undefined;
     var focus_i: ?usize = null;
     for (first..last + 1) |i| {
         const it = items[i];
         var c2 = cc;
-        // A lazy list: the places between the pinned row and the others, as one spacer.
-        if (lz != null and i > first and l.places.items[i] - l.places.items[i - 1] > 1) {
-            _ = spacer(100 + i, dir, @as(f32, @floatFromInt(l.places.items[i] - l.places.items[i - 1] - 1)) * (l.mean + gap));
-        }
+        if (i == lead_item) lrs = leadSpacer(l, sc, dir, lead_size, pos[lead_item]);
+        // A lazy list: the places between the pinned row and the others, as one spacer, and
+        // those after the last row when something follows it.
+        if (lz) |z| if (i != l.head) {
+            const gone = skipped(l, z, i);
+            if (gone > 0) _ = spacer(100 + i, dir, @as(f32, @floatFromInt(gone)) * unit);
+        };
         c2.margin = if (i > first and gap > 0) (if (dir == .vertical) dvui.Rect{ .y = gap } else dvui.Rect{ .x = gap }) else .{};
         const saw = w.saw_focus;
         w.saw_focus = false;
@@ -505,8 +538,8 @@ fn walkList(w: *Walker, h: u32, cc: Ctx) void {
         w.saw_focus = saw or w.saw_focus;
         const tag = std.fmt.bufPrint(&buf, "n{d}", .{it}) catch unreachable;
         if (dvui.tagGet(tag)) |td| {
-            const s = @max(td.rect.h, 0) / @max(lrs.s, 0.0001);
-            const sw = @max(td.rect.w, 0) / @max(lrs.s, 0.0001);
+            const s = @max(td.rect.h, 0) / @max(sc.scale, 0.0001);
+            const sw = @max(td.rect.w, 0) / @max(sc.scale, 0.0001);
             var size = if (dir == .vertical) s else sw;
             if (i > first) size -= gap;
             const m = &st.meas.items[it];
@@ -517,9 +550,12 @@ fn walkList(w: *Walker, h: u32, cc: Ctx) void {
             }
         }
     }
+    // Rows that are not mounted yet, after the head of the list.
+    if (lead_item == count) lrs = leadSpacer(l, sc, dir, lead_size, pos[count]);
     const end = pos[last + 1];
-    // The trailing space: the items after the last one, and for a lazy list the places after it.
-    const after: f32 = if (lz) |z| @as(f32, @floatFromInt(z.len -| (l.places.items[last] + 1))) * (l.mean + gap) else 0;
+    // The trailing space: the items after the last one, and for a lazy list with nothing below
+    // its rows the places after them.
+    const after: f32 = if (lz) |z| (if (l.places.items.len > 0 and l.head + l.places.items.len == count) @as(f32, @floatFromInt(skipped(l, z, count))) * unit else 0) else 0;
     _ = spacer(2, dir, pos[count] - end + after);
     // The first visible items and where they are now (the next frame keeps them there).
     l.anchors[0] = .{ .h = items[fv], .gen = w.tree.node(items[fv]).gen, .pos = pos[fv] };
@@ -557,13 +593,25 @@ fn walkList(w: *Walker, h: u32, cc: Ctx) void {
     }
 }
 
+/// The leading spacer of a list, at `at` from the list's start, and from where it stands the
+/// place of the list in the scroll's content.
+fn leadSpacer(l: *List, sc: *const Scroll, dir: dvui.enums.Direction, size: f32, at: f32) dvui.RectScale {
+    const lrs = spacer(1, dir, size).rectScale();
+    const lead_at = if (dir == .vertical) lrs.r.y else lrs.r.x;
+    const inner_at = if (dir == .vertical) sc.inner.y else sc.inner.x;
+    l.origin = (lead_at - inner_at) / @max(lrs.s, 0.0001) - (at - size);
+    return lrs;
+}
+
 /// A lazy list after its rows were walked: the places in view, the range to ask the engine for,
 /// the pin of the focused row and the range event. The requests run after the walk
 /// (`Walker.dispatchQueued`).
 fn lazyStep(w: *Walker, l: *List, z: *const LazyRec, start: f32, len: f32, gap: f32, focus_i: ?usize) void {
     // The focused row stays mounted out of the range (`lazyPin`); no row has the focus: no pin.
-    if (focus_i) |fi| {
-        const p = l.places.items[fi];
+    // The focus beside the rows pins none.
+    const row_i: ?usize = if (focus_i) |fi| if (fi >= l.head and fi - l.head < l.places.items.len) fi else null else null;
+    if (row_i) |fi| {
+        const p = l.places.items[fi - l.head];
         if (z.pin != p) if (rowBlock(w, l.items.items[fi])) |b| queuePin(w, z, b);
     } else if (z.pin != NONE) queuePin(w, z, NONE);
     // An empty list beside other content (`{:else}`): no places are in view.
