@@ -8,6 +8,15 @@ const tt = std.testing;
 /// Arrival turns between two vsync turns at most: a list that fails answers at once, so a
 /// step that sends one again each turn would spin on the main thread.
 pub const max_arrivals = 32;
+
+/// The lists that may wait for the GPU thread: one for the next refresh, and one more for a thread that is late once.
+pub const max_lists = 2;
+
+/// A refresh with this many lists `waiting` runs no turn. Else each picture of a GPU that is slower than the
+/// display comes later than the one before.
+pub fn late(waiting: u32) bool {
+    return waiting >= max_lists;
+}
 pub const fixed_len = 56;
 
 pub const Size = struct { width: u32, height: u32 };
@@ -166,6 +175,26 @@ test "a hidden window stops vsync and arrival turns" {
     try tt.expectEqual(null, m.arrival(31));
     m.visible = true;
     try tt.expect(m.arrival(32) != null);
+}
+
+test "a slow GPU: the lists that wait stay few, and a skipped refresh is in the gap of the next turn" {
+    var m = started();
+    var waiting: u32 = 0;
+    var turns: u64 = 0;
+    var gaps: u64 = 0;
+    // The GPU takes a list at each fifth refresh.
+    for (1..101) |i| {
+        if (i % 5 == 0) waiting -|= 1;
+        if (late(waiting)) continue;
+        const t = m.vsync(i * 10, 0, 1).?;
+        turns += 1;
+        gaps += t.gap_ns;
+        waiting += 1;
+        try tt.expectEqual(turns, t.frame);
+        try tt.expect(waiting <= 2);
+    }
+    try tt.expectEqual(2 + 20, turns);
+    try tt.expectEqual((100 - 1) * 10, gaps);
 }
 
 test "vsync numbers, gaps and the present time" {

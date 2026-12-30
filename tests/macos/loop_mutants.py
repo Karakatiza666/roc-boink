@@ -9,6 +9,8 @@ muts = [
     ("no game runs", "return m.present and m.visible", "return m.visible"),
     ("a hidden window runs", "return m.present and m.visible and", "return m.present and"),
     ("a loop with no surface laid out runs", "(!m.needs_surface or m.surface != null)", "true"),
+    ("any number of lists waits for the GPU", "return waiting >= max_lists;", "return waiting >= 100;"),
+    ("a refresh waits for each list", "return waiting >= max_lists;", "return waiting > 0;"),
     ("Idle keeps the display link", "return m.shown() and !m.idle;", "return m.shown();"),
     ("an arrival turn without on_arrival", "m.shown() and m.on_arrival and", "m.shown() and"),
     ("an arrival turn before the first vsync", "m.frame > 0 and m.arrivals", "m.arrivals"),

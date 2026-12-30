@@ -3,8 +3,8 @@
 //! `libboink_gpu.a`, the macOS engine loads `libboink_gpu.dylib`. An app that never calls core
 //! `GpuDevice` gets neither (platforms/android/apk.sh, scripts/macos.sh bundle), so the engine
 //! finds no table and answers status 3; the app has no byte of gpu.zig.
-// 2 added `screen` (DVUI); 3 added `frame_list` and `take_frame`.
-pub const version: u32 = 3;
+// 2 added `screen` (DVUI); 3 added `frame_list` and `take_frame`; 4 added `lists_waiting`.
+pub const version: u32 = 4;
 
 /// An answer (gpu.zig `Answer`); `text` and `body` belong to the service until `drop`.
 pub const Answer = extern struct {
@@ -44,4 +44,7 @@ pub const Api = extern struct {
     /// 1 and the arrivals since the last take (`body`: `Frame.Raw.readbacks`, `text`: the reports
     /// of `Frame.Raw.events`; either may be empty), else 0. `wake` with ticket 0 says there are some.
     take_frame: *const fn (s: *anyopaque, out: *Answer) callconv(.c) u32,
+    /// Version 4: the lists of `frame_list` that the GPU thread has not begun. A frame loop on a display link
+    /// skips a refresh while some wait. Else the pictures of a slow GPU come later and later.
+    lists_waiting: *const fn (s: *anyopaque) callconv(.c) u32,
 };

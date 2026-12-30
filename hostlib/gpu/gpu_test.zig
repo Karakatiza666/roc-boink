@@ -1234,6 +1234,27 @@ test "a held frame list is released once: when it ran, when it was refused, on a
     try std.testing.expectEqual(@as(u64, 4), rel.last.load(.acquire));
 }
 
+test "the frame lists that wait for the GPU thread are counted" {
+    var f = try Fixture.init(16) orelse return error.SkipZigTest;
+    defer f.s.stop();
+    var l = try List.init();
+    defer l.deinit();
+    try l.write(f.buf, 0, &.{1});
+    f.s.sync();
+    try std.testing.expectEqual(@as(u32, 0), f.s.listsWaiting());
+    f.s.testCloseLatch();
+    for (1..3) |n| {
+        try f.s.frameList(l.b.items, n, false);
+        try std.testing.expectEqual(@as(u32, @intCast(n)), f.s.listsWaiting());
+    }
+    // Other work is not a list.
+    f.s.surfaceReady("board", .none, 8, 4);
+    try std.testing.expectEqual(@as(u32, 2), f.s.listsWaiting());
+    f.s.testOpenLatch();
+    f.s.sync();
+    try std.testing.expectEqual(@as(u32, 0), f.s.listsWaiting());
+}
+
 test "no staging ring: WriteTexture first in a list goes straight to the texture, later through the upload buffer (perf-010 P5)" {
     var x = try Scene.initWith(true) orelse return error.SkipZigTest;
     defer x.f.s.stop();

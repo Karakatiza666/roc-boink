@@ -93,6 +93,10 @@ fn frameList(s: *anyopaque, list: [*]const u8, list_len: usize, frame: u64, arri
     return 1;
 }
 
+fn listsWaiting(s: *anyopaque) callconv(.c) u32 {
+    return hostOf(s).svc.listsWaiting();
+}
+
 fn takeFrame(s: *anyopaque, out: *api.Answer) callconv(.c) u32 {
     const a = hostOf(s).svc.takeFrame() orelse return 0;
     out.* = .{ .status = a.status, .text = a.text.ptr, .text_len = a.text.len, .body = a.body.ptr, .body_len = a.body.len };
@@ -148,4 +152,5 @@ pub export const boink_gpu_api: api.Api = .{
     .screen = &screen,
     .frame_list = &frameList,
     .take_frame = &takeFrame,
+    .lists_waiting = &listsWaiting,
 };
