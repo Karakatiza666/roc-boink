@@ -226,7 +226,11 @@ impl Read for Chunks {
     }
 }
 
-fn run(id: u64, req: http::Request, rx: Option<Receiver<Vec<u8>>>, c: &Cancel) {
+fn run(id: u64, mut req: http::Request, rx: Option<Receiver<Vec<u8>>>, c: &Cancel) {
+    if let Err(e) = http::load_file(&mut req) {
+        push(id, (e.0, 0, e.1, Vec::new()));
+        return;
+    }
     let a = http::agent(req.timeout_ms, true);
     let a2 = a.clone();
     c.on_cancel(move || a2.shutdown());

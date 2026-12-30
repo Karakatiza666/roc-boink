@@ -4,6 +4,10 @@
 
 - The runtime takes the handlers of `ports.js` (mount option `ports`) before `init!`, so a `port_send!` in `init!` arrives. The default export runs once, after the app has mounted. A function export also answers `Await.port_call!`.
 - `boink dev` and `boink build --check` (mount option `warn`) print a console warning for a port value with no handler, and for `focus!`, `focus_last!`, `show_modal!`, `close_modal!` and `scroll_to!` with nothing to act on. [Ports](site/content/web/boink-port.md).
+### Blitz: keys, clicks outside, files and window facts
+
+- Blitz runs `<boink:key event="shortcut">`, the `|outside` handlers, and `<boink:status of="focused|visible">`.
+- `Io.random_bytes!`, the digest of a part of a picked file, and `Http.file_body` and `file_part_body` (the Blitz host refused `file_body` before). The media kinds (160 to 179) answer "not on Blitz". [Blitz keyboard](site/content/blitz/keyboard.md), [Blitz system](site/content/blitz/system.md).
 
 ### Web: shortcuts, clicks outside, window paths, status and media queries
 
