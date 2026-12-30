@@ -1,6 +1,6 @@
 # Authoring for rocconstein: the `.rocl` format and the IDE
 
-Status: the format, the plugin and the IDE are not built. The packages of rocconstein that hold the declared content are built, except `Rig` and `Part` (3). Rocconstein is a game engine made of pure Roc packages that import no host. This document describes how its declared content is written, built and edited.
+Status: the format (`packages/rocl`) and its plugin (`plugins/rocl`) are built. The IDE and the command line tool are not. The packages of rocconstein that hold the declared content are built, except `Rig` and `Part` (3). Rocconstein is a game engine made of pure Roc packages that import no host. This document describes how its declared content is written, built and edited.
 
 `tests/author_doc` checks the examples: `check.py` runs `roc check` and `roc test` on each `roc` block with a file name against the packages, and compares each `.rocl` example with the Roc that it stands for.
 
@@ -91,7 +91,7 @@ A definition at column 0 with no block is plain Roc, such as `built` above. A li
 2. After that, a line that is deeper than the first line also belongs to the item if it starts with one of these:
    - `.` and a lowercase letter
    - `+`, `and`, `or` or `??`
-   - `*`, `/`, `//`, `%`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `|>`, `->`, `?`, `..<` or `..=`. None of them can start a Roc expression, so the line cannot be an item. Roc accepts a line break before each of them inside `( )`.
+   - `*`, `/`, `//`, `%`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `|>`, `->`, `?`, `..<` or `..=`. None of them can start a Roc expression, so the line cannot be an item.
 
    `and` and `or` count only as whole words. `order = ...` and `android(...)` are items. Rule 2 repeats, so an item can have many such lines, and a call in one of them can span lines.
 3. Every continuation line is deeper than the first line. The one exception is a line that starts with a closing bracket, which may have the indentation of the first line.
@@ -118,7 +118,7 @@ Rule 2 has one risk. If someone deletes the first line of an item and leaves its
 
 Rule 3 keeps an error local. Without it one missing bracket takes the rest of the file into one item, and an IDE cannot work with a broken file.
 
-The first indented line sets the unit of the file, a tab or some spaces. A line that is not a multiple of the unit, or is more than one level below its owner, is an error. Continuation lines are exempt. The formatter writes tabs.
+The unit of the file is a tab or some spaces: the step that most deeper lines have. So one wrong line does not mark the others. A line that is not a multiple of the unit, or is more than one level below its owner, is an error. Continuation lines are exempt. The formatter writes tabs.
 
 Roc accepts neither `&path` nor `let x = 1` in an expression today. So these marks do not change the meaning of valid Roc. A later Roc release could claim them.
 
@@ -194,7 +194,8 @@ Yard :: [].{
 |---|---|
 | `Yard :: [].{ .. }` | All definitions are inside the type of the module, so they see each other by their own names, as in the file |
 | `own(31, ..)` | The number is the source line. The engine puts it into its messages |
-| `.named(names.post.nth(n1))` | The reader adds `named` to an item with a name. In a `for` it also adds the number of the turn |
+| `.named(names.post.nth(n1))` | The reader adds `named` to an item with a name. In a `for` it also adds the number of the turn. An expression with an operator gets brackets: `sum = a + b` gives `(a + b).named(names.sum)` |
+| `$p1`, `n1` | The names that the reader makes get a `_` at their end when the file uses the same name |
 | `names` | A record with a `Ref` for each name of the file. An option of the plugin says which module has `Ref`. It is `scene.Ref` without the option |
 
 The types decide what may own what:
@@ -226,9 +227,10 @@ A name before an item is written as a Roc definition.
 | A value that no item should own | At column 0 it is a plain definition. Deeper it needs `let`: `let h = 0.5 * i` |
 | `let` forgotten | `h = 3` is read as an item. Roc reports that a number has no method `to_rig_part`, and that `h` is not in scope where it is used. The tool rewrites the first error as "write `let`" |
 | Public names, prefab parameters, types | Plain Roc at column 0. A type line deeper is an error |
-| An item in a `for` | One name per turn (`lamp#0`, `lamp#1`). In a `for` inside a `for` the number counts all turns. `&lamp` is valid only in that turn, and the reader reports it elsewhere |
+| An item in a `for` | One name per turn (`lamp#0`, `lamp#1`). In a `for` inside a `for` the number counts all turns. `&lamp` is valid only in that turn, where it is the lamp of the turn. The reader reports it elsewhere |
 | `=` and `==` inside an expression | Ordinary Roc. The reader looks for `name =` only at the start of an item |
 | `name =` with the expression on the next line | Error: put the expression on the line of the name |
+| An item name that starts with `_` | Error at the line: Roc has no such record field |
 | Two items with one name, or an item with the name of a definition at column 0 | Error at the line |
 | A definition at column 0 that is called `names`, or like a generated lens (`at_slew`) | Error at the line |
 | An item whose type has no method `named`, such as a step of a `Do` | Error at the line: the tool says that this item cannot have a name |
@@ -240,8 +242,8 @@ A name before an item is written as a Roc definition.
 | `&lamp` | The item `lamp` of this file |
 | `&home.lamp` | The `lamp` inside the item `home`. `home = hut(4)` is a prefab, and several huts of a level can each have a `lamp`. `home` must be an item. The name of the definition, `&hut.lamp`, does not work |
 | `.edit(&lamp, ..)` | In `edit`, the name counts inside the thing that `edit` changes |
-| `names.post.nth(2)` | The item `post` of the third turn of its `for`, from outside of the loop |
-| `&arm.luff` | A lens (4), if no item has the name `arm` |
+| `names.post.nth(2)` | The item `post` of the third turn of its `for`, from outside of the loop. `&post.nth(2)` is an error there |
+| `&arm.luff` | A lens (4), if no item has the name `arm`. A call of the lens is `(&arm.luff)(..)` |
 
 An item name hides a state field with the same name. A mix-up is a type error, because a `Ref` is not a lens.
 
@@ -260,6 +262,27 @@ A person or a model that knows Roc must learn three differences:
 `for` and `if` lines become Roc's own `for` and `if`. The body of a `for` sees the loop variable. A helper call such as `hut(4)` is an ordinary item.
 
 Roc must know the type of a loop number that only calls a method. So write `0.U64..<4` when the body has `i.to_f32()`.
+
+`let` takes a pattern, and a `for` or `if` with nothing below it is no error:
+
+```rocl Street.rocl
+import scene.Level
+import scene.Ref
+import scene.Thing
+
+Kind := [Lamp, Moth({ around : Ref })]
+
+place : U64 -> (F32, F32)
+place = |i| (3 * i.to_f32(), 1)
+
+street : Level(Kind)
+street = Level.new({})
+	for i in 0..<3
+		let (x, z) = place(i)
+		lamp = Thing.spawn(Kind.Lamp).at(x, 3, z)
+		Thing.spawn(Kind.Moth({ around: &lamp })).at(x, 3.2, z)
+	Thing.spawn(Kind.Moth({ around: names.lamp.nth(2) })).at(0, 1, 0)
+```
 
 For a row of equal things, `copies` needs no loop: `crate.at(-7, 0.5, 0).copies(8, (2, 0, 0))`. A name gets a number there too, as `post#0` in a `for`.
 
@@ -610,11 +633,15 @@ The reader works item by item, so an error stays in its item. The outline and al
 
 ### 5.6 Errors from Roc
 
-The lowering copies each expression and changes only the `&` references in it. It records the source line of each output line. The plugin protocol has this already (`runs` and `anchors`). Three rules make the errors readable:
+The lowering copies each expression and changes only the `&` references in it. It records the source line of each output line. The plugin gives this to boink (`runs` and `anchors`), and `boink check`, `boink build`, `boink dev` and `boink lsp` show each error of Roc at its place in the `.rocl` file. boink also does this:
 
-- Drop "never resolved to a concrete type" for an item that has another error. Every wrong argument also gives this second error.
-- Rewrite a missing `to_x_part` method as "a `Level` cannot be owned by a `Thing`".
-- Roc reports a `crash` of the engine at the definition that it evaluates, such as `built`. When the message has a line of the file, as in `(line 20): the sizes of a body are above 0`, report the error at that line.
+| Report of Roc | What the author sees |
+|---|---|
+| "never resolved to a concrete type" at a call that the plugin wrote | Nothing when there is another error, because each wrong argument gives this second error too |
+| `Level` has no method `to_thing_part` | The hint "a `Level` cannot be owned by a `Thing`" |
+| `Do` has no method `named` | The hint "a `Do` cannot have a name" |
+| A constant crashed, and the message has `line 20` | The report is at line 20. The line is looked for in the file of the constant. When a prefab of another `.rocl` file crashes, the message has the right number and the wrong file |
+| `roc check` ends with a crash of the compiler | boink runs it again with `--no-cache` (roc-lang/roc #15281) |
 
 ## 6. The IDE on Boink DVUI
 
@@ -831,6 +858,39 @@ Keys :: [].{
 
 	keys : Bindings(Act)
 	keys = Bindings.new([("Move", Act.Move), ("Jump", Act.Jump), ("Back", Act.Back)], [play, menu])
+}
+```
+
+`Street.rocl` (2.5):
+
+```roc Street.roc
+import scene.Level
+import scene.Ref
+import scene.Thing
+
+Street :: [].{
+	names : { lamp : Ref }
+	names = { lamp: Ref.of("lamp") }
+
+	Kind := [Lamp, Moth({ around : Ref })]
+
+	place : U64 -> (F32, F32)
+	place = |i| (3 * i.to_f32(), 1)
+
+	street : Level(Kind)
+	street = {
+		var $p1 = Level.new({})
+		var $n1 = 0.U64
+		for i in 0..<3 {
+			n1 = $n1
+			$n1 = n1 + 1
+			(x, z) = place(i)
+			$p1 = $p1.own(14, Thing.spawn(Kind.Lamp).at(x, 3, z).named(names.lamp.nth(n1)))
+			$p1 = $p1.own(15, Thing.spawn(Kind.Moth({ around: names.lamp.nth(n1) })).at(x, 3.2, z))
+		}
+		$p1 = $p1.own(16, Thing.spawn(Kind.Moth({ around: names.lamp.nth(2) })).at(0, 1, 0))
+		$p1
+	}
 }
 ```
 
