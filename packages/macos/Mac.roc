@@ -252,6 +252,10 @@ Mac :: [].{
 	## Whether a `<sidebar>` or an `<inspector>` shows when its window opens.
 	PaneOpening : [Shown, Collapsed]
 
+	## The sort arrow of a `<list>` table: none, or on a column (from 0, in template
+	## order) in a direction. `onsort` gives the `Input.SortEvent` of a header click.
+	SortState : [NoSort, Sorted(Input.SortEvent)]
+
 	## A standard command of a `<menu-item standard>`: in a context menu or
 	## a menu button the item does it; in the menu bar with an `onclick`,
 	## the app answers the command when no focused text field takes it.
@@ -1445,6 +1449,25 @@ Mac :: [].{
 			SelectAll => "select-all"
 		}
 
+	## The wire word of a table's sort arrow: `none`, `asc:COLUMN` or `desc:COLUMN`.
+	sort_state_word : Mac.SortState -> Str
+	sort_state_word = |state|
+		match state {
+			NoSort => "none"
+			Sorted({ column, direction: Asc }) => "asc:${column.to_str()}"
+			Sorted({ column, direction: Desc }) => "desc:${column.to_str()}"
+		}
+
+	## The `Input.SortEvent` of an `onsort` event, `asc:COLUMN` or `desc:COLUMN` (the
+	## words of `sort_state_word`).
+	sort_event : Str -> Input.SortEvent
+	sort_event = |word|
+		match word.split_on(":") {
+			["desc", k] => { column: U64.from_str(k) ?? 0, direction: Desc }
+			[_, k] => { column: U64.from_str(k) ?? 0, direction: Asc }
+			_ => { column: 0, direction: Asc }
+		}
+
 	## The wire word of a selection: `selection={{ start, end }}` of a text field or text
 	## area, in Unicode scalars.
 	selection_word : Input.TextSelection -> Str
@@ -1908,6 +1931,11 @@ expect [Sidebar, Inspector].map(Mac.pane_word) == ["sidebar", "inspector"]
 expect [SideBySide, Stacked].map(Mac.split_axis_word) == ["side-by-side", "stacked"]
 expect [Thin, Thick, PaneSplitter].map(Mac.divider_word) == ["thin", "thick", "pane-splitter"]
 expect [Shown, Collapsed].map(Mac.pane_opening_word) == ["shown", "collapsed"]
+
+## A table's sort arrow in its grammar, and the sort event of each word.
+expect [NoSort, Sorted({ column: 0, direction: Asc }), Sorted({ column: 12, direction: Desc })].map(Mac.sort_state_word) == ["none", "asc:0", "desc:12"]
+expect Mac.sort_event("desc:2") == { column: 2, direction: Desc }
+expect Mac.sort_event("asc:0") == { column: 0, direction: Asc }
 
 expect [Top, Bottom, Leading, Trailing].map(Mac.edge_word) == ["top", "bottom", "leading", "trailing"]
 

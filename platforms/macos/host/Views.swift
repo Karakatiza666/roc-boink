@@ -220,7 +220,7 @@ extension Host {
         // `ui-hover` has no view: its child's stands in its place (Hover.swift). Nor has the
         // implicit `app` element, which holds the windows (Windows.swift).
         guard n.view == nil, let name = n.name, name != "ui-hover", name != Host.appName, !Host.isMenuElement(n),
-              !Host.isDialogPart(n) else { return }
+              !Host.isDialogPart(n), !Host.isColumn(n) else { return }
         let view: NSView
         switch name {
         case "ui-hstack", "ui-vstack", "ui-form", "ui-row":
@@ -452,6 +452,8 @@ extension Host {
         if applyLooksAttr(n, name, value) { return }
         // Flow and grid layouts (Layouts.swift).
         if applyLayoutAttr(n, name, value) { return }
+        // The sort arrow and autosave name of a table (Tables.swift).
+        if applyTableAttr(n, name, value) { return }
         // A `secure={Bool}` field is a container (Fields.swift): the frame is the container's,
         // every other attribute is the field's in it.
         let view = ["width", "height", "squeeze"].contains(name) ? n.view : n.control
@@ -1216,6 +1218,8 @@ extension Host {
 
     func refresh(_ owner: Node) {
         attachContextMenus(owner)
+        // A row of a table shows its children in the cells of its columns (Tables.swift).
+        if let table = tableOf(row: owner) { table.placeCells(owner); return }
         switch owner.view {
         case let stack as NSStackView:
             // A window's or sheet's root stack stretches its children across it, as the

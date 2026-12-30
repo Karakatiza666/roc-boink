@@ -30,7 +30,7 @@ The root is one element, usually a stack. Then the app has one window, which tak
 | Group | Elements |
 |---|---|
 | Layout | `vstack`, `hstack`, `form`, `box`, `group-box`, `disclosure`, `tabs`, `tab`, `scroll`, `flow`, `grid`, `divider`, `spacer`, `overlay` |
-| Lists | `list`, `row` |
+| Lists | `list`, `row`, `column` (a table: see [Lazy lists](/docs/macos/lazy-lists#tables-with-columns)) |
 | Text and pictures | `text`, `image` (an SF Symbol), `asset-image` |
 | Controls | `button`, `link`, `text-field`, `text-area`, `search-field`, `combo-box`, `token-field`, `editable-text`, `checkbox`, `radio`, `switch`, `stepper`, `slider`, `dropdown`, `segmented`, `date-picker`, `time-picker`, `color-picker`, `meter`, `progress` |
 | Files | `file-button`, `drop-zone` |
@@ -270,6 +270,10 @@ A `flow` puts its children in a line, from the leading edge. When the width ends
 | `align` | `flow` | `Leading` (the default), `Center` or `Trailing`: where each line is. `Fill` is the same as `Leading` |
 
 A `flow` and a `grid` have no width of their own: they take the width of their stack. In a `box`, give the `box` a width.
+
+### Tables
+
+A `list` with `column` children is a table with a header. The children of each `row` are its cells, one for each column in order. A click on a sortable header sends `sort` with an `Input.SortEvent`, and `sort={Mac.SortState}` shows the arrow. See [Tables with columns](/docs/macos/lazy-lists#tables-with-columns).
 
 ## Binds
 

@@ -84,6 +84,10 @@ extension StepRun {
         case "separator": return ["divider"]
         case "list": return ["list"]
         case "listitem": return ["row"]
+        // MC-S18: a `list` with columns is a table; a column is its header.
+        case "table", "grid": return ["list"]
+        case "row": return ["row"]
+        case "columnheader": return ["column"]
         case "window": return ["window"]
         case "dialog": return ["dialog"]
         case "sheet": return ["sheet"]
@@ -1065,6 +1069,13 @@ extension StepRun {
             if verb == "click", let label = n.view as? EditableLabel {
                 guard args.isEmpty else { throw Stop.bad }
                 _ = label.begin()
+                break
+            }
+            if verb == "click", Host.isColumn(n), let box = n.parent?.view as? ListBox {
+                // A click on a column's header (MC-S18): the table's sort changes as AppKit
+                // changes it, and the list hears `sort`.
+                guard args.isEmpty else { throw Stop.bad }
+                box.pressColumn(n)
                 break
             }
             if verb == "click", n.name == Host.elementName("row"), let box = n.parent?.view as? ListBox {

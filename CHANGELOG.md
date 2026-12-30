@@ -1,5 +1,9 @@
 ## Unreleased
 
+### macOS: tables with columns
+
+- A `<list>` with `<column>` children is a table with a header. The children of each `<row>` are its cells, one for each column. A click on a sortable header sends `onsort` with an `Input.SortEvent` (`{ column, direction }`), and `sort={Mac.SortState}` shows the arrow. A column has `title`, `width`, `text-align`, `sortable`, `resizable` and `tooltip`; `autosave` on the list keeps the widths and the order that the user gives the columns. A lazy `{#each}` can have the columns beside it. Spec roles `table`, `row` and `columnheader`, and a `click` on a header. Example: `examples/macos/table`. [Lazy lists](site/content/macos/lazy-lists.md#tables-with-columns).
+
 ### macOS: keep running, hidden windows, reopen
 
 - A macOS app keeps running with no window in sight while a hidden `<window>` is mounted or the app has no Dock icon (`MacBundle.dock_icon(Bool.False)`, which now also removes the Dock icon while the app runs). `<boink:window event="reopen">` hears a click on the Dock icon. Spec steps `reopen` and `expect-running`. A quit that a sheet on a hidden window holds now shows that window. [Menu bar apps](site/content/macos/menu-bar-apps.md).
