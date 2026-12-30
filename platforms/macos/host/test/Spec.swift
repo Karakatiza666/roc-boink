@@ -946,7 +946,8 @@ extension StepRun {
 
     /// `files LOC NAME...` (a file button) and `drop LOC NAME...` (a drop zone): the setup's
     /// files get handles in the engine (past 64 live they are refused) and the element gets its
-    /// `files` event, as Files.swift `deliverFiles` gives it. The linux_host.zig `pick` twin.
+    /// `files` event, as Files.swift `deliverFiles` gives it. On a button with `folder` the NAME
+    /// is a setup folder. The linux_host.zig `pick` twin.
     func pick(_ n: Node, dropped: Bool, _ names: [String]) throws {
         guard !names.isEmpty else { throw Stop.bad }
         let want = dropped ? "drop-zone" : "file-button"
@@ -956,7 +957,9 @@ extension StepRun {
         for w in names {
             guard StepRun.isQuoted(w) else { throw Stop.bad }
             let name = StepRun.unquoted(w)
-            guard let f = setupFiles.first(where: { $0.name == name }) else { throw fail("no file \"\(name)\" in the setup") }
+            let folder = n.attrs["folder"] == "true"
+            guard let f = folder ? (name: name, mime: "inode/directory", text: "") : setupFiles.first(where: { $0.name == name })
+            else { throw fail("no file \"\(name)\" in the setup") }
             let nm = Array(f.name.utf8), m = Array(f.mime.utf8), b = Array(f.text.utf8)
             let id = nm.withUnsafeBufferPointer { np in
                 m.withUnsafeBufferPointer { mp in

@@ -646,7 +646,11 @@ export fn boink_engine_storage_changed(index: u32, len: *usize) callconv(.c) ?[*
 /// A picked file (M13; a file button's open panel or a drop): its path, name, media type
 /// and size. The handle for the `files` event, or 0 when the engine keeps 64 already.
 export fn boink_engine_file_add(path_ptr: ?[*]const u8, path_len: usize, name_ptr: ?[*]const u8, name_len: usize, mime_ptr: ?[*]const u8, mime_len: usize, size: u64) callconv(.c) u32 {
-    return store.addPath(bytes(path_ptr, path_len), bytes(name_ptr, name_len), bytes(mime_ptr, mime_len), size);
+    const path = bytes(path_ptr, path_len);
+    const name = bytes(name_ptr, name_len);
+    const mime = bytes(mime_ptr, mime_len);
+    if (std.mem.eql(u8, mime, Store.FOLDER_MIME)) return store.addFolder(path, name);
+    return store.addPath(path, name, mime, size);
 }
 
 /// The end of save `id` of `boink_host_save` (main thread): 200 and where it went, 7
@@ -821,6 +825,8 @@ fn testFilesSim(on: u32) callconv(.c) void {
 fn testFileAdd(n: ?[*]const u8, nn: usize, m: ?[*]const u8, mn: usize, b: ?[*]const u8, bn: usize) callconv(.c) u32 {
     const name = bytes(n, nn);
     const content = bytes(b, bn);
+    // A folder of the setup, picked by a folder `file-button`.
+    if (std.mem.eql(u8, bytes(m, mn), Store.FOLDER_MIME)) return svc_folders.addSetupFolder(name);
     // `host-answer "file-on-disk"`: a real file, whose reads go through the IO pool.
     if (spec_host.take("file-on-disk") != null) {
         var buf: [1024]u8 = undefined;

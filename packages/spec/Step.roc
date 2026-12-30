@@ -322,6 +322,7 @@ Step := [
 	finish = |parts| {
 		var $seen = []
 		var $files = []
+		var $folders = []
 		for s in parts.setup {
 			match s.item {
 				File(f) => {
@@ -336,6 +337,7 @@ Step := [
 						return Err({ pos: s.pos, message: "${n} is given more than once" })
 					}
 					$seen = $seen.append(n)
+					$folders = $folders.append(f.name)
 					var $paths = []
 					for file in f.files {
 						if $paths.contains(file.path) {
@@ -387,7 +389,14 @@ Step := [
 				return Err({ pos: p.pos, message: "${Step.name(p.step)} is a host step; put it in (only HOST ...)" })
 			}
 			match p.step {
-				Files({ names, .. }) | Drop({ names, .. }) =>
+				# `files` also names a setup folder, on a folder `file-button` (macOS).
+				Files({ names, .. }) =>
+					for n in names {
+						if !$files.contains(n) and !$folders.contains(n) {
+							return Err({ pos: p.pos, message: "no file \"${n}\" in the setup; add (file \"${n}\" TYPE TEXT)" })
+						}
+					}
+				Drop({ names, .. }) =>
 					for n in names {
 						if !$files.contains(n) {
 							return Err({ pos: p.pos, message: "no file \"${n}\" in the setup; add (file \"${n}\" TYPE TEXT)" })

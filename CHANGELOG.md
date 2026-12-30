@@ -2,6 +2,7 @@
 
 ### Web: core Media and the playback binds run
 
+- macOS: `Files.reveal!`, `Files.preview!` (Quick Look) and `Files.open!` work, and `<file-button folder="true">` picks a folder. The macOS platform links `Quartz`. [Files](site/content/boink/files.md).
 - The web runtime runs core `Media` (kinds 160 to 179) and the binds `paused`, `time`, `volume`, `muted` and `rate` of `<audio>` and `<video>` with the new add-on `media.js` (release asset `roc-boink-media.js`). Only an app that uses core `Media` gets it. A recording and a photo are picked files. A `boink-media:` URL in `src` shows the capture. `onloadedmetadata` gives `Media.Info`. [Media](site/content/boink/media.md).
 ### `boink new --ssr`
 

@@ -337,7 +337,8 @@ uint32_t boink_engine_storage_adopt(const uint8_t *blob, size_t len);
 const uint8_t *boink_engine_storage_changed(uint32_t index, size_t *len);
 
 /* A file the user picked (M13: a file button's open panel, a drop on a drop zone): its path,
- * name, media type and size. Gives its handle for the `files` event's payload, or 0 when the
+ * name, media type and size. The media type "inode/directory" makes a folder handle (core
+ * `Files`). Gives its handle for the `files` event's payload, or 0 when the
  * engine keeps 64 picked files already (the payload counts it as refused). */
 uint32_t boink_engine_file_add(const uint8_t *path, size_t path_len, const uint8_t *name, size_t name_len,
                                const uint8_t *mime, size_t mime_len, uint64_t size);
