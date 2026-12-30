@@ -69,7 +69,10 @@ extension Host {
     }
 
     private func attach(_ content: NSStackView, to popover: NSPopover) {
-        let container = NSView()
+        // Its own tracking area: hover in the popover (Hover.swift); the pointer monitor takes
+        // the popover's window too (Pointer.swift `hostsPointer`).
+        let container = ContentView()
+        container.host = self
         content.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(content)
         NSLayoutConstraint.activate([

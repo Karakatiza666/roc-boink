@@ -363,6 +363,8 @@ extension Host {
             }
             if n.name == Host.menuBarName { menusDirty = true }
             if n.name == Host.popoverName { addPopover(n) }
+            // The windows of one template element (one `{#each}`) share a tab group (Windows.swift).
+            if n.name == Host.windowName { n.tabGroup = "boink-window-\(op.a)-\(i)" }
             n.id = h
             n.block = op.block
             nodes[h] = n

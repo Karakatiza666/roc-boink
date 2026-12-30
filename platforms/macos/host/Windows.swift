@@ -10,7 +10,11 @@
 // The close guard and the quit (step MS-L1) follow engine/lifecycle.zig: an edited window, and
 // the main window while a `<boink:leave>` is mounted, ask before they close or the app quits.
 //
-// This host shows one `<window>` at a time: a second one mounted at once is a stop that says so.
+// Several windows (step MS-W2): each mounted `<window>` has its page, in mount order; the first
+// is the main window. While one is mounted, a view outside every window is a stop. Windows at
+// the `system` position cascade, the windows of one template element share a tab group, and
+// the app ends when its last window goes. The key window (`keyPage`) is the window that came to
+// the front last: its shortcuts, menu bar, dialogs and panels are the ones that count.
 //
 // Changed from upstream host/window/WindowFrame.swift: `WindowFrame`'s limits and clamp are
 // taken; the rest (the saved-frame descriptor, the nearest screen, `WindowPresentation`,
@@ -89,17 +93,67 @@ extension Host {
     }
 
     /// The batch's end: a page for each new `window` node, and the window of each page whose
-    /// node is gone closes.
+    /// node is gone closes. The app ends when its last window goes.
     func syncWindows() {
         let live = windowNodes()
-        if live.count > 1 { fatal("\(live.count) <window> elements are mounted, and this host shows one <window> at a time") }
+        let hadWindows = !pages.isEmpty
+        if !live.isEmpty { stopOutsideWindows() }
         for gone in pages where !live.contains(where: { $0 === gone.node }) {
             pages.removeAll { $0 === gone }
+            raised.removeAll { $0 === gone }
             gone.window.delegate = nil
             lostTextsLeave(gone.window)
             gone.window.close()
         }
         for n in live where page(of: n) == nil { openPage(n) }
+        for page in pages { showCloseButton(page) }
+        if hadWindows && pages.isEmpty { endApp() }
+    }
+
+    static let shortcutName = elementName("shortcut")
+
+    /// While a `<window>` is mounted, the implicit window is not shown: an element with a view
+    /// outside every window would not be on the screen, so it is a stop that names it. Elements
+    /// with no view (`menu-bar`, `shortcut`, `dialog`, `sheet`, `<boink:...>`) may be there.
+    private func stopOutsideWindows() {
+        let tops = root.children.flatMap { $0.name == Host.appName ? $0.children : [$0] }
+        for n in tops {
+            guard let name = n.name, name != Host.shortcutName, shownNode(n) != nil else { continue }
+            fatal("<\(name.dropFirst("ui-".count))> is outside every <window>: while a <window> is mounted, each view must be in one")
+        }
+    }
+
+    /// The close button (design 0010 mac-shell 3.7): on the main window, and on another window
+    /// that has `onclose`. A window without it closes when the app unmounts it.
+    private func showCloseButton(_ page: Page) {
+        let wanted = page === main || page.node?.listeners["close"] != nil
+        if page.window.styleMask.contains(.closable) == wanted { return }
+        if wanted { page.window.styleMask.insert(.closable) } else { page.window.styleMask.remove(.closable) }
+    }
+
+    /// The main window closed while other windows are open: the app quits too, and the other
+    /// edited windows still ask (`quitAsked`).
+    func quitAfterMainClose() {
+        #if BOINK_TEST
+        if let take = takeAppEnd {
+            take()
+            return
+        }
+        #endif
+        DispatchQueue.main.async { NSApp.terminate(nil) }
+    }
+
+    /// The last `<window>` went: the app ends, after the turn. Nothing is left to ask, so the
+    /// quit holds nothing (`quitAsked`).
+    private func endApp() {
+        leavingFree = true
+        #if BOINK_TEST
+        if let take = takeAppEnd {
+            take()
+            return
+        }
+        #endif
+        DispatchQueue.main.async { NSApp.terminate(nil) }
     }
 
     /// A new NSWindow for the `window` node `n`, with its attributes. It shows at its first sync.
@@ -111,6 +165,8 @@ extension Host {
             backing: .buffered,
             defer: false)
         window.isReleasedWhenClosed = false
+        // Only the windows of one template element (one `{#each}`) merge into tabs.
+        window.tabbingIdentifier = n.tabGroup ?? "boink-window"
         let page = Page(window: window, stack: stack, node: n, host: self)
         let wasImplicit = pages.isEmpty
         pages.append(page)
@@ -201,7 +257,7 @@ extension Host {
         page.opened = true
         let window = page.window
         let attrs = page.node?.attrs ?? [:]
-        if !page.restored { place(window, attrs["position"] ?? "system") }
+        if !page.restored { place(page, attrs["position"] ?? "system") }
         if let remember = attrs["remember"], !remember.isEmpty, !window.setFrameAutosaveName(remember) {
             fatal("<window remember=\"\(remember)\">: another open window has this name")
         }
@@ -218,11 +274,21 @@ extension Host {
         if let n = page.node { post("state", at: n, text: state) }
     }
 
-    /// Where a window opens: `system` and `centered` centre it (the first window; step W2
-    /// cascades later ones), `at X Y` puts its top-left at a point from the main screen's top-left.
-    private func place(_ window: NSWindow, _ word: String) {
+    /// Where a window opens: `system` centres the first window and cascades each later one
+    /// from the one before, `centered` centres it, `at X Y` puts its top-left at a point from the main
+    /// screen's top-left.
+    private func place(_ page: Page, _ word: String) {
+        let window = page.window
         switch word {
-        case "system", "centered":
+        case "system":
+            // From the window that opened last and is on the screen: just below and right of
+            // its top-left (`cascadeTopLeft` with zero moves nothing and gives that point).
+            if let previous = pages.last(where: { $0 !== page && $0.opened && $0.window.isVisible }) {
+                _ = window.cascadeTopLeft(from: previous.window.cascadeTopLeft(from: .zero))
+            } else {
+                window.center()
+            }
+        case "centered":
             window.center()
         default:
             let parts = word.split(separator: " ")
@@ -233,9 +299,43 @@ extension Host {
     }
 
     /// Show `page`'s window: in front, and the key window unless a run is driven (a driven run
-    /// never takes the focus).
+    /// never takes the focus, so `raise` keeps the order itself).
     func show(_ page: Page) {
+        raise(page)
         if driven { page.window.orderFrontRegardless() } else { page.window.makeKeyAndOrderFront(nil) }
+    }
+
+    /// `page`'s window came to the front.
+    func raise(_ page: Page) {
+        raised.removeAll { $0 === page }
+        raised.append(page)
+        // The menu bar shows the key window's `menu-bar` (Menus.swift).
+        menusDirty = true
+    }
+
+    /// The key window's page: the window that came to the front last and is still open and on
+    /// the screen, else the main window.
+    var keyPage: Page {
+        let all = windowPages
+        return raised.last { p in p.window.isVisible && all.contains { $0 === p } } ?? main
+    }
+
+    /// The page of the `<window>` that `n` is in, through its dialogs and sheets; nil outside
+    /// every window.
+    func windowPage(of n: Node) -> Page? {
+        var cursor: Node? = n
+        while let c = cursor {
+            if c.name == Host.windowName { return page(of: c) }
+            cursor = c.parent
+        }
+        return nil
+    }
+
+    /// A `shortcut` or a `menu-bar` in a window counts while that window is the key window; one
+    /// outside every window counts in each.
+    func inKeyWindow(_ n: Node) -> Bool {
+        guard let page = windowPage(of: n) else { return true }
+        return page === keyPage
     }
 
     /// `activate`: the window became the main window (true) or stopped being it.
@@ -282,6 +382,9 @@ extension Host {
             }
             return false
         default:
+            // The main window (only it has a close button without `onclose`): the app ends,
+            // also while other windows are open.
+            if pages.count > 1 { quitAfterMainClose() }
             return true
         }
     }
@@ -319,7 +422,7 @@ extension Host {
     func windowFlags(_ page: Page, main isMain: Bool) -> UInt32 {
         var flags: UInt32 = 0
         if isMain { flags |= UInt32(BOINK_WIN_MAIN) }
-        if page.window.isKeyWindow { flags |= UInt32(BOINK_WIN_KEY) }
+        if page === keyPage { flags |= UInt32(BOINK_WIN_KEY) }
         if let n = page.node {
             if n.listeners["close"] != nil { flags |= UInt32(BOINK_WIN_ONCLOSE) }
             if n.attrs["edited"] == "true" { flags |= UInt32(BOINK_WIN_EDITED) }
@@ -441,6 +544,7 @@ extension Host {
         }
         #endif
         page.window.close()
+        if pages.count > 1 { quitAfterMainClose() }
     }
 
     /// The event `type` of the node `n`, as `dispatch` sends it; queued when it comes during a

@@ -201,6 +201,13 @@ spec nav leave
 spec nav quit-free
 spec windows close
 spec windows quit
+spec windows several
+spec windows quit-windows
+spec windows dialog
+spec windows sheet
+spec windows popover
+spec windows quit-sheet
+spec windows window
 timings
 edit todos
 edit-mutant todos
@@ -209,6 +216,7 @@ menus menus
 ax all
 ax-mutant names
 window todos
+windows windows
 tab todos
 tab gallery
 tab-mutant todos

@@ -1,8 +1,8 @@
 ---
-description: "The <window> element of a macOS app: its title, size, place, title bar, state and events."
+description: "The <window> element of a macOS app: its title, size, place, title bar, state and events, and several windows."
 ---
 
-A macOS app without a `<window>` element has one window. It fits its content, and `<boink:title>` gives its title. A `<window>` element gives the app a window of its own: while the element is mounted, the window is open. When the app unmounts it, the window closes.
+A macOS app without a `<window>` element has one window. It fits its content, and `<boink:title>` gives its title. A `<window>` element gives the app a window of its own: while the element is mounted, the window is open. When the app unmounts it, the window closes. Each mounted `<window>` is a window, so an `{#each}` of windows gives the app several windows (see [Several windows](#several-windows)).
 
 <!-- with macos
 import macos.Mac
@@ -27,7 +27,7 @@ The children of a `<window>` are its content, a vertical stack. The example is `
 | `subtitle` | text | The second line of the title bar. Empty: none. |
 | `size` | `Mac.Size` (`{ width : U32, height : U32 }`, points) | The size of the content when the window opens. Then the user sizes the window, and the content scrolls when it does not fit. Without `size`, the window fits its content. |
 | `min-size`, `max-size` | `Mac.Size` | The smallest and the largest size of the content. The window also stays within its screen. |
-| `position` | `Mac.WindowPosition`: `System`, `Centered`, `At({ x : I32, y : I32 })` | Where the window opens. `At` is the top-left corner, in points from the top-left of the main screen (y goes down). `System` and `Centered` put the window in the centre of the screen. |
+| `position` | `Mac.WindowPosition`: `System`, `Centered`, `At({ x : I32, y : I32 })` | Where the window opens. `At` is the top-left corner, in points from the top-left of the main screen (y goes down). `Centered` puts the window in the centre of the screen. `System` (the default) puts the first window in the centre, and each later window below and to the right of the window that opened before it. |
 | `remember` | text | The name for the frame of the window. The window opens where the user left it. A remembered frame wins over `size` and `position`. Two open windows cannot have the same name. |
 | `resizable` | `Bool` (default true) | False: the user cannot resize or zoom the window. |
 | `title-bar` | `Mac.TitleBar`: `Standard`, `Transparent`, `OverContent` | `Transparent`: the title bar has the background of the window. `OverContent`: the content also goes under the title bar. |
@@ -35,6 +35,7 @@ The children of a `<window>` are its content, a vertical stack. The example is `
 | `state` | `Mac.WindowState`: `Normal`, `Minimized`, `Zoomed`, `FullScreen` | The state the window opens in. The host reads it once, when the window opens. |
 | `visible` | `Bool` (default true) | False hides the window. It stays mounted: its timers and tasks continue. |
 | `edited` | `Bool` | The dot in the close button that shows changes that are not saved. The close button and Quit ask first (see [Close and Quit](#close-and-quit)). |
+| `id` | text | `ctx.focus!("#ID")` brings the window to the front and makes it the key window. |
 
 The frame attributes `width`, `height` and `squeeze` are not attributes of a window: boink gives the error REFUSED ATTRIBUTE. Use `size`, `min-size` and `max-size`.
 
@@ -42,7 +43,7 @@ The frame attributes `width`, `height` and `squeeze` are not attributes of a win
 
 | Event | Value | When |
 |---|---|---|
-| `onclose` | `Mac.CloseReason`: `Close`, `Quit` | The user asks to close the window: the close button, Command-W or File > Close Window (`Close`), or a quit while the window is edited (`Quit`). The window stays open. To close it, the app unmounts it. A window without `onclose` closes, and the app ends. |
+| `onclose` | `Mac.CloseReason`: `Close`, `Quit` | The user asks to close the window: the close button, Command-W or File > Close Window (`Close`), or a quit while the window is edited (`Quit`). The window stays open. To close it, the app unmounts it. The main window without `onclose` closes, and the app ends. Another window without `onclose` has no close button. |
 | `onactivate` | `Bool` | True when the window becomes the main window, false when it stops being the main window. |
 | `onstate` | `Mac.WindowState` | The state when the window opens, then each change by the user: minimize, zoom, full screen, and back to `Normal`. |
 
@@ -54,8 +55,42 @@ The frame attributes `width`, `height` and `squeeze` are not attributes of a win
 | A `<window>` | The window of the element is the window of the app. The window without the element does not open. |
 | `<window>` in an element | The error NESTING: a window is a top-level element of the app. |
 | Several root nodes | A template can have several windows at its root, beside each other, in blocks and with `<boink:...>` nodes. Other elements at the root are the error ONE ROOT. A component has one root, as before. |
-| Two windows at the same time | Not yet: the host stops with a message. |
+| A view outside every window | While a `<window>` is mounted, the host stops with a message that names the element. Elements without a view can be outside: `<menu-bar>`, `<shortcut>`, `<dialog>`, `<sheet>` and `<boink:...>` nodes. |
 | `boink dev` | The window keeps its frame from one build to the next. |
+
+## Several windows
+
+Each mounted `<window>` is a window. The first one that opens is the main window: `<boink:title>`, `<boink:leave>`, and the dialogs and sheets outside every window are on it. When the main window unmounts, the next one is the main window.
+
+<!-- with macos
+import macos.Mac
+Model : { docs : List({ id : U64, title : Str, text : Str, saved : Str }) }
+-->
+
+```boink
+{#each docs as d (d.id)}
+	<window id={"doc-${d.id.to_str()}"} title={d.title} edited={d.text != d.saved}
+		onclose={|_| docs = docs.drop_if(|x| x.id == d.id)}>
+		<text-area value={d.text} aria-label="Text" height={Fill} oninput={|t| docs = docs.map(|x| if x.id == d.id { ..x, text: t } else x)} />
+		<shortcut keys={[Cmd(S)]} onkey={|_| docs = docs.map(|x| if x.id == d.id { ..x, saved: x.text } else x)} />
+	</window>
+{/each}
+```
+
+In this example, each document has a window. Command-S saves the document of the key window only.
+
+| Case | Rule |
+|---|---|
+| The key window | The window that came to the front last: a window that opens, the window the user clicks, or the window of `ctx.focus!`. |
+| `<shortcut>` | In a window, it works while that window is the key window. Outside every window, it works in all windows. |
+| `<menu-bar>` | In a window, its menus show while that window is the key window. Outside every window, they always show. |
+| `ctx.focus!("#ID")` | The window of the element (or the window with that `id`) comes to the front and is the key window. A hidden window (`visible={Bool.False}`) stays hidden. |
+| A file panel | It opens on the key window, or on its dialog or sheet. |
+| Tabs | Window > Merge All Windows puts the windows of one template element (one `{#each}`) in tabs of one window. Other windows do not merge with them. |
+| The last window unmounts | The app ends. |
+| The main window closes | The app ends. Quit first asks the other edited windows, as for Command-Q. |
+
+The example `examples/macos/windows` has a New window button and a window for each note.
 
 ## Close and Quit
 
@@ -139,6 +174,6 @@ The children of a `<popover>` are its content, a vertical stack. The popover tak
 | Case | Rule |
 |---|---|
 | A popover with no element around it | The host stops with a message. |
-| Pointer events (`onpointerdown` and the other pointer events) and hover in a popover | Not yet. Buttons and other controls work. |
+| Pointer events (`onpointerdown` and the other pointer events) and hover in a popover | They work as in a window. Each window, sheet and popover has its own viewport: `clientX` and `clientY` are from its top-left. |
 | Spec | `(role popover :name "Note details")` finds it. `(press "Escape")` sends `close`. |
 

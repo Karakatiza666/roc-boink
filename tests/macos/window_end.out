@@ -1,0 +1,24 @@
+> start
+= TEMPLATE 3 PROTO 7 ATTRDEF 2 HANDLER 2 SLOT 2 CLONE 5 TEXT 2 ATTR 4 | views 6 calls 9 blocks 5
+> windows
+windows 2
+  window 0 "Part 1" main closable
+  window 1 "Part 2" key
+> dump
+(window
+  (window :title "Part 1"
+    (button "Close " "1")
+    (shortcut :keys "cmd+t"))
+  (window :title "Part 2"
+    (button "Close " "2")
+    (shortcut :keys "cmd+t")))
+> click button "Close 2"
+= REMOVE 1 | views 0 calls 4 blocks 3
+> windows
+windows 1
+  window 0 "Part 1" main key closable
+> click button "Close 1"
+windows: the app ends
+= REMOVE 1 | views 0 calls 1 blocks 1
+> dump
+(window)

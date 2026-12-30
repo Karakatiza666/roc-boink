@@ -1,0 +1,17 @@
+test "Windows: a quit asks two edited windows, the key window first"
+ok 1 click role button "New window"
+ok 2 fill label "Note 1 text" "One"
+ok 3 fill label "Note" "Milk"
+ok 4 expect-attr role window "Untitled" "edited" "true"
+ok 5 expect-attr role window "Note 1" "edited" "true"
+ok 6 quit
+ok 7 expect-quit canceled
+ok 8 expect-visible text "Note windows: 1. Quit order: note 1"
+ok 9 check role checkbox "Save when quitting"
+ok 10 quit
+ok 11 expect-quit done
+ok 12 expect-visible text "Note windows: 1. Quit order: note 1, note 1, main"
+ok 13 expect-attr role window "Note 1" "edited" "false"
+ok 14 expect-attr role window "Untitled" "edited" "false"
+ok 15 expect-law
+passed 15 of 15

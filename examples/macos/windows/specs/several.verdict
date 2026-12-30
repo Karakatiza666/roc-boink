@@ -1,0 +1,23 @@
+test "Windows: several windows and the key window"
+ok 1 click role button "New window"
+ok 2 click role button "New window"
+ok 3 expect-count role window "Note 1" 1
+ok 4 expect-count role window "Note 2" 1
+ok 5 fill label "Note 1 text" "One"
+ok 6 fill label "Note 2 text" "Two"
+ok 7 expect-attr role window "Note 2" "edited" "true"
+ok 8 press focused "Meta+s"
+ok 9 expect-attr role window "Note 2" "edited" "false"
+ok 10 expect-attr role window "Note 1" "edited" "true"
+ok 11 press focused "Meta+n"
+ok 12 expect-visible text "Answer: none. New notes: 0"
+ok 13 click role button "Show note 1"
+ok 14 press focused "Meta+s"
+ok 15 expect-attr role window "Note 1" "edited" "false"
+ok 16 click role button "Show main"
+ok 17 press focused "Meta+n"
+ok 18 expect-visible text "Answer: none. New notes: 1"
+ok 19 click role button "Save note 2"
+ok 20 expect-visible text "Note windows: 2. Quit order: none"
+ok 21 expect-law
+passed 21 of 21

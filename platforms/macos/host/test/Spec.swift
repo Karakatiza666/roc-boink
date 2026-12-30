@@ -376,7 +376,8 @@ extension StepRun {
         settleSheets()
     }
 
-    /// The close of the main window, or a close after Discard, ends the app.
+    /// The close of the main window, a close after Discard, or the unmount of the last
+    /// `<window>` ends the app.
     private func appEnded() {
         closeHeld = false
         quitState = "done"
@@ -1450,6 +1451,8 @@ extension StepRun {
         // A save is recorded under its suggested name, with no save panel (store.zig).
         boink_engine_test_files_sim(1)
         specFlags = flags
+        // The app ends when its last `<window>` goes (MS-W2): `expect-quit done`.
+        host.takeAppEnd = { [weak self] in self?.appEnded() }
         host.start(flags: flags, check: true)
         out.line("test \(name)")
         var failed: Int?

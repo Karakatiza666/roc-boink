@@ -347,12 +347,12 @@ extension Host {
         return found
     }
 
-    /// A `menu-bar` inside a `<window>` counts only while that window is the key window. A
-    /// driven run takes no focus, so there it always counts.
+    /// A `menu-bar` inside a `<window>` counts only while that window is the key window
+    /// (Windows.swift `keyPage`, which a driven run keeps without the focus).
     private func barCounts(_ bar: Node) -> Bool {
         var up = bar.parent
         while let n = up {
-            if n.name == Host.windowName { return page(of: n).map { driven || $0.window.isKeyWindow } ?? false }
+            if n.name == Host.windowName { return page(of: n).map { $0 === keyPage } ?? false }
             up = n.parent
         }
         return true

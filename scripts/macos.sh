@@ -88,6 +88,11 @@
 #                                      `resize 640 480` (the content and the page take the size), then
 #                                      `close` (performClose: the app must end, exit 0, after the line
 #                                      `close: the app terminates`); .tmp/macos/APP.window.out
+#   scripts/macos.sh windows APP       several windows (MS-W2), checked: tests/macos/windows-NAME.steps
+#                                      on the test host (the steps `windows` and `close-window I` of
+#                                      test/Window.swift, which fail at a missing cascade or tab group);
+#                                      its `windows`, `window` and `close:` lines must equal
+#                                      tests/macos/windows-NAME.want (what the Linux test host prints)
 #   scripts/macos.sh window-report APP the window, reported (the job warns, it does not fail): the key view loop (`keyloop`)
 #                                      after the start and after tests/macos/keyloop-NAME.steps when
 #                                      there is one, with Full Keyboard Access off and on
@@ -300,7 +305,7 @@ src_check() {
 	local app src n=0 bad=0
 	for app in $({
 		sed -n 's/^[[:space:]]*build \([a-z0-9_]*\)$/\1/p' scripts/macos.sh
-		sed -n 's/#.*//; s/^\(app\|bundle\|live\|release\|shot\|window\|tab\|edit\|spec\|[a-z-]*-mutant\|ax\|keys\) \([a-z0-9_]*\).*/\2/p' ci/macos-jobs
+		sed -n 's/#.*//; s/^\(app\|bundle\|live\|release\|shot\|window\|windows\|tab\|edit\|spec\|[a-z-]*-mutant\|ax\|keys\) \([a-z0-9_]*\).*/\2/p' ci/macos-jobs
 		for src in tests/macos/*/app.roc; do basename "${src%/app.roc}"; done
 	} | grep -vx all | sort -u); do
 		src=$(app_src "$app")
@@ -768,6 +773,24 @@ window() { # app
 	echo "macos: window $app: pass (both sizes taken; the app ended with exit 0 when its window closed)"
 }
 
+# Several windows (MS-W2), checked: the window lines of the steps against the Linux test host's.
+windows_check() { # app
+	local app=$1 code=0
+	local steps=tests/macos/windows-$1.steps want=tests/macos/windows-$1.want out=$OUT/$1.windows.out
+	[ -f "$steps" ] && [ -f "$want" ] || { echo "macos: no $steps or $want" >&2; return 1; }
+	run_steps "$app" "$ROOT/$steps" "$out" || code=$?
+	echo "macos: windows $app: exit $code, transcript:"
+	sed 's/^/  /' "$out"
+	show_err "$OUT/$app.windows.err" "windows $app"
+	if grep -q '^FAIL' "$out"; then echo "macos: FAIL windows $app: a step failed"; return 1; fi
+	[ "$code" -eq 0 ] || { echo "macos: FAIL windows $app: exit $code"; return 1; }
+	if ! grep -E '^(windows |  window |close: )' "$out" | diff -u "$want" -; then
+		echo "macos: FAIL windows $app: the window lines differ from $want"
+		return 1
+	fi
+	echo "macos: windows $app: pass (the window lines equal $want)"
+}
+
 # The window, reported: the key view loop with Full Keyboard Access off and on, and full screen.
 window_report() { # app
 	local app=$1 name=$1 steps=$ROOT/$OUT/keyloop.steps mode code bad=0
@@ -1049,11 +1072,11 @@ checks() { # gated|report list
 		[ -n "$kind" ] || continue
 		for app in $(apps_of "$word"); do
 			case $tier/$kind in
-			gated/edit | gated/edit-mutant | gated/menus | gated/ax | gated/ax-mutant | gated/window | gated/tab | gated/tab-mutant | gated/pin-mutant | gated/fade-in-mutant | gated/reduce-motion-mutant | gated/swap-reduce-mutant | gated/swap-edge-mutant | gated/disclose-layout-mutant | gated/spring-mutant | gated/play-reduce-mutant) todo+=("$kind $app") ;;
+			gated/edit | gated/edit-mutant | gated/menus | gated/ax | gated/ax-mutant | gated/window | gated/windows | gated/tab | gated/tab-mutant | gated/pin-mutant | gated/fade-in-mutant | gated/reduce-motion-mutant | gated/swap-reduce-mutant | gated/swap-edge-mutant | gated/disclose-layout-mutant | gated/spring-mutant | gated/play-reduce-mutant) todo+=("$kind $app") ;;
 			report/shot) todo+=("shot $app") ;;
 			report/window) todo+=("window-report $app") ;;
 			report/keys) todo+=("keys $app") ;;
-			gated/shot | gated/keys | report/edit | report/edit-mutant | report/menus | report/ax | report/ax-mutant | report/tab | report/tab-mutant | report/pin-mutant | report/fade-in-mutant | report/reduce-motion-mutant | report/swap-reduce-mutant | report/swap-edge-mutant | report/disclose-layout-mutant | report/spring-mutant | report/play-reduce-mutant) ;;
+			gated/shot | gated/keys | report/edit | report/edit-mutant | report/menus | report/windows | report/ax | report/ax-mutant | report/tab | report/tab-mutant | report/pin-mutant | report/fade-in-mutant | report/reduce-motion-mutant | report/swap-reduce-mutant | report/swap-edge-mutant | report/disclose-layout-mutant | report/spring-mutant | report/play-reduce-mutant) ;;
 			*) echo "macos: FAIL checks: unknown line '$kind $word'"; fails=$((fails + 1)) ;;
 			esac
 		done
@@ -1350,6 +1373,7 @@ spring-mutant) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh spring-mutant APP
 play-reduce-mutant) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh play-reduce-mutant APP" >&2; exit 2; }; play_reduce_mutant "$2" ;;
 keys) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh keys APP" >&2; exit 2; }; keys "$2" ;;
 window) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh window APP" >&2; exit 2; }; window "$2" ;;
+windows) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh windows APP" >&2; exit 2; }; windows_check "$2" ;;
 window-report) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh window-report APP" >&2; exit 2; }; window_report "$2" ;;
 checks) [ $# -eq 3 ] && { [ "$2" = gated ] || [ "$2" = report ]; } || { echo "usage: scripts/macos.sh checks gated|report LIST" >&2; exit 2; }; checks "$2" "$3" ;;
 bundle) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh bundle APP" >&2; exit 2; }; bundle "$2" ;;
