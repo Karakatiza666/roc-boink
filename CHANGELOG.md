@@ -4,6 +4,12 @@
 
 - The web runtime runs `<boink:key event="shortcut">`, `|outside` on `onpointerdown` and `onclick`, a path on `<boink:window>` (`on|data.text`), the document events of `<boink:window>`, `<boink:status>` and `<boink:match>`. [Web events](site/content/web/events.md).
 - A handler with `|outside` and a handler of the same event without it on one element are the error MODIFIER.
+### Core API: region formats
+
+- New core `Region`: the formats that the user set on the system (kind 200). `Region.current!` reads them, and `integer`, `number`, `percent`, `bytes`, `date`, `time` and `local` format in pure Roc, so a view, a job and an `expect` can use them. `Region.default` has the ISO forms. No host reports a region yet (later steps), so `current!` gives `Region.default`.
+### Core API: Files
+
+- New core `Files`: folders (`pick_folder!`, `list!`, `file_in!`, `folder_in!`, `write_in!`, `delete_in!`, `make_folder_in!`), access over launches (`remember!`, `recall!`, `forget!`), app files (`make!`), `reveal!`, `preview!` and `open!` (kinds 183 to 185 and 190 to 198), and the data of a paste (`Files.pasted`). A path that could leave its folder is `Denied`. Every host answers `NotHere` until its engine has these calls (later steps). [Folders and files](site/content/boink/files.md).
 
 ### Core API: grants
 
@@ -22,6 +28,10 @@
 
 - New core `Os`: `open!` opens a URL or a file in its default program, `env!` reads an environment variable, and `announce!` says a text with the screen reader (kinds 45, 47 and 188). [System calls](site/content/boink/system.md).
 - `Process` moves from the Blitz and DVUI platforms to core, with the same calls and kinds (50 to 56). `pf.Process` and the `open!` and `env!` of `pf.Desktop` pass the calls on to core. They are deprecated in 0.0.10 and go in 0.0.11.
+### Host library: TCP
+
+- New `hostlib/net` (module `hostnet`): TCP and TLS connections of the native hosts for core `Tcp`, a thread per connection, with backpressure in both directions. No host answers the `Tcp` kinds yet. The byte transports of the DVUI host move there.
+
 ### Host library: SQLite
 
 - New `hostlib/sqlite` for the native hosts: on Apple it loads the system `libsqlite3.dylib` at the first open; on Linux and Windows it links the SQLite amalgamation 3.55.0 (a lazy dependency with a pinned hash). Each database has its own thread, a transaction lock, a cache of 64 statements and pages of 1000 rows or 1 MiB. The engines use it in later steps (core `Sqlite`, kinds 220 to 226). Test: `zig build hostlib-sqlite-test`. [hostlib](hostlib/README.md).

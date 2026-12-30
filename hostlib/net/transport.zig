@@ -1,4 +1,5 @@
-//! Byte-stream transports for the IO-thread loops (WebSocket now; any future raw stream).
+//! Byte-stream transports for the IO-thread loops: the WebSocket client of the DVUI host and
+//! the TCP connections of `tcp.zig` (core `Tcp`). Part of module `hostnet`.
 //!
 //! A `Transport` sits on a connected TCP socket that the IO thread owns and `poll`s. It is
 //! used by one thread only. Every call in the loop is **nonblocking**:
@@ -31,7 +32,7 @@
 //! the handshake and the certificate checks, then the `tls-records` package
 //! (`zig/tls-records`) takes over the record layer (docs/gpu/DESIGN.md 6.9).
 const std = @import("std");
-const os = @import("os.zig");
+const os = @import("hostio").os;
 const sys = os.sys;
 const Io = std.Io;
 const tls_records = @import("tls_records");
