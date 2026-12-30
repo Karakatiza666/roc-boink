@@ -1380,6 +1380,7 @@ game_build() { # engine game to
 	kill "$watch" 2> /dev/null || true
 	[ -d "$to/assets" ] || { echo "macos: FAIL games $3: boink build put no assets beside the program"; return 1; }
 	gpu_libs "$to" && media_libs "$to" || return 1
+	[ -f "$to/libboink_opus.dylib" ] && codesign --force --sign - "$to/libboink_opus.dylib" || { echo "macos: FAIL games $3: boink build put no decoder of its Opus sounds beside the program"; return 1; }
 	echo "macos: games: $3: $(file -b "$exe"), $(du -k "$exe" | cut -f1) KB, $(du -sk "$to/assets" | cut -f1) KB of assets"
 }
 
@@ -1401,6 +1402,9 @@ game_open() { # game
 	pid=$(pgrep -x "$name") || { echo "macos: FAIL games $g-app: it does not run"; log show --last 1m --style compact --predicate "process == \"$name\"" 2> /dev/null | tail -20; return 1; }
 	game_shots "$name" "$shots-open" && seen=$(game_seen "$shots-open") || code=1
 	echo "macos: games: $g-app: open: ${seen:-no capture}; memory $(ps -o rss= -p "$pid") KB"
+	lsof -p "$pid" 2> /dev/null | grep libboink_opus.dylib > /dev/null || { echo "macos: FAIL games $g-app: it has not loaded the decoder of its Opus sounds"; code=1; }
+	# Reported: the system tells which programs hold a sound device. A hidden app gives it back.
+	echo "macos: games: $g-app: sound: open: $(sound_of "$pid"), hidden: $(app_hidden "$name" true && sound_of "$pid"), shown: $(app_hidden "$name" false && sound_of "$pid")"
 	"$look" cover 8 &
 	sleep 4
 	echo "macos: games: $g-app: covered: $("$look" state "$name")"
@@ -1439,6 +1443,19 @@ game_end() { # app-name pid how to
 	head -150 "$out.sample.txt" || true
 	kill -9 "$pid"
 	return 1
+}
+
+# Hides or shows an app as Cmd+H and a click in the Dock do.
+app_hidden() { # app-name true|false
+	local visible=true
+	[ "$2" = false ] || visible=false
+	perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 10 osascript -e "tell application \"System Events\" to set visible of process \"$1\" to $visible" > /dev/null 2>&1
+	sleep 3
+}
+
+# Core Audio keeps the machine awake for a program whose device runs.
+sound_of() { # pid
+	if pmset -g assertions 2> /dev/null | grep -A3 coreaudiod | grep "PID: *$1\." > /dev/null; then echo runs; else echo "does not run"; fi
 }
 
 # Two captures of the window, about a second apart.
