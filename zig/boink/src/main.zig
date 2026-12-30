@@ -49,6 +49,7 @@ const schemam = @import("schema.zig");
 const labelsm = @import("labels.zig");
 const made_report = @import("made_report.zig");
 const srcmap = @import("srcmap.zig");
+const textm = @import("text.zig");
 const pluginm = @import("plugin.zig");
 const plugin_diagm = @import("plugin_diag.zig");
 const plugin_emitm = @import("plugin_emit.zig");
@@ -204,6 +205,8 @@ const Ctx = struct {
     /// The site that this build writes: with `.export` its export program is built beside the wasm.
     site: ?*const SitePlan = null,
     exporting: ?Exporting = null,
+    /// The files that the crashes of this run name a line of (`crashFiles`).
+    told: []const made_report.Told = &.{},
     /// This build made its output, or found that it is as it has to be (rebuild.zig).
     made: bool = false,
     /// `--live` (boink's own): the pages are exported, and all of their content is in the wasm
@@ -2450,6 +2453,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
         res.stdout = @constCast(if (ctx.site != null and !ctx.site.?.dev) "The code is that of the last build: roc did not run.\n" else "");
         res.stderr = &.{};
     }
+    try crashFiles(ctx, &st, roc, pass.items, try std.mem.concat(ctx.a, u8, &.{ res.stdout, "\n", res.stderr }));
     const code = try showRoc(ctx, res, try translate(ctx, &st, res.stdout), try translate(ctx, &st, res.stderr));
     if (keep_line.len > 0) try Io.File.stderr().writeStreamingAll(ctx.io, keep_line);
     // The mistake of a NEAR NAME is silent, so `boink check` fails (docs/SCRIPT_MODULE_DESIGN.md
@@ -2514,6 +2518,83 @@ fn runRoc(ctx: *Ctx, roc: []const u8, first: []const u8, sub: []const u8, pass: 
     // (roc-lang/roc #15281). The option comes first: `argv` can have the arguments of the app.
     try argv.insert(ctx.a, 2, "--no-cache");
     return spawnRoc(ctx, argv.items);
+}
+
+/// A crash names a line and no file. When there are several modules of plugins and one has an item at such
+/// a line, roc checks once more with other line numbers in each of them, and `ctx.told` gets the answer.
+fn crashFiles(ctx: *Ctx, st: *const Stage, roc: []const u8, pass: []const []const u8, report: []const u8) !void {
+    if (st.made.count() < 2) return;
+    const a = ctx.a;
+    const File = struct { name: []const u8, path: []const u8, old: []const u8, new: []const u8 };
+    var files: std.ArrayList(File) = .empty;
+    var it = st.made.iterator();
+    while (it.next()) |e| if (e.value_ptr.file.len > 0) {
+        const path = try std.fs.path.join(a, &.{ st.abs, e.key_ptr.* });
+        const text = Io.Dir.cwd().readFileAlloc(ctx.io, path, a, .limited(64 << 20)) catch continue;
+        try files.append(a, .{ .name = e.key_ptr.*, .path = path, .old = text, .new = text });
+    };
+    var blocks: Bodies = .{ .text = report };
+    while (try blocks.next(a)) |body| {
+        const line = made_report.crashLine(body) orelse continue;
+        for (files.items, 1..) |*f, n| f.new = try made_report.mark(a, f.new, line, @intCast(n));
+    }
+    for (files.items) |f| {
+        if (f.new.len != f.old.len) break;
+    } else return;
+    for (files.items) |f| try writeIfChanged(ctx, f.path, f.new);
+    const res = try runRoc(ctx, roc, "check", "run", pass);
+    for (files.items) |f| try writeIfChanged(ctx, f.path, f.old);
+    var told: std.ArrayList(made_report.Told) = .empty;
+    blocks = .{ .text = try std.mem.concat(a, u8, &.{ (res orelse return).stdout, "\n", res.?.stderr }) };
+    while (try blocks.next(a)) |body| {
+        const got = try made_report.unmark(a, body) orelse continue;
+        if (got.n <= files.items.len) try told.append(a, .{ .message = got.message, .module = files.items[got.n - 1].name });
+    }
+    ctx.told = told.items;
+}
+
+/// The lines of each report of `text`, with no header.
+const Bodies = struct {
+    text: []const u8,
+    at: usize = 0,
+
+    fn next(b: *Bodies, a: std.mem.Allocator) !?[]const []const u8 {
+        var body: std.ArrayList([]const u8) = .empty;
+        var in_report = false;
+        while (b.at < b.text.len) {
+            const end = std.mem.indexOfScalarPos(u8, b.text, b.at, '\n') orelse b.text.len;
+            const line = b.text[b.at..end];
+            if (header(line) != null) {
+                if (in_report) return body.items;
+                in_report = true;
+            } else if (in_report) try body.append(a, line);
+            b.at = end + 1;
+        }
+        return if (in_report) body.items else null;
+    }
+};
+
+/// The item that the message of a crash names, with its file.
+const CrashItem = struct { path: []const u8, pos: Pos };
+
+/// Null: the report is no crash, or it names no line of a file. `own`: the module of the report, with its map,
+/// when a plugin made it.
+fn crashItem(ctx: *Ctx, st: *const Stage, body: []const []const u8, own: ?struct { path: []const u8, map: srcmap.Map }) !?CrashItem {
+    const line = made_report.crashLine(body) orelse return null;
+    const message = made_report.crashMessage(try std.mem.join(ctx.a, "\n", body)) orelse return null;
+    for (ctx.told) |t| if (std.mem.eql(u8, t.message, message)) {
+        const map = try loadMap(ctx, try std.mem.concat(ctx.a, u8, &.{ st.abs, "/", t.module, ".map" })) orelse continue;
+        return .{ .path = st.made.get(t.module).?.file, .pos = map.sourceLine(line) orelse continue };
+    };
+    const o = own orelse return null;
+    return .{ .path = o.path, .pos = o.map.sourceLine(line) orelse return null };
+}
+
+/// The report of a crash after its header: the item, the first line of the definition that ran, and the
+/// text of the crash.
+fn crashBody(ctx: *Ctx, item: CrashItem, sentence: []const u8, definition: []const u8, body: []const []const u8) ![]const u8 {
+    const src = Io.Dir.cwd().readFileAlloc(ctx.io, item.path, ctx.a, .limited(16 << 20)) catch "";
+    return std.mem.concat(ctx.a, u8, &.{ "\n\n", std.mem.trim(u8, lineOf(src, item.pos.line), " \t\r"), "\n^\n\n", sentence, "\n\n", std.mem.trimEnd(u8, definition, " \r"), "\n\n", try std.mem.join(ctx.a, "\n", body[made_report.crashText(body) orelse 0 ..]) });
 }
 
 fn spawnRoc(ctx: *Ctx, argv: []const []const u8) !?std.process.RunResult {
@@ -3688,6 +3769,14 @@ fn translate(ctx: *Ctx, st0: *const Stage, text: []const u8) ![]u8 {
         const made = st.made.get(base);
         const boink = if (made) |m| m.file else st.boink.get(base) orelse {
             // A copied module, or the summary line: the user's file.
+            if (h.line) |l| if (try crashItem(ctx, st, ls[k + 1 .. end], null)) |x| {
+                const file = try std.fs.path.resolveAlloc(ctx.a, &.{ st.cwd, x.path });
+                try o.appendSlice(ctx.a, try reheader(ctx.a, line, h, try textm.print(ctx.a, "{s}:{d}:{d}", .{ try shown(ctx, st, file, rel), x.pos.line, x.pos.col })));
+                const user = Io.Dir.cwd().readFileAlloc(ctx.io, orig_abs, ctx.a, .limited(16 << 20)) catch "";
+                try o.appendSlice(ctx.a, try crashBody(ctx, x, made_report.item_crashed_app, lineOf(user, l), ls[k + 1 .. end]));
+                k = end - 1;
+                continue;
+            };
             const loc = if (h.line) |l|
                 try std.fmt.allocPrint(ctx.a, "{s}:{d}:{d}", .{ try shown(ctx, st, orig_abs, rel), l, h.col })
             else
@@ -3718,7 +3807,7 @@ fn translate(ctx: *Ctx, st0: *const Stage, text: []const u8) ![]u8 {
         const body = ls[k + 1 .. end];
         // The call that a plugin wrote for an item, and the line that a crash names.
         var by_plugin = false;
-        const named_line = if (made != null) (if (made_report.crashLine(body)) |n| map.sourceLine(n) else null) else null;
+        const crash = if (made != null) try crashItem(ctx, st, body, .{ .path = src_path, .map = map }) else null;
         const p = map.run(gl, h.col) orelse blk: {
             if (made) |m| {
                 if (map.anchor(gl, h.col)) |x| {
@@ -3738,14 +3827,12 @@ fn translate(ctx: *Ctx, st0: *const Stage, text: []const u8) ![]u8 {
             wrote = c.what;
             break :blk Pos{ .line = c.line, .col = c.col, .end = c.col + 1 };
         };
-        const boink_abs = try std.fs.path.resolveAlloc(ctx.a, &.{ st.cwd, src_path });
-        const at_file = named_line orelse p;
+        const boink_abs = try std.fs.path.resolveAlloc(ctx.a, &.{ st.cwd, if (crash) |x| x.path else src_path });
+        const at_file = if (crash) |x| x.pos else p;
         try o.appendSlice(ctx.a, try reheader(ctx.a, line, h, try std.fmt.allocPrint(ctx.a, "{s}:{d}:{d}", .{ try shown(ctx, st, boink_abs, rel), at_file.line, at_file.col })));
         const boink_src = Io.Dir.cwd().readFileAlloc(ctx.io, src_path, ctx.a, .limited(16 << 20)) catch continue;
-        if (named_line) |n| {
-            // The item, the first line of the definition that ran, and the text of the crash.
-            const item = std.mem.trimEnd(u8, lineOf(boink_src, n.line), " \r");
-            try o.appendSlice(ctx.a, try std.mem.concat(ctx.a, u8, &.{ "\n\n", std.mem.trimStart(u8, item, " \t"), "\n^\n\n" ++ made_report.item_crashed ++ "\n\n", std.mem.trimEnd(u8, lineOf(boink_src, p.line), " \r"), "\n\n", try std.mem.join(ctx.a, "\n", body[made_report.crashText(body) orelse 0 ..]) }));
+        if (crash) |x| {
+            try o.appendSlice(ctx.a, try crashBody(ctx, x, made_report.item_crashed, lineOf(boink_src, p.line), body));
             k = end - 1;
             continue;
         }
