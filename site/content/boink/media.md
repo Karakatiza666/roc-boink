@@ -101,11 +101,28 @@ The browser asks the user before the first capture. The code is in the add-on `m
 | `Canceled` | The task was canceled |
 | `Failed(why)` | Another failure |
 
-## Platforms
+## On macOS
+
+| Part | How |
+|---|---|
+| Capture | An `AVCaptureSession` with the microphone and, when asked, a camera. The device id of a request with a camera names the camera |
+| Level | The average power of the capture's audio channel, as a value from 0 to 1 |
+| Recording | `AVCaptureAudioFileOutput` for audio (`audio/mp4` (`.m4a`) by default, also `audio/wav` and `audio/aiff`), `AVCaptureMovieFileOutput` for a camera (`video/quicktime`, `.mov`). Another hint answers `NotHere`. The file goes to the app's caches, `Library/Caches/<app>/boink-files` |
+| Photo | `AVCapturePhotoOutput`, a JPEG file in the same folder |
+| Waveform | `AVAudioFile` of the picked file, on a thread of its own |
+| Sound | `AVPlayer` of a `file_url!` URL or an http(s) URL |
+| Permission | macOS asks the user before the first capture. The app's `Info.plist` must have `NSMicrophoneUsageDescription` (and `NSCameraUsageDescription` for a camera), else `open!` answers `NotHere` with the key. A sandboxed app needs `MacBundle.Entitlement` `Microphone` and `Camera` |
+| Devices | The microphones and cameras. macOS gives no speakers |
+
+macOS has no `<audio>` and no `<video>` element yet, so there is no preview of a capture and boink refuses the binds of section "Play audio and video".
+
+In a spec, the test host captures nothing. The engine records each request for `expect-host`: `media open audio` (and ` camera front`, ` device ID`), `media record 1 audio/mp4`, `media finish 1`, `media close 1`, `media drop 1` (the scope ended before `finish!`), `media photo 1`, `media waveform NAME 4`, `media play URL`, `media permission microphone`, `media devices`. A level comes 50 ms later on the test clock: 0.2, 0.4, 0.6, 0.8, then again. A recording is a picked file `recording.m4a` in memory. `host-answer "media-permission" "denied"` refuses the next `open!`, and the permission stays denied. `host-answer "media-play" "" :hold` plays a sound until a cancel (`media stop URL`). Example: `examples/macos/voice_memo`.
+
+## Where it works
 
 | Feature | Web | Blitz | DVUI | MacOS | Android | iOS |
 |---|---|---|---|---|---|---|
-| `Media` calls | Yes | No | No | No | No | No |
+| `Media` calls | Yes | No | No | Yes, but no preview | No | No |
 | `<audio>` and `<video>` binds | Yes | No | No | No | No | No |
 
 A platform with "No" answers `NotHere` with the reason. `Io.restrict` without `desktop` answers `NotHere` for every call but `permission!` (always allowed) and `waveform!` (needs `files`).

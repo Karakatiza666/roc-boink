@@ -1,0 +1,53 @@
+test "Voice memo: record, levels, finish, waveform, play, cancel, format, denied"
+ok 1 click role button "Permission"
+ok 2 expect-visible text "microphone ask"
+ok 3 expect-host "media permission microphone"
+ok 4 click role button "Record"
+ok 5 expect-visible text "recording"
+ok 6 expect-host "media open audio"
+ok 7 expect-host "media record 1 audio/mp4"
+ok 8 expect-host
+ok 9 advance 150
+ok 10 expect-visible text "levels 3"
+ok 11 click role button "Stop"
+ok 12 advance 50
+ok 13 expect-visible text "saved audio/mp4 200 ms 26 B"
+ok 14 expect-host "media finish 1"
+ok 15 expect-host "media close 1"
+ok 16 expect-host
+ok 17 click role button "Wave"
+ok 18 expect-visible text "peaks 116,114,111,115"
+ok 19 expect-host "media waveform recording.m4a 4"
+ok 20 click role button "Play"
+ok 21 expect-visible text "played"
+ok 22 expect-host "media play file://<spec>/recording.m4a"
+ok 23 click role button "Permission"
+ok 24 expect-visible text "microphone granted"
+ok 25 expect-host "media permission microphone"
+ok 26 click role button "Record"
+ok 27 advance 50
+ok 28 expect-visible text "levels 1"
+ok 29 click role button "Cancel"
+ok 30 expect-visible text "canceled"
+ok 31 expect-host "media open audio"
+ok 32 expect-host "media record 2 audio/mp4"
+ok 33 expect-host "media drop 2"
+ok 34 expect-host "media close 2"
+ok 35 expect-host
+ok 36 click role button "Record WebM"
+ok 37 expect-visible text "not here: the format audio/webm is not here"
+ok 38 expect-host "media open audio"
+ok 39 expect-host "media close 3"
+ok 40 click role button "Devices"
+ok 41 expect-visible text "devices: Test microphone, Test camera"
+ok 42 expect-host "media devices"
+ok 43 host-answer "media-permission" "denied"
+ok 44 click role button "Record"
+ok 45 expect-visible text "denied"
+ok 46 expect-host "media open audio"
+ok 47 expect-host
+ok 48 click role button "Permission"
+ok 49 expect-visible text "microphone denied"
+ok 50 expect-host "media permission microphone"
+ok 51 expect-law
+passed 51 of 51

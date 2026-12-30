@@ -64,6 +64,10 @@
 //!     answer "TITLE"             Discard or Cancel on the sheet "Discard unsaved changes?"
 //!     scroll LOC FIRST COUNT     a lazy list: the places [FIRST, FIRST + COUNT) are mounted (the
 //!                                host's range; this host has no layout)
+//!
+//! A `list` with `column` children is a table (MC-S18): its rows are its other element
+//! children, and a spec's `click` on a column (`role columnheader "TITLE"`) is a click on its
+//! header: `sort` at the list (`sortClick`).
 //!     reply ID STATUS "BODY"     the host's answer of HTTP request ID (`boink_engine_http_done`);
 //!                                an answer of a request not waited for any more is dropped
 //!     left                       the outro of every leaving block ended (LEAVE order):
@@ -283,6 +287,13 @@ export fn boink_host_desktop(id: u32, kind: u32, _: [*]const u8, _: usize) u32 {
     if (kind != 180 and kind != 182) return 3;
     HELD_QUESTIONS.append(gpa, id) catch oom();
     return 0;
+}
+
+/// Media (kinds 160 to 169): a test run's engine answers from its stub (`svc_media.zig`: the
+/// captures, levels, recordings and their files, the permission), the same on both spec runners,
+/// so this entry is never reached.
+export fn boink_host_media(_: u32, _: u32, _: u64, _: [*]const u8, _: usize, _: *?[*]const u8, _: *usize) u32 {
+    std.process.exit(3);
 }
 
 /// Folder panels and bookmarks (kinds 190 and 195 to 197): no panel here, and a folder's
@@ -823,6 +834,9 @@ const Sink = struct {
     /// `BOINK_LINUX_MUTANT=menu-keys` (MS-M2, scripts/spec-macos.sh): a key that no `shortcut`
     /// takes runs no menu item; keys.scm of examples/macos/menus must fail.
     mutant_menu_keys: bool = false,
+    /// `BOINK_LINUX_MUTANT=sort-column` (MC-S18, scripts/spec-macos.sh): a header click reports
+    /// the column after the one clicked; sort.scm of examples/macos/table must fail.
+    mutant_sort_column: bool = false,
     /// The texts of the recovery sheets that are up, in order (MC-S10, `dropLostText`).
     lost_texts: std.ArrayList([]u8) = .empty,
     /// The text that the focused `token-field` or `editable-text` holds and the app has not
@@ -867,6 +881,7 @@ const Sink = struct {
             s.mutant_lost_silent = std.mem.eql(u8, m, "lost-silent");
             s.mutant_play_reduce = std.mem.eql(u8, m, "play-reduce");
             s.mutant_menu_keys = std.mem.eql(u8, m, "menu-keys");
+            s.mutant_sort_column = std.mem.eql(u8, m, "sort-column");
         }
         s.place(0, .{ .kind = ops.PROTO_ELEMENT, .name = "window", .attrs = &.{}, .set = &.{}, .parent = NONE, .tmpl = NONE, .base = 0, .block = NONE, .gen = 0 });
         return s;
@@ -1520,7 +1535,7 @@ const Sink = struct {
         for (s.node(list).kids.items) |k| {
             if (k == first) on = true;
             if (on) out.append(gpa, at) catch oom();
-            at += 1;
+            if (!isColumn(s.node(k))) at += 1;
             if (k == last) break;
         }
         return out.toOwnedSlice(gpa) catch oom();
@@ -1535,6 +1550,8 @@ const Sink = struct {
 
     /// `ListBox.inserted`: row `h` went into its parent.
     fn tableInserted(s: *Sink, h: u32) void {
+        // A column is no row: the table's header changes (Tables.swift `syncColumns`).
+        if (isColumn(s.node(h))) return;
         const t = s.tables.getPtr(s.node(h).parent) orelse return;
         if (!t.realized) return;
         t.dirty = true;
@@ -1545,6 +1562,7 @@ const Sink = struct {
 
     /// `ListBox.removed`: row `h`, which was table row `row` of `list`, went.
     fn tableRemoved(s: *Sink, list: u32, h: u32, row: u64) void {
+        if (isColumn(s.node(h))) return;
         const t = s.tables.getPtr(list) orelse return;
         if (!t.realized) return;
         t.dirty = true;
@@ -1736,7 +1754,7 @@ const Sink = struct {
         defer mounted.deinit(gpa);
         for (s.node(l).kids.items) |h| {
             const n = s.node(h);
-            if (n.kind != ops.PROTO_ELEMENT) continue;
+            if (!isTableRow(n)) continue;
             if (!n.leaving) {
                 mounted.append(gpa, h) catch oom();
                 continue;
@@ -5131,6 +5149,10 @@ fn roleTags(role: []const u8) ?[]const []const u8 {
     if (eq(u8, role, "separator")) return &.{"divider"};
     if (eq(u8, role, "list")) return &.{"list"};
     if (eq(u8, role, "listitem")) return &.{"row"};
+    // MC-S18: a `list` with columns is a table; a column is its header.
+    if (eq(u8, role, "table") or eq(u8, role, "grid")) return &.{"list"};
+    if (eq(u8, role, "row")) return &.{"row"};
+    if (eq(u8, role, "columnheader")) return &.{"column"};
     if (eq(u8, role, "window")) return &.{"window"};
     if (eq(u8, role, "dialog")) return &.{"dialog"};
     if (eq(u8, role, "sheet")) return &.{"sheet"};
@@ -5286,18 +5308,48 @@ fn listRows(s: *Sink, h: u32) u64 {
         // A lazy list (WN): the table has one row for each place (the mutant: one for each mounted row).
         if (!s.mutant_lazy_rows) return lz.len + t.leavers;
         var mounted: u64 = 0;
-        for (s.node(h).kids.items) |k| if (s.node(k).kind == ops.PROTO_ELEMENT) {
+        for (s.node(h).kids.items) |k| if (isTableRow(s.node(k))) {
             mounted += 1;
         };
         return mounted;
     };
     var total: u64 = 0;
-    for (s.node(h).kids.items) |k| {
-        const c = s.node(k);
-        if (c.kind != ops.PROTO_ELEMENT) continue;
+    for (s.node(h).kids.items) |k| if (isTableRow(s.node(k))) {
         total += 1;
-    }
+    };
     return total;
+}
+
+/// A child of a `list` that is one table row: an element, but not a `column` (MC-S18).
+fn isTableRow(n: *const Node) bool {
+    return n.kind == ops.PROTO_ELEMENT and !isColumn(n);
+}
+
+/// A `column` of a table (MC-S18): a header of its `list`, no row.
+fn isColumn(n: *const Node) bool {
+    return n.kind == ops.PROTO_ELEMENT and std.mem.eql(u8, n.name, "column");
+}
+
+/// A click on the header of `column` (Tables.swift `pressColumn`): `sort` at its list with the
+/// column's place among the list's columns, ascending unless the list's `sort` is ascending
+/// on this column already. A column with `sortable` false, or a list without `onsort`, sends
+/// nothing.
+fn sortClick(s: *Sink, column: u32) Bad!void {
+    const list = s.node(column).parent;
+    if (list == NONE or !std.mem.eql(u8, s.node(list).name, "list")) return failf("the column is not in a list", .{});
+    if (std.mem.eql(u8, Sink.attrOf(s.node(column), "sortable") orelse "true", "false")) return failf("the column is not sortable", .{});
+    var place: u32 = 0;
+    for (s.node(list).kids.items) |k| {
+        if (k == column) break;
+        if (std.mem.eql(u8, s.node(k).name, "column")) place += 1;
+    }
+    if (s.mutant_sort_column) place += 1;
+    var buf: [32]u8 = undefined;
+    const ascending = std.fmt.bufPrint(&buf, "asc:{d}", .{place}) catch unreachable;
+    const flipped = std.mem.eql(u8, Sink.attrOf(s.node(list), "sort") orelse "none", ascending);
+    var word: [32]u8 = undefined;
+    const data = std.fmt.bufPrint(&word, "{s}:{d}", .{ if (flipped) "desc" else "asc", place }) catch unreachable;
+    return send(s, list, "sort", data);
 }
 
 /// One step of a spec: the verbs of `Step.macos_runs`. A failed expect is `error.Failed`
@@ -5771,6 +5823,7 @@ fn specAct(s: *Sink, w: []const []const u8) Bad!void {
     if (eq(u8, verb, "click")) {
         // A click on a table row selects it; any other element gets the pointer's click (EV7).
         if (eq(u8, n.name, "row")) return send(s, h, "select", "");
+        if (eq(u8, n.name, "column")) return sortClick(s, h);
         if (isEditableText(s, h)) {
             _ = try beginEdit(s, h);
             return;
@@ -5981,7 +6034,7 @@ fn openEvent(s: *Sink, data: []const u8) Bad!void {
 }
 
 /// The events a host can send (`host-event`). A NAME may carry a channel after a space.
-const HOST_EVENTS = [_][]const u8{ "paste-text", "paste-files", "open-files", "notification-click", "notification-permission", "region", "media", "quit" };
+const HOST_EVENTS = [_][]const u8{ "paste-text", "paste-files", "open-files", "notification-click", "notification-permission", "region", "media", "drag-out", "quit" };
 
 /// `host-event "NAME" "DATA"`: the outside world acts. The service of an event adds what
 /// its subscriptions hear; with none, the event changes nothing.
@@ -5993,10 +6046,36 @@ fn hostEvent(s: *Sink, name: []const u8, data: []const u8) Bad!void {
     } else return failf("the test host has no event \"{s}\"", .{head});
     if (std.mem.eql(u8, head, "paste-text") or std.mem.eql(u8, head, "paste-files")) return pasteEvent(s, head, parts.next(), data);
     if (std.mem.eql(u8, head, "open-files")) return openEvent(s, data);
+    if (std.mem.eql(u8, head, "drag-out")) return dragOutEvent(s, parts.next(), data);
     if (std.mem.eql(u8, head, "media")) return mediaEvent(s, data);
     if (std.mem.eql(u8, head, "region")) return regionEvent(s, data);
     if (std.mem.eql(u8, head, "notification-click")) return clickEvent(s, data);
     if (std.mem.eql(u8, head, "notification-permission")) return permissionEvent(s, data);
+}
+
+/// `host-event "drag-out" "NAME"`: the user drags the file NAME out of its `<drag-source>` and
+/// drops it in another place. With the channel `cancel` (`drag-out cancel`), the drag ends
+/// without a drop, so no `dragged` is sent.
+fn dragOutEvent(s: *Sink, channel: ?[]const u8, name: []const u8) Bad!void {
+    if (channel) |c| if (!std.mem.eql(u8, c, "cancel")) return failf("drag-out has no channel \"{s}\"", .{c});
+    const h = dragSourceOf(s, name) orelse return failf("no drag-source holds a file \"{s}\"", .{name});
+    const line = std.fmt.allocPrint(gpa, "drag file {s}", .{name}) catch oom();
+    defer gpa.free(line);
+    spec_host.record(line);
+    s.resetCounts();
+    if (channel == null and s.route(h, "dragged") != null) return send(s, h, "dragged", "");
+}
+
+/// The mounted `<drag-source>` whose `file` handle has the name `name`.
+fn dragSourceOf(s: *Sink, name: []const u8) ?u32 {
+    for (s.nodes.items, 0..) |slot, h| {
+        const n = slot orelse continue;
+        if (n.parent == NONE or !std.mem.eql(u8, n.name, "drag-source")) continue;
+        const id = std.fmt.parseInt(u64, Sink.attrOf(&n, "file") orelse continue, 10) catch continue;
+        const file = engine.store.find(id) orelse continue;
+        if (std.mem.eql(u8, file.name, name)) return @intCast(h);
+    }
+    return null;
 }
 
 /// `host-event "region" "ID"`: the user picks another region (engine/svc_region.zig).

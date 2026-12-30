@@ -57,7 +57,8 @@
 //! - **Web APIs** (design 0010 web-apis 3.1): kind 4 random bytes (the OS CSPRNG), 40 and 41
 //!   the clipboard through `boink_host_clipboard` (it answers at once, or later through
 //!   `boink_engine_clipboard_done`: then the task waits as for a save), the ranges of kind 81
-//!   (`ALG\tSTART\tLEN`) and of `boink-file`. Media kinds 160 to 179 answer status 3.
+//!   (`ALG\tSTART\tLEN`) and of `boink-file`. Media kinds 160 to 179 (`svc_media.zig`) on macOS
+//!   and the Linux test host; iOS and Android answer status 3.
 //! - **System services** (design 0010): open and environment (45, 47; `svc_desktop.zig`),
 //!   reveal, preview and open of a file handle (183 to 185; `svc_desktop.zig`),
 //!   child processes (50 to 56; `svc_io.zig`), folders, remembered files and app files (190 to
@@ -94,6 +95,7 @@ const svc_folders = @import("svc_folders.zig");
 const svc_region = @import("svc_region.zig");
 const svc_sqlite = @import("svc_sqlite.zig");
 const svc_tcp = @import("svc_tcp.zig");
+const svc_media = @import("svc_media.zig");
 const svc_io = @import("svc_io.zig");
 const spec_host = @import("spec_host.zig");
 const jobs = @import("jobs");
@@ -390,14 +392,15 @@ fn onFree(bh: Handle) void {
     }
 }
 
-/// A scope ended (`sched.release_conn`): its database or TCP connection closes, or its
-/// child process is killed.
+/// A scope ended (`sched.release_conn`): its database, TCP connection or media capture closes,
+/// its unfinished recording is dropped, or its child process is killed.
 fn releaseConn(t: *S.Task, conn: u64) void {
     const held = conn_ids.split(conn);
     switch (held.owner) {
         .child => svc_io.release(t, held.id),
         .database => svc_sqlite.close(held.id),
         .tcp => svc_tcp.release(held.id),
+        .media => svc_media.release(held.id),
     }
 }
 
@@ -809,8 +812,8 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
             return jobWait(i, id);
         },
         143 => return workWait(i, num),
-        // Media (core `Media`, design 0010 web-apis 3.3): not on this host yet.
-        160...179 => return answer(3, 0, media_not_here),
+        // Media (core `Media`, design 0010 web-apis 3.3): macOS and the Linux test host.
+        160...179 => return if (svc_media.on) svc_media.call(i, kind, num, text, body) else answer(3, 0, media_not_here),
         // System services (design 0010): a file each, all status 3 until their step.
         180...189 => return svc_desktop.call(kind, num, text, body),
         190...199 => return svc_folders.call(kind, num, text, body),
@@ -1104,8 +1107,8 @@ fn randomBytes(num: u64) Answer {
     return answerBytes(200, 0, "", out);
 }
 
-/// The text of the media kinds 160 to 179 (core `Media`): no capture or playback here yet.
-const media_not_here = if (builtin.abi.isAndroid()) "the microphone and camera: not on Android yet" else if (builtin.os.tag == .ios) "the microphone and camera: not on iOS yet" else "the microphone and camera: not on macOS yet";
+/// The text of the media kinds 160 to 179 (core `Media`) where `svc_media.zig` is off.
+const media_not_here = if (builtin.abi.isAndroid()) "the microphone and camera: not on Android yet" else "the microphone and camera: not on iOS yet";
 
 // Kinds 40 (`Clipboard.text!`) and 41 (`Clipboard.set_text!`): the host's clipboard
 // (`boink_host_clipboard`, op 0 reads, 1 writes `text`). The host answers at once (200 and

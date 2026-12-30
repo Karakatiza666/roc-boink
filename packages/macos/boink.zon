@@ -62,7 +62,10 @@
         .{ .name = "scroll", .attrs = .{ "opening-height", "opening-width", "axis", "spacing", "padding" }, .doc = "an NSScrollView around a stack along its `axis` (vertical by default)" },
         // A table element: each child is one NSTableView row, so each item of an `{#each}`
         // in it is one element (`table`; docs/BOINK_SCHEMA.md 21.3).
-        .{ .name = "list", .attrs = .{ "opening-height", "aria-label" }, .table = true, .doc = "a view-based NSTableView; each child is one row" },
+        .{ .name = "list", .attrs = .{ "opening-height", "aria-label", "sort", "autosave" }, .table = true, .doc = "a view-based NSTableView; each child is one row, after its `column` children (a table with a header); sends sort" },
+        // MC-S18: a column of a table. It has no view: the list makes an NSTableColumn of it, and
+        // the children of each row are its cells, in column order.
+        .{ .name = "column", .attrs = .{ "title", "text-align", "sortable", "resizable" }, .doc = "one NSTableColumn of its `list`, with a header; a row's children are its cells, one for each column in order; no view" },
         .{ .name = "row", .attrs = .{ "spacing", "padding", "align" }, .doc = "one table row of a list, laid out as a horizontal stack; sends select" },
         .{ .name = "text", .attrs = .{ "text-style", "font-size", "weight", "design", "color", "overflow", "text-align", "face" }, .doc = "an NSTextField label of its text" },
         .{ .name = "button", .attrs = .{ "role", "enabled", "bezel", "icon", "title-display", "size", "submit", "aria-label", "tint", "design", "face" }, .doc = "an NSButton titled by its text" },
@@ -110,6 +113,8 @@
         // `Ctx.read_file!` and the rest). `types` is a comma-separated list of extensions.
         .{ .name = "file-button", .attrs = .{ "enabled", "icon", "size", "multiple", "types", "folder", "aria-label" }, .doc = "an NSButton titled by its text that opens an NSOpenPanel; sends files" },
         .{ .name = "drop-zone", .attrs = .{ "padding", "types" }, .doc = "a dashed outline around one child that takes dropped files; sends files" },
+        // Design 0010 mac-services 3.5: a drag of a file to another app.
+        .{ .name = "drag-source", .attrs = .{"file"}, .doc = "its one child, which the user drags out as the file of the handle `file`; sends dragged; its child gets no pointer events" },
         // MS-W1 (design 0010 mac-shell 3.7): a window while it is mounted. Its children are its
         // content, a vertical stack. An app with no `window` has the one implicit window.
         .{ .name = "window", .attrs = .{ "title", "subtitle", "size", "min-size", "max-size", "position", "remember", "resizable", "title-bar", "background", "state", "visible", "edited" }, .doc = "an NSWindow while it is mounted; its children are its content (a vertical stack); sends close, activate and state" },
@@ -162,6 +167,8 @@
         // MC-S16: a `<form-row>` is a row of an NSGridView, which holds nothing else.
         .{ .tag = "form-grid", .kids = .{"form-row"}, .doc = "Each child of a `<form-grid>` is a `<form-row>`." },
         .{ .tag = "form-row", .parents = .{"form-grid"}, .doc = "A form row is a row of a `<form-grid>`." },
+        // MC-S18: the columns of a table are the first children of its `<list>`; the rows follow.
+        .{ .tag = "column", .parents = .{"list"}, .first = true, .doc = "A column is a column of a `<list>` table, and the columns come before the rows." },
         // MS-M2: menus hold only menu items, submenus and dividers.
         .{ .tag = "menu-bar", .kids = .{"menu"}, .doc = "A menu bar holds menus." },
         .{ .tag = "menu", .parents = .{ "menu-bar", "menu", "context-menu", "menu-button", "toolbar-menu", "status-item" }, .kids = .{ "menu-item", "menu", "divider" }, .doc = "A menu is in a menu bar, a menu, a context menu, a menu button, a toolbar menu or a status item, and holds menu items, submenus and dividers." },
@@ -207,7 +214,7 @@
     },
     // `on<event>`: the events that the host sends (upstream docs/architecture.adoc, "the
     // host"); `key` is the shortcut event of C4.
-    .events = .{ "click", "input", "change", "blur", "submit", "select", "hover", "key", "shader", "files", "pointerdown", "pointerup", "pointermove", "pointercancel", "auxclick", "contextmenu", "wheel", "lock", "close", "activate", "state", "toggle", "selectionchange" },
+    .events = .{ "click", "input", "change", "blur", "submit", "select", "hover", "key", "shader", "files", "pointerdown", "pointerup", "pointermove", "pointercancel", "auxclick", "contextmenu", "wheel", "lock", "close", "activate", "state", "toggle", "selectionchange", "dragged", "sort" },
     // EV5 (G1): on a value control the event that is its value change has no handler: the
     // error VALUE EVENT. AppKit sends `click` only from a button's action; the other controls
     // send `input` or `change`, so an `onclick` on them compiles and never runs.
@@ -243,6 +250,7 @@
         .{ .tag = "toolbar-search", .events = .{"click"}, .doc = "`onclick` on a `<toolbar-search>` is never sent: it sends `input` and `submit`. Read the value with `bind:value` or `oninput={|v| ...}`." },
         .{ .tag = "toolbar-space", .events = .{"click"}, .doc = "`onclick` on a `<toolbar-space>` is never sent: a space is not a control." },
         .{ .tag = "toolbar-toggle", .events = .{"click"}, .doc = "`onclick` on a `<toolbar-toggle>` is never sent: AppKit shows and hides the pane itself." },
+        .{ .tag = "column", .events = .{"click"}, .doc = "`onclick` on a `<column>` is never sent: a click on its header sends `sort` to the `<list>`. Put `onsort={|e| ...}` on the list." },
     },
     // EV5: the typed events, as html's (`import core.Input`): the pointer events and clicks are an
     // `Input.PointerEvent`, the wheel an `Input.WheelEvent`, `hover` and `lock` a `Bool`. An
@@ -406,6 +414,15 @@
             .value_type = "List(Str)",
             .import = "import macos.Mac",
             .doc = "the field's tokens after a change",
+        },
+        // MC-S18: a click on the header of a sortable column of a table.
+        .{
+            .events = .{"sort"},
+            .tag = "list",
+            .value = "Mac.sort_event({ev})",
+            .value_type = "Input.SortEvent",
+            .import = "import macos.Mac",
+            .doc = "a click on a sortable header: `{ column, direction }`, the column from 0 in template order and `Asc` or `Desc` (a second click on the sorted column flips it); the app sorts its rows and sets `sort`",
         },
         .{
             .events = .{"toggle"},
@@ -649,6 +666,7 @@
     // `tag` is for that element only and wins over the entry without one: `align` is a
     // `HorizontalAlign` in a vertical stack and a `VerticalAlign` in a horizontal one.
     .typed = .{
+        .{ .name = "file", .tag = "drag-source", .value = "U32.to_str({value})", .doc = "U32, a file handle (picked, or made by `Files.make!`)" },
         .{ .name = "progress", .tag = "dock-tile", .value = "Mac.dock_progress_word({value})", .module = "macos.Mac", .doc = "Mac.DockProgress: Idle, Indeterminate, Determinate({ completed : U64, total : U64 })" },
         .{ .name = "width", .value = "Mac.length_word({value})", .module = "macos.Mac", .doc = "Mac.Length: Auto, Fill, FillAtLeast(n), FillAtMost(n), Fixed(n), AtLeast(n), AtMost(n), Between({ min, max })" },
         .{ .name = "height", .value = "Mac.length_word({value})", .module = "macos.Mac", .doc = "Mac.Length: Auto, Fill, FillAtLeast(n), FillAtMost(n), Fixed(n), AtLeast(n), AtMost(n), Between({ min, max })" },
@@ -658,6 +676,10 @@
         .{ .name = "align", .tag = "vstack", .value = "Mac.horizontal_align_word({value})", .module = "macos.Mac", .words = .{ "leading", "center", "trailing", "fill" }, .doc = "Mac.HorizontalAlign: Leading, Center, Trailing, Fill" },
         .{ .name = "align", .tag = "form", .value = "Mac.horizontal_align_word({value})", .module = "macos.Mac", .words = .{ "leading", "center", "trailing", "fill" }, .doc = "Mac.HorizontalAlign: Leading, Center, Trailing, Fill" },
         .{ .name = "align", .tag = "hstack", .value = "Mac.vertical_align_word({value})", .module = "macos.Mac", .words = .{ "top", "center", "bottom", "first-baseline", "fill" }, .doc = "Mac.VerticalAlign: Top, Center, Bottom, FirstBaseline, Fill" },
+        // MC-S18: the sort arrow of a table, and its columns.
+        .{ .name = "sort", .tag = "list", .value = "Mac.sort_state_word({value})", .module = "macos.Mac", .doc = "Mac.SortState: NoSort, Sorted({ column, direction }): the header that shows the sort arrow" },
+        .{ .name = "sortable", .tag = "column", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool: a click on the header sends sort (true)" },
+        .{ .name = "resizable", .tag = "column", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool: the user can drag the edge of the header (true)" },
         .{ .name = "align", .tag = "row", .value = "Mac.vertical_align_word({value})", .module = "macos.Mac", .words = .{ "top", "center", "bottom", "first-baseline", "fill" }, .doc = "Mac.VerticalAlign: Top, Center, Bottom, FirstBaseline, Fill" },
         .{ .name = "align", .tag = "flow", .value = "Mac.horizontal_align_word({value})", .module = "macos.Mac", .words = .{ "leading", "center", "trailing", "fill" }, .doc = "Mac.HorizontalAlign: Leading, Center, Trailing, Fill (as Leading)" },
         .{ .name = "line-spacing", .value = "U32.to_str({value})", .doc = "U32, points" },
@@ -808,6 +830,8 @@
     .lazy = .{
         .parents = .{"list"},
         .only = true,
+        // MC-S18: the columns of a table go before its rows.
+        .beside = .{"column"},
         .doc = "a lazy list: the table of its list has a row for each place and mounts only the rows in view; `onrange` gets the rows in view",
     },
     .refused_subs = .{

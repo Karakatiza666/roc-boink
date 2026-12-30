@@ -3,6 +3,12 @@
 ### Print and PDF
 
 - New `core.Print`: `Print.page!` opens the print panel and `Print.pdf!` makes the PDF of an element by its `id`. macOS does both, the web does `page!` (`window.print()`), the other platforms answer `NotHere`. An app with `grants` needs `Grant.print`. Example: `examples/macos/invoice`. [The system](site/content/boink/system.md).
+### macOS: drag a file out
+
+- New `<drag-source file={handle}>`: the user drags the file of a handle (picked, or made by `Files.make!`) to Finder or another app. `ondragged` runs when the drop ended in another place. It needs `Grant.files`. Spec step `host-event "drag-out"`. Example: `examples/macos/file_inspector`. [Files](site/content/boink/files.md).
+### macOS: tables with columns
+
+- A `<list>` with `<column>` children is a table with a header. The children of each `<row>` are its cells, one for each column. A click on a sortable header sends `onsort` with an `Input.SortEvent` (`{ column, direction }`), and `sort={Mac.SortState}` shows the arrow. A column has `title`, `width`, `text-align`, `sortable`, `resizable` and `tooltip`; `autosave` on the list keeps the widths and the order that the user gives the columns. A lazy `{#each}` can have the columns beside it. Spec roles `table`, `row` and `columnheader`, and a `click` on a header. Example: `examples/macos/table`. [Lazy lists](site/content/macos/lazy-lists.md#tables-with-columns).
 
 ### macOS: pictures from user files
 
@@ -10,6 +16,10 @@
 ### macOS: status items and the Dock tile
 
 - New `<status-item>`: an item in the menu bar with a menu or a click, which keeps the app running with no window in sight. New `<dock-tile>`: the badge and progress bar of the Dock icon (`Mac.DockProgress`). Spec step `status-item`. A `<toolbar>` outside every window is now on the main window, not a host stop. Example: `examples/macos/stopwatch`. [Menu bar apps](site/content/macos/menu-bar-apps.md).
+
+### macOS: microphone, camera and sounds
+
+- Core `Media` works on macOS with AVFoundation: `open!`, `level!`, `record!`, `finish!` (a picked file in the app's caches), `photo!`, `waveform!`, `play_sound!`, `permission!` and `devices!`. A capture and an unfinished recording end with the scope of their task. The platform links AVFoundation and CoreMedia. No `<audio>` or `<video>` element yet. The test hosts record each request (`expect-host "media open audio"`) and answer from a stub; `host-answer "media-permission" "denied"`. Example: `examples/macos/voice_memo`. [Media](site/content/boink/media.md).
 
 ### macOS: form grid
 

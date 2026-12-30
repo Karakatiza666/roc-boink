@@ -221,7 +221,8 @@ extension Host {
         // implicit `app` element, which holds the windows (Windows.swift), or a `ui-form-row`,
         // whose cells its grid holds (Layouts.swift).
         guard n.view == nil, let name = n.name, name != "ui-hover", name != Host.appName, !Host.isMenuElement(n),
-              !Host.isDialogPart(n), name != Host.formRowName, name != Host.dockTileName else { return }
+              !Host.isDialogPart(n), name != Host.formRowName, name != Host.dockTileName,
+              !Host.isColumn(n) else { return }
         let view: NSView
         switch name {
         case "ui-hstack", "ui-vstack", "ui-form", "ui-row":
@@ -344,6 +345,8 @@ extension Host {
             view = spacer
         case "ui-file-button", "ui-drop-zone":
             view = makeFileView(name)  // Files.swift
+        case "ui-drag-source":
+            view = makeDragSource()  // DragSource.swift
         case "ui-surface":
             let surface = DrawingSurface()  // Drawing.swift
             // The shader status, as the surface's `shader` event. It is settled at the
@@ -456,6 +459,8 @@ extension Host {
         if applyLooksAttr(n, name, value) { return }
         // Flow and grid layouts (Layouts.swift).
         if applyLayoutAttr(n, name, value) { return }
+        // The sort arrow and autosave name of a table (Tables.swift).
+        if applyTableAttr(n, name, value) { return }
         // A `secure={Bool}` field is a container (Fields.swift): the frame is the container's,
         // every other attribute is the field's in it.
         let view = ["width", "height", "squeeze"].contains(name) ? n.view : n.control
@@ -1222,6 +1227,8 @@ extension Host {
 
     func refresh(_ owner: Node) {
         attachContextMenus(owner)
+        // A row of a table shows its children in the cells of its columns (Tables.swift).
+        if let table = tableOf(row: owner) { table.placeCells(owner); return }
         switch owner.view {
         case let stack as NSStackView:
             // A window's or sheet's root stack stretches its children across it, as the

@@ -99,7 +99,7 @@ Some things do not go through a host call. The macOS platform gives the grants t
 
 | Thing | Check |
 |---|---|
-| `<file-button>`, `<drop-zone>` | Without `Grant.files`, the app stops when the element mounts, with `<file-button> needs Grant.files in the grants of the app` |
+| `<file-button>`, `<drop-zone>`, `<drag-source>` | Without `Grant.files`, the app stops when the element mounts, with `<file-button> needs Grant.files in the grants of the app` |
 | An HTTP redirect | A redirect to an origin that is not granted fails the request with `not granted: redirect to ORIGIN` |
 | A granted `http://` origin | At the start, the host writes one line to standard error for each origin that has no App Transport Security exception in `Info.plist` |
 

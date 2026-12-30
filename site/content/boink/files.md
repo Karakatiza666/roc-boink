@@ -63,6 +63,23 @@ For a remembered folder, use `Files.folder(id)`.
 | `Files.preview!(io, id)` | Shows a preview of the file (Quick Look on MacOS) |
 | `Files.open!(io, id)` | Opens the file in its default app |
 
+## Drag a file out
+
+On MacOS, `<drag-source>` lets the user drag a file of the app to Finder or another app. `file` is a handle: a picked file, or one of `Files.make!`.
+
+```boink
+<drag-source file={report} ondragged={|_| saved = "Dragged"}>
+	<text>Report.pdf</text>
+</drag-source>
+```
+
+| Rule | Detail |
+|---|---|
+| Child | One element. It gets no clicks and no pointer events, because a drag starts on it |
+| `dragged` | Sent when the drop ended in another place. A canceled drag sends nothing |
+| Released handle | No drag starts |
+| Grants | With [`grants`](/docs/boink/grants), it needs `Grant.files` |
+
 ## Paste files, pictures and text
 
 On MacOS, `<boink:paste>` gets a paste that no text field takes. A focused text field or text area pastes by itself. If more than one `<boink:paste>` is mounted, the newest one gets the paste.
@@ -115,7 +132,7 @@ With [`grants`](/docs/boink/grants), every call needs `Grant.files`.
 
 | Platform | `core.Files` |
 |---|---|
-| MacOS | folders (`pick_folder!` to `make_folder_in!`), `<file-button folder>`, `remember!`, `recall!`, `forget!` and `make!`. `reveal!` (in Finder), `preview!` (Quick Look) and `open!`. `<boink:paste>` and `<boink:open>` |
-| Web | not yet: the calls give `NotHere`, and boink refuses `<boink:open>` |
-| Blitz and DVUI | no. Use the paths of `pf.File`. boink refuses `<boink:paste>` and `<boink:open>` |
-| iOS and Android | no. boink refuses `<boink:paste>` and `<boink:open>` |
+| MacOS | folders (`pick_folder!` to `make_folder_in!`), `<file-button folder>`, `remember!`, `recall!`, `forget!` and `make!`. `reveal!` (in Finder), `preview!` (Quick Look) and `open!`. `<boink:paste>` and `<boink:open>`. `<drag-source>` |
+| Web | not yet: the calls give `NotHere`, and boink refuses `<boink:open>`. No `<drag-source>` |
+| Blitz and DVUI | no. Use the paths of `pf.File`. boink refuses `<boink:paste>`, `<boink:open>` and `<drag-source>` |
+| iOS and Android | no. boink refuses `<boink:paste>`, `<boink:open>` and `<drag-source>` |

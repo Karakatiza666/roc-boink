@@ -1,0 +1,9 @@
+--- !tapi-tbd
+tbd-version:     4
+targets:         [ arm64-macos ]
+install-name:    '/System/Library/Frameworks/AVFoundation.framework/Versions/A/AVFoundation'
+exports:
+  - targets:         [ arm64-macos ]
+    objc-classes:    [ 'FakeAudioFile',
+                       'FakeCaptureSession' ]
+...
