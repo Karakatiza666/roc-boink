@@ -487,12 +487,13 @@ pub fn build(b: *std.Build) void {
     if (boink_step) |s| core_marks.step.dependOn(s);
     b.step("core-marks", "The marks of core modules in the wasm of small apps (tests/unit/core_marks.py), which `boink build` picks the add-ons of a site by").dependOn(&core_marks.step);
     // The plugin platform (PL1): its reply lines; the example plugin and the test plugins;
-    // the markdown plugin (PL2) and its tests, CommonMark spec examples among them.
+    // the markdown plugin (PL2) and its tests, CommonMark spec examples among them; the reader
+    // of .rocl files, its tests and its plugin.
     // The data of the CommonMark tests: spec.sh downloads the pinned spec once (into
     // .tmp/commonmark, checked by its sha256) and writes tests/plugin/markdown/commonmark.txt.
     const md_spec = b.addSystemCommand(&.{ "sh", "tests/plugin/markdown/spec.sh" });
     md_spec.has_side_effects = true;
-    for ([_][]const u8{ "platforms/plugin/main.roc", "examples/plugin/plugins/upper/main.roc", "tests/plugin/bad/main.roc", "tests/plugin/virt/main.roc", "tests/plugin/art/main.roc", "plugins/markdown/main.roc", "tests/plugin/markdown/main.roc" }) |f| {
+    for ([_][]const u8{ "platforms/plugin/main.roc", "examples/plugin/plugins/upper/main.roc", "tests/plugin/bad/main.roc", "tests/plugin/virt/main.roc", "tests/plugin/art/main.roc", "plugins/markdown/main.roc", "tests/plugin/markdown/main.roc", "packages/rocl/main.roc", "tests/rocl/main.roc", "plugins/rocl/main.roc" }) |f| {
         const t = b.addSystemCommand(&.{ roc, "test", roc_lower, f });
         t.has_side_effects = true;
         if (std.mem.eql(u8, f, "tests/plugin/markdown/main.roc")) t.step.dependOn(&md_spec.step);
