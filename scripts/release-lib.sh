@@ -11,7 +11,7 @@
 release_dirty() {
   local root=${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)} tracked sources
   tracked=$(git -C "$root" status --porcelain --untracked-files=no) || return 1
-  sources=$(git -C "$root" status --porcelain -- packages platforms hostlib zig licenses scripts templates examples editors) || return 1
+  sources=$(git -C "$root" status --porcelain -- packages programs platforms hostlib zig licenses scripts templates examples editors) || return 1
   printf '%s\n' "$tracked" "$sources" | sed '/^$/d' | awk '!seen[$0]++'
 }
 
@@ -130,7 +130,7 @@ new_home() {
   rm -rf "$1"
   mkdir -p "$to"
   [ "${RELEASE_NO_SEED:-}" != 1 ] || return 0
-  for url in $(grep -ho 'https://[^" ]*\.tar\.zst' platforms/web/main.roc packages/core/main.roc examples/ssr/server.roc); do
+  for url in $(grep -ho 'https://[^" ]*\.tar\.zst' platforms/web/main.roc packages/core/main.roc examples/ssr/server.roc programs/rocl/main.roc); do
     hash=${url##*/}
     hash=${hash%.tar.zst}
     if [ -d "$from/$hash" ] && [ -f "$from/$hash.deps" ]; then

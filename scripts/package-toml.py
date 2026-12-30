@@ -13,6 +13,8 @@ SOURCES = {
     "roc-boink-core": "packages/core",
     "roc-boink-html": "packages/html",
     "roc-boink-markdown": "packages/markdown",
+    "roc-boink-rocl": "packages/rocl",
+    "rocl": "programs/rocl",
     "roc-boink-html-widgets": "packages/ui",
     "roc-boink-valid": "packages/valid",
     "roc-boink-appkit": "packages/macos",

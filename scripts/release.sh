@@ -8,6 +8,8 @@
 #                                  the client
 #   roc-boink-markdown             the Markdown package: packages/markdown (alias `md`); it
 #                                  depends on nothing
+#   roc-boink-rocl, rocl           the reader of .rocl files and its program: packages/rocl and
+#                                  programs/rocl (scripts/release-rocl.sh)
 #   roc-boink-appkit               the macOS controls package: packages/macos (alias `macos`;
 #                                  the macOS platform bundle names it, scripts/release-macos.sh)
 #   roc-boink-web                  the web platform (layer 1), one bundle for every stage of an
@@ -90,6 +92,7 @@ export TMPDIR=${TMPDIR:-$root/.tmp/tmp}
 mkdir -p "$TMPDIR" .tmp/release
 die() { echo "release.sh: $*" >&2; exit 1; }
 . scripts/release-lib.sh
+. scripts/release-rocl.sh
 # Early: a dirty tree fails in seconds (checked again before the manifest).
 [ "$(git rev-parse HEAD 2>/dev/null || echo unknown)" = unknown ] || release_guard >/dev/null || die "the tree is dirty"
 
@@ -206,6 +209,9 @@ cp packages/markdown/*.roc "$stage/roc-boink-markdown/"
 notices "$stage/roc-boink-markdown"
 markdown_file=$(bundle roc-boink-markdown)
 markdown_url="$base/$markdown_file"
+
+# The program `rocl` and its package.
+release_rocl "$base"
 
 # The macOS controls on layer 3: packages/macos. The Mac job makes the same bundle itself
 # (scripts/release-macos.sh); scripts/release-check-macos.sh compares the two manifests.
@@ -363,6 +369,7 @@ roc-boink-html $html_url
 roc-boink-html-widgets $ui_url
 roc-boink-valid $valid_url
 roc-boink-markdown $markdown_url
+roc-boink-rocl $rocl_url
 roc-boink-appkit $base/$appkit_file
 roc-boink-web $base/$web
 TXT
@@ -396,16 +403,16 @@ header_msgpack "$new/header.roc" || die "header.roc"
 for f in "$stage"/{roc-boink-*,rocco}/main.roc "$web_dir"/{check,dev,export}/main.roc "$new"/header.roc; do
   [ -f "$f" ] || [ "$f" != "$stage/rocco/main.roc" ] || continue # ROCCONSTEIN_URLS=none
   ! grep -nE '^[^#]*: (platform )?"\.{1,2}/' "$f" >&2 || die "$f has a path dependency"
-  [ "$f" = "$stage/roc-boink-core/main.roc" ] || [ "$f" = "$stage/roc-boink-valid/main.roc" ] || [ "$f" = "$stage/roc-boink-markdown/main.roc" ] || grep -qF "core: \"$core_url\"" "$f" || die "$f does not name $core_url"
+  [ "$f" = "$stage/roc-boink-core/main.roc" ] || [ "$f" = "$stage/roc-boink-valid/main.roc" ] || [ "$f" = "$stage/roc-boink-markdown/main.roc" ] || [ "$f" = "$stage/roc-boink-rocl/main.roc" ] || grep -qF "core: \"$core_url\"" "$f" || die "$f does not name $core_url"
 done
 
 commit=$(git rev-parse HEAD 2>/dev/null) || commit=unknown
 if [ "$commit" != unknown ]; then
   commit+=$(release_guard) || die "the tree is dirty"
 fi
-python3 -I - "$new" "$version" "$commit" "${GITHUB_RUN_ID:-}" "$nightly" "$base" "$stage" <<'PY'
+python3 -I - "$new" "$version" "$commit" "${GITHUB_RUN_ID:-}" "$nightly" "$base" "$stage" "$rocl_file" <<'PY'
 import hashlib, json, os, re, sys
-new, version, commit, run, roc, base, stage = sys.argv[1:]
+new, version, commit, run, roc, base, stage, rocl = sys.argv[1:]
 files = []
 def add(name, file, url, **more):
     data = open(os.path.join(new, file), "rb").read()
@@ -418,6 +425,8 @@ for line in open(os.path.join(new, "urls.txt")):
     if head not in ("platform", "package"):
         sys.exit(f"{name}: main.roc starts with {head!r}, not platform or package")
     add(name, file, url, kind=head, hash=file[len(name) + 1:-len(".tar.zst")])
+# No header names the app `rocl`, so it is not in urls.txt.
+add("rocl", rocl, f"{base}/{rocl}", kind="app", hash=rocl[len("rocl-"):-len(".tar.zst")])
 add("roc-boink-runtime.js", "roc-boink-runtime.js", base + "/roc-boink-runtime.js")
 add("roc-boink-router.js", "roc-boink-router.js", base + "/roc-boink-router.js")
 add("roc-boink-pointer.js", "roc-boink-pointer.js", base + "/roc-boink-pointer.js")
