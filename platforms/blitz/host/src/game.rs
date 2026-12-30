@@ -1180,6 +1180,8 @@ struct Loop {
     /// The last turn said `Idle`, at engine epoch `epoch`.
     idle: bool,
     epoch: u32,
+    /// The size of the surface that the last turn got.
+    size: (u32, u32),
     /// The last turn set `on_arrival`.
     want: bool,
     /// A redraw of the loop's window is queued (T4).
@@ -1234,10 +1236,16 @@ pub(crate) fn surface() -> Option<String> {
     running().then(|| with(|l| l.surface.clone()))
 }
 
-/// The loop wants a next frame: it has a `game` and is not `Idle`, or an update ran since it went
-/// idle.
+/// The loop wants a next frame: it has a `game` and is not `Idle`, or an update ran or its surface
+/// got a new size since it went idle.
 pub fn wants_frame() -> bool {
-    running() && with(|l| !l.idle || l.epoch != crate::engine::epoch())
+    running() && (with(|l| !l.idle || l.epoch != crate::engine::epoch()) || has_new_size())
+}
+
+/// The surface is laid out in another size than the last turn got.
+fn has_new_size() -> bool {
+    let (surface, drawn) = with(|l| (l.surface.clone(), l.size));
+    !surface.is_empty() && !mutant("game-size-ignored") && gpu::canvas_size(&surface).is_some_and(|size| size != drawn)
 }
 
 /// A redraw of the loop's window is queued, so the next vsync turn takes the answers (T4).
@@ -1320,6 +1328,7 @@ fn turn(n: u32) {
     let host = crate::roc::host();
     let list = |b: &[u8]| unsafe { RocListWith::<u8, false>::from_slice(b, host) };
     let (ns, raw) = with(|l| {
+        l.size = (w, h);
         let [ns, present_ns, gap] = tick(&mut l.last_ns, &mut l.gap_ns, source, n == 0);
         let wide = |v: u64| [v as u32, (v >> 32) as u32];
         let mut words = [0u32; crate::controls::FIXED_WORDS];
