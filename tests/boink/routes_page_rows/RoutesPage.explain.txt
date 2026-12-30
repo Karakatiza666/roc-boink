@@ -1,0 +1,14 @@
+RoutesPage.boink: a page (a component of the router, RT2): its holes read the paths of its bindable props under the write base of each use, each path under the place of its bind (AW14b, CB1), a prop through the label scope of the use's place (`scope` rows of that file); its handlers write the paths of its bindable props under the same base (AW14).
+RoutesPage.boink:12:1  public  init  known: page
+RoutesPage.boink:30:2  hole  {#each} outer reads: rows  reads all (in a component: it reads a prop or an index; it reads the label scope of the use's place)
+RoutesPage.boink:30:2  keys  {#each rows as r (r.id)}  reads all (in a component: the keys read the label scope of the use's place)
+RoutesPage.boink:30:52  handler  click, item  writes nothing
+RoutesPage.boink:30:59  writer  rows  writes rows
+RoutesPage.boink:30:100  hole  text  reads rows.id
+RoutesPage.boink:30:106  hole  text  reads rows.on
+RoutesPage.boink:31:2  hole  {#each} outer fields: last  reads all (in a component: it reads a prop or an index; it reads the label scope of the use's place)
+RoutesPage.boink:31:2  keys  {#each others as r (r.id)}  reads all (in a component: the keys read the label scope of the use's place)
+RoutesPage.boink:31:54  handler  click, item  writes others[].on
+RoutesPage.boink:33:10  writer  last  writes last
+RoutesPage.boink:34:6  hole  text  reads others.id
+RoutesPage.boink:34:12  hole  text  reads others.on

@@ -1,0 +1,35 @@
+<script lang="roc">
+import core.Io
+import core.Writer
+
+# EL1 in a page (RT2): the `Ctx` in an item is the root's, so a task of an item can write the list
+# around it with `ctx.at(rows)`, and with it the other items: the each watches `rows`. The each of
+# `others` watches only `last`, the field that its items name.
+Row : { id : U64, on : Bool }
+
+Model : { rows : List(Row), others : List(Row), last : U64 }
+
+init : {} -> Model
+init = |_| { rows: [], others: [], last: 0 }
+
+pick! : U64, Io({}), Writer(List(Row)) => Try({}, [Canceled])
+pick! = |id, io, w| {
+	io.sleep!(1)?
+	w.write!(|rows| rows.map(|r| { ..r, on: r.id == id }))
+	Ok({})
+}
+
+keep! : U64, Io({}), Writer(U64) => Try({}, [Canceled])
+keep! = |id, _io, w| {
+	w.write!(|_| id)
+	Ok({})
+}
+</script>
+
+<main>
+	{#each rows as r (r.id)}<button onclick={|_, ctx| ctx.at(rows).run!(|io, w| pick!(r.id, io, w))}>{r.id}{if r.on "+" else ""}</button>{/each}
+	{#each others as r (r.id)}<button onclick={|_, ctx| {
+		r.on = !r.on
+		ctx.at(last).run!(|io, w| keep!(r.id, io, w))
+	}}>{r.id}{if r.on "+" else ""}</button>{/each}
+</main>
