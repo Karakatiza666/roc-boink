@@ -16,6 +16,7 @@ S = "RoccoSound.roc"
 K = "Kit.roc"
 H = "Show.roc"
 P = "Held.roc"
+L = "RoccoLand.roc"
 muts = [
     ("spec: the labels have no path", F, '"game.${l}"', 'l'),
     ("out: the loop goes idle", F, "run: Continue, on_arrival", "run: Idle, on_arrival"),
@@ -31,7 +32,7 @@ muts = [
     ("sound: the step before", S, "tick: Game.tick(game)", "tick: Game.tick(game) + 1"),
     ("kit: a game that is not ready runs", K, "_ => Kit.idle(k, i)", "_ => Kit.show(spec, Kit.step(spec, k, i), i)"),
     ("kit: an arrival turn draws", K, "(Ready, Arrival(_)) => Kit.quiet(Kit.step(spec, k, i))", "(Ready, Arrival(_)) => Kit.show(spec, Kit.step(spec, k, i), i)"),
-    ("kit: a report is not told", K, "if (k.told) o.changed.bitwise_or(0x8000_0000_0000_0000) else o.changed", "o.changed"),
+    ("kit: a report is not told", K, "if (k.told or ", "if ("),
     ("kit: a problem is told again", K, "status, fault: fault_of(fault, i.reports), paused, told: !i.reports.is_empty()", "status, fault: fault_of(fault, i.reports), paused, told: True"),
     ("kit: a pause by control is not told", K, " or paused != before", ""),
     ("kit: a lost device is no fault", K, 'DeviceLost(text) => "the GPU device was lost: ${text}"', "DeviceLost(_) => old"),
@@ -54,8 +55,12 @@ muts = [
     ("kit: a turn closes the panel", K, "(room.append(panel), game1)", "(room.append(if (Debug.is_open(panel)) Debug.none else panel), game1)"),
     ("kit: a rebind is lost", K, "bindings: f(p.bindings)", "bindings: p.bindings"),
     ("kit: the turn reads the keys of the spec", K, "contexts(spec, mapper, i), bindings, i)", "contexts(spec, mapper, i), spec.keys, i)"),
-    ("kit: a step does not put the parts back", K, "parts: place.put({ bindings, mapper, speakers, rumble, stage: stage1, models, cells: x.cache.cells })", "parts: place"),
-    ("kit: an arrival turn does not put the parts back", K, "parts: place.put({ bindings, mapper, speakers, rumble, stage: stage.records(enc.bytes()).finish(), models, cells })", "parts: place"),
+    ("kit: a step does not put the parts back", K, "parts: place.put({ bindings, mapper, speakers, rumble, stage: stage1, models, cells: x.cache.cells, land_files: land1 })", "parts: place"),
+    ("kit: an arrival turn does not put the parts back", K, "parts: place.put({ bindings, mapper, speakers, rumble, stage: stage.records(enc.bytes()).finish(), models, cells, land_files })", "parts: place"),
+    ("land: a turn does not ask for the load task", L, "asks: cells0.has_next() }", "asks: False }"),
+    ("land: a late release changes the next entry", L, "if (f.opener == opener) { ..f, users", "if (f.users > 0) { ..f, users"),
+    ("land: a damaged file stays open", L, 'f.path == "" and f.users == 0', "f.users > 99"),
+    ("land: a file in use is closed", L, "unused = open.keep_if(|f| f.users == 0)", "unused = open"),
     ("held: a change is lost", P, "place.put(f(value))", "place.put(value)"),
     ("held: `put` keeps the place empty", P, "item.set(0, In(value))", "item.set(1, In(value))"),
 ]
