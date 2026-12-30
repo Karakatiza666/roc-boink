@@ -44,6 +44,7 @@
 
 ### New
 
+- `boink dev`, web: the dev server can stand in front of the app's own server (step WT-D1 of the full-stack dev loop; `boink dev` starts the server in a later step). It sends the server every path, or the paths under some prefixes, and keeps `/__boink/*` and `<base>/_boink/*`. Answers stream as they come, a WebSocket is a tunnel, and an HTML answer of the server gets the dev client. A compressed HTML answer passes as it is, with one line in the terminal. While the server starts or restarts, a request waits for at most 20 s, then gets a 502 page that loads again when the server is ready.
 - `boink bundle app.roc`, on a Mac, builds an app of the macOS platform and writes it as `NAME.app`, with `Info.plist`, the icon, the assets, the GPU libraries of a GPU app and an ad-hoc signature, or your own with `--sign`. It does not notarize. Tested on Linux with stand-ins for `codesign`, `sips` and `iconutil`, and in CI on a Mac with the real tools. [GUIDE](docs/GUIDE.md#a-macos-app-bundle)
 - DVUI test scripts: `key NAME` on the headless host runs the `<boink:key>` shortcuts and `keydown` handlers, as in a window. Before, it knew only `key enter`, as a submit.
 - DVUI: `onrange` of a lazy list runs when the list is empty, with `start`, `end` and `len` of 0, as on the web and on Blitz.

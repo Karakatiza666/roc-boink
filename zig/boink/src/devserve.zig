@@ -3,7 +3,7 @@
 //!
 //! | Request                              | Answer                                                     |
 //! |--------------------------------------|------------------------------------------------------------|
-//! | `GET /__boink/events`                | the event stream (SSE): `hello`, then `reload`, `fail`, `specs`, `pages` |
+//! | `GET /__boink/events`                | the event stream (SSE): `hello`, then `reload`, `fail`, `specs`, `pages`, `server` |
 //! | `POST /__boink/keep`                 | the page's keep line, printed on the log; 204              |
 //! | `GET /__boink/dev.js`                | `dev-client.js` of the server directory                    |
 //! | `/`, when the base is not `/`        | 302 to the base                                            |
@@ -14,6 +14,9 @@
 //! | `<base>/_boink/<add-on>.js`          | the server directory's add-on (site.zig `addon_names`)     |
 //! | `<base>/_boink/<file>`               | `<out>/site/packages/_boink/<file>`: of an npm package     |
 //! | `<base>/<path>`                      | a file of the app's www/; else the shell for a path with no file extension |
+//!
+//! With `.upstream` (web-tooling 3.1.3: the app's own server in `boink dev`), every other path
+//! goes to the app server (`.all`), or only the paths under its prefixes (`.paths`): see `proxy`.
 //!
 //! With `.export` (`<out>/site/pages/404.html` is there) a page is a file, as on a host: `<base>/docs/intro`,
 //! also with a slash at the end, is `pages/docs/intro.html`, and any other URL gets `404.html` with the
@@ -46,6 +49,22 @@ pub const Msg = union(enum) {
 
 pub const Specs = struct { build: u32, seq: u32, data: []const u8 };
 
+/// The app's own server behind this one (web-tooling 3.1.3). Its port is set with `Server.setUpstream`.
+pub const Upstream = struct {
+    answers: Answers = .all,
+    /// How long a request waits for the app server while it starts or restarts; then 502.
+    hold_ms: u32 = 20_000,
+};
+
+/// The paths that the app server answers. boink keeps `/__boink/*` and `<base>/_boink/*` in each case.
+pub const Answers = union(enum) {
+    /// Every path.
+    all,
+    /// The paths under these prefixes (`/api` is `/api` and `/api/...`, not `/apix`). Each starts
+    /// with `/` and does not end with `/` (project.zig checks them: SERVER PATH).
+    paths: []const []const u8,
+};
+
 pub const Options = struct {
     /// 0: any free port (tests).
     port: u16,
@@ -57,6 +76,8 @@ pub const Options = struct {
     dir: ?[]const u8 = null,
     ping_ms: u32 = 15_000,
     log: ?Io.File = null,
+    /// The app's own server, if it has one.
+    upstream: ?Upstream = null,
 };
 
 pub const max_connections = 64;
@@ -85,6 +106,9 @@ const State = struct {
     nokeep: []const u8 = "",
     /// How many times only the pages changed: a page got its file at one of these.
     pages: u32 = 0,
+    /// How many times the app server became ready (`setUpstream` with a port). The 502 page loads
+    /// again when the number is higher than its own.
+    server: u32 = 0,
 };
 
 pub const Server = struct {
@@ -96,10 +120,13 @@ pub const Server = struct {
     stopping: std.atomic.Value(bool) = .init(false),
     conns: std.atomic.Value(u32) = .init(0),
     no_start_line: std.atomic.Value(bool) = .init(false),
+    said_compressed: std.atomic.Value(bool) = .init(false),
     /// Guards all the fields below.
     mutex: Io.Mutex = .init,
     changed: Io.Condition = .init,
     dir: ?[]const u8,
+    /// The port of the app server; null while it starts or restarts (a proxied request waits).
+    upstream_port: ?u16 = null,
     state: State = .{},
     /// The number of the last event; event `n` is `ring[n % ring_len]`.
     seq: u64 = 0,
@@ -154,6 +181,18 @@ pub const Server = struct {
         gpa.destroy(s);
     }
 
+    /// The app server listens on `port`, or null: it stops or restarts. A port also tells the pages
+    /// (event `server`), so a 502 page loads again.
+    pub fn setUpstream(s: *Server, port_or_null: ?u16) !void {
+        s.mutex.lockUncancelable(s.io);
+        defer s.mutex.unlock(s.io);
+        s.upstream_port = port_or_null;
+        if (port_or_null == null) return s.changed.broadcast(s.io);
+        const frame = try event(s.gpa, "server", .{ .server = s.state.server + 1 });
+        s.state.server += 1;
+        s.push(frame);
+    }
+
     /// Keep the message's state and send it to every page.
     pub fn post(s: *Server, msg: Msg) !void {
         s.mutex.lockUncancelable(s.io);
@@ -203,9 +242,14 @@ pub const Server = struct {
                 break :blk f;
             },
         };
+        s.push(frame);
+    }
+
+    /// Send the event `frame` (owned by `gpa`) to every page.
+    fn push(s: *Server, frame: []u8) void {
         s.seq += 1;
         const slot = &s.ring[s.seq % ring_len];
-        gpa.free(slot.*);
+        s.gpa.free(slot.*);
         slot.* = frame;
         s.changed.broadcast(s.io);
     }
@@ -336,6 +380,7 @@ const Exchange = struct {
         const get = head.method == .GET or head.method == .HEAD;
         if (get and eql(url, "/__boink/events")) return x.events();
         if (head.method == .POST and eql(url, "/__boink/keep")) return x.keep();
+        if (x.s.opts.upstream) |up| if (try forUpstream(x, url, up.answers)) return proxy(x, up.hold_ms);
         if (!get) return x.notFound();
         const dir = blk: {
             x.s.mutex.lockUncancelable(x.s.io);
@@ -453,7 +498,7 @@ const Exchange = struct {
 
     fn withClient(x: *Exchange, html: []const u8, at: ?usize, n: Numbers, status: std.http.Status) !void {
         const pages = if (n.pages > 0) try std.fmt.allocPrint(x.a, "&pages={d}", .{n.pages}) else "";
-        const tag = try std.fmt.allocPrint(x.a, "<script type=\"module\" src=\"/__boink/dev.js?build={d}{s}\"></script>", .{ n.build, pages });
+        const tag = try clientTag(x.a, n.build, pages);
         const body = if (at) |k|
             try std.mem.concat(x.a, u8, &.{ html[0..k], tag, "\n", html[k..] })
         else
@@ -642,6 +687,11 @@ const Exchange = struct {
     }
 };
 
+/// The script element of the dev client; `query` is more of its URL (`&pages=2`).
+fn clientTag(a: std.mem.Allocator, build: u32, query: []const u8) ![]const u8 {
+    return std.fmt.allocPrint(a, "<script type=\"module\" src=\"/__boink/dev.js?build={d}{s}\"></script>", .{ build, query });
+}
+
 fn headersOf(out: []std.http.Header, content_type: []const u8, extra: []const std.http.Header) []const std.http.Header {
     out[0] = .{ .name = "content-type", .value = content_type };
     @memcpy(out[1..][0..fixed_headers.len], &fixed_headers);
@@ -823,6 +873,307 @@ fn noColours(a: std.mem.Allocator, t: []const u8) ![]u8 {
     return text(a, out.items);
 }
 
+// --- the proxy to the app server (web-tooling 3.1.3) ------------------------------------------
+//
+// | Answer of the app server                    | To the page                                             |
+// |---------------------------------------------|---------------------------------------------------------|
+// | `101` to a request with `Upgrade`           | the head as it is, then bytes both ways (a WebSocket)   |
+// | `text/html`, not compressed, at most 16 MiB | the dev client before `</head>` (else after `<body>`), a new `content-length` |
+// | any other                                   | streamed as it comes                                    |
+//
+// Each answer gets `cache-control: no-store` and ends the page's connection. A request waits for
+// the app server while it has no port or refuses (`hold_ms`), then gets the 502 page.
+
+/// The longest HTML answer of the app server that gets the dev client.
+const max_html = 16 << 20;
+const max_upstream_head = 64 << 10;
+
+/// Request headers of one connection, and the headers that boink writes itself.
+const own_request_headers = [_][]const u8{
+    "connection", "keep-alive",     "proxy-connection", "te",              "trailer",          "transfer-encoding",
+    "upgrade",    "content-length", "expect",           "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto",
+};
+/// Response headers that boink writes again: the page's connection ends after the answer.
+const passthrough_drop = [_][]const u8{ "connection", "keep-alive", "cache-control" };
+const injected_drop = passthrough_drop ++ [_][]const u8{ "content-length", "transfer-encoding" };
+const passthrough_extra = "cache-control: no-store\r\nconnection: close\r\n";
+
+const down_page_head = "<!doctype html><html><head><meta charset=\"utf-8\"><title>boink dev</title></head><body><p>boink dev: the app server does not answer. It starts or restarts, or it stopped (see the terminal). This page loads again when the server is ready.</p>";
+const down_page_end = "</body></html>";
+
+/// Does the app server answer `url`? boink keeps `/__boink/*` and `<base>/_boink/*`.
+fn forUpstream(x: *Exchange, url: []const u8, answers: Answers) !bool {
+    if (underPrefix(url, "/__boink")) return false;
+    const site_base = try x.siteBase();
+    const boink_files = if (eql(site_base, "/")) "/_boink" else try std.mem.concat(x.a, u8, &.{ site_base, "/_boink" });
+    if (underPrefix(url, boink_files)) return false;
+    return switch (answers) {
+        .all => true,
+        .paths => |prefixes| for (prefixes) |prefix| {
+            if (underPrefix(url, prefix)) break true;
+        } else false,
+    };
+}
+
+/// `path` is `prefix` or a path below it.
+fn underPrefix(path: []const u8, prefix: []const u8) bool {
+    return std.mem.startsWith(u8, path, prefix) and (path.len == prefix.len or path[prefix.len] == '/');
+}
+
+/// Send the request to the app server and its answer back to the page.
+fn proxy(x: *Exchange, hold_ms: u32) !void {
+    const io = x.s.io;
+    // A body whose end the answer does not give ends when the app server closes.
+    x.keep_alive = false;
+    const method = x.req.head.method;
+    const upstream = try connectUpstream(x.s, hold_ms) orelse return downPage(x);
+    defer upstream.close(io);
+    var up_wbuf: [4096]u8 = undefined;
+    var up_w = upstream.writer(io, &up_wbuf);
+    const is_upgrade = try sendRequest(x, &up_w.interface);
+
+    const up_rbuf = try x.a.alloc(u8, max_upstream_head);
+    var up_r = upstream.reader(io, up_rbuf);
+    var http_r: std.http.Reader = .{ .in = &up_r.interface, .state = .ready, .interface = undefined, .max_head_len = up_rbuf.len };
+    // The server went before it answered (a crash, a restart): nothing went to the page yet.
+    const head_bytes = http_r.receiveHead() catch return downPage(x);
+    const head = parseHead(x.a, head_bytes) catch return downPage(x);
+    const out = x.req.server.out;
+    if (is_upgrade and head.status == 101) {
+        try writeHead(out, head, &.{}, "");
+        try out.flush();
+        return tunnel(x, upstream, &up_r.interface);
+    }
+
+    const has_body = method != .HEAD and head.status >= 200 and head.status != 204 and head.status != 304;
+    if (has_body and head.is_html and head.is_compressed and !x.s.said_compressed.swap(true, .seq_cst))
+        x.s.say("server: compressed HTML has no dev client; do not compress when BOINK_DEV is set\n", .{});
+    const fits = if (head.content_length) |n| n <= max_html else true;
+    if (has_body and head.is_html and !head.is_compressed and fits) return injectClient(x, &http_r, head);
+
+    try writeHead(out, head, &passthrough_drop, passthrough_extra);
+    if (!has_body) return out.flush();
+    const body = http_r.bodyReader(try x.a.alloc(u8, 64 << 10), head.transfer_encoding, head.content_length);
+    if (head.transfer_encoding == .chunked) try pumpChunked(body, out) else try pump(body, out);
+}
+
+/// A connection to the app server. While it has no port or refuses, wait for it, at most `hold_ms`.
+/// Null: it did not come.
+fn connectUpstream(s: *Server, hold_ms: u32) !?Io.net.Stream {
+    const io = s.io;
+    const deadline: Io.Clock.Timestamp = .fromNow(io, .{ .raw = .fromMilliseconds(hold_ms), .clock = .awake });
+    while (true) {
+        const port = try waitForUpstreamPort(s, deadline) orelse return null;
+        const address = try Io.net.IpAddress.parseIp4("127.0.0.1", port);
+        if (address.connect(io, .{ .mode = .stream })) |stream| return stream else |e| if (e == error.Canceled) return error.Canceled;
+        if (deadline.durationFromNow(io).raw.nanoseconds <= 0) return null;
+        try io.sleep(.fromMilliseconds(50), .awake);
+    }
+}
+
+/// The port of the app server, after a wait while it has none. Null: none by `deadline`, or boink stops.
+fn waitForUpstreamPort(s: *Server, deadline: Io.Clock.Timestamp) !?u16 {
+    s.mutex.lockUncancelable(s.io);
+    defer s.mutex.unlock(s.io);
+    while (s.upstream_port == null) {
+        if (s.stopping.load(.seq_cst)) return null;
+        s.changed.waitTimeout(s.io, &s.mutex, .{ .deadline = deadline }) catch |e| switch (e) {
+            error.Timeout => return null,
+            error.Canceled => return error.Canceled,
+        };
+    }
+    return s.upstream_port;
+}
+
+/// Write the page's request to the app server: as it came, with `x-forwarded-*` and one request per
+/// connection. True: the request asks for an upgrade (a WebSocket).
+fn sendRequest(x: *Exchange, to: *Io.Writer) !bool {
+    const head = x.req.head;
+    var upgrade: ?[]const u8 = null;
+    try to.print("{s} {s} HTTP/1.1\r\n", .{ @tagName(head.method), head.target });
+    var it = x.req.iterateHeaders();
+    headers: while (it.next()) |h| {
+        if (std.ascii.eqlIgnoreCase(h.name, "upgrade")) upgrade = h.value;
+        for (own_request_headers) |own| if (std.ascii.eqlIgnoreCase(h.name, own)) continue :headers;
+        try to.print("{s}: {s}\r\n", .{ h.name, h.value });
+    }
+    // The dev server listens on 127.0.0.1 only, so that is the page's address.
+    try to.print("x-forwarded-for: 127.0.0.1\r\nx-forwarded-host: {s}\r\nx-forwarded-proto: http\r\n", .{x.host.?});
+    if (upgrade) |u| try to.print("connection: upgrade\r\nupgrade: {s}\r\n", .{u}) else try to.writeAll("connection: close\r\n");
+    const has_body = head.method.requestHasBody() and (head.content_length != null or head.transfer_encoding == .chunked);
+    if (has_body) {
+        if (head.content_length) |n| try to.print("content-length: {d}\r\n", .{n}) else try to.writeAll("transfer-encoding: chunked\r\n");
+    }
+    try to.writeAll("\r\n");
+    try to.flush();
+    if (has_body) {
+        // After the head: reading the body can take the place of the head's bytes.
+        var body_buf: [4096]u8 = undefined;
+        const body = try x.req.readerExpectContinue(&body_buf);
+        if (head.content_length != null) try pump(body, to) else try pumpChunked(body, to);
+    }
+    return upgrade != null;
+}
+
+/// The head of an answer of the app server, copied: its reader's buffer holds the body next.
+const UpstreamHead = struct {
+    status_line: []const u8,
+    status: u16,
+    headers: []const std.http.Header,
+    content_length: ?u64 = null,
+    transfer_encoding: std.http.TransferEncoding = .none,
+    is_html: bool = false,
+    /// A `content-encoding` or a transfer coding other than `chunked`: the body is not text.
+    is_compressed: bool = false,
+};
+
+fn parseHead(a: std.mem.Allocator, bytes: []const u8) !UpstreamHead {
+    var lines = std.mem.splitSequence(u8, bytes, "\r\n");
+    const status_line = try a.dupe(u8, lines.first());
+    if (status_line.len < 12 or !std.mem.startsWith(u8, status_line, "HTTP/1.") or status_line[8] != ' ') return error.BadUpstreamHead;
+    var head: UpstreamHead = .{
+        .status_line = status_line,
+        .status = std.fmt.parseInt(u16, status_line[9..12], 10) catch return error.BadUpstreamHead,
+        .headers = &.{},
+    };
+    var headers: std.ArrayList(std.http.Header) = .empty;
+    while (lines.next()) |line| {
+        if (line.len == 0) break;
+        const colon = std.mem.indexOfScalar(u8, line, ':') orelse return error.BadUpstreamHead;
+        const name = try a.dupe(u8, std.mem.trim(u8, line[0..colon], " \t"));
+        const value = try a.dupe(u8, std.mem.trim(u8, line[colon + 1 ..], " \t"));
+        try headers.append(a, .{ .name = name, .value = value });
+        if (std.ascii.eqlIgnoreCase(name, "content-type")) {
+            head.is_html = std.ascii.startsWithIgnoreCase(value, "text/html");
+        } else if (std.ascii.eqlIgnoreCase(name, "content-encoding")) {
+            head.is_compressed = head.is_compressed or !std.ascii.eqlIgnoreCase(value, "identity");
+        } else if (std.ascii.eqlIgnoreCase(name, "content-length")) {
+            head.content_length = std.fmt.parseInt(u64, value, 10) catch return error.BadUpstreamHead;
+        } else if (std.ascii.eqlIgnoreCase(name, "transfer-encoding")) {
+            const last = std.mem.trim(u8, value[if (std.mem.lastIndexOfScalar(u8, value, ',')) |i| i + 1 else 0..], " \t");
+            if (std.ascii.eqlIgnoreCase(last, "chunked")) head.transfer_encoding = .chunked;
+            if (!std.ascii.eqlIgnoreCase(value, "chunked")) head.is_compressed = true;
+        }
+    }
+    head.headers = headers.items;
+    return head;
+}
+
+/// The head for the page, without the headers named in `drop`, with the header lines `extra`.
+fn writeHead(out: *Io.Writer, head: UpstreamHead, drop: []const []const u8, extra: []const u8) !void {
+    try out.print("{s}\r\n", .{head.status_line});
+    headers: for (head.headers) |h| {
+        for (drop) |name| if (std.ascii.eqlIgnoreCase(h.name, name)) continue :headers;
+        try out.print("{s}: {s}\r\n", .{ h.name, h.value });
+    }
+    try out.writeAll(extra);
+    try out.writeAll("\r\n");
+}
+
+/// An HTML answer with the dev client in it. One that is longer than `max_html` (it gave no length)
+/// goes as it is, with no dev client.
+fn injectClient(x: *Exchange, http_r: *std.http.Reader, head: UpstreamHead) !void {
+    const out = x.req.server.out;
+    const body = http_r.bodyReader(try x.a.alloc(u8, 64 << 10), head.transfer_encoding, head.content_length);
+    var html: std.ArrayList(u8) = .empty;
+    if (!try readUpTo(x.a, body, &html, max_html)) {
+        try writeHead(out, head, &injected_drop, passthrough_extra);
+        try out.writeAll(html.items);
+        return pump(body, out);
+    }
+    const tag = try clientTag(x.a, x.state().build, "&ssr=1");
+    const at = devClientAt(html.items) orelse html.items.len;
+    const extra = try std.fmt.allocPrint(x.a, passthrough_extra ++ "content-length: {d}\r\n", .{html.items.len + tag.len});
+    try writeHead(out, head, &injected_drop, extra);
+    try out.writeAll(html.items[0..at]);
+    try out.writeAll(tag);
+    try out.writeAll(html.items[at..]);
+    try out.flush();
+}
+
+/// Where the dev client goes in a page of the app server: before `</head>`, else after the `<body>`
+/// tag. Null: the page has neither.
+fn devClientAt(html: []const u8) ?usize {
+    if (std.ascii.findIgnoreCase(html, "</head>")) |i| return i;
+    const body = std.ascii.findIgnoreCase(html, "<body") orelse return null;
+    const end = std.mem.indexOfScalarPos(u8, html, body, '>') orelse return null;
+    return end + 1;
+}
+
+/// The 502 page, with the dev client: it loads again when the app server is ready (event `server`).
+fn downPage(x: *Exchange) !void {
+    const build, const server = blk: {
+        x.s.mutex.lockUncancelable(x.s.io);
+        defer x.s.mutex.unlock(x.s.io);
+        break :blk .{ x.s.state.build, x.s.state.server };
+    };
+    const tag = try clientTag(x.a, build, try std.fmt.allocPrint(x.a, "&down={d}", .{server}));
+    return x.send(.bad_gateway, "text/html", try std.mem.concat(x.a, u8, &.{ down_page_head, tag, down_page_end }), &.{});
+}
+
+/// After the app server's 101: bytes both ways until one side ends.
+fn tunnel(x: *Exchange, upstream: Io.net.Stream, from_upstream: *Io.Reader) !void {
+    const io = x.s.io;
+    var back = try io.concurrent(pumpThenShutdown, .{ io, from_upstream, x.req.server.out, x.stream });
+    defer back.cancel(io);
+    var up_wbuf: [4096]u8 = undefined;
+    var up_w = upstream.writer(io, &up_wbuf);
+    pump(x.req.server.reader.in, &up_w.interface) catch {};
+    // The page closed: the app server sees the end, and the bytes it still sends go to the page.
+    upstream.shutdown(io, .send) catch {};
+    back.await(io);
+}
+
+/// Copy until `from` ends, then end the page's connection, so the other direction stops too.
+fn pumpThenShutdown(io: Io, from: *Io.Reader, to: *Io.Writer, page: Io.net.Stream) void {
+    pump(from, to) catch {};
+    page.shutdown(io, .both) catch {};
+}
+
+/// Copy the bytes of `from` to `to` as they come, until its end.
+fn pump(from: *Io.Reader, to: *Io.Writer) !void {
+    while (true) {
+        if (from.bufferedLen() == 0) from.fillMore() catch |e| switch (e) {
+            error.EndOfStream => return to.flush(),
+            error.ReadFailed => return e,
+        };
+        try to.writeAll(from.buffered());
+        from.tossBuffered();
+        try to.flush();
+    }
+}
+
+/// `pump` in the chunked transfer coding.
+fn pumpChunked(from: *Io.Reader, to: *Io.Writer) !void {
+    while (true) {
+        if (from.bufferedLen() == 0) from.fillMore() catch |e| switch (e) {
+            error.EndOfStream => {
+                try to.writeAll("0\r\n\r\n");
+                return to.flush();
+            },
+            error.ReadFailed => return e,
+        };
+        const piece = from.buffered();
+        if (piece.len == 0) continue;
+        try to.print("{x}\r\n{s}\r\n", .{ piece.len, piece });
+        from.tossBuffered();
+        try to.flush();
+    }
+}
+
+/// Append the bytes of `from` to `list` until its end (true), or until it holds more than `max` (false).
+fn readUpTo(a: std.mem.Allocator, from: *Io.Reader, list: *std.ArrayList(u8), max: usize) !bool {
+    while (list.items.len <= max) {
+        if (from.bufferedLen() == 0) from.fillMore() catch |e| switch (e) {
+            error.EndOfStream => return true,
+            error.ReadFailed => return e,
+        };
+        try list.appendSlice(a, from.buffered());
+        from.tossBuffered();
+    }
+    return false;
+}
+
 // --- tests, over loopback ---------------------------------------------------------------------
 
 const testing = std.testing;
@@ -837,6 +1188,10 @@ const Fixture = struct {
     s: *Server,
 
     fn init(f: *Fixture, ping_ms: u32) !void {
+        return f.initWith(ping_ms, null);
+    }
+
+    fn initWith(f: *Fixture, ping_ms: u32, upstream: ?Upstream) !void {
         f.tmp = testing.tmpDir(.{});
         f.arena = .init(testing.allocator);
         try f.tmp.dir.createDirPath(tio, "www");
@@ -850,6 +1205,7 @@ const Fixture = struct {
             .dir = try f.path("dir"),
             .ping_ms = ping_ms,
             .log = f.log,
+            .upstream = upstream,
         });
     }
 
@@ -1266,24 +1622,24 @@ test "hello holds the current state" {
             try testing.expectEqualStrings(want, try e.next());
         }
     }.check;
-    try hello(&f, "event: hello\ndata: {\"build\":0,\"error\":\"\",\"specs\":null,\"nokeep\":\"\",\"pages\":0}");
+    try hello(&f, "event: hello\ndata: {\"build\":0,\"error\":\"\",\"specs\":null,\"nokeep\":\"\",\"pages\":0,\"server\":0}");
     try f.s.post(.{ .reload = .{ .build = 5, .nokeep = "why" } });
-    try hello(&f, "event: hello\ndata: {\"build\":5,\"error\":\"\",\"specs\":null,\"nokeep\":\"why\",\"pages\":0}");
+    try hello(&f, "event: hello\ndata: {\"build\":5,\"error\":\"\",\"specs\":null,\"nokeep\":\"why\",\"pages\":0,\"server\":0}");
     try f.s.post(.{ .fail = "\x1b[1;31mbad\x1b[0m\nline" });
-    try hello(&f, "event: hello\ndata: {\"build\":5,\"error\":\"bad\\nline\",\"specs\":null,\"nokeep\":\"why\",\"pages\":0}");
+    try hello(&f, "event: hello\ndata: {\"build\":5,\"error\":\"bad\\nline\",\"specs\":null,\"nokeep\":\"why\",\"pages\":0,\"server\":0}");
     try f.s.post(.{ .specs = .{ .build = 5, .seq = 1, .data = "d" } });
-    try hello(&f, "event: hello\ndata: {\"build\":5,\"error\":\"\",\"specs\":{\"build\":5,\"seq\":1,\"data\":\"d\"},\"nokeep\":\"why\",\"pages\":0}");
+    try hello(&f, "event: hello\ndata: {\"build\":5,\"error\":\"\",\"specs\":{\"build\":5,\"seq\":1,\"data\":\"d\"},\"nokeep\":\"why\",\"pages\":0,\"server\":0}");
     // A file of www/ changed: the page loads the same build again and keeps its markup.
     try f.s.post(.{ .reload = .{ .build = 5, .nokeep = "why" } });
-    try hello(&f, "event: hello\ndata: {\"build\":5,\"error\":\"\",\"specs\":{\"build\":5,\"seq\":1,\"data\":\"d\"},\"nokeep\":\"why\",\"pages\":0}");
+    try hello(&f, "event: hello\ndata: {\"build\":5,\"error\":\"\",\"specs\":{\"build\":5,\"seq\":1,\"data\":\"d\"},\"nokeep\":\"why\",\"pages\":0,\"server\":0}");
     try f.s.post(.{ .fail = "again" });
     try f.s.post(.{ .reload = .{ .build = 6, .nokeep = "" } });
-    try hello(&f, "event: hello\ndata: {\"build\":6,\"error\":\"\",\"specs\":null,\"nokeep\":\"\",\"pages\":0}");
+    try hello(&f, "event: hello\ndata: {\"build\":6,\"error\":\"\",\"specs\":null,\"nokeep\":\"\",\"pages\":0,\"server\":0}");
     // Static export: new pages of the same app end an error and keep the build.
     try f.s.post(.{ .fail = "again" });
     try f.s.post(.pages);
     try f.s.post(.pages);
-    try hello(&f, "event: hello\ndata: {\"build\":6,\"error\":\"\",\"specs\":null,\"nokeep\":\"\",\"pages\":2}");
+    try hello(&f, "event: hello\ndata: {\"build\":6,\"error\":\"\",\"specs\":null,\"nokeep\":\"\",\"pages\":2,\"server\":0}");
 }
 
 test "events reach every page, in order" {
@@ -1324,7 +1680,7 @@ test "a page too far behind gets hello again" {
         defer f.s.mutex.unlock(tio);
         for (1..ring_len + 2) |n| try f.s.postLocked(.{ .reload = .{ .build = @intCast(n), .nokeep = "" } });
     }
-    try testing.expectEqualStrings("event: hello\ndata: {\"build\":65,\"error\":\"\",\"specs\":null,\"nokeep\":\"\",\"pages\":0}", try e.next());
+    try testing.expectEqualStrings("event: hello\ndata: {\"build\":65,\"error\":\"\",\"specs\":null,\"nokeep\":\"\",\"pages\":0,\"server\":0}", try e.next());
 }
 
 test "the ping, and a page that goes frees its connection" {
@@ -1423,4 +1779,353 @@ test "a port in use is refused; a stopped server's port is free again" {
     defer e.close();
     const again = try Server.start(testing.allocator, tio, opts);
     again.stop();
+}
+
+// --- the proxy to the app server ---------------------------------------------------------------
+
+/// The app server of the proxy tests: one request per connection, the answer by the path.
+const FakeUpstream = struct {
+    listener: Io.net.Server,
+    group: Io.Group = .init,
+    /// `/stream` sends its second event only after this (or after 5 s).
+    released: std.atomic.Value(bool) = .init(false),
+
+    const page = "<html><head><title>t</title></head><body>hi</body></html>";
+
+    fn start(u: *FakeUpstream) !void {
+        u.* = .{ .listener = try listen(tio, 0) };
+        try u.group.concurrent(tio, acceptAll, .{u});
+    }
+
+    fn stop(u: *FakeUpstream) void {
+        u.group.cancel(tio);
+        u.listener.deinit(tio);
+    }
+
+    fn port(u: *const FakeUpstream) u16 {
+        return u.listener.socket.address.getPort();
+    }
+
+    fn acceptAll(u: *FakeUpstream) Io.Cancelable!void {
+        while (true) {
+            const stream = u.listener.accept(tio) catch |e| switch (e) {
+                error.Canceled => return error.Canceled,
+                else => return,
+            };
+            u.group.concurrent(tio, serveOne, .{ u, stream }) catch stream.close(tio);
+        }
+    }
+
+    fn serveOne(u: *FakeUpstream, stream: Io.net.Stream) Io.Cancelable!void {
+        defer stream.close(tio);
+        u.answer(stream) catch {};
+    }
+
+    fn answer(u: *FakeUpstream, stream: Io.net.Stream) !void {
+        var rbuf: [16 << 10]u8 = undefined;
+        var wbuf: [4096]u8 = undefined;
+        var reader = stream.reader(tio, &rbuf);
+        var writer = stream.writer(tio, &wbuf);
+        var http: std.http.Server = .init(&reader.interface, &writer.interface);
+        var req = try http.receiveHead();
+        var arena = std.heap.ArenaAllocator.init(testing.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const target = try a.dupe(u8, req.head.target);
+        const out = &writer.interface;
+        if (std.mem.startsWith(u8, target, "/echo")) {
+            // The request as the app server got it: method, target, headers, body.
+            var text_out: std.ArrayList(u8) = .empty;
+            try text_out.appendSlice(a, try std.fmt.allocPrint(a, "{s} {s}\n", .{ @tagName(req.head.method), target }));
+            var it = req.iterateHeaders();
+            while (it.next()) |h| try text_out.appendSlice(a, try std.fmt.allocPrint(a, "{s}: {s}\n", .{ h.name, h.value }));
+            try text_out.append(a, '\n');
+            var body_buf: [256]u8 = undefined;
+            try req.readerExpectNone(&body_buf).appendRemainingUnlimited(a, &text_out);
+            try out.print("HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ncache-control: max-age=60\r\nconnection: keep-alive\r\ncontent-length: {d}\r\n\r\n{s}", .{ text_out.items.len, text_out.items });
+        } else if (eql(target, "/page")) {
+            try out.print("HTTP/1.1 200 OK\r\ncontent-type: text/html; charset=utf-8\r\ncontent-length: {d}\r\n\r\n{s}", .{ page.len, page });
+        } else if (eql(target, "/body-page")) {
+            try out.writeAll("HTTP/1.1 200 OK\r\nContent-Type: TEXT/HTML\r\nTransfer-Encoding: chunked\r\n\r\n" ++
+                "10\r\n<HTML><BODY id=x\r\n" ++ "12\r\n>hi</BODY></HTML>\n\r\n" ++ "0\r\n\r\n");
+        } else if (eql(target, "/bare-page")) {
+            try out.writeAll("HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: 5\r\n\r\n<p>hi");
+        } else if (eql(target, "/gz")) {
+            try out.writeAll("HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-encoding: gzip\r\ncontent-length: 9\r\n\r\n\x1f\x8b</head>");
+        } else if (eql(target, "/stream")) {
+            try out.writeAll("HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n9\r\ndata: 1\n\n\r\n");
+            try out.flush();
+            var waited_ms: u32 = 0;
+            while (!u.released.load(.seq_cst) and waited_ms < 5000) : (waited_ms += 10) try tio.sleep(.fromMilliseconds(10), .awake);
+            try out.writeAll("9\r\ndata: 2\n\n\r\n0\r\n\r\n");
+        } else if (eql(target, "/ws")) {
+            try out.writeAll("HTTP/1.1 101 Switching Protocols\r\nconnection: Upgrade\r\nupgrade: websocket\r\n\r\n");
+            try out.flush();
+            // An echo of every byte, until the other side ends.
+            try pump(http.reader.in, out);
+        } else if (eql(target, "/crash")) {
+            return;
+        } else {
+            const body = try std.fmt.allocPrint(a, "upstream {s} {s}", .{ @tagName(req.head.method), target });
+            try out.print("HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ncontent-length: {d}\r\n\r\n{s}", .{ body.len, body });
+        }
+        try out.flush();
+    }
+};
+
+/// A dev server in front of a running fake app server.
+const ProxyFixture = struct {
+    f: Fixture,
+    up: FakeUpstream,
+
+    fn init(p: *ProxyFixture, upstream: Upstream) !void {
+        try p.up.start();
+        errdefer p.up.stop();
+        try p.f.initWith(15_000, upstream);
+        try p.f.s.setUpstream(p.up.port());
+    }
+
+    fn deinit(p: *ProxyFixture) void {
+        p.f.deinit();
+        p.up.stop();
+    }
+
+    /// A request with a body, as `Fixture.req` writes one.
+    fn send(p: *ProxyFixture, method: []const u8, url: []const u8, extra: []const u8, body: []const u8) !Reply {
+        return p.f.raw(try std.fmt.allocPrint(p.f.arena.allocator(), "{s} {s} HTTP/1.1\r\nHost: 127.0.0.1:{d}\r\nConnection: close\r\n{s}\r\n{s}", .{ method, url, p.f.s.port(), extra, body }));
+    }
+};
+
+fn count(hay: []const u8, needle: []const u8) usize {
+    return std.mem.count(u8, hay, needle);
+}
+
+test "proxy: a request reaches the app server as it came, with x-forwarded headers" {
+    var p: ProxyFixture = undefined;
+    try p.init(.{});
+    defer p.deinit();
+    const port = p.f.s.port();
+    const r = try p.send("POST", "/echo/x?q=1&r=%20", "Content-Length: 3\r\nX-Thing: One\r\nX-Forwarded-For: 10.0.0.1\r\n", "abc");
+    try testing.expectEqual(200, r.status);
+    try testing.expect(std.mem.startsWith(u8, r.body, "POST /echo/x?q=1&r=%20\n"));
+    const want_lines = [_][]const u8{ "X-Thing: One\n", "content-length: 3\n", "x-forwarded-for: 127.0.0.1\n", "x-forwarded-proto: http\n", "connection: close\n" };
+    for (want_lines) |line| if (!contains(r.body, line)) {
+        std.debug.print("no line {s} in:\n{s}\n", .{ line, r.body });
+        return error.TestExpectedLine;
+    };
+    try testing.expect(contains(r.body, try std.fmt.allocPrint(p.f.arena.allocator(), "Host: 127.0.0.1:{d}\n", .{port})));
+    try testing.expect(contains(r.body, try std.fmt.allocPrint(p.f.arena.allocator(), "x-forwarded-host: 127.0.0.1:{d}\n", .{port})));
+    // The page's own x-forwarded-for and its Connection header do not reach the server.
+    try testing.expectEqual(1, count(r.body, "x-forwarded-for"));
+    try testing.expectEqual(1, count(r.body, "onnection:"));
+    try testing.expect(std.mem.endsWith(u8, r.body, "\n\nabc"));
+    // The server's cache-control and connection headers are boink's.
+    try testing.expect(r.has("cache-control: no-store") and r.has("connection: close") and r.has("content-length: ") == false);
+    try testing.expect(!contains(r.head, "max-age") and !contains(r.head, "keep-alive"));
+}
+
+test "proxy: a chunked request body, and the methods with no body" {
+    var p: ProxyFixture = undefined;
+    try p.init(.{});
+    defer p.deinit();
+    const chunked = try p.send("PUT", "/echo", "Transfer-Encoding: chunked\r\n", "3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n");
+    try testing.expectEqual(200, chunked.status);
+    try testing.expect(contains(chunked.body, "transfer-encoding: chunked\n"));
+    try testing.expect(std.mem.endsWith(u8, chunked.body, "\n\nabcde"));
+    try testing.expectEqualStrings("upstream DELETE /item/1", (try p.f.req("DELETE", "/item/1", "")).body);
+    const get = try p.f.get("/echo");
+    try testing.expect(!contains(get.body, "content-length") and !contains(get.body, "transfer-encoding"));
+}
+
+test "proxy: the app server's HTML gets the dev client, with a new length" {
+    var p: ProxyFixture = undefined;
+    try p.init(.{});
+    defer p.deinit();
+    const tag = "<script type=\"module\" src=\"/__boink/dev.js?build=0&ssr=1\"></script>";
+    const r = try p.f.get("/page");
+    try testing.expectEqual(200, r.status);
+    try testing.expectEqualStrings("<html><head><title>t</title>" ++ tag ++ "</head><body>hi</body></html>", r.body);
+    try testing.expect(r.has(try std.fmt.allocPrint(p.f.arena.allocator(), "content-length: {d}", .{r.body.len})));
+    try testing.expect(r.has("cache-control: no-store") and r.has("content-type: text/html; charset=utf-8"));
+    // The build number of the tag is the current one.
+    try p.f.s.post(.{ .reload = .{ .build = 3, .nokeep = "" } });
+    try testing.expect(contains((try p.f.get("/page")).body, "dev.js?build=3&ssr=1"));
+    // A chunked page with no head: after the <body> tag, in any case, and no chunks to the page.
+    const chunked = try p.f.get("/body-page");
+    try testing.expectEqualStrings("<HTML><BODY id=x><script type=\"module\" src=\"/__boink/dev.js?build=3&ssr=1\"></script>hi</BODY></HTML>\n", chunked.body);
+    try testing.expect(!contains(chunked.head, "ransfer-") and chunked.has(try std.fmt.allocPrint(p.f.arena.allocator(), "content-length: {d}", .{chunked.body.len})));
+    // Neither: at the end.
+    try testing.expect(std.mem.endsWith(u8, (try p.f.get("/bare-page")).body, "<p>hi<script type=\"module\" src=\"/__boink/dev.js?build=3&ssr=1\"></script>"));
+    // HEAD: the head only.
+    const head = try p.f.req("HEAD", "/page", "");
+    try testing.expectEqualStrings("", head.body);
+    try testing.expect(head.has(std.fmt.comptimePrint("content-length: {d}", .{FakeUpstream.page.len})));
+}
+
+test "proxy: compressed HTML passes as it is, and boink says why once" {
+    var p: ProxyFixture = undefined;
+    try p.init(.{});
+    defer p.deinit();
+    for (0..2) |_| {
+        const r = try p.f.get("/gz");
+        try testing.expectEqualStrings("\x1f\x8b</head>", r.body);
+        try testing.expect(r.has("content-encoding: gzip") and r.has("content-length: 9"));
+    }
+    try testing.expectEqual(1, count(try p.f.logText(), "server: compressed HTML has no dev client; do not compress when BOINK_DEV is set\n"));
+}
+
+test "proxy: an answer streams to the page as it comes" {
+    var p: ProxyFixture = undefined;
+    try p.init(.{});
+    defer p.deinit();
+    const stream = try p.f.connect();
+    defer stream.close(tio);
+    var wbuf: [256]u8 = undefined;
+    var w = stream.writer(tio, &wbuf);
+    try w.interface.print("GET /stream HTTP/1.1\r\nHost: localhost:{d}\r\n\r\n", .{p.f.s.port()});
+    try w.interface.flush();
+    var rbuf: [4096]u8 = undefined;
+    var r = stream.reader(tio, &rbuf);
+    var head_text: std.ArrayList(u8) = .empty;
+    defer head_text.deinit(testing.allocator);
+    while (true) {
+        const line = try r.interface.takeDelimiterInclusive('\n');
+        try head_text.appendSlice(testing.allocator, line);
+        if (std.mem.startsWith(u8, line, "data: 1")) break;
+    }
+    // The first event came while the server still holds the second.
+    try testing.expect(!p.up.released.load(.seq_cst));
+    try testing.expect(contains(head_text.items, "transfer-encoding: chunked\r\n") and contains(head_text.items, "cache-control: no-store\r\n"));
+    p.up.released.store(true, .seq_cst);
+    const rest = try r.interface.allocRemaining(p.f.arena.allocator(), .limited(1 << 16));
+    try testing.expect(contains(rest, "data: 2\n"));
+    try testing.expect(std.mem.endsWith(u8, rest, "0\r\n\r\n"));
+}
+
+test "proxy: a WebSocket is a tunnel both ways after the app server's 101" {
+    var p: ProxyFixture = undefined;
+    try p.init(.{});
+    defer p.deinit();
+    const stream = try p.f.connect();
+    defer stream.close(tio);
+    var wbuf: [256]u8 = undefined;
+    var w = stream.writer(tio, &wbuf);
+    try w.interface.print("GET /ws HTTP/1.1\r\nHost: localhost:{d}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n", .{p.f.s.port()});
+    try w.interface.flush();
+    var rbuf: [4096]u8 = undefined;
+    var r = stream.reader(tio, &rbuf);
+    try testing.expectEqualStrings("HTTP/1.1 101 Switching Protocols\r\n", try r.interface.takeDelimiterInclusive('\n'));
+    var saw_upgrade = false;
+    while (true) {
+        const line = try r.interface.takeDelimiterInclusive('\n');
+        if (eql(line, "\r\n")) break;
+        if (std.ascii.eqlIgnoreCase(line, "upgrade: websocket\r\n")) saw_upgrade = true;
+    }
+    try testing.expect(saw_upgrade);
+    for ([_][]const u8{ "ping", "a longer message" }) |message| {
+        try w.interface.writeAll(message);
+        try w.interface.flush();
+        try testing.expectEqualStrings(message, try r.interface.take(message.len));
+    }
+    // The page ends: the server's end comes back, and the tunnel frees its connection.
+    try stream.shutdown(tio, .send);
+    try testing.expectError(error.EndOfStream, r.interface.takeByte());
+    var waited_ms: u32 = 0;
+    while (p.f.s.conns.load(.seq_cst) > 0 and waited_ms < 5000) : (waited_ms += 10) try tio.sleep(.fromMilliseconds(10), .awake);
+    try testing.expectEqual(0, p.f.s.conns.load(.seq_cst));
+}
+
+fn readyLater(s: *Server, port: u16) void {
+    tio.sleep(.fromMilliseconds(100), .awake) catch return;
+    s.setUpstream(port) catch {};
+}
+
+test "proxy: a request waits while the app server starts, and goes on when it is ready" {
+    var up: FakeUpstream = undefined;
+    try up.start();
+    defer up.stop();
+    var f: Fixture = undefined;
+    try f.initWith(15_000, .{ .hold_ms = 10_000 });
+    defer f.deinit();
+    var ready = try tio.concurrent(readyLater, .{ f.s, up.port() });
+    defer ready.cancel(tio);
+    const r = try f.get("/about");
+    try testing.expectEqual(200, r.status);
+    try testing.expectEqualStrings("upstream GET /about", r.body);
+    // The pages hear that the server is ready.
+    var e: Events = undefined;
+    try e.open(&f);
+    defer e.close();
+    try testing.expect(contains(try e.next(), "\"server\":1}"));
+    try f.s.setUpstream(null);
+    try f.s.setUpstream(up.port());
+    try testing.expectEqualStrings("event: server\ndata: {\"server\":2}", try e.next());
+}
+
+test "proxy: after the hold, a 502 page with the dev client" {
+    var f: Fixture = undefined;
+    try f.initWith(15_000, .{ .hold_ms = 150 });
+    defer f.deinit();
+    // No port yet.
+    const none = try f.get("/x");
+    try testing.expectEqual(502, none.status);
+    try testing.expect(none.has("content-type: text/html") and contains(none.body, "the app server does not answer"));
+    try testing.expect(contains(none.body, "<script type=\"module\" src=\"/__boink/dev.js?build=0&down=0\"></script>"));
+    // A port where nothing listens.
+    var closed = try listen(tio, 0);
+    const closed_port = closed.socket.address.getPort();
+    closed.deinit(tio);
+    try f.s.setUpstream(closed_port);
+    const refused = try f.req("POST", "/x", "Content-Length: 2\r\n");
+    try testing.expectEqual(502, refused.status);
+    try testing.expect(contains(refused.body, "dev.js?build=0&down=1\""));
+}
+
+test "proxy: a server that closes before it answers gives the 502 page at once" {
+    var p: ProxyFixture = undefined;
+    try p.init(.{ .hold_ms = 60_000 });
+    defer p.deinit();
+    const r = try p.f.get("/crash");
+    try testing.expectEqual(502, r.status);
+    try testing.expect(contains(r.body, "down=1"));
+}
+
+test "proxy: boink keeps its own paths; the Host check comes first" {
+    var p: ProxyFixture = undefined;
+    try p.init(.{});
+    defer p.deinit();
+    for ([_][]const u8{ "/", "/about", "/__boinkx", "/x/_boink/y" }) |url| {
+        const r = try p.f.get(url);
+        try testing.expectEqualStrings(try std.fmt.allocPrint(p.f.arena.allocator(), "upstream GET {s}", .{url}), r.body);
+    }
+    try testing.expectEqualStrings("not found", (try p.f.get("/_boink/boot.js")).body);
+    try p.f.write("dir/dev-client.js", "client");
+    try testing.expectEqualStrings("client", (try p.f.get("/__boink/dev.js")).body);
+    try testing.expectEqual(403, try p.f.host("evil.example"));
+    // Under a base: its _boink/ is boink's, another _boink/ is the server's.
+    try p.f.write("out/site/base", "/docs\n");
+    try testing.expectEqualStrings("not found", (try p.f.get("/docs/_boink/boot.js")).body);
+    try testing.expectEqualStrings("upstream GET /_boink/boot.js", (try p.f.get("/_boink/boot.js")).body);
+}
+
+test "proxy: with prefixes, the server answers only the paths under them" {
+    var p: ProxyFixture = undefined;
+    try p.init(.{ .answers = .{ .paths = &.{ "/api", "/auth" } } });
+    defer p.deinit();
+    for ([_][]const u8{ "/api", "/api/items?x=1", "/auth/login" }) |url| {
+        try testing.expect(std.mem.startsWith(u8, (try p.f.get(url)).body, "upstream GET /a"));
+    }
+    try testing.expectEqualStrings("upstream POST /api/items", (try p.f.req("POST", "/api/items", "Content-Length: 0\r\n")).body);
+    for ([_][]const u8{ "/", "/apix", "/about/api" }) |url| {
+        try testing.expect(contains((try p.f.get(url)).body, "boink dev: building"));
+    }
+    try testing.expectEqual(404, (try p.f.req("POST", "/other", "Content-Length: 0\r\n")).status);
+}
+
+test "proxy: where the dev client goes in a page" {
+    try testing.expectEqual(@as(?usize, 6), devClientAt("<head></head>"));
+    try testing.expectEqual(@as(?usize, 6), devClientAt("<HEAD></HEAD><body>"));
+    try testing.expectEqual(@as(?usize, 14), devClientAt("<body class=a>x</body>"));
+    try testing.expectEqual(@as(?usize, null), devClientAt("<p>x"));
+    try testing.expectEqual(@as(?usize, null), devClientAt("<body"));
 }

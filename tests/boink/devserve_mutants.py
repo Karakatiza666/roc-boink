@@ -29,6 +29,9 @@ muts = [
     ("reload-clears: a reload keeps the old error", "                s.state.nokeep = nokeep;\n                s.clearError();\n", "                s.state.nokeep = nokeep;\n"),
     ("reload-specs: a reload of the same build loses its markup", "if (s.state.build != r.build) s.clearSpecs();", "s.clearSpecs();"),
     ("range: a range gets the whole file", "part = parseRange(r, size);", "part = if (r.len == 0) parseRange(r, size) else .whole;"),
+    ("proxy-inject: the app server's HTML has no dev client", "and !head.is_compressed and fits) return injectClient", "and !head.is_compressed and fits and false) return injectClient"),
+    ("proxy-hold: a request does not wait for the app server", "const port = try waitForUpstreamPort(s, deadline) orelse return null;", "const port = s.upstream_port orelse return null;"),
+    ("proxy-prefix: the prefix rule is inverted", "if (underPrefix(url, prefix)) break true;", "if (!underPrefix(url, prefix)) break true;"),
 ]
 
 

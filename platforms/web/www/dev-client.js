@@ -1,7 +1,7 @@
 // The page side of `boink dev` (docs/TEMPLATES_DESIGN.md 12.1, D1 and D2). boink's server (devserve.zig)
 // adds it to the page as /__boink/dev.js?build=N; a release page does not have it. It listens to
 // /__boink/events:
-//   hello  {build, error, specs, nokeep}  a page of an older build loads again; else show
+//   hello  {build, error, specs, nokeep, pages, server}  a page of an older build loads again; else show
 //                                  the error, if any, and apply the specs, if any
 //   reload {build, nokeep}         a new good build: load the page again (level 1; level 3
 //                                  keeps the model, below)
@@ -13,6 +13,12 @@
 //                                  same. The page takes its text from its own file (`fresh` of
 //                                  pages.js), with no load, so all of its state stays. `hello` has the
 //                                  number too, and so has the URL of this file (none: 0)
+//   server {server}                the app server of a full-stack app is ready (number `server`). The
+//                                  502 page that the dev server gives while it starts or restarts has
+//                                  `down=N` in the URL of this file; it loads again when the number is
+//                                  higher. `hello` has the number too
+// A page of the app server has `ssr=1` in the URL of this file. When its model is kept, the runtime
+// replaces the server's render (no node matches the kept render): this file says so at level info.
 // Level 3 (D4d, docs/DEV-MODEL-KEEP.md 7.2): when the page goes (a reload after a build, or
 // a refresh), it saves the model (`keep_save`) in sessionStorage as `boink-dev-keep`. The
 // next page's runtime.js (served by devserve.zig) gives it to the host before `start`, which runs
@@ -26,6 +32,9 @@
 // The overlay and the notice are children of <html>, after <body>, so not in the app's DOM.
 const build = Number(new URL(import.meta.url).searchParams.get('build'));
 let pages = Number(new URL(import.meta.url).searchParams.get('pages'));
+// The server number of the 502 page (null: not that page), and whether the app server wrote the page.
+const down = new URL(import.meta.url).searchParams.get('down');
+const ssr = new URL(import.meta.url).searchParams.has('ssr');
 const events = new EventSource('/__boink/events');
 let seq = 0;
 const KEY = 'boink-dev-keep';
@@ -128,8 +137,11 @@ async function report() {
   if (!x?.keep_status) return;
   const s = triple(x, x.keep_status());
   let line;
-  if (s.code === 1) line = `kept (${new TextEncoder().encode(entry.text).length} bytes)`;
-  else {
+  if (s.code === 1) {
+    line = `kept (${new TextEncoder().encode(entry.text).length} bytes)`;
+    // The check flavor logs the mismatch of hydration once; here it is expected.
+    if (ssr) console.info('boink dev: kept model: the server render is replaced');
+  } else {
     const why = nokeep || (s.code === 2 ? s.text : entry.ok ? 'the host did not load it' : entry.text);
     line = `not kept: ${why}; fresh start`;
     notice(line);
@@ -186,8 +198,14 @@ async function newPages(n) {
   console.info(`boink dev: pages ${n}: new text, the same app`);
 }
 
+// The 502 page loads again when the app server is ready after it.
+function serverReady(n) {
+  if (down !== null && n > Number(down)) location.reload();
+}
+
 events.addEventListener('hello', (e) => {
   const s = JSON.parse(e.data);
+  serverReady(s.server);
   if (s.build !== build) location.reload();
   else {
     if (nokeep === null) {
@@ -210,5 +228,6 @@ events.addEventListener('fail', (e) => {
   console.error(`boink dev: build failed\n${text}`);
   show(text);
 });
+events.addEventListener('server', (e) => serverReady(JSON.parse(e.data).server));
 events.addEventListener('pages', (e) => newPages(JSON.parse(e.data).pages));
 events.addEventListener('specs', (e) => applySpecs(JSON.parse(e.data)));
