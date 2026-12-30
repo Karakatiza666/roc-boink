@@ -56,7 +56,8 @@ shot() {
 	env UPDATE="${UPDATE:-}" python3 -I "$HERE/pngdiff.py" "$SCREENS/$1" "$HERE/${2:-$1}" || bad "screenshot $1"
 }
 
-BOINK_GPU_FALLBACK=1 BOINK_WGPU_LIB="$WGPU" sh "$HERE/../window/odd-images.sh" "$ODD" || bad "odd pictures"
+# A side of 9000 pixels is over the limit of SwiftShader, 8192, and under the general one.
+BOINK_GPU_FALLBACK=1 BOINK_WGPU_LIB="$WGPU" sh "$HERE/../window/odd-images.sh" "$ODD" wide-9000 || bad "odd pictures"
 
 app counter "$COUNTER" "$HERE/counter.txt" offscreen
 shot counter.png
