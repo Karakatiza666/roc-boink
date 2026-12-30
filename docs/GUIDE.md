@@ -438,14 +438,14 @@ The kernels of `GpuDevice` and `Gpu` can be written as Roc functions, which the 
 
 ### Which hosts answer
 
-| Host | `GpuDevice` (kinds 120 to 131) | `Worker` (kinds 140 to 142) | `Worker` services (kinds 150 to 152) | Other GPU kinds (132 to 139, 143 to 149) |
+| Host | `GpuDevice` (kinds 120 to 131) | `Worker` (kinds 140 to 142) | `Worker` services (kinds 150 to 152) | `core.Render`, `sampler!`, `target!`, command lists, limits and the frame loop of `game` (kinds 132 to 138) |
 |---|---|---|---|---|
-| Web | Yes, in a browser with WebGPU. No WebGPU: `Unsupported`. No adapter: `NoGpu` | Yes: a dedicated worker with its own wasm instance for each job, from the add-on `jobs.js` | Yes: a dedicated worker that keeps one wasm instance for each service. A frame loop also posts to a service | `core.Render`, `sampler!` and `target!` (kinds 132 to 135), command lists and limits (136, 137) and the frame loop of `game` run. The others: `Unsupported` |
-| Blitz (Linux, macOS, Windows) | Yes, on the device of the window. A run with no window (a spec, `--boink-run`) makes a device of its own. No adapter: `NoGpu` | Yes | Yes: a thread for each service. A frame loop also posts to a service | `core.Render`, `sampler!` and `target!` (kinds 132 to 135), command lists and limits (136, 137) and the frame loop of `game` run. The others: `Unsupported` |
-| macOS | Yes, when the app has `libboink_gpu.dylib` beside it. No Metal device: `NoGpu`. No library: `Unsupported` | Yes | Yes: a thread for each service | `Unsupported` |
-| Android | Yes, when the app is built with the GPU library (it calls `GpuDevice.open!`). No Vulkan adapter: `NoGpu`. Built without it: `Unsupported` | Yes | Yes: a thread for each service | `Unsupported` |
-| iOS | `Unsupported` | Yes | Yes: a thread for each service | `Unsupported` |
-| DVUI (Linux, macOS, Windows) | Yes, in a window app that `boink build` or `boink dev` builds (the app calls `GpuDevice.open!`, so it gets the GPU host). wgpu-native must be beside the program. A `--headless` tool: yes, with `libboink_gpu` and wgpu-native beside it. A window app built by plain `roc build` has no GPU host: `Unsupported`. No adapter: the app does not open (see "GPU in a DVUI window") | Yes | Yes: a thread for each service. A frame loop also posts to a service | `core.Render`, `sampler!` and `target!` (kinds 132 to 135), command lists and limits (136, 137) and the frame loop of `game`, in a window app with the GPU host and in a `--headless` tool. The others: `Unsupported` |
+| Web | Yes, in a browser with WebGPU. No WebGPU: `Unsupported`. No adapter: `NoGpu` | Yes: a dedicated worker with its own wasm instance for each job, from the add-on `jobs.js` | Yes: a dedicated worker that keeps one wasm instance for each service. A frame loop also posts to a service | Yes, in a browser with WebGPU |
+| Blitz (Linux, macOS, Windows) | Yes, on the device of the window. A run with no window (a spec, `--boink-run`) makes a device of its own. No adapter: `NoGpu` | Yes | Yes: a thread for each service. A frame loop also posts to a service | Yes |
+| macOS | Yes, when the app has `libboink_gpu.dylib` beside it. No Metal device: `NoGpu`. No library: `Unsupported` | Yes | Yes: a thread for each service | Yes, when the app has `libboink_gpu.dylib` |
+| Android | Yes, when the app is built with the GPU library (it calls `GpuDevice.open!`). No Vulkan adapter: `NoGpu`. Built without it: `Unsupported` | Yes | Yes: a thread for each service | Yes, when the app is built with the GPU library |
+| iOS | Yes, when the app is linked with the GPU library (`ios.sh link` adds it to an app that calls `GpuDevice.open!`). No Metal device: `NoGpu`. Built without it: `Unsupported` | Yes | Yes: a thread for each service | Yes, when the app is linked with the GPU library |
+| DVUI (Linux, macOS, Windows) | Yes, in a window app that `boink build` or `boink dev` builds (the app calls `GpuDevice.open!`, so it gets the GPU host). wgpu-native must be beside the program. A `--headless` tool: yes, with `libboink_gpu` and wgpu-native beside it. A window app built by plain `roc build` has no GPU host: `Unsupported`. No adapter: the app does not open (see "GPU in a DVUI window") | Yes | Yes: a thread for each service. A frame loop also posts to a service | Yes, in a window app with the GPU host and in a `--headless` tool |
 
 `Unsupported` is status 3, and its text says what is missing: `no WebGPU`, `not on blitz`, `not on macos`, `not on android`, `not on ios`, `not on dvui`, or the name of the library. `NoGpu` is status 6.
 
@@ -3238,7 +3238,7 @@ xcrun notarytool submit Notes.zip --keychain-profile PROFILE --wait
 xcrun stapler staple Notes.app
 ```
 
-`xcrun notarytool store-credentials PROFILE` stores your Apple account under the name `PROFILE` once. `stapler` attaches Apple's ticket to the app, so make the archive that you give to others after that step. `boink bundle` and these steps have not been run on a Mac yet.
+`xcrun notarytool store-credentials PROFILE` stores your Apple account under the name `PROFILE` once. `stapler` attaches Apple's ticket to the app, so make the archive that you give to others after that step. CI builds the bundle on a Mac. The signing with a Developer ID and the notarization have not been run.
 
 ## An iOS app
 
