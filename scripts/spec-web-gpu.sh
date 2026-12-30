@@ -450,7 +450,7 @@ if [ -z "$part" ] || [ "$part" = 8 ]; then
 fi
 mutants=(
 	'a post to a host port with no service is refused' game.js 'if (port >= 0x80000000) return ports.get(port)?.post(bytes);' ''
-	'the time of a turn can go back' game.js 'Math.max(at, L.last)' 'at'
+	'the time of a turn can go back' game.js 'Math.max(ns, L.last)' 'ns'
 	'the block is always the long one' game.js 'ports.size ? FIXED_WORDS : BASE_WORDS' 'FIXED_WORDS'
 	'the block is always the short one' game.js 'ports.size ? FIXED_WORDS : BASE_WORDS' 'BASE_WORDS'
 )

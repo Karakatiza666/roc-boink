@@ -11,17 +11,19 @@ Games of [rocconstein](https://github.com/Karakatiza666/rocconstein) on Boink.
 - `rocco`: `RoccoAssets.To` has an optional `open!`, for a tool that loads the packs of another app.
 - Level files: the package `rocl` reads a `.rocl` file, with an edit that reads only the items that it changes, and makes its Roc module. The plugin `plugins/rocl` does this in a build.
 - `boink dev` on the web: a game with `live` in its `Kit.Spec` goes on when you change its `.rocl` level. A changed value goes to the running game with no build, and only the things whose rows changed start again. With `keep = Kit.keep(spec, kit)` the game also goes on after a build. The package `live` compares the rows. A release build has no code of it.
+- `boink dev --stdio`, for an editor that starts it: the messages go to standard output, and the session ends when standard input closes, also when the editor crashes. `boink dev` now says when the app in the page crashes, with its message, and when a desktop app ends by itself.
 - A crash of an item in a prefab of another `.rocl` file is told at that file.
 - `boink`: when roc crashes in a build, boink runs it again without its cache, then with one job (roc-lang/roc #14541). `boink dev` counts these repeats in its log.
 - The program `rocl` for level files: `rocl check` (also `--json`), `tree`, `diff` by items and their owners, `fmt`, and `eval` for the rows of a level as bytes of the package `save`. It warns of a `turn` before the `at` of a placed prefab. Install it with `roc install rocl URL`.
-- `core.Controls` holds numbers only, and has the gamepads, touches, wheel, key labels and focus of menus. `core` has `Asset`, `Audio`, `Saves`, `TextRaster` and `Facts` on the web, DVUI, Blitz and macOS, and a game loop runs on macOS as on the other hosts.
+- `core.Controls` holds numbers only, and has the gamepads, touches, wheel, key labels and focus of menus, and a phone says in each input block that it starts with touch (`Controls.touch_first`). `core` has `Asset`, `Audio`, `Saves`, `TextRaster` and `Facts` on the web, DVUI, Blitz and macOS, and a game loop runs on macOS as on the other hosts.
 - Tapes: `core.Tape` records the frame loop of a web page from its first frame, with the calls of its tasks and the texts of the page. A native program, DVUI, Blitz, macOS, iOS and Android play a tape.
-- `zig build sound-tool` builds `boink-sound`, an Opus encoder for sounds. The asset plugin does not use it yet.
+- `zig build sound-tool` builds `boink-sound`, an Opus encoder for sounds that the asset plugin of rocconstein runs.
 - An error in the Roc module of a plugin is told at the line of the plugin's file that it names.
 - DVUI: `Dvui.shapes_wire` gives the shapes of a `<canvas>` in a template: `<canvas shapes={Dvui.shapes_wire(shapes)} />`.
 
 ### Fixed
 
+- `boink dev`: a file that was saved while a build ran was not built until the next change. It is now built after that build.
 - DVUI: a `ctx.store!` in the handler of `<boink:window event="quit">`, or in a click just before the window closes, was often lost, because the exit canceled it before it began. The exit now lets each task begin first, so the value is kept.
 - Plugins: with an absolute path of the plugin platform in `Build.roc`, boink looked for its host at a wrong path and told you to build it. roc's message is now shown: a platform needs a relative path or a URL.
 - DVUI: a label with `padding` and wrapped text could lose its last line, because its height was that of the text in the whole box and not in the box without the padding.

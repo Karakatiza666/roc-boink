@@ -157,4 +157,4 @@ The `ci.sh` step `rocco` runs the checks of this package and those of `tests/roc
 
 ## Release
 
-`scripts/release.sh` makes the bundle `rocco`: it turns the `core` path into the core URL of the release, and each `.tmp/rocconstein` path into the URL of that bundle in the rocconstein release that `ROCCONSTEIN_URLS` names (docs/RELEASING.md "rocconstein and roc-boink").
+`scripts/release.sh` makes the bundle `rocco`: it turns the `core` path into the core URL of the release, and each `.tmp/rocconstein` path into the URL of that bundle in the rocconstein release that `ROCCONSTEIN_URLS` names (docs/RELEASING.md "rocconstein and roc-boink"). `header-game.roc` of a release names all the packages of a game, and the README of rocconstein makes a first game with it.

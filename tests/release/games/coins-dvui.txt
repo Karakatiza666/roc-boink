@@ -1,0 +1,3 @@
+until 60000 expect text #coins "coins: 0"
+wait 1000
+screenshot "@OUT@/coins-dvui.png"

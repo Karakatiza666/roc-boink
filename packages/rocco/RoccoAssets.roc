@@ -33,27 +33,6 @@ RoccoAssets :: [].{
 	## Tasks with the name `key` that run side by side: how many still run, and the first problem.
 	Branch : { key : Str, left : U64, result : Try({}, Str) }
 
-	## Start `work!` beside this task. `join!` with the same key waits for it.
-	branch! : Io(s), Lens(s, List(RoccoAssets.Branch)), Str, (Io(s) => Try({}, Str)) => {}
-	branch! = |io, place, key, work!| {
-		io.write!(|m| place.modify(m, |list| RoccoAssets.started(list, key)))
-		io.run!(
-			|own| {
-				result = work!(own)
-				own.write!(|m| place.modify(m, |list| RoccoAssets.ended(list, key, result)))
-				Ok({})
-			},
-		)
-	}
-
-	## Wait for all branches with this key, and give the first problem.
-	join! : Io(s), Lens(s, List(RoccoAssets.Branch)), Str => Try({}, Str)
-	join! = |io, place, key| {
-		result = io.when!(|m| result_of(place.read(m), key)) ?? Err("canceled")
-		io.write!(|m| place.modify(m, |list| list.drop_if(|b| b.key == key)))
-		result
-	}
-
 	## Note one more branch with this key.
 	started : List(RoccoAssets.Branch), Str -> List(RoccoAssets.Branch)
 	started = |list, key|
@@ -66,6 +45,29 @@ RoccoAssets :: [].{
 	## How many branches with this key run.
 	running : List(RoccoAssets.Branch), Str -> U64
 	running = |list, key| list.fold(0, |n, b| if (b.key == key) b.left else n)
+
+	## Start `work!` beside this task. `join!` with the same key waits for it. A branch with the
+	## same `task` is canceled first, and "" cancels none.
+	branch! : Io(s), Lens(s, List(RoccoAssets.Branch)), Str, Str, (Io(s) => Try({}, Str)) => {}
+	branch! = |io, place, key, task, work!| {
+		note!(io, place, key, Starts)
+		io.latest!(
+			task,
+			|own| {
+				result = work!(own)
+				note!(own, place, key, Ends(result))
+				Ok({})
+			},
+		)
+	}
+
+	## Wait for all branches with this key, and give the first problem.
+	join! : Io(s), Lens(s, List(RoccoAssets.Branch)), Str => Try({}, Str)
+	join! = |io, place, key| {
+		result = io.when!(|m| result_of(place.read(m), key)) ?? Err("canceled")
+		note!(io, place, key, Joined)
+		result
+	}
 
 	## Whether a game that runs with the index `old` can take the packs of the index `new`: the
 	## same packs with the same asset names, and each model and clip with its skeleton. The error
@@ -108,7 +110,7 @@ RoccoAssets :: [].{
 		}
 		sheets = $sheets
 		result = match $problem {
-			Ok({}) => with_files!(to, io, job.files, |files| load!(to, io, sheets, job, files))
+			Ok({}) => with_groups!(to, sheets, load!(to, io, "pack ${job.ticket.to_str()}", sheets, job.files, job.uploads, job.sounds, job.fonts, job.keep))
 			Err(text) => Err(text)
 		}
 		if result.is_err() {
@@ -120,12 +122,10 @@ RoccoAssets :: [].{
 	## Load the large levels of a job of `Library.next_detail`.
 	run_detail! : RoccoAssets.To(s), Io(s), Library.Detail => Try({}, Str)
 	run_detail! = |to, io, job|
-		with_files!(
-			to,
-			io,
-			job.files,
-			|files| uploads!(to, io, "detail ${job.ticket.to_str()} ${job.index.to_str()}", job.sheets, job.files, job.uploads, files),
-		)
+		load!(to, io, "detail ${job.ticket.to_str()} ${job.index.to_str()}", job.sheets, job.files, job.uploads, [], [], []).map_ok(|_| {})
+
+	no_groups : RoccoAssets.Groups
+	no_groups = { sheets: [], made: { pipelines: [], buffers: [], textures: [], samplers: [], groups: [] } }
 
 	## The groups of `sheets` with this `blur` of `Models.sheet_kit`.
 	groups! : RoccoAssets.To(s), List({ sheet : Library.NewSheet, texture : U64 }), F32 => Try(RoccoAssets.Groups, Str)
@@ -148,6 +148,22 @@ RoccoAssets :: [].{
 		}
 	}
 }
+
+# The one write of the branches: the compiler makes a copy of a write for each function that it gets.
+note! : Io(s), Lens(s, List(RoccoAssets.Branch)), Str, [Starts, Ends(Try({}, Str)), Joined] => {}
+note! = |io, place, key, news|
+	io.write!(
+		|m|
+			place.modify(
+				m,
+				|list|
+					match news {
+						Starts => RoccoAssets.started(list, key)
+						Ends(result) => RoccoAssets.ended(list, key, result)
+						Joined => list.drop_if(|b| b.key == key)
+					},
+			),
+	)
 
 result_of : List(RoccoAssets.Branch), Str -> Try(Try({}, Str), [Waits])
 result_of = |list, key|
@@ -186,48 +202,73 @@ misfit = |before, after| {
 
 NewSheets : List({ sheet : Library.NewSheet, texture : U64 })
 
-# Open the files `paths`, do `work!` with them, and close them.
-with_files! : RoccoAssets.To(s), Io(s), List(Str), (List(Asset.File) => Try(a, Str)) => Try(a, Str)
-with_files! = |to, io, paths, work!| {
+Filled : { clips : List(U32), data : List(List(U8)) }
+
+with_groups! : RoccoAssets.To(s), NewSheets, Try(Filled, Str) => Try(RoccoAssets.Done, Str)
+with_groups! = |to, sheets, filled| {
+	{ clips, data } = filled?
+	match RoccoAssets.groups!(to, sheets, 1) {
+		Ok(groups) => Ok({ loaded: { clips, data, textures: sheets.map(|s| s.texture) }, groups })
+		Err(text) => {
+			free_clips!(to.sound, clips)
+			Err(text)
+		}
+	}
+}
+
+# Open the files `paths`, take from them what a job needs, and close them. Packs and large levels
+# share this function, so that a game has its code once.
+load! : RoccoAssets.To(s), Io(s), Str, NewSheets, List(Str), List(Library.Upload), List({ from : Library.Slice, mode : Pack.Mode }), List({ name : Str, from : Library.Slice }), List(Library.Slice) => Try(Filled, Str)
+load! = |to, io, key, sheets, paths, uploads, sounds, fonts, keep| {
 	open! = to.?open! ?? Asset.open!
 	var $files = []
+	var $problem = Ok({})
 	for path in paths {
-		match open!(io, path) {
-			Ok(file) => {
-				$files = $files.append(file)
-			}
-			Err(e) => {
-				close_all!(io, $files)
-				return Err(at_path(path, e))
-			}
+		match $problem {
+			Err(_) => {}
+			Ok({}) =>
+				match open!(io, path) {
+					Ok(file) => {
+						$files = $files.append(file)
+					}
+					Err(e) => {
+						$problem = Err(at_path(path, e))
+					}
+				}
 		}
 	}
 	files = $files
-	result = work!(files)
-	close_all!(io, files)
+	opened : Try({}, Str)
+	opened = $problem
+	result = match opened {
+		Ok({}) => fill!(to, io, key, sheets, paths, uploads, sounds, fonts, keep, files)
+		Err(text) => Err(text)
+	}
+	for file in files {
+		Asset.close!(io, file)
+	}
 	result
 }
 
-load! : RoccoAssets.To(s), Io(s), NewSheets, Library.Job, List(Asset.File) => Try(RoccoAssets.Done, Str)
-load! = |to, io, sheets, job, files| {
-	uploads!(to, io, "pack ${job.ticket.to_str()}", sheets, job.files, job.uploads, files)?
-	for font in job.fonts {
+fill! : RoccoAssets.To(s), Io(s), Str, NewSheets, List(Str), List(Library.Upload), List({ from : Library.Slice, mode : Pack.Mode }), List({ name : Str, from : Library.Slice }), List(Library.Slice), List(Asset.File) => Try(Filled, Str)
+fill! = |to, io, key, sheets, paths, uploads, sounds, fonts, keep, files| {
+	uploads!(to, io, key, sheets, paths, uploads, files)?
+	for font in fonts {
 		# A host with no text engine draws the texts with the built-in font.
 		match TextRaster.font!(io, font.name, slice_of(files, font.from)) {
 			Ok({}) => {}
 			Err(Unsupported(_)) => {}
-			Err(e) => return Err(at_slice(job.files, font.from, e))
+			Err(e) => return Err(at_slice(paths, font.from, e))
 		}
 	}
 	var $data = []
-	for from in job.keep {
-		bytes = Asset.bytes!(io, slice_of(files, from)) ? |e| at_slice(job.files, from, e)
+	for from in keep {
+		bytes = Asset.bytes!(io, slice_of(files, from)) ? |e| at_slice(paths, from, e)
 		$data = $data.append(bytes)
 	}
 	data = $data
-	groups = RoccoAssets.groups!(to, sheets, 1)?
-	clips = clips!(to.sound, job, files)?
-	Ok({ loaded: { clips, data, textures: sheets.map(|s| s.texture) }, groups })
+	clips = clips!(to.sound, sounds, paths, files)?
+	Ok({ clips, data })
 }
 
 # The most uploads of a job at the same time. The host decodes with a few workers and has one queue
@@ -237,20 +278,19 @@ most_uploads = 6
 
 # Do the uploads, `most_uploads` side by side. All have ended after it, also after an error.
 uploads! : RoccoAssets.To(s), Io(s), Str, NewSheets, List(Str), List(Library.Upload), List(Asset.File) => Try({}, Str)
-uploads! = |to, io, key, sheets, paths, uploads, files| {
-	lanes = uploads.len().min(most_uploads)
-	if lanes <= 1 {
-		lane!(to, sheets, paths, uploads, files, 0, 1)
+uploads! = |to, io, key, sheets, paths, uploads, files|
+	if uploads.is_empty() {
+		Ok({})
 	} else {
+		lanes = uploads.len().min(most_uploads)
 		start_lanes!(to, io, key, sheets, paths, uploads, files, 0, lanes)
 		RoccoAssets.join!(io, to.branches, key)
 	}
-}
 
 start_lanes! : RoccoAssets.To(s), Io(s), Str, NewSheets, List(Str), List(Library.Upload), List(Asset.File), U64, U64 => {}
 start_lanes! = |to, io, key, sheets, paths, uploads, files, at, lanes|
 	if at < lanes {
-		RoccoAssets.branch!(io, to.branches, key, |_| lane!(to, sheets, paths, uploads, files, at, lanes))
+		RoccoAssets.branch!(io, to.branches, key, "", |_| lane!(to, sheets, paths, uploads, files, at, lanes))
 		start_lanes!(to, io, key, sheets, paths, uploads, files, at + 1, lanes)
 	} else {
 		{}
@@ -281,13 +321,13 @@ upload! = |to, sheets, paths, upload, files| {
 }
 
 # The ids of the sounds. With no audio they are 0, which is silent.
-clips! : [NoSound, Sound(Audio(s))], Library.Job, List(Asset.File) => Try(List(U32), Str)
-clips! = |sound, job, files|
+clips! : [NoSound, Sound(Audio(s))], List({ from : Library.Slice, mode : Pack.Mode }), List(Str), List(Asset.File) => Try(List(U32), Str)
+clips! = |sound, sounds, paths, files|
 	match sound {
-		NoSound => Ok(job.sounds.map(|_| 0))
+		NoSound => Ok(sounds.map(|_| 0))
 		Sound(audio) => {
 			var $clips = []
-			for s in job.sounds {
+			for s in sounds {
 				mode = match s.mode {
 					Memory => Decode
 					Stream => Stream
@@ -298,7 +338,7 @@ clips! = |sound, job, files|
 					}
 					Err(e) => {
 						free_clips!(sound, $clips)
-						return Err(at_slice(job.files, s.from, e))
+						return Err(at_slice(paths, s.from, e))
 					}
 				}
 			}
@@ -316,13 +356,6 @@ free_clips! = |sound, clips|
 			}
 		}
 	}
-
-close_all! : Io(s), List(Asset.File) => {}
-close_all! = |io, files| {
-	for file in files {
-		Asset.close!(io, file)
-	}
-}
 
 sheet_in : NewSheets, U32 -> { texture : U64, width : U32, height : U32 }
 sheet_in = |sheets, slot|

@@ -1,6 +1,6 @@
 # Authoring for rocconstein: the `.rocl` format and the IDE
 
-Status: the format (`packages/rocl`) and its plugin (`plugins/rocl`) are built, and so is the command line tool `rocl` (`programs/rocl`). The IDE is in work, in the folder `ide/` of rocconstein. The packages of rocconstein that hold the declared content are built. Rocconstein is a game engine made of pure Roc packages that import no host. This document describes how its declared content is written, built and edited.
+Status: the format (`packages/rocl`) and its plugin (`plugins/rocl`) are built, and so is the command line tool `rocl` (`programs/rocl`). Version 1 of the IDE is built, in the folder `ide/` of rocconstein. It does not start the game, and it has no play mode. The packages of rocconstein that hold the declared content are built. Rocconstein is a game engine made of pure Roc packages that import no host. This document describes how its declared content is written, built and edited.
 
 `tests/author_doc` checks the examples: `check.py` runs `roc check` and `roc test` on each `roc` block with a file name against the packages, and compares each `.rocl` example with the Roc that it stands for.
 
@@ -708,7 +708,7 @@ The lowering copies each expression and changes only the `&` references in it. I
 
 ## 6. The IDE on Boink DVUI
 
-Version 1 has three panels: a code editor, the world of the game, and a preview of assets. An outline and a list of problems come almost free from the reader. The inspector was added after it. Play inside the world panel comes later. In version 1 the game runs under `boink dev` in its own window. The IDE starts and stops it.
+Version 1 has three panels: a code editor, the world of the game, and a preview of assets. An outline and a list of problems come almost free from the reader. The inspector was added after it. Play inside the world panel comes later. In version 1 the game runs under `boink dev` in its own window or page. The commands Run and Stop start and end it.
 
 ### 6.1 Processes
 
@@ -717,12 +717,15 @@ IDE (Boink DVUI app)                              child processes
   documents, undo, reader `rocl`   -- lowered Roc -->  `roc check`, evaluation program
   code editor | assets | problems  <-- items, errors --
   world panel, edit mode: `Solid` draws the evaluated items
-  start and stop                   -->              `boink dev`: the game in its own window
-  later: world panel, play mode    <-- frames, -- input -->  the game, with no window
+  Run and Stop                     -->              `boink dev`: the game in its own window
+  later: world panel, play         <-- frames, -- input -->  the game, with no window
 ```
 
 - The model holds the documents, the selection and the layout. All panels are views of one document, so there is no synchronization between text and tree.
 - The reader runs in the IDE. Code of the game cannot, because a compiled Roc app loads no new Roc code. So evaluation and play are child processes. A crash of the game does not close the IDE.
+- Run saves all files and starts `boink dev --stdio`. Its lines give the state of the button, the errors of each build and the crashes. `--stdio` puts them on standard output, and ends the session when standard input closes. So the server, a build that runs and a desktop game also end when the IDE crashes. On Windows a build that runs then first goes to its end (from the code, not tried).
+- `boink dev` opens no browser. The IDE gives the address to the system with `Desktop.open!` of the DVUI platform, and only an `http` or `https` address.
+- A crash has a place only when its message is a text in the sources. The wasm of a build has no names of Roc functions and no lines, so the stack does not help.
 
 ### 6.2 The world panel
 
@@ -731,7 +734,7 @@ A DVUI canvas with a `gpu` name can show anything that the IDE's own process dra
 | Mode | What it shows | How | Needs |
 |---|---|---|---|
 | Edit (version 1) | The evaluated level or rig: poses, shapes, looks, selection, handles | An evaluation program prints the rows of the level as bytes, with the codec that Roc derives and the package `save` uses. The IDE checks them with `Level.of_rows` and draws them with `Stage`, `Models` and `Gizmo`. A click becomes a ray with `Camera.unproject`. `phys-cpu` in the IDE can also let the bodies fall | `rocl eval` prints the rows. The kind of the game needs a codec: `encoder_for : _` and `parser_for : _` |
-| Play (later) | The running game with its rules, shaders and input | The game runs as a child with no window and draws into a texture (`target: Image(..)` in its `Stage.Config`), then sends frames. The IDE puts each frame into the canvas and sends keys and pointer back | Host work (P5). A headless DVUI tool already runs the GPU kinds, the frame loop and a read-back of the picture |
+| Play (later) | The running game with its rules, shaders and input | The game runs as a child with no window. Its host sends each picture of the window, with the text and the buttons over the game, so the code of the game does not change. The IDE puts each frame into the canvas and sends keys and pointer back | Host work (P5), and a DVUI view for the game. All example games have a web page as their view |
 
 As built, edit mode works so:
 
@@ -743,7 +746,19 @@ As built, edit mode works so:
 
 Edit mode does not run the game's own render code. It shows engine items with engine looks. A custom shader shows in the asset preview and in the window of the game.
 
-Play mode copies each frame from the GPU to memory and back. 1280 x 720 pixels of 4 bytes are 3.7 MB, or 221 MB/s at 60 frames per second. That should be acceptable through shared memory, with one or two frames of delay. Neither the speed nor the delay was measured, so milestone M5 starts with a spike. If this is too slow, play mode waits for GPU textures shared between processes. Those need separate code for Vulkan, Metal and Direct3D, and `wgpu-native` gives no access to the native handles.
+Play mode copies each frame from the GPU to shared memory and back. A prototype played `cove` in the world panel, on a laptop with an AMD Radeon 890M, at 60 frames per second. Its refresh of 60 Hz was a timer, because no display was used.
+
+| 1920 x 1080, median | Through shared memory | As a texture shared by both processes |
+|---|---|---|
+| Extra time in the game | 1.2 ms | 0 |
+| Extra time in the IDE | 0.5 ms for the upload | 0 |
+| Delay against a window of its own | 0 or 1 refresh | 0 or 1 refresh |
+
+- The extra refresh comes from the order of the two frames, not from the copy. If the IDE starts its frame before the frame of the game is there, the panel shows that frame one refresh later. If the IDE waits up to 9 ms for it, there is no extra refresh.
+- The IDE draws its whole window for each frame of the game, which takes 17 to 21 % of a processor core.
+- A shared texture saves less than 2 ms. It needs new functions in `wgpu-native` for Vulkan and Direct3D, because it gives native handles only on Metal. So play mode uses shared memory.
+
+Run and Stop came before play mode. A game in its own window has no extra delay. On the web, that window also shows a changed value of a level with no build. Play mode needs a build for the desktop, where each change is a build.
 
 ### 6.3 The code editor
 
@@ -785,7 +800,7 @@ Version 1 needs no new platform work for this panel.
 | P2 | `code_editor`: styled ranges, line marks, gutter, caret and selection, edits as ranges | Editor | Large |
 | P3 | BR4, the evaluation command | World in edit mode | Done: `rocl eval` |
 | P4 | `Process`: read a number of bytes. It reads whole lines today | Evaluated data in binary, language server | Small |
-| P5 | A headless game that keeps running, sends frames through shared memory, and takes input and a new size. A canvas that shows such frames | World in play mode | Large. After version 1 |
+| P5 | A headless game that keeps running, sends the picture of its window through shared memory, and takes input and a new size. A canvas that shows such frames and waits a short time for the next one | World in play mode | Large |
 
 Version 1 uses fixed `split` and `tabs`. DVUI has a docking widget that Boink does not offer yet. `tree_view` has no drag and drop, so moving an item in the outline comes later.
 
@@ -816,7 +831,7 @@ Step 2 reads the disk, so a change of the inspector shows in the game after Ctrl
 
 | Topic | Limit |
 |---|---|
-| Hosts | Games run on the web, DVUI, Blitz, macOS and Android. The iOS host is in work. A DVUI app gets the GPU host from `boink build` or `boink dev`, not from `roc build` |
+| Hosts | Games run on the web, DVUI, Blitz, macOS, Android and iOS. iOS was tried in the simulator only. A DVUI app gets the GPU host from `boink build` or `boink dev`, not from `roc build` |
 | Physics joints | The CPU backend refuses `Slide` and `Fixed`. The GPU backend has no joints |
 | Levels | An owner gives a thing its place at the start. A dynamic prop does not carry what it owns. A thing has no scale, because a body has none |
 | Bodies with a hull or a mesh | They have no look until the thing gets one |
@@ -849,7 +864,7 @@ A Roc plugin in the roc-boink repository claims `.rocl`. It holds the package `r
 | M2 | Tools `check`, `tree`, `diff`, `fmt`. Lines `state` and `&path` | A model makes ten scripted edits to the arena, and `diff` finds each wrong owner |
 | M3 | Platform: P1, then P2 | A file of 50 KB is edited with colors and error marks |
 | M4 | IDE version 1: code editor, world panel in edit mode with selection and a move handle, asset preview, outline, problems, one undo history. The game plays in its own window | An edit in the text moves the item in the world panel. A drag of the item changes its numbers in the file and no other byte. A broken file keeps the outline and the last good world. An image, a model, a material and a prefab show in the preview |
-| M5 | After version 1: play mode in the world panel. First a spike that sends frames of a headless game to a canvas, then P5 | The spike gives the delay and the copy time per frame. `prophunt3d` is played inside the IDE. A crash of the game leaves the IDE open |
+| M5 | After version 1: play mode in the world panel. The spike is done (6.2). Run and Stop with the game in its own window are done. P5 is open | `prophunt3d` is played inside the IDE. A crash of the game leaves the IDE open |
 | M6 | Rig types and the pose pass with no allocation in the frame | Done: `examples/crane` of rocconstein |
 | M7 | Inspector, more handles. Hot reload step 2 | The inspector, the handles to turn and to move on the ground, and step 2 on the web are done: a field changes one number in the file and no other byte, and a moved wall shows in the running game with no build. Step 2 on the desktop and step 2a are open |
 | M8 | Sound buses, materials, tracks. Then importers | One example uses each. Buses: done, but no game has its own yet |
@@ -863,7 +878,7 @@ A Roc plugin in the roc-boink repository claims `.rocl`. It holds the package `r
 | A long line for a part with a joint, a shape and limits | Records over several lines. If it stays bad, move the properties to owned leaf items |
 | Roc changes its syntax or claims `let` or `&` | The marks are read by one package. Files can be migrated by a tool |
 | Evaluation in the compiler gets slow for large levels | `roc check` of a level with 1,000 things takes 0.37 s, with 4,000 things 0.89 s (nightly 12-16). Split larger levels into files |
-| Play mode is slow or late, because each frame goes through memory | The spike in M5. The game keeps its own window |
+| Play mode is slow or late, because each frame goes through memory | Measured in 6.2: the copy takes less than 2 ms. The game keeps its own window |
 | The code editor grows into a project of its own | P2 is the whole list for version 1. No completion, folding or several carets |
 | Lens closures cost time or allocate in the frame | They do not allocate. For 1,000 moving parts the rig takes 0.2 ms of a step, and a whole step with their bodies takes 1.2 ms on x64 and 1.6 ms on wasm32 |
 | `Do` has no parallel steps | The cursor has room for 4 lanes. Design them when a game needs them |

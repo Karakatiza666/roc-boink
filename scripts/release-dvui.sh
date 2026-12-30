@@ -4,7 +4,7 @@
 # | Bundle                  | Kind     | From              | Holds                                            |
 # |-------------------------|----------|-------------------|--------------------------------------------------|
 # | roc-boink-dvui          | package  | packages/dvui     | the .roc modules (Dvui, Prop, Style, ...), the license files |
-# | roc-boink-dvui-platform | platform | platforms/dvui    | the window platform at the root: main.roc (core by its release URL), the modules and one targets/ directory each for x64glibc (libhost.a, libSDL3.a, libaccesskit.a, libunwind.a, the C runtime files), arm64glibc (the same without AccessKit: no screen readers), x64mingw (the window host, SDL3, AccessKit, the MinGW runtime and import libraries) and arm64mac (made on a Mac: libhost.a, libSDL3.a, libaccesskit.a, .tbd stubs); headless/: the headless platform as a whole directory (its main.roc, the modules, the four targets/ with the headless host, no SDL); gpu.roc: the window platform with the GPU host (targets/T/libhost-gpu.a) for an app that uses core GpuDevice, and gpu/T/ (wgpu-native) with gpu/wgpu-native.md; LICENSE, THIRD_PARTY_NOTICES.md, THIRD_PARTY_LICENSES.md, licenses/ |
+# | roc-boink-dvui-platform | platform | platforms/dvui    | the window platform at the root: main.roc (core by its release URL), the modules and one targets/ directory each for x64glibc (libhost.a, libSDL3.a, libaccesskit.a, libunwind.a, the C runtime files), arm64glibc (the same without AccessKit: no screen readers), x64mingw (the window host, SDL3, AccessKit, the MinGW runtime and import libraries) and arm64mac (made on a Mac: libhost.a, libSDL3.a, libaccesskit.a, .tbd stubs); headless/: the headless platform as a whole directory (its main.roc, the modules, the four targets/ with the headless host, no SDL); gpu.roc: the window platform with the GPU host (targets/T/libhost-gpu.a) for an app that uses core GpuDevice, and gpu/T/ (wgpu-native) with gpu/wgpu-native.md; media/T/: the libraries of files, saves, packs and sounds (`zig build media-libs`), with their licenses in media/; LICENSE, THIRD_PARTY_NOTICES.md, THIRD_PARTY_LICENSES.md, licenses/ |
 #
 # An app names one URL: `pf: platform "<roc-boink-dvui-platform URL>"`, with core and
 # `dvui: "<roc-boink-dvui URL>"`. `roc build app.roc` makes the window app. `boink build
@@ -84,7 +84,7 @@ print(m["base_url"].rstrip("/"))
 	targets=$(dvui_targets)
 	case " $targets " in
 	*" arm64mac "*) dvui_mac_given "$new/manifest.json" ;;
-	*) echo "[release-dvui] WARNING: no arm64mac (--no-mac, DVUI_NO_MAC=1): a test bundle, not a release" >&2 ;;
+	*) echo "[release-dvui] WARNING: no arm64mac (--no-mac, DVUI_NO_MAC=1 or dvui_test_targets): a test bundle, not a release" >&2 ;;
 	esac
 	# roc bundle resolves the platform's packages: core into the Roc cache of $home, from the
 	# local server of the release (by its hash, so the release URL need not be live).
@@ -113,6 +113,8 @@ print(m["base_url"].rstrip("/"))
 	scripts/package-dvui.sh platform "$st/headless" headless "$core_url" $targets || die "release_dvui: the headless platform's stage"
 	# shellcheck disable=SC2086
 	scripts/package-dvui.sh platform "$st" gpu "$core_url" $targets || die "release_dvui: the GPU platform's stage"
+	# shellcheck disable=SC2086
+	media_libs "$st" $targets
 	scripts/package-dvui.sh license-files "$st" || die "release_dvui: the license files"
 	dvui_one_core "$st" "$core_url" || die "release_dvui: the stage of roc-boink-dvui-platform has a second core"
 	# shellcheck disable=SC2086
@@ -142,9 +144,10 @@ print(m["base_url"].rstrip("/"))
 }
 DVUI_TAB=$'\t'
 
-# dvui_targets: the targets of the platform bundle (arm64mac not with DVUI_NO_MAC=1).
+# dvui_targets: the targets of the platform bundle (arm64mac not with DVUI_NO_MAC=1). A caller that
+# makes a test bundle can set the shell variable dvui_test_targets to fewer.
 dvui_targets() {
-	if [ "${DVUI_NO_MAC:-}" = 1 ]; then echo "x64glibc arm64glibc x64mingw"; else echo "x64glibc arm64glibc x64mingw arm64mac"; fi
+	if [ -n "${dvui_test_targets:-}" ]; then echo "$dvui_test_targets"; elif [ "${DVUI_NO_MAC:-}" = 1 ]; then echo "x64glibc arm64glibc x64mingw"; else echo "x64glibc arm64glibc x64mingw arm64mac"; fi
 }
 
 # dvui_mac_given MANIFEST: DVUI_MAC_TARGETS holds the Mac job's directory, built from the release's commit.
@@ -377,6 +380,8 @@ dvui_steps() {
 	echo "tools/zig/zig build dvui-release -Ddvui -Dgpu -Ddvui-target=aarch64-linux-gnu"
 	# Windows x64, cross-built: both hosts. macOS arm64 comes from the Mac job (mac-targets).
 	echo "tools/zig/zig build dvui-release -Ddvui -Dgpu -Ddvui-target=x86_64-windows-gnu"
+	# The libraries of files, saves, packs and sounds, for each target.
+	echo "tools/zig/zig build media-libs"
 }
 
 # ---------------------------------------------------------------- the macOS half (bash 3.2 too)

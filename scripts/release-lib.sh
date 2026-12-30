@@ -130,7 +130,7 @@ new_home() {
   rm -rf "$1"
   mkdir -p "$to"
   [ "${RELEASE_NO_SEED:-}" != 1 ] || return 0
-  for url in $(grep -ho 'https://[^" ]*\.tar\.zst' platforms/web/main.roc packages/core/main.roc examples/ssr/server.roc programs/rocl/main.roc); do
+  for url in $(grep -ho 'https://[^" ]*\.tar\.zst' platforms/web/main.roc packages/core/main.roc examples/ssr/server.roc programs/rocl/main.roc plugins/markdown/main.roc); do
     hash=${url##*/}
     hash=${hash%.tar.zst}
     if [ -d "$from/$hash" ] && [ -f "$from/$hash.deps" ]; then
@@ -340,6 +340,46 @@ bundle() {
   printf '%s\n' "$1-$(basename "${got[0]}")"
 }
 
+# rocconstein_urls MAIN URLS: each path to a package of rocconstein in the header of MAIN becomes
+# the URL of its bundle in URLS, the urls.txt of a rocconstein release.
+rocconstein_urls() {
+  python3 -I - "$1" "$2" <<'PY' || die "the header of $1"
+import re, sys
+main, urls = sys.argv[1:]
+known = dict(l.split() for l in open(urls) if l.strip())
+def sub(m):
+    if m.group(1) not in known:
+        sys.exit(f"{urls}: no row of the rocconstein package {m.group(1)}, which {main} names")
+    return f'"{known[m.group(1)]}"'
+text = re.sub(r'"(?:\.\./)+(?:\.tmp/rocconstein/)?packages/([^/"]+)/main\.roc"', sub, open(main).read())
+open(main, "w").write(text)
+PY
+}
+
+# rocconstein_fetch HOME URLS: the bundles that lie beside URLS, the urls.txt of a rocconstein
+# release, into the Roc cache of HOME, in the order of that file (dependencies first). They are
+# served from a folder of `new` that is removed again: they are no part of this release. Without
+# them, Roc downloads.
+rocconstein_fetch() {
+  local dir name url file n=0 rows=0
+  dir=$(dirname "$2")
+  while read -r name url; do
+    [ -n "$name" ] || continue
+    rows=$((rows + 1))
+    [ ! -f "$dir/${url##*/}" ] || n=$((n + 1))
+  done <"$2"
+  [ "$n" -ne 0 ] || return 0
+  [ "$n" -eq "$rows" ] || die "$dir holds $n of the $rows bundles of $2: all or none"
+  mkdir -p "$new/rocconstein"
+  while read -r name url; do
+    [ -n "$name" ] || continue
+    file=${url##*/}
+    cp "$dir/$file" "$new/rocconstein/"
+    fetch "$1" "$stage" "rocconstein/$file" package || die "cannot fetch the rocconstein bundle $file"
+  done <"$2"
+  rm -rf "$new/rocconstein"
+}
+
 # mobile_stage DIR CORE_URL: the stage of roc-boink-mobile (packages/mobile, core by its URL). The
 # Android and iOS halves of a release both bundle it, so its bytes are the same.
 mobile_stage() {
@@ -381,6 +421,17 @@ strip_runtime() {
   "${boink:-${BOINK:-zig-out/bin/boink}}" strip-js "$src" "$1" || die "the comments of $src were not stripped"
 }
 
+# browser_list NAME: the words of the list NAME (addon_names, addon_parts) of zig/boink/src/site.zig.
+browser_list() {
+  python3 -I - "$1" <<'PY' || die "no list $1 in zig/boink/src/site.zig"
+import re, sys
+m = re.search(r"pub const " + sys.argv[1] + r" = \[_\]\[\]const u8\{([^}]*)\}", open("zig/boink/src/site.zig").read())
+names = re.findall(r'"([^"]+)"', m.group(1)) if m else []
+print(*names)
+sys.exit(not names)
+PY
+}
+
 # notices DIR: the license files into DIR (a bundle or the release itself): LICENSE,
 # THIRD_PARTY_NOTICES.md and licenses/.
 # notices DIR --only [HEADING...]: LICENSE, and only when HEADING is given, a
@@ -407,4 +458,27 @@ if missing:
 head = "# Third-party notices\n\nThis bundle contains code of the projects below. Its own code is under the Universal Permissive License 1.0 (`LICENSE`).\n\n"
 open(out, "w").write(head + "".join(p.rstrip("\n") + "\n\n" for p in keep).rstrip("\n") + "\n")
 PY
+}
+
+# media_libs STAGE TARGET...: the libraries of hostlib/media and hostlib/opus of each target in media/T/,
+# where `boink build` takes them from (media.zig), and their licenses.
+media_libs() {
+  local st=$1 t lib part
+  shift
+  for t in "$@"; do
+    case $t in
+    x64glibc) lib=x86_64-linux/libboink_media.so ;;
+    arm64glibc) lib=aarch64-linux/libboink_media.so ;;
+    x64mingw) lib=x86_64-windows/boink_media.dll ;;
+    arm64mac) lib=aarch64-macos/libboink_media.dylib ;;
+    *) die "no libboink_media for $t" ;;
+    esac
+    mkdir -p "$st/media/$t"
+    cp "zig-out/media/$lib" "$st/media/$t/" || die "no libboink_media of $t (zig build media-libs)"
+    for part in packs audio opus; do
+      cp "zig-out/media/${lib/boink_media/boink_$part}" "$st/media/$t/" || die "no libboink_$part of $t (zig build media-libs)"
+    done
+  done
+  cp hostlib/media/PACKS-LICENSES.md hostlib/media/AUDIO-LICENSES.md "$st/media/"
+  cp hostlib/opus/LICENSE.md "$st/media/OPUS-LICENSE.md"
 }

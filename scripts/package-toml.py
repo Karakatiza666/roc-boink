@@ -21,7 +21,11 @@ SOURCES = {
     "roc-boink-plugin-api": "packages/plugin",
     "roc-boink-dvui": "packages/dvui",
     "roc-boink-mobile": "packages/mobile",
+    "roc-boink-devmode": "packages/devmode",
     "rocco": "packages/rocco",
+    "roc-boink-live": "packages/live",
+    "plugin-markdown": "plugins/markdown",
+    "plugin-rocl": "plugins/rocl",
     "roc-boink-web": "platforms/web",
     "roc-boink-blitz": "platforms/blitz",
     "roc-boink-macos": "platforms/macos",
@@ -32,6 +36,8 @@ SOURCES = {
     "roc-boink-tool": "platforms/boink-tool",
     "boink": "platforms/boink-tool/app",
 }
+# The same for the bundle whose source is in the checkout of rocconstein (scripts/fetch-rocconstein.sh).
+ROCCONSTEIN = {"plugin-assets": ".tmp/rocconstein/plugins/assets"}
 
 KEYS = {"description", "tags", "license", "docs", "examples"}
 DROPPED = {"roc", "roc-lang", "package", "library", "platform"}
@@ -126,9 +132,10 @@ def check_file(path):
 
 
 def stage(name, dest):
-    if name not in SOURCES:
+    source = {**SOURCES, **ROCCONSTEIN}.get(name)
+    if source is None:
         sys.exit(f"package-toml: no package.toml source for the bundle {name!r}: add it to SOURCES in scripts/package-toml.py")
-    src = os.path.join(ROOT, SOURCES[name], "package.toml")
+    src = os.path.join(ROOT, source, "package.toml")
     if not os.path.isfile(src):
         sys.exit(f"package-toml: {os.path.relpath(src, ROOT)} is missing (the package.toml of the bundle {name})")
     out = os.path.join(dest, "package.toml")
@@ -141,7 +148,8 @@ def stage(name, dest):
 
 def check_all():
     bad = []
-    for name, d in SOURCES.items():
+    here = {**SOURCES, **(ROCCONSTEIN if os.path.isdir(os.path.join(ROOT, ".tmp/rocconstein")) else {})}
+    for name, d in here.items():
         p = os.path.join(d, "package.toml")
         if not os.path.isfile(os.path.join(ROOT, d, "main.roc")):
             bad.append(f"{d}: no main.roc (the source of {name})")
@@ -149,16 +157,17 @@ def check_all():
     tracked = subprocess.run(["git", "-C", ROOT, "ls-files", "*package.toml"], capture_output=True, text=True, check=True).stdout.split()
     known = {os.path.join(d, "package.toml") for d in SOURCES.values()}
     bad += [f"{p}: in no row of SOURCES" for p in tracked if os.path.basename(p) == "package.toml" and p not in known]
-    # Each bundle is made by a release script: one of them calls `bundle NAME` (or sets NAME=).
+    # Each bundle is made by a release script: one of them calls `bundle NAME`, sets NAME= or
+    # stages NAME for release_plugins.
     import glob
 
     made = "".join(open(f, encoding="utf-8").read() for f in glob.glob(os.path.join(ROOT, "scripts", "release*.sh")))
-    bad += [f"{name}: no scripts/release*.sh makes this bundle" for name in SOURCES if not re.search(r"(bundle |NAME=)" + re.escape(name) + r"(?![\w-])", made)]
+    bad += [f"{name}: no scripts/release*.sh makes this bundle" for name in here if not re.search(r"(bundle |NAME=|plugin_of_boink |\$stage/)" + re.escape(name) + r"(?![\w-])", made)]
     for b in bad:
         print(f"package-toml: {b}", file=sys.stderr)
     if bad:
         sys.exit(1)
-    print(f"package-toml: {len(SOURCES)} package.toml files pass")
+    print(f"package-toml: {len(here)} package.toml files pass")
 
 
 def self_test():

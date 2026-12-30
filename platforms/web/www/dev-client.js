@@ -26,6 +26,8 @@
 // `data-boink-lazy`, in document order), the place of the first row in view and the pixels of it
 // that are above the box, in sessionStorage as `boink-dev-lazy`, and the next page scrolls each box back
 // (`app.lazy(box, place)`, the runtime's hook of the spec runner).
+// A crash of the app goes to the terminal too: `the app crashed: <message>` (once for each message of a
+// page load), so that an editor that runs `boink dev --stdio` can show it.
 // The overlay and the notice are children of <html>, after <body>, so not in the app's DOM.
 const build = Number(new URL(import.meta.url).searchParams.get('build'));
 let pages = Number(new URL(import.meta.url).searchParams.get('pages'));
@@ -140,6 +142,31 @@ async function report() {
   console.info(`boink dev: ${line}`);
   fetch('/__boink/keep', { method: 'POST', body: line }).catch(() => {});
 }
+
+// The runtime prints the message of a crash, and then starts the app again or ends it. `app` counts both.
+const tellCrash = (() => {
+  let last = '';
+  const told = new Set();
+  const { log } = console;
+  console.log = (...args) => {
+    if (typeof args[0] === 'string' && !args[0].startsWith('boink: ')) last = args[0];
+    log.apply(console, args);
+  };
+  return (text = last) => {
+    if (told.has(text)) return;
+    told.add(text);
+    fetch('/__boink/keep', { method: 'POST', body: `the app crashed: ${text}` }).catch(() => {});
+  };
+})();
+let restarts = 0;
+let failures = 0;
+setInterval(() => {
+  const a = window.app;
+  if (!a?.taskFailures) return;
+  if (a.restarts > restarts || (a.fatal && restarts !== Infinity)) tellCrash();
+  restarts = a.fatal ? Infinity : a.restarts;
+  for (; failures < a.taskFailures.length; failures++) tellCrash(a.taskFailures[failures]);
+}, 250);
 
 // The page's app (index.html sets window.app when its mount is done). Before that,
 // window.app is the element with id "app" (the root), so wait for `exports`.

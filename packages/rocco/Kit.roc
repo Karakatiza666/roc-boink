@@ -85,10 +85,9 @@ Kit(w, a, ev, c) := {
 	## Whether the last mode that `mode` got is `Paused`. The view can read it to show a menu.
 	paused : Bool,
 
-	# Engine: whether the last turn changed `fault` or `paused`, the job that `take_jobs!` starts, the
-	# loads that run side by side, and whether the game asked for storage that the browser keeps.
+	# Engine: whether the last turn changed `fault` or `paused`, the loads that run side by side, and
+	# whether the game asked for storage that the browser keeps.
 	told : Bool,
-	job : List(Kit.Job),
 	branches : List(RoccoAssets.Branch),
 	kept : Bool,
 
@@ -456,7 +455,6 @@ Kit(w, a, ev, c) := {
 			fault: "",
 			paused: False,
 			told: False,
-			job: [],
 			branches: [],
 			kept: False,
 			loads: spec.?packs.is_ok(),
@@ -487,7 +485,7 @@ Kit(w, a, ev, c) := {
 					Ok(On(part)) => DevMode.run!(|{}| take_level!(io, spec, part))
 					_ => {}
 				}
-				io.write!(|k| { ..k, status: Ready })
+				change!(io, |l| { ..l, status: Ready })
 				match (spec.?packs, loaded) {
 					(Ok(part), Drawn) => (part.later!)(io)
 					_ => {}
@@ -499,7 +497,7 @@ Kit(w, a, ev, c) := {
 				Ok({})
 			}
 			Err(text) => {
-				io.write!(|k| { ..k, status: Failed(text) })
+				change!(io, |l| { ..l, status: Failed(text) })
 				Ok({})
 			}
 		}
@@ -531,8 +529,8 @@ Kit(w, a, ev, c) := {
 	## A turn with no step and no picture.
 	idle : Kit(w, a, ev, c), Frame.Input -> Kit(w, a, ev, c)
 	idle = |k, i| {
-		{ game, parts, library, art, enc, devices, events, status, fault, paused, told: _, job, branches, kept, loads, panels, grounds, rules } = k
-		{ game, parts: parts.edit(|p| { ..p, stage: p.stage.turn().finish() }), library, art, enc, devices, events, status, fault: fault_of(fault, i.reports), paused, told: !i.reports.is_empty(), job, branches, kept, loads, panels, grounds, rules }
+		{ game, parts, library, art, enc, devices, events, status, fault, paused, told: _, branches, kept, loads, panels, grounds, rules } = k
+		{ game, parts: parts.edit(|p| { ..p, stage: p.stage.turn().finish() }), library, art, enc, devices, events, status, fault: fault_of(fault, i.reports), paused, told: !i.reports.is_empty(), branches, kept, loads, panels, grounds, rules }
 	}
 
 	## The input, the arrivals and the fixed steps. What they post is in `enc`.
@@ -540,7 +538,7 @@ Kit(w, a, ev, c) := {
 	step = |spec, k0, i| {
 		before = k0.paused
 		(k, acts) = acted(spec, page_told(spec, k0, i), i)
-		{ game: game0, parts, library, art, enc, devices, events, status, fault, paused, told: _, job, branches, kept, loads, panels: panels0, grounds, rules } = controlled(spec, k, acts.first)
+		{ game: game0, parts, library, art, enc, devices, events, status, fault, paused, told: _, branches, kept, loads, panels: panels0, grounds, rules } = controlled(spec, k, acts.first)
 		({ bindings, mapper, speakers, rumble, stage, models, cells, land_files }, place) = parts.take()
 		(panels, game) = debugged(spec, panels0, game0, i)
 		(land1, cells1, enc1, stage1) = streamed(spec, land_files, cells, enc.reset(), game.user, stage, grounds, i)
@@ -558,7 +556,6 @@ Kit(w, a, ev, c) := {
 			paused,
 			# A text of the page changes what the view reads, also in a pause.
 			told: !i.reports.is_empty() or paused != before or (spec.?told.is_ok() and i.mail.told(False, |_, _| True)),
-			job,
 			branches,
 			kept,
 			loads,
@@ -571,7 +568,7 @@ Kit(w, a, ev, c) := {
 	## The picture, the sound and the rumble of the frame.
 	show : Kit.Spec(w, a, ev, c), Kit(w, a, ev, c), Frame.Input -> Kit(w, a, ev, c)
 	show = |spec, k, i| {
-		{ game, parts, library, art, enc, devices, events, status, fault, paused, told, job, branches, kept, loads, panels, grounds, rules } = k
+		{ game, parts, library, art, enc, devices, events, status, fault, paused, told, branches, kept, loads, panels, grounds, rules } = k
 		({ bindings, mapper, speakers, rumble, stage, models, cells, land_files }, place) = parts.take()
 		alpha = Game.alpha(game)
 		sounding = cued(spec, speakers.begin(RoccoSound.clock(i, game, Box.unbox(rules).step_ns)), library, game.cues)
@@ -592,7 +589,6 @@ Kit(w, a, ev, c) := {
 			fault,
 			paused,
 			told,
-			job,
 			branches,
 			kept,
 			loads,
@@ -605,9 +601,9 @@ Kit(w, a, ev, c) := {
 	## An arrival turn: the posts, and no picture.
 	quiet : Kit(w, a, ev, c) -> Kit(w, a, ev, c)
 	quiet = |k| {
-		{ game, parts, library, art, enc, devices, events, status, fault, paused, told, job, branches, kept, loads, panels, grounds, rules } = k
+		{ game, parts, library, art, enc, devices, events, status, fault, paused, told, branches, kept, loads, panels, grounds, rules } = k
 		({ bindings, mapper, speakers, rumble, stage, models, cells, land_files }, place) = parts.take()
-		{ game, parts: place.put({ bindings, mapper, speakers, rumble, stage: stage.records(enc.bytes()).finish(), models, cells, land_files }), library, art, enc, devices, events, status, fault, paused, told, job, branches, kept, loads, panels, grounds, rules }
+		{ game, parts: place.put({ bindings, mapper, speakers, rumble, stage: stage.records(enc.bytes()).finish(), models, cells, land_files }), library, art, enc, devices, events, status, fault, paused, told, branches, kept, loads, panels, grounds, rules }
 	}
 
 	## The output of a turn, for `Frame.loop`.
@@ -805,6 +801,33 @@ fault_of = |fault, reports|
 
 # ------------------------------------------------------------ the load task
 
+# What a load changes in the kit. The compiler makes a copy of a write for each function that
+# `Io.write!` gets, and each copy has the way to the kit in the model and moves all of its fields. The
+# load writes at many places, so all of them go through the one write of `change_box!`: it gives a
+# function only this small record, and a box makes one type of all functions.
+Load(a) : { library : Library, art : Show.Art, status : Kit.Status, fault : Str, branches : List(RoccoAssets.Branch), parts : Held(Kit.Parts(a)) }
+
+change! : Io(Kit(w, a, ev, c)), (Load(a) -> Load(a)) => {}
+change! = |io, f| change_box!(io, Box.box(f))
+
+change_box! : Io(Kit(w, a, ev, c)), Box(Load(a) -> Load(a)) => {}
+change_box! = |io, f|
+	io.write!(
+		|k| {
+			# The record takes the lists out of the kit, so a change does not copy them.
+			{ game, parts, library, art, enc, devices, events, status, fault, paused, told, branches, kept, loads, panels, grounds, rules } = k
+			new = Box.unbox(f)({ library, art, status, fault, branches, parts })
+			{ game, parts: new.parts, library: new.library, art: new.art, enc, devices, events, status: new.status, fault: new.fault, paused, told, branches: new.branches, kept, loads, panels, grounds, rules }
+		},
+	)
+
+# The same part for a look at it. End its use before the next `change!`, which would copy its lists.
+loaded! : Io(Kit(w, a, ev, c)) => Load(a)
+loaded! = |io| io.read!(load_of)
+
+load_of : Kit(w, a, ev, c) -> Load(a)
+load_of = |k| { library: k.library, art: k.art, status: k.status, fault: k.fault, branches: k.branches, parts: k.parts }
+
 open_stage! : Io(Kit(w, a, ev, c)), Kit.Spec(w, a, ev, c) => Try((RoccoGpu.Screen(Kit(w, a, ev, c)), Stage.Config, Stage.Parts), Str)
 open_stage! = |io, spec| {
 	screen = RoccoGpu.open!(io, spec.canvas) ? GpuDevice.message
@@ -815,7 +838,7 @@ open_stage! = |io, spec| {
 # Everything that the first scene needs.
 first_load! : Io(Kit(w, a, ev, c)), Kit.Spec(w, a, ev, c) => Try([Drawn, NoGpu], Str)
 first_load! = |io, spec| {
-	io.write!(|k| { ..k, status: Loading(0), fault: "", branches: k.branches.drop_if(|b| b.left == 0) })
+	change!(io, |l| { ..l, status: Loading(0), fault: "", branches: l.branches.drop_if(|b| b.left == 0 or [models_key, index_key, book_key].contains(b.key)) })
 	Kit.complete(spec)?
 	picture = match open_stage!(io, spec) {
 		Ok(opened) => {
@@ -846,7 +869,7 @@ first_load! = |io, spec| {
 enter_without_gpu! : Io(Kit(w, a, ev, c)), Stage.Config, Str => {}
 enter_without_gpu! = |io, picture, why|
 	# A stage with no parts of an earlier load draws nothing.
-	io.write!(|k| { ..k, parts: k.parts.edit(|p| { ..p, stage: Stage.new(picture) }), fault: "no GPU: ${why}" })
+	change!(io, |l| { ..l, parts: l.parts.edit(|p| { ..p, stage: Stage.new(picture) }), fault: "no GPU: ${why}" })
 
 # The GPU objects, the packs, the texts and the audio. What does not wait for another part of the load
 # runs beside it.
@@ -861,44 +884,44 @@ picture! = |io, spec, (screen, config, parts)| {
 	variant = if (config.caps.bc) Bc else if (config.caps.astc) Astc else Plain
 	# The task of an earlier load would put the packs of the new library into the old buffers.
 	io.cancel!(jobs_key)
-	io.write!(|k| { ..k, parts: k.parts.edit(|p| { ..p, stage: Stage.new(config).install(parts) }), library: Library.restart(k.library, { ..room, variant }) |> models.built_in })
-	number = io.read!(|k| free_number(k.branches, 0))
-	(models_key, book_key, index_key) = ("models ${number.to_str()}", "book ${number.to_str()}", "index ${number.to_str()}")
-	RoccoAssets.branch!(
-		io,
-		branches_of,
-		models_key,
-		|own| {
-			made = (models.make!)(screen, config, parts, room)?
-			own.write!(|k| { ..k, art: ShowArt.make(made, k.art.sprites()) })
-			Ok({})
-		},
-	)
-	RoccoAssets.branch!(
-		io,
-		branches_of,
-		book_key,
-		|own| {
-			sprites = book!(own, screen, config, parts, spec, spec.?text_of ?? |key| key)?
-			own.write!(|k| { ..k, art: ShowArt.make(k.art.models(), sprites) })
-			Ok({})
-		},
-	)
-	match spec.?packs {
-		Ok(part) => RoccoAssets.branch!(io, branches_of, index_key, |own| (part.open!)(own, packs))
-		Err(MissingField) => {}
+	change!(io, |l| { ..l, parts: l.parts.edit(|p| { ..p, stage: Stage.new(config).install(parts) }), library: Library.restart(l.library, { ..room, variant }) |> models.built_in })
+	for (key, part) in [(models_key, OfModels), (index_key, OfIndex), (book_key, OfBook)] {
+		RoccoAssets.branch!(
+			io,
+			branches_of,
+			key,
+			"rocco.Kit.${key}",
+			|own|
+				match part {
+					OfModels => {
+						made = (models.make!)(screen, config, parts, room)?
+						change!(own, |l| { ..l, art: ShowArt.make(made, l.art.sprites()) })
+						Ok({})
+					}
+					OfIndex =>
+						match spec.?packs {
+							Ok(code) => (code.open!)(own, packs)
+							Err(MissingField) => Ok({})
+						}
+					OfBook => {
+						sprites = book!(own, screen, config, parts, spec, spec.?text_of ?? |text| text)?
+						change!(own, |l| { ..l, art: ShowArt.make(l.art.models(), sprites) })
+						Ok({})
+					}
+				},
+		)
 	}
 	sound = audio!(io, spec)?
 	port = match sound {
 		Sound(audio) => audio.port()
 		NoSound => 0
 	}
-	io.write!(|k| { ..k, parts: k.parts.edit(|p| { ..p, speakers: p.speakers.on_port(port) }) })
+	change!(io, |l| { ..l, parts: l.parts.edit(|p| { ..p, speakers: p.speakers.on_port(port) }) })
 	RoccoAssets.join!(io, branches_of, models_key)?
 	match spec.?packs {
 		Ok(part) => {
 			RoccoAssets.join!(io, branches_of, index_key)?
-			(part.load!)(io, packs, { screen, config, sound, handles: io.read!(|k| k.art.models()), sheet_kit: models.sheet_kit, branches: branches_of })?
+			(part.load!)(io, packs, { screen, config, sound, handles: loaded!(io).art.models(), sheet_kit: models.sheet_kit, branches: branches_of })?
 		}
 		Err(MissingField) => {}
 	}
@@ -909,9 +932,16 @@ picture! = |io, spec, (screen, config, parts)| {
 branches_of : Lens(Kit(w, a, ev, c), List(RoccoAssets.Branch))
 branches_of = Lens.new(|k| k.branches, |k, f| { ..k, branches: f(k.branches) })
 
-# A number that no branch of an earlier load has, which can still run.
-free_number : List(RoccoAssets.Branch), U64 -> U64
-free_number = |list, n| if (list.any(|b| b.key.ends_with(" ${n.to_str()}"))) free_number(list, n + 1) else n
+# The branches of a load. A new load cancels those of the old one, and a canceled task writes nothing.
+# The uploads of an old pack go on, because its job frees the textures only after them.
+models_key : Str
+models_key = "models"
+
+index_key : Str
+index_key = "index"
+
+book_key : Str
+book_key = "book"
 
 has_models : Kit.Spec(w, a, ev, c) -> Bool
 has_models = |spec|
@@ -1040,8 +1070,8 @@ open_packs! = |io, first| {
 		return Ok({})
 	}
 	bytes = RoccoAssets.file!(io, index_path)?
-	_ = io.read!(|k| k.library).indexed(bytes) ? index_problem
-	io.write!(|k| { ..k, library: first.fold(k.library.indexed(bytes) ?? k.library, |l, pack| l.want({ owner: 0, pack, priority: 1 })) })
+	library = loaded!(io).library.indexed(bytes) ? index_problem
+	change!(io, |l| { ..l, library: first.fold(library, |all, pack| all.want({ owner: 0, pack, priority: 1 })) })
 	Ok({})
 }
 
@@ -1091,17 +1121,18 @@ reload! = |io, paths, old| {
 	}
 	match taken {
 		Ok(bytes) => {
-			io.write!(
-				|k|
-					match k.library.indexed(bytes) {
-						Ok(library) => { ..k, library, fault: "" }
-						Err(e) => { ..k, fault: kept_packs(index_problem(e)) }
+			change!(
+				io,
+				|l|
+					match l.library.indexed(bytes) {
+						Ok(library) => { ..l, library, fault: "" }
+						Err(e) => { ..l, fault: kept_packs(index_problem(e)) }
 					},
 			)
 			bytes
 		}
 		Err(why) => {
-			io.write!(|k| { ..k, fault: kept_packs(why) })
+			change!(io, |l| { ..l, fault: kept_packs(why) })
 			old
 		}
 	}
@@ -1214,27 +1245,26 @@ most_large = 4
 # Start each load that the library wants, in a task of its own. Only this task takes jobs.
 take_jobs! : Io(Kit(w, a, ev, c)), RoccoAssets.To(Kit(w, a, ev, c)) => Try({}, [Canceled])
 take_jobs! = |io, to| {
-	_ = io.when!(next_job)?
-	# The job is taken in one write, so that no other change of the library comes between.
-	io.write!(
-		|k|
-			match next_job(k) {
-				Ok(Whole(job)) => { ..k, library: k.library.begin(job), job: [Whole(job)], branches: RoccoAssets.started(k.branches, pack_key) }
-				Ok(Large(job)) => { ..k, library: k.library.begin_detail(job), job: [Large(job)] }
-				Err(Nothing) => { ..k, job: [] }
+	# No other task and no turn runs between the end of the wait and the write.
+	job = io.when!(next_job)?
+	change!(
+		io,
+		|l|
+			match job {
+				Whole(whole) => { ..l, library: l.library.begin(whole), branches: RoccoAssets.started(l.branches, pack_key) }
+				Large(large) => { ..l, library: l.library.begin_detail(large) }
 			},
 	)
-	match io.read!(|k| k.job).first() {
-		Ok(Whole(job)) =>
-			io.run!(
-				|own| {
-					load_pack!(own, to, job)
+	io.run!(
+		|own|
+			match job {
+				Whole(whole) => {
+					load_pack!(own, to, whole)
 					Ok({})
-				},
-			)
-		Ok(Large(job)) => io.run!(|own| load_large!(own, to, job))
-		Err(_) => {}
-	}
+				}
+				Large(large) => load_large!(own, to, large)
+			},
+	)
 	take_jobs!(io, to)
 }
 
@@ -1249,40 +1279,47 @@ next_job = |k| {
 }
 
 load_pack! : Io(Kit(w, a, ev, c)), RoccoAssets.To(Kit(w, a, ev, c)), Library.Job => {}
-load_pack! = |io, to, job| {
-	done = RoccoAssets.run!(to, io, job)
-	match done {
-		Ok({ loaded, groups }) => show!(io, to, job.pack, job.ticket, groups, |library| library.finish(job, Ok(loaded)))
-		Err(text) => io.write!(|k| { ..k, library: k.library.finish(job, Err(text)), fault: if (k.status == Ready) text else k.fault })
+load_pack! = |io, to, job|
+	match RoccoAssets.run!(to, io, job) {
+		Ok({ loaded, groups }) => show!(io, to, job.pack, job.ticket, groups, Pack(job, Ok(loaded)))
+		Err(text) => show!(io, to, job.pack, job.ticket, RoccoAssets.no_groups, Pack(job, Err(text)))
 	}
-	result = done.map_ok(|_| {})
-	io.write!(
-		|k| {
-			status = match k.status {
-				Loading(_) => Loading(done_part(k.library.progress(0)))
-				other => other
-			}
-			{ ..k, status, branches: RoccoAssets.ended(k.branches, pack_key, result) }
-		},
-	)
+
+# Draw with `groups` from the next turn on, if the pack still holds their textures. In the same write
+# a job ends: that of the pack, or that of its large levels.
+show! : Io(Kit(w, a, ev, c)), RoccoAssets.To(Kit(w, a, ev, c)), U32, U64, RoccoAssets.Groups, [Pack(Library.Job, Try(Library.Loaded, Str)), Levels(Library.Detail), NoEnd] => {}
+show! = |io, to, pack, ticket, groups, end| {
+	before = groups_at(loaded!(io).art.models(), groups)
+	change!(io, |l| shown(l, pack, ticket, groups, end))
+	is_shown = groups_at(loaded!(io).art.models(), groups) == groups.made.groups
+	RoccoAssets.free!(to.screen.device, if (is_shown) before else groups.made.groups)
 }
 
-# Change the library, and draw with `groups` from the same turn on if the pack still holds their
-# textures.
-show! : Io(Kit(w, a, ev, c)), RoccoAssets.To(Kit(w, a, ev, c)), U32, U64, RoccoAssets.Groups, (Library -> Library) => {}
-show! = |io, to, pack, ticket, groups, change| {
-	groups_now! = || io.read!(|k| groups_at(k.art.models(), groups))
-	before = groups_now!()
-	io.write!(
-		|k| {
-			library = change(k.library)
-			art = if (library.holds(pack, ticket)) ShowArt.make(Models.with_sheets(k.art.models(), groups.sheets, groups.made), k.art.sprites()) else k.art
-			{ ..k, library, art }
-		},
-	)
-	shown = groups_now!() == groups.made.groups
-	RoccoAssets.free!(to.screen.device, if (shown) before else groups.made.groups)
+shown : Load(a), U32, U64, RoccoAssets.Groups, [Pack(Library.Job, Try(Library.Loaded, Str)), Levels(Library.Detail), NoEnd] -> Load(a)
+shown = |l, pack, ticket, groups, end| {
+	(library, fault, branches) = match end {
+		Pack(job, result) => {
+			ended = RoccoAssets.ended(l.branches, pack_key, result.map_ok(|_| {}))
+			(l.library.finish(job, result), fault_in(result, l), ended)
+		}
+		Levels(job) => (l.library.finish_detail(job, Loaded), l.fault, l.branches)
+		NoEnd => (l.library, l.fault, l.branches)
+	}
+	status = match l.status {
+		Loading(_) => Loading(done_part(library.progress(0)))
+		other => other
+	}
+	art = if (library.holds(pack, ticket)) ShowArt.make(Models.with_sheets(l.art.models(), groups.sheets, groups.made), l.art.sprites()) else l.art
+	{ ..l, library, fault, status, art, branches }
 }
+
+# A pack that fails before the game is ready ends the load, and the reason is in `status`.
+fault_in : Try(Library.Loaded, Str), Load(a) -> Str
+fault_in = |result, l|
+	match result {
+		Err(text) => if (l.status == Ready) text else l.fault
+		Ok(_) => l.fault
+	}
 
 # The groups that the models have now for the sheets of `groups`.
 groups_at : Models.Handles, RoccoAssets.Groups -> List(U64)
@@ -1299,20 +1336,21 @@ load_large! = |io, to, job| {
 	match done {
 		Ok({}) => {
 			if job.tries > 0 {
-				io.write!(|k| { ..k, fault: solved(k.fault, job.files) })
+				change!(io, |l| { ..l, fault: solved(l.fault, job.files) })
 			}
 			Ok({})
 		}
 		Err(text) => {
-			io.write!(
-				|k| {
+			change!(
+				io,
+				|l| {
 					# Another job can have freed the textures while this one loaded.
-					fault = if (k.library.holds(job.pack, job.ticket)) text else k.fault
-					{ ..k, library: k.library.finish_detail(job, Failed), fault }
+					fault = if (l.library.holds(job.pack, job.ticket)) text else l.fault
+					{ ..l, library: l.library.finish_detail(job, Failed), fault }
 				},
 			)
 			io.sleep!(pause_ms(job.tries))?
-			io.write!(|k| { ..k, library: k.library.retry_detail(job) })
+			change!(io, |l| { ..l, library: l.library.retry_detail(job) })
 			Ok({})
 		}
 	}
@@ -1332,11 +1370,11 @@ blur_steps = 8
 # Show the large levels, a little more in each frame, so that no texture jumps.
 sharpen! : Io(Kit(w, a, ev, c)), RoccoAssets.To(Kit(w, a, ev, c)), Library.Detail, U32 => Try({}, Str)
 sharpen! = |io, to, job, step|
-	if !io.read!(|k| k.library.holds(job.pack, job.ticket)) {
+	if !loaded!(io).library.holds(job.pack, job.ticket) {
 		Ok({})
 	} else {
 		groups = RoccoAssets.groups!(to, job.sheets, step.to_f32() / blur_steps.to_f32())?
-		show!(io, to, job.pack, job.ticket, groups, |library| if (step == 0) library.finish_detail(job, Loaded) else library)
+		show!(io, to, job.pack, job.ticket, groups, if (step == 0) Levels(job) else NoEnd)
 		if step == 0 {
 			Ok({})
 		} else {
