@@ -1334,7 +1334,7 @@ if command -v cargo > /dev/null || [ -x "$HOME/.cargo/bin/cargo" ]; then
 	gr_jobs+=("$gr ${Z[*]} release -Drelease-out=$g/roc-boink")
 	for s in $(scripts/package-blitz.sh steps); do gr_jobs+=("scripts/package-blitz.sh build $s"); done
 	gr_jobs+=("${Z[*]} media-libs" "${Z[*]} sound-tools" "${Z[*]} plugin-host" "${Z[*]} dvui-release" "${Z[*]} dvui-release -Ddvui -Dgpu" "bash scripts/release-tools.sh build-one x86_64-linux")
-	gr_jobs+=("$gr scripts/release-platforms.sh games $g/roc-boink first markdown rocl faults" "$gr scripts/release-platforms.sh games $g/roc-boink dots cove page")
+	gr_jobs+=("$gr scripts/release-platforms.sh games $g/roc-boink first faults" "$gr scripts/release-platforms.sh games $g/roc-boink markdown rocl" "$gr scripts/release-platforms.sh games $g/roc-boink dots" "$gr scripts/release-platforms.sh games $g/roc-boink cove page")
 	capped_jobs games-release "${gr_jobs[@]}"
 else
 	skip blitz-host "no cargo (rustup installs it)"
