@@ -1,5 +1,9 @@
 ## Unreleased
 
+### macOS: usage texts of the microphone and camera
+
+- `MacBundle.microphone_usage` and `camera_usage` of `Build.roc` write `NSMicrophoneUsageDescription` and `NSCameraUsageDescription` into `Info.plist`. `boink bundle` fails when a grant needs a text that is not given, and warns for an app without grants that uses `Media`. [Bundle](site/content/macos/bundle.md).
+
 ### macOS: drag a file out
 
 - New `<drag-source file={handle}>`: the user drags the file of a handle (picked, or made by `Files.make!`) to Finder or another app. `ondragged` runs when the drop ended in another place. It needs `Grant.files`. Spec step `host-event "drag-out"`. Example: `examples/macos/file_inspector`. [Files](site/content/boink/files.md).
