@@ -224,6 +224,13 @@ def check_eval(rocl, roc, yard):
         if not re.search(r"^All \(\d+\) tests passed", out, re.M):
             bad.append(f"eval {module} {options}: {out[-3000:]}")
         os.remove(os.path.join(folder, "RowsTest.roc"))
+    # An error of roc is at the line of the .rocl file.
+    bench = next(n for n, line in enumerate(yard.split("\n"), 1) if line.startswith("\tbench = "))
+    write(os.path.join(APP, "Yard.rocl"), re.sub(r"(\tbench = .*)", r"\1.att(1, 0, 0)", yard, count=1))
+    done = subprocess.run([rocl.path, "eval", "Yard.rocl", "--kinds-as-text", "--out", "Bad.rows", "--roc", roc], cwd=APP, capture_output=True, text=True)
+    out = done.stdout + done.stderr
+    if f"Yard.rocl:{bench}:" not in out or "missing method" not in out:
+        bad.append(f"eval Yard with `.att(`: not line {bench}: {out}")
     write(os.path.join(APP, "Yard.rocl"), yard)
     # The exact messages, on standard error: a tool reads the exit code and shows the rest.
     line = lambda name: 1 + next((i for i, l in enumerate(yard.split("\n")) if l.startswith(name + " =")), 0)

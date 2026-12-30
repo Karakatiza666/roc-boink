@@ -58,7 +58,7 @@ Modules :: [].{
 	## `name`: the constant with the level. `eval.roc` is the file name of that program.
 	eval_problems : List(Module), Str, Str, Output(r) -> List(Report.Problem)
 	eval_problems = |modules, file, name, output| {
-		(generated, own) = Report.read(output.text).keep_if(|r| r.is_error).fold(([], []), |(a, b), r| if (r.file == "eval.roc") (a.append(r), b) else (a, b.append(r)))
+		(generated, own) = reports_of(output.text).keep_if(|r| r.is_error).fold(([], []), |(a, b), r| if (r.file == "eval.roc") (a.append(r), b) else (a, b.append(r)))
 		item =
 			match modules.first().map_ok(|m| m.doc) {
 				Ok(Doc(doc)) => place_of(doc, name)
@@ -78,7 +78,7 @@ Modules :: [].{
 	told_problems : List(Module), Str, Output(r) -> List(Report.Problem)
 	told_problems = |modules, file, output| {
 		sources = modules.fold(Dict.empty(), |d, m| d.insert("${m.name}.roc", m.source))
-		reports = Report.read(output.text)
+		reports = reports_of(output.text)
 		if output.is_crash {
 			[{ file, line: 1, col: 1, len: 1, severity: Error, title: "ROC CRASHED", text: output.text.trim() }]
 		} else if reports.is_empty() and output.text.contains("── ✗") {
@@ -97,7 +97,21 @@ Modules :: [].{
 		}
 }
 
+# `roc eval.roc` writes `./Yard.roc` for a file beside it, and `roc check` writes `Yard.roc`.
+reports_of = |text| Report.read(text).map(|r| { ..r, file: r.file.drop_prefix("./") })
+
 ## The place of the constant `name`, or the start of the file.
 place_of : Doc, Str -> { line : U32, col : U32 }
 place_of = |doc, name|
 	Tree.rows(doc).find_first(|r| r.kind == "definition" and r.name == name).map_ok(|r| { line: r.line.to_u32_wrap(), col: 1 }) ?? { line: 1, col: 1 }
+
+# An error of `roc eval.roc` in the module of a level is at its line of the .rocl file.
+expect {
+	text = "import scene.Level\nimport scene.Thing\n\nyard : Level({})\nyard = Level.new({})\n\tbench = Thing.new({}).att(1, 0, 0)\n"
+	m = Modules.rocl({ ref: "scene.Ref", name: "Yard", file: "a/Yard.rocl" }, text)
+	line = m.roc.split_on("\n").find_first_index(|l| l.contains(".att(")) ?? 0
+	col = (m.roc.split_on("\n").get(line) ?? "").split_on("att(").first().map_ok(|b| b.count_utf8_bytes() + 1) ?? 0
+	at = |file| "── ✗ missing method ── ${file}:${(line + 1).to_str()}:${col.to_str()}\n\nThis att method is being called on a value whose type doesn't have that method.\n\n"
+	found = |file| Modules.eval_problems([m], "a/Yard.rocl", "yard.build()", { text: at(file), is_crash: False }).map(|p| (p.file, p.line, p.col, p.title))
+	found("./Yard.roc") == [("a/Yard.rocl", 6, 24, "missing method")] and found("Yard.roc") == found("./Yard.roc")
+}
