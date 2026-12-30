@@ -302,14 +302,39 @@ jobs:
           app game tests/ios/game_tpl --assets tests/ios/game_tpl/assets --fullscreen
           app devices tests/ios/twin_devices --assets tests/ios/twin_devices/assets
           app gpu tests/ios/twin_gpu
+          app saves tests/ios/saves_tpl
           app counter examples/ios/counter
           for s in sim device; do
-            wc -c .tmp/ios/$s/*.app/{game,devices,gpu,counter} 2>/dev/null
+            wc -c .tmp/ios/$s/*.app/{game,devices,gpu,saves,counter} 2>/dev/null
             ls .tmp/ios/$s/*.app/licenses
-            # An app without a game has nothing of the libraries.
-            test ! -e .tmp/ios/$s/counter.app/licenses
-            ! nm .tmp/ios/$s/counter.app/counter | grep -E 'wgpu|stb_|boink_gpu_api'
           done
+      # An app has only the libraries that it uses.
+      - name: libraries of the apps
+        if: ${{ !cancelled() && steps.apps.outcome == 'success' }}
+        shell: bash
+        run: |
+          bad=0
+          has() { # APP LIBRARIES: the tables of libraries that the app defines
+            local got
+            got=$(nm .tmp/ios/$s/$1.app/$1 | sed -nE 's/^[0-9a-f]+ [A-TV-Z] _boink_(gpu|media|packs|audio|opus)_api$/\1/p' | sort -u | xargs)
+            [ "$got" = "$2" ] && echo "ok   $s: $1 has '$got'" || { echo "FAIL $s: $1 has '$got', not '$2'"; bad=1; }
+          }
+          sounds() { # APP yes|no: the app loads AVFAudio
+            local got=no
+            if otool -L .tmp/ios/$s/$1.app/$1 | grep AVFAudio; then got=yes; fi
+            [ $got = $2 ] && echo "ok   $s: $1 loads AVFAudio: $got" || { echo "FAIL $s: $1 loads AVFAudio: $got"; bad=1; }
+          }
+          for s in sim device; do
+            has game "audio gpu media opus packs"
+            has saves media
+            has counter ""
+            sounds game yes
+            sounds saves no
+            sounds counter no
+            if [ -e .tmp/ios/$s/counter.app/licenses ]; then echo "FAIL $s: counter has licenses of libraries"; bad=1; fi
+            if nm .tmp/ios/$s/counter.app/counter | grep -E 'wgpu|stb_'; then echo "FAIL $s: counter has code of a library"; bad=1; fi
+          done
+          exit $bad
       - name: simulator
         id: simulator
         if: ${{ !cancelled() && steps.apps.outcome == 'success' }}
