@@ -1,0 +1,17 @@
+description = "Boink spec platform: boink test runs the specs of a web app natively, with no browser"
+tags = ["boink", "test", "specs", "web", "linux"]
+license = "UPL-1.0"
+docs = "https://github.com/Karakatiza666/roc-boink/blob/master/docs/GUIDE.md#test-an-app"
+examples = '''
+An app does not name this platform. `boink test` builds a web app that names `roc-boink-web` on it, with `roc --replace-dep`, and runs each spec of `specs/` on the result:
+
+```roc
+app [Model, main] {
+	pf: platform "<roc-boink-web URL>",
+	core: "<roc-boink-core URL>",
+	html: "<roc-boink-html URL>",
+}
+```
+
+`boink test app.roc` runs the `expect`s of the app, then its specs on this platform. The host is `targets/x64glibc/host.o`; boink links it with zig.
+'''

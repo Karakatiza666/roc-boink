@@ -1638,7 +1638,7 @@ fn testCmd(ctx: *Ctx, all_args: []const [:0]const u8) !u8 {
         const src = Io.Dir.cwd().readFileAlloc(ctx.io, appOf(args), ctx.a, .limited(64 << 20)) catch "";
         parsed.opts.host = spectestm.defaultHost(src);
     }
-    if (parsed.opts.install_browser) return spectestm.installBrowser(ctx.a, ctx.io, ctx.env, appOf(args));
+    if (parsed.opts.install_browser) return spectestm.installBrowser(ctx.a, ctx.io, ctx.env);
     if (parsed.opts.run_specs) if (try spectestm.refusal(ctx.a, parsed.opts.host)) |why| {
         try ctx.err.print(ctx.a, "boink test: {s}\n", .{why});
         return 2;
@@ -4963,6 +4963,7 @@ test {
     _ = @import("flavor.zig");
     _ = @import("stage.zig");
     _ = @import("spectest.zig");
+    _ = @import("specrelease.zig");
     _ = @import("static.zig");
     _ = @import("statichtml.zig");
     _ = @import("export.zig");

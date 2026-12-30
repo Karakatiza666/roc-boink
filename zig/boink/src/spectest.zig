@@ -33,6 +33,7 @@ const gen = @import("gen.zig");
 const devm = @import("dev.zig");
 const devserve = @import("devserve.zig");
 const appserverm = @import("appserver.zig");
+const specrelease = @import("specrelease.zig");
 
 /// The values of `--host`: those of `boink dev --host`, plus `native`.
 pub const Host = enum { native, web, blitz, dvui, macos, android, ios };
@@ -382,7 +383,7 @@ fn checkoutRoot(a: std.mem.Allocator, io: Io, app: []const u8) !Root {
         return .{ .fail = try std.fmt.allocPrint(a, "cannot read {s}: {s}", .{ app, @errorName(e) }) };
     const pf = stage.platformString(src) orelse
         return .{ .fail = try std.fmt.allocPrint(a, "{s} names no platform", .{app}) };
-    if (stage.isUrl(pf)) return .{ .fail = try std.fmt.allocPrint(a, "the release bundle {s} has no spec stage yet; specs run on a platform of a Boink checkout", .{pf}) };
+    if (stage.isUrl(pf)) return .{ .fail = try std.fmt.allocPrint(a, "the release bundle {s} has no spec stage for this host yet; a release has the stages of web apps (--host=native and --host=web), and the other hosts run on a platform of a Boink checkout", .{pf}) };
     const platform = try platformPath(a, io, app, pf);
     const root = try std.fs.path.resolveAlloc(a, &.{ platform, "..", "..", ".." });
     const emit = try std.fs.path.join(a, &.{ root, "tests", "spec", "emit.roc" });
@@ -641,9 +642,13 @@ fn zigFor(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, roo
     return if (exists(io, local)) local else "zig";
 }
 
-/// The native host: the app on the spec platform (stage.zig `specPlatform`), built by boink itself so
-/// templates compile, linked with the spec host (`<spec platform>/host/main.zig`) by zig, and
-/// run on each spec (as platforms/spec/run.sh does).
+/// The native host: the app on the spec platform, built by boink itself so templates compile,
+/// linked with the spec host by zig, and run on each spec (as platforms/spec/run.sh does). For an
+/// app on a platform of a checkout, the spec platform is the checkout's (stage.zig
+/// `specPlatform`) and its host is built from `<spec platform>/host/main.zig`. For an app on the
+/// release URL of roc-boink-web, it is the bundle roc-boink-spec-platform of the same release
+/// (specrelease.zig `specPlatformUrl`, in roc's cache), with its prebuilt host
+/// `targets/x64glibc/host.o`.
 const Native = struct {
     a: std.mem.Allocator,
     io: Io,
@@ -666,7 +671,8 @@ const Native = struct {
             try out.say("boink test: cannot read {s}: {s}\n", .{ app, @errorName(e) });
             return null;
         };
-        const dep = switch (try stage.specPlatform(a, n.io, app, src)) {
+        const pick = if (stage.urlWeb(src)) try n.releasePlatform(app, stage.platformString(src).?) else try stage.specPlatform(a, n.io, app, src);
+        const dep = switch (pick) {
             .dep => |d| d,
             .fail => |why| {
                 try out.say("boink test: {s}: {s}\n", .{ app, why });
@@ -704,11 +710,33 @@ const Native = struct {
         return exe;
     }
 
-    /// The spec host's object for the spec platform `platform` (its main.roc), built once.
+    /// The replacement of the release URL `pf` of roc-boink-web by the spec platform of its
+    /// release, downloaded into roc's cache when it is not there.
+    fn releasePlatform(n: *Native, app: []const u8, pf: []const u8) !stage.Pick {
+        const a = n.a;
+        const url = switch (try specrelease.specPlatformUrl(a, n.io, n.env, pf)) {
+            .ok => |u| u,
+            .fail => |why| return .{ .fail = why },
+        };
+        const dir = switch (try stage.cached(a, n.io, n.env, n.roc, std.fs.path.dirname(app) orelse ".", url, .platform)) {
+            .dir => |d| d,
+            .none => return .{ .fail = try std.fmt.allocPrint(a, "{s} has no content hash", .{url}) },
+            .fail => |why| return .{ .fail = why },
+        };
+        return .{ .dep = .{ .old = pf, .new = try std.fs.path.join(a, &.{ dir, "main.roc" }) } };
+    }
+
+    /// The spec host's object for the spec platform `platform` (its main.roc): the prebuilt one
+    /// of a release bundle (`targets/x64glibc/host.o`), else built once from its source.
     fn hostObject(n: *Native, platform: []const u8) !?[]const u8 {
         if (n.host_obj) |h| if (std.mem.eql(u8, h.platform, platform)) return h.path;
         const a = n.a;
         var out: Out = .{ .io = n.io };
+        const prebuilt = try std.fs.path.join(a, &.{ std.fs.path.dirname(platform).?, "targets", target, "host.o" });
+        if (exists(n.io, prebuilt)) {
+            n.host_obj = .{ .platform = platform, .path = prebuilt };
+            return prebuilt;
+        }
         const source = try std.fs.path.join(a, &.{ std.fs.path.dirname(platform).?, "host", "main.zig" });
         const path = try std.fs.path.join(a, &.{ n.work, "host.o" });
         const ran = try runTool(a, n.io, &.{ n.zig(platform), "build-obj", source, "-lc", "-O", "ReleaseSafe", try std.fmt.allocPrint(a, "-femit-bin={s}", .{path}) }, 600);
@@ -736,10 +764,14 @@ const Native = struct {
 /// written as `boink dev` writes it (`boink build --output=app.wasm`, then `boink site --dev`),
 /// served by boink's dev server in test mode (devserve.zig `.testing`: no dev client, the test
 /// scripts by the words of the page URL), with the app server of `Build.roc` behind it, as in
-/// `boink dev`. Each spec runs on tests/spec/web.roc of the checkout, built once, with
-/// `--base URL --at-base`: the app is at the base URL. The runner's Playwright driver is the
-/// checkout's (`tools/playwright`); the browser is in `BOINK_SPEC_BROWSER_DIR`, else in boink's
-/// cache (`browserCache`), where `--install-browser` puts it.
+/// `boink dev`. Each spec runs on the web runner with `--base URL --at-base`: the app is at the
+/// base URL. For an app on a platform of a checkout, the runner is tests/spec/web.roc of the
+/// checkout, built once, and its Playwright driver is the checkout's (`tools/playwright`). For an
+/// app on the release URL of roc-boink-web, the runner, the test scripts and the CDP helper are
+/// the spec archive of the release (specrelease.zig `tools`), the page's scripts are the
+/// bundle's `dev/www/`, and the driver is `BOINK_SPEC_DRIVER_DIR` or the pinned one of
+/// `--install-browser`. The browser is in `BOINK_SPEC_BROWSER_DIR`, else in boink's cache
+/// (`browserCache`), where `--install-browser` puts it.
 const Web = struct {
     a: std.mem.Allocator,
     io: Io,
@@ -748,10 +780,13 @@ const Web = struct {
     flavor: Flavor,
     /// `<app dir>/.boink/test/web`: the builds, the runner and its build log.
     work: []const u8,
-    /// The Boink checkout of the app's platform.
+    /// Where the runner runs (it reads tests/spec/cdp.mjs from there): the Boink checkout of the
+    /// app's platform, or the unpacked spec archive of its release.
     root: []const u8,
     /// The web platform's www/: runtime.js, the add-ons and the test scripts.
     www: []const u8,
+    /// The runner of the spec archive; null: build tests/spec/web.roc of the checkout.
+    prebuilt: ?[]const u8 = null,
     /// The environment of the runner: boink's, with the driver on PATH and the browser.
     runner_env: std.process.Environ.Map,
     /// The built runner; `failed` after the reason.
@@ -779,17 +814,16 @@ const Web = struct {
 
     fn open(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, roc: []const u8, app: []const u8, work: []const u8) !Web {
         var out: Out = .{ .io = io };
-        const root = switch (try checkoutRoot(a, io, app)) {
-            .dir => |d| d,
+        const parts = switch (try webParts(a, io, env, roc, app, work)) {
+            .ok => |p| p,
             .fail => |why| {
                 try out.say("boink test: {s}\n", .{why});
                 return error.HostRefused;
             },
         };
-        const www = try std.fs.path.join(a, &.{ root, "platforms", "web", "www" });
-        const tools = try webTools(a, io, env, root);
-        const why: ?[]const u8 = if (!exists(io, try std.fs.path.join(a, &.{ www, "test-clock.js" })))
-            try std.fmt.allocPrint(a, "{s} has no test scripts (test-clock.js)", .{www})
+        const tools = try webTools(a, io, env, parts.driver);
+        const why: ?[]const u8 = if (!exists(io, try std.fs.path.join(a, &.{ parts.www, "test-clock.js" })))
+            try std.fmt.allocPrint(a, "{s} has no test scripts (test-clock.js)", .{parts.www})
         else switch (tools) {
             .fail => |w| w,
             .ok => null,
@@ -801,7 +835,7 @@ const Web = struct {
         var runner_env = try env.clone(a);
         try runner_env.put("PATH", tools.ok.path);
         try runner_env.put("PLAYWRIGHT_BROWSERS_PATH", tools.ok.browsers);
-        return .{ .a = a, .io = io, .env = env, .roc = roc, .flavor = .check, .work = work, .root = root, .www = www, .runner_env = runner_env };
+        return .{ .a = a, .io = io, .env = env, .roc = roc, .flavor = .check, .work = work, .root = parts.root, .www = parts.www, .prebuilt = parts.prebuilt, .runner_env = runner_env };
     }
 
     /// The web build of `app` in `<work>/<index>-<name>/`: `app.wasm` and `site/`. Null after the
@@ -934,8 +968,10 @@ const Web = struct {
         return null;
     }
 
-    /// tests/spec/web.roc of the checkout, built once; null after the reason.
+    /// The runner of the spec archive, or tests/spec/web.roc of the checkout, built once; null
+    /// after the reason.
     fn runnerTool(w: *Web) !?[]const u8 {
+        if (w.prebuilt) |p| return p;
         switch (w.runner) {
             .path => |p| return p,
             .failed => return null,
@@ -970,26 +1006,92 @@ const Web = struct {
     }
 };
 
+/// The parts of the web host for `app`: from the checkout of its platform path, or from the
+/// release of its roc-boink-web URL.
+const WebParts = struct {
+    root: []const u8,
+    www: []const u8,
+    prebuilt: ?[]const u8 = null,
+    /// The directory of the checkout's Playwright driver; null for a release.
+    driver: ?[]const u8,
+};
+
+fn webParts(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, roc: []const u8, app: []const u8, work: []const u8) !union(enum) { ok: WebParts, fail: []const u8 } {
+    const src = Io.Dir.cwd().readFileAlloc(io, app, a, .limited(64 << 20)) catch |e|
+        return .{ .fail = try std.fmt.allocPrint(a, "cannot read {s}: {s}", .{ app, @errorName(e) }) };
+    const pf = stage.platformString(src) orelse return .{ .fail = try std.fmt.allocPrint(a, "{s} names no platform", .{app}) };
+    if (!stage.isUrl(pf)) {
+        const root = switch (try checkoutRoot(a, io, app)) {
+            .dir => |d| d,
+            .fail => |why| return .{ .fail = why },
+        };
+        return .{ .ok = .{
+            .root = root,
+            .www = try std.fs.path.join(a, &.{ root, "platforms", "web", "www" }),
+            .driver = try std.fs.path.join(a, &.{ root, "tools", "playwright", "node_modules", ".bin" }),
+        } };
+    }
+    if (!stage.urlWeb(src)) return .{ .fail = try std.fmt.allocPrint(a, "{s} is not on the web platform; the web host runs web apps", .{app}) };
+    const tools_dir = switch (try specrelease.tools(a, io, env, pf)) {
+        .ok => |d| d,
+        .fail => |why| return .{ .fail = why },
+    };
+    const bundle = switch (try stage.cached(a, io, env, roc, std.fs.path.dirname(app) orelse ".", pf, .platform)) {
+        .dir => |d| d,
+        .none => return .{ .fail = try std.fmt.allocPrint(a, "{s} has no content hash", .{pf}) },
+        .fail => |why| return .{ .fail = why },
+    };
+    // The page's scripts: the bundle's dev/www/ (the scripts of `boink dev`), then the test
+    // scripts of the archive.
+    const www = try std.fs.path.join(a, &.{ work, "www" });
+    Io.Dir.cwd().deleteTree(io, www) catch {};
+    try Io.Dir.cwd().createDirPath(io, www);
+    for ([_][]const u8{ try std.fs.path.join(a, &.{ bundle, "dev", "www" }), try std.fs.path.join(a, &.{ tools_dir, "www" }) }) |from|
+        copyFiles(a, io, from, www) catch |e| return .{ .fail = try std.fmt.allocPrint(a, "cannot copy the scripts of {s}: {s}", .{ from, @errorName(e) }) };
+    return .{ .ok = .{ .root = tools_dir, .www = www, .prebuilt = try std.fs.path.join(a, &.{ tools_dir, "bin", "web" }), .driver = null } };
+}
+
+/// Copy the files (not the directories) of the directory `from` into `into`.
+fn copyFiles(a: std.mem.Allocator, io: Io, from: []const u8, into: []const u8) !void {
+    var dir = try Io.Dir.cwd().openDir(io, from, .{ .iterate = true });
+    defer dir.close(io);
+    var it = dir.iterate();
+    while (try it.next(io)) |e| {
+        if (e.kind != .file) continue;
+        try Io.Dir.cwd().copyFile(try std.fs.path.join(a, &.{ from, e.name }), Io.Dir.cwd(), try std.fs.path.join(a, &.{ into, e.name }), io, .{});
+    }
+}
+
 const WebTools = union(enum) {
     ok: struct {
-        /// PATH for the runner: the driver's directory and the checkout's Node first.
+        /// PATH for the runner: the driver's directory (and the checkout's Node) first.
         path: []const u8,
         browsers: []const u8,
     },
     fail: []const u8,
 };
 
-/// The Playwright driver of the checkout at `root` and the browser of the web specs.
-fn webTools(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, root: []const u8) !WebTools {
-    const driver = try std.fs.path.join(a, &.{ root, "tools", "playwright", "node_modules", ".bin" });
+/// The Playwright driver and the browser of the web specs. The driver: `BOINK_SPEC_DRIVER_DIR`
+/// (a directory with a `playwright` command), else `checkout_driver` (the checkout's
+/// tools/playwright, on the checkout's tools/node), else the pinned one of `--install-browser`
+/// (on its own Node).
+fn webTools(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, checkout_driver: ?[]const u8) !WebTools {
+    const given = env.get("BOINK_SPEC_DRIVER_DIR") orelse "";
+    var node: ?[]const u8 = null;
+    const driver = if (given.len > 0) given else if (checkout_driver) |d| blk: {
+        node = try std.fs.path.resolveAlloc(a, &.{ d, "..", "..", "..", "node", "bin" });
+        break :blk d;
+    } else if (try specrelease.installedDriver(a, io, env)) |d| blk: {
+        node = d.node_bin;
+        break :blk d.bin;
+    } else return .{ .fail = "no Playwright driver for the web specs: run `boink test --host=web --install-browser`, or set BOINK_SPEC_DRIVER_DIR to a directory with a `playwright` command" };
     if (!exists(io, try std.fs.path.join(a, &.{ driver, "playwright" })))
-        return .{ .fail = try std.fmt.allocPrint(a, "no Playwright driver in {s}: run scripts/fetch-tools.sh there", .{driver}) };
+        return .{ .fail = try std.fmt.allocPrint(a, "no Playwright driver in {s}: run scripts/fetch-tools.sh in the checkout, or `boink test --host=web --install-browser`", .{driver}) };
     const browsers = try browserDir(a, io, env) orelse
         return .{ .fail = "no browser for the web specs: run `boink test --host=web --install-browser`, or set BOINK_SPEC_BROWSER_DIR to a Playwright browsers directory" };
     var path: std.ArrayList(u8) = .empty;
     try path.appendSlice(a, driver);
-    const node = try std.fs.path.join(a, &.{ root, "tools", "node", "bin" });
-    if (exists(io, node)) try path.print(a, ":{s}", .{node});
+    if (node) |n| if (exists(io, n)) try path.print(a, ":{s}", .{n});
     if (env.get("PATH")) |p| try path.print(a, ":{s}", .{p});
     return .{ .ok = .{ .path = path.items, .browsers = browsers } };
 }
@@ -1002,49 +1104,35 @@ fn browserDir(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map)
     return if (exists(io, cache)) cache else null;
 }
 
-/// `<cache>/boink/spec/<boink version>/ms-playwright`; the cache is XDG_CACHE_HOME, else
-/// HOME/.cache. Null when neither is set.
+/// `<cache>/boink/spec/<boink version>/ms-playwright` (specrelease.zig `installDir`); the cache
+/// is XDG_CACHE_HOME, else HOME/.cache. Null when neither is set.
 fn browserCache(a: std.mem.Allocator, env: *const std.process.Environ.Map) !?[]const u8 {
-    const xdg = env.get("XDG_CACHE_HOME") orelse "";
-    const cache = if (xdg.len > 0) xdg else if (env.get("HOME")) |h| try std.fs.path.join(a, &.{ h, ".cache" }) else return null;
-    return try std.fs.path.join(a, &.{ cache, "boink", "spec", gen.version, "ms-playwright" });
+    const dir = try specrelease.installDir(a, env) orelse return null;
+    return try std.fs.path.join(a, &.{ dir, "ms-playwright" });
 }
 
-/// `boink test --host=web --install-browser`: the checkout's Playwright driver downloads its
-/// headless Chromium into boink's cache (`browserCache`). Exit 0 when it is there.
-pub fn installBrowser(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, app: []const u8) !u8 {
+/// `boink test --host=web --install-browser`: the pinned Playwright driver and headless
+/// Chromium of this system (specrelease.zig `browser_pins`), each file checked against its
+/// SHA-256, into boink's cache (`specrelease.installDir`). Exit 0 when both are there.
+pub fn installBrowser(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map) !u8 {
     var out: Out = .{ .io = io };
     if (env.get("BOINK_SPEC_BROWSER_DIR")) |d| if (d.len > 0) {
         try out.say("boink test: BOINK_SPEC_BROWSER_DIR is set: the web specs use the browser in {s}; nothing to install\n", .{d});
         return 0;
     };
-    const root = switch (try checkoutRoot(a, io, app)) {
-        .dir => |d| d,
-        .fail => |why| {
-            try out.say("boink test: {s}\n", .{why});
-            return 2;
-        },
+    const pins = specrelease.pinsOf(specrelease.system orelse "") orelse {
+        try out.say("boink test: boink has no pinned browser for this system (x86_64 Linux and arm64 macOS only)\n", .{});
+        return 2;
     };
-    const cache = try browserCache(a, env) orelse {
+    const dir = try specrelease.installDir(a, env) orelse {
         try out.say("boink test: neither XDG_CACHE_HOME nor HOME is set: no place for the browser\n", .{});
         return 2;
     };
-    const driver = try std.fs.path.join(a, &.{ root, "tools", "playwright", "node_modules", ".bin", "playwright" });
-    if (!exists(io, driver)) {
-        try out.say("boink test: no Playwright driver {s}: run scripts/fetch-tools.sh there\n", .{driver});
-        return 2;
-    }
-    var child_env = try env.clone(a);
-    try child_env.put("PLAYWRIGHT_BROWSERS_PATH", cache);
-    const node = try std.fs.path.join(a, &.{ root, "tools", "node", "bin" });
-    if (exists(io, node)) try child_env.put("PATH", try std.fmt.allocPrint(a, "{s}:{s}", .{ node, env.get("PATH") orelse "" }));
-    try out.say("boink test: the headless Chromium of {s} into {s}\n", .{ driver, cache });
-    const r = try runToolIn(a, io, &.{ driver, "install", "--only-shell", "chromium" }, 1800, .{ .env = &child_env });
-    if (r.code != 0) {
-        try out.say("{s}{s}boink test: the browser was not installed\n", .{ r.stdout, r.stderr });
+    if (try specrelease.install(a, io, pins, dir)) |why| {
+        try out.say("boink test: {s}\nboink test: the browser was not installed\n", .{why});
         return 1;
     }
-    try out.say("boink test: the browser is in {s}\n", .{cache});
+    try out.say("boink test: the browser and its driver are in {s}\n", .{dir});
     return 0;
 }
 
@@ -1289,7 +1377,7 @@ test "spectest checkoutRoot: the checkout of a path platform; a URL or another p
     try tmp.dir.writeFile(io, .{ .sub_path = "tests/spec/emit.roc", .data = "" });
     try std.testing.expect(std.mem.endsWith(u8, (try checkoutRoot(a, io, app)).dir, &tmp.sub_path));
     try tmp.dir.writeFile(io, .{ .sub_path = "app.roc", .data = try std.fmt.allocPrint(a, header, .{"https://h/roc-boink-dvui-platform-Ab3.tar.zst"}) });
-    try std.testing.expect(std.mem.indexOf(u8, (try checkoutRoot(a, io, app)).fail, "has no spec stage yet") != null);
+    try std.testing.expect(std.mem.indexOf(u8, (try checkoutRoot(a, io, app)).fail, "has no spec stage for this host yet") != null);
 }
 
 test "spectest macosHostRunsOn: x86_64 Linux and arm64 Mac only" {

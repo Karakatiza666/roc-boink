@@ -12,6 +12,12 @@
 - New template element `<boink:region on={|r| ...} />` on macOS and the web: the `Region` of the user, at mount and on each change of the settings. Blitz refuses it.
 - macOS and the web now report the region to `Region.current!`. The web gets the add-on `region.js`, only in a site of an app that uses `Region`. [Region formats](site/content/boink/region.md).
 - The Linux test host has three regions (`en_US`, `de_DE`, `ja_JP`) and the spec step `(host-event "region" "de_DE")`.
+### `boink test` of an app on a release URL
+
+- `boink test` of a web app that names the release URL of `roc-boink-web` runs its specs. The native host (the default) builds it on the new bundle `roc-boink-spec-platform` of the same release, with its built host; boink finds the bundle by its row in `urls.txt` beside the web bundle. `--host=web` takes the runner and the test scripts from the new archive `boink-spec-web-SYSTEM.tar.gz` of the release (x86_64 Linux, Apple silicon), checked against `SHA256SUMS`. The Blitz, DVUI, macOS and Android hosts still need a platform of a checkout.
+- `boink test --host=web --install-browser` no longer needs a checkout: it downloads Node, the Playwright driver (playwright-core 1.64.0) and chromium-headless-shell, and checks the SHA-256 of each file against pins in boink. `BOINK_SPEC_DRIVER_DIR` names another driver.
+- Release: `scripts/release-spec.sh` makes the spec assets (`scripts/release.sh` runs it), and `scripts/release-stages.sh` has the spec stages (`STAGES=spec`).
+
 ### Web: core Media and the playback binds run
 
 - macOS: `Files.reveal!`, `Files.preview!` (Quick Look) and `Files.open!` work, and `<file-button folder="true">` picks a folder. The macOS platform links `Quartz`. [Files](site/content/boink/files.md).

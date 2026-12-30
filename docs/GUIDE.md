@@ -3521,9 +3521,10 @@ specs (native): 1 of 1 passed
 | Item | Detail |
 |---|---|
 | Where it runs | x86_64 Linux |
-| Which apps | An app on the web platform of a Boink checkout (`platforms/web`). An app that names the release URL of the web platform cannot run its specs yet: use `--no-specs` |
-| What it needs | zig, to link the spec host: `ZIG`, else `tools/zig/zig` of the checkout, else `zig` on the `PATH` |
-| Its files | `.boink/test/native/` in the app directory: the host object and one program for each app |
+| Which apps | An app on the web platform of a Boink checkout (`platforms/web`), or on the release URL of `roc-boink-web` |
+| The spec platform | Of a checkout: `platforms/spec`, and boink builds its host. Of a release: the bundle `roc-boink-spec-platform` of the same release, with its built host. boink reads its URL from `urls.txt` beside the web bundle (downloaded once into `~/.cache/boink/spec/release/`), and Roc downloads the bundle |
+| What it needs | zig, to link the spec host: `ZIG`, else `tools/zig/zig` of the checkout, else `zig` on the `PATH`. For a release: curl, for `urls.txt` |
+| Its files | `.boink/test/native/` in the app directory: the host object (of a checkout) and one program for each app |
 | Time limit | 60 s for each spec |
 | What it does not run | Real time (`wait`, `until`), layout and style checks, allocation counts, checks of a served page. Use `role`, `label` and `text` locators for specs that must run on all hosts |
 
@@ -3565,14 +3566,14 @@ On a Mac the test host replaces the host library of the checkout's macOS platfor
 
 Use `(only android ...)` for steps that only this host runs.
 
-A release bundle of a platform has no spec host yet: an app that names one can use only `--no-specs`.
+A release has the spec stages of web apps only (the native and web hosts). An app that names the release URL of the Blitz, DVUI, macOS or Android platform can use only `--no-specs`.
 
 ### The web host
 
 `boink test --host=web` builds the app for the web, serves it with the dev server of boink in test mode, and runs each spec in headless Chromium.
 
 ```sh
-boink test --host=web --install-browser   # once: the browser into the cache of boink
+boink test --host=web --install-browser   # once: the driver and the browser into the cache of boink
 boink test --host=web                     # the expects, then the specs in the browser
 boink test --host=web --flavor=release    # the specs on the release build
 ```
@@ -3580,11 +3581,13 @@ boink test --host=web --flavor=release    # the specs on the release build
 | Item | Detail |
 |---|---|
 | Where it runs | Linux and macOS |
-| Which apps | Apps on the web platform of a Boink checkout |
-| What it needs | The Playwright driver of the checkout (`tools/playwright`, from `scripts/fetch-tools.sh`). The browser: `BOINK_SPEC_BROWSER_DIR` (a Playwright browsers directory, such as `tools/ms-playwright` of the checkout), else the cache of boink (`~/.cache/boink/spec/VERSION/ms-playwright`, or under `XDG_CACHE_HOME`), which `--install-browser` fills |
+| Which apps | Apps on the web platform of a Boink checkout, or on the release URL of `roc-boink-web` |
+| What it needs | The Playwright driver: `BOINK_SPEC_DRIVER_DIR` (a directory with a `playwright` command), else the driver of the checkout (`tools/playwright`, from `scripts/fetch-tools.sh`), else the driver that `--install-browser` puts into the cache of boink. The browser: `BOINK_SPEC_BROWSER_DIR` (a Playwright browsers directory, such as `tools/ms-playwright` of the checkout), else the cache of boink (`~/.cache/boink/spec/VERSION/ms-playwright`, or under `XDG_CACHE_HOME`), which `--install-browser` fills |
+| `--install-browser` | Downloads Node 26.15.1, the npm package playwright-core 1.64.0 (the driver) and chromium-headless-shell 156.0.8078.4 (Playwright's revision 1248) into `~/.cache/boink/spec/VERSION/`. boink checks the SHA-256 of each file against its own pins (`zig/boink/src/specrelease.zig`) and does not use a file that differs. It needs curl, tar and unzip. x86_64 Linux and arm64 macOS only |
+| The runner of a release | The archive `boink-spec-web-SYSTEM.tar.gz` of the same release (the runner, the emit tool and the test scripts of the page), beside the web bundle. boink checks it against the release's `SHA256SUMS` and unpacks it into `~/.cache/boink/spec/tools/SHA256/`. The page's other scripts are the bundle's `dev/www/` |
 | The page | The app is at the root of the test server (or at its base path). The page has no dev client, and it gets the test clock and the other test scripts that a spec needs. A spec needs no `(app ...)` |
 | The app server | When `Build.roc` names a server, boink builds it and starts it behind the test server, as in `boink dev` (`BOINK_DEV=1`, `BOINK_WWW` is the test site). A spec with `(setup (page "/PATH"))` opens the page of the server, from the base path of the app. The lines of the server go to `.boink/<app>/test/server.log` |
-| Its files | `.boink/test/web/` in the app directory: the runner (tests/spec/web.roc of the checkout, built once) and one build for each app |
+| Its files | `.boink/test/web/` in the app directory: the runner (tests/spec/web.roc of the checkout, built once; none for a release) and one build for each app |
 | Time limit | 180 s for each spec, the browser start included |
 | What it does not run | Allocation counts, `expect-tasks` |
 

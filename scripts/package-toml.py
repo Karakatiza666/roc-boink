@@ -21,6 +21,7 @@ SOURCES = {
     "roc-boink-mobile": "packages/mobile",
     "rocco": "packages/rocco",
     "roc-boink-web": "platforms/web",
+    "roc-boink-spec-platform": "platforms/spec",
     "roc-boink-blitz": "platforms/blitz",
     "roc-boink-macos": "platforms/macos",
     "roc-boink-plugin": "platforms/plugin",

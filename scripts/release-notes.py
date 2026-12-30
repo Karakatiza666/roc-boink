@@ -74,12 +74,13 @@ def notes(version, dist):
     if not base.endswith(suffix):
         sys.exit(f"release-notes: base_url {base!r} does not end with {suffix!r}")
     repo = base[: -len(suffix)]
-    bundles = [x["name"] for x in m["files"] if x.get("kind") not in ("tool", "editor") and not x["name"].endswith(".js")]
+    bundles = [x["name"] for x in m["files"] if x.get("kind") not in ("tool", "editor", "spec") and not x["name"].endswith(".js")]
     tools = [x for x in m["files"] if x.get("kind") == "tool"]
     if not tools:
         sys.exit(f"release-notes: {manifest_path} has no boink archive (a row of kind \"tool\"; scripts/release-platforms.sh makes them)")
     sums = [(x["sha256"], x["file"]) for x in tools]
     editors = [x["file"] for x in m["files"] if x.get("kind") == "editor"]
+    specs = [x["file"] for x in m["files"] if x.get("kind") == "spec"]
     urls = {x["url"]: x["name"] for x in m["files"] if "url" in x}
     # The halves that the Mac makes.
     for half in ("manifest-macos.json", "manifest-ios.json"):
@@ -117,6 +118,7 @@ def notes(version, dist):
         f"- Roc bundles (`NAME-HASH.tar.zst`): {names}.",
         "- `roc-boink-runtime.js`: the browser runtime, with its add-ons `roc-boink-router.js` (the router), `roc-boink-pointer.js` (pointer capture, pointer lock, long press, the samples of a move) `roc-boink-stream.js` (HTTP transfers, `Http.open!`) `roc-boink-locks.js` (`io.exclusive!`), `roc-boink-gpu.js` (GPU compute, `core.GpuDevice` and `core.Gpu`), `roc-boink-game.js` (the frame loop of `core.Frame` and the GPU command list), `roc-boink-render.js` (drawing, `core.Render`, samplers and `Target` surfaces), `roc-boink-controls.js` (the keys and the pointer of a game, `core.Controls`), `roc-boink-jobs.js` (`core.Worker`), `roc-boink-effects.js` (JS effects, `core.Js`), `roc-boink-observe.js` (`onsize` and `onvisible`), `roc-boink-media.js` (`core.Media`, the binds of `<audio>` and `<video>`) and `roc-boink-region.js` (the formats of the user's region, `core.Region`) (a hand-written page passes them as the mount option `addons: { router: () => import('./roc-boink-router.js'), pointer: () => import('./roc-boink-pointer.js'), stream: () => import('./roc-boink-stream.js'), locks: () => import('./roc-boink-locks.js'), gpu: () => import('./roc-boink-gpu.js'), jobs: () => import('./roc-boink-jobs.js'), game: () => import('./roc-boink-game.js'), render: () => import('./roc-boink-render.js'), controls: () => import('./roc-boink-controls.js'), effects: () => import('./roc-boink-effects.js'), observe: () => import('./roc-boink-observe.js'), media: () => import('./roc-boink-media.js'), region: () => import('./roc-boink-region.js') }`), with `LICENSE`, `THIRD_PARTY_NOTICES.md`, `licenses-joy-LICENSE` and `licenses-joy-README.md`.",
         "- `boink` archives, one for each system (`bin/boink`, or `bin/boink.exe` on Windows; the sha256 are below): " + ", ".join(f"`{f}`" for _, f in sums) + ".",
+        *([f"- The web specs of `boink test --host=web`: " + ", ".join(f"`{f}`" for f in specs) + " (boink downloads the one of its system; you do not)."] if specs else []),
         *[f"- VS Code: `{f}` (`code --install-extension {f}`); it runs the boink of this release by default." for f in editors],
         "- iOS: the platform bundle `roc-boink-ios` (in `manifest-ios.json`, header `header-ios.roc`): unsigned libraries for the arm64 simulator and arm64 devices, and `ios/ios.sh`, which links an app. It needs a Mac with Xcode 26 or newer; `boink dev --host=ios app.roc` runs the app in the simulator.",
         f"- macOS (Apple silicon): the platform bundle `roc-boink-macos` (`NAME-HASH.tar.zst`, in `manifest-macos.json`). Apps run on macOS 15 or later; linking needs no Xcode and no Command Line Tools. `boink` for macOS is the aarch64-macos archive.",
