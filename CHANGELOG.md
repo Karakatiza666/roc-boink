@@ -18,6 +18,10 @@
 
 - `Build.roc` has the field `macos` (the module `plugin.MacBundle`): name, identifier, versions, copyright, category, minimum macOS, language, URL scheme, document types, plain HTTP hosts and no Dock icon for the `.app` of `boink bundle`, with the error MACOS BUNDLE. The flags of `boink bundle` win. `Info.plist` now also has `CFBundleDevelopmentRegion`. [Bundle](site/content/macos/bundle.md#bundle-data-in-buildroc).
 - `Build.roc` has the fields `server` (the module `plugin.Server`: `Server.roc`, `.answers`, `.env`, `.output`) and `apps`, with the errors SERVER FILE, SERVER PATH and PROJECT APP. boink reads and checks them; no command uses them in this change. [GUIDE](docs/GUIDE.md#the-server-and-the-apps-of-a-project).
+### boink
+
+- A platform schema can say where its elements go (`nest`: `parents`, `not_within`, `kids`); a template that breaks a rule is the error NESTING, in `boink check` and in the editor. docs/BOINK_SCHEMA.md 30.
+
 ### macOS
 
 - `platforms/macos/UPSTREAM.md` names a second upstream commit, roc-native-macos `0039172` (release 0.1.0, 2026-12-28) beside `1b4142f`; a taken file's header may name either, and `scripts/macos-upstream-check.sh` fails on any other commit.

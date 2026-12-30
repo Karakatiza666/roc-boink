@@ -10,6 +10,7 @@ const scopem = @import("scope.zig");
 const urls = @import("urls");
 const statichtml = @import("statichtml.zig");
 const schemam = @import("schema.zig");
+const contentm = @import("content.zig");
 const knownm = @import("known.zig");
 const loadsm = @import("loads.zig");
 const jsfilem = @import("jsfile.zig");
@@ -182,6 +183,19 @@ fn checkMods(sc: *const Schema, a: Allocator, src: []const u8, nodes: []const pa
         },
         .text, .expr, .const_, .render => {},
     };
+}
+
+/// The `nest` rules of the schema (content.zig `checkNesting`): each broken one is the error
+/// NESTING. All are reported, then the compile stops.
+fn checkNesting(a: Allocator, src: []const u8, file: parse.File, opts: Options, diag: *Diag) E!void {
+    var open_root = opts.route != null;
+    for (file.scripts) |s| open_root = open_root or s.component;
+    const problems = try contentm.checkNesting(a, opts.schema, src, file, opts.comps, open_root);
+    for (problems) |p| switch (diag.report(p.start, p.title, "{s}", .{p.message})) {
+        error.Reported => {},
+        else => |e| return e,
+    };
+    if (problems.len > 0) return error.Reported;
 }
 
 /// NV1b: on a schema with `refused_attrs` (Blitz), each plain attribute of the listed element
@@ -19317,6 +19331,7 @@ fn compileOnce(a: Allocator, src0: []const u8, opts: Options, diag: *Diag) E!Out
     try checkConstPlace(src, file.nodes, diag);
     try checkScriptUrls(opts.schema, a, src, file.nodes, diag);
     try checkRefusedAttrs(opts.schema, src, file.nodes, diag);
+    try checkNesting(a, src, file, opts, diag);
     try checkValueEvents(opts.schema, a, src, file.nodes, diag);
     var g: Gen = .{ .a = a, .src = src, .user_src = src0, .user_scripts = user_scripts, .opts = opts, .diag = diag, .load_rows = loaded.rows };
     var infos: std.ArrayList(parse.ScriptInfo) = .empty;
@@ -21858,6 +21873,85 @@ test "XS1: an attribute name in the HTML grammar; a `style:` name is one CSS pro
     var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
     _ = try compile(a, src, .{ .file = "M.boink", .module = "M" }, &d);
     try std.testing.expect(schemam.isCssProperty("background-color") and schemam.isCssProperty("--x") and schemam.isCssProperty("--café") and !schemam.isCssProperty("café") and !schemam.isCssProperty("-1") and !schemam.isCssProperty("a b"));
+}
+
+test "nest: an element in the wrong place is NESTING, through blocks, snippets and component roots" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const menus: []const []const u8 = &.{ "menu", "menu-item", "divider" };
+    const sc = comptime blk: {
+        var s = schemam.html;
+        s.nest = &.{
+            .{ .tag = "menu-bar", .kids = &.{"menu"}, .doc = "A menu bar holds menus." },
+            .{ .tag = "menu", .parents = &.{ "menu-bar", "menu" }, .kids = menus, .doc = "A menu is in a menu bar." },
+            .{ .tag = "menu-item", .parents = &.{"menu"}, .doc = "An item is in a menu." },
+            .{ .tag = "window", .parents = &.{}, .not_within = &.{ "window", "sheet" }, .doc = "A window is a root." },
+            .{ .tag = "sheet", .not_within = &.{"sheet"}, .doc = "One sheet at a time." },
+        };
+        break :blk s;
+    };
+    const Sib = struct {
+        fn read(_: *anyopaque, name: []const u8) ?[]const u8 {
+            const map = [_][2][]const u8{
+                .{ "Item", "<script lang=\"roc\" component>\n</script>\n<menu-item>One</menu-item>\n" },
+                .{ "Wrap", "<script lang=\"roc\" component>\n</script>\n{#if Bool.True}<Item />{/if}\n" },
+                .{ "Pane", "<script lang=\"roc\" component>\n</script>\n<window />\n" },
+                .{ "Box", "<script lang=\"roc\" component>\n</script>\n<div>{@render children()}</div>\n" },
+            };
+            for (map) |m| if (std.mem.eql(u8, m[0], name)) return m[1];
+            return null;
+        }
+    };
+    var none: u8 = 0;
+    const comps: scopem.Components = .{ .ctx = &none, .read = Sib.read };
+    const head = "<script lang=\"roc\">\nimport Item\nimport Wrap\nimport Pane\nimport Box\nModel : { b : Bool, l : List(Str) }\n</script>\n";
+    const Case = struct { body: []const u8, at: []const u8 = "", text: []const u8 = "" };
+    for ([_]Case{
+        .{ .body = "<menu-bar><menu><menu-item>a</menu-item>{#if b}<menu><Item /></menu>{/if}<divider /></menu></menu-bar>" },
+        .{ .body = "{#if b}<window />{:else}<window />{/if}" },
+        .{ .body = "{#snippet row(t)}<menu-item>{t}</menu-item>{/snippet}<menu>{@render row(\"a\")}</menu>", .at = "menu>{@render", .text = "`<menu>` at the root of the template: A menu is in a menu bar. It goes in `<menu-bar>` or `<menu>`." },
+        .{ .body = "<div><menu-item>a</menu-item></div>", .at = "menu-item>a", .text = "`<menu-item>` in `<div>`: An item is in a menu. It goes in `<menu>`." },
+        .{ .body = "<div>{#if b}{#each l as t}<menu-item>{t}</menu-item>{/each}{/if}</div>", .at = "menu-item>{t", .text = "`<menu-item>` in `<div>`:" },
+        .{ .body = "<div>{#snippet row(t)}<menu-item>{t}</menu-item>{/snippet}{@render row(\"a\")}</div>", .at = "menu-item>{t", .text = "`<menu-item>` in `<div>`:" },
+        .{ .body = "<menu-bar><menu><span></span></menu></menu-bar>", .at = "span>", .text = "`<span>` in `<menu>`: A menu is in a menu bar. In `<menu>` go only `<menu>`, `<menu-item>` or `<divider>`." },
+        .{ .body = "<menu-bar>x</menu-bar>", .at = "x</menu-bar>", .text = "Text in `<menu-bar>`: A menu bar holds menus. In `<menu-bar>` go only `<menu>`." },
+        .{ .body = "<window><div><window /></div></window>", .at = "window /></div>", .text = "`<window>` in `<div>`: A window is a root. It goes at the root of the template, in no element." },
+        .{ .body = "<sheet><div><sheet /></div></sheet>", .at = "sheet /></div>", .text = "`<sheet>` inside `<sheet>`: One sheet at a time. It cannot be inside `<sheet>`." },
+        // The content of a use has no known parent; what is around the use still holds.
+        .{ .body = "<sheet><Box><sheet /></Box></sheet>", .at = "sheet /></Box>", .text = "`<sheet>` inside `<sheet>`:" },
+        .{ .body = "<div><Box><menu-item>a</menu-item></Box></div>" },
+        // A component's root nodes are checked at its use.
+        .{ .body = "<div><Item /></div>", .at = "Item /></div>", .text = "`<Item>` has a root node that does not go here. `<menu-item>` in `<div>`:" },
+        .{ .body = "<div><Wrap /></div>", .at = "Wrap /></div>", .text = "`<Wrap>` has a root node that does not go here. `<menu-item>` in `<div>`:" },
+        .{ .body = "<div><Pane /></div>", .at = "Pane /></div>", .text = "`<Pane>` has a root node that does not go here. `<window>` in `<div>`:" },
+    }) |c| {
+        const src = try std.mem.concat(a, u8, &.{ head, c.body });
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        const got = compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &sc, .comps = comps }, &d);
+        if (c.text.len == 0) {
+            _ = got catch |e| {
+                std.debug.print("{s}: {s}\n", .{ c.body, d.items.items[0].body });
+                return e;
+            };
+            continue;
+        }
+        try std.testing.expectError(error.Reported, got);
+        const m = d.items.items[0];
+        try std.testing.expectEqualStrings("NESTING", m.title);
+        if (!std.mem.startsWith(u8, m.body, c.text)) {
+            std.debug.print("got: {s}\n", .{m.body});
+            return error.TestUnexpectedResult;
+        }
+        try std.testing.expectEqual(std.mem.indexOf(u8, src, c.at).?, m.pos);
+    }
+    // A component's own root has no known parent.
+    const item = Sib.read(&none, "Item").?;
+    var d: Diag = .{ .gpa = a, .file = "Item.boink", .src = item };
+    _ = compile(a, item, .{ .file = "Item.boink", .module = "Item", .schema = &sc }, &d) catch |e| {
+        std.debug.print("Item: {s}\n", .{d.items.items[0].body});
+        return e;
+    };
 }
 
 test "targets (T6): a closed vocabulary; an unknown element, attribute or event is an error at its place" {

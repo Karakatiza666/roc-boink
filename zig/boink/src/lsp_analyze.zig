@@ -2603,6 +2603,22 @@ test "lsp_analyze: positions count UTF-16 units and round-trip" {
     try testing.expectEqual(@as(u32, 2), offsetOf(src, .{ .line = 0, .character = 9 }));
 }
 
+test "lsp_analyze: a broken nest rule of the platform's schema is the NESTING diagnostic at the tag" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const sc = comptime blk: {
+        var s = schemam.html;
+        s.nest = &.{.{ .tag = "menu-item", .parents = &.{"menu"}, .doc = "An item is in a menu." }};
+        break :blk s;
+    };
+    const src = "<script lang=\"roc\">\nModel : { n : U64 }\n</script>\n<div><menu-item>{n.to_str()}</menu-item></div>\n";
+    const r = try diagnoseUses(arena.allocator(), testing.io, .{ .op = "diagnose", .path = "/x/Nest.boink", .text = src, .schema = &sc });
+    try testing.expectEqual(@as(usize, 1), r.diagnostics.len);
+    try testing.expectEqualStrings("NESTING", r.diagnostics[0].code);
+    try testing.expectEqual(Position{ .line = 3, .character = 6 }, r.diagnostics[0].range.start);
+    try testing.expectEqual(Position{ .line = 3, .character = 10 }, r.diagnostics[0].range.end);
+}
+
 test "lsp_analyze: diagnostics are boink's messages, with a range" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
