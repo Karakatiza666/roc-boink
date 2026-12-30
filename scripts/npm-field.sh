@@ -202,6 +202,8 @@ logged 'NPM INSTALL'
 kill -0 "$server_dev" 2>/dev/null || bad 'boink dev ended at an error after a good build'
 field Npm 1.0.0
 logged 'build 4 ok'
+sleep 2
+! grep -q 'build 5' "$work/log.txt" || bad 'boink dev builds again, and no file changed'
 stop "$server_dev"
 
 # A platform from before the field does not list its requests.
