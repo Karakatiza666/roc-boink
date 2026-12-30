@@ -897,6 +897,20 @@ Nothing outlives its owner, and every running task is reachable from a mounted b
 | 168 | permission state (always allowed by `Io.restrict`) | `text` `microphone` or `camera` | 200 `text` `granted`, `denied`, `prompt` or `unknown` | web yes |
 | 169 | devices | none | 200 `body` lines `KIND\tID\tLABEL`, KIND `mic`, `camera`, `speaker` | yes |
 | 170 to 179 | kept for media | | 3 | |
+| 230 | JS effect call (core `Js.Call.ask!`) | `text` `boink:core.Js\tMODULE.NAME\nJSON`, the input as JSON | 200 `text` the answer JSON (empty reads as `{}`); 2 canceled; 3 not here (`text`); 4 a freed handle (`text`); 5 no module or export; 6 `text` the failure JSON (`fx.fail`); 7 `text` the thrown message; 9 `text` the answer has no JSON form | yes |
+| 231 | free a JS handle (`Js.free!`) | `num` the handle | 200; 4 no such handle | no |
+| 232 | start a JS stream (`Js.Events.listen!`) | `text` as 230 | 200 `num` the listener id, owned by the innermost scope. Errors as 230 | yes (until the JS function returns) |
+| 233 | the next value of a stream (`next!`) | `num` the listener | 200 `text` the value JSON; 2 canceled; 4 no such listener (`text`); 6, 7, 9 as 230; 8 the stream ended | yes |
+| 234 | stop a stream (`stop!`) | `num` the listener | 200; 4 | no |
+| 235 to 239 | kept for JS effects | | 3 | |
+
+Kinds 230 to 239 are JS effects (core `Js`, web only). `Io.restrict` passes them only when all six
+groups of `Io.Allow` are true: JS can do anything. The mark `boink:core.Js` in the `text` of 230 and
+232 is what `boink build` looks for. The template subscription `Sub("js", text, decode)` of
+`<boink:listen>` has the same `text` as 232 (`Js.Events.sub_arg`; with arguments that have no JSON
+form, no JSON follows the line break, and the runtime stops the stream with a `t` event). Its events
+are `v\tJSON` a value, `f\tJSON` a failure, `t\tMESSAGE` a throw and `e\t` the end; after `f`, `t` or
+`e` the runtime stops the stream (`Js.Events.read_event`).
 
 Kinds 160 to 179 are in the `desktop` group of `Io.restrict`, but 166 (`files`) and 168 (always).
 Core `Media` sends its mark `boink:core.Media` as the `body` of each media operation; a host ignores

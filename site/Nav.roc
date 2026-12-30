@@ -111,6 +111,7 @@ Nav :: {}.{
 				("web/events", "Keys and pointer"),
 				("web/http", "fetch and CORS"),
 				("web/storage", "localStorage and tabs"),
+				("web/javascript-effects", "JavaScript effects"),
 				("web/javascript-components", "JavaScript components"),
 				("web/custom-elements", "Custom elements"),
 			],

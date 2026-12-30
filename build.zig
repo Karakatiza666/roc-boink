@@ -441,12 +441,14 @@ pub fn build(b: *std.Build) void {
     const test_native = b.step("test-native", "Part of test: spec-native, the scripted task tests, the Zig unit tests of hostlib, the allocator's wasm driver");
     const test_node = b.step("test-node", "Part of test: keep-test, the node harness of the web platform's keep; blocks-test, the 64-bit block handles; depth-cap-test, the element depth cap of 512 on the web; strip-js-test, the comment stripper of the release runtime.js");
     for ([_]*std.Build.Step{ test_roc, test_roc_host, test_native, test_node }) |s| test_step.dependOn(s);
-    // The core calls for the clipboard, media, random bytes and digests: pure expects, and a
-    // `main!` for the calls that are effects (an expect cannot run one).
-    for ([_][]const u8{ "test", "run" }) |mode| {
-        const t = b.addSystemCommand(&.{ roc, mode, roc_lower, "tests/unit/WebApisTests.roc" });
-        t.has_side_effects = true;
-        test_roc.dependOn(&t.step);
+    // The core calls for the clipboard, media, random bytes and digests, and the JS effects: pure
+    // expects, and a `main!` for the calls that are effects (an expect cannot run one).
+    for ([_][]const u8{ "tests/unit/WebApisTests.roc", "tests/unit/JsEffectTests.roc" }) |file| {
+        for ([_][]const u8{ "test", "run" }) |mode| {
+            const t = b.addSystemCommand(&.{ roc, mode, roc_lower, file });
+            t.has_side_effects = true;
+            test_roc.dependOn(&t.step);
+        }
     }
     // The core (layer 2) and html (layer 3) packages: tests/unit/main.roc imports both,
     // so `roc test` runs their expects too.
