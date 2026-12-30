@@ -821,8 +821,9 @@ Step := [
 		}
 
 	## The host lines the macOS runner reads (LD3M): `sim` (no record mode: nothing to do),
-	## `expect running N` (the running tasks), the task layer's lines of DVUI, and
-	## `expect fork-copies N` and `expect job-copies N` (the lists the job glue copied).
+	## `expect running N` (the running tasks), the task layer's lines of DVUI,
+	## `expect fork-copies N` and `expect job-copies N` (the lists the job glue copied), and
+	## `select "#ID" A B` and `expect selection "#ID" A B` (a field's selection, in scalars).
 	macos_host : List(Str) -> Bool
 	macos_host = |words|
 		match words {
@@ -830,6 +831,9 @@ Step := [
 			["expect", "running", n] => U64.from_str(n).is_ok()
 			["expect", "fork-copies", n] => U64.from_str(n).is_ok()
 			["expect", "job-copies", n] => U64.from_str(n).is_ok()
+			# MC-S11: the user's selection in a field, and a check of it.
+			["select", _, a, b] => U64.from_str(a).is_ok() and U64.from_str(b).is_ok()
+			["expect", "selection", _, a, b] => U64.from_str(a).is_ok() and U64.from_str(b).is_ok()
 			_ => Bool.False
 		}
 

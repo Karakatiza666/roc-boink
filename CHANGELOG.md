@@ -7,6 +7,9 @@
 
 - `width` and `height` take `FillAtMost(n)`: fill, but never more than `n` points.
 - `<box>` takes `shadow`, `material`, `gradient` and `border={Sides(...)}`. Example: `examples/macos/looks`. [Templates](site/content/macos/templates.md).
+### macOS: token field, caret, editable label
+
+- New element `<token-field bind:value={tags}>` (`List(Str)`), new element `<editable-text bind:value={title}>`, and `selection={...}` with `onselectionchange` on `<text-field>` and `<text-area>`. A half-typed token or a changed draft of a removed element is offered on the recovery sheet. [Templates](site/content/macos/templates.md).
 
 ### macOS: popover
 

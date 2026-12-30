@@ -5,6 +5,7 @@ import core.Lift
 import core.Lens
 import core.Lazy
 import core.TestHost
+import core.Input
 
 ## The macOS frontend: the vocabulary of the `ui-*` AppKit views of
 ## `platforms/macos/host/Views.swift`, from upstream `platform/Ui.roc`. A
@@ -1293,6 +1294,23 @@ Mac :: [].{
 			SelectAll => "select-all"
 		}
 
+	## The wire word of a selection: `selection={{ start, end }}` of a text field or text
+	## area, in Unicode scalars.
+	selection_word : Input.TextSelection -> Str
+	selection_word = |{ start, end }| "${start.to_str()},${end.to_str()}"
+
+	## The `Input.TextSelection` of an `onselectionchange` event.
+	text_selection : Str -> Input.TextSelection
+	text_selection = |word|
+		match word.split_on(",") {
+			[a, b] => { start: U64.from_str(a) ?? 0, end: U64.from_str(b) ?? 0 }
+			_ => { start: 0, end: 0 }
+		}
+
+	## The tokens of a `token-field`'s `value` or `change` event, one a line.
+	tokens : Str -> List(Str)
+	tokens = |value| if (value == "") [] else value.split_on("\n")
+
 	## The wire word of an autofill hint.
 	autofill_word : Mac.Autofill -> Str
 	autofill_word = |hint|
@@ -1638,6 +1656,14 @@ expect {
 expect {
 	[Mac.autofill_word(Username), Mac.autofill_word(Password), Mac.autofill_word(NewPassword), Mac.autofill_word(OneTimeCode), Mac.autofill_word(Email), Mac.autofill_word(Name), Mac.autofill_word(Phone)]
 		== ["username", "password", "new-password", "one-time-code", "email", "name", "phone"]
+}
+
+## A selection goes over the wire as `START,END`, and a token list as one token a line.
+expect {
+	Mac.selection_word({ start: 1, end: 3 }) == "1,3"
+		and Mac.text_selection("1,3") == { start: 1, end: 3 }
+		and Mac.tokens(Mac.choices_word(["a b", "c"])) == ["a b", "c"]
+		and Mac.tokens("") == []
 }
 
 ## The meter kinds are those of the schema's `kind`.

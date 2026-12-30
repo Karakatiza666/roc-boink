@@ -782,6 +782,11 @@ const Sink = struct {
     mutant_menu_keys: bool = false,
     /// The texts of the recovery sheets that are up, in order (MC-S10, `dropLostText`).
     lost_texts: std.ArrayList([]u8) = .empty,
+    /// The text that the focused `token-field` or `editable-text` holds and the app has not
+    /// heard (MC-S11).
+    edit: ?FieldEdit = null,
+    /// The selection the user made in a field with the step `host "select"` (MC-S11).
+    selection: ?UserSelection = null,
     /// `BOINK_LINUX_MUTANT=lost-silent` (MC-S10, scripts/spec-macos.sh): the REMOVE of a
     /// composing field drops the text with no recovery sheet.
     mutant_lost_silent: bool = false,
@@ -1072,6 +1077,10 @@ const Sink = struct {
                 if (op.b >= n.attrs.len) std.debug.panic("sink: node {d} has no attribute {d}", .{ op.a, op.b });
                 n.attrs[op.b].value = S.s2(arena, op);
                 n.set[op.b] = true;
+                // A write of `selection` replaces the user's (Selection.swift `applySelection`).
+                if (s.selection) |sel| if (sel.field[0] == op.a and std.mem.eql(u8, n.attrs[op.b].name, "selection")) {
+                    s.selection = null;
+                };
                 if (std.mem.eql(u8, n.name, "surface")) s.surf_dirty.append(gpa, op.a) catch oom();
             },
             ops.BOOL => {
@@ -2390,6 +2399,7 @@ fn chordWord(chord: []const u8, buf: []u8) ?[]const u8 {
 fn hearKey(s: *Sink, word: []const u8) Bad!void {
     // The keys of a composition are the input method's (Shortcuts.swift `composingKeys`).
     if (liveComposition(s) != null) return;
+    if (try editKey(s, word)) return;
     // Escape ends the pointer lock (the key monitor of Shortcuts.swift `hear`).
     if (s.locked[0] != NONE and std.mem.eql(u8, word, "escape")) return endLock(s);
     if (std.mem.eql(u8, word, "escape") and try closePopoverAsked(s)) return;
@@ -3401,7 +3411,7 @@ fn hasFocus(s: *Sink, h: u32) bool {
 /// a window's key view loop reaches without Full Keyboard Access).
 fn takesFocus(n: *const Node) bool {
     if (n.kind != ops.PROTO_ELEMENT) return false;
-    if (!isTextField(n.name) and !std.mem.eql(u8, n.name, "text-area")) return false;
+    if (!isTextField(n.name) and !std.mem.eql(u8, n.name, "text-area") and !std.mem.eql(u8, n.name, "token-field")) return false;
     const enabled = Sink.attrOf(n, "enabled") orelse "true";
     return !std.mem.eql(u8, enabled, "false");
 }
@@ -3429,13 +3439,16 @@ fn windowedRow(s: *Sink, h: u32) u32 {
 fn moveFocus(s: *Sink, to: u32) Bad!void {
     const old = s.focus;
     // The field that loses the focus keeps the composed text (`controlTextDidEndEditing`).
-    if (old[0] != to) try endComposition(s, true);
+    if (old[0] != to) {
+        try endComposition(s, true);
+        try commitEdit(s);
+    }
     try moveFocusTo(s, to);
     // FM11: a text field or text area that stops being the first responder sends `blur`
     // (`controlTextDidEndEditing`, `textDidEndEditing`; Views.swift).
     if (!s.mutant_blur and old[0] != NONE and old[0] != to and alive(s, old) and s.route(old[0], "blur") != null) {
         const name = s.node(old[0]).name;
-        if (isTextField(name) or std.mem.eql(u8, name, "text-area")) try send(s, old[0], "blur", "");
+        if (isTextField(name) or std.mem.eql(u8, name, "text-area") or std.mem.eql(u8, name, "token-field")) try send(s, old[0], "blur", "");
     }
 }
 
@@ -3519,6 +3532,181 @@ fn endComposition(s: *Sink, commit: bool) Bad!void {
     defer gpa.free(text);
     s.caret = done.at + done.preedit.len;
     if (s.route(done.field[0], "input") != null) try send(s, done.field[0], "input", text);
+}
+
+// ---------------------------------------------------------------------------
+// Token fields, editable labels and the caret (MC-S11; TokenInput.swift, EditableText.swift,
+// Selection.swift)
+// ---------------------------------------------------------------------------
+
+/// The text a focused field holds that the app has not heard: a `token-field`'s half-typed
+/// token, or an `editable-text`'s draft with the text its edit began with.
+const FieldEdit = struct {
+    field: [2]u32,
+    before: []u8,
+    text: std.ArrayList(u8),
+
+    fn deinit(e: *FieldEdit) void {
+        gpa.free(e.before);
+        e.text.deinit(gpa);
+    }
+};
+
+/// The scalar offsets the user selected, until the app writes a `selection`.
+const UserSelection = struct { field: [2]u32, start: u64, end: u64 };
+
+/// The edit, unless its field went away.
+fn liveEdit(s: *Sink) ?*FieldEdit {
+    if (s.edit) |*e| {
+        if (alive(s, e.field)) return e;
+        e.deinit();
+        s.edit = null;
+    }
+    return null;
+}
+
+/// The edit of field `h`, begun now if there is none.
+fn editOf(s: *Sink, h: u32, begins_with: []const u8) *FieldEdit {
+    if (liveEdit(s)) |e| if (e.field[0] == h) return e;
+    if (s.edit) |*e| e.deinit();
+    var text: std.ArrayList(u8) = .empty;
+    text.appendSlice(gpa, begins_with) catch oom();
+    s.edit = .{ .field = .{ h, s.node(h).gen }, .before = gpa.dupe(u8, begins_with) catch oom(), .text = text };
+    return &s.edit.?;
+}
+
+/// Send `change` with the field's tokens and those of `typed` (split at commas and line ends),
+/// when they differ from the tokens it has.
+fn sendTokens(s: *Sink, h: u32, keep: []const u8, typed: []const u8) Bad!void {
+    var list: std.ArrayList(u8) = .empty;
+    defer list.deinit(gpa);
+    list.appendSlice(gpa, keep) catch oom();
+    var it = std.mem.tokenizeAny(u8, typed, ",\n");
+    while (it.next()) |part| {
+        const token = std.mem.trim(u8, part, " \t\r");
+        if (token.len == 0) continue;
+        if (list.items.len > 0) list.append(gpa, '\n') catch oom();
+        list.appendSlice(gpa, token) catch oom();
+    }
+    const have = Sink.attrOf(s.node(h), "value") orelse "";
+    if (std.mem.eql(u8, have, list.items) or s.route(h, "change") == null) return;
+    try send(s, h, "change", list.items);
+}
+
+/// Text typed into a token field: what a comma or a line end closes is a token, the rest stays.
+fn typeTokens(s: *Sink, h: u32, text: []const u8) Bad!void {
+    const e = editOf(s, h, "");
+    e.text.appendSlice(gpa, text) catch oom();
+    const cut = std.mem.lastIndexOfAny(u8, e.text.items, ",\n") orelse return;
+    const closed = gpa.dupe(u8, e.text.items[0..cut]) catch oom();
+    defer gpa.free(closed);
+    e.text.replaceRange(gpa, 0, cut + 1, "") catch oom();
+    try sendTokens(s, h, Sink.attrOf(s.node(h), "value") orelse "", closed);
+}
+
+/// The field's edit ends with a commit (Return, the loss of the focus).
+fn commitEdit(s: *Sink) Bad!void {
+    const e = liveEdit(s) orelse return;
+    var done = e.*;
+    s.edit = null;
+    defer done.deinit();
+    const h = done.field[0];
+    if (std.mem.eql(u8, s.node(h).name, "token-field")) return sendTokens(s, h, Sink.attrOf(s.node(h), "value") orelse "", done.text.items);
+    if (!std.mem.eql(u8, done.text.items, done.before) and s.route(h, "change") != null) try send(s, h, "change", done.text.items);
+}
+
+/// Return and Escape in a field with an edit. True: the field took the key.
+fn editKey(s: *Sink, word: []const u8) Bad!bool {
+    const e = liveEdit(s) orelse return false;
+    if (std.mem.eql(u8, word, "return")) {
+        try commitEdit(s);
+        return true;
+    }
+    if (!std.mem.eql(u8, word, "escape") or std.mem.eql(u8, s.node(e.field[0]).name, "token-field")) return false;
+    e.deinit();
+    s.edit = null;
+    return true;
+}
+
+fn isEditableText(s: *Sink, h: u32) bool {
+    return std.mem.eql(u8, s.node(h).name, "editable-text");
+}
+
+/// A click on an editable label: its edit begins (unless `enabled={false}`).
+fn beginEdit(s: *Sink, h: u32) Bad!bool {
+    if (std.mem.eql(u8, Sink.attrOf(s.node(h), "enabled") orelse "true", "false")) return false;
+    if (!hasFocus(s, h)) try moveFocus(s, h);
+    _ = editOf(s, h, Sink.attrOf(s.node(h), "value") orelse "");
+    return true;
+}
+
+/// `fill` of a token field (its tokens) or an editable label (the draft of its edit). False:
+/// another element.
+fn fillEdit(s: *Sink, h: u32, text: []const u8) Bad!bool {
+    if (std.mem.eql(u8, s.node(h).name, "token-field")) {
+        try sendTokens(s, h, "", text);
+        return true;
+    }
+    if (!isEditableText(s, h)) return false;
+    if (!try beginEdit(s, h)) return true;
+    const e = &s.edit.?;
+    e.text.clearRetainingCapacity();
+    e.text.appendSlice(gpa, text) catch oom();
+    return true;
+}
+
+/// The offsets of `word` (`START,END`), inside `value`'s scalars.
+fn selectionOf(word: []const u8, value: []const u8) Bad![2]u64 {
+    var it = std.mem.splitScalar(u8, word, ',');
+    const a = std.fmt.parseInt(u64, it.next() orelse return error.BadStep, 10) catch return error.BadStep;
+    const b = std.fmt.parseInt(u64, it.next() orelse return error.BadStep, 10) catch return error.BadStep;
+    const count: u64 = std.unicode.utf8CountCodepoints(value) catch value.len;
+    return .{ @min(a, b, count), @min(@max(a, b), count) };
+}
+
+/// The field's selection: the user's while the app wrote none since, else the app's, else
+/// the caret at the end.
+fn shownSelection(s: *Sink, h: u32) Bad![2]u64 {
+    const n = s.node(h);
+    const attr = Sink.attrOf(n, "selection") orelse "";
+    const value = Sink.attrOf(n, "value") orelse "";
+    if (s.selection) |sel| {
+        if (sel.field[0] == h and alive(s, sel.field)) return .{ sel.start, sel.end };
+    }
+    if (attr.len > 0) return selectionOf(attr, value);
+    const count: u64 = std.unicode.utf8CountCodepoints(value) catch value.len;
+    return .{ count, count };
+}
+
+/// `host "select" "#ID" A B`: the user selects the scalars A to B of the field `id`;
+/// `host "expect" "selection" "#ID" A B` reads the field's selection. False for another host
+/// line. The Spec.swift `selectionStep` twin.
+fn selectionStep(s: *Sink, rest: []const []const u8) Bad!bool {
+    const eq = std.mem.eql;
+    const expects = rest.len == 5 and eq(u8, try text1(rest, 0), "expect") and eq(u8, try text1(rest, 1), "selection");
+    if (!expects and !(rest.len == 4 and eq(u8, try text1(rest, 0), "select"))) return false;
+    const at: usize = if (expects) 2 else 1;
+    const h = try specOne(s, .{ .by = .css, .name = "css", .arg = try text1(rest, at), .nth = null });
+    const word = std.fmt.allocPrint(gpa, "{s},{s}", .{ try text1(rest, at + 1), try text1(rest, at + 2) }) catch oom();
+    defer gpa.free(word);
+    const n = s.node(h);
+    const value = Sink.attrOf(n, "value") orelse "";
+    const wanted = try selectionOf(word, value);
+    if (expects) {
+        const got = try shownSelection(s, h);
+        if (got[0] != wanted[0] or got[1] != wanted[1]) return failf("selection: got {d} {d}", .{ got[0], got[1] });
+        return true;
+    }
+    if (!takesFocus(n) or eq(u8, n.name, "token-field")) return failf("{s} is no text field or text area", .{n.name});
+    if (!hasFocus(s, h)) try moveFocus(s, h);
+    s.resetCounts();
+    s.selection = .{ .field = .{ h, s.node(h).gen }, .start = wanted[0], .end = wanted[1] };
+    if (s.route(h, "selectionchange") != null) {
+        const told = std.fmt.allocPrint(gpa, "{d},{d}", .{ wanted[0], wanted[1] }) catch oom();
+        defer gpa.free(told);
+        try send(s, h, "selectionchange", told);
+    }
+    return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -3713,27 +3901,43 @@ fn answerQuestion(s: *Sink, title: []const u8) Bad!void {
 
 const lost_text_message = "The text that you were editing is no longer in the window.";
 
-/// Before the REMOVE of the siblings `first ... last`: when the composing field is in them,
-/// its text would go with it. A `lost text "..."` line records the sheet that offers it.
-fn dropLostText(s: *Sink, first: u32, last: u32) void {
-    const c = liveComposition(s) orelse return;
+/// Whether node `h` goes with the REMOVE of the siblings `first ... last`.
+fn goesWith(s: *Sink, h: u32, first: u32, last: u32) bool {
     const parent = s.node(first).parent;
-    const from = s.indexIn(parent, first);
-    const to = s.indexIn(parent, last);
-    var h = c.field[0];
-    while (h != 0 and h != NONE and s.node(h).parent != parent) h = s.node(h).parent;
-    if (h == 0 or h == NONE) return;
-    const at = s.indexIn(parent, h);
-    if (at < from or at > to) return;
-    var done = c.*;
-    s.composition = null;
-    defer done.deinit();
-    if (s.mutant_lost_silent) return;
-    const text = done.shown();
+    var at = h;
+    while (at != 0 and at != NONE and s.node(at).parent != parent) at = s.node(at).parent;
+    if (at == 0 or at == NONE) return false;
+    const i = s.indexIn(parent, at);
+    return i >= s.indexIn(parent, first) and i <= s.indexIn(parent, last);
+}
+
+/// A `lost text "..."` line records the recovery sheet that offers `text`, which it keeps.
+fn showLostText(s: *Sink, text: []u8) void {
     put("lost text ");
     quoted(text);
     put("\n");
     s.lost_texts.append(gpa, text) catch oom();
+}
+
+/// Before the REMOVE of the siblings `first ... last`: the text of a field in them that the app
+/// has not heard would go with it (a composition, a token that is still typed, a changed draft
+/// of an editable label), so a recovery sheet offers it.
+fn dropLostText(s: *Sink, first: u32, last: u32) void {
+    if (liveEdit(s)) |e| if (goesWith(s, e.field[0], first, last)) {
+        var done = e.*;
+        s.edit = null;
+        defer done.deinit();
+        const token = std.mem.eql(u8, s.node(done.field[0]).name, "token-field");
+        const unheard = if (token) done.text.items.len > 0 else !std.mem.eql(u8, done.text.items, done.before);
+        if (unheard) showLostText(s, gpa.dupe(u8, done.text.items) catch oom());
+    };
+    const c = liveComposition(s) orelse return;
+    if (!goesWith(s, c.field[0], first, last)) return;
+    var done = c.*;
+    s.composition = null;
+    defer done.deinit();
+    if (s.mutant_lost_silent) return;
+    showLostText(s, done.shown());
 }
 
 /// A step at the recovery sheet, found by its labels: its message (`expect-visible`,
@@ -3778,6 +3982,10 @@ fn imeStep(s: *Sink, rest: []const []const u8) Bad!void {
     if (!preedit and !eq(u8, action, "commit") and !eq(u8, action, "clear-commit")) return error.BadStep;
     if (!alive(s, s.focus) or !takesFocus(s.node(s.focus[0]))) return failf("no text field or text area has the focus", .{});
     s.resetCounts();
+    if (eq(u8, s.node(s.focus[0]).name, "token-field")) {
+        if (!eq(u8, action, "commit")) return failf("a token-field takes `ime commit` only here", .{});
+        return typeTokens(s, s.focus[0], text);
+    }
     if (liveComposition(s) == null) {
         const value = Sink.attrOf(s.node(s.focus[0]), "value") orelse "";
         s.composition = .{ .field = s.focus, .before = gpa.dupe(u8, value) catch oom(), .at = @min(s.caret, value.len), .preedit = &.{} };
@@ -4131,6 +4339,11 @@ fn stepAct(s: *Sink, w: []const []const u8) Bad!void {
             data = if (checked(s.node(l.h))) "false" else "true";
         }
         var event = v.event;
+        if (eq(u8, verb, "fill") and try fillEdit(s, l.h, data)) return;
+        if (eq(u8, verb, "click") and isEditableText(s, l.h)) {
+            _ = try beginEdit(s, l.h);
+            return;
+        }
         if (eq(u8, verb, "fill") and isPicker(s.node(l.h).name)) event = "change";
         // A disclosure's `toggle` is its own event.
         if (eq(u8, verb, "toggle") and eq(u8, s.node(l.h).name, "disclosure")) {
@@ -4204,7 +4417,7 @@ fn roleTags(role: []const u8) ?[]const []const u8 {
     const eq = std.mem.eql;
     if (eq(u8, role, "button")) return &.{ "button", "file-button", "menu-button" };
     if (eq(u8, role, "checkbox")) return &.{"checkbox"};
-    if (eq(u8, role, "textbox")) return &.{ "text-field", "text-area" };
+    if (eq(u8, role, "textbox")) return &.{ "text-field", "text-area", "token-field" };
     if (eq(u8, role, "slider")) return &.{"slider"};
     if (eq(u8, role, "switch")) return &.{"switch"};
     if (eq(u8, role, "radio")) return &.{"radio"};
@@ -4571,6 +4784,7 @@ fn specAct(s: *Sink, w: []const []const u8) Bad!void {
     if (eq(u8, verb, "host")) {
         // `host "sim"`: no record mode here (tasks run from their start); `host "expect" "running" "N"`.
         if (rest.len == 1 and eq(u8, try text1(rest, 0), "sim")) return;
+        if (try selectionStep(s, rest)) return;
         if (rest.len == 3 and eq(u8, try text1(rest, 0), "expect") and eq(u8, try text1(rest, 1), "running")) {
             const want = std.fmt.parseInt(u64, try text1(rest, 2), 10) catch return error.BadStep;
             return expectNum("running tasks", boink_engine_test_tasks(), want);
@@ -4791,6 +5005,13 @@ fn specAct(s: *Sink, w: []const []const u8) Bad!void {
             defer gpa.free(shown);
             return expectStr(shown, try text1(args, 0));
         };
+        if (liveEdit(s)) |e| if (e.field[0] == h and isEditableText(s, h)) return expectStr(e.text.items, try text1(args, 0));
+        if (eq(u8, n.name, "token-field")) {
+            // The tokens, as a list in words.
+            const joined = std.mem.replaceOwned(u8, gpa, Sink.attrOf(n, "value") orelse "", "\n", ", ") catch oom();
+            defer gpa.free(joined);
+            return expectStr(joined, try text1(args, 0));
+        }
         return expectStr(Sink.attrOf(n, "value") orelse s.textOf(h), try text1(args, 0));
     } else if (eq(u8, verb, "expect-attr")) {
         if (args.len != 2) return error.BadStep;
@@ -4838,6 +5059,10 @@ fn specAct(s: *Sink, w: []const []const u8) Bad!void {
     if (eq(u8, verb, "click")) {
         // A click on a table row selects it; any other element gets the pointer's click (EV7).
         if (eq(u8, n.name, "row")) return send(s, h, "select", "");
+        if (isEditableText(s, h)) {
+            _ = try beginEdit(s, h);
+            return;
+        }
         return ptrClick(s, h, try parsePtr(args));
     } else if (eq(u8, verb, "context-click")) {
         var o = try parsePtr(args);
@@ -4880,6 +5105,7 @@ fn specAct(s: *Sink, w: []const []const u8) Bad!void {
         return send(s, h, "submit", "");
     } else if (eq(u8, verb, "fill")) {
         if (args.len != 1) return error.BadStep;
+        if (try fillEdit(s, h, try text1(args, 0))) return;
         return send(s, h, if (isPicker(n.name)) "change" else "input", try text1(args, 0));
     } else if (eq(u8, verb, "select-option")) {
         if (args.len != 1) return error.BadStep;
