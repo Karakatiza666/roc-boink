@@ -97,6 +97,10 @@ Mac :: [].{
 	## (a horizontal stack), or `Both` (the stack keeps its natural width and height).
 	ScrollAxis : [Vertical, Horizontal, Both]
 
+	## The columns of a `grid`: `Fixed(n)` columns, or as many columns of at least
+	## `AtLeast(points)` as the width holds. All columns have the same width.
+	Columns : [Fixed(U32), AtLeast(U32)]
+
 	## What text does when it does not fit its width.
 	TextOverflow : [Clip, TruncateHead, TruncateMiddle, TruncateTail, Wrap, WrapUpTo(U32)]
 
@@ -1041,6 +1045,13 @@ Mac :: [].{
 			Both => "both"
 		}
 
+	columns_word : Mac.Columns -> Str
+	columns_word = |columns|
+		match columns {
+			Fixed(n) => "fixed:${U32.to_str(n)}"
+			AtLeast(n) => "at-least:${U32.to_str(n)}"
+		}
+
 	weight_word : Mac.Weight -> Str
 	weight_word = |look|
 		match look {
@@ -1888,6 +1899,11 @@ expect {
 expect {
 	actual = [Mac.scroll_axis_word(Vertical), Mac.scroll_axis_word(Horizontal), Mac.scroll_axis_word(Both)]
 	actual == ["vertical", "horizontal", "both"]
+}
+
+expect {
+	actual = [Mac.columns_word(Fixed(3)), Mac.columns_word(AtLeast(160))]
+	actual == ["fixed:3", "at-least:160"]
 }
 
 expect {

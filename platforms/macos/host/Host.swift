@@ -441,6 +441,8 @@ final class Host: NSObject, NSTextFieldDelegate {
     var constraints: [ObjectIdentifier: [String: NSLayoutConstraint]] = [:]
     /// Views a framed stack places by frame (Frames.swift).
     var framedViews = Set<ObjectIdentifier>()
+    /// The views of the `flow` and `grid` elements (Layouts.swift).
+    let flowViews = NSHashTable<FlowView>.weakObjects()
     /// Whether an attribute that can move or resize a view changed since the last
     /// layout pass (`sync`).
     var relayout = false

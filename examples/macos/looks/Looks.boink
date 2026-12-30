@@ -8,6 +8,31 @@ init! = |_args, _ctx| { lifted: Bool.False, name: "" }
 </script>
 
 <vstack spacing={16} padding={All(24)} align={Center} width={AtLeast(360)}>
+	<!-- A `flow` puts its children in lines; a `grid` puts them in equal columns. -->
+	<vstack align={Leading} width={Fill}>
+		<flow id="tags" width={Fixed(200)} spacing={8} line-spacing={8}>
+			<box id="one" width={Fixed(80)} height={Fixed(20)} padding={Zero}><text>One</text></box>
+			<box id="two" width={Fixed(80)} height={Fixed(20)} padding={Zero}><text>Two</text></box>
+			<box id="three" width={Fixed(80)} height={Fixed(20)} padding={Zero}><text>Three</text></box>
+			{#if lifted}
+				<box id="four" width={Fixed(80)} height={Fixed(20)} padding={Zero}><text>Four</text></box>
+			{/if}
+		</flow>
+		<grid id="cells" columns={Fixed(3)} spacing={12} padding={All(4)}>
+			<text>North</text>
+			<text>East</text>
+			<text>South</text>
+			<text>West</text>
+		</grid>
+		<grid id="tiles" columns={AtLeast(160)}>
+			<button>Open</button>
+			<button>Save</button>
+		</grid>
+		<flow id="actions" align={Trailing} padding={All(4)}>
+			<button>Cancel</button>
+			<button>Done</button>
+		</flow>
+	</vstack>
 	<!-- `FillAtMost`: as wide as the window allows, up to 480 points. -->
 	<vstack spacing={12} align={Fill} width={FillAtMost(480)}>
 		<box id="card" fill={WindowBackground} radius={12} shadow={if (lifted) Raised else Soft}>

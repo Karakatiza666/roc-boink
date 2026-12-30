@@ -29,7 +29,7 @@ The root is one element, usually a stack. Then the app has one window, which tak
 
 | Group | Elements |
 |---|---|
-| Layout | `vstack`, `hstack`, `form`, `box`, `group-box`, `disclosure`, `tabs`, `tab`, `scroll`, `divider`, `spacer`, `overlay` |
+| Layout | `vstack`, `hstack`, `form`, `box`, `group-box`, `disclosure`, `tabs`, `tab`, `scroll`, `flow`, `grid`, `divider`, `spacer`, `overlay` |
 | Lists | `list`, `row` |
 | Text and pictures | `text`, `image` (an SF Symbol), `asset-image` |
 | Controls | `button`, `link`, `text-field`, `text-area`, `search-field`, `combo-box`, `token-field`, `editable-text`, `checkbox`, `radio`, `switch`, `stepper`, `slider`, `dropdown`, `segmented`, `date-picker`, `time-picker`, `color-picker`, `meter`, `progress` |
@@ -45,6 +45,7 @@ Attributes with braces take Roc values, and the compiler checks their types. Eve
 | `width`, `height` | `Auto`, `Fill`, `Fixed(n)`, `AtLeast(n)`, `AtMost(n)`, `FillAtLeast(n)`, `FillAtMost(n)` |
 | `tooltip` | A string: the hover tip of the element (`toolTip`). `""` is none |
 | `padding` | `All(n)`, `Axes({ horizontal, vertical })` |
+| `columns`, `line-spacing` | On a `grid` and a `flow`: see [Flow and grid](#flow-and-grid) |
 | `spacing`, `radius` | A number of points |
 | `align` | In a `vstack`: `Leading`, `Center`, `Trailing`, `Fill`. In an `hstack`: `Top`, `Center`, `Bottom`, `FirstBaseline`, `Fill` |
 | `text-style` | `LargeTitle`, `Title1`, `Headline`, `Body`, `Caption1` and the other macOS text styles |
@@ -245,6 +246,30 @@ Each value is the text of the web `input` of the same kind, so the same model wo
 | `color-picker` | `#rrggbb`, with `alpha` `#rrggbbaa` | `alpha` |
 
 A picker sends `change` with the new value. A value that does not read changes nothing on the screen, and the host logs it once. A date is a calendar date, so the pickers do not use a time zone.
+
+### Flow and grid
+
+```boink
+<flow spacing={8} line-spacing={4}>
+	{#each tags as tag (tag)}<button>{tag}</button>{/each}
+</flow>
+<grid columns={AtLeast(160)} spacing={12}>
+	<text>North</text>
+	<text>South</text>
+</grid>
+```
+
+A `flow` puts its children in a line, from the leading edge. When the width ends, the next child starts a new line. A `grid` puts its children in columns of one width. Each row is as high as its highest child.
+
+| Attribute | On | Values |
+|---|---|---|
+| `columns` | `grid` | `Fixed(n)` columns, or `AtLeast(points)`: as many columns of at least that width as fit. The default is `AtLeast(220)` |
+| `spacing` | Both | A number of points between children. In a `grid`, also between rows. The default is 8 |
+| `line-spacing` | `flow` | A number of points between lines. The default is 8 |
+| `padding` | Both | As on a stack |
+| `align` | `flow` | `Leading` (the default), `Center` or `Trailing`: where each line is. `Fill` is the same as `Leading` |
+
+A `flow` and a `grid` have no width of their own: they take the width of their stack. In a `box`, give the `box` a width.
 
 ## Binds
 

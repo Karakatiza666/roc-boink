@@ -232,6 +232,10 @@ extension Host {
             view = stack
         case "ui-box":
             view = Surface()
+        case "ui-flow", "ui-grid":
+            let flow = FlowView(grid: name == "ui-grid")  // Layouts.swift
+            flowViews.add(flow)
+            view = flow
         case "ui-scroll":
             let box = ScrollBox(axis: n.attrs["axis"] ?? "vertical")  // `axis` is static: the view is made with it
             box.setContentHuggingPriority(.init(1), for: .vertical)
@@ -437,6 +441,8 @@ extension Host {
         if applyGroupAttr(n, name, value) { return }
         // The shadow, material and gradient of a box (Looks.swift).
         if applyLooksAttr(n, name, value) { return }
+        // Flow and grid layouts (Layouts.swift).
+        if applyLayoutAttr(n, name, value) { return }
         // A `secure={Bool}` field is a container (Fields.swift): the frame is the container's,
         // every other attribute is the field's in it.
         let view = ["width", "height", "squeeze"].contains(name) ? n.view : n.control
@@ -1112,6 +1118,9 @@ extension Host {
             owners.sort { $0.depth > $1.depth }
             for (_, owner) in owners { refresh(owner) }
         }
+        // A child of a flow may have a new size: place the children again. (`layoutPass` does
+        // not go into a scroll area, so it cannot do this.)
+        for flow in flowViews.allObjects { flow.needsLayout = true }
         var unsettled: [Box] = []
         syncing = true
         defer { syncing = false }
@@ -1181,7 +1190,10 @@ extension Host {
             // the stack's spare room: the stack fills (`.fill`) and the
             // child, which hugs least, grows.
             let along = stack.orientation == .vertical ? "height" : "width"
-            let grows = n.children.compactMap(shownNode).contains { $0.name == "ui-spacer" || Host.stretches($0.attrs[along] ?? "auto") }
+            let grows = n.children.compactMap(shownNode).contains {
+                let takesRoom = $0.view is FlowView && along == "width" && ($0.attrs[along] ?? "auto") == "auto"
+                return $0.name == "ui-spacer" || takesRoom || Host.stretches($0.attrs[along] ?? "auto")
+            }
             let distribution: NSStackView.Distribution = grows || (any && stack.orientation == .vertical) ? .fill : .gravityAreas
             if stack.distribution != distribution { stack.distribution = distribution }
         }
@@ -1204,6 +1216,8 @@ extension Host {
             // A framed box that gains or loses its child changes how its
             // stack places it (Frames.swift).
             if framedViews.contains(ObjectIdentifier(surface)), let parent = owner.parent { markChildren(parent) }
+        case let flow as FlowView:
+            flow.hold(childViews(owner))
         case let overlay as Overlay:
             let views = childViews(owner)
             overlay.hold(views.first, views.dropFirst().first)
@@ -1251,7 +1265,9 @@ extension Host {
                 guard let shown = shownNode(child), let v = shown.view else { return nil }
                 let length = shown.attrs[across] ?? "auto"
                 // A stretched `fill-at-most` view would break its own limit.
-                fills[ObjectIdentifier(v)] = Host.stretches(length) || (all && !length.hasPrefix("fill-at-most:"))
+                // A flow or grid has no width of its own: it wraps to the room of its stack.
+                let takesRoom = v is FlowView && across == "width" && length == "auto"
+                fills[ObjectIdentifier(v)] = Host.stretches(length) || takesRoom || (all && !length.hasPrefix("fill-at-most:"))
                 return v
             case .comment: return nil
             case .text:

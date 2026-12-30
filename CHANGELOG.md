@@ -1,5 +1,9 @@
 ## Unreleased
 
+### macOS: flow and grid
+
+- New `<flow>`: children in lines that wrap at the width. New `<grid columns={Fixed(3)}>` or `columns={AtLeast(160)}`: equal columns. Specs for macOS have `expect-rect`, which only the Mac runner checks. [Templates](site/content/macos/templates.md).
+
 ### macOS: several windows
 
 - Each mounted `<window>` is a window, so an `{#each}` of windows gives an app several windows. The first one is the main window. The key window is the window that came to the front last: its `<shortcut>`, `<menu-bar>`, dialogs and file panels count. `ctx.focus!("#id")` brings the window of the element to the front. Windows at the `System` position cascade, and the windows of one `{#each}` merge into tabs. The app ends when its last window goes. A view outside every window is a host stop. [Windows](site/content/macos/windows.md).
