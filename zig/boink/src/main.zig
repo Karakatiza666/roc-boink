@@ -2638,7 +2638,8 @@ pub const crash_repeat = "boink: roc crashed, so boink runs it again with ";
 /// Runs roc, and after a crash again: first with no cache, because a check with the cache can crash
 /// where one without it reports the error of the author (roc-lang/roc #15281). Then also with one job:
 /// the jobs of a build race on constants (#14541), and one job is several times slower. `at`: the place
-/// of the options, because `argv` can have the arguments of the app.
+/// of the options, because `argv` can have the arguments of the app. `--specialize=no` is no further try:
+/// it can build a wrong program with no message (examples/dots of rocconstein, nightly-2026-12-28).
 fn spawnAgain(ctx: *Ctx, argv: *std.ArrayList([]const u8), at: usize) !?std.process.RunResult {
     var res = try spawnRoc(ctx, argv.items) orelse return null;
     for ([_][]const u8{ "--no-cache", "--jobs=1" }) |option| {
