@@ -1,5 +1,10 @@
 ## Unreleased
 
+### Worker streams and file folds
+
+- `core.Worker` has `unfold` and `stream!`: a service that gives items one ask at a time, with progress, on the web, macOS, iOS, Android, DVUI and Blitz. `fold_file!` gives a picked file to a service in pieces of 1 MiB. [Workers](site/content/macos/workers.md#streams-and-file-folds).
+- Web: a canceled task can close its service. Before, the close was dropped and the worker stayed.
+
 ### macOS: dialogs and sheets
 
 - `<dialog>` (an NSAlert on its window, with `title`, `style`, `text` and 1 to 3 `button`) and `<sheet>` (a sheet window with any content) are up while they are mounted. Return, Escape and Mod+Period work, and the ones on one window wait in mount order. boink gives the warning CHILD COUNT for a written dialog with another number of buttons. [Dialogs and sheets](site/content/macos/dialogs.md).

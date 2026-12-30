@@ -111,4 +111,4 @@ parts = Task.all!(io, [
 | Web | Needs JSPI: Chrome and Edge 137, Firefox 153, Safari 27. In an older browser an app with tasks does not start |
 | Blitz, DVUI, macOS, Android, iOS | These have no browser, so they have no minimum version. `pf.Task` and `pf.WebSocket` are on Blitz and DVUI only |
 
-A long computation blocks the app, because tasks and the view take turns on one thread. Call `io.yield!()?` from time to time, or move the work to a [worker](/docs/boink/gpu).
+A long computation blocks the app, because tasks and the view take turns on one thread. Call `io.yield!()?` from time to time, or move the work to a [worker](/docs/boink/gpu). A worker can give its work [in parts](/docs/macos/workers#streams-and-file-folds).

@@ -47,6 +47,54 @@ init! = |_args, _ctx| { result: "" }
 
 A job that fails gives `Timeout`, `Lost(message)`, `Refused` or `Canceled`. When the task is canceled, its jobs are canceled too. A waiting job never starts, and a running job stops at its next allocation. With `on_cancel: Finish`, a running job continues to its end and its answer is dropped.
 
+## Streams and file folds
+
+`core.Worker` gives work that takes a long time in parts, and reads a picked file off the main thread. Both are [services](/docs/boink/gpu), so the same code runs on the web, macOS, iOS, Android, DVUI and Blitz.
+
+A **stream** is a service that gives one item for each request. `Worker.unfold` takes a first state from the input, and a step. The step gives the next part and the next state:
+
+| Step result | Meaning |
+|---|---|
+| `Item(a, state)` | One item |
+| `Items(list, state)` | Several items in one answer |
+| `Progress({ done, total }, state)` | How much of the work is done |
+| `End` | No more items |
+
+```roc
+lines : Worker.Unfold(Str, U64)
+lines = Worker.unfold("lines", Codec.msgpack({}), Codec.msgpack({}), |text| text.split_on("\n"), |rest|
+	match rest {
+		[] => End
+		[first, .. as more] => Item(first.count_utf8_bytes(), more)
+	})
+
+main = App.{ init!, view, ops, services: [Worker.stream_service(lines)] }
+```
+
+In a task, `stream!` asks for each part until `End`:
+
+```roc
+Worker.stream!(io, {}, lines, text, |event, io2| {
+	match event {
+		Item(n) => io2.write!(|m| { ..m, total: m.total + n })
+		Progress(_) => {}
+	}
+	Ok({})
+})?
+```
+
+The stream closes its service at the end, also when the task is canceled. `timeout_ms` in the second argument limits the whole stream. The time is checked between two parts, so it does not stop a step that never ends.
+
+`Worker.fold_file!(io, {}, service, file_id, start)` reads a picked file in pieces of 1 MiB and sends each piece to a service as one message. Then it sends an empty message, and gives the answer to that one:
+
+```roc
+size : Worker.Service
+size = Worker.service("size", |_| Ok(0), |n, piece|
+	if (piece.is_empty()) (n, n.to_str().to_utf8()) else (n + piece.len(), []))
+
+bytes = Worker.fold_file!(io, {}, size, file.id, [])?
+```
+
 ## Limits of `pf.Worker`
 
 - The function is pure, so it cannot call effects or read the model. Give it what it needs as the input.
