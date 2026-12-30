@@ -46,6 +46,7 @@ A spec has no real system services. These steps say what the system answers, wha
 | Step | Meaning |
 |---|---|
 | `(host-answer "KIND" "TEXT")` | The next request of the service KIND gets TEXT. `:status 5` gives a failure status, `:hold` waits until the task is canceled |
+| `(host-answer "file-on-disk" "")` | The next file that `files` or `drop` picks is a real file. The app reads it in the background, and `await-work` delivers the result |
 | `(host-event "NAME" "DATA")` | An event from outside, such as `(host-event "media" "prefers-color-scheme dark")` |
 | `(expect-host "LINE")` | The app made this request. Each step takes one request off the log |
 | `(expect-host)` | No request is left in the log |

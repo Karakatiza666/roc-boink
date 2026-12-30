@@ -1,0 +1,109 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+import core.Writer
+
+# Child processes (`Io` kinds 50 to 56, as `pf.Process` of Blitz and DVUI uses them), the
+# environment (47) and open (45). Each button starts one task, and the text shows its answer.
+# `Sleep` runs under the key "job", so `Stop` cancels it and its child is killed.
+Model : { said : Str }
+
+# The `cwd\0program\0arg...` text of kinds 50 and 51.
+command : List(Str) -> Str
+command = |words| Str.join_with([""].concat(words), "\u(0)")
+
+exit_code : U64 -> Str
+exit_code = |num| num.to_u32_wrap().to_i32_wrap().to_str()
+
+run! : Io({}), Writer(Str) => Try({}, [Canceled])
+run! = |io, w| {
+	r = io.op!(50, 0, command(["/bin/echo", "hello", "world"]), [])
+	out = Str.from_utf8_lossy(r.body).drop_suffix("\n")
+	w.write!(|_| "run ${r.status.to_str()} code ${exit_code(r.num % 4_294_967_296)} out ${out}")
+	missing = io.op!(50, 0, command(["/no/such/program"]), [])
+	w.write!(|said| "${said}; missing ${missing.status.to_str()} ${missing.text}")
+	Ok({})
+}
+
+# The lines of a child until it closed its output.
+lines! : Io({}), U64, List(Str) => Try(List(Str), [Canceled])
+lines! = |io, id, got| {
+	r = io.op!(52, id, "", [])
+	match r.status {
+		200 => lines!(io, id, got.append(Str.from_utf8_lossy(r.body)))
+		2 => Err(Canceled)
+		_ => Ok(got)
+	}
+}
+
+spawn! : Io({}), Writer(Str) => Try({}, [Canceled])
+spawn! = |io, w| {
+	id = io.op!(51, 0, command(["/bin/sh", "-c", "printf 'one\\ntwo\\n'; exit 3"]), []).num
+	got = lines!(io, id, [])?
+	code = io.op!(55, id, "", []).num
+	w.write!(|_| "lines ${Str.join_with(got, ",")} code ${exit_code(code)}")
+	Ok({})
+}
+
+# A line through `cat`, then the end of its input ends it.
+echo! : Io({}), Writer(Str) => Try({}, [Canceled])
+echo! = |io, w| {
+	id = io.op!(51, 0, command(["/bin/cat"]), []).num
+	wrote = io.op!(53, id, "", "ping\n".to_utf8()).status
+	line = Str.from_utf8_lossy(io.op!(52, id, "", []).body)
+	_ = io.op!(54, id, "", [])
+	closed = io.op!(53, id, "", "late".to_utf8()).status
+	code = io.op!(55, id, "", []).num
+	w.write!(|_| "wrote ${wrote.to_str()} read ${line} after close ${closed.to_str()} code ${exit_code(code)}")
+	Ok({})
+}
+
+kill! : Io({}), Writer(Str) => Try({}, [Canceled])
+kill! = |io, w| {
+	id = io.op!(51, 0, command(["/bin/sleep", "30"]), []).num
+	_ = io.op!(56, id, "", [])
+	code = io.op!(55, id, "", []).num
+	w.write!(|_| "killed ${exit_code(code)}")
+	Ok({})
+}
+
+sleep! : Io({}), Writer(Str) => Try({}, [Canceled])
+sleep! = |io, w| {
+	w.write!(|_| "sleeping")
+	r = io.op!(50, 0, command(["/bin/sleep", "30"]), [])
+	w.write!(|_| "sleep ${r.status.to_str()}")
+	Ok({})
+}
+
+stop! : Io({}), Writer(Str) => Try({}, [Canceled])
+stop! = |_io, w| {
+	w.write!(|_| "stopped")
+	Ok({})
+}
+
+system! : Io({}), Writer(Str) => Try({}, [Canceled])
+system! = |io, w| {
+	unset = io.op!(47, 0, "BOINK_SPEC_UNSET", []).status
+	path = io.op!(47, 0, "PATH", [])
+	opened = io.op!(45, 0, "https://example.com/docs", []).status
+	refused = io.op!(45, 0, "/no/such/file", [])
+	w.write!(|_| "unset ${unset.to_str()} path ${path.status.to_str()} opened ${opened.to_str()} refused ${refused.status.to_str()} ${refused.text}")
+	Ok({})
+}
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { said: "none" }
+</script>
+
+<vstack spacing={12} padding={All(20)}>
+	<text>{said}</text>
+	<hstack spacing={8}>
+		<button onclick={|_, ctx| ctx.at(said).run!(run!)}>Run</button>
+		<button onclick={|_, ctx| ctx.at(said).run!(spawn!)}>Spawn</button>
+		<button onclick={|_, ctx| ctx.at(said).run!(echo!)}>Echo</button>
+		<button onclick={|_, ctx| ctx.at(said).run!(kill!)}>Kill</button>
+		<button onclick={|_, ctx| ctx.at(said).latest!("job", sleep!)}>Sleep</button>
+		<button onclick={|_, ctx| ctx.at(said).latest!("job", stop!)}>Stop</button>
+		<button onclick={|_, ctx| ctx.at(said).run!(system!)}>System</button>
+	</hstack>
+</vstack>

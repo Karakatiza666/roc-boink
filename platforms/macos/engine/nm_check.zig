@@ -18,7 +18,7 @@ const opts = @import("opts");
 /// The entry points of the Roc app the library calls.
 const ROC_ENTRIES = [_][]const u8{ "roc_frame", "roc_frame_spec", "roc_init", "roc_view", "roc_render", "roc_inspect", "roc_job", "roc_service", "roc_fork_join", "roc_kernel", "roc_keep_save", "roc_keep_load", "roc_drop_hole", "roc_drop_diff", "roc_drop_keys", "roc_drop_model", "roc_drop_str" };
 /// The host callbacks (Swift, T14).
-const HOST_CALLBACKS = [_][]const u8{ "boink_host_fatal", "boink_host_log", "boink_host_now", "boink_host_http_start", "boink_host_http_cancel", "boink_host_work_wake", "boink_host_storage_write", "boink_host_save", "boink_host_pointer", "boink_host_frame_now" };
+const HOST_CALLBACKS = [_][]const u8{ "boink_host_fatal", "boink_host_log", "boink_host_now", "boink_host_http_start", "boink_host_http_cancel", "boink_host_work_wake", "boink_host_storage_write", "boink_host_save", "boink_host_pointer", "boink_host_frame_now", "boink_host_desktop" };
 /// libSystem: the heap of the Roc runtime and the engine (libsystem_malloc), the memory
 /// functions Zig emits (libsystem_platform), the stack protector (libsystem_c); for the
 /// task scheduler (M9): the fiber stacks (`mmap`, `mprotect`, `madvise`, `munmap`,
@@ -31,12 +31,17 @@ const HOST_CALLBACKS = [_][]const u8{ "boink_host_fatal", "boink_host_log", "boi
 /// 16-byte value on Darwin (libsystem_platform, in libSystem.tbd); for the GPU kinds (GPU15):
 /// the loader of `libboink_gpu.dylib` (`dlopen`, `dlsym`) and the answer wait.
 const LIBSYSTEM = [_][]const u8{
-    "malloc",            "free",                 "realloc",                   "memcpy",         "memmove",            "memset",               "bzero",             "__stack_chk_fail",       "__stack_chk_guard",
-    "mmap",              "mprotect",             "madvise",                   "munmap",         "__error",            "sigaction",            "sigaltstack",       "write",                  "_exit",
-    "clock_gettime",     "_tlv_bootstrap",       "pthread_create",            "pthread_detach", "pthread_mutex_lock", "pthread_mutex_unlock", "pthread_cond_wait", "pthread_cond_timedwait", "pthread_cond_signal",
-    "pthread_attr_init", "pthread_attr_destroy", "pthread_attr_setstacksize", "pthread_kill",   "pthread_self",       "sysconf",              "getenv",            "open",                   "pread",
-    "close",             "flock",                "mkdir",                     "fopen",          "fwrite",             "fclose",               "memset_pattern16",  "pthread_cond_broadcast", "dlopen",
+    "malloc",            "free",                 "realloc",                   "memcpy",         "memmove",            "memset",                    "bzero",             "__stack_chk_fail",       "__stack_chk_guard",
+    "mmap",              "mprotect",             "madvise",                   "munmap",         "__error",            "sigaction",                 "sigaltstack",       "write",                  "_exit",
+    "clock_gettime",     "_tlv_bootstrap",       "pthread_create",            "pthread_detach", "pthread_mutex_lock", "pthread_mutex_unlock",      "pthread_cond_wait", "pthread_cond_timedwait", "pthread_cond_signal",
+    "pthread_attr_init", "pthread_attr_destroy", "pthread_attr_setstacksize", "pthread_kill",   "pthread_self",       "sysconf",                   "getenv",            "open",                   "pread",
+    "close",             "flock",                "mkdir",                     "fopen",          "fwrite",             "fclose",                    "memset_pattern16",  "pthread_cond_broadcast", "dlopen",
     "dlsym",
+    // The IO pool (hostlib/io, design 0010): files, picked-file reads and child processes.
+                "__divti3",             "__getdirentries64",         "__ulock_wait2",  "__ulock_wake",       "chdir",                     "close$NOCANCEL",    "dup2",                   "environ",
+    "execve",            "faccessat",            "fcntl",                     "fork",           "fstatat",            "fsync",                     "getpid",            "getrlimit",              "kill",
+    "mkdirat",           "nanosleep",            "openat",                    "pipe",           "poll",               "pthread_attr_setguardsize", "pthread_join",      "read",                   "renameat",
+    "setpgid",           "unlinkat",             "wait4",
 };
 /// Defined by the library.
 const DEFINED = [_][]const u8{

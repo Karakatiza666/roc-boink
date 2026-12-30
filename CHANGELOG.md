@@ -1,5 +1,11 @@
 ## Unreleased
 
+### macOS: files off the main thread, processes, open, environment
+
+- The engine reads and hashes a picked file, and copies it for `save_copy!`, on a background thread, so a large file no longer stops the window.
+- The `Io` kinds of `pf.Process` (50 to 56), of open (45) and of an environment variable (47) now work on macOS, with the answers that Blitz and DVUI give. The core modules `Os` and `Process` come in a later change.
+- Specs of the macOS runner: `(host-answer "file-on-disk" "")` picks a real file, and `open` requests are recorded for `expect-host`. [BOINK_SPECS](docs/BOINK_SPECS.md#613-built-the-macos-runner).
+
 ### Core API: JS effects
 
 - New in core `Js`: typed endpoints that a JS file beside the Roc module implements (`Js.call`, `Js.events`), with `ask!`, `task`, `fire!`, `listen!`, `next!`, `Js.Handle`, typed errors and fakes (`Js.faked`, `Js.faked_await`). `Io.restrict` passes them only when all six groups are true. This change adds the Roc half; the web runtime and the build check follow. [JavaScript effects](site/content/web/javascript-effects.md).

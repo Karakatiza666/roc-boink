@@ -16,12 +16,13 @@
 //   Each file is added to the engine by its path (`boink_engine_file_add`), and the element
 //   gets one `files` event: the refused count, then `ID\tSIZE\tMIME\tNAME` lines (core
 //   `Ctx.picked`). The host keeps access to each security-scoped URL it was given.
-// - Saving: `boink_host_save` shows an NSSavePanel and writes the bytes, or copies the picked
-//   file; the end is `boink_engine_save_done`, a turn of its own.
+// - Saving: `boink_host_save` shows an NSSavePanel and writes the bytes; the end is
+//   `boink_engine_save_done`, a turn of its own. For a copy of a picked file (a path) the panel
+//   only gives the place: the engine copies on its IO pool.
 //
 // Changed from upstream host/Files.swift: no handle table of `Box(U64)` slots (a handle is a
-// plain number the engine gives), no background read queue (deviation F1: the engine reads on
-// the main thread), saves answer the task (upstream's save has no result). No
+// plain number the engine gives), no read queue here (the engine reads on its IO pool), saves
+// answer the task (upstream's save has no result). No
 // UniformTypeIdentifiers: the link inputs have no Swift overlay for it, so types are file
 // extensions (`allowedFileTypes`, upstream's `mimeType` table).
 
@@ -124,18 +125,18 @@ extension Host {
 public func boinkHostSave(_ id: UInt32, _ name: UnsafePointer<UInt8>?, _ nameLen: Int, _ body: UnsafePointer<UInt8>?, _ bodyLen: Int,
                           _ path: UnsafePointer<UInt8>?, _ pathLen: Int) {
     let suggested = String(decoding: UnsafeBufferPointer(start: name, count: name == nil ? 0 : nameLen), as: UTF8.self)
-    let bytes = Data(UnsafeBufferPointer(start: body, count: body == nil ? 0 : bodyLen))
-    let source = pathLen > 0 && path != nil ? String(decoding: UnsafeBufferPointer(start: path, count: pathLen), as: UTF8.self) : nil
+    // A path: a copy of a picked file, which the engine makes at the place the panel gives.
+    let bytes = pathLen > 0 && path != nil ? nil : Data(UnsafeBufferPointer(start: body, count: body == nil ? 0 : bodyLen))
     DispatchQueue.main.async {
         guard let host = (NSApp.delegate as? AppDelegate)?.host else { return }
-        host.save(id, suggested, bytes, from: source)
+        host.save(id, suggested, bytes)
     }
 }
 
 extension Host {
-    /// Ask where to save, write there, and tell the engine: 200 and the path, 7 dismissed, 6
-    /// failed and why.
-    func save(_ id: UInt32, _ suggested: String, _ bytes: Data, from source: String?) {
+    /// Ask where to save, write `bytes` there (nil: the engine copies), and tell the engine:
+    /// 200 and the path, 7 dismissed, 6 failed and why.
+    func save(_ id: UInt32, _ suggested: String, _ bytes: Data?) {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = suggested
         panel.beginSheetModal(for: window) { response in
@@ -144,12 +145,7 @@ extension Host {
                 return
             }
             do {
-                if let source {
-                    if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
-                    try FileManager.default.copyItem(atPath: source, toPath: url.path)
-                } else {
-                    try bytes.write(to: url, options: .atomic)
-                }
+                try bytes?.write(to: url, options: .atomic)
                 self.saveDone(id, 200, url.path)
             } catch {
                 self.saveDone(id, 6, error.localizedDescription)
