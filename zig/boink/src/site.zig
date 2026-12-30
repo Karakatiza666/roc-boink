@@ -45,6 +45,7 @@ const sortm = @import("sort.zig");
 const bundlem = @import("bundle.zig");
 const jsfilem = @import("jsfile.zig");
 const portsm = @import("ports.zig");
+const jsfxm = @import("jsfx.zig");
 const pkgfilem = @import("pkgfile.zig");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
@@ -66,7 +67,7 @@ pub const boink_dir = "_boink";
 const shell_dir = "_boink_shell/";
 
 /// The add-ons a platform's `www/` may have, by the name the runtime asks for.
-pub const addon_names = [_][]const u8{ "router", "pointer", "stream", "locks", "gpu", "jobs", "game", "render", "controls", "observe", "media", "pages", "js" };
+pub const addon_names = [_][]const u8{ "router", "pointer", "stream", "locks", "gpu", "jobs", "game", "render", "controls", "observe", "media", "pages", "effects", "js" };
 
 /// The text of kind 120 (`open_mark` in packages/core/GpuDevice.roc): a wasm that holds it can
 /// open the GPU device. Only then does a site get the add-on `gpu` (gpu.js, about 13 KB), so an
@@ -92,6 +93,10 @@ const controls_mark = "boink:core.Controls";
 /// The same for `media` (media.js): the text that core Media sends with its kinds.
 const media_mark = "boink:core.Media";
 
+/// The same for `effects` (effects.js): the text of the calls of core Js. Only then does the boot
+/// have the table of the effect modules (`fx`).
+const effects_mark = "boink:core.Js";
+
 /// `in` with the add-ons that its wasm can ask for: `gpu`, `game`, `render`, `jobs`, `controls` and `media` only with their mark in the wasm.
 /// `pages` (pages.js) is for a site with `.export` whose boot has the option `pages`. `js` (js.js) is for an
 /// app that uses a component of a `.js` file, and the boot loads it (`startJs`).
@@ -100,7 +105,7 @@ fn usedAddons(a: Allocator, io: Io, in: Input) !Input {
     const components = try usedComponents(a, io, in);
     const gpu = std.mem.indexOf(u8, in.wasm, gpu_mark) != null or std.mem.indexOf(u8, in.wasm, game_mark) != null;
     for (in.platform.addons) |ad| {
-        const used = if (std.mem.eql(u8, ad.name, "gpu") or std.mem.eql(u8, ad.name, "game")) gpu else if (std.mem.eql(u8, ad.name, "render")) std.mem.indexOf(u8, in.wasm, render_mark) != null else if (std.mem.eql(u8, ad.name, "controls")) std.mem.indexOf(u8, in.wasm, controls_mark) != null else if (std.mem.eql(u8, ad.name, "media")) std.mem.indexOf(u8, in.wasm, media_mark) != null else if (std.mem.eql(u8, ad.name, "jobs")) std.mem.indexOf(u8, in.wasm, jobs_mark) != null else if (std.mem.eql(u8, ad.name, "pages")) try pagesOf(a, in) != null else if (std.mem.eql(u8, ad.name, "js")) components.len > 0 else true;
+        const used = if (std.mem.eql(u8, ad.name, "gpu") or std.mem.eql(u8, ad.name, "game")) gpu else if (std.mem.eql(u8, ad.name, "render")) std.mem.indexOf(u8, in.wasm, render_mark) != null else if (std.mem.eql(u8, ad.name, "effects")) std.mem.indexOf(u8, in.wasm, effects_mark) != null else if (std.mem.eql(u8, ad.name, "controls")) std.mem.indexOf(u8, in.wasm, controls_mark) != null else if (std.mem.eql(u8, ad.name, "media")) std.mem.indexOf(u8, in.wasm, media_mark) != null else if (std.mem.eql(u8, ad.name, "jobs")) std.mem.indexOf(u8, in.wasm, jobs_mark) != null else if (std.mem.eql(u8, ad.name, "pages")) try pagesOf(a, in) != null else if (std.mem.eql(u8, ad.name, "js")) components.len > 0 else true;
         if (used) try keep.append(a, ad);
     }
     var out = in;
@@ -215,12 +220,35 @@ fn checkPorts(m: *Maker) !void {
     m.errors += said.errors;
 }
 
+/// The messages of the build check of the effect modules (jsfx.zig), and, for a wasm that calls
+/// them, their files (`Input.effects`).
+fn effectModules(m: *Maker) !void {
+    const said = try jsfxm.check(m.a, m.io, m.in.app_dir, m.in.web.path);
+    try m.out.appendSlice(m.a, said.text);
+    m.errors += said.errors;
+    if (said.errors > 0 or said.modules.len == 0 or std.mem.indexOf(u8, m.in.wasm, effects_mark) == null) return;
+    if (addonOf(m.in.platform, "effects") == null) try m.fail(said.modules[0].file, "JS PLATFORM", "The web platform of this app has no effects.js, which runs JS effects. Use a newer release of the platform.", .{});
+    const effects = try m.a.alloc(Component, said.modules.len);
+    for (said.modules, effects) |x, *c| c.* = .{ .name = x.name, .mark = "", .file = x.file, .text = x.text };
+    m.in.effects = effects;
+}
+
+/// Add the files of `modules` to the sources that `boink dev` watches.
+fn watchFiles(m: *Maker, modules: []const Component) !void {
+    var all: bundlem.Names = .{};
+    for (m.sources) |f| try all.add(m.a, f);
+    for (modules) |c| try all.add(m.a, c.file);
+    m.sources = all.sorted();
+}
+
 /// Run esbuild on `modules` (bundle.zig), all of them, so that a file that two of them import is
-/// in the site one time. Null after an error, which `m` has.
-fn bundled(m: *Maker, modules: []const Component, mode: bundlem.Mode) !?bundlem.Made {
-    const names = try m.a.alloc([]const u8, modules.len);
-    for (modules, names) |c, *n| n.* = c.file;
-    const b = try bundlem.run(m.a, m.io, .{ .app_dir = m.in.app_dir, .name = m.in.name, .files = names, .mode = mode, .npm = m.in.build_npm });
+/// in the site one time. The last `effects` modules go to `fx/`. Null after an error, which `m` has.
+fn bundled(m: *Maker, modules: []const Component, effects: usize, mode: bundlem.Mode) !?bundlem.Made {
+    const names = try m.a.alloc([]const u8, modules.len - effects);
+    for (modules[0..names.len], names) |c, *n| n.* = c.file;
+    const fx = try m.a.alloc(bundlem.Fx, effects);
+    for (modules[names.len..], fx) |c, *e| e.* = .{ .name = c.name, .file = c.file };
+    const b = try bundlem.run(m.a, m.io, .{ .app_dir = m.in.app_dir, .name = m.in.name, .files = names, .fx = fx, .mode = mode, .npm = m.in.build_npm });
     try m.out.appendSlice(m.a, b.messages);
     m.errors += b.errors;
     m.sources = b.sources;
@@ -238,26 +266,31 @@ fn licensesOf(m: *Maker) !?[]const u8 {
     return l.text;
 }
 
-/// Put the component files and the ports file into the site and set their URLs. A file that imports
-/// nothing goes in as it is, so an app with only such files needs no esbuild.
+/// Put the component files, the ports file and the effect modules (in `fx/`) into the site and
+/// set their URLs. A file that imports nothing goes in as it is, so an app with only such files
+/// needs no esbuild.
 fn placeComponents(m: *Maker) !void {
     const a = m.a;
     const dir = if (m.in.dev) dev_js_dir else boink_dir;
-    const modules = try appModules(a, m.in);
+    const app = try appModules(a, m.in);
+    const modules = try std.mem.concat(a, Component, &.{ app, m.in.effects });
     defer {
         m.in.components = modules[0..m.in.components.len];
-        if (m.in.ports != null) m.in.ports = modules[modules.len - 1];
+        if (m.in.ports != null) m.in.ports = modules[app.len - 1];
+        m.in.effects = modules[app.len..];
     }
     if (!try needsBundle(a, modules)) {
-        for (modules) |*c| {
+        for (modules, 0..) |*c, k| {
             const place: jsfilem.Place = .{ .key = c.key, .name = c.name };
-            const name = if (m.in.dev) try std.fmt.allocPrint(a, "{s}.js", .{try jsfilem.devStem(a, place)}) else try hashed(a, try jsfilem.siteStem(a, place), c.text, "js");
+            const file = if (m.in.dev) try std.fmt.allocPrint(a, "{s}.js", .{try jsfilem.devStem(a, place)}) else try hashed(a, try jsfilem.siteStem(a, place), c.text, "js");
+            const name = if (k < app.len) file else try std.fmt.allocPrint(a, "fx/{s}", .{file});
             c.js = try componentUrl(m, name, c.text);
             try m.put(try std.fmt.allocPrint(a, "{s}/{s}", .{ dir, name }), c.text, "");
         }
+        try watchFiles(m, modules[app.len..]);
         return;
     }
-    const b = try bundled(m, modules, if (m.in.dev) .dev else .site) orelse return;
+    const b = try bundled(m, modules, modules.len - app.len, if (m.in.dev) .dev else .site) orelse return;
     for (b.files) |f| try m.put(try std.fmt.allocPrint(a, "{s}/{s}", .{ dir, f.path }), f.data, "");
     for (modules, b.entries) |*c, e| {
         c.js = try componentUrl(m, e.js, dataOf(b.files, e.js));
@@ -333,6 +366,8 @@ pub const Input = struct {
     components: []const Component = &.{},
     /// `ports.js` or `ports.ts` of the app (`usedAddons`): the boot gives it to `mount`.
     ports: ?Component = null,
+    /// The JS files of the effect modules, for a wasm that calls them (`effectModules`).
+    effects: []const Component = &.{},
     /// The files of npm packages that the templates name (pkgfile.zig). Null: none, or `Web.single`,
     /// whose templates have the files themselves.
     npm: ?*pkgfilem.Store = null,
@@ -490,6 +525,7 @@ pub fn checkWww(a: Allocator, io: Io, app_dir: []const u8) !pkgfilem.Store.Messa
 pub fn make(a: Allocator, io: Io, all: Input) !Made {
     var m: Maker = try .of(a, io, try usedAddons(a, io, all), .site);
     try checkPorts(&m);
+    try effectModules(&m);
     try placeComponents(&m);
     const in = m.in;
     const rel = in.statics == null and std.mem.eql(u8, in.web.base, "/");
@@ -862,8 +898,9 @@ fn bootText(a: Allocator, in: Input, prefix: []const u8, rel: bool, runtime_name
     try o.print(a, "import {{ mount }} from '{s}{s}';\n", .{ here, runtime_name });
     if (in.ports) |p| {
         try o.print(a, "import * as ports from '{s}{s}';\n", .{ here, p.js });
-        if (p.css) |css| try o.print(a, "document.head.append(Object.assign(document.createElement('link'), {{ rel: 'stylesheet', href: new URL('{s}{s}', import.meta.url) }}));\n", .{ here, css });
+        if (p.css) |css| try cssLink(a, &o, here, css);
     }
+    for (in.effects) |c| if (c.css) |css| try cssLink(a, &o, here, css);
     if (in.exported) |x| {
         try o.appendSlice(a, "const root = document.getElementById('app');\n");
         // ` 404` after the history index: the host has no file for this URL (`exportm.lost_mark`,
@@ -904,6 +941,7 @@ fn bootText(a: Allocator, in: Input, prefix: []const u8, rel: bool, runtime_name
         , .{url});
     }
     try o.print(a, "  check: {s},\n", .{if (in.check) "true" else "false"});
+    try fxOption(a, &o, in, here, rel);
     try mountOptions(a, &o, in);
     // `<base>:`; the same for every build of the app, whatever the hashes of the files.
     try o.print(a, "  storagePrefix: '{s}:',\n", .{if (hash) "/" else in.web.base});
@@ -918,6 +956,21 @@ fn bootText(a: Allocator, in: Input, prefix: []const u8, rel: bool, runtime_name
     try o.appendSlice(a, "});\n");
     if (js) |k| try startJs(a, &o, in, here, addons[k].text);
     return o.items;
+}
+
+fn cssLink(a: Allocator, o: *std.ArrayList(u8), here: []const u8, css: []const u8) !void {
+    try o.print(a, "document.head.append(Object.assign(document.createElement('link'), {{ rel: 'stylesheet', href: new URL('{s}{s}', import.meta.url) }}));\n", .{ here, css });
+}
+
+/// The option `fx` of `mount`: the URL of each effect module, which the runtime imports at its
+/// first call. A module's CSS is in the page from the start.
+fn fxOption(a: Allocator, o: *std.ArrayList(u8), in: Input, here: []const u8, rel: bool) !void {
+    if (in.effects.len == 0) return;
+    try o.appendSlice(a, "  fx: {\n");
+    for (in.effects) |c| {
+        if (rel) try o.print(a, "    '{s}': new URL('{s}{s}', import.meta.url).href,\n", .{ c.name, here, c.js }) else try o.print(a, "    '{s}': '{s}{s}',\n", .{ c.name, here, c.js });
+    }
+    try o.appendSlice(a, "  },\n");
 }
 
 /// The options of `mount` that a site has only in some builds. `warn`: the runtime tells of a
@@ -1134,11 +1187,13 @@ pub fn makeSingle(a: Allocator, io: Io, all: Input) !Made {
         if (try stripExports(&m, file, ad.text)) |s| try adds.append(a, s);
     }
     try checkPorts(&m);
+    try effectModules(&m);
+    for (m.in.effects) |c| try m.fail(c.file, "JS SINGLE", "`{s}` cannot go into the one file: JS effects need `Web.site`.", .{c.file});
     var bodies: std.ArrayList([]const u8) = .empty;
     var bundle: ?bundlem.Made = null;
     const modules = try appModules(a, in);
     if (try needsBundle(a, modules)) {
-        bundle = try bundled(&m, modules, .single);
+        bundle = try bundled(&m, modules, 0, .single);
         for (modules) |c| try bodies.append(a, try std.fmt.allocPrint(a, "return " ++ bundlem.single_name ++ ".{s}();\n", .{try bundlem.singleId(a, c.file)}));
     } else for (modules, 0..) |c, k| {
         var named: std.ArrayList([]const u8) = .empty;
@@ -2024,4 +2079,52 @@ test "site write: another output directory keeps its files and the user's, and t
     try std.testing.expectEqualStrings("b.html", (try write(a, io, root, "dist", manifest, &site)).?);
     // Only once: the next build knows only its own files.
     try std.testing.expect(try write(a, io, root, "dist/", manifest, &site) == null);
+}
+
+test "site: effects: the `fx` table and effects.js only with the mark of core Js; not in one file; a check error stops the site" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "Pdf.roc", .data = "import core.Js\nt = Js.call(\"Pdf.text\")\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "Pdf.js", .data = "export function text() {}\n" });
+    var in = testIn(null, .{});
+    in.app_dir = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    in.platform = .{ .runtime = "export async function mount(o) {\n  return o;\n}\n", .addons = &.{.{ .name = "effects", .text = "export function effects() {}\n" }} };
+
+    const plain = try make(a, io, in);
+    try std.testing.expectEqual(@as(u32, 0), plain.errors);
+    try std.testing.expect(std.mem.indexOf(u8, try listOf(a, plain.files), "_boink/effects.") == null);
+    try std.testing.expect(std.mem.indexOf(u8, try listOf(a, plain.files), "_boink/fx/") == null);
+    try std.testing.expect(std.mem.indexOf(u8, fileOf(plain.files, "_boink/boot.js"), "fx") == null);
+
+    in.wasm = "wasm boink:core.Js\t bytes";
+    const used = try make(a, io, in);
+    const boot = fileOf(used.files, "_boink/boot.js");
+    try std.testing.expect(std.mem.indexOf(u8, try listOf(a, used.files), "_boink/fx/Pdf.") != null);
+    try std.testing.expect(std.mem.indexOf(u8, boot, "  fx: {\n    'Pdf': new URL('./fx/Pdf.") != null);
+    try std.testing.expect(std.mem.indexOf(u8, boot, "effects: () => import('./effects.") != null);
+    try std.testing.expectEqual(@as(usize, 1), used.sources.len);
+
+    in.dev = true;
+    const dev = try make(a, io, in);
+    try std.testing.expectEqualStrings("export function text() {}\n", fileOf(dev.files, "_boink/js/fx/Pdf.js"));
+    try std.testing.expect(std.mem.indexOf(u8, fileOf(dev.files, "_boink/boot.js"), "'Pdf': new URL('./js/fx/Pdf.js?v=") != null);
+    in.dev = false;
+
+    var single = in;
+    single.web = .{ .shape = .single, .path = "app.html" };
+    try std.testing.expect(std.mem.indexOf(u8, (try makeSingle(a, io, single)).messages, "JS SINGLE") != null);
+
+    var no_addon = in;
+    no_addon.platform.addons = &.{};
+    try std.testing.expect(std.mem.indexOf(u8, (try make(a, io, no_addon)).messages, "has no effects.js") != null);
+
+    try tmp.dir.writeFile(io, .{ .sub_path = "Pdf.js", .data = "export function other() {}\n" });
+    const bad = try make(a, io, in);
+    try std.testing.expectEqual(@as(u32, 1), bad.errors);
+    try std.testing.expectEqual(@as(usize, 0), bad.files.len);
+    try std.testing.expect(std.mem.indexOf(u8, bad.messages, "JS EFFECT EXPORT") != null);
 }

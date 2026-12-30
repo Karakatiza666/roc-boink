@@ -59,9 +59,10 @@
 //!   `boink_engine_clipboard_done`: then the task waits as for a save), the ranges of kind 81
 //!   (`ALG\tSTART\tLEN`) and of `boink-file`. Media kinds 160 to 179 answer status 3.
 //! - **System services** (design 0010): open and environment (45, 47; `svc_desktop.zig`),
-//!   child processes (50 to 56; `svc_io.zig`), and kinds 180 to 226 (`svc_desktop.zig`,
-//!   `svc_folders.zig`, `svc_region.zig`, `svc_sqlite.zig`), status 3 now; TCP and TLS (210 to
-//!   213, `svc_tcp.zig` on hostlib/net).
+//!   child processes (50 to 56; `svc_io.zig`), folders, remembered files and app files (190 to
+//!   198; `svc_folders.zig`), TCP and TLS (210 to 213; `svc_tcp.zig` on hostlib/net), and the
+//!   other kinds of 180 to 209 (`svc_desktop.zig`, `svc_region.zig`), status 3 now; SQLite
+//!   (220 to 226) is `svc_sqlite.zig`, on macOS and the Linux test host.
 //! - **Not here** (later steps): spawn, join, first and scopes (`Task` module), R9
 //!   snapshots of a freed block's model (a canceled task that reads through a block
 //!   that went reads the model now).
@@ -85,6 +86,7 @@ const sched_mod = @import("sched");
 const engine = @import("root.zig");
 const adapter = @import("adapter.zig");
 const workers = @import("workers.zig");
+const conn_ids = @import("conn_ids.zig");
 const svc_desktop = @import("svc_desktop.zig");
 const svc_folders = @import("svc_folders.zig");
 const svc_region = @import("svc_region.zig");
@@ -244,12 +246,6 @@ pub fn init() void {
     jobs.init(.{ .gpa = gpa, .run = &engine.runJob, .drop = &engine.JobGlue.drop, .wake = if (TRACE) null else &jobWake, .clock = &clockNs, .notify = &jobNotify, .note = if (TRACE) &workNote else null, .fatal = &guard.fatal });
 }
 
-/// A scope ended (`sched.release_conn`): a TCP connection, else a child process.
-fn releaseConn(t: *S.Task, id: u64) void {
-    if (id & svc_tcp.CONN_BIT != 0) return svc_tcp.release(id & ~svc_tcp.CONN_BIT);
-    svc_io.release(t, id);
-}
-
 /// Cancel every task, run them until they end (their defers apply), drop the rest.
 pub fn deinit() void {
     if (!ON) return;
@@ -257,6 +253,7 @@ pub fn deinit() void {
     var turns: usize = 0;
     while (sched.runnable() > 0 and turns < MAX_TURNS) : (turns += 1) _ = sched.turn();
     if (svc_io.on) svc_tcp.deinit();
+    svc_sqlite.deinit();
     if (svc_io.on) svc_io.deinit();
     workers.deinit();
     jobs.deinit();
@@ -335,7 +332,7 @@ fn infoOf(t: *S.Task) *Info {
     return @ptrCast(@alignCast(t.info.?));
 }
 
-fn current() ?*Info {
+pub fn current() ?*Info {
     const t = sched.current orelse return null;
     return if (t.info) |p| @ptrCast(@alignCast(p)) else null;
 }
@@ -352,6 +349,7 @@ fn onCancel(t: *S.Task, why: []const u8) void {
     // Its worker jobs go with it (M18 and `core.Worker`: `on_cancel`).
     workers.askerGone(t.id);
     jobs.askerGone(t.id);
+    svc_sqlite.release(t.id);
 }
 
 fn findKey(anchor: Handle, key: []const u8) ?usize {
@@ -390,6 +388,17 @@ fn onFree(bh: Handle) void {
     }
 }
 
+/// A scope ended (`sched.release_conn`): its database or TCP connection closes, or its
+/// child process is killed.
+fn releaseConn(t: *S.Task, conn: u64) void {
+    const held = conn_ids.split(conn);
+    switch (held.owner) {
+        .child => svc_io.release(t, held.id),
+        .database => svc_sqlite.close(held.id),
+        .tcp => svc_tcp.release(held.id),
+    }
+}
+
 fn onEnd(t: *S.Task) void {
     const i = infoOf(t);
     t.info = null;
@@ -397,6 +406,7 @@ fn onEnd(t: *S.Task) void {
     jobs.askerGone(t.id);
     if (svc_io.on) svc_io.taskEnded(t.id);
     if (svc_io.on) svc_tcp.taskEnded(t.id);
+    svc_sqlite.release(t.id);
     // Its `Task` GPU resources go (design 6.3).
     if (gpu_on) gpuEndScope(t.id);
     if (locks.releaseTask(i.serial) > 0) note("t{d} locks released (task end)", .{i.serial});
@@ -803,7 +813,7 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
         190...199 => return svc_folders.call(kind, num, text, body),
         200...209 => return svc_region.call(kind, num, text, body),
         210...219 => return svc_tcp.call(i, kind, num, text, body),
-        220...226 => return svc_sqlite.call(kind, num, text, body),
+        220...226 => return svc_sqlite.call(i, kind, num, text, body),
         // GPU kinds of stage 1 (GPU14, GPU15): Android and macOS.
         // 136 `Gpu.submit!` and `Gpu.send!`, 137 `Gpu.limits!` and 138 `Gpu.wait!` go with them.
         120...131, 136...138 => return if (gpu_on) gpuCall(i, kind, num, text, body) else answer(3, 0, not_here),
@@ -832,6 +842,14 @@ fn stagedAnswer(i: *Info, kind: u32, text: []const u8) ?Answer {
     return waitStatus(false);
 }
 
+/// `$HOME/Library/Application Support/<$BOINK_APP_NAME or boink-app>` in `buf`; null without
+/// a home folder. The sandbox of macOS puts `HOME` in the app's container.
+pub fn appSupportDir(buf: []u8) ?[]const u8 {
+    const home = getenv("HOME") orelse return null;
+    const app = if (getenv("BOINK_APP_NAME")) |n| std.mem.span(n) else "boink-app";
+    return std.fmt.bufPrint(buf, "{s}/Library/Application Support/{s}", .{ std.mem.span(home), app }) catch null;
+}
+
 // Kind 78 (`io.exclusive!` takes a lock, ST10): the file `<dir>/<name>.lock` under `flock`, tried
 // every `Locks.POLL_MS` on the task's scheduler, so a canceled task stops waiting at once and
 // the main thread never blocks. `<dir>` (made with its missing parents) is `$BOINK_LOCK_DIR`, else
@@ -845,9 +863,9 @@ fn lockTake(i: *Info, name: []const u8) Answer {
         return waitStatus(false);
     }
     var buf: [1024]u8 = undefined;
-    const dir: ?[]const u8 = if (TRACE) null else if (getenv("BOINK_LOCK_DIR")) |d| std.mem.span(d) else if (!builtin.os.tag.isDarwin()) null else if (getenv("HOME")) |h| blk: {
-        const app = if (getenv("BOINK_APP_NAME")) |n| std.mem.span(n) else "boink-app";
-        break :blk std.fmt.bufPrint(&buf, "{s}/Library/Application Support/{s}/boink-locks", .{ std.mem.span(h), app }) catch null;
+    const dir: ?[]const u8 = if (TRACE) null else if (getenv("BOINK_LOCK_DIR")) |d| std.mem.span(d) else if (!builtin.os.tag.isDarwin()) null else if (appSupportDir(&buf)) |app_dir| blk: {
+        const sub = std.fmt.bufPrint(buf[app_dir.len..], "/boink-locks", .{}) catch break :blk null;
+        break :blk buf[0 .. app_dir.len + sub.len];
     } else null;
     while (true) {
         switch (locks.tryTake(dir, i.serial, name)) {
@@ -915,6 +933,7 @@ fn digest(alg: []const u8, bytes: []const u8) Answer {
 
 fn fileCall(kind: u32, num: u64, text: []const u8) Answer {
     const f = store.find(num) orelse return answer(4, 0, "");
+    if (f.folder and kind != 84) return answer(6, 0, "cannot read a folder");
     if (kind == 84) {
         const u = store.url(f);
         defer gpa.free(u);

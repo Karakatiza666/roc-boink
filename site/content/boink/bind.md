@@ -75,7 +75,7 @@ A handler for the same event on the control, such as `oninput` on a text input, 
 | Platform | Binds |
 |---|---|
 | [DVUI](/docs/dvui/templates) | `bind:value` (`text_input`, `text_area`, `slider` with `F64`), `bind:checked` (`checkbox`, `toggle`), `bind:selected` (`select`, `radio_group`, `tabs`) |
-| macOS | `bind:value` (`text-field`, `text-area`, `search-field`, `combo-box`, `slider`, `stepper`, `dropdown`, `segmented`), `bind:checked` (`checkbox`, `switch`), `bind:group` (`radio`, `checkbox`) |
+| macOS | `bind:value` (`text-field`, `text-area`, `search-field`, `combo-box`, `slider`, `stepper`, `dropdown`, `segmented`, `tabs`, `date-picker`, `time-picker`, `color-picker`), `bind:checked` (`checkbox`, `switch`), `bind:open` (`disclosure`), `bind:group` (`radio`, `checkbox`) |
 | [Phones](/docs/mobile/controls) | `bind:value` (`text-field`, `picker`, `slider`), `bind:checked` (`checkbox`, `switch`) |
 
 DVUI and phones have no `bind:group`.

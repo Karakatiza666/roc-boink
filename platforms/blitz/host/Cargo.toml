@@ -76,6 +76,8 @@ tungstenite = { version = "0.30", default-features = false, features = ["handsha
 # Call kind 16 (digest).
 sha1 = "0.10"
 sha2 = "0.10"
+# Call kind 4 (random bytes): the random source of the operating system.
+getrandom = "0.4"
 libc = "0.2"
 # The system clipboard in a window (headless runs use an in-memory one); no image support.
 arboard = { version = "3.6", default-features = false, features = ["wayland-data-control"] }

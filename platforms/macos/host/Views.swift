@@ -268,11 +268,25 @@ extension Host {
         case "ui-asset-image":
             view = Picture()  // Assets.swift
         case "ui-progress":
-            let bar = NSProgressIndicator()
-            bar.style = .bar
-            bar.isIndeterminate = false
-            bar.minValue = 0
-            view = bar
+            view = makeProgress(n)  // Groups.swift
+        case "ui-date-picker":
+            view = makePicker(showsDate: true)  // Pickers.swift
+        case "ui-time-picker":
+            view = makePicker(showsDate: false)
+        case "ui-color-picker":
+            view = makeColorPicker()
+        case "ui-tabs":
+            view = makeTabs()
+        case "ui-tab":
+            view = TabPage()
+        case "ui-group-box":
+            view = GroupBox()
+        case "ui-disclosure":
+            view = makeDisclosure(n)
+        case "ui-link":
+            view = makeLink()
+        case "ui-meter":
+            view = makeMeter()
         case "ui-shortcut":
             // Only its key handler matters; a hidden view takes no room in a stack.
             view = NSView()
@@ -356,6 +370,10 @@ extension Host {
         }
         // Switches, steppers and a slider's `step` (Choices.swift).
         if applyChoiceAttr(n, name, value) { return }
+        // Date, time and color pickers (Pickers.swift).
+        if applyPickerAttr(n, name, value) { return }
+        // Links, meters and spinners (Groups.swift).
+        if applyGroupAttr(n, name, value) { return }
         // A `secure={Bool}` field is a container (Fields.swift): the frame is the container's,
         // every other attribute is the field's in it.
         let view = ["width", "height", "squeeze"].contains(name) ? n.view : n.control
@@ -1061,6 +1079,7 @@ extension Host {
         for child in n.children where child.name != nil && child.name != Host.windowName {
             if layoutPass(child, &unsettled) { any = true }
         }
+        if let tabs = n.view as? TabsView { fitTabs(tabs, n) }
         if let stack = n.view as? NSStackView, (n.attrs["distribution"] ?? "gravity") == "gravity" {
             // A child that fills along the stack (a spacer, or a `fill`
             // width in a horizontal stack, height in a vertical one) takes
@@ -1091,6 +1110,18 @@ extension Host {
         case let overlay as Overlay:
             let kids = owner.children.filter { $0.name != nil }
             overlay.hold(kids.first.flatMap(shownView), kids.dropFirst().first.flatMap(shownView))
+        case let tabs as TabsView:
+            let pages = owner.children.compactMap { kid -> (title: String, view: NSView)? in
+                guard kid.name == "ui-tab", let view = shownView(kid) else { return nil }
+                return (kid.attrs["title"] ?? "", view)
+            }
+            tabs.show(pages, selected: owner.attrs["value"])
+        case let box as GroupBox:
+            box.hold(owner.children.first { $0.name != nil }.flatMap(shownView))
+        case let disclosure as DisclosureView:
+            disclosure.hold(owner.children.first { $0.name != nil }.flatMap(shownView))
+        case let link as LinkButton:
+            link.show(owner.textContent)
         case let button as NSButton where owner.name == "ui-button" || owner.name == "ui-file-button" || owner.name == "ui-radio":
             button.title = owner.textContent
             setTitleDisplay(button, owner.attrs["title-display"] ?? "visible")

@@ -19,6 +19,7 @@ Model : {
 	shown : Bool,
 	late : Bool,
 	n : U64,
+	ticked : U64,
 }
 
 init! : Str, Ctx(Model) => Model
@@ -30,6 +31,7 @@ init! = |_flags, _ctx| {
 	shown: Bool.True,
 	late: Bool.False,
 	n: 0,
+	ticked: 0,
 }
 </script>
 
@@ -56,6 +58,11 @@ init! = |_flags, _ctx| {
 		{/each}
 	</ul>
 	<Wrap bind:value={text} />
+	<p id="ticked">{ticked.to_str()}</p>
+	<div id="ev"><Echo label="ev" bind:small={small} ontick={|t, ctx| {
+		ctx.log!("tick ${t.to_str()}")
+		ticked = ticked + t
+	}}></Echo></div>
 	<div id="thrower"><Thrower n={n} bind:text={text}><p>fallback {n.to_str()}</p></Thrower></div>
 	<div id="named"><Named><p>named fallback</p></Named></div>
 	<Slow>slow</Slow>

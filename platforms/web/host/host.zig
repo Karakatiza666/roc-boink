@@ -121,7 +121,8 @@ const Web = struct {
     pub const gpa = lib.alloc.allocator;
 
     pub const output = compile.Output.html;
-    /// The ON op's handler word carries `|capture`, samples and `|lock` (EV2, `Handler.wire`).
+    /// The ON op's handler word carries `|capture`, samples, `|lock` and `|outside` (EV2,
+    /// `Handler.wire`).
     pub const pointer_flags = true;
     pub const gates = GATES;
     pub const sets = SETS;
@@ -228,7 +229,7 @@ const Web = struct {
         // The event alone: write labels may follow it in the op (W2).
         ops.pushNameBytes(hd.name);
         pushHandle(i);
-        // The index, with the modifiers in its top five bits (JF4, EV2, `Handler.wire`).
+        // The index, with the modifiers in its top six bits (JF4, EV2, `Handler.wire`).
         ops.push(hd.wire(k));
     }
     pub inline fn sub(i: u32, sb: *const E.Compiler.Sub, k: u32) void {

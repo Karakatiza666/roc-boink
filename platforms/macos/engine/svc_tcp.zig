@@ -10,6 +10,9 @@ const engine = @import("root.zig");
 const tasks = @import("tasks.zig");
 const svc_io = @import("svc_io.zig");
 const spec_host = @import("spec_host.zig");
+const conn_ids = @import("conn_ids.zig");
+const sched_mod = @import("sched");
+const hostio = @import("hostio");
 
 const on = svc_io.on;
 const TRACE = @hasDecl(@import("root"), "boink_test_entries");
@@ -18,10 +21,6 @@ const Answer = tasks.Answer;
 const answer = tasks.answer;
 const answerBytes = tasks.answerBytes;
 const gpa = engine.heap;
-
-/// The bit that marks a connection of this file among the ids of `sched.addConn`; the others
-/// are the children of `svc_io.zig`.
-pub const CONN_BIT: u64 = 1 << 63;
 
 var service: tcp.Service = undefined;
 var started = false;
@@ -47,7 +46,7 @@ pub fn release(id: u64) void {
 }
 
 /// A task ended: drop its requests.
-pub fn taskEnded(task: svc_io.TaskId) void {
+pub fn taskEnded(task: sched_mod.TaskId) void {
     if (started) service.release(task);
 }
 
@@ -76,13 +75,12 @@ fn connect(i: *tasks.Info, num: u64, text: []const u8) Answer {
     const waiter = svc_io.beginWait(i) orelse return answer(2, 0, "");
     const id = s.connect(waiter, .{ .host = host, .port = port, .tls = tls, .timeout_ms = timeout_ms });
     // Owned from now on, so a canceled or abandoned connect is closed with its scope.
-    if (id != 0) tasks.sched.addConn(id | CONN_BIT);
-    const reply = svc_io.awaitCompletion(waiter);
-    if (reply.canceled) {
+    if (id != 0) tasks.sched.addConn(conn_ids.join(.tcp, id));
+    const done = svc_io.endWait(i, waiter) orelse {
         s.close(null, id);
         return answer(2, 0, "");
-    }
-    return take(i, reply.done);
+    };
+    return take(i, done);
 }
 
 /// A test run records the connect, and serves the port that `host-answer "tcp-server"` names.
@@ -105,12 +103,11 @@ fn transfer(i: *tasks.Info, kind: u32, id: u64, text: []const u8, body: []const 
     } else if (std.mem.eql(u8, text, "line")) {
         s.readLine(waiter, id);
     } else s.read(waiter, id);
-    const reply = svc_io.awaitCompletion(waiter);
-    if (reply.canceled) {
+    const done = svc_io.endWait(i, waiter) orelse {
         s.cancel(id, waiter);
         return answer(2, 0, "");
-    }
-    return take(i, reply.done);
+    };
+    return take(i, done);
 }
 
 /// Kind 213: the queued bytes go out first.
@@ -118,15 +115,13 @@ fn closeCall(i: *tasks.Info, id: u64) Answer {
     const s = start();
     const waiter = svc_io.beginWait(i) orelse return answer(2, 0, "");
     s.close(waiter, id);
-    const reply = svc_io.awaitCompletion(waiter);
-    if (reply.canceled) return answer(2, 0, "");
-    return take(i, reply.done);
+    const done = svc_io.endWait(i, waiter) orelse return answer(2, 0, "");
+    return take(i, done);
 }
 
 /// The Roc answer of `c`, which this frees.
-fn take(i: *tasks.Info, c: ?*svc_io.Completion) Answer {
-    const done = c orelse tasks.guard.fatal("tasks: a TCP wait ended without its answer");
-    defer svc_io.completions().destroy(done);
+fn take(i: *tasks.Info, done: *hostio.completion.Completion) Answer {
+    defer svc_io.destroy(done);
     tasks.note("t{d} tcp {d}", .{ i.serial, done.status });
     return answerBytes(done.status, done.num, done.text, done.body);
 }

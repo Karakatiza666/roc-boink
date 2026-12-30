@@ -29,10 +29,10 @@ The root is one element, usually a stack. There is no `<window>` element, becaus
 
 | Group | Elements |
 |---|---|
-| Layout | `vstack`, `hstack`, `form`, `box`, `scroll`, `divider`, `spacer`, `overlay` |
+| Layout | `vstack`, `hstack`, `form`, `box`, `group-box`, `disclosure`, `tabs`, `tab`, `scroll`, `divider`, `spacer`, `overlay` |
 | Lists | `list`, `row` |
 | Text and pictures | `text`, `image` (an SF Symbol), `asset-image` |
-| Controls | `button`, `text-field`, `text-area`, `search-field`, `combo-box`, `checkbox`, `radio`, `switch`, `stepper`, `slider`, `dropdown`, `segmented`, `progress` |
+| Controls | `button`, `link`, `text-field`, `text-area`, `search-field`, `combo-box`, `checkbox`, `radio`, `switch`, `stepper`, `slider`, `dropdown`, `segmented`, `date-picker`, `time-picker`, `color-picker`, `meter`, `progress` |
 | Files | `file-button`, `drop-zone` |
 | Other | `shortcut`, `hover`, `surface` (drawing), `gpu-surface` |
 
@@ -99,14 +99,76 @@ Each radio has a `value`, and `bind:group` writes the picked one, so `size` can 
 
 A `search-field` has an icon and a clear button. Return sends its `submit`, not the `submit` of a form around it. A `combo-box` takes any text, and `choices` complete what the user types. A pick from the list sends `input` and then `change`.
 
+### Link, meter and spinner
+
+```boink
+<link href="/settings">Settings</link>
+<link href="https://example.com/help">Help</link>
+<link onclick={|_| more = more + 1}>Show more</link>
+<meter min={0} max={100} value={disk} low={20} high={80} optimum={10} />
+<meter kind={Rating} max={5} value={stars} editable onchange={|v| stars = F64.from_str(v) ?? stars} />
+<progress spinner />
+```
+
+A `link` is a button that reads as a link. With an `href` from `/` it pushes that route. Another `href` opens with the system. Its `click` handler runs first.
+
+A `meter` takes the numbers of the web `meter` (`F64`). `optimum` decides which end is bad: under `low`, high levels get the warning colors, and over `high`, low levels do. `kind` is `Continuous` (the default), `Discrete`, `Rating` or `Relevancy`. With `editable` (`Rating` only), the user sets the level and the meter sends `change`.
+
+`<progress spinner />` is a turning ring. With a `value`, it is a ring that fills.
+
+### Group box and disclosure
+
+```boink
+<group-box title="Network">
+	<vstack>...</vstack>
+</group-box>
+<disclosure title="Advanced" bind:open={advanced}>
+	<vstack>...</vstack>
+</disclosure>
+```
+
+Each holds one element. A `group-box` draws a box with a title. A `disclosure` shows its title beside a triangle, and its content while it is open. The content stays mounted while it is closed. A click on the triangle sends `toggle` with a `Bool` (`ontoggle={|open| ...}`).
+
+### Tabs
+
+```boink
+<tabs bind:value={page}>
+	<tab title="General"><vstack>...</vstack></tab>
+	<tab title="Advanced"><vstack>...</vstack></tab>
+</tabs>
+```
+
+`value` is the title of the selected tab, and `change` sends the title that the user picks. Each `tab` holds one element, and a `tab` is only a child of `tabs`. Every page stays mounted. For a page that costs much, put its content in `{#if page == "Advanced"}`.
+
+### Date, time and color
+
+```boink
+<date-picker bind:value={day} min="2026-01-01" look={Calendar} />
+<time-picker bind:value={at} seconds />
+<color-picker bind:value={color} />
+```
+
+Each value is the text of the web `input` of the same kind, so the same model works on both.
+
+| Element | Value | Attributes |
+|---|---|---|
+| `date-picker` | `YYYY-MM-DD` | `min`, `max`, `look={Field}` (the default) or `look={Calendar}` |
+| `time-picker` | `HH:MM`, with `seconds` `HH:MM:SS` | `min`, `max`, `seconds` |
+| `color-picker` | `#rrggbb`, with `alpha` `#rrggbbaa` | `alpha` |
+
+A picker sends `change` with the new value. A value that does not read changes nothing on the screen, and the host logs it once. A date is a calendar date, so the pickers do not use a time zone.
+
 ## Binds
 
 | Bind | Elements | Type of the field |
 |---|---|---|
 | `bind:value` | `text-field`, `text-area`, `search-field`, `combo-box` | `Str` |
 | `bind:value` | `slider`, `stepper` | A number type |
+| `bind:value` | `date-picker`, `time-picker`, `color-picker` | `Str`, the value text |
+| `bind:value` | `tabs` | `Str`, the title of the tab |
 | `bind:value` | `dropdown`, `segmented` | `Str`, the title. With `values={list}` beside `choices`, another type |
 | `bind:checked` | `checkbox`, `switch` | `Bool` |
+| `bind:open` | `disclosure` | `Bool` |
 | `bind:group` | `radio` | The type of `value` |
 | `bind:group` | `checkbox` | A `List` of the type of `value` |
 

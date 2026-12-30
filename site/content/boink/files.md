@@ -1,0 +1,78 @@
+---
+description: "Folders, remembered files and app files with core.Files: list and write in a folder, keep access over launches, show and open files."
+---
+
+`core.Files` works with folders, with files that the app keeps access to, and with files that the app makes. Every call runs in a [task](/docs/boink/tasks) and takes its `io`.
+
+A file or a folder is a handle: the `U32` id of a picked file (`Io.FileInfo.id`). The calls for picked files, such as `io.read_file!` and `io.release_file!`, work on it. No call takes a path of the system.
+
+## Folders
+
+```roc
+import core.Files
+
+export! = |io, report| {
+	dir = Files.pick_folder!(io)?
+	Files.make_folder_in!(io, dir, "reports")?
+	Files.write_in!(io, dir, "reports/today.txt", report)?
+	entries = Files.list!(io, dir)?
+	io.write!(|m| { ..m, entries })
+	Ok({})
+}
+```
+
+| Call | What it does |
+|---|---|
+| `Files.pick_folder!(io)` | Asks the user for a folder. `Dismissed` when the user closes the panel |
+| `Files.list!(io, dir)` | The entries of `dir`: `name`, `kind` (`File` or `Folder`), `size` in bytes and `modified_ms` since the epoch |
+| `Files.file_in!(io, dir, path)` | A handle of a file in the folder |
+| `Files.folder_in!(io, dir, path)` | A folder in the folder |
+| `Files.write_in!(io, dir, path, bytes)` | Writes a file. The write is atomic: a failure or a cancel keeps the old file |
+| `Files.delete_in!(io, dir, path)` | Deletes a file, a link or an empty folder |
+| `Files.make_folder_in!(io, dir, path)` | Makes a folder and its missing parents |
+
+A `path` is relative to the folder, with `/` between the names. A path with `..`, a leading `/` or a NUL is `Denied`. A symbolic link that leads out of the folder is `Denied` too, and `list!` leaves it out. So the app cannot leave the folder.
+
+`Files.folder(id)` gives the folder of a handle, and `Files.id(dir)` gives the handle of a folder.
+
+## Keep access over launches
+
+A handle ends when the app quits. `Files.remember!(io, id)` gives a token that you can [store](/docs/boink/storage). At the next launch, `Files.recall!(io, token)` gives a new handle: `{ id, name, moved }`. `moved` is true when the file was moved or renamed. A token that the host does not know is `Forgotten`. `Files.forget!(io, token)` drops the access.
+
+For a remembered folder, use `Files.folder(id)`.
+
+## App files and the file manager
+
+| Call | What it does |
+|---|---|
+| `Files.make!(io, name, bytes)` | Makes a file of the app, in its caches, and gives its handle. `name` is a file name, not a path |
+| `Files.reveal!(io, id)` | Shows the file in the file manager |
+| `Files.preview!(io, id)` | Shows a preview of the file (Quick Look on MacOS) |
+| `Files.open!(io, id)` | Opens the file in its default app |
+
+## Paste data
+
+`Files.pasted(event)` reads the data of a paste event and gives `Files.Pasted`: `Files({ files, refused })`, `Text(text)`, or `TooLarge` for a text over 1 MiB.
+
+## Errors
+
+| Error | Meaning |
+|---|---|
+| `Dismissed` | The user closed the panel |
+| `Gone` | The handle was released, or the file is not there |
+| `Denied(why)` | The path leaves the folder, or the system refuses |
+| `NotGranted` | The app, or this `io`, may not use files |
+| `NotHere(why)` | This platform does not have the call |
+| `Failed(why)` | Another failure |
+| `Canceled` | The task was canceled |
+
+With [`grants`](/docs/boink/grants), every call needs `Grant.files`.
+
+## Where it works
+
+| Platform | `core.Files` |
+|---|---|
+| MacOS | folders (`pick_folder!` to `make_folder_in!`), `remember!`, `recall!`, `forget!` and `make!`. `reveal!`, `preview!` and `open!` give `NotHere` |
+| Web | not yet: the calls give `NotHere` |
+| Blitz and DVUI | no. Use the paths of `pf.File` |
+| iOS and Android | no |
