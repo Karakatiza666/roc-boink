@@ -161,10 +161,10 @@ expect apps_reply(["a/app.roc"]) == "{\"apps\":[\"a/app.roc\"],\"ok\":true}"
 macos_reply : MacBundle -> Str
 macos_reply = |m| {
 	p = m.parts()
-	Encoding.Json.to_str({ ok: Bool.True, texts: p.texts, documents: p.documents, plain_http: p.plain_http, dock_icon: p.dock_icon })
+	Encoding.Json.to_str({ ok: Bool.True, texts: p.texts, documents: p.documents, plain_http: p.plain_http, dock_icon: p.dock_icon, sandboxed: p.sandboxed, entitlements: p.entitlements })
 }
 
-expect macos_reply(MacBundle.none.name("A")) == "{\"dock_icon\":true,\"documents\":[],\"ok\":true,\"plain_http\":[],\"texts\":[{\"key\":\"name\",\"value\":\"A\"}]}"
+expect macos_reply(MacBundle.none.name("A")) == "{\"dock_icon\":true,\"documents\":[],\"entitlements\":[],\"ok\":true,\"plain_http\":[],\"sandboxed\":false,\"texts\":[{\"key\":\"name\",\"value\":\"A\"}]}"
 
 ## `configure` of every plugin of the list, in order: the reply, and the started plugins.
 ## The first plugin whose `configure` fails stops it.

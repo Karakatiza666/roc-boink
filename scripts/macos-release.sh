@@ -861,6 +861,31 @@ deeplink() {
 }
 
 # `boink bundle` on the Mac: what tests/boink/macos_bundle checks with stand-ins, with the real tools.
+# A copy of About with `sandbox` in its Build.roc: the entitlements of the signature, a launch in
+# the sandbox, and the stop of the host after a signature that lost them.
+bundle_sandboxed() { # dir
+	local dir=$1 src=$ROOT/examples/macos/sandboxed-check b=Sandboxed.app code=0
+	rm -rf "${src:?}"
+	cp -R "$ROOT/examples/macos/about" "$src"
+	printf '%s\n' \
+		'app [build] { pf: platform "../../../platforms/plugin/main.roc", plugin: "../../../packages/plugin/main.roc" }' \
+		'import plugin.Build' 'import plugin.MacBundle' \
+		'build : Build' 'build = Build.{ macos: MacBundle.none.sandbox([Network]) }' > "$src/Build.roc"
+	(cd "$dir" && "$ROOT/zig-out/bin/boink" bundle --roc="${ROC:-$ROOT/tools/roc/roc}" --name=Sandboxed "$src/app.roc")
+	code=$?
+	rm -rf "${src:?}"
+	[ $code = 0 ] || { wrong "bundle-cli: the sandboxed bundle failed"; return 1; }
+	codesign -d --entitlements - --xml "$dir/$b" 2> /dev/null | grep -q 'com.apple.security.network.client' ||
+		wrong "bundle-cli: the signature has not the entitlement"
+	smoke sandboxed "$dir/$b" || bad=1
+	codesign --force --sign - "$dir/$b" || { wrong "bundle-cli: cannot sign again"; return 1; }
+	# BOINK_STEPS: a driven run shows no alert.
+	code=0
+	BOINK_STEPS=none "$dir/$b/Contents/MacOS/Sandboxed" 2> "$dir/sandbox.err" || code=$?
+	[ $code = 1 ] && grep -q 'asks for the App Sandbox' "$dir/sandbox.err" ||
+		wrong "bundle-cli: the app without its sandbox did not stop (exit $code)"
+}
+
 bundle_cli() {
 	local dir=$ROOT/$REL/bundle-cli src=$ROOT/examples/macos/about b=About.app pass
 	bad=0
@@ -881,6 +906,7 @@ bundle_cli() {
 	[ -z "$(find . -maxdepth 1 -name '.*.partial-*')" ] || wrong "bundle-cli: a .partial directory is left"
 	cd "$ROOT" || return 1
 	smoke about "$dir/$b" || bad=1
+	bundle_sandboxed "$dir" || bad=1
 	[ $bad = 0 ] && note "- bundle-cli: pass"
 	return $bad
 }

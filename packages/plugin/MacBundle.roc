@@ -9,17 +9,22 @@
 ## 	.version("1.2.0", "7")
 ## 	.document_types([{ name: "Plain text", types: ["public.plain-text"], extensions: ["txt"], role: Editor, rank: Alternate }])
 ## 	.plain_http(["printer.local"])
+## 	.sandbox([Network, PickedFiles])
 ## ```
 MacBundle :: {
 	texts : List({ key : Str, value : Str }),
 	documents : List({ name : Str, types : List(Str), extensions : List(Str), role : [Viewer, Editor], rank : [Alternate, Default, Owner] }),
 	hosts : List(Str),
 	dock : Bool,
+	sandboxed : [No, Yes(List(MacBundle.Entitlement))],
 }.{
+
+	## What the App Sandbox lets the app do (`sandbox`).
+	Entitlement : [Network, Server, PickedFiles, PickedFilesReadOnly, Downloads, RememberedFiles, Printing, Camera, Microphone]
 
 	## Nothing is set.
 	none : MacBundle
-	none = { texts: [], documents: [], hosts: [], dock: Bool.True }
+	none = { texts: [], documents: [], hosts: [], dock: Bool.True, sandboxed: No }
 
 	## The name of the `.app`, in the menu bar and of the program in it.
 	name : MacBundle, Str -> MacBundle
@@ -65,9 +70,14 @@ MacBundle :: {
 	dock_icon : MacBundle, Bool -> MacBundle
 	dock_icon = |m, v| { ..m, dock: v }
 
+	## Run the app in the App Sandbox with these entitlements. `sandbox([])` is the sandbox
+	## with no entitlement.
+	sandbox : MacBundle, List(Entitlement) -> MacBundle
+	sandbox = |m, v| { ..m, sandboxed: Yes(v) }
+
 	## The parts as text, for the plugin platform's `macos` reply. `texts` has one entry for each
 	## call of a text value, in the order of the last calls.
-	parts : MacBundle -> { texts : List({ key : Str, value : Str }), documents : List({ name : Str, types : List(Str), extensions : List(Str), role : Str, rank : Str }), plain_http : List(Str), dock_icon : Bool }
+	parts : MacBundle -> { texts : List({ key : Str, value : Str }), documents : List({ name : Str, types : List(Str), extensions : List(Str), role : Str, rank : Str }), plain_http : List(Str), dock_icon : Bool, sandboxed : Bool, entitlements : List(Str) }
 	parts = |m| {
 		documents = m.documents.map(
 			|d| {
@@ -83,16 +93,36 @@ MacBundle :: {
 				{ name: d.name, types: d.types, extensions: d.extensions, role, rank }
 			},
 		)
-		{ texts: m.texts, documents, plain_http: m.hosts, dock_icon: m.dock }
+		(sandboxed, entitlements) = match m.sandboxed {
+			No => (Bool.False, [])
+			Yes(list) => (Bool.True, list.map(entitlement_name))
+		}
+		{ texts: m.texts, documents, plain_http: m.hosts, dock_icon: m.dock, sandboxed, entitlements }
 	}
+}
+
+## The tag as its name, which boink reads.
+entitlement_name : MacBundle.Entitlement -> Str
+entitlement_name = |e| match e {
+	Network => "Network"
+	Server => "Server"
+	PickedFiles => "PickedFiles"
+	PickedFilesReadOnly => "PickedFilesReadOnly"
+	Downloads => "Downloads"
+	RememberedFiles => "RememberedFiles"
+	Printing => "Printing"
+	Camera => "Camera"
+	Microphone => "Microphone"
 }
 
 put : List({ key : Str, value : Str }), Str, Str -> List({ key : Str, value : Str })
 put = |texts, key, value| texts.keep_if(|t| t.key != key).append({ key, value })
 
-expect MacBundle.none.parts() == { texts: [], documents: [], plain_http: [], dock_icon: Bool.True }
+expect MacBundle.none.parts() == { texts: [], documents: [], plain_http: [], dock_icon: Bool.True, sandboxed: Bool.False, entitlements: [] }
 expect MacBundle.none.name("A").id("b.c").name("B").parts().texts == [{ key: "id", value: "b.c" }, { key: "name", value: "B" }]
 expect MacBundle.none.version("1.2", "7").parts().texts == [{ key: "version", value: "1.2" }, { key: "build", value: "7" }]
 expect MacBundle.none.copyright("c").category("d").minimum_macos("16").language("de").url_scheme("n").parts().texts.len() == 5
-expect MacBundle.none.plain_http(["a.local"]).dock_icon(Bool.False).parts() == { texts: [], documents: [], plain_http: ["a.local"], dock_icon: Bool.False }
+expect MacBundle.none.plain_http(["a.local"]).dock_icon(Bool.False).parts() == { texts: [], documents: [], plain_http: ["a.local"], dock_icon: Bool.False, sandboxed: Bool.False, entitlements: [] }
 expect MacBundle.none.document_types([{ name: "T", types: ["image"], extensions: [], role: Viewer, rank: Owner }]).parts().documents == [{ name: "T", types: ["image"], extensions: [], role: "Viewer", rank: "Owner" }]
+expect MacBundle.none.sandbox([]).parts().sandboxed
+expect MacBundle.none.sandbox([Network, Camera]).parts().entitlements == ["Network", "Camera"]

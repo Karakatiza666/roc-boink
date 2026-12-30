@@ -26,6 +26,14 @@ const min_macos_major = 15;
 const min_macos = "15.0";
 const max_document_types = 16;
 const max_plain_http_hosts = 64;
+/// The start of `Info.plist` and of the entitlements file.
+const plist_head =
+    \\<?xml version="1.0" encoding="UTF-8"?>
+    \\<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+    \\<plist version="1.0">
+    \\<dict>
+    \\
+;
 
 const Options = struct {
     name: ?[]const u8 = null,
@@ -51,6 +59,8 @@ pub const Bundle = struct {
     document_types: []const DocumentType = &.{},
     plain_http: []const []const u8 = &.{},
     dock_icon: bool = true,
+    /// The entitlements of the App Sandbox; null: the app is not sandboxed.
+    sandbox: ?[]const Entitlement = null,
 
     /// The fields that hold a text.
     pub const text_fields = [_][]const u8{ "name", "id", "version", "build", "copyright", "category", "minimum_macos", "language", "url_scheme" };
@@ -64,6 +74,79 @@ pub const DocumentType = struct {
     role: []const u8,
     rank: []const u8,
 };
+
+/// `MacBundle.Entitlement` (packages/plugin/MacBundle.roc), with the same names.
+pub const Entitlement = enum {
+    Network,
+    Server,
+    PickedFiles,
+    PickedFilesReadOnly,
+    Downloads,
+    RememberedFiles,
+    Printing,
+    Camera,
+    Microphone,
+
+    fn key(e: Entitlement) []const u8 {
+        return switch (e) {
+            .Network => "com.apple.security.network.client",
+            .Server => "com.apple.security.network.server",
+            .PickedFiles => "com.apple.security.files.user-selected.read-write",
+            .PickedFilesReadOnly => "com.apple.security.files.user-selected.read-only",
+            .Downloads => "com.apple.security.files.downloads.read-write",
+            .RememberedFiles => "com.apple.security.files.bookmarks.app-scope",
+            .Printing => "com.apple.security.print",
+            .Camera => "com.apple.security.device.camera",
+            .Microphone => "com.apple.security.device.audio-input",
+        };
+    }
+};
+
+/// The entitlements that the grants of the built `program` need; null when the app has no
+/// grants, so there is nothing to check `sandbox` against. boink has no grants yet (design
+/// 0010 mac-services, step SV7, reads their marks in `program` here).
+fn grantEntitlements(program: []const u8) ?[]const Entitlement {
+    _ = program;
+    return null;
+}
+
+const EntitlementGap = struct { missing: ?Entitlement = null, unused: std.EnumSet(Entitlement) };
+
+/// `missing`: an entitlement that a grant needs and `listed` has not. `unused`: those of
+/// `listed` that no grant needs. `PickedFiles` also gives what `PickedFilesReadOnly` gives.
+fn entitlementGap(listed: []const Entitlement, needed: []const Entitlement) EntitlementGap {
+    var gap: EntitlementGap = .{ .unused = .empty };
+    for (listed) |e| gap.unused.insert(e);
+    for (needed) |e| {
+        const by: Entitlement = if (e == .PickedFilesReadOnly and std.mem.indexOfScalar(Entitlement, listed, e) == null) .PickedFiles else e;
+        if (std.mem.indexOfScalar(Entitlement, listed, by) == null) gap.missing = e else gap.unused.remove(by);
+    }
+    return gap;
+}
+
+/// Fail when the grants of the app need an entitlement that `sandbox` does not list, and warn
+/// for one that no grant needs.
+fn checkEntitlements(c: Ctx, listed: []const Entitlement, program: []const u8) !void {
+    const needed = grantEntitlements(program) orelse return;
+    var gap = entitlementGap(listed, needed);
+    if (gap.missing) |e| return c.fail(&.{ "a grant of the app needs ", @tagName(e), ": add it to `sandbox` of MacBundle in Build.roc" });
+    var unused = gap.unused.iterator();
+    while (unused.next()) |e|
+        try Io.File.stderr().writeStreamingAll(c.io, try std.mem.concat(c.a, u8, &.{ "boink: bundle: warning: no grant of the app needs ", @tagName(e), " of `sandbox`\n" }));
+}
+
+/// The entitlements file of `codesign` for a sandboxed app with `listed`.
+fn entitlementsPlist(a: std.mem.Allocator, listed: []const Entitlement) ![]const u8 {
+    var o: std.ArrayList(u8) = .empty;
+    try o.appendSlice(a, plist_head ++ "\t<key>com.apple.security.app-sandbox</key><true/>\n");
+    // In the order of the enum, and each once: a plist cannot hold a key twice.
+    for (std.enums.values(Entitlement)) |e| {
+        if (std.mem.indexOfScalar(Entitlement, listed, e) == null) continue;
+        for ([_][]const u8{ "\t<key>", e.key(), "</key><true/>\n" }) |part| try o.appendSlice(a, part);
+    }
+    try o.appendSlice(a, "</dict>\n</plist>\n");
+    return o.items;
+}
 
 /// A value of `Build.roc` that cannot be used: the builder `call` that set it, and why.
 pub const Problem = struct { call: []const u8, text: []const u8 };
@@ -272,7 +355,13 @@ fn bundle(c: Ctx, can_run: bool, app: []const u8, args: []const [:0]const u8) !u
         .scheme = o.@"url-scheme" orelse settings.url_scheme,
         .settings = settings,
     }) });
-    try sign(c, o.sign, top);
+    var entitlements: ?[]const u8 = null;
+    if (settings.sandbox) |listed| {
+        try checkEntitlements(c, listed, bytes);
+        entitlements = try c.join(&.{ work, "entitlements.plist" });
+        try cwd.writeFile(c.io, .{ .sub_path = entitlements.?, .data = try entitlementsPlist(c.a, listed) });
+    }
+    try sign(c, o.sign, top, entitlements);
     try replace(c, top, dest, try c.join(&.{ work, "old.app" }));
 
     const signature = if (std.mem.eql(u8, o.sign, "-")) "ad-hoc signature" else o.sign;
@@ -423,13 +512,7 @@ const Info = struct {
 /// and `scheme` are checked by the caller, as are the settings.
 fn infoPlist(a: std.mem.Allocator, info: Info) ![]const u8 {
     var o: std.ArrayList(u8) = .empty;
-    try o.appendSlice(a,
-        \\<?xml version="1.0" encoding="UTF-8"?>
-        \\<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-        \\<plist version="1.0">
-        \\<dict>
-        \\
-    );
+    try o.appendSlice(a, plist_head);
     const icon: ?[]const u8 = if (info.has_icon) "AppIcon" else null;
     for ([_]struct { []const u8, ?[]const u8 }{
         .{ "CFBundleExecutable", info.name },
@@ -452,6 +535,8 @@ fn infoPlist(a: std.mem.Allocator, info: Info) ![]const u8 {
     }
     try o.appendSlice(a, "\t<key>NSHighResolutionCapable</key><true/>\n\t" ++ mark ++ "<true/>\n");
     if (info.scheme) |s| try o.appendSlice(a, try urlscheme.plist(a, info.id, s));
+    // The host stops when it runs outside the sandbox that this key asks for (App.swift).
+    if (info.settings.sandbox != null) try o.appendSlice(a, "\t<key>BoinkSandbox</key><true/>\n");
     if (!info.settings.dock_icon) try o.appendSlice(a, "\t<key>LSUIElement</key><true/>\n");
     try appendDocumentTypes(a, &o, info.settings.document_types);
     try appendPlainHttp(a, &o, info.settings.plain_http);
@@ -569,7 +654,7 @@ fn placeGpu(c: Ctx, identity: []const u8, contents: []const u8) !void {
         const to = try c.join(&.{ if (is_notices) try c.join(&.{ contents, "Resources" }) else frameworks, file });
         cwd.rename(from, cwd, to, c.io) catch
             return c.fail(&.{ "the app uses core GpuDevice, but boink build gave no ", file, " (see its message above)" });
-        if (!is_notices) try sign(c, identity, to);
+        if (!is_notices) try sign(c, identity, to, null);
     }
 }
 
@@ -595,9 +680,14 @@ fn makeIcon(c: Ctx, png: []const u8, work: []const u8, resources: []const u8) !v
 
 /// Ad hoc for `-`. A real identity gets the hardened runtime and a secure timestamp, which
 /// notarization requires.
-fn sign(c: Ctx, identity: []const u8, path: []const u8) !void {
-    if (std.mem.eql(u8, identity, "-")) return c.tool(&.{ "codesign", "--force", "--sign", "-", path });
-    return c.tool(&.{ "codesign", "--force", "--options", "runtime", "--timestamp", "--sign", identity, path });
+fn sign(c: Ctx, identity: []const u8, path: []const u8, entitlements: ?[]const u8) !void {
+    var argv: std.ArrayList([]const u8) = .empty;
+    try argv.appendSlice(c.a, &.{ "codesign", "--force" });
+    if (!std.mem.eql(u8, identity, "-")) try argv.appendSlice(c.a, &.{ "--options", "runtime", "--timestamp" });
+    try argv.appendSlice(c.a, &.{ "--sign", identity });
+    if (entitlements) |file| try argv.appendSlice(c.a, &.{ "--entitlements", file });
+    try argv.append(c.a, path);
+    return c.tool(argv.items);
 }
 
 /// Rename the finished bundle `made` to `dest`; an earlier bundle goes to `old`.
@@ -743,4 +833,31 @@ test "bundle: Info.plist of the settings" {
     }) |part| try t.expect(std.mem.indexOf(u8, plist, part) != null);
     try t.expect(std.mem.indexOf(u8, plist, "CFBundleTypeExtensions") == null);
     try t.expectEqual(1, std.mem.count(u8, plist, "<key>a.local</key>"));
+}
+
+test "bundle: the entitlements file, and Info.plist of a sandboxed app" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const t = std.testing;
+    try t.expectEqualStrings(plist_head ++
+        "\t<key>com.apple.security.app-sandbox</key><true/>\n</dict>\n</plist>\n", try entitlementsPlist(a, &.{}));
+    try t.expectEqualStrings(plist_head ++
+        "\t<key>com.apple.security.app-sandbox</key><true/>\n" ++
+        "\t<key>com.apple.security.network.client</key><true/>\n" ++
+        "\t<key>com.apple.security.device.camera</key><true/>\n" ++
+        "</dict>\n</plist>\n", try entitlementsPlist(a, &.{ .Camera, .Network, .Camera }));
+    const plist = try infoPlist(a, .{ .name = "N", .id = "a.b", .version = "1", .build = "1", .has_icon = false, .scheme = null, .settings = .{ .sandbox = &.{} } });
+    try t.expect(std.mem.indexOf(u8, plist, "<key>BoinkSandbox</key><true/>") != null);
+}
+
+test "bundle: the entitlements that the grants need against those of sandbox" {
+    const t = std.testing;
+    const gap = entitlementGap(&.{ .Network, .Camera, .PickedFiles }, &.{ .Network, .PickedFilesReadOnly });
+    try t.expectEqual(null, gap.missing);
+    try t.expectEqual(1, gap.unused.count());
+    try t.expect(gap.unused.contains(.Camera));
+    try t.expectEqual(Entitlement.Printing, entitlementGap(&.{.Network}, &.{.Printing}).missing.?);
+    try t.expectEqual(Entitlement.PickedFiles, entitlementGap(&.{.PickedFilesReadOnly}, &.{.PickedFiles}).missing.?);
+    try t.expectEqual(0, entitlementGap(&.{.PickedFilesReadOnly}, &.{.PickedFilesReadOnly}).unused.count());
 }

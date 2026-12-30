@@ -880,6 +880,7 @@ fn loadMacos(a: std.mem.Allocator, r: *Runner, asked: What) !?macappm.Bundle {
     const what: What = .{ .hook = pluginm.macos_op, .file = asked.file, .src = asked.src };
     const got = try askValue(pluginm.MacosReply, a, r, what) orelse return null;
     var bundle: macappm.Bundle = .{ .document_types = got.documents, .plain_http = got.plain_http, .dock_icon = got.dock_icon };
+    if (got.sandboxed) bundle.sandbox = got.entitlements;
     for (got.texts) |t| inline for (macappm.Bundle.text_fields) |field| {
         if (std.mem.eql(u8, t.key, field)) @field(bundle, field) = t.value;
     };

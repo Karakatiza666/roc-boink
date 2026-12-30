@@ -247,6 +247,8 @@ pub const MacosReply = struct {
     documents: []const macappm.DocumentType = &.{},
     plain_http: []const []const u8 = &.{},
     dock_icon: bool = true,
+    sandboxed: bool = false,
+    entitlements: []const macappm.Entitlement = &.{},
 };
 
 /// The directories of an app that a web build must not write into.

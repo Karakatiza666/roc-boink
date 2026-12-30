@@ -42,6 +42,8 @@ SH
 cat > "$work/bin/codesign" <<'SH'
 #!/bin/sh
 echo "codesign $*" >> "$LOG"
+# The entitlements file is gone with the .partial directory: keep a copy.
+prev=; for a in "$@"; do [ "$prev" != --entitlements ] || cp "$a" "$LOG.entitlements"; prev=$a; done
 exit "${FAKE_SIGN_EXIT:-0}"
 SH
 chmod +x "$work"/bin/*
@@ -281,6 +283,25 @@ expect 2 "Notes & Co.app exists and boink bundle did not make it" "an existing B
 [ "$(cat 'Notes & Co.app/file')" = keep ] || bad "an existing Build.roc name changed"
 no_partial "an existing Build.roc name"
 rm -rf "Notes & Co.app" made.app
+
+# The App Sandbox: the entitlements file, the signature and the key that the host checks.
+build_roc '.sandbox([Network, PickedFiles])'
+run --name=Boxed
+expect 0 "boink: Boxed.app" sandbox
+same "codesign --force --sign - --entitlements .Boxed.app.partial-0/entitlements.plist .Boxed.app.partial-0/Boxed.app" "$(grep '^codesign' "$LOG")" "sandbox: the signature"
+same "{'com.apple.security.app-sandbox': True, 'com.apple.security.network.client': True, 'com.apple.security.files.user-selected.read-write': True}" "$(python3 -I -c 'import plistlib,sys; print(plistlib.load(open(sys.argv[1],"rb")))' "$LOG.entitlements")" "sandbox: the entitlements file"
+same True "$(plist Boxed.app 'p["BoinkSandbox"]')" "sandbox: Info.plist"
+[ -z "$(tree Boxed.app | grep entitlements)" ] || bad "sandbox: the entitlements file is in the bundle"
+build_roc '.sandbox([])'
+rm "$LOG.entitlements"
+run --name=Boxed --sign="$id"
+expect 0 "boink: Boxed.app" "an empty sandbox"
+grep -q -- '--options runtime --timestamp --sign .* --entitlements ' "$LOG" || bad "an empty sandbox: the signature: $(cat "$LOG")"
+same "{'com.apple.security.app-sandbox': True}" "$(python3 -I -c 'import plistlib,sys; print(plistlib.load(open(sys.argv[1],"rb")))' "$LOG.entitlements")" "an empty sandbox: the entitlements file"
+build_roc '.name("Open")'
+run
+same False "$(plist Open.app '"BoinkSandbox" in p')" "no sandbox: Info.plist"
+grep -q -- --entitlements "$LOG" && bad "no sandbox: entitlements"
 
 # A value that cannot be used stops the build, at its line.
 build_roc '.name("Notes")

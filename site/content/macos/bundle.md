@@ -37,7 +37,7 @@ The options of `boink build` work too, such as `--opt=size`. `--output` does not
 
 ## Bundle data in Build.roc
 
-The `macos` field of `Build` holds the data of the `.app`, so you do not give it on each command line. A flag of `boink bundle` wins over the value. The lists and `dock_icon` have no flag. The other platforms ignore the field.
+The `macos` field of `Build` holds the data of the `.app`, so you do not give it on each command line. A flag of `boink bundle` wins over the value. The lists, `dock_icon` and `sandbox` have no flag. The other platforms ignore the field.
 
 ```roc Build.roc
 app [build] {
@@ -60,7 +60,8 @@ build = Build.{
 		.url_scheme("notes")
 		.document_types([{ name: "Plain text", types: ["public.plain-text"], extensions: ["txt"], role: Editor, rank: Alternate }])
 		.plain_http(["printer.local"])
-		.dock_icon(Bool.True),
+		.dock_icon(Bool.True)
+		.sandbox([Network, PickedFiles]),
 }
 ```
 
@@ -77,12 +78,33 @@ build = Build.{
 | `document_types` | `CFBundleDocumentTypes` | At most 16. A type is a UTI, or `audio`, `image`, `video`. An extension is 1 to 31 of `a-z`, `0-9`, `_`, `-` |
 | `plain_http` | `NSAppTransportSecurity` | At most 64 hosts, with no scheme and no port |
 | `dock_icon(Bool.False)` | `LSUIElement` | No Dock icon and no menu bar |
+| `sandbox` | `BoinkSandbox` | See [App Sandbox](#app-sandbox) |
 
 A value that breaks a rule is the error `MACOS BUNDLE` at its line of `Build.roc`, and no `.app` is made. A document type only declares the type: the app does not yet open a file that Finder gives it. With `--no-plugins` the `Build.roc` is not read.
 
 Give your app its own `--id` before you give it to anybody. macOS keeps the app's storage under this name.
 
 A second run replaces `Notes.app`. If you made a `Notes.app` yourself, the command fails and leaves it as it is.
+
+## App Sandbox
+
+With `sandbox` in `Build.roc`, the app runs in the App Sandbox of macOS. It can do only what the list names. `sandbox([])` is the sandbox with nothing more. Storage, workers and the GPU need no name.
+
+| Name | The app can | Entitlement |
+|---|---|---|
+| `Network` | Connect to servers, as HTTP does | `com.apple.security.network.client` |
+| `Server` | Accept connections | `com.apple.security.network.server` |
+| `PickedFiles` | Read and write the files that the user picks | `com.apple.security.files.user-selected.read-write` |
+| `PickedFilesReadOnly` | Read the files that the user picks | `com.apple.security.files.user-selected.read-only` |
+| `Downloads` | Read and write the Downloads folder | `com.apple.security.files.downloads.read-write` |
+| `RememberedFiles` | Keep access to a picked file after it quits | `com.apple.security.files.bookmarks.app-scope` |
+| `Printing` | Print | `com.apple.security.print` |
+| `Camera` | Use the camera | `com.apple.security.device.camera` |
+| `Microphone` | Use the microphone | `com.apple.security.device.audio-input` |
+
+`boink bundle` signs the app with these entitlements, ad hoc or with `--sign`. If you sign the `.app` again with no entitlements, the app stops at its start and says so.
+
+`boink run`, `boink build`, `boink dev` and `boink test` run the program outside the sandbox. Try a sandboxed app from its `.app`. A sandboxed app keeps its storage in its own container, so it does not see the storage of a run outside the sandbox.
 
 ## Signature and notarization
 
