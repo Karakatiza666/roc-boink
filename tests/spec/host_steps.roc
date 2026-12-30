@@ -26,7 +26,7 @@ view =
 			Sub("media", "prefers-color-scheme\ndark\nlight", On("media", 0, Pure(|m, _, _, data| { ..m, scheme: data }))),
 			View.el("text", [], [View.text_of(|m| m.said)]),
 			View.el("text", [], [View.text_of(|m| m.scheme)]),
-			ask_button("Ask", 181, "hello"),
+			ask_button("Ask", 199, "hello"),
 			ask_button("Hold", 180, "wait"),
 		],
 	)

@@ -37,6 +37,15 @@ fi
 "$roc" build $ROC_LOWER --output="$work/emit" tests/spec/emit.roc >"$work/emit.build" 2>&1
 [ -x "$work/emit" ] || { cat "$work/emit.build" >&2; echo "spec-macos: tests/spec/emit.roc did not build" >&2; exit 1; }
 "$work/emit" --host macos --driver --out "$work/lines" "${specs[@]}" || { echo "spec-macos: emit failed" >&2; exit 1; }
+# emit names its files by the spec's file name, so two specs of one name (windows/specs/quit.scm and
+# workers/specs/quit.scm) write the same file. Each such spec is emitted again into its own folder.
+dups=" $(printf '%s\n' "${specs[@]}" | xargs -n1 basename | sort | uniq -d | tr '\n' ' ')"
+for s in "${specs[@]}"; do
+	case $dups in *" $(basename "$s") "*) ;; *) continue ;; esac
+	key=$(echo "${s%.scm}" | tr / _)
+	mkdir -p "$work/lines/one/$key"
+	"$work/emit" --host macos --driver --out "$work/lines/one/$key" "$s" || { echo "spec-macos: emit failed" >&2; exit 1; }
+done
 
 # build_app DIR APP EXE: APP (a path from DIR) built for x64glibc and linked with the test host.
 build_app() {
@@ -61,6 +70,11 @@ for s in "${specs[@]}"; do
 	name=$(basename "$s" .scm)
 	lines=$work/lines/$name
 	got=$work/out/$name.macos
+	case $dups in *" $name.scm "*)
+		key=$(echo "${s%.scm}" | tr / _)
+		lines=$work/lines/one/$key/$name
+		got=$work/out/$key.macos
+	esac
 	if [ -f "$lines.refused" ]; then
 		cp "$lines.refused" "$got"
 	else
