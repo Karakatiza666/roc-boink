@@ -3,10 +3,10 @@ import core.Ctx
 
 Size : [Small, Medium, Large]
 
-Model : { user : Str, password : Str, new_password : Str, show : Bool, wifi : Bool, copies : I64, level : I64, size : Size, topics : List(Str), query : Str, searches : U64, city : Str, more : U64, disk : F64, stars : F64 }
+Model : { user : Str, password : Str, new_password : Str, show : Bool, wifi : Bool, copies : I64, level : I64, size : Size, topics : List(Str), query : Str, searches : U64, city : Str, more : U64, disk : F64, stars : F64, advanced : Bool }
 
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { user: "", password: "", new_password: "", show: Bool.False, wifi: Bool.False, copies: 1, level: 40, size: Medium, topics: ["mail"], query: "", searches: 0, city: "", more: 0, disk: 40, stars: 3 }
+init! = |_args, _ctx| { user: "", password: "", new_password: "", show: Bool.False, wifi: Bool.False, copies: 1, level: 40, size: Medium, topics: ["mail"], query: "", searches: 0, city: "", more: 0, disk: 40, stars: 3, advanced: Bool.False }
 </script>
 
 <vstack spacing={8} padding={All(16)} align={Fill} width={AtLeast(320)}>
@@ -67,4 +67,13 @@ init! = |_args, _ctx| { user: "", password: "", new_password: "", show: Bool.Fal
 	<meter aria-label="Stars" kind={Rating} max={5} value={stars} editable onchange={|v| stars = F64.from_str(v) ?? stars} />
 	<text>Stars: {stars.to_str()}</text>
 	<progress spinner aria-label="Loading" />
+
+	<!-- A box with a title around one child, and a part that opens and closes. -->
+	<group-box title="Network">
+		<vstack><text>Proxy is off</text></vstack>
+	</group-box>
+	<disclosure title="Advanced" bind:open={advanced}>
+		<vstack><text>Advanced content</text></vstack>
+	</disclosure>
+	{#if advanced}<text>Advanced is open</text>{/if}
 </vstack>

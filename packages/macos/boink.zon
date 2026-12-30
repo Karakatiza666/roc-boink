@@ -74,6 +74,8 @@
         .{ .name = "image", .attrs = .{ "symbol", "color", "text-style", "scale", "aria-label" }, .doc = "an NSImageView of an SF Symbol" },
         .{ .name = "asset-image", .attrs = .{ "asset", "aria-label", "scaling" }, .doc = "an image of the app's assets" },
         .{ .name = "progress", .attrs = .{ "max", "value", "indeterminate", "spinner", "size", "aria-label" }, .doc = "an NSProgressIndicator bar; `spinner` (no value): a spinning ring, determinate with a `value`" },
+        .{ .name = "group-box", .attrs = .{ "title", "padding" }, .doc = "an NSBox with a title around one child" },
+        .{ .name = "disclosure", .attrs = .{ "title", "open" }, .doc = "a disclosure triangle with its title, then its one child, shown while open; sends toggle" },
         .{ .name = "link", .attrs = .{ "href", "enabled", "aria-label" }, .doc = "a borderless NSButton that reads as a link, titled by its text; an `href` from `/` pushes a route, another one opens with the system; sends click" },
         .{ .name = "meter", .attrs = .{ "min", "max", "value", "low", "high", "optimum", "kind", "editable", "aria-label" }, .doc = "an NSLevelIndicator; `editable` (`Rating` only) sends change" },
         .{ .name = "shortcut", .attrs = .{"keys"}, .doc = "window shortcuts (C4): keys, onkey; no view" },
@@ -113,7 +115,7 @@
     },
     // `on<event>`: the events that the host sends (upstream docs/architecture.adoc, "the
     // host"); `key` is the shortcut event of C4.
-    .events = .{ "click", "input", "change", "blur", "submit", "select", "hover", "key", "shader", "files", "pointerdown", "pointerup", "pointermove", "pointercancel", "auxclick", "contextmenu", "wheel", "lock" },
+    .events = .{ "click", "input", "change", "blur", "submit", "select", "hover", "key", "shader", "files", "pointerdown", "pointerup", "pointermove", "pointercancel", "auxclick", "contextmenu", "wheel", "lock", "toggle" },
     // EV5 (G1): on a value control the event that is its value change has no handler: the
     // error VALUE EVENT. AppKit sends `click` only from a button's action; the other controls
     // send `input` or `change`, so an `onclick` on them compiles and never runs.
@@ -255,6 +257,12 @@
             .doc = "true when the mouse or a pen enters the element, false when it leaves (the host sends `enter` and `leave`)",
         },
         .{
+            .events = .{"toggle"},
+            .value = "{ev} == \"true\"",
+            .value_type = "Bool",
+            .doc = "true when a disclosure opens, false when it closes",
+        },
+        .{
             .events = .{"lock"},
             .value = "{ev} == \"true\"",
             .value_type = "Bool",
@@ -284,6 +292,7 @@
         .{ .name = "value", .tag = "segmented", .types = .{ .entry, .list }, .refuse = "`bind:value` of a `{type}` field on a `<segmented>`: it picks one choice. Bind a `Str` (the title), or a field of the type of `values={...}`." },
         .{ .name = "checked", .tag = "checkbox", .hole = 11, .value = "if ({value}) \"true\" else \"false\"", .event = "change", .decode = "{ev} == \"true\"", .doc = "two-way: checked (Bool) and a change handler" },
         .{ .name = "checked", .tag = "switch", .hole = 11, .value = "if ({value}) \"true\" else \"false\"", .event = "change", .decode = "{ev} == \"true\"", .doc = "two-way: on (Bool) and a change handler" },
+        .{ .name = "open", .tag = "disclosure", .hole = 11, .value = "if ({value}) \"true\" else \"false\"", .event = "toggle", .decode = "{ev} == \"true\"", .doc = "two-way: open (Bool) and a toggle handler" },
         // `bind:group`, as html's (docs/BOINK_SCHEMA.md 16.9): a radio writes its `value`; a
         // checkbox adds or drops it from a list.
         .{ .name = "group", .tag = "radio", .hole = 11, .prop = "checked", .attr = "value", .value = "if ({value} == {attr}) \"true\" else \"false\"", .event = "change", .decode = "{attr}", .doc = "radio group: checked when the path equals the value; a change sets the path to the value" },
@@ -516,6 +525,7 @@
         .{ .name = "kind", .value = "Mac.meter_kind_word({value})", .module = "macos.Mac", .words = .{ "continuous", "discrete", "rating", "relevancy" }, .doc = "Mac.MeterKind: Continuous, Discrete, Rating, Relevancy" },
         .{ .name = "editable", .words = .{""}, .doc = "no value: the user sets the level" },
         .{ .name = "spinner", .words = .{""}, .doc = "no value: a spinning ring" },
+        .{ .name = "open", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool: the disclosure is open" },
         .{ .name = "href", .doc = "a path from `/` (a route) or a URL" },
         .{ .name = "choices", .value = "Mac.choices_word({value})", .module = "macos.Mac", .doc = "List(Str): the titles" },
         .{ .name = "scale", .value = "Mac.symbol_scale_word({value})", .module = "macos.Mac", .words = .{ "small", "medium", "large" }, .doc = "Mac.SymbolScale: Small, Medium, Large" },

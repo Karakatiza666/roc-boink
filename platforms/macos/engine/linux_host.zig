@@ -1931,6 +1931,8 @@ const Sink = struct {
     fn nameOf(s: *Sink, h: u32) []const u8 {
         const n = s.node(h);
         if (ariaLabel(n)) |name| return name;
+        // An element with a title that holds others is named by the title, not by their text.
+        if (isTitled(n.name)) if (attrOf(n, "title")) |title| return title;
         var out: std.ArrayList(u8) = .empty;
         s.textInto(h, &out);
         if (out.items.len > 0) return out.items;
@@ -2499,6 +2501,22 @@ fn scrollTo(s: *Sink, text: []const u8) void {
     s.rangeLazy(l, start, start + size);
 }
 
+/// The elements named by their `title`, not by the text of what they hold.
+fn isTitled(name: []const u8) bool {
+    for ([_][]const u8{ "group-box", "disclosure", "tab" }) |t| if (std.mem.eql(u8, name, t)) return true;
+    return false;
+}
+
+/// Whether what `n` holds is out of sight, so no locator finds it: a closed disclosure.
+fn hidesKids(n: *const Node) bool {
+    return std.mem.eql(u8, n.name, "disclosure") and !std.mem.eql(u8, Sink.attrOf(n, "open") orelse "false", "true");
+}
+
+/// The opposite of a disclosure's `open`: what a click on its triangle sends.
+fn toggled(n: *const Node) []const u8 {
+    return if (std.mem.eql(u8, Sink.attrOf(n, "open") orelse "false", "true")) "false" else "true";
+}
+
 /// A one-line text field, which `type`, `fill` and the caret steps edit.
 fn isTextField(name: []const u8) bool {
     for ([_][]const u8{ "text-field", "search-field", "combo-box" }) |f| if (std.mem.eql(u8, name, f)) return true;
@@ -2591,7 +2609,7 @@ fn ptrDown(s: *Sink, h: u32, o: Ptr) Bad!u32 {
 }
 
 fn isControl(name: []const u8) bool {
-    for ([_][]const u8{ "button", "checkbox", "switch", "radio", "stepper", "slider", "dropdown", "segmented", "picker", "file-button", "link" }) |c| if (std.mem.eql(u8, name, c)) return true;
+    for ([_][]const u8{ "button", "checkbox", "switch", "radio", "stepper", "slider", "dropdown", "segmented", "picker", "file-button", "link", "disclosure" }) |c| if (std.mem.eql(u8, name, c)) return true;
     return false;
 }
 
@@ -2607,7 +2625,8 @@ fn commonAncestor(s: *Sink, a: [2]u32, b: u32) ?[2]u32 {
 }
 
 /// A control's own action at the release: a button's `click` (a form's `submit` for a submit
-/// button), a link's `click` and `href`, a checkbox's or switch's `change` to the opposite of its state, a radio's `change`.
+/// button), a link's `click` and `href`, a checkbox's or switch's `change` to the opposite of its state, a radio's `change`, a disclosure's
+/// `toggle`.
 fn controlActs(s: *Sink, h: u32, o: Ptr) Bad!u32 {
     const n = s.node(h);
     if (std.mem.eql(u8, n.name, "button")) {
@@ -2622,6 +2641,7 @@ fn controlActs(s: *Sink, h: u32, o: Ptr) Bad!u32 {
         return @intFromBool(try fire(s, h, "click", w));
     }
     if (std.mem.eql(u8, n.name, "link")) return linkActs(s, h, o);
+    if (std.mem.eql(u8, n.name, "disclosure")) return @intFromBool(try fire(s, h, "toggle", toggled(n)));
     if (std.mem.eql(u8, n.name, "radio")) return @intFromBool(try fire(s, h, "change", "true"));
     if (std.mem.eql(u8, n.name, "checkbox") or std.mem.eql(u8, n.name, "switch")) return @intFromBool(try fire(s, h, "change", if (checked(n)) "false" else "true"));
     return 0;
@@ -3161,7 +3181,13 @@ fn step(s: *Sink, w: []const []const u8) Bad!void {
         } else if (eq(u8, verb, "toggle")) {
             data = if (checked(s.node(l.h))) "false" else "true";
         }
-        try send(s, l.h, v.event, data);
+        var event = v.event;
+        // A disclosure's `toggle` is its own event.
+        if (eq(u8, verb, "toggle") and eq(u8, s.node(l.h).name, "disclosure")) {
+            event = "toggle";
+            data = toggled(s.node(l.h));
+        }
+        try send(s, l.h, event, data);
     }
 }
 
@@ -3231,7 +3257,7 @@ fn roleTags(role: []const u8) ?[]const []const u8 {
     if (eq(u8, role, "slider")) return &.{"slider"};
     if (eq(u8, role, "switch")) return &.{"switch"};
     if (eq(u8, role, "radio")) return &.{"radio"};
-    if (eq(u8, role, "group")) return &.{ "vstack", "hstack" };
+    if (eq(u8, role, "group")) return &.{ "vstack", "hstack", "group-box" };
     if (eq(u8, role, "spinbutton")) return &.{"stepper"};
     if (eq(u8, role, "combobox")) return &.{ "dropdown", "combo-box" };
     if (eq(u8, role, "listbox")) return &.{"dropdown"};
@@ -3299,6 +3325,7 @@ fn specMatch(s: *Sink, h: u32, l: Loc) bool {
 
 fn specAll(s: *Sink, h: u32, l: Loc, out: *std.ArrayList(u32)) void {
     if (specMatch(s, h, l)) out.append(gpa, h) catch oom();
+    if (hidesKids(s.node(h))) return;
     for (s.node(h).kids.items) |k| specAll(s, k, l, out);
 }
 

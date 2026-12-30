@@ -327,11 +327,11 @@ extension Host {
 
     /// Whether `n` is a control that acts in its own tracking loop.
     func isControl(_ n: Node) -> Bool {
-        ["button", "checkbox", "switch", "radio", "stepper", "slider", "dropdown", "segmented", "file-button", "link"].contains { Host.elementName($0) == n.name }
+        ["button", "checkbox", "switch", "radio", "stepper", "slider", "dropdown", "segmented", "file-button", "link", "disclosure"].contains { Host.elementName($0) == n.name }
     }
 
     /// A control's action at the release, for a run with no AppKit tracking (a spec step): a button's
-    /// `click` (a form's `submit` for a submit button), a link's `click` and then its `href`, a checkbox's or switch's `change` to the opposite of its state, a radio's `change`.
+    /// `click` (a form's `submit` for a submit button), a link's `click` and then its `href`, a checkbox's or switch's `change` to the opposite of its state, a radio's `change`, a disclosure's `toggle`.
     @discardableResult
     func controlActs(_ c: Node, _ i: PointerInput) -> Int {
         if c.name == Host.elementName("button") {
@@ -345,6 +345,9 @@ extension Host {
             let ran = deliver([c], "click", i, button: 1, buttons: 0, clicks: max(1, i.clicks), pressure: 0).count
             follow(c)
             return ran + (c.attrs["href"] == nil ? 0 : 1)
+        }
+        if c.name == Host.elementName("disclosure") {
+            return fireAt(c, "toggle", c.attrs["open"] == "true" ? "false" : "true") ? 1 : 0
         }
         if c.name == Host.elementName("radio") {
             return fireAt(c, "change", "true") ? 1 : 0
@@ -573,7 +576,7 @@ extension Host {
 
     /// Whether the view of `node` runs its own tracking loop on a press (a control or text).
     func tracks(_ node: Node?) -> Bool {
-        guard let view = node?.view else { return false }
+        guard let view = node?.control else { return false }
         return view is NSControl || (view as? NSScrollView)?.documentView is NSTextView
     }
 

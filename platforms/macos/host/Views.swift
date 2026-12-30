@@ -268,6 +268,10 @@ extension Host {
             view = Picture()  // Assets.swift
         case "ui-progress":
             view = makeProgress(n)  // Groups.swift
+        case "ui-group-box":
+            view = GroupBox()
+        case "ui-disclosure":
+            view = makeDisclosure(n)
         case "ui-link":
             view = makeLink()
         case "ui-meter":
@@ -1065,6 +1069,10 @@ extension Host {
         case let overlay as Overlay:
             let kids = owner.children.filter { $0.name != nil }
             overlay.hold(kids.first.flatMap(shownView), kids.dropFirst().first.flatMap(shownView))
+        case let box as GroupBox:
+            box.hold(owner.children.first { $0.name != nil }.flatMap(shownView))
+        case let disclosure as DisclosureView:
+            disclosure.hold(owner.children.first { $0.name != nil }.flatMap(shownView))
         case let link as LinkButton:
             link.show(owner.textContent)
         case let button as NSButton where owner.name == "ui-button" || owner.name == "ui-file-button" || owner.name == "ui-radio":

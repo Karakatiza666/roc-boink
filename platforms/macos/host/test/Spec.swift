@@ -65,7 +65,7 @@ extension StepRun {
         case "slider": return ["slider"]
         case "switch": return ["switch"]
         case "radio": return ["radio"]
-        case "group": return ["vstack", "hstack"]
+        case "group": return ["vstack", "hstack", "group-box"]
         case "spinbutton": return ["stepper"]
         case "combobox": return ["dropdown", "combo-box"]
         case "listbox": return ["dropdown"]
@@ -119,6 +119,8 @@ extension StepRun {
     /// test host's model of them. The other tags are read from the node.
     static let axTags: Set<String> = ["button", "file-button", "checkbox", "switch", "radio", "link", "text-field", "text-area", "search-field", "combo-box", "slider", "stepper", "dropdown", "segmented"]
     static let axValueTags: Set<String> = ["text-field", "text-area", "search-field", "combo-box", "slider", "stepper", "dropdown", "segmented"]
+    /// The elements named by their `title`, not by the text of what they hold.
+    static let titledTags: Set<String> = ["group-box", "disclosure", "tab"]
     static let checkableTags: Set<String> = ["checkbox", "switch", "radio"]
 
     /// The AX roles (as the `ax` tree prints them) of a spec role, for the tags of `axTags`.
@@ -170,11 +172,13 @@ extension StepRun {
     }
 
     /// The Linux test host's model of an element's accessible name: its `aria-label`, else its
-    /// text nodes, else its `title`, else an SF Symbol image's symbol (its NSImage description).
+    /// text nodes, else its `title` (first for an element that has a title and holds other
+    /// elements), else an SF Symbol image's symbol (its NSImage description).
     /// An empty `aria-label` is none, and a placeholder is not a name (the `nameOf` twin). For a
     /// tag of `axTags` the spec reads the element instead.
     func accessibleName(_ n: Node) -> String {
         if let name = Host.accessibleName(n.attrs["aria-label"]) { return name }
+        if StepRun.titledTags.contains(StepRun.tag(n)), let title = n.attrs["title"] { return title }
         var out = ""
         var gap = false
         textWords(n, &out, &gap)
@@ -219,7 +223,13 @@ extension StepRun {
 
     func specAll(_ n: Node, _ l: SpecLoc, _ found: inout [Node]) {
         if specMatch(n, l) { found.append(n) }
+        if hidesChildren(n) { return }
         for kid in n.children { specAll(kid, l, &found) }
+    }
+
+    /// Whether what `n` holds is out of sight, so no locator finds it: a closed disclosure.
+    func hidesChildren(_ n: Node) -> Bool {
+        (n.view as? DisclosureView)?.isOpen == false
     }
 
     /// The one element of the locator (with `@N`, the Nth).

@@ -29,7 +29,7 @@ The root is one element, usually a stack. There is no `<window>` element, becaus
 
 | Group | Elements |
 |---|---|
-| Layout | `vstack`, `hstack`, `form`, `box`, `scroll`, `divider`, `spacer`, `overlay` |
+| Layout | `vstack`, `hstack`, `form`, `box`, `group-box`, `disclosure`, `scroll`, `divider`, `spacer`, `overlay` |
 | Lists | `list`, `row` |
 | Text and pictures | `text`, `image` (an SF Symbol), `asset-image` |
 | Controls | `button`, `link`, `text-field`, `text-area`, `search-field`, `combo-box`, `checkbox`, `radio`, `switch`, `stepper`, `slider`, `dropdown`, `segmented`, `meter`, `progress` |
@@ -116,6 +116,19 @@ A `meter` takes the numbers of the web `meter` (`F64`). `optimum` decides which 
 
 `<progress spinner />` is a turning ring. With a `value`, it is a ring that fills.
 
+### Group box and disclosure
+
+```boink
+<group-box title="Network">
+	<vstack>...</vstack>
+</group-box>
+<disclosure title="Advanced" bind:open={advanced}>
+	<vstack>...</vstack>
+</disclosure>
+```
+
+Each holds one element. A `group-box` draws a box with a title. A `disclosure` shows its title beside a triangle, and its content while it is open. The content stays mounted while it is closed. A click on the triangle sends `toggle` with a `Bool` (`ontoggle={|open| ...}`).
+
 ## Binds
 
 | Bind | Elements | Type of the field |
@@ -124,6 +137,7 @@ A `meter` takes the numbers of the web `meter` (`F64`). `optimum` decides which 
 | `bind:value` | `slider`, `stepper` | A number type |
 | `bind:value` | `dropdown`, `segmented` | `Str`, the title. With `values={list}` beside `choices`, another type |
 | `bind:checked` | `checkbox`, `switch` | `Bool` |
+| `bind:open` | `disclosure` | `Bool` |
 | `bind:group` | `radio` | The type of `value` |
 | `bind:group` | `checkbox` | A `List` of the type of `value` |
 

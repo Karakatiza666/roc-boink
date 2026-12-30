@@ -1,5 +1,5 @@
-// The elements that show a value or hold other views: `ui-link`, `ui-meter` and the spinner of
-// `ui-progress`.
+// The elements that show a value or hold other views: `ui-link`, `ui-meter`, the spinner of
+// `ui-progress`, `ui-group-box` and `ui-disclosure`.
 
 import AppKit
 
@@ -21,7 +21,116 @@ final class LinkButton: NSButton {
     }
 }
 
+/// A `<group-box>`: an NSBox with one child as its content, inside its `padding`.
+final class GroupBox: NSBox {
+    private var child: NSView?
+    private var pins: [NSLayoutConstraint] = []
+    /// Top, leading, bottom, trailing (Doubles: a stored NSEdgeInsets would make Swift emit
+    /// metadata naming CGFloat, an overlay symbol).
+    var insets: [Double] = [8, 8, 8, 8] {
+        didSet { place() }
+    }
+
+    func hold(_ view: NSView?) {
+        if child === view { return }
+        child?.removeFromSuperview()
+        child = view
+        if let view {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            contentView?.addSubview(view)
+        }
+        place()
+    }
+
+    private func place() {
+        NSLayoutConstraint.deactivate(pins)
+        guard let view = child, let content = contentView else { pins = []; return }
+        pins = [
+            view.topAnchor.constraint(equalTo: content.topAnchor, constant: insets[0]),
+            view.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: insets[1]),
+            content.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: insets[3]),
+            content.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: insets[2]),
+        ]
+        appkitCount("constraints", pins.count)
+        NSLayoutConstraint.activate(pins)
+    }
+}
+
+/// A `<disclosure>`: a row of the triangle and the title, then the child, hidden while closed.
+/// The child stays mounted, as in html's `details`. The triangle is the element (`Node.control`).
+final class DisclosureView: NSView {
+    let button = NSButton()
+    let caption = NSTextField(labelWithString: "")
+    private let column = NSStackView()
+    private var child: NSView?
+
+    var isOpen: Bool {
+        get { button.state == .on }
+        set {
+            button.state = newValue ? .on : .off
+            button.cell?.setAccessibilityExpanded(newValue)
+            child?.isHidden = !newValue
+        }
+    }
+
+    init() {
+        super.init(frame: .zero)
+        button.setButtonType(.pushOnPushOff)
+        button.bezelStyle = .disclosure
+        button.title = ""
+        let header = NSStackView(views: [button, caption])
+        header.spacing = 4
+        column.orientation = .vertical
+        column.alignment = .leading
+        column.spacing = 8
+        column.addArrangedSubview(header)
+        column.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(column)
+        let pins = [
+            column.topAnchor.constraint(equalTo: topAnchor),
+            column.leadingAnchor.constraint(equalTo: leadingAnchor),
+            column.trailingAnchor.constraint(equalTo: trailingAnchor),
+            column.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ]
+        appkitCount("constraints", pins.count)
+        NSLayoutConstraint.activate(pins)
+    }
+
+    required init?(coder: NSCoder) { fatal("DisclosureView is not archived") }
+
+    func hold(_ view: NSView?) {
+        if child === view { return }
+        child?.removeFromSuperview()
+        child = view
+        guard let view else { return }
+        column.addArrangedSubview(view)
+        view.isHidden = !isOpen
+    }
+}
+
 extension Host {
+    func makeDisclosure(_ n: Node) -> NSView {
+        let view = DisclosureView()
+        view.button.target = self
+        view.button.action = #selector(disclosed(_:))
+        byView[ObjectIdentifier(view.button)] = n
+        return view
+    }
+
+    @objc func disclosed(_ sender: NSButton) {
+        guard let n = byView[ObjectIdentifier(sender)], let view = n.view as? DisclosureView else { return }
+        let open = sender.state == .on
+        if let held = n.attrs["open"] {
+            // Keep showing the engine's state until it answers.
+            view.isOpen = held == "true"
+        } else {
+            view.isOpen = open
+            relayout = true
+            sync()
+        }
+        dispatch("toggle", at: n, flag: open)
+    }
+
     func makeLink() -> NSView {
         let link = LinkButton(frame: .zero)
         link.isBordered = false
@@ -96,6 +205,17 @@ extension Host {
     /// The attributes of these elements that `applyAttr` does not handle. False: not one of them.
     func applyGroupAttr(_ n: Node, _ name: String, _ value: String?) -> Bool {
         switch (n.view, name) {
+        case (let box as GroupBox, "title"):
+            box.title = value ?? ""
+        case (let box as GroupBox, "padding"):
+            let e = Host.insets(value ?? "8 8 8 8")
+            box.insets = [Double(e.top), Double(e.left), Double(e.bottom), Double(e.right)]
+        case (let view as DisclosureView, "title"):
+            view.caption.stringValue = value ?? ""
+            view.button.setAccessibilityLabel(Host.accessibleName(value))
+            view.button.cell?.setAccessibilityLabel(Host.accessibleName(value))
+        case (let view as DisclosureView, "open"):
+            view.isOpen = value == "true"
         // The link is titled by its text (`refresh`); `href` is read when it is followed.
         case (is LinkButton, "href"):
             break
