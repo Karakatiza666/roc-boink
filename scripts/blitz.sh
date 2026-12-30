@@ -826,7 +826,7 @@ build_app() { # src -> prints the binary path
 	log=$OUT/build-$(basename "$(dirname "$exe")")-$(basename "$exe").log
 	mkdir -p "$(dirname "$exe")"
 	rm -f "$exe"
-	cmd=("$ROC" build $ROC_LOWER)
+	cmd=(scripts/roc-ok.sh "$ROC" build $ROC_LOWER)
 	if [ "${BOINK_DEV:-}" = 1 ]; then
 		cmd=("$(boink_bin)" build --roc="$ROC" --dev-keep)
 	elif compgen -G "$(dirname "$src")/*.boink" > /dev/null; then

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# roc-ok.sh ROC ARGS...: runs `roc check` or `roc test`, and passes when the only warnings are
+# roc-ok.sh ROC ARGS...: runs `roc check`, `roc test` or `roc build`, and passes when the only warnings are
 # `type shadowed`. Roc gives this warning for a type with the name of its module (`Vec3.Vec3`),
 # and then ends with code 2.
 out=$("$@" 2>&1); status=$?
