@@ -12,6 +12,7 @@
 # swap, a rebuild with the model kept, a compile error on the app, the fix, Ctrl-C, an app that runs already; times in the summary.
 # Job game: the devices, files, sounds, saves, texts, GPU and frame loop of a game (tests/ios/game_check.py); a commit message with
 # [only ios game] runs this job alone.
+# The job `games` plays dots and cove of rocconstein in the simulator. It runs only with [only ios games], and then alone.
 name: ios
 on:
   push:
@@ -29,7 +30,7 @@ env:
   DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
 jobs:
   replay:
-    if: ${{ !contains(github.event.head_commit.message, '[skip ios]') && !contains(github.event.head_commit.message, '[only ios game]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[skip ios]') && !contains(github.event.head_commit.message, '[only ios game]') && !contains(github.event.head_commit.message, '[only ios games]') }}
     runs-on: macos-15
     timeout-minutes: 75  # two runtimes (about 22 min) and 12 app mutants (about 2.5 min each)
     steps:
@@ -73,7 +74,7 @@ jobs:
           path: out
           retention-days: 30
   live:
-    if: ${{ !contains(github.event.head_commit.message, '[skip ios]') && !contains(github.event.head_commit.message, '[only ios game]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[skip ios]') && !contains(github.event.head_commit.message, '[only ios game]') && !contains(github.event.head_commit.message, '[only ios games]') }}
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -211,7 +212,7 @@ jobs:
           path: out
           retention-days: 30
   dev:
-    if: ${{ !contains(github.event.head_commit.message, '[skip ios]') && !contains(github.event.head_commit.message, '[only ios game]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[skip ios]') && !contains(github.event.head_commit.message, '[only ios game]') && !contains(github.event.head_commit.message, '[only ios games]') }}
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -243,7 +244,7 @@ jobs:
           include-hidden-files: true
           retention-days: 30
   game:
-    if: ${{ !contains(github.event.head_commit.message, '[skip ios]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[skip ios]') && !contains(github.event.head_commit.message, '[only ios games]') }}
     runs-on: macos-26  # it has more runners than macos-15, and Xcode 26.3 too
     timeout-minutes: 50
     steps:
@@ -282,7 +283,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p .tmp/ios
-          xcrun --sdk iphonesimulator clang -target arm64-apple-ios17.0-simulator -fobjc-arc -dynamiclib -framework UIKit tests/ios/fingers.m -o .tmp/ios/fingers.dylib
+          xcrun --sdk iphonesimulator clang -target arm64-apple-ios17.0-simulator -fobjc-arc -dynamiclib -framework UIKit -framework AudioToolbox tests/ios/fingers.m -o .tmp/ios/fingers.dylib
           codesign --force --sign - .tmp/ios/fingers.dylib
       - name: apps
         id: apps
@@ -376,3 +377,64 @@ jobs:
           name: ios-game
           path: out
           retention-days: 30
+  games:
+    if: ${{ contains(github.event.head_commit.message, '[only ios games]') }}
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: Karakatiza666/rocconstein
+          ref: macos-ci-game
+          path: .tmp/rocconstein
+          persist-credentials: false
+      - uses: ./.github/actions/setup-mac
+      - name: libraries, boink
+        shell: bash
+        run: |
+          git -C .tmp/rocconstein log --oneline -1
+          tools/zig/zig build -Dgpu -Droc=tools/roc/roc boink plugin-host sound-tool ios-engine ios-wgpu --summary all 2>&1 | tail -15
+          scripts/ios.sh lib 2>&1 | tail -5
+          scripts/ios.sh live-host sim
+          scripts/ios.sh live-host device
+          mkdir -p .tmp/ios out
+          xcrun --sdk iphonesimulator clang -target arm64-apple-ios17.0-simulator -fobjc-arc -dynamiclib -framework UIKit -framework AudioToolbox tests/ios/fingers.m -o .tmp/ios/fingers.dylib
+          codesign --force --sign - .tmp/ios/fingers.dylib
+      - name: games
+        shell: bash
+        run: |
+          tests/ios/games.sh build .tmp/rocconstein dots cove
+          tests/ios/games.sh link dots cove
+          ls .tmp/ios/sim/{dots,cove}.app .tmp/ios/sim/dots.app/licenses
+      - name: simulator
+        id: simulator
+        shell: bash
+        run: |
+          udid=$(xcrun simctl list -j devices available | python3 -I tests/ios/device.py newest)
+          xcrun simctl boot "$udid"
+          perl -e 'alarm 600; exec @ARGV' xcrun simctl bootstatus "$udid" -b | tail -1
+          for n in dots cove; do xcrun simctl install booted .tmp/ios/sim/$n.app; done
+      - name: check dots
+        if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
+        shell: bash
+        run: python3 -I tests/ios/game_check.py dots out/dots .tmp/ios/fingers.dylib
+      - name: check cove
+        if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
+        shell: bash
+        run: python3 -I tests/ios/game_check.py cove out/cove .tmp/ios/fingers.dylib
+      # A crash of an app leaves its report here.
+      - name: crash reports
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          mkdir -p out
+          for f in ~/Library/Logs/DiagnosticReports/{dots,cove}*; do if [ -f "$f" ]; then echo "$f"; cp "$f" out/; fi; done
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: ios-games
+          path: out
+          retention-days: 7
