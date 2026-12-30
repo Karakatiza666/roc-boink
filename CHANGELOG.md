@@ -1,5 +1,9 @@
 ## Unreleased
 
+### macOS: notarize
+
+- `boink bundle --notarize` has Apple notarize the signed app, staples the ticket and writes `NAME.zip`. The credentials come from `BOINK_NOTARY_PROFILE`, or `BOINK_NOTARY_KEY`, `BOINK_NOTARY_KEY_ID` and `BOINK_NOTARY_ISSUER`. [Bundle](site/content/macos/bundle.md#signature-and-notarization).
+
 ### macOS: App Sandbox
 
 - `MacBundle.sandbox([...])` in `Build.roc`: `boink bundle` signs the `.app` with the entitlements of the list, and the app stops at its start when its signature lost the sandbox. [Bundle](site/content/macos/bundle.md#app-sandbox).

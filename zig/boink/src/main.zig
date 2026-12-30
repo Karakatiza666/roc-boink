@@ -95,7 +95,7 @@ const usage =
     \\       boink lsp
     \\       boink migrate [--check] [--library] [DIR ...]   (`<script module>` to `<script public>` and the known names, in place)
     \\       boink plugin pin [app.roc]
-    \\       boink bundle [--name=NAME] [--id=ID] [--icon=PNG] [--version=V] [--build=N] [--url-scheme=SCHEME] [--sign=IDENTITY] [--roc=<roc>] [roc options] [app.roc]
+    \\       boink bundle [--name=NAME] [--id=ID] [--icon=PNG] [--version=V] [--build=N] [--url-scheme=SCHEME] [--sign=IDENTITY] [--notarize] [--roc=<roc>] [roc options] [app.roc]
     \\       (on macOS: builds a macOS app and writes NAME.app, signed ad hoc without --sign)
     \\       boink ios-retag sim|device APP.a   (mark the arm64mac archive of an app for iOS, in place)
     \\       boink strip-js IN OUT   (write the JavaScript file IN without its comments to OUT)

@@ -6,6 +6,10 @@
 //! renamed to `NAME.app` when it is signed, so a run that fails leaves no half bundle. An
 //! existing `NAME.app` is replaced only when its `Info.plist` has the key `mark`.
 //!
+//! `--notarize` sends the signed app to Apple (`notarytool`), staples the ticket and writes
+//! `NAME.zip`, the file to publish. The Apple credentials come from `BOINK_NOTARY_*` variables
+//! only, and are not printed.
+//!
 //! The `macos` of the app's `Build.roc` (packages/plugin/MacBundle.roc) reaches this command
 //! through its `boink build`, which checks it and writes `.boink/<app>/macos.json`. The flags
 //! win over it.
@@ -214,6 +218,10 @@ const Ctx = struct {
         return error.Reported;
     }
 
+    fn say(c: Ctx, parts: []const []const u8) !void {
+        try Io.File.stdout().writeStreamingAll(c.io, try std.mem.concat(c.a, u8, parts));
+    }
+
     fn join(c: Ctx, parts: []const []const u8) ![]const u8 {
         return std.fs.path.join(c.a, parts);
     }
@@ -229,11 +237,13 @@ const Ctx = struct {
     }
 
     /// Run a tool of macOS, found on PATH; its stdout is dropped (`sips` names each file).
+    /// A failure of `xcrun` names the tool that it ran.
     fn tool(c: Ctx, argv: []const []const u8) !void {
         var child = std.process.spawn(c.io, .{ .argv = argv, .stdout = .ignore }) catch |e|
             return c.fail(&.{ "cannot run ", argv[0], ": ", @errorName(e) });
         const term = try child.wait(c.io);
-        if (term != .exited or term.exited != 0) return c.fail(&.{ argv[0], " failed" });
+        const name = if (std.mem.eql(u8, argv[0], "xcrun")) argv[1] else argv[0];
+        if (term != .exited or term.exited != 0) return c.fail(&.{ name, " failed" });
     }
 };
 
@@ -242,19 +252,25 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, a
     const c: Ctx = .{ .a = a, .io = io };
     // `BOINK_BUNDLE_TEST`: the tests make bundles on Linux, with stand-ins for the tools.
     const can_run = builtin.os.tag == .macos or env.get("BOINK_BUNDLE_TEST") != null;
-    return bundle(c, can_run, app, args) catch |e| switch (e) {
+    return bundle(c, env, can_run, app, args) catch |e| switch (e) {
         error.Reported => return 2,
         else => return e,
     };
 }
 
-fn bundle(c: Ctx, can_run: bool, app: []const u8, args: []const [:0]const u8) !u8 {
+fn bundle(c: Ctx, env: *const std.process.Environ.Map, can_run: bool, app: []const u8, args: []const [:0]const u8) !u8 {
     var o: Options = .{};
+    var notarizes = false;
     // The words for `boink build`, which follow the program and the command.
     var build_argv: std.ArrayList([]const u8) = .empty;
     try build_argv.appendSlice(c.a, &.{ try std.process.executablePathAlloc(c.io, c.a), "build" });
     for (args) |x| {
         if (try option(c, &o, x)) continue;
+        if (std.mem.eql(u8, x, "--notarize")) {
+            notarizes = true;
+            continue;
+        }
+        if (std.mem.startsWith(u8, x, "--notarize=")) return c.fail(&.{"--notarize takes no value"});
         for ([_][]const u8{ "--output", "-o", "--headless", "--export", "--dev-keep" }) |no| {
             if (std.mem.eql(u8, x, no) or std.mem.startsWith(u8, x, "--output="))
                 return c.fail(&.{ x, " is not an option of it: the program goes into NAME.app of the working directory" });
@@ -275,6 +291,11 @@ fn bundle(c: Ctx, can_run: bool, app: []const u8, args: []const [:0]const u8) !u
     if (o.build) |v| if (!isVersion(v)) return c.fail(&.{ "--build=", v, ": one to three numbers with dots, such as 42" });
     if (o.@"url-scheme") |s| if (urlscheme.nameError(s)) |why| return c.fail(&.{ "--url-scheme=", s, ": ", why });
     if (o.sign.len == 0) return c.fail(&.{"--sign= names no identity"});
+    var credentials: ?[]const []const u8 = null;
+    if (notarizes) {
+        if (std.mem.eql(u8, o.sign, "-")) return c.fail(&.{"--notarize needs --sign=IDENTITY, a Developer ID Application certificate: Apple notarizes no ad-hoc signature"});
+        credentials = try notaryCredentials(c, env);
+    }
 
     const app_dir = std.fs.path.dirname(app) orelse ".";
     var icon = o.icon;
@@ -365,8 +386,59 @@ fn bundle(c: Ctx, can_run: bool, app: []const u8, args: []const [:0]const u8) !u
     try replace(c, top, dest, try c.join(&.{ work, "old.app" }));
 
     const signature = if (std.mem.eql(u8, o.sign, "-")) "ad-hoc signature" else o.sign;
-    try Io.File.stdout().writeStreamingAll(c.io, try std.mem.concat(c.a, u8, &.{ "boink: ", dest, " (", id, ", version ", version, ", build ", build_number, "; ", signature, ")\n" }));
+    try c.say(&.{ "boink: ", dest, " (", id, ", version ", version, ", build ", build_number, "; ", signature, ")\n" });
+    if (credentials) |words| try notarize(c, words, name, work);
     return code;
+}
+
+/// The words of `notarytool` that name the Apple account. They come from the environment only,
+/// as a command line stays in the shell's history and in CI logs.
+fn notaryCredentials(c: Ctx, env: *const std.process.Environ.Map) ![]const []const u8 {
+    if (nonEmpty(env, "BOINK_NOTARY_PROFILE")) |profile| return c.a.dupe([]const u8, &.{ "--keychain-profile", profile });
+    const key = nonEmpty(env, "BOINK_NOTARY_KEY");
+    const key_id = nonEmpty(env, "BOINK_NOTARY_KEY_ID");
+    const issuer = nonEmpty(env, "BOINK_NOTARY_ISSUER");
+    if (key != null and key_id != null and issuer != null)
+        return c.a.dupe([]const u8, &.{ "--key", key.?, "--key-id", key_id.?, "--issuer", issuer.? });
+    return c.fail(&.{"--notarize needs the variable BOINK_NOTARY_PROFILE, or all of BOINK_NOTARY_KEY, BOINK_NOTARY_KEY_ID and BOINK_NOTARY_ISSUER"});
+}
+
+/// The value of a variable; a secret that CI does not have gives an empty one.
+fn nonEmpty(env: *const std.process.Environ.Map, name: []const u8) ?[]const u8 {
+    const value = env.get(name) orelse return null;
+    return if (value.len > 0) value else null;
+}
+
+/// Have Apple notarize the signed `NAME.app` of the working directory, staple the ticket to it
+/// and write `NAME.zip`. Both zips are made in `work`, so a run that fails writes no `NAME.zip`.
+fn notarize(c: Ctx, credentials: []const []const u8, name: []const u8, work: []const u8) !void {
+    const app = try std.mem.concat(c.a, u8, &.{ name, ".app" });
+    const zip_name = try std.mem.concat(c.a, u8, &.{ name, ".zip" });
+    const zip = try c.join(&.{ work, zip_name });
+    const zip_argv = [_][]const u8{ "ditto", "-c", "-k", "--keepParent", app, zip };
+    try c.tool(&zip_argv);
+
+    try c.say(&.{ "boink: sending ", app, " to Apple's notary service; this can take some minutes\n" });
+    var argv: std.ArrayList([]const u8) = .empty;
+    try argv.appendSlice(c.a, &.{ "xcrun", "notarytool", "submit", zip, "--wait", "--output-format", "json" });
+    try argv.appendSlice(c.a, credentials);
+    const ran = std.process.run(c.a, c.io, .{ .argv = argv.items }) catch |e| return c.fail(&.{ "cannot run xcrun: ", @errorName(e) });
+    try Io.File.stderr().writeStreamingAll(c.io, ran.stderr);
+    const Reply = struct { id: []const u8 = "", status: []const u8 = "", message: []const u8 = "" };
+    const reply = std.json.parseFromSliceLeaky(Reply, c.a, ran.stdout, .{ .ignore_unknown_fields = true }) catch Reply{};
+    if (!std.mem.eql(u8, reply.status, "Accepted")) {
+        if (reply.id.len == 0) return c.fail(&.{ "notarytool failed. ", reply.message });
+        return c.fail(&.{ "Apple did not accept ", app, " (status ", reply.status, "). See why, with your notary credentials: xcrun notarytool log ", reply.id });
+    }
+
+    try c.tool(&.{ "xcrun", "stapler", "staple", app });
+    try c.tool(&.{ "xcrun", "stapler", "validate", app });
+    // Again, with the ticket: the zip to publish.
+    const cwd = Io.Dir.cwd();
+    try cwd.deleteFile(c.io, zip);
+    try c.tool(&zip_argv);
+    cwd.rename(zip, cwd, zip_name, c.io) catch |e| return c.fail(&.{ "cannot write ", zip_name, ": ", @errorName(e) });
+    try c.say(&.{ "boink: ", zip_name, " (notarized)\n" });
 }
 
 fn badName(c: Ctx, name: []const u8, why: []const u8) error{Reported} {

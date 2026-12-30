@@ -108,16 +108,75 @@ With `sandbox` in `Build.roc`, the app runs in the App Sandbox of macOS. It can 
 
 ## Signature and notarization
 
-An ad-hoc signature is good for your own Mac. To give the app to others, you need a Developer ID certificate, and Apple must notarize the app. With `--sign` the command signs for that, with the hardened runtime and a timestamp. You notarize the app yourself:
+An ad-hoc signature is good for your own Mac. To give the app to others, you need a Developer ID Application certificate, and Apple must notarize the app. With `--sign` the command signs for that, with the hardened runtime and a timestamp. With `--notarize` it also has the app notarized:
 
 ```sh
-boink bundle --name=Notes --id=com.example.notes --sign="Developer ID Application: Your Name (TEAMID)" app.roc
-ditto -c -k --keepParent Notes.app Notes.zip
-xcrun notarytool submit Notes.zip --keychain-profile PROFILE --wait
-xcrun stapler staple Notes.app
+boink bundle --name=Notes --id=com.example.notes --sign="Developer ID Application: Your Name (TEAMID)" --notarize app.roc
 ```
 
-Store your Apple account once with `xcrun notarytool store-credentials PROFILE`. CI runs `boink bundle` on a Mac, but nobody has run these notarization steps yet.
+| Step | Command |
+|---|---|
+| 1. Zip the signed app | `ditto -c -k --keepParent` |
+| 2. Send it to Apple and wait | `xcrun notarytool submit --wait` |
+| 3. Attach the ticket to the app, and check it | `xcrun stapler staple`, `xcrun stapler validate` |
+| 4. Zip the app again: `Notes.zip`, the file to publish | `ditto -c -k --keepParent` |
+
+If Apple does not accept the app, the command shows the submission id and fails. The signed `Notes.app` stays, and no `Notes.zip` is written. `xcrun notarytool log ID` says why.
+
+The command reads the Apple credentials from the environment only, and does not print them. Set one of these:
+
+| Variables | What they are |
+|---|---|
+| `BOINK_NOTARY_PROFILE` | A keychain profile that you made with `xcrun notarytool store-credentials PROFILE` |
+| `BOINK_NOTARY_KEY`, `BOINK_NOTARY_KEY_ID`, `BOINK_NOTARY_ISSUER` | An App Store Connect API key: the path of the `.p8` file, the key id and the issuer id |
+
+`--notarize` without `--sign` or without credentials fails before the build. CI of boink runs it with stand-ins for Apple's tools only: nobody has notarized an app with it yet.
+
+### GitHub Actions
+
+Add these secrets to the repository:
+
+| Secret | What it is |
+|---|---|
+| `CERTIFICATE_P12` | The Developer ID Application certificate and its key, exported as `.p12` and then `base64` |
+| `CERTIFICATE_PASSWORD` | The password of the `.p12` file |
+| `SIGN_IDENTITY` | `Developer ID Application: Your Name (TEAMID)` |
+| `NOTARY_KEY_P8` | The text of the `.p8` file of the API key |
+| `NOTARY_KEY_ID`, `NOTARY_ISSUER` | The key id and the issuer id |
+
+```yaml
+jobs:
+  release:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      # Install roc and boink here.
+      - name: Import the certificate
+        env:
+          CERTIFICATE_P12: ${{ secrets.CERTIFICATE_P12 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.CERTIFICATE_PASSWORD }}
+        run: |
+          echo "$CERTIFICATE_P12" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$CERTIFICATE_PASSWORD" build.keychain
+          security unlock-keychain -p "$CERTIFICATE_PASSWORD" build.keychain
+          security set-keychain-settings -lut 21600 build.keychain
+          security import "$RUNNER_TEMP/certificate.p12" -k build.keychain -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$CERTIFICATE_PASSWORD" build.keychain
+          security list-keychains -d user -s build.keychain
+      - name: Bundle and notarize
+        env:
+          SIGN_IDENTITY: ${{ secrets.SIGN_IDENTITY }}
+          NOTARY_KEY_P8: ${{ secrets.NOTARY_KEY_P8 }}
+          BOINK_NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          BOINK_NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+        run: |
+          echo "$NOTARY_KEY_P8" > "$RUNNER_TEMP/notary.p8"
+          BOINK_NOTARY_KEY="$RUNNER_TEMP/notary.p8" boink bundle --name=Notes --sign="$SIGN_IDENTITY" --notarize app.roc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Notes
+          path: Notes.zip
+```
 
 ## GPU apps
 

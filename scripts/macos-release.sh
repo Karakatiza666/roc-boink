@@ -886,6 +886,21 @@ bundle_sandboxed() { # dir
 		wrong "bundle-cli: the app without its sandbox did not stop (exit $code)"
 }
 
+# `--notarize` with the real ditto. The runner has no Apple secrets and no Developer ID
+# certificate, so `codesign` and `xcrun` are stand-ins.
+bundle_notarized() { # dir
+	local dir=$1
+	mkdir -p "$dir/stand-ins"
+	printf '#!/bin/sh\nexit 0\n' > "$dir/stand-ins/codesign"
+	printf '#!/bin/sh\n[ "$2" != submit ] || echo '\''{"id":"0","status":"Accepted"}'\''\n' > "$dir/stand-ins/xcrun"
+	chmod +x "$dir"/stand-ins/*
+	(cd "$dir" && PATH=$dir/stand-ins:$PATH BOINK_NOTARY_PROFILE=none "$ROOT/zig-out/bin/boink" bundle \
+		--roc="${ROC:-$ROOT/tools/roc/roc}" --name=Zipped --sign=stand-in --notarize "$ROOT/examples/macos/about/app.roc") ||
+		{ wrong "bundle-cli: --notarize failed"; return 1; }
+	ditto -x -k "$dir/Zipped.zip" "$dir/unzipped" && [ -x "$dir/unzipped/Zipped.app/Contents/MacOS/Zipped" ] ||
+		wrong "bundle-cli: the zip has not the app"
+}
+
 bundle_cli() {
 	local dir=$ROOT/$REL/bundle-cli src=$ROOT/examples/macos/about b=About.app pass
 	bad=0
@@ -907,6 +922,7 @@ bundle_cli() {
 	cd "$ROOT" || return 1
 	smoke about "$dir/$b" || bad=1
 	bundle_sandboxed "$dir" || bad=1
+	bundle_notarized "$dir" || bad=1
 	[ $bad = 0 ] && note "- bundle-cli: pass"
 	return $bad
 }

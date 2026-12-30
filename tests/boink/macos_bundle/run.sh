@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # `boink bundle` (zig/boink/src/macapp.zig) with stand-ins: a `roc` that writes a fake program
-# to --output, and `sips`, `iconutil` and `codesign` on PATH that log their words.
+# to --output, and `sips`, `iconutil`, `codesign`, `ditto` and `xcrun` on PATH that log their words.
 # BOINK_BUNDLE_TEST lets the command run off a Mac. What the real tools make of the bundle is
 # checked on a Mac only (scripts/macos-release.sh bundle-cli). The cases of `macos` in Build.roc
 # build the plugin runner with <roc>.
@@ -13,6 +13,7 @@ rm -rf "$work"
 mkdir -p "$work/bin" "$work/proj/assets/icons" "$work/gpu"
 work=$(cd "$work" && pwd)
 export LOG=$work/log
+unset BOINK_NOTARY_PROFILE BOINK_NOTARY_KEY BOINK_NOTARY_KEY_ID BOINK_NOTARY_ISSUER
 fail=0
 bad() { printf 'FAIL %s\n' "$*"; fail=1; }
 
@@ -45,6 +46,21 @@ echo "codesign $*" >> "$LOG"
 # The entitlements file is gone with the .partial directory: keep a copy.
 prev=; for a in "$@"; do [ "$prev" != --entitlements ] || cp "$a" "$LOG.entitlements"; prev=$a; done
 exit "${FAKE_SIGN_EXIT:-0}"
+SH
+# ditto -c -k --keepParent APP ZIP: the zip says whether the app had its ticket.
+cat > "$work/bin/ditto" <<'SH'
+#!/bin/sh
+echo "ditto $*" >> "$LOG"
+{ echo zip; [ ! -e "$4/Contents/stapled" ] || echo stapled; } > "$5"
+SH
+# FAKE_NOTARY: the status that notarytool reports. FAKE_STAPLE_EXIT: stapler's exit.
+cat > "$work/bin/xcrun" <<'SH'
+#!/bin/sh
+echo "xcrun $*" >> "$LOG"
+case "$1 $2" in
+"notarytool submit") printf '{"id":"abc-123","status":"%s","message":"Processing complete"}\n' "${FAKE_NOTARY:-Accepted}" ;;
+"stapler staple") [ "${FAKE_STAPLE_EXIT:-0}" = 0 ] && touch "$3/Contents/stapled"; exit "${FAKE_STAPLE_EXIT:-0}" ;;
+esac
 SH
 chmod +x "$work"/bin/*
 
@@ -216,6 +232,41 @@ if [ "$(uname)" != Darwin ]; then
 	expect 2 "it runs on macOS only" "on linux"
 	[ ! -s "$LOG" ] || bad "on linux: roc ran"
 fi
+
+# Notarize: the tools in their order, and no credential in the output.
+notary_log() { grep '^ditto\|^xcrun' "$LOG"; }
+export BOINK_NOTARY_KEY=$work/SECRET.p8 BOINK_NOTARY_KEY_ID=SECRETID BOINK_NOTARY_ISSUER=SECRET-ISSUER
+run --name=Sent --sign="$id" --notarize
+expect 0 "boink: Sent.zip (notarized)" notarize
+case $got in *SECRET*) bad "notarize: a credential is shown: $got" ;; esac
+zip=.Sent.app.partial-0/Sent.zip
+same "ditto -c -k --keepParent Sent.app $zip
+xcrun notarytool submit $zip --wait --output-format json --key $BOINK_NOTARY_KEY --key-id SECRETID --issuer SECRET-ISSUER
+xcrun stapler staple Sent.app
+xcrun stapler validate Sent.app
+ditto -c -k --keepParent Sent.app $zip" "$(notary_log)" "notarize: the tools"
+same "zip
+stapled" "$(cat Sent.zip)" "notarize: the zip to publish"
+grep -q -- --notarize "$LOG" && bad "notarize: roc got --notarize"
+no_partial notarize
+FAKE_NOTARY=Invalid run --name=Turned --sign="$id" --notarize
+expect 2 "xcrun notarytool log abc-123" rejected
+case $got in *SECRET*) bad "rejected: a credential is shown: $got" ;; esac
+[ -x Turned.app/Contents/MacOS/Turned ] || bad "rejected: the signed app is gone"
+[ ! -e Turned.zip ] && ! grep -q stapler "$LOG" || bad "rejected: a zip or a staple"
+FAKE_STAPLE_EXIT=65 run --name=Turned --sign="$id" --notarize
+expect 2 "stapler failed" "stapler fails"
+[ ! -e Turned.zip ] || bad "stapler fails: a zip"
+no_partial rejected
+unset BOINK_NOTARY_KEY_ID
+refused "BOINK_NOTARY_PROFILE, or all of" --sign="$id" --notarize
+BOINK_NOTARY_PROFILE=work run --name=Sent --sign="$id" --notarize
+expect 0 "Sent.zip (notarized)" "a keychain profile"
+grep -q '^xcrun notarytool submit .* --output-format json --keychain-profile work$' "$LOG" || bad "a keychain profile: $(notary_log)"
+refused "--notarize needs --sign=IDENTITY" --notarize
+refused "--notarize takes no value" --sign="$id" --notarize=1
+unset BOINK_NOTARY_KEY BOINK_NOTARY_ISSUER
+refused "--notarize needs the variable" --sign="$id" --notarize
 
 # 8. A template app builds from its copy in .boink/.
 mkdir -p "$work/tpl"
