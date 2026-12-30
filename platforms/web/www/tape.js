@@ -165,7 +165,7 @@
 
   const R = {
     FIXED_WORDS, BASE_WORDS, TURN, ASK, ANSWER, PAGE, END, OWN, BOTH, TAPED, forms, fnv, start, step, setWide, wide,
-    // The hash of the wasm, in hex.
+    // "app:" and the hash of the wasm of the game, in hex. '' before the game starts.
     code: '',
     // The tape of the running instance, and that of the last one that a trap ended.
     now: null,
@@ -254,9 +254,13 @@
       return new Suspending((kind, num, ap, al, bp, bl, cp, cl, out, task) => call(kind, num, ap, al, out, () => wait(kind, num, ap, al, bp, bl, cp, cl, out, task), { ask: ask(task) }));
     };
   }
-  WebAssembly.compile = (bytes) => {
-    R.code = fnv(new Uint8Array(bytes.buffer ?? bytes, bytes.byteOffset ?? 0, bytes.byteLength)).toString(16).padStart(8, '0');
-    return compile.call(WebAssembly, bytes);
+  // The hash of each compiled module: a page also compiles the decoder of packs.
+  const hashes = new WeakMap();
+  WebAssembly.compile = async (bytes) => {
+    const hash = fnv(new Uint8Array(bytes.buffer ?? bytes, bytes.byteOffset ?? 0, bytes.byteLength));
+    const module = await compile.call(WebAssembly, bytes);
+    hashes.set(module, hash.toString(16).padStart(8, '0'));
+    return module;
   };
   WebAssembly.instantiate = async (module, given) => {
     const io = given?.env?.js_io;
@@ -264,6 +268,7 @@
     const instance = await instantiate.call(WebAssembly, module, given);
     const real = instance.exports;
     if (!real?.frame) return instance;
+    R.code = `app:${hashes.get(module)}`;
     R.crashed = R.now;
     R.now = tape('');
     x = real;
