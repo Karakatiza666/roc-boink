@@ -31,7 +31,7 @@ unsafe extern "C" {
     fn boink_engine_frame_put(model: RocBox);
     fn boink_engine_frame_init(at: *const u8, len: usize);
     fn boink_engine_frame_label(label: *const u8, len: usize);
-    fn boink_engine_frame_write(changed: u64, now_ns: u64, every_ns: u64, idle: bool) -> bool;
+    fn boink_engine_frame_write(changed: u64, now_ns: u64, every_ns: u64, at_once: bool) -> bool;
     fn boink_engine_frame_pending() -> bool;
     fn boink_engine_env(block: u64) -> RocListWith<u64, false>;
     fn boink_engine_live(handle: u64) -> bool;
@@ -710,8 +710,8 @@ pub fn frame_label(label: &str) {
 }
 
 /// The labeled refresh of a turn's `changed`; true when there are ops to apply or a report.
-pub fn frame_write(changed: u64, now_ns: u64, every_ns: u64, idle: bool) -> bool {
-    unsafe { boink_engine_frame_write(changed, now_ns, every_ns, idle) }
+pub fn frame_write(changed: u64, now_ns: u64, every_ns: u64, at_once: bool) -> bool {
+    unsafe { boink_engine_frame_write(changed, now_ns, every_ns, at_once) }
 }
 
 /// The view is behind the writes of the frames.

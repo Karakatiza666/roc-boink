@@ -94,13 +94,8 @@ no_checkout() {
   if [ -z "$found" ]; then ok "$name: no path of a checkout"; else bad "$name: paths of a checkout: $(head -n 5 <<<"$found")"; fi
 }
 
-# licensed NAME FOLDER FILE...: the folder of a program has the license texts of its libraries.
-licensed() {
-  local name=$1 dir=$2 f lost=
-  shift 2
-  for f in "$@"; do [ -s "$dir/$f" ] || lost+=" $f"; done
-  if [ -z "$lost" ]; then ok "$name: the license files are beside the program"; else bad "$name: no$lost in $(ls "$dir" | tr '\n' ' ')"; fi
-}
+# licensed FOLDER...: each app has the license texts of the libraries in it (../app_licenses.py).
+licensed() { python3 -I tests/release/app_licenses.py --mutants "$@" || fails=$((fails + 1)); }
 
 # away FROM NAME: the result in another folder, and FROM is gone. Prints the new folder.
 away() { mv "$1" "$w/played/$2" && echo "$w/played/$2"; }
@@ -115,13 +110,14 @@ play() { # WHAT NAME PROGRAM ARG...: run the program from /, and show its end on
 }
 play_web() { # NAME SITE
   local code=0
+  # The page of single files (single_page) has no licenses/: its author takes them from the release.
+  [ "$2" = "$w/played/page" ] || licensed "$2"
   PLAYWRIGHT_BROWSERS_PATH=$root/tools/ms-playwright timeout 580 tools/node/bin/node tests/release/games/web.mjs "$1" "$2" "$w/$1.ppm" >"$w/$1-web.log" || code=$?
   grep -v '^FILE ' "$w/$1-web.log" || true
   [ $code = 0 ] || fails=$((fails + 1))
 }
 play_desktop() { # GAME BLITZ_FOLDER DVUI_FOLDER
-  licensed "$1 on Blitz" "$2" boink-packs.md boink-audio.md boink-opus.md
-  licensed "$1 on DVUI" "$3" boink-packs.md boink-audio.md boink-opus.md wgpu-native.md
+  licensed "$2" "$3"
   play "$1: Blitz plays it from another folder" "$1-blitz" "$2/$1" --boink-ui "$root/tests/release/games/$1-blitz.txt"
   sed "s#@OUT@#$w#" "tests/release/games/$1-dvui.txt" >"$w/$1-dvui.txt"
   play "$1: DVUI shows it from another folder" "$1-dvui" "$3/$1" --input "$w/$1-dvui.txt"
@@ -181,13 +177,8 @@ example() {
   for name in app:game blitz:game-blitz dvui:game-dvui; do
     { cat "$w/net/release/header-${name#*:}.roc"; sed '1,/^}/d' "$examples/examples/$game/app.roc"; } >"$dir/${name%:*}.roc"
   done
-  # DVUI has its own elements and attributes.
-  sed -i -E \
-    -e 's/"main"/"window"/' \
-    -e "/^\t\t\"window\",/{n;s/\\[\\]/[attr(\"title\", \"$game\"), attr(\"size\", \"640 480\")]/}" \
-    -e 's/"nav"/"column"/; s/el\("div"/el("column"/g; s/el\("(h1|p)"/el("label"/g' \
-    -e 's/attr\("style", "[^"]*"\)/attr("css", "width: 640px; height: 360px")/; s/(, )?attr\("(tabindex|autofocus)", "0?"\)//g' \
-    -e 's/\[class_of\(.*else "menu"\)\]/[]/; s/attr\("lang", code\), attr_of\(.*"false"\), //; s/^language = \|code, name, it\|/language = |code, name, _|/' "$dir/dvui.roc"
+  sed "s/@GAME@/$game/" tests/rocco/dvui-view.sed >"$w/dvui-view.sed"
+  sed -i -E -f "$w/dvui-view.sed" "$dir/dvui.roc"
   { cat "$w/net/release/header-build.roc"; sed '1,/^}/d' "$examples/examples/$game/Build.roc"; } >"$dir/Build.roc"
   mkdir "$w/work/$game/$game"-{blitz,dvui}
   if (cd "$dir" && user boink build app.roc && user boink build --output="../$game-blitz/$game" blitz.roc && user boink build --output="../$game-dvui/$game" dvui.roc) >"$w/$game.log" 2>&1; then

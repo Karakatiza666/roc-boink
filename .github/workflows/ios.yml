@@ -8,10 +8,11 @@
 # Then the app of tests/android/images: remote images, their cache and their failure (tests/ios/images_check.py).
 # Then the L3 app of tests/spec/specs/loads.scm: `Loaded` and `View.load` against a local server (tests/ios/loads_check.py).
 # Then the template app of tests/android/k3_tpl: loads in a `text` and beside one (tests/ios/k3_check.py).
+# Then the app of tests/android/websocket.py: `pf.WebSocket` against a server of the runner (tests/ios/websocket_check.py).
 # Job dev: `boink dev --host=ios` with the real xcrun on examples/ios/counter (scripts/dev-ios.sh mac, MI5): a build, a markup
 # swap, a rebuild with the model kept, a compile error on the app, the fix, Ctrl-C, an app that runs already; times in the summary.
 # Job game: the devices, files, sounds, saves, texts, GPU and frame loop of a game (tests/ios/game_check.py); a commit message with
-# [only ios game] runs this job alone.
+# [only ios game] runs this job alone, and [only ios live] the job live.
 # The job `games` checks the sound of the app of `game`, then plays dots and cove of rocconstein in the simulator. It runs only with [only ios games], and then alone.
 name: ios
 on:
@@ -30,7 +31,7 @@ env:
   DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
 jobs:
   replay:
-    if: ${{ !contains(github.event.head_commit.message, '[skip ios]') && !contains(github.event.head_commit.message, '[only ios game]') && !contains(github.event.head_commit.message, '[only ios games]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[skip ios]') && !contains(github.event.head_commit.message, '[only ios game]') && !contains(github.event.head_commit.message, '[only ios games]') && !contains(github.event.head_commit.message, '[only ios live]') }}
     runs-on: macos-15
     timeout-minutes: 75  # two runtimes (about 22 min) and 12 app mutants (about 2.5 min each)
     steps:
@@ -205,6 +206,20 @@ jobs:
           codesign --force --sign - .tmp/ios/sim/k3.app
           xcrun simctl install booted .tmp/ios/sim/k3.app
           python3 -I tests/ios/k3_check.py dev.boink.k3 out/live/k3
+      - name: WebSocket in the simulator
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          # The app of tests/android/websocket.py, built for iOS: only the platform of app.roc differs.
+          cp -R tests/android/socket_tpl examples/ios/socket
+          sed -i '' 's|platforms/android/main.roc|platforms/ios/main.roc|' examples/ios/socket/app.roc
+          zig-out/bin/boink build --roc=tools/roc/roc -j1 --target=arm64mac --opt=dev --output=.tmp/ios/socket.a examples/ios/socket/app.roc
+          for s in sim device; do scripts/ios.sh link $s .tmp/ios/socket.a .tmp/ios/$s/socket.app --bundle-id dev.boink.socket; done
+          # Only an app that opens a WebSocket has the client.
+          nm .tmp/ios/sim/socket.app/socket | grep -q BoinkSocket
+          if nm .tmp/ios/sim/Counter.app/Counter | grep -q BoinkSocket; then echo 'counter has the client' >&2; exit 1; fi
+          xcrun simctl install booted .tmp/ios/sim/socket.app
+          python3 -I tests/ios/websocket_check.py dev.boink.socket out/live/socket
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
@@ -212,7 +227,7 @@ jobs:
           path: out
           retention-days: 30
   dev:
-    if: ${{ !contains(github.event.head_commit.message, '[skip ios]') && !contains(github.event.head_commit.message, '[only ios game]') && !contains(github.event.head_commit.message, '[only ios games]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[skip ios]') && !contains(github.event.head_commit.message, '[only ios game]') && !contains(github.event.head_commit.message, '[only ios games]') && !contains(github.event.head_commit.message, '[only ios live]') }}
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -244,7 +259,7 @@ jobs:
           include-hidden-files: true
           retention-days: 30
   game:
-    if: ${{ !contains(github.event.head_commit.message, '[skip ios]') && !contains(github.event.head_commit.message, '[only ios games]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[skip ios]') && !contains(github.event.head_commit.message, '[only ios games]') && !contains(github.event.head_commit.message, '[only ios live]') }}
     runs-on: macos-26  # it has more runners than macos-15, and Xcode 26.3 too
     timeout-minutes: 50
     steps:

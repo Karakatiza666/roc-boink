@@ -32,6 +32,9 @@
 # of Audio adds libboink_audio.a (or AUDIO_A) with boink-audio.md in the same way, and an Opus sound in the ASSETS of such
 # an app adds libboink_opus.a (or OPUS_A).
 #
+# WebSocket (`pf.WebSocket`): `release` and `bundle` compile host/sockets/on when a library in JNI_DIR has the mark of
+# `opens_socket`, and host/sockets/off when not. A debug APK always has it.
+#
 #   ASSETS            the folder of the files of core Asset, which go to assets/app/ (after `boink build` of an
 #                     app with plugins it is .boink/NAME/assets for the app file NAME.roc)
 #   ORIENTATION       landscape, portrait or another value of android:screenOrientation, for `apk`, `release`,
@@ -112,6 +115,9 @@ boink:core.TextRaster.media
 boink:core.Audio.open!.media
 boink:core.Saves.libmedia'
 
+# The text that `WebSocket.connect!` sends with its question for the network (platforms/android/WebSocket.roc).
+opens_socket() { grep -aqrF 'boink:pf.WebSocket.connect!' "$1"; }
+
 uses_media() { grep -aqF "$media_marks" "$1"; }
 opens_assets() { grep -aqF 'boink:core.Asset.open!.media' "$1"; }
 opens_audio() { grep -aqF 'boink:core.Audio.open!.media' "$1"; }
@@ -123,7 +129,7 @@ has_opus() {
 	[ -n "$(find -L "$ASSETS" -type f -exec env LC_ALL=C grep -laF "$(printf '\216BkOpus\001')" {} +)" ]
 }
 
-# The notices every APK carries as assets/licenses/ (bionic crt BSD-2-Clause, Apache-2.0 of AndroidX); repo or bundle layout.
+# The notices every APK carries as assets/licenses/ (boink.md: the code of the platform, bionic crt BSD-2-Clause, Apache-2.0 of AndroidX); repo or bundle layout.
 # With a libwgpu_native.so in JNI_DIR, also wgpu-native.md (the file next to JNI_DIR).
 notices() { # BUILD_DIR JNI_DIR: prints the asset root
 	d=$1/license-assets/licenses
@@ -132,6 +138,8 @@ notices() { # BUILD_DIR JNI_DIR: prints the asset root
 	for r in "$HERE/../.." "$HERE/.."; do [ -f "$r/licenses/android-ndk/bionic-crt-BSD-2-Clause.txt" ] && break; done || true
 	cp "$r/licenses/android-ndk/bionic-crt-BSD-2-Clause.txt" "$d/" || { echo "apk.sh: no licenses/android-ndk/bionic-crt-BSD-2-Clause.txt" >&2; exit 2; }
 	for a in "$HERE/LICENSE-APACHE" "$HERE/../LICENSE-APACHE"; do [ -f "$a" ] && break; done || true
+	for n in "$HERE/NOTICES.md" "$HERE/../NOTICES.md"; do [ -f "$n" ] && break; done || true
+	cp "$n" "$d/boink.md" || { echo "apk.sh: no NOTICES.md of the platform" >&2; exit 2; }
 	cp "$a" "$d/apache-2.0-androidx.txt" || { echo "apk.sh: no LICENSE-APACHE" >&2; exit 2; }
 	if ls "$2"/*/libwgpu_native.so > /dev/null 2>&1; then
 		cp "$2/../wgpu-native.md" "$d/wgpu-native.md" || { echo "apk.sh: libwgpu_native.so in $2 and no wgpu-native.md next to it" >&2; exit 2; }
@@ -268,6 +276,9 @@ assemble() { # JNI_DIR ABIS BUILD_DIR [release|bundle] [identity]
 	fi
 	case ${4:-} in release) task=:app:assembleRelease id=identity ;; bundle) task=:app:bundleRelease id=identity ;; esac
 	if [ -n "${4:-}" ] && [ "${BOINK_RELEASE_DEBUG_SIGN:-0}" = 1 ]; then sign=-PreleaseDebugSign=1; fi
+	sockets=""
+	# `boink dev` puts later builds of the app into the same host, so a debug host always has it.
+	if [ -z "${4:-}" ] || opens_socket "$1"; then sockets=-Psockets=1; fi
 	case ${ORIENTATION:-} in *[!A-Za-z]*) die "ORIENTATION=$ORIENTATION: a value of android:screenOrientation" ;; esac
 	screen="${ORIENTATION:+-Porientation=$ORIENTATION} ${FULLSCREEN:+-PfullScreen=$FULLSCREEN}"
 	if [ -n "$id" ]; then
@@ -276,7 +287,7 @@ assemble() { # JNI_DIR ABIS BUILD_DIR [release|bundle] [identity]
 	fi
 	# shellcheck disable=SC2086
 	"$GRADLE" --no-daemon -q -p "$HERE" --project-cache-dir "$3/gradle" \
-		-PjniLibs="$1" -PlicenseAssets="$lic" -Pabis="$2" -PbuildDir="$3" -Pkotlin.project.persistent.dir="$3/kotlin" $sign $links $res $screen $id $task
+		-PjniLibs="$1" -PlicenseAssets="$lic" -Pabis="$2" -PbuildDir="$3" -Pkotlin.project.persistent.dir="$3/kotlin" $sign $links $res $screen $sockets $id $task
 }
 
 case ${1:-} in

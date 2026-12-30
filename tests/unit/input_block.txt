@@ -26,7 +26,7 @@ word	32	0x40400000	mouse dx 3
 word	33	0xC0000000	mouse dy -2 (up)
 word	34	0x00000011	mouse buttons held: Primary, Forward
 word	35	0x00000010	mouse buttons pressed: Forward
-word	36	0x00000503	locked, focused, key label count 5
+word	36	0x0000050B	locked, focused, the pointer over the window, key label count 5
 word	37	0x00000010	keys released: KeyE
 word	41	0x00000002	mouse buttons released: Secondary
 word	42	0x3FC00000	wheel dx 1.5

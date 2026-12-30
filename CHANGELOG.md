@@ -7,15 +7,22 @@ Games of [rocconstein](https://github.com/Karakatiza666/rocconstein) on Boink.
 - `rocco`: `Kit` runs a whole game from one `Kit.Spec`: the canvas, the input, the fixed steps, the picture of `Show`, sounds, rumble, models and asset packs. A turn of `Kit.loop` allocates the new model and nothing else. The parts that a game can do without are fields of the spec, and a game that does not write a field does not have its code. `Held` keeps the large parts of a game that has no `Kit`, so that a turn does not copy them into the model. [README](packages/rocco/README.md)
 - `rocco`: `Kit.rebind` changes the keys of the player, and `Kit.keys`, `listening` and `heard` serve a form for it. `Kit.debug` is a panel with the allocations of each phase, probes and knobs. `Kit.run_without_gpu` steps a game with no GPU. `told` gets the texts of the page (`Frame.tell!`), so a tape starts from the menu. `Show.labels` draws names over heads.
 - `rocco`: a game starts with the small levels of its textures, its loads run side by side, and the large levels follow while it runs. A large level that fails is tried again. `RoccoWorker.close!` stops a physics service.
+- `pf.WebSocket` on Android and iOS, with the API that it has on the web and DVUI. An app that opens no connection does not have the client.
 - A web page of a game preloads the add-ons of its load and the index of its asset packs.
 - `rocco`: `RoccoAssets.To` has an optional `open!`, for a tool that loads the packs of another app.
+- `rocco`: the function `view` of `Kit.Spec` runs once in each frame, for what one player sees and does with no step, such as a camera and a selection.
+- `core.Controls.pointer_over` says whether the pointer of a mouse is over the window. On the web, the secondary button on the canvas of a game opens no menu of the browser.
 - Level files: the package `rocl` reads a `.rocl` file, with an edit that reads only the items that it changes, and makes its Roc module. The plugin `plugins/rocl` does this in a build.
 - `boink dev` on the web: a game with `live` in its `Kit.Spec` goes on when you change its `.rocl` level. A changed value goes to the running game with no build, and only the things whose rows changed start again. With `keep = Kit.keep(spec, kit)` the game also goes on after a build. The package `live` compares the rows. A release build has no code of it.
+- Tables in `.rocl` files (`scene.Table` of rocconstein) reach the running game too: `Live.table` in the field `tables` of `Live.level`, or `Live.tables` for a game with no level. `Kit.LivePart.data` is a list of files, and `take` gets the name of the file.
 - `boink dev --stdio`, for an editor that starts it: the messages go to standard output, and the session ends when standard input closes, also when the editor crashes. `boink dev` now says when the app in the page crashes, with its message, and when a desktop app ends by itself.
 - A crash of an item in a prefab of another `.rocl` file is told at that file.
 - `boink`: when roc crashes in a build, boink runs it again without its cache, then with one job (roc-lang/roc #14541). `boink dev` counts these repeats in its log.
 - The program `rocl` for level files: `rocl check` (also `--json`), `tree`, `diff` by items and their owners, `fmt`, and `eval` for the rows of a level as bytes of the package `save`. It warns of a `turn` before the `at` of a placed prefab. Install it with `roc install rocl URL`.
 - `core.Controls` holds numbers only, and has the gamepads, touches, wheel, key labels and focus of menus, and a phone says in each input block that it starts with touch (`Controls.touch_first`). `core` has `Asset`, `Audio`, `Saves`, `TextRaster` and `Facts` on the web, DVUI, Blitz and macOS, and a game loop runs on macOS as on the other hosts.
+- A user gets a plugin by its URL in `Build.roc`: the release has the bundles `plugin-markdown`, `plugin-rocl` and `plugin-assets` (the art of a game). `header-build.roc` names them all, and `header-game.roc`, `header-game-blitz.roc` and `header-game-dvui.roc` name every package of a game. The README of rocconstein makes a first game with them.
+- `boink dev` loads changed asset packs and levels in place also when the app names `rocco` and `live` by their URLs. The release has the bundles `roc-boink-devmode` and `roc-boink-live`.
+- Licenses: each build puts the license texts of the code in an app into a folder `licenses/`: in `dist/` of a site, beside a Blitz, DVUI or macOS program, in `Contents/Resources` of a `.app`, and in an Android or iOS app. `licenses/boink.md` is in each app, and a decoder of sounds or pictures, libopus and wgpu-native have a file when the app has them. Give the folder to others with the app: [The licenses of an app](docs/GUIDE.md#the-licenses-of-an-app). `wgpu-native.md`, which was beside the program, is in this folder.
 - Tapes: `core.Tape` records the frame loop of a web page from its first frame, with the calls of its tasks and the texts of the page. A native program, DVUI, Blitz, macOS, iOS and Android play a tape.
 - `zig build sound-tool` builds `boink-sound`, an Opus encoder for sounds that the asset plugin of rocconstein runs.
 - An error in the Roc module of a plugin is told at the line of the plugin's file that it names.
@@ -23,12 +30,19 @@ Games of [rocconstein](https://github.com/Karakatiza666/rocconstein) on Boink.
 
 ### Fixed
 
+- `rocl check` after a crash of the compiler runs `check --no-cache` again, and no longer reads `check` as the name of a shorthand.
+- The check of a captured model could tell of a capture that was not there, when a number in the model had the value of an address, as the nanoseconds of a frame loop can.
 - `boink dev`: a file that was saved while a build ran was not built until the next change. It is now built after that build.
 - DVUI: a `ctx.store!` in the handler of `<boink:window event="quit">`, or in a click just before the window closes, was often lost, because the exit canceled it before it began. The exit now lets each task begin first, so the value is kept.
 - Plugins: with an absolute path of the plugin platform in `Build.roc`, boink looked for its host at a wrong path and told you to build it. roc's message is now shown: a platform needs a relative path or a URL.
 - DVUI: a label with `padding` and wrapped text could lose its last line, because its height was that of the text in the whole box and not in the box without the padding.
 - DVUI: a BMP with its top row first, or any picture with a side below 0 in its header, stopped the app, and a file of 76 bytes that claimed 480 million pixels took over a minute and 5 GB. On a GPU host, a picture larger than a texture of the GPU, often 8192 or 16384 pixels, made the whole window blank. A BMP with its top row first is now drawn. A picture that cannot be drawn leaves its place empty, with one line on standard error.
 - A frame loop that answered `Idle` did not run when its canvas got another size, so the canvas kept a picture of the old size until the next input. A new size now runs the loop again.
+- DVUI: the platform bundle of a release has the libraries of files, saves, asset packs and sounds. Before, `boink build` of an app that uses them failed with the release and worked with a checkout only.
+- DVUI: the first `boink build` of an app with a GPU canvas and a plugin or a template did not end: the second build, on the GPU platform, waited for the lock of the first.
+- `boink` leaves out the harmless warnings `type shadowed` also for packages of a URL, whose long paths roc breaks. With them each build of a game printed 900 lines and ended with code 2.
+- Web: a page made from the single files of a release, such as `roc-boink-packs.js`, did not find the decoders of asset packs and sounds. The release has each of them as a file, such as `roc-boink-packs.decode.wasm`.
+- Apps for the web, Blitz, DVUI, macOS and iOS had no license texts of Boink and of the projects whose code is in them, and an Android app had only two of them. If you published an app of 0.0.9 or earlier, build it again, or add `LICENSE`, `THIRD_PARTY_NOTICES.md` and, for Blitz and DVUI, `THIRD_PARTY_LICENSES.md` and `licenses/` of the platform to it.
 - Web tapes: in a game with asset packs, the tape had the hash of the decoder of packs and not that of the game, so a replay did not see that another build recorded it. A tape of another build is now refused when the game starts. A tape of an older recorder is refused in such a game too, with the advice to record it again.
 - `.rocl` files: a crash of a constant with a line in its message showed at the definition and not at that line, when roc broke the sentence before the message. An input map had this for each mistake.
 - A task that an item of an `{#each}` over a computed list starts, as `{#each rows(files, picked) as r (r.id)}` with `onclick={|_, ctx| ctx.run!(|io| open!(r.id, io))}`, refreshed only that item after its write, and the other items stayed stale. The same held for an `{#each}` with a pattern. In a page or layout of `routes/` it held for a list with `ctx.at(rows)` in its items. All items now refresh when the write reaches the source of the list.
@@ -50,6 +64,7 @@ Games of [rocconstein](https://github.com/Karakatiza666/rocconstein) on Boink.
 - A prop whose name starts with `on`, as `only`, now has a message that says why: such a name is an event handler, and a component has none.
 - Security: a plugin could name a hidden file of the app, as `.env` or `.git/config`, and put its bytes into the app. A plugin now cannot name a file or directory whose name starts with a dot, also not through a link (PLUGIN PATH). The one exception is `.boink/node_modules/` in the app directory. A plugin claims no hidden file. [GUIDE](docs/GUIDE.md#plugins).
 - Security: an `import "file"` in a plugin package could read a file of the developer, as `../../../../.ssh/id_ed25519` from a package of a URL, and put its bytes into the app. A package of the plugin runner now imports files of its own directory only, and a URL package names only URL packages or packages inside itself (PLUGIN PATH, before the runner is built). [GUIDE](docs/GUIDE.md#plugins).
+- A few kilobytes of damaged or hostile MessagePack, as a stored value or an answer of a server, could make a decode ask for gigabytes of memory or overflow the stack. It is now an error. A decode of long lists takes up to three times as long.
 
 ### Plugins
 
@@ -131,6 +146,8 @@ Games of [rocconstein](https://github.com/Karakatiza666/rocconstein) on Boink.
 - DVUI templates: `title` on an element other than `<window>`, `<expander>` and `<menu>` is UNKNOWN ATTRIBUTE. It drew nothing there. In a `<dialog>`, write the title as a `<label>`.
 - `boink check`, `build`, `test`, `run` and `site` without an app file take `app.roc`, not `main.roc`. For an app in `main.roc`, give the file: `boink build main.roc`, or rename it to `app.roc`.
 - `core.Worker`: `Worker.Service` has a third field `kernels`. A service record that an app writes by hand needs `kernels: []`; `Worker.service` gives it.
+- roc-msgpack is at release 0.2.0. An app that imports `MsgPack` itself names that URL: `msgpack: "https://github.com/Karakatiza666/roc-msgpack/releases/download/0.2.0/E6yMhatM66Dj56HTe7vbwK8dFng3hW2DaT8PmB3Z11Mk.tar.zst"`. The state of its parser is a record now: code that ran `parser_for` itself uses `MsgPack.parse_prefix`.
+- `Codec.msgpack` refuses a value that nests more than 128 lists, records, dicts, tuples and tags, such as a tree of more than 64 nodes from root to leaf. Encoding still writes it.
 
 ### Changed
 

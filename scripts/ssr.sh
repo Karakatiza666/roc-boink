@@ -61,8 +61,8 @@ check() {
       printf '%s\n' "$o" >&2; echo "FAIL boink check $f" >&2; fail=1
     fi
     o=$("$boink" test --roc="$roc" $ROC_LOWER "$f" 2>&1)
-    if printf '%s\n' "$o" | grep -qE '^All \([0-9]+\) tests passed' && ours_clean "$o"; then
-      echo "ok   boink test $f: $(printf '%s\n' "$o" | grep -oE '^All \([0-9]+\) tests passed')"
+    if printf '%s\n' "$o" | grep -qE '^(All \([0-9]+\) tests|1 test) passed' && ours_clean "$o"; then
+      echo "ok   boink test $f: $(printf '%s\n' "$o" | grep -oE '^(All \([0-9]+\) tests|1 test) passed')"
     else
       printf '%s\n' "$o" >&2; echo "FAIL boink test $f" >&2; fail=1
     fi

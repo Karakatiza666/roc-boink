@@ -365,3 +365,17 @@ test "a phone says in each block that it starts with touch, and other machines d
     b = vsync(&d);
     try expectEqual(1 << 2, b[flags]);
 }
+
+test "flag bit 3: the pointer is over the window from a move until it leaves it" {
+    var d: Devices = .{};
+    try expectEqual(0, vsync(&d)[flags] & 8);
+    d.pointerMove(10, 10);
+    try expectEqual(8, vsync(&d)[flags] & 8);
+    d.pointerLeave();
+    try expectEqual(0, vsync(&d)[flags] & 8);
+    d.pointerMove(10, 10);
+    d.outside = true;
+    try expectEqual(0, vsync(&d)[flags] & 8);
+    d.outside = false;
+    try expectEqual(8, vsync(&d)[flags] & 8);
+}

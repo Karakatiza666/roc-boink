@@ -270,10 +270,11 @@ echo licenses >"$w/wgpu/THIRD_PARTY_LICENSES.md"
 printf '#!/bin/sh\nfor x; do case $x in -PbuildDir=*) d=${x#-PbuildDir=} ;; -PjniLibs=*) j=${x#-PjniLibs=} ;; -PlicenseAssets=*) l=${x#-PlicenseAssets=} ;; esac; done\necho "host: $(cd "$j" && find . -name "*.so" | LC_ALL=C sort | tr "\\n" " ")$(cd "$l" && find . -name "*wgpu*" | tr "\\n" " ")" >>"%s"\nmkdir -p "$d/outputs/apk/debug" && echo apk >"$d/outputs/apk/debug/app-debug.apk"\n' "$w/hosts" >"$w/gradle-gpu.sh"
 chmod +x "$w/gradle-gpu.sh"
 printf '%s\n' 'start' 'dump' 'dev 400000' >"$w/steps-gpu.txt"
+# No `timeout` before boink: it sends the signal below twice, and the second one ends boink at once.
 log=$w/dev4.log
 rm -f "$files/dev-state" "$files/dev-state.quit"
 FAKE_ADB_STEPS=$w/steps-gpu.txt WGPU_DIR=$w/wgpu GRADLE=$w/gradle-gpu.sh ZIG=true \
-	timeout 500 "$boink" dev --roc="$roc" --max-seconds=400 "$g/app.roc" >"$log" 2>&1 &
+	"$boink" dev --roc="$roc" --max-seconds=400 "$g/app.roc" >"$log" 2>&1 &
 pid=$!
 step 300 "$log" 'boink dev: started build 1 on emulator-5554' "11: the counter starts"
 check "11: its host has no wgpu-native" [ "$(cat "$w/hosts")" = "host: ./x86_64/libboink_app.so " ]

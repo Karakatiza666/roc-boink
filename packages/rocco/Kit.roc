@@ -15,6 +15,7 @@ import devmode.DevMode
 import draw.Draw
 import draw.Models
 import draw.Pen
+import gpu.Gfx
 import input.Actions
 import input.Bindings
 import input.Mapper
@@ -30,6 +31,7 @@ import stream.Cells
 import stream.Zone
 import terrain.Terrain
 import text.Book
+import troops.Troops
 import Held
 import RoccoAssets
 import RoccoFrame
@@ -100,6 +102,9 @@ Kit(w, a, ev, c) := {
 	# The tiles of a streamed world, or no item for a game with no `ground`.
 	grounds : List(Terrain),
 
+	# The figures of a crowd, or no item for a game with no `troops`.
+	crowds : List(Troops),
+
 	# Engine: what a turn takes out of its place, changes and puts back. As fields of the kit these are
 	# 1.4 KB on wasm32 that each turn copies into the new model, also in a game that uses few of them.
 	parts : Held(Kit.Parts(a)),
@@ -163,9 +168,12 @@ Kit(w, a, ev, c) := {
 	## | `debug` | write `Kit.debug(tools, ink)`: the debug panel. Open it with `with_panel`, from `control` or a button of the page |
 	## | `no_gpu` | write `Kit.run_without_gpu`. A game with no GPU then gets `Ready` all the same, for tests and servers |
 	## | `contexts` | runs before the actions of each turn, also in a pause, to turn contexts of the keys on and off from the controls, such as the pointer lock: `\|m, c\| m.turn_on(look, Look, c.pointer_locked())` |
+	## | `view` | what one player sees and does with no step: a camera, a selection, the gestures of the mouse or the fingers. It runs once in each frame, after the steps. `eye.frame` has the size, the controls and the time, and `eye.alpha` is where the picture is between the last two steps (`Store.fold_drawn3`). It writes into fields of the world that no save reads. A phase reads them only to take a command of the player |
+	## | `passes` | GPU work of each frame: smoke, sparks, a cloth. It gets the world and the encoder of the frame, writes the passes that run before the picture, and gives both back: `\|w, pen, eye\| (w1, pen1)`. It runs after `view`, once in each frame that draws. `show` then draws from the buffers |
 	## | `menu` | the actions that move the focus of the page: `\|out, acts\| Menu.write(out, acts, [(Up, Up), ..])` |
 	## | `room` | instances of models and voices at once, before a list grows. The default is 4,096 and 64 |
 	## | `stream` | the cells of a large world and its `Zone`. `from`: write `Kit.workers(lanes!)` for cells that workers make, where `lanes!` opens the workers and gives their ports, or `Kit.land(Vale.vale)` for a land that the plugin `assets` baked. `seed`: of the world, for the workers. `ground`: write `Kit.ground` with the config of `Terrain`, and call `Show.terrain` |
+	## | `troops` | write `Kit.troops({ figures: 4096, fallen: 8192 })` for crowds of animated figures, and call `Show.troops` and `Show.fallen` |
 	Spec(w, a, ev, c) : {
 		canvas : Str,
 		picture : Stage.Config,
@@ -188,11 +196,17 @@ Kit(w, a, ev, c) := {
 		debug ?: Kit.DebugPart(w, a, ev, c),
 		no_gpu ?: Kit.NoGpuPart(Kit(w, a, ev, c)),
 		menu ?: List(U8), Actions(a) -> List(U8),
+		view ?: w, Actions(a), Kit.Eye -> w,
+		passes ?: w, Encoder, Kit.Eye -> (w, Encoder),
 		contexts ?: Mapper(a), Controls -> Mapper(a),
 		room ?: { models : U64, voices : U64 },
 		stream ?: { cells : Cells.Config, zone : w -> Zone, seed ?: w -> U64, from : Kit.CellSource(Kit(w, a, ev, c)), ground ?: Kit.GroundPart(Kit(w, a, ev, c)) },
+		troops ?: Kit.TroopsPart(Kit(w, a, ev, c)),
 		live ?: [Off, On(Kit.LivePart(w, a, ev, c))],
 	}
+
+	## A frame that is about to be drawn, for `view` and `passes`.
+	Eye : { frame : Frame.Input, alpha : F32 }
 
 	# The compiler leaves code out only when the functions of a missing field are all that call it.
 	# It keeps both branches of a `match` on a field, so the field holds the code itself.
@@ -287,6 +301,22 @@ Kit(w, a, ev, c) := {
 		take: |terrain, cells, mail, stage| cells.take(mail, stage, |s, piece, m| terrain.upload(s, piece, m)),
 	}
 
+	## The crowds of the package `troops`. Make it with `troops`.
+	TroopsPart(s) : {
+		figures : U64,
+		conf : Troops.Config,
+		new : U64 -> Troops,
+		make! : RoccoGpu.Screen(s), Stage.Config, Troops.Config, Models.Handles => Try(Gfx.Made, Str),
+		install : Troops, Gfx.Made -> Troops,
+		begin : Troops, F32 -> Troops,
+		draw : Troops, Stage, Library, Models.Handles -> (Troops, Stage),
+	}
+
+	## `figures`: the figures of a picture before the lists grow. `fallen`: the bodies that the field holds,
+	## the number that `Fallen.new` gets. The packs are those of `packs`, and the spec needs `models: Kit.draw_models`.
+	troops : { figures : U64, fallen : U32 } -> Kit.TroopsPart(s)
+	troops = |{ figures, fallen }| { figures, conf: { fallen }, new: Troops.new, make!: make_troops!, install: Troops.install, begin: Troops.begin, draw: Troops.draw }
+
 	## The debug panel of the package `debug`. Make it with `debug`.
 	DebugPart(w, a, ev, c) : {
 		tools : Debug.Spec(w),
@@ -303,15 +333,16 @@ Kit(w, a, ev, c) := {
 	debug : Debug.Spec(w), Book.InkId -> Kit.DebugPart(w, a, ev, c)
 	debug = |tools, ink| { tools, ink, new: Debug.new, turn: debug_turn, lines: Debug.lines, paint: Draw.paint, text: Debug.paint }
 
-	## How a game goes on after a change while `boink dev` runs. Make it with `Live.level` of the
-	## package `live`. `save` and `load` take the game over a new build (`Kit.keep`). `take` puts
-	## a new level into the game that runs: the file `data` of `assets/` has it, and an empty file
-	## means that the level of the build is the newest.
+	## How a game goes on after a change while `boink dev` runs. Make it with `Live.level` or
+	## `Live.tables` of the package `live`. `save` and `load` take the game over a new build
+	## (`Kit.keep`). `take` puts a new level or table into the game that runs: a file of `assets/`
+	## that `data` names has it, and `take` gets that name. An empty file means that the value of
+	## the build is the newest.
 	LivePart(w, a, ev, c) : {
-		data : Str,
+		data : List(Str),
 		save : Game.State(w, Actions(a), ev, c) -> List(U8),
 		load : Game.State(w, Actions(a), ev, c), List(U8) -> Try(Game.State(w, Actions(a), ev, c), Str),
-		take : Game.State(w, Actions(a), ev, c), List(U8) -> Try(Game.State(w, Actions(a), ev, c), Str),
+		take : Game.State(w, Actions(a), ev, c), Str, List(U8) -> Try(Game.State(w, Actions(a), ev, c), Str),
 	}
 
 	## The field `keep` of `App`: `boink dev` builds a change, and the game goes on from where it
@@ -471,6 +502,10 @@ Kit(w, a, ev, c) := {
 					}
 				Err(MissingField) => []
 			},
+			crowds: match spec.?troops {
+				Ok(part) => [(part.new)(part.figures)]
+				Err(MissingField) => []
+			},
 		}
 	}
 
@@ -482,7 +517,7 @@ Kit(w, a, ev, c) := {
 			Ok(loaded) => {
 				# The first step sees the newest level.
 				match spec.?live {
-					Ok(On(part)) => DevMode.run!(|{}| take_level!(io, spec, part))
+					Ok(On(part)) => DevMode.run!(|{}| take_data!(io, spec, part, part.data))
 					_ => {}
 				}
 				change!(io, |l| { ..l, status: Ready })
@@ -529,8 +564,8 @@ Kit(w, a, ev, c) := {
 	## A turn with no step and no picture.
 	idle : Kit(w, a, ev, c), Frame.Input -> Kit(w, a, ev, c)
 	idle = |k, i| {
-		{ game, parts, library, art, enc, devices, events, status, fault, paused, told: _, branches, kept, loads, panels, grounds, rules } = k
-		{ game, parts: parts.edit(|p| { ..p, stage: p.stage.turn().finish() }), library, art, enc, devices, events, status, fault: fault_of(fault, i.reports), paused, told: !i.reports.is_empty(), branches, kept, loads, panels, grounds, rules }
+		{ game, parts, library, art, enc, devices, events, status, fault, paused, told: _, branches, kept, loads, panels, grounds, crowds, rules } = k
+		{ game, parts: parts.edit(|p| { ..p, stage: p.stage.turn().finish() }), library, art, enc, devices, events, status, fault: fault_of(fault, i.reports), paused, told: !i.reports.is_empty(), branches, kept, loads, panels, grounds, crowds, rules }
 	}
 
 	## The input, the arrivals and the fixed steps. What they post is in `enc`.
@@ -538,17 +573,18 @@ Kit(w, a, ev, c) := {
 	step = |spec, k0, i| {
 		before = k0.paused
 		(k, acts) = acted(spec, page_told(spec, k0, i), i)
-		{ game: game0, parts, library, art, enc, devices, events, status, fault, paused, told: _, branches, kept, loads, panels: panels0, grounds, rules } = controlled(spec, k, acts.first)
+		{ game: game0, parts, library, art, enc, devices, events, status, fault, paused, told: _, branches, kept, loads, panels: panels0, grounds, crowds, rules } = controlled(spec, k, acts.first)
 		({ bindings, mapper, speakers, rumble, stage, models, cells, land_files }, place) = parts.take()
 		(panels, game) = debugged(spec, panels0, game0, i)
 		(land1, cells1, enc1, stage1) = streamed(spec, land_files, cells, enc.reset(), game.user, stage, grounds, i)
 		(game1, x) = Game.step(Box.unbox(rules), game, { now_ns: i.now_ns, first: acts.first, later: acts.later }, RoccoFrame.lend(enc1, i, cells1, events))
+		(game2, enc2) = passed(spec, viewed(spec, game1, acts.first, i), x.post, i)
 		{
-			game: game1,
+			game: game2,
 			parts: place.put({ bindings, mapper, speakers, rumble, stage: stage1, models, cells: x.cache.cells, land_files: land1 }),
 			library,
 			art,
-			enc: x.post,
+			enc: enc2,
 			devices: menu(spec, devices.clear(), acts.first),
 			events: x.events,
 			status,
@@ -562,18 +598,20 @@ Kit(w, a, ev, c) := {
 			panels,
 			rules,
 			grounds,
+			crowds,
 		}
 	}
 
 	## The picture, the sound and the rumble of the frame.
 	show : Kit.Spec(w, a, ev, c), Kit(w, a, ev, c), Frame.Input -> Kit(w, a, ev, c)
 	show = |spec, k, i| {
-		{ game, parts, library, art, enc, devices, events, status, fault, paused, told, branches, kept, loads, panels, grounds, rules } = k
+		{ game, parts, library, art, enc, devices, events, status, fault, paused, told, branches, kept, loads, panels, grounds, crowds, rules } = k
 		({ bindings, mapper, speakers, rumble, stage, models, cells, land_files }, place) = parts.take()
 		alpha = Game.alpha(game)
 		sounding = cued(spec, speakers.begin(RoccoSound.clock(i, game, Box.unbox(rules).step_ns)), library, game.cues)
-		seen = (spec.show)(game.user, Show.make({ stage, models, speakers: sounding, library, art, cells, alpha, size: RoccoFrame.size(i), device: mapper.device(), groups: Debug.drawn_groups(panel_of(panels)), grounds })).parts()
-		(models1, stage1) = modelled(spec, seen.models, panelled(spec, panels, seen.stage, art.sprites(), game), art.models())
+		seen = (spec.show)(game.user, Show.make({ stage, models, speakers: sounding, library, art, cells, alpha, size: RoccoFrame.size(i), device: mapper.device(), groups: Debug.drawn_groups(panel_of(panels)), grounds, crowds: timed(spec, crowds, game, alpha, Box.unbox(rules).step_ns) })).parts()
+		(crowds1, stage0) = trooped(spec, seen.crowds, seen.stage, seen.library, art.models())
+		(models1, stage1) = modelled(spec, seen.models, panelled(spec, panels, stage0, art.sprites(), game), art.models())
 		(speakers1, enc1) = seen.speakers.finish(enc)
 		(rumble1, devices1) = shaken(spec, rumble, devices, game.cues, i.gap_ns)
 		enc2 = posted(enc1, devices1, Game.tick(game))
@@ -595,15 +633,16 @@ Kit(w, a, ev, c) := {
 			panels,
 			rules,
 			grounds: seen.grounds,
+			crowds: crowds1,
 		}
 	}
 
 	## An arrival turn: the posts, and no picture.
 	quiet : Kit(w, a, ev, c) -> Kit(w, a, ev, c)
 	quiet = |k| {
-		{ game, parts, library, art, enc, devices, events, status, fault, paused, told, branches, kept, loads, panels, grounds, rules } = k
+		{ game, parts, library, art, enc, devices, events, status, fault, paused, told, branches, kept, loads, panels, grounds, crowds, rules } = k
 		({ bindings, mapper, speakers, rumble, stage, models, cells, land_files }, place) = parts.take()
-		{ game, parts: place.put({ bindings, mapper, speakers, rumble, stage: stage.records(enc.bytes()).finish(), models, cells, land_files }), library, art, enc, devices, events, status, fault, paused, told, branches, kept, loads, panels, grounds, rules }
+		{ game, parts: place.put({ bindings, mapper, speakers, rumble, stage: stage.records(enc.bytes()).finish(), models, cells, land_files }), library, art, enc, devices, events, status, fault, paused, told, branches, kept, loads, panels, grounds, crowds, rules }
 	}
 
 	## The output of a turn, for `Frame.loop`.
@@ -779,6 +818,32 @@ menu = |spec, devices, acts|
 		Err(MissingField) => devices
 	}
 
+# The state after the function `view` of the spec, on a turn that draws.
+viewed : Kit.Spec(w, a, ev, c), Game.State(w, Actions(a), ev, c), Actions(a), Frame.Input -> Game.State(w, Actions(a), ev, c)
+viewed = |spec, state, acts, i|
+	match (spec.?view, i.turn) {
+		(Ok(see), Vsync) => {
+			# Apart from the record, so that `see` changes the lists of the world in place.
+			alpha = Game.alpha(state)
+			{ user, events, cues, engine } = state
+			{ user: see(user, acts, { frame: i, alpha }), events, cues, engine }
+		}
+		_ => state
+	}
+
+# The GPU work of `passes`, on a turn that draws.
+passed : Kit.Spec(w, a, ev, c), Game.State(w, Actions(a), ev, c), Encoder, Frame.Input -> (Game.State(w, Actions(a), ev, c), Encoder)
+passed = |spec, state, enc, i|
+	match (spec.?passes, i.turn) {
+		(Ok(work), Vsync) => {
+			alpha = Game.alpha(state)
+			{ user, events, cues, engine } = state
+			(user1, enc1) = work(user, enc, { frame: i, alpha })
+			({ user: user1, events, cues, engine }, enc1)
+		}
+		_ => (state, enc)
+	}
+
 # The records for the gamepads and the focus. The port is that of `core.Controls`.
 posted : Encoder, List(U8), U64 -> Encoder
 posted = |enc, devices, tick| if (devices.is_empty()) enc else enc.post(0x8000_0002, tick, devices)
@@ -815,9 +880,9 @@ change_box! = |io, f|
 	io.write!(
 		|k| {
 			# The record takes the lists out of the kit, so a change does not copy them.
-			{ game, parts, library, art, enc, devices, events, status, fault, paused, told, branches, kept, loads, panels, grounds, rules } = k
+			{ game, parts, library, art, enc, devices, events, status, fault, paused, told, branches, kept, loads, panels, grounds, crowds, rules } = k
 			new = Box.unbox(f)({ library, art, status, fault, branches, parts })
-			{ game, parts: new.parts, library: new.library, art: new.art, enc, devices, events, status: new.status, fault: new.fault, paused, told, branches: new.branches, kept, loads, panels, grounds, rules }
+			{ game, parts: new.parts, library: new.library, art: new.art, enc, devices, events, status: new.status, fault: new.fault, paused, told, branches: new.branches, kept, loads, panels, grounds, crowds, rules }
 		},
 	)
 
@@ -918,6 +983,7 @@ picture! = |io, spec, (screen, config, parts)| {
 	}
 	change!(io, |l| { ..l, parts: l.parts.edit(|p| { ..p, speakers: p.speakers.on_port(port) }) })
 	RoccoAssets.join!(io, branches_of, models_key)?
+	made_troops!(io, screen, config, spec)?
 	match spec.?packs {
 		Ok(part) => {
 			RoccoAssets.join!(io, branches_of, index_key)?
@@ -1003,6 +1069,48 @@ land_desk = |{}| {
 		),
 	},
 }
+
+# The time of a picture, for the clips of the figures: the steps are at whole multiples of `step_ns`, and the
+# picture is `alpha` steps behind the step before the last one.
+timed : Kit.Spec(w, a, ev, c), List(Troops), Game.State(w, Actions(a), ev, c), F32, U64 -> List(Troops)
+timed = |spec, crowds, game, alpha, step_ns|
+	match spec.?troops {
+		Ok(part) => {
+			steps = Game.tick(game).to_f64() - 1 + alpha.to_f64()
+			now = (steps * step_ns.to_f64() / 1000000000).to_f32_wrap()
+			crowds.map(|c| (part.begin)(c, now))
+		}
+		Err(MissingField) => crowds
+	}
+
+trooped : Kit.Spec(w, a, ev, c), List(Troops), Stage, Library, Models.Handles -> (List(Troops), Stage)
+trooped = |spec, crowds, stage, library, set|
+	match spec.?troops {
+		Ok(part) =>
+			match crowds.replace(0, Troops.none) {
+				Ok({ list, prev }) => {
+					(drawn, s1) = (part.draw)(prev, stage, library, set)
+					(list.set(0, drawn) ?? [], s1)
+				}
+				Err(_) => ([], stage)
+			}
+		Err(MissingField) => (crowds, stage)
+	}
+
+# The pipelines of the crowds, for a game that has them. They read the keys of the models.
+made_troops! : Io(Kit(w, a, ev, c)), RoccoGpu.Screen(Kit(w, a, ev, c)), Stage.Config, Kit.Spec(w, a, ev, c) => Try({}, Str)
+made_troops! = |io, screen, config, spec|
+	match spec.?troops {
+		Ok(part) => {
+			made = (part.make!)(screen, config, part.conf, loaded!(io).art.models())?
+			io.write!(|k| { ..k, crowds: k.crowds.map(|c| (part.install)(c, made)) })
+			Ok({})
+		}
+		Err(MissingField) => Ok({})
+	}
+
+make_troops! : RoccoGpu.Screen(s), Stage.Config, Troops.Config, Models.Handles => Try(Gfx.Made, Str)
+make_troops! = |screen, config, conf, set| Ok(RoccoGpu.make!(screen, Troops.kit(config, conf, set)) ? GpuDevice.message)
 
 # The buffers of the ground, for a game that has one.
 made_ground! : Io(Kit(w, a, ev, c)), RoccoGpu.Screen(Kit(w, a, ev, c)), Stage.Config, Stage.Parts, Kit.Spec(w, a, ev, c) => Try({}, Str)
@@ -1144,34 +1252,36 @@ kept_packs = |why| "the new assets do not fit, the old ones stay: ${why}"
 reload_key : Str
 reload_key = "rocco.Kit.reload"
 
-# In `boink dev`: take the level of the file `part.data` after each change. A level that does not fit
-# leaves the game as it is, and `fault` tells why.
+# In `boink dev`: take the values of the files `part.data` after each change. A value that does not
+# fit leaves the game as it is, and `fault` tells why.
 watch_level! : Io(Kit(w, a, ev, c)), Kit.Spec(w, a, ev, c), Kit.LivePart(w, a, ev, c) => {}
 watch_level! = |io, spec, part|
 	DevMode.watch_assets!(
 		io,
 		level_key,
 		|_| {},
-		|own, paths, _| if (paths.contains(part.data)) take_level!(own, spec, part) else {},
+		|own, paths, _| take_data!(own, spec, part, part.data.keep_if(|name| paths.contains(name))),
 	)
 
-take_level! : Io(Kit(w, a, ev, c)), Kit.Spec(w, a, ev, c), Kit.LivePart(w, a, ev, c) => {}
-take_level! = |io, spec, part|
-	match RoccoAssets.file!(io, part.data) {
-		Ok([]) => {}
-		Ok(bytes) =>
-			io.write!(
-				|k|
-					match Kit.reload(k, spec, |game| (part.take)(game, bytes)) {
-						Ok(next) => if (k.fault.starts_with(old_level)) { ..next, fault: "" } else next
-						Err(why) => { ..k, fault: "${old_level}${why}" }
-					},
-			)
-		Err(why) => io.write!(|k| { ..k, fault: why })
+take_data! : Io(Kit(w, a, ev, c)), Kit.Spec(w, a, ev, c), Kit.LivePart(w, a, ev, c), List(Str) => {}
+take_data! = |io, spec, part, names|
+	for name in names {
+		match RoccoAssets.file!(io, name) {
+			Ok([]) => {}
+			Ok(bytes) =>
+				io.write!(
+					|k|
+						match Kit.reload(k, spec, |game| (part.take)(game, name, bytes)) {
+							Ok(next) => if (k.fault.starts_with(old_value(name))) { ..next, fault: "" } else next
+							Err(why) => { ..k, fault: "${old_value(name)}${why}" }
+						},
+				)
+			Err(why) => io.write!(|k| { ..k, fault: why })
+		}
 	}
 
-old_level : Str
-old_level = "the new level does not fit, the old one stays: "
+old_value : Str -> Str
+old_value = |name| "the new ${name} does not fit, the old one stays: "
 
 level_key : Str
 level_key = "rocco.Kit.level"

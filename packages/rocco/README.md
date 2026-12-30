@@ -53,6 +53,7 @@ A part of `Kit` that a game can do without is a field of the spec, and the field
 | `contexts: \|m, c\| ..` | turns contexts of the keys on and off from the controls of the frame, such as the pointer lock | the contexts are on as the keys declare them, or as `Kit.input` last set them |
 | `stream: { cells, zone, from, .. }` | has a world in cells (`stream` of rocconstein): the cells near the camera are loaded, and a step waits for those that the simulation needs. `from: Kit.workers(\|io\| RoccoWorker.open_cells!(io, hills, 2))` starts two workers that make the cells from the `seed`, where `hills = RoccoWorker.cells(..)` is also in `services` of the app. `from: Kit.land(Vale.land)` loads the cells from the files of a land that the plugin `assets` baked, and a load that fails is tried again. `s.trouble()` says for how long a cell fails to load | the game has no cells |
 | `ground: Kit.ground(conf)` in `stream` | draws the cells as land (`terrain`), with `s.terrain()` in `show`. `s.height_at(x, z)` gives the height of the ground, `Pending` where it is not loaded, and `Empty` outside the world | `s.terrain()` stops the game with a message |
+| `troops: Kit.troops({ figures, fallen })` | draws crowds of animated figures (`troops` of rocconstein), with `s.troops(w.men)` and `s.fallen(w.fallen)` in `show`. It needs `models: Kit.draw_models` and the pack of the figures in `packs` | `s.troops(..)` stops the game with a message |
 | `font_files: Book.file_sheet` | has fonts from files | such a font gives `Failed` with the line to add |
 | `debug: Kit.debug(tools, ink)` | has the panel of the package `debug`: the counters of a turn, numbers of the world, knobs, the phase that allocates. `k.with_panel(Debug.toggle)` opens it, and `show` asks `s.debugs(0)` whether to draw the first group | no panel. `s.debugs` is False |
 | `live: Live.level({ .. })` | goes on after a change of its level or its code in `boink dev`, see below | the game starts again after each build |
@@ -77,10 +78,13 @@ The parts that each turn writes (the input, the sounds, the rumble, the picture,
 | --- | --- |
 | a value in `Yard.rocl`, on the web | no build. The new walls are there, and each thing that did not change goes on from its state. A thing whose own place, kind, body or look changed enters again |
 | a value in `Yard.rocl`, on the desktop | a build, then the same |
+| a table (`scene.Table`) in a `.rocl` file, on the web | no build. The world has the new table, and the game makes again what it takes from it |
 | a type in `Yard.rocl`, or code | a build. The game goes on |
 | a second use of `Yard.built`, or a use of another value of `Yard` | each change of a value is a build, because this code has the old value. A line of `boink dev` says so |
 
 A game with `open!` starts again after a build, because `open!` makes its world. Without a build it goes on.
+
+Game data with no place, such as costs and lessons, is a `scene.Table`. `Live.table("Rules.rows", get, set)` names the table of the world, and `set` also makes what the game takes from it, such as flat lists of numbers. A game with a level writes `tables: [..]` in `Live.level`, and a game with no level writes `live: Live.tables({ tables, sections, rejoin })`. Each table needs `encoder_for : _` and `parser_for : _` in its tags, `Rules.built` at one place of the app outside of the `.rocl` files, and its name of the file in the code. A `.rocl` file may read `Rules.built` to check its own rows, but it must keep no number of that table. A new or a renamed row needs a build.
 
 ### Keys that the player changes
 

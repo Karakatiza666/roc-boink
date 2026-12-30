@@ -58,6 +58,8 @@ TAB_ITEMS = ["bar", "switch", "back", "other", "guard", "again", "rotation", "ki
 IMAGE_ITEMS = ["placeholder", "show", "size", "failure", "change", "cache"]
 # The items of tests/android/dialog.py.
 DIALOG_ITEMS = ["show", "cancel", "root", "back", "guard", "sheet"]
+# The items of tests/android/websocket.py.
+SOCKET_ITEMS = ["talk", "close", "ended", "stop", "away", "tls"]
 # The items of tests/android/progress.py.
 PROGRESS_ITEMS = ["node", "idle", "list", "plays", "still"]
 # The items of tests/android/play.py.
@@ -87,6 +89,8 @@ ITEMS = [
     *[("image-" + i, "images") for i in IMAGE_ITEMS],
     # GP4: dialogs of a routed app (tests/android/dialog.py, on dialog.apk).
     *[("dialog-" + i, "dialog") for i in DIALOG_ITEMS],
+    # `pf.WebSocket` (tests/android/websocket.py, on socket.apk).
+    *[("socket-" + i, "socket") for i in SOCKET_ITEMS],
     # The element `progress` (tests/android/progress.py, on progress.apk).
     *[("progress-" + i, "progress") for i in PROGRESS_ITEMS],
     # The loops of `play:` (tests/android/play.py, on play.apk).
@@ -117,6 +121,7 @@ GROUPS = {
     "tabs": ["tab-" + i for i in TAB_ITEMS],
     "images": ["image-" + i for i in IMAGE_ITEMS],
     "dialog": ["dialog-" + i for i in DIALOG_ITEMS],
+    "socket": ["socket-" + i for i in SOCKET_ITEMS],
     "progress": ["progress-" + i for i in PROGRESS_ITEMS],
     "play": ["play-" + i for i in PLAY_ITEMS],
     "value": ["value"],
@@ -412,6 +417,7 @@ class Run:
         self.tabs = None
         self.images = None
         self.dialogs = None
+        self.sockets = None
         self.bars = None
         self.loops = None
         # The titles that `delete` leaves, for `filter`.
@@ -1183,6 +1189,20 @@ class Run:
             spec.loader.exec_module(images)
             self.images = images.Run(self.d, self)
         return self.images.item(name)
+
+    # ------------------------------------------------------------ socket.apk
+
+    def socket_item(self, name):
+        """One item of tests/android/websocket.py (`pf.WebSocket`) on socket.apk."""
+        if self.sockets is None:
+            import importlib.util
+            sys.modules.setdefault("device", sys.modules[__name__])
+            spec = importlib.util.spec_from_file_location("websocket", os.path.join(ROOT, "tests/android/websocket.py"))
+            sockets = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(sockets)
+            self.sockets = sockets.Run(self.d, self)
+        return self.sockets.item(name)
+
     # ------------------------------------------------------------ dialog.apk
 
     def dialog_item(self, name):
@@ -1986,6 +2006,8 @@ for _name in IMAGE_ITEMS:
     setattr(Run, "t_image_" + _name, (lambda n: lambda self: self.image_item(n))(_name))
 for _name in DIALOG_ITEMS:
     setattr(Run, "t_dialog_" + _name, (lambda n: lambda self: self.dialog_item(n))(_name))
+for _name in SOCKET_ITEMS:
+    setattr(Run, "t_socket_" + _name, (lambda n: lambda self: self.socket_item(n))(_name))
 for _name in PLAY_ITEMS:
     setattr(Run, "t_play_" + _name, (lambda n: lambda self: self.play_item(n))(_name))
 for _name in PROGRESS_ITEMS:

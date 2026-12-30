@@ -38,7 +38,7 @@ if [ -f "$SELF/app/Info.plist" ]; then
 	BOINK=${BOINK:-boink}
 	PLIST=$KIT/app/Info.plist
 	ASSETS=$KIT/app/Assets.xcassets
-	LIBRARIES_C=$KIT/app/Libraries.c AUDIO_SESSION_M=$KIT/app/AudioSession.m
+	LIBRARIES_C=$KIT/app/Libraries.c AUDIO_SESSION_M=$KIT/app/AudioSession.m WEB_SOCKETS_M=$KIT/app/WebSockets.m HEADERS=$KIT/include
 	NOTICES=$KIT/app/licenses
 else
 	cd "$SELF/.."
@@ -46,7 +46,7 @@ else
 	BOINK=${BOINK:-zig-out/bin/boink}
 	PLIST=platforms/ios/host/Live/Info.plist
 	ASSETS=platforms/ios/host/Assets.xcassets
-	LIBRARIES_C=platforms/ios/host/Live/Libraries.c AUDIO_SESSION_M=platforms/ios/host/Live/AudioSession.m
+	LIBRARIES_C=platforms/ios/host/Live/Libraries.c AUDIO_SESSION_M=platforms/ios/host/Live/AudioSession.m WEB_SOCKETS_M=platforms/ios/host/Live/WebSockets.m HEADERS=platforms/macos/engine
 	NOTICES=""
 	mkdir -p "$WORK"
 fi
@@ -222,6 +222,8 @@ boink:core.Saves.libmedia'
 PACKS_MARK='boink:core.Asset.open!.media'
 AUDIO_MARK='boink:core.Audio.open!.media'
 GPU_MARK='boink:core.GpuDevice.open!'
+# platforms/ios/WebSocket.roc
+SOCKET_MARK='boink:pf.WebSocket.connect!'
 
 # has_opus DIR: a file of DIR has an Opus sound: its first bytes (hostlib/opus/slice.zig).
 has_opus() { [ -n "$(find -L "$1" -type f -exec env LC_ALL=C grep -laF "$(printf '\216BkOpus\001')" {} +)" ]; }
@@ -274,7 +276,7 @@ notice() {
 
 # link SLICE APP_A OUT.app [options]: the app bundle of a Roc app.
 link() {
-	local which=${1:-} app_a=${2:-} out=${3:-} id=dev.boink.app name="" sign="" version=1.0 build=1 scheme="" icon="" launch_image="" files="" orientation=all fullscreen="" packs="" audio="" opus="" png assets host engine anim tmp libs
+	local which=${1:-} app_a=${2:-} out=${3:-} id=dev.boink.app name="" sign="" version=1.0 build=1 scheme="" icon="" launch_image="" files="" orientation=all fullscreen="" packs="" audio="" opus="" sockets="" png assets host engine anim tmp libs
 	local defines=() extra=()
 	[ -n "$which" ] && [ -f "$app_a" ] && [ -n "$out" ] || { echo "ios link: usage: link sim|device APP_A OUT.app [--bundle-id ID] [--name NAME] [--version V] [--build N] [--sign IDENTITY] [--scheme SCHEME] [--icon PNG] [--launch-image PNG] [--assets DIR] [--orientation landscape|portrait|all] [--fullscreen] (APP_A: boink build --target=arm64mac)" >&2; exit 2; }
 	shift 3
@@ -334,6 +336,7 @@ link() {
 		library IOS_MEDIA_LIB "$libs/libboink_media.a" "zig build ios-engine"
 		defines+=(-DBOINK_MEDIA) extra+=("$LIBRARY")
 	fi
+	if grep -aqF "$SOCKET_MARK" "$app_a"; then defines+=(-DBOINK_SOCKETS) sockets=1; fi
 	if grep -aqF "$GPU_MARK" "$app_a"; then
 		defines+=(-DBOINK_GPU)
 		library IOS_GPU_LIB "$libs/libboink_gpu.a" "zig build -Dgpu ios-wgpu"; extra+=("$LIBRARY")
@@ -352,9 +355,14 @@ link() {
 		xcrun --sdk "$SDK" clang -target "$TARGET" -Os -fobjc-arc -c "$AUDIO_SESSION_M" -o "$tmp/audio_session.o"
 		extra+=("$tmp/audio_session.o")
 	fi
+	if [ -n "$sockets" ]; then
+		xcrun --sdk "$SDK" clang -target "$TARGET" -Os -fobjc-arc -I "$HEADERS" -c "$WEB_SOCKETS_M" -o "$tmp/web_sockets.o"
+		extra+=("$tmp/web_sockets.o")
+	fi
 	# The host has `main` (@main): force_load takes all of it; the engine and the parser give what the app and the host use.
 	xcrun --sdk "$SDK" swiftc -target "$TARGET" -Xlinker -force_load -Xlinker "$host" "$tmp/libraries.o" "$tmp/app.a" "$engine" "$anim" \
 		${extra[@]+"${extra[@]}"} -Xlinker -dead_strip -o "$out/$name"
+	notice "$out" boink.md platforms/ios/NOTICES.md
 	[ -z "$packs" ] || notice "$out" boink-packs.md hostlib/media/PACKS-LICENSES.md
 	[ -z "$audio" ] || notice "$out" boink-audio.md hostlib/media/AUDIO-LICENSES.md
 	[ -z "$opus" ] || notice "$out" boink-opus.md hostlib/opus/LICENSE.md
@@ -367,9 +375,9 @@ link() {
 		--app-icon AppIcon --target-device iphone --output-partial-info-plist "$tmp/assets-partial.plist" >/dev/null
 	# Info.plist: the template, the icon keys of actool and the app's identity. The URL type of the scheme: onOpenURL of the
 	# live app gives its links to the router (boink_engine_nav_link).
-	python3 -I - "$PLIST" "$tmp/assets-partial.plist" "$out/Info.plist" "$id" "$name" "$version" "$build" "$scheme" "$PLATFORM" "$orientation" "$fullscreen" <<'PY'
+	python3 -I - "$PLIST" "$tmp/assets-partial.plist" "$out/Info.plist" "$id" "$name" "$version" "$build" "$scheme" "$PLATFORM" "$orientation" "$fullscreen" "$sockets" <<'PY'
 import plistlib, sys
-template, assets, out, ident, name, version, build, scheme, platform, orientation, fullscreen = sys.argv[1:]
+template, assets, out, ident, name, version, build, scheme, platform, orientation, fullscreen, sockets = sys.argv[1:]
 with open(template, "rb") as f:
     info = plistlib.load(f)
 with open(assets, "rb") as f:
@@ -380,6 +388,10 @@ sides = {"landscape": ["LandscapeLeft", "LandscapeRight"], "portrait": ["Portrai
 info["UISupportedInterfaceOrientations"] = ["UIInterfaceOrientation" + s for s in sides[orientation]]
 if fullscreen:
     info["BoinkFullscreen"] = True
+if sockets:
+    # `ws:` in the local network, where no server has a certificate that a phone trusts. The system asks the player with the text.
+    info["NSAppTransportSecurity"] = {"NSAllowsLocalNetworking": True}
+    info["NSLocalNetworkUsageDescription"] = "To connect to a server in your own network."
 if scheme:
     info["CFBundleURLTypes"] = [{"CFBundleURLName": ident, "CFBundleURLSchemes": [scheme]}]
 with open(out, "wb") as f:

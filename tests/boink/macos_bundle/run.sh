@@ -166,7 +166,7 @@ same "./Contents/Frameworks
 ./Contents/Frameworks/libboink_gpu.dylib
 ./Contents/Frameworks/libwgpu_native.dylib
 ./Contents/MacOS/Gpu
-./Contents/Resources/wgpu-native.md" "$(tree Gpu.app | grep 'Frameworks\|MacOS/\|wgpu-native\.md')" "gpu: the files of the libraries"
+./Contents/Resources/licenses/wgpu-native.md" "$(tree Gpu.app | grep 'Frameworks\|MacOS/\|wgpu-native\.md')" "gpu: the files of the libraries"
 flags="codesign --force --options runtime --timestamp --sign $id .Gpu.app.partial-0/Gpu.app"
 same "$flags/Contents/Frameworks/libboink_gpu.dylib
 $flags/Contents/Frameworks/libwgpu_native.dylib
@@ -181,6 +181,7 @@ no_partial gpu
 pkg=$work/cache/roc/packages/3MnQnCrtfe6XS5qx58MnAGU6iWk8i1N24MYfoejcWeax/media
 mkdir -p "$pkg/arm64mac" .boink/app/assets/icons
 echo licenses > "$pkg/PACKS-LICENSES.md"
+echo notices > "$pkg/../NOTICES.md"
 echo made > .boink/app/assets/icons/two.svg
 export XDG_CACHE_HOME=$work/cache
 FAKE_PROGRAM=boink:core.Asset.open!.media run --name=NoMedia
@@ -199,7 +200,8 @@ same "./Contents/Frameworks
 ./Contents/MacOS/Media
 ./Contents/Resources/assets/icons/one.svg
 ./Contents/Resources/assets/icons/two.svg
-./Contents/Resources/boink-packs.md" "$(tree Media.app | grep 'Frameworks\|MacOS/\|\.svg\|\.md')" "media: the files"
+./Contents/Resources/licenses/boink-packs.md
+./Contents/Resources/licenses/boink.md" "$(tree Media.app | grep 'Frameworks\|MacOS/\|\.svg\|\.md')" "media: the files"
 flags="codesign --force --options runtime --timestamp --sign $id .Media.app.partial-0/Media.app"
 same "$flags/Contents/Frameworks/libboink_media.dylib
 $flags/Contents/Frameworks/libboink_packs.dylib
@@ -214,14 +216,16 @@ FAKE_PROGRAM=boink:core.Audio.open!.media run --name=Mixer --id=com.example.mixe
 expect 0 "$id)" audio
 same "./Contents/Frameworks/libboink_audio.dylib
 ./Contents/Frameworks/libboink_media.dylib
-./Contents/Resources/boink-audio.md" "$(tree Mixer.app | grep 'Frameworks/\|\.md')" "audio: the files"
+./Contents/Resources/licenses/boink-audio.md
+./Contents/Resources/licenses/boink.md" "$(tree Mixer.app | grep 'Frameworks/\|\.md')" "audio: the files"
 flags="codesign --force --options runtime --timestamp --sign $id .Mixer.app.partial-0/Mixer.app"
 same "$flags/Contents/Frameworks/libboink_media.dylib
 $flags/Contents/Frameworks/libboink_audio.dylib
 $flags" "$(grep '^codesign' "$LOG")" "audio: the signatures"
 FAKE_PROGRAM=boink:core.Saves.libmedia run --name=Quiet
 expect 0 "" "saves beside packs and a mixer"
-same "./Contents/Frameworks/libboink_media.dylib" "$(tree Quiet.app | grep 'Frameworks/\|\.md')" "saves beside packs and a mixer: the files"
+same "./Contents/Frameworks/libboink_media.dylib
+./Contents/Resources/licenses/boink.md" "$(tree Quiet.app | grep 'Frameworks/\|\.md')" "saves beside packs and a mixer: the files"
 rm -r .boink
 unset XDG_CACHE_HOME
 

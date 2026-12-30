@@ -9,6 +9,9 @@
 //! | `Yard.built` once, and types such as `Yard.Kind` | the value is enough |
 //! | `Yard.built` twice, `Yard.hut`, `import Yard as Y` or `exposing` | a build: this part has the old value |
 //! | no text `"Yard.rows"` | a build: the app does not take the file |
+//!
+//! A module that a plugin made with no value of its own may also name `Rules.built`: it checks its
+//! rows against it, and keeps nothing of it (packages/live). It does not count.
 const std = @import("std");
 const textm = @import("text.zig");
 
@@ -60,6 +63,12 @@ pub const Uses = struct {
 /// which are as deep as the copy for the paths in them.
 pub fn liveDir(a: std.mem.Allocator, dir: []const u8) ![]const u8 {
     return textm.print(a, "{s}.live", .{dir});
+}
+
+/// Whether `text` is one of `list`, the same slice.
+pub fn has(list: []const []const u8, text: []const u8) bool {
+    for (list) |x| if (x.ptr == text.ptr) return true;
+    return false;
 }
 
 const Import = struct { module: []const u8, rest: []const u8 };

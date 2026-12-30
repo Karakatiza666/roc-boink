@@ -774,10 +774,12 @@ fn emitLive(ctx: *Ctx, app: []const u8) !u8 {
         if ((try src_dir.statFile(ctx.io, e.name, .{})).mtime.nanoseconds > since.nanoseconds) return 3;
     };
     // The modules of the app. A module with a value is not read: only the value goes to the app.
+    // Another module that a plugin made reads a value only to check its own (live.zig).
     const app_src = readText(ctx, try std.fs.path.join(a, &.{ dir, std.fs.path.basename(app) })) orelse return 3;
     var texts: std.ArrayList([]const u8) = .empty;
     try texts.append(a, app_src);
     var seen: std.StringArrayHashMapUnmanaged(void) = .empty;
+    var of_plugins: std.ArrayList([]const u8) = .empty;
     var i: usize = 0;
     while (i < texts.items.len) : (i += 1) for (try livem.imports(a, texts.items[i])) |mod| {
         if ((try seen.getOrPut(a, mod)).found_existing) continue;
@@ -785,24 +787,31 @@ fn emitLive(ctx: *Ctx, app: []const u8) !u8 {
             if (m.data.name.len > 0) continue;
             if (m.changed) return livePrint(ctx, try textm.print(a, "the app uses `{s}`", .{mod}));
         }
-        if (readText(ctx, try textm.print(a, "{s}/{s}.roc", .{ dir, mod }))) |text| try texts.append(a, text);
+        const text = readText(ctx, try textm.print(a, "{s}/{s}.roc", .{ dir, mod })) orelse continue;
+        try texts.append(a, text);
+        if (made.contains(mod)) try of_plugins.append(a, text);
     };
     for (seen.keys()) |mod| {
         const m = made.get(mod) orelse continue;
         if (m.data.name.len == 0) continue;
         var uses: livem.Uses = .{ .module = mod, .name = m.data.name, .file = m.data.file };
-        for (texts.items) |text| try uses.read(a, text);
+        for (texts.items) |text| if (!livem.has(of_plugins.items, text)) try uses.read(a, text);
         if (try uses.problem(a)) |why| return if (uses.takes) livePrint(ctx, why) else 3;
         // The program, with the modules that the value needs.
         var needs: std.StringArrayHashMapUnmanaged(void) = .empty;
         try needs.put(a, mod, {});
         var k: usize = 0;
+        var changed = false;
         while (k < needs.count()) : (k += 1) {
+            if (made.get(needs.keys()[k])) |x| changed = changed or x.changed;
             const file = try textm.print(a, "{s}.roc", .{needs.keys()[k]});
             const text = if (made.get(needs.keys()[k])) |x| x.roc else readText(ctx, try std.fs.path.join(a, &.{ dir, file })) orelse continue;
             try writeIfChanged(ctx, try std.fs.path.join(a, &.{ live, file }), text);
             for (try livem.imports(a, text)) |x| try needs.put(a, x, {});
         }
+        const asset = try std.fs.path.join(a, &.{ live, sitem.assets_dir, m.data.file });
+        // The empty file stands for the value of the build, which this still is.
+        if (!changed) if (readText(ctx, asset)) |now| if (now.len == 0) continue;
         const program = try livem.withPackages(a, m.data.program, app_src) orelse return 3;
         const path = try std.fs.path.join(a, &.{ live, "live.roc" });
         try writeIfChanged(ctx, path, program);
@@ -811,7 +820,7 @@ fn emitLive(ctx: *Ctx, app: []const u8) !u8 {
         const res = try spawnAgain(ctx, &argv, 1) orelse return 3;
         // The build tells the errors at their places.
         const bytes = try livem.bytesOf(a, res.stdout) orelse return 3;
-        try writeIfChanged(ctx, try std.fs.path.join(a, &.{ live, sitem.assets_dir, m.data.file }), bytes);
+        try writeIfChanged(ctx, asset, bytes);
     }
     return 0;
 }
@@ -1778,7 +1787,7 @@ fn dvuiGpu(ctx: *Ctx, args: []const [:0]const u8) !?u8 {
         try ctx.err.print(ctx.a, "boink: {s} uses core GpuDevice, but there is no {s} in the platform bundle\n", .{ app, m });
         flushErr(ctx);
     }
-    if (r.placed) |p| try Io.File.stdout().writeStreamingAll(ctx.io, try std.fmt.allocPrint(ctx.a, "boink: {s} uses core GpuDevice: wgpu-native and {s} are beside it; ship them with it\n", .{ p, dvuigpum.notices }));
+    if (r.placed) |p| try Io.File.stdout().writeStreamingAll(ctx.io, try std.fmt.allocPrint(ctx.a, "boink: {s} uses core GpuDevice: wgpu-native is beside it, and licenses/{s}; ship them with it\n", .{ p, dvuigpum.notices }));
     return r.code;
 }
 
@@ -1819,7 +1828,7 @@ fn macosGpu(ctx: *Ctx, args: []const [:0]const u8, code: u8) !u8 {
         flushErr(ctx);
         return if (src.bundle) 1 else code;
     }
-    try Io.File.stdout().writeStreamingAll(ctx.io, try std.fmt.allocPrint(ctx.a, "boink: {s} uses core GpuDevice: libboink_gpu.dylib, libwgpu_native.dylib and {s} are beside it; ship them with it\n", .{ exe, macosgpum.notices }));
+    try Io.File.stdout().writeStreamingAll(ctx.io, try std.fmt.allocPrint(ctx.a, "boink: {s} uses core GpuDevice: libboink_gpu.dylib and libwgpu_native.dylib are beside it, and licenses/{s}; ship them with it\n", .{ exe, macosgpum.notices }));
     return code;
 }
 
@@ -1849,12 +1858,17 @@ fn nativeFiles(ctx: *Ctx, args: []const [:0]const u8, code: u8) !u8 {
         try ctx.err.print(ctx.a, "boink: {s} has assets/ and assets of its plugins, and a program reads one folder: build with --output into another folder\n", .{app});
         flushErr(ctx);
     }
+    // The programs of `boink dev` are in .boink, and go to no one.
+    if (r.no_notices and std.mem.indexOf(u8, exe, ".boink/") == null) {
+        try ctx.err.print(ctx.a, "boink: the platform of {s} has no NOTICES.md, so the program has no licenses/boink.md with the licenses of the code in it. The platform of a release has the file: build with it before you give the program to others\n", .{app});
+        flushErr(ctx);
+    }
     if (r.library) |p| {
         var names: []const u8 = "";
         var it = r.parts.iterator();
         while (it.next()) |part| {
             names = try std.fmt.allocPrint(ctx.a, "{s}libboink_{t}, ", .{ names, part });
-            if (part.notices()) |text| names = try std.fmt.allocPrint(ctx.a, "{s}{s}, ", .{ names, text });
+            if (part.notices()) |text| names = try std.fmt.allocPrint(ctx.a, "{s}licenses/{s}, ", .{ names, text });
         }
         try Io.File.stdout().writeStreamingAll(ctx.io, try std.fmt.allocPrint(ctx.a, "boink: {s} uses libraries of boink: {s}and the assets are beside it; ship them with it\n", .{ p, names }));
     }
@@ -2112,7 +2126,9 @@ fn writeSite(ctx: *Ctx, plan: SitePlan, code: u8) !u8 {
         try ctx.err.appendSlice(ctx.a, one.messages);
         if (one.errors > 0) return 1;
         const file = try std.fs.path.join(ctx.a, &.{ plan.app_dir, ctx.web.path });
-        try writeOutput(ctx, plan.app_dir, std.fs.path.dirname(ctx.web.path) orelse "", name, &.{.{ .path = std.fs.path.basename(ctx.web.path), .data = one.files[0].data }});
+        const files = try ctx.a.dupe(sitem.File, one.files);
+        files[0].path = std.fs.path.basename(ctx.web.path);
+        try writeOutput(ctx, plan.app_dir, std.fs.path.dirname(ctx.web.path) orelse "", name, files);
         flushErr(ctx);
         try Io.File.stdout().writeStreamingAll(ctx.io, try sitem.singleSummary(ctx.a, file, one.files[0].data.len));
         return code;
@@ -5298,6 +5314,7 @@ test {
     _ = @import("macosgpu.zig");
     _ = @import("media.zig");
     _ = @import("dvuigpu.zig");
+    _ = @import("notices.zig");
     _ = @import("dvuidev.zig");
     _ = @import("packlook.zig");
     _ = @import("known.zig");

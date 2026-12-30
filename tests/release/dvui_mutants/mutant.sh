@@ -108,7 +108,7 @@ unit-marker-stays)
 	unit_test ;;
 unit-no-lib)
 	boink_src
-	edit "$out/src/dvuigpu.zig" 'for (sources, [_][]const u8{ name, notices }) |s, n| {' 'for (sources[1..], [_][]const u8{notices}) |s, n| {'
+	edit "$out/src/dvuigpu.zig" '    try cwd.copyFile(sources[0], cwd, dest, io, .{});' ''
 	unit_test ;;
 unit-any-url)
 	boink_src

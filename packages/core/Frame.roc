@@ -27,9 +27,10 @@ Frame :: [].{
 	Spec : { surface : Str, at : Str, labels : List(Str), ui_every_ns : U64 }
 
 	## `commands`: the command list of the turn ([] for none). `Idle` stops the loop until the
-	## next write under `at`. `on_arrival`: run an `Arrival` turn when something arrives, for
-	## a step that waits for it.
-	Out : { commands : List(U8), changed : U64, run : [Continue, Idle], on_arrival : Bool }
+	## next write under `at`. `Wake` goes on, and refreshes the view now and not after `ui_every_ns`,
+	## so that a task in `Io.when!` sees the write of this turn. `on_arrival`: run an `Arrival` turn
+	## when something arrives, for a step that waits for it.
+	Out : { commands : List(U8), changed : U64, run : [Continue, Idle, Wake], on_arrival : Bool }
 
 	## What the host gives the platform for one frame, encoded.
 	Raw : { fixed : List(U8), events : List(U8), readbacks : List(U8), mail : List(U8) }

@@ -9,7 +9,9 @@ boink build --opt=size --output=hello app.roc
 ./hello
 ```
 
-Copy the file to a computer of the same kind and run it. There is no installer and no runtime to install.
+`boink build` also puts the folder `licenses/` beside the executable. It has the licenses of the code in your program, and they ask you to give their texts to each person who gets it. Ship the folder with the executable.
+
+Copy the executable to a computer of the same kind and run it. There is no installer and no runtime to install.
 
 ## Choose the build
 

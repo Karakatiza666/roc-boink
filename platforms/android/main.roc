@@ -15,13 +15,16 @@ platform ""
 	requires {
 		[Model : model] for main : App(model)
 	}
-	exposes [Worker]
+	exposes [WebSocket, Worker]
 	packages {
 		# The core package (layer 2). Apps add this same path, so the app,
 		# `packages/mobile` and the platform see one nominal `View`, `Ctx` and `Template`.
 		core: "../../packages/core/main.roc",
 		# The Roc nightly that this platform is built and tested with.
 		roc: "nightly-2026-12-28-23ebd0a",
+		# roc-websocket: `WebSocket` implements its feature records (`Ws.Core`
+		# and the rest). Apps that name `Ws.*` types add the same URL.
+		ws: "https://github.com/Karakatiza666/roc-websocket/releases/download/0.0.9/6x7K92Jb2rHE9oVei1DSqTwfjNm9UBwzF2ewEkpBKH62.tar.zst",
 	}
 	provides {
 		"roc_drop_diff": drop_diff_for_host,
@@ -84,6 +87,7 @@ import core.Template exposing [Block]
 import core.Worker as CoreWorker
 import core.Frame
 import Host
+import WebSocket
 import Worker
 
 # The host keeps the model as an opaque `Box(Model)`. It calls holes, handlers,

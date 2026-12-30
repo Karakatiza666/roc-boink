@@ -69,16 +69,19 @@ if [ "${1:-}" = --inner ]; then
 	peak=$2 mem=$3 tmo=$4
 	shift 5
 	t0=$(mono)
+	# Only the kills during COMMAND count, as in scripts/mutant-cap.sh.
+	cg=${CGROUP_FS:-/sys/fs/cgroup}$(sed -n 's/^0:://p' /proc/self/cgroup)
+	kills() { sed -n 's/^oom_kill //p' "$cg/memory.events" 2>/dev/null; }
+	before=$(kills)
 	timeout "$tmo" "$@"
 	rc=$?
 	echo "[job] ran $(($(mono) - t0)) s (CLOCK_MONOTONIC, the slot wait excluded)" >&2
-	cg=/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup)
-	oom=$(sed -n 's/^oom_kill //p' "$cg/memory.events" 2>/dev/null)
+	oom=$(($(kills) - ${before:-0}))
 	if [ "$peak" = 1 ]; then
 		p=$(cat "$cg/memory.peak" 2>/dev/null)
 		echo "[job] memory.peak $p B ($((${p:-0} / 1048576)) MiB)" >&2
 	fi
-	if [ "${oom:-0}" -gt 0 ]; then
+	if [ "$oom" -gt 0 ]; then
 		echo "[job] killed at the memory cap MemoryMax=$mem (oom_kill $oom), exit $rc" >&2
 	elif [ $rc -eq 124 ]; then
 		echo "[job] timed out after ${tmo}s, exit 124" >&2

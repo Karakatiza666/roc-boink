@@ -452,7 +452,7 @@ pub fn build(b: *std.Build) void {
     // under --specialize=yes, so in one run with the rest of tests/unit it went past the 16G
     // cap of a heavy job when cold. A step of its own, in a slot of its own.
     const test_roc_host = b.step("test-roc-host", "Part of test: roc test of tests/unit/TestHostTests.roc (TestHost's expects)");
-    const roc_test_host = b.addSystemCommand(&.{ roc, "test", roc_lower, "tests/unit/TestHostTests.roc" });
+    const roc_test_host = b.addSystemCommand(&.{ "scripts/roc-ok.sh", roc, "test", roc_lower, "tests/unit/TestHostTests.roc" });
     roc_test_host.has_side_effects = true;
     test_roc_host.dependOn(&roc_test_host.step);
     const test_native = b.step("test-native", "Part of test: spec-native, the scripted task tests, the Zig unit tests of hostlib, the allocator's wasm driver");
@@ -460,7 +460,7 @@ pub fn build(b: *std.Build) void {
     for ([_]*std.Build.Step{ test_roc, test_roc_host, test_native, test_node }) |s| test_step.dependOn(s);
     // The core (layer 2) and html (layer 3) packages: tests/unit/main.roc imports both,
     // so `roc test` runs their expects too.
-    const roc_test_layers = b.addSystemCommand(&.{ roc, "test", roc_lower, "tests/unit/main.roc" });
+    const roc_test_layers = b.addSystemCommand(&.{ "scripts/roc-ok.sh", roc, "test", roc_lower, "tests/unit/main.roc" });
     roc_test_layers.has_side_effects = true;
     test_roc.dependOn(&roc_test_layers.step);
     // The mutants of packages/valid (VA2): each edit must fail `roc test` of tests/unit; it runs roc
@@ -469,11 +469,11 @@ pub fn build(b: *std.Build) void {
     valid_mutants.has_side_effects = true;
     valid_mutants.step.dependOn(&roc_test_layers.step);
     test_roc.dependOn(&valid_mutants.step);
-    const roc_test_boink = b.addSystemCommand(&.{ roc, "test", roc_lower, "platforms/web/main.roc" });
+    const roc_test_boink = b.addSystemCommand(&.{ "scripts/roc-ok.sh", roc, "test", roc_lower, "platforms/web/main.roc" });
     roc_test_boink.has_side_effects = true;
     test_roc.dependOn(&roc_test_boink.step);
     // All core expects (the ones above run only through the modules each imports).
-    const roc_test_core = b.addSystemCommand(&.{ roc, "test", roc_lower, "packages/core/main.roc" });
+    const roc_test_core = b.addSystemCommand(&.{ "scripts/roc-ok.sh", roc, "test", roc_lower, "packages/core/main.roc" });
     roc_test_core.has_side_effects = true;
     test_roc.dependOn(&roc_test_core.step);
     // The mutants of the command list, the frame loop and the GPU limits (core Encoder, Frame,
@@ -497,7 +497,7 @@ pub fn build(b: *std.Build) void {
     const md_spec = b.addSystemCommand(&.{ "sh", "tests/plugin/markdown/spec.sh" });
     md_spec.has_side_effects = true;
     for ([_][]const u8{ "platforms/plugin/main.roc", "examples/plugin/plugins/upper/main.roc", "tests/plugin/bad/main.roc", "tests/plugin/virt/main.roc", "tests/plugin/art/main.roc", "plugins/markdown/main.roc", "tests/plugin/markdown/main.roc", "packages/rocl/main.roc", "tests/rocl/main.roc", "plugins/rocl/main.roc" }) |f| {
-        const t = b.addSystemCommand(&.{ roc, "test", roc_lower, f });
+        const t = b.addSystemCommand(&.{ "scripts/roc-ok.sh", roc, "test", roc_lower, f });
         t.has_side_effects = true;
         if (std.mem.eql(u8, f, "tests/plugin/markdown/main.roc")) t.step.dependOn(&md_spec.step);
         test_roc.dependOn(&t.step);
@@ -505,7 +505,7 @@ pub fn build(b: *std.Build) void {
     // The markdown package (packages/markdown): the rules of Tree and the CommonMark examples
     // through Md.parse (tests/markdown, with the data of spec.sh), the GFM table and autolink examples, and the bounded pathological
     // inputs of tests/markdown/patho.sh (each case with a 10 s limit).
-    const md_pkg_test = b.addSystemCommand(&.{ roc, "test", roc_lower, "tests/markdown/main.roc" });
+    const md_pkg_test = b.addSystemCommand(&.{ "scripts/roc-ok.sh", roc, "test", roc_lower, "tests/markdown/main.roc" });
     md_pkg_test.has_side_effects = true;
     md_pkg_test.step.dependOn(&md_spec.step);
     // The GFM examples (tables, autolinks): gfm.sh downloads the pinned spec once (into .tmp/gfm,
@@ -518,7 +518,7 @@ pub fn build(b: *std.Build) void {
     md_patho.has_side_effects = true;
     test_roc.dependOn(&md_patho.step);
     // The components package (packages/ui, the Blitz platform's milestone M5; web too).
-    const roc_test_ui = b.addSystemCommand(&.{ roc, "test", roc_lower, "packages/ui/main.roc" });
+    const roc_test_ui = b.addSystemCommand(&.{ "scripts/roc-ok.sh", roc, "test", roc_lower, "packages/ui/main.roc" });
     roc_test_ui.has_side_effects = true;
     test_roc.dependOn(&roc_test_ui.step);
     // The Mandelbrot package (packages/mandelbrot, on the released bigfloat and floatexp): its
@@ -526,7 +526,7 @@ pub fn build(b: *std.Build) void {
     // 10000-digit product (tests/numeric) and the render loop and the `where` fixture on CPU
     // fakes (tests/mandelbrot/run.sh).
     const gpu_packages = b.step("gpu-packages-test", "roc test of packages/mandelbrot, its mutants, its render! on a CPU fake, and the time of a 10000-digit BigFloat product at --opt=speed");
-    const mandelbrot_test = b.addSystemCommand(&.{ roc, "test", roc_lower, "packages/mandelbrot/main.roc" });
+    const mandelbrot_test = b.addSystemCommand(&.{ "scripts/roc-ok.sh", roc, "test", roc_lower, "packages/mandelbrot/main.roc" });
     mandelbrot_test.has_side_effects = true;
     test_roc.dependOn(&mandelbrot_test.step);
     gpu_packages.dependOn(&mandelbrot_test.step);
@@ -574,7 +574,7 @@ pub fn build(b: *std.Build) void {
     // The counter spec (examples/counter_l3/specs/counter.scm) runs on the app itself in
     // spec-native below (examples/counter_l3/app.roc has no spec import: it builds from the release URLs).
     // The test page of the spec runners (tests/spec/spec_page.roc): its specs on the native runner.
-    const roc_test_spec_page = b.addSystemCommand(&.{ roc, "test", roc_lower, "tests/spec/spec_page.roc" });
+    const roc_test_spec_page = b.addSystemCommand(&.{ "scripts/roc-ok.sh", roc, "test", roc_lower, "tests/spec/spec_page.roc" });
     roc_test_spec_page.has_side_effects = true;
     test_roc.dependOn(&roc_test_spec_page.step);
     // The specs (examples/*/specs, tests/spec/specs) natively with effects: each app built on
@@ -720,13 +720,19 @@ pub fn build(b: *std.Build) void {
     }
 
     // Browser suite (headless Chromium): tests/e2e/ and examples/*/tests/.
-    b.step("e2e-web", "Run the Boink browser suite").dependOn(&addWebE2e(b, roc, opt, e2e_web_port, web_apps_step, null).step);
+    const e2e_web = addWebE2e(b, roc, opt, e2e_web_port, web_apps_step, null);
+    // tests/boink/site_export and other apps of the suite have plugins and `.export` in their Build.roc.
+    e2e_web.step.dependOn(plugin_host_step);
+    e2e_web.step.dependOn(export_host_step);
+    b.step("e2e-web", "Run the Boink browser suite").dependOn(&e2e_web.step);
     // The same suite in seven parts of about equal time (tests/e2e/parts.txt; the list of
     // scripts/e2e-web-parts.sh), each a CI step under about 300 s on a loaded machine (CI5).
     // By hand, run them one at a time or give each its own -De2e-web-port.
     for ([_][]const u8{ "1", "2", "3", "4", "5", "6", "7" }) |part| {
-        b.step(b.fmt("e2e-web-{s}", .{part}), b.fmt("Run part {s} of the Boink browser suite (tests/e2e/parts.txt)", .{part}))
-            .dependOn(&addWebE2e(b, roc, opt, e2e_web_port, if (prebuilt_apps) null else web_apps_step, part).step);
+        const run = addWebE2e(b, roc, opt, e2e_web_port, if (prebuilt_apps) null else web_apps_step, part);
+        run.step.dependOn(plugin_host_step);
+        run.step.dependOn(export_host_step);
+        b.step(b.fmt("e2e-web-{s}", .{part}), b.fmt("Run part {s} of the Boink browser suite (tests/e2e/parts.txt)", .{part})).dependOn(&run.step);
     }
     {
         // GPU compute on the web (docs/design/gpu-worker-design.md 10.1): examples/gpu_l3 on gpu.js in
@@ -828,6 +834,8 @@ pub fn build(b: *std.Build) void {
         build_run.step.dependOn(host_step);
         // The template apps (tests/parity/specs/todos_flip_tpl.scm, SP4a) build with boink.
         if (boink_step) |s| build_run.step.dependOn(s);
+        // Some of them have plugins in their Build.roc.
+        build_run.step.dependOn(plugin_host_step);
         b.step("spec-web-build", "Build what the web specs and their mutants open (scripts/spec-web.sh --build): the spec apps, hydrate and the web runner").dependOn(&build_run.step);
         const run = b.addSystemCommand(&.{ "scripts/spec-web.sh", roc, opt, e2e_web_port, "--no-mutant" });
         run.has_side_effects = true;
@@ -994,7 +1002,7 @@ fn addMacosEngine(b: *std.Build) void {
     turn.stdio = .inherit;
     test_step.dependOn(&turn.step);
     var last: ?*std.Build.Step = null;
-    for ([_][]const u8{ "platforms/macos/engine/ops.zig", "platforms/macos/engine/controls.zig", "platforms/macos/engine/text.zig", "platforms/macos/engine/nav.zig", "platforms/macos/engine/storage_sync.zig", "platforms/macos/engine/adapter_test.zig", "platforms/macos/engine/anim_eval.zig", "platforms/macos/engine/scene_eval.zig", "platforms/macos/engine/frame.zig" }) |f| {
+    for ([_][]const u8{ "platforms/macos/engine/ops.zig", "platforms/macos/engine/controls.zig", "platforms/macos/engine/sockets.zig", "platforms/macos/engine/text.zig", "platforms/macos/engine/nav.zig", "platforms/macos/engine/storage_sync.zig", "platforms/macos/engine/adapter_test.zig", "platforms/macos/engine/anim_eval.zig", "platforms/macos/engine/scene_eval.zig", "platforms/macos/engine/frame.zig" }) |f| {
         const mod = b.createModule(.{
             .root_source_file = b.path(f),
             .target = b.graph.host,
@@ -1847,6 +1855,8 @@ fn addAndroidDevice(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) voi
         .{ .name = "images", .dir = "tests/android/images", .module = "Images" },
         // GP4: dialogs of a routed app (tests/android/dialog.py).
         .{ .name = "dialog", .dir = "examples/android/dialog", .module = "" },
+        // `pf.WebSocket` (tests/android/websocket.py).
+        .{ .name = "socket", .dir = "tests/android/socket_tpl", .module = "Socket" },
         // `{@render e}`: the item value.
         .{ .name = "value", .dir = "examples/android/value", .module = "Value" },
         .{ .name = "persist", .dir = "examples/android/persist", .module = "Persist" },
@@ -2197,6 +2207,8 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
         .{ .name = "frame_tell", .module = "Game", .in = "tests" },
         // Tasks that follow the frame loop in the replay of a tape.
         .{ .name = "frame_tape", .module = "Game", .in = "tests" },
+        // `pf.WebSocket`: what the engine asks of the host, and what a task gets.
+        .{ .name = "socket", .module = "Socket", .in = "tests" },
     };
     const gpu_test = b.step("android-gpu-test", "The GPU kinds and the frame loop of the Android engine on the recording sink with the Linux x64 wgpu-native on a Vulkan ICD: tests/android/gpu-lib.steps and frame-gpu.steps (needs -Dgpu)");
     if (!gpuFlag(b)) gpu_test.dependOn(&b.addFail("android-gpu-test: give -Dgpu (it fetches wgpu-native, about 16 MB)").step);
@@ -3891,13 +3903,18 @@ fn addSpecDvui(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget,
 /// ICD is set). spec-dvui runs the other specs (SPEC_DVUI_GPU in scripts/spec-driver.sh).
 fn addSpecDvuiGpu(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, host_obj: std.Build.LazyPath) void {
     const step = b.step("spec-dvui-gpu", "Run the shared GPU specs and their mutants on the DVUI spec driver with libboink_gpu and wgpu-native on a Vulkan ICD (needs -Dgpu; Linux x64)");
+    const made = b.step("dvui-spec-host", "Install the DVUI spec host (an object file), libboink_gpu.so and libwgpu_native.so into zig-out/dvui-spec-host/ for tests that link an app of their own (needs -Dgpu; Linux x64)");
     if (!gpuFlag(b)) {
-        step.dependOn(&b.addFail("spec-dvui-gpu: give -Dgpu (it fetches wgpu-native, about 16 MB)").step);
+        const fail = &b.addFail("spec-dvui-gpu, dvui-spec-host: give -Dgpu (it fetches wgpu-native, about 16 MB)").step;
+        step.dependOn(fail);
+        made.dependOn(fail);
         return;
     }
     const t = target.result;
     if (t.os.tag != .linux or t.cpu.arch != .x86_64 or b.graph.host.result.os.tag != .linux or b.graph.host.result.cpu.arch != .x86_64) {
-        step.dependOn(&b.addFail("spec-dvui-gpu: a Linux x64 build host and target").step);
+        const fail = &b.addFail("spec-dvui-gpu, dvui-spec-host: a Linux x64 build host and target").step;
+        step.dependOn(fail);
+        made.dependOn(fail);
         return;
     }
     const dep = b.lazyDependency("wgpu_linux_x86_64", .{}) orelse return;
@@ -3908,6 +3925,10 @@ fn addSpecDvuiGpu(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarg
     r.setEnvironmentVariable("SPEC_DVUI_GPU", "1");
     r.addPrefixedFileArg("--gpu-lib=", lib.getEmittedBin());
     r.addPrefixedFileArg("--wgpu-lib=", dep.path("lib/libwgpu_native.so"));
+    const dir: std.Build.InstallDir = .{ .custom = "dvui-spec-host" };
+    made.dependOn(&b.addInstallFileWithDir(host_obj, dir, "host.o").step);
+    made.dependOn(&b.addInstallFileWithDir(lib.getEmittedBin(), dir, "libboink_gpu.so").step);
+    made.dependOn(&b.addInstallFileWithDir(dep.path("lib/libwgpu_native.so"), dir, "libwgpu_native.so").step);
     if (b.graph.environ_map.get("VK_ICD_FILENAMES") == null and b.graph.environ_map.get("VK_DRIVER_FILES") == null) {
         if (swiftshaderIcd(b)) |icd| r.setEnvironmentVariable("VK_ICD_FILENAMES", icd);
     }

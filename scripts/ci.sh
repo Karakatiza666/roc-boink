@@ -24,6 +24,7 @@
 #                      zig/boink sources with its own `--dep`/`-M` list, and every module that
 #                      zig/boink/src imports by name is in that list
 #                      and tests/ci/roc_cache_test.sh: the keyed Roc cache of scripts/roc-env.sh can take new packages
+#                      and tests/ci/oom_count_test.sh: a memory kill of an earlier program is not one of the job
 #   package-toml       scripts/package-toml.py --self-test (its mutants), then scripts/package-toml.py: the
 #                      package.toml of every release bundle is good TOML with the keys of Talon
 #                      (docs/RELEASING.md "package.toml"), a second of time
@@ -452,6 +453,9 @@
 #                      runs on a hidden display (scripts/hidden-display.sh), never the
 #                      caller's; without one it is skipped, and the pass note says "skipped
 #                      (not passed): ..." (with RELEASE_GATE=1 the step fails)
+#   game-tapes         dots and cove of rocconstein (the pin) from one tape each: recorded in a browser
+#                      from the first frame, then played on the web, DVUI and Blitz with equal hashes of
+#                      every turn, and a changed hash fails (tests/rocco/tapes.sh)
 #   games-release      X4: a user who has no checkout makes games for the web, Blitz and DVUI, from
 #                      releases of rocconstein (the pin) and roc-boink that the step makes: the
 #                      README of rocconstein word by word, its examples dots and cove, and the
@@ -495,7 +499,7 @@ SKIP=""
 OUT=$ROOT/.tmp/ci
 RESULTS=""
 LIST=0
-STEPS="pins fmt boink-build package-toml tutorial tutorial-desktop tutorial-dvui tutorial-macos tutorial-phone glue roc-repros plugin-e2e plugin-cross apps-1 apps-2 apps-3 test-roc test-roc-host test-native test-node e2e-native boink-lsp-1 boink-lsp-2 boink-lsp-3 macos-upstream macos-artifacts macos-engine macos-linux macos-linux-spec grammar vscode e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web-build spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 e2e-templates-3 e2e-templates-4 l3-sets browser-env wgsl-gpu-test dev-web js-component js-bundle npm-files npm-field release release-tools release-boink-tool release-dvui release-apps sizes jfb mobile-check anim-test gpu-zig-test gpu-present-x11 gpu-packages-test rocco mandelbrot-kernels ios-core-test ios-engine ios-archive ios-release-test mobile-mutants android-archive android-engine-test android-linux-test dev-android dev-ios android-runtime-test mobile-parity android-batch-replay android-apk dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui-1 spec-dvui-2 spec-dvui-3 spec-dvui-mutants spec-dvui-gpu dvui-gpu-window dvui-gpu-window-mutants dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-window-wayland blitz-windows-wayland blitz-dev-window-wayland blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke games-release"
+STEPS="pins fmt boink-build package-toml tutorial tutorial-desktop tutorial-dvui tutorial-macos tutorial-phone glue roc-repros plugin-e2e plugin-cross apps-1 apps-2 apps-3 test-roc test-roc-host test-native test-node e2e-native boink-lsp-1 boink-lsp-2 boink-lsp-3 macos-upstream macos-artifacts macos-engine macos-linux macos-linux-spec grammar vscode e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web-build spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 e2e-templates-3 e2e-templates-4 l3-sets browser-env wgsl-gpu-test dev-web js-component js-bundle npm-files npm-field release release-tools release-boink-tool release-dvui release-apps sizes jfb mobile-check anim-test gpu-zig-test gpu-present-x11 gpu-packages-test rocco mandelbrot-kernels ios-core-test ios-engine ios-archive ios-release-test mobile-mutants android-archive android-engine-test android-linux-test dev-android dev-ios android-runtime-test mobile-parity android-batch-replay android-apk dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui-1 spec-dvui-2 spec-dvui-3 spec-dvui-mutants spec-dvui-gpu dvui-gpu-window dvui-gpu-window-mutants dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-window-wayland blitz-windows-wayland blitz-dev-window-wayland blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke game-tapes games-release"
 # blitz-cross in --only or --skip: the group of the four cross steps; boink-lsp the group of
 # its three parts; spec-dvui the group of its four parts; apps the group of its three parts.
 APPS_STEPS=apps-1,apps-2,apps-3
@@ -833,7 +837,8 @@ pins() {
 		case $f in
 		packages/wgsl/main.roc | tests/wgsl/skeleton/main.roc) pin=nightly-reify-2026-12-17-5d267c7 ;;
 		esac
-		for p in $(grep -o 'roc: *"[^"]*"' "$f" | sed 's/roc: *"\(.*\)"/\1/'); do
+		# The header ends at the first import: a record of the code can have a field `roc` too.
+		for p in $(sed '/^import /q' "$f" | grep -o 'roc: *"[^"]*"' | sed 's/roc: *"\(.*\)"/\1/'); do
 			n=$((n + 1))
 			[ "$p" = "$pin" ] || bad="$bad $f($p, not $pin)"
 		done
@@ -915,7 +920,7 @@ fi
 Z=("$ZIG" build -Droc="$ROC")
 [ -n "$JOBS" ] && Z+=(-j"$JOBS")
 
-capped boink-build bash -c 'bash tests/ci/boink_build_test.sh && bash tests/ci/gate_fixes_test.sh && bash tests/ci/roc_cache_test.sh'
+capped boink-build bash -c 'bash tests/ci/boink_build_test.sh && bash tests/ci/gate_fixes_test.sh && bash tests/ci/roc_cache_test.sh && bash tests/ci/oom_count_test.sh'
 capped_jobs package-toml "python3 -I scripts/package-toml.py --self-test" "python3 -I scripts/package-toml.py" "python3 -I scripts/check-mutants.py" "python3 -I scripts/roc-hazards.py --self-test" "python3 -I scripts/roc-hazards.py" "bash scripts/no-node-check.sh"
 capped tutorial env ROC="$ROC" scripts/tutorial-check.sh web
 capped tutorial-desktop env ROC="$ROC" scripts/tutorial-check.sh blitz
@@ -1089,7 +1094,7 @@ if [ -x tools/playwright/node_modules/.bin/playwright ]; then
 	wanted l3-sets && capped l3-sets "${ported[@]}" 3 auto "$FP" scripts/l3-sets.sh "$SHIM" speed @PORT@
 	capped browser-env tests/browser-env/run.sh "$REAL_ROC"
 	capped wgsl-gpu-test "${Z[@]}" wgsl-gpu-test
-	wanted dev-web && capped dev-web "${ported[@]}" 3 auto "$FP" sh -c '"$1" build host boink plugin-host && scripts/dev-web.sh "$2" "$3"' dev-web "$ZIG" "$REAL_ROC" @PORT@
+	wanted dev-web && capped dev-web "${ported[@]}" 3 auto "$FP" sh -c '"$1" build host boink plugin-host export-host && scripts/dev-web.sh "$2" "$3"' dev-web "$ZIG" "$REAL_ROC" @PORT@
 	wanted js-component && capped js-component "${ported[@]}" 1 auto "$FP" sh -c '"$1" build host boink plugin-host export-host && scripts/js-component.sh "$2" "$3"' js-component "$ZIG" "$REAL_ROC" @PORT@
 	wanted js-bundle && capped js-bundle "${ported[@]}" 1 auto "$FP" sh -c '"$1" build host boink plugin-host export-host && scripts/js-bundle.sh "$2" "$3"' js-bundle "$ZIG" "$REAL_ROC" @PORT@
 	wanted npm-files && capped npm-files "${ported[@]}" 1 auto "$FP" sh -c '"$1" build host boink plugin-host export-host && scripts/npm-files.sh "$2" "$3"' npm-files "$ZIG" "$REAL_ROC" @PORT@
@@ -1318,15 +1323,18 @@ if command -v cargo > /dev/null || [ -x "$HOME/.cargo/bin/cargo" ]; then
 	# BD1: boink dev on a new Blitz app from a release-shaped bundle and boink archive, headless.
 	pk_jobs+=("bash scripts/release-tools.sh build-one x86_64-linux" "env ROC=$ROC scripts/release-platforms.sh blitz-dev .tmp/blitz-release/web")
 	capped_jobs blitz-release-smoke "${pk_jobs[@]}" "env ROC=$ROC SKIP_BUILD=1 scripts/package-blitz.sh smoke"
+	gt_jobs=("bash scripts/fetch-rocconstein.sh" "${Z[*]} -Dgpu host boink plugin-host media-libs dvui-spec-host" "env ROC=$ROC scripts/blitz.sh host-deps")
+	for s in dots cove; do for p in web dvui faults blitz; do gt_jobs+=("tests/rocco/tapes.sh $p $s $ROC"); done; done
+	capped_jobs game-tapes "${gt_jobs[@]}"
 	# The run of the games is two jobs: one job does not fit all of them.
 	g=$ROOT/.tmp/games-release
 	gr="env ROC=$ROOT/$ROC ROCCONSTEIN_URLS=$g/rocconstein/urls.txt"
 	gr_jobs=("bash scripts/fetch-rocconstein.sh")
-	gr_jobs+=("env ROC=$ROOT/$ROC bash .tmp/rocconstein/scripts/release.sh 0.0.0 https://github.com/Karakatiza666/rocconstein/releases/download/0.0.0 $g/rocconstein")
+	gr_jobs+=("env ROC=$ROOT/$ROC bash .tmp/rocconstein/scripts/release.sh 0.0.1 https://github.com/Karakatiza666/rocconstein/releases/download/0.0.1 $g/rocconstein")
 	gr_jobs+=("$gr ${Z[*]} release -Drelease-out=$g/roc-boink")
 	for s in $(scripts/package-blitz.sh steps); do gr_jobs+=("scripts/package-blitz.sh build $s"); done
 	gr_jobs+=("${Z[*]} media-libs" "${Z[*]} sound-tools" "${Z[*]} plugin-host" "${Z[*]} dvui-release" "${Z[*]} dvui-release -Ddvui -Dgpu" "bash scripts/release-tools.sh build-one x86_64-linux")
-	gr_jobs+=("$gr scripts/release-platforms.sh games $g/roc-boink first markdown rocl faults" "$gr scripts/release-platforms.sh games $g/roc-boink dots cove page")
+	gr_jobs+=("$gr scripts/release-platforms.sh games $g/roc-boink first faults" "$gr scripts/release-platforms.sh games $g/roc-boink markdown rocl" "$gr scripts/release-platforms.sh games $g/roc-boink dots" "$gr scripts/release-platforms.sh games $g/roc-boink cove page")
 	capped_jobs games-release "${gr_jobs[@]}"
 else
 	skip blitz-host "no cargo (rustup installs it)"
@@ -1348,6 +1356,7 @@ else
 	skip blitz-dev-window-wayland "no cargo (rustup installs it)"
 	for s in ${CROSS_STEPS//,/ }; do skip "$s" "no cargo (rustup installs it)"; done
 	skip blitz-release-smoke "no cargo (rustup installs it)"
+	skip game-tapes "no cargo (rustup installs it)"
 	skip games-release "no cargo (rustup installs it)"
 fi
 

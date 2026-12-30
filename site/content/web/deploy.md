@@ -18,7 +18,7 @@ The router decides in the browser, so a host cannot check the type of a paramete
 
 ## Hosts that read the deployed directory
 
-The files are in `dist/`. Upload it, and you are done.
+The files are in `dist/`. Upload it, and you are done. Upload its folder `licenses/` too: it has the licenses of the code in your app, and they ask you to publish their texts with it. No page loads the folder.
 
 | Host | Files that boink writes | A route with a parameter |
 |---|---|---|

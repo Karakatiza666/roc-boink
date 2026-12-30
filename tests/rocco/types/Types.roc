@@ -54,20 +54,22 @@ expect {
 	first.first.pressed(Jump) and second.first.down(Jump) and !second.first.pressed(Jump) and !second.later.pressed(Jump)
 }
 
-# `Frame.Arrivals` as the mail of `Port.take`: only the answer of the port's own tag.
-mail : Frame.Arrivals
-mail = Frame.Arrivals.empty({}).answer({ tag: 5, stamp: 9, bytes: [1, 2, 3, 4] }).answer({ tag: 6, stamp: 9, bytes: [] })
+# `Encoder` as the pen of `Port.send`: a post to the port. `Frame.Arrivals` as the mail of
+# `Port.take`: only the answer to this post, not one of another port or to another stamp.
+batch : List(U8)
+batch = [1, 2, 3, 4]
 
 expect {
-	(_, got) = Port.take(Port.new(5), mail, [], |l, a, m| l.append((a.stamp, a.len, m.u32_at(a.at))))
-	got == [(9, 4, 0x04030201)]
+	(port, pen) = Port.send(Port.new(5), Encoder.new({}), 9, batch)
+	stamp = stamp_of(pen.bytes())
+	mail = Frame.Arrivals.empty({}).answer({ tag: 5, stamp, bytes: batch }).answer({ tag: 6, stamp, bytes: [] }).answer({ tag: 5, stamp: 9, bytes: [] })
+	(_, got) = Port.take(port, mail, [], |l, a, m| l.append((a.stamp, a.len, m.u32_at(a.at))))
+	pen.bytes() == Encoder.new({}).post(5, stamp, batch).bytes() and got == [(9, 4, 0x04030201)]
 }
 
-# `Encoder` as the pen of `Port.send`: a post to the port.
-expect {
-	(_, pen) = Port.send(Port.new(5), Encoder.new({}), 9, [1, 2, 3, 4])
-	pen.bytes() == Encoder.new({}).post(5, 9, [1, 2, 3, 4]).bytes()
-}
+# The stamp of the first post: a U64 after the header of the list, the head of the record and the port.
+stamp_of : List(U8) -> U64
+stamp_of = |bytes| bytes.sublist({ start: 12, len: 8 }).fold_rev(0, |b, n| n.shl_wrap(8).bitwise_or(b.to_u64()))
 
 # The same through `Sim`, as a game calls them: a turn takes the mail and seals into the frame's
 # list.

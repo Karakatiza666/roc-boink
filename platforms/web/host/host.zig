@@ -788,7 +788,7 @@ fn gameCall(p: usize) callconv(.c) usize {
     if (counted and drew) STATS.refreshed();
     const told = counted and E.REPORT.items.len > 0;
     GAME_EPOCH = E.EPOCH;
-    GAME_OUT = .{ @intCast(@intFromPtr(c.ptr)), @intCast(c.len), @intFromBool(r.out.run == .@"continue"), @intFromBool(r.out.on_arrival), @intFromBool(drew or told) };
+    GAME_OUT = .{ @intCast(@intFromPtr(c.ptr)), @intCast(c.len), @intFromBool(r.out.run != .idle), @intFromBool(r.out.on_arrival), @intFromBool(drew or told) };
     return @intFromPtr(&GAME_OUT);
 }
 
@@ -1939,12 +1939,14 @@ fn dbgStartEnd(s: StartCheck) void {
 }
 
 /// The span of `p` when `p` is the data start of a Roc allocation, else 0.
-/// The data is 4 to 16 bytes after the span header (16 for a boxed function).
+/// The data is 4 to 16 bytes after the span header (16 for a boxed function). A number of the
+/// model can have the value of an address in the heap (the nanoseconds of a frame loop do). It
+/// is rarely the exact data start. The word before another address is an element, not a refcount.
 fn heapSpan(p: usize) usize {
     if (p % 4 != 0 or p < 64 or p >= @wasmMemorySize(0) * 65536) return 0;
     inline for (.{ 16, 32 }) |d| {
         const c = (p - d) & ~@as(usize, 15);
-        if (lib.alloc.spanIsSealed(c) and p >= c + 20 and p < c + mem.rdUsize(c + 12)) return c;
+        if (lib.alloc.spanIsSealed(c) and p >= c + 20 and p < c + mem.rdUsize(c + 12)) return if (!lib.alloc.spanIsRoc(c) or lib.alloc.isDataStart(c, p)) c else 0;
     }
     return 0;
 }

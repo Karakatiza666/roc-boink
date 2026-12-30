@@ -28,6 +28,7 @@ class Host(
     private val store: Store = MemoryStore(),
     /** The HTTP transport; none in a test session (every request then answers status 0). */
     private val net: Net? = null,
+    private val sockets: Sockets? = null,
     /** The player of the animation plans: ComposePlayer in the app. It keeps the play state of the session, not a composition. */
     val player: Player = InstantPlayer(),
     /** The parser of the animation spec texts (boink_anim_parse through JNI, or a test double). */
@@ -46,6 +47,7 @@ class Host(
     val screens = Screens(mirror.root, anim)
 
     init {
+        sockets?.event = { id, what, num, bytes -> call("socket") { it.socket(id, what, num, bytes); 1 } }
         net?.answer = { id, status, head, body -> call("http-done") { it.httpDone(id, status, head, body); 1 } }
     }
 
@@ -202,6 +204,7 @@ class Host(
         store.flush()
         terminated = true
         net?.cancelAll()
+        sockets?.dropAll()
         queue.clear()
         timerTable.clear()
         anim.clear()
@@ -769,6 +772,8 @@ class Host(
             BoinkEngine.EFFECT_STORAGE_REMOVE -> store.write(a, null)
             BoinkEngine.EFFECT_SAVE -> call("save-done") { it.saveDone(id.toInt(), 6, "boink: no save panel in the V1 host".toByteArray()); 1 }
             BoinkEngine.EFFECT_POINTER -> {}
+            BoinkEngine.EFFECT_SOCKET ->
+                sockets?.ask(id.toInt(), (id shr 32).toInt(), java.nio.ByteBuffer.wrap(a).order(java.nio.ByteOrder.LITTLE_ENDIAN).long, b)
             BoinkEngine.EFFECT_AUDIO_OPEN, BoinkEngine.EFFECT_RUMBLE, BoinkEngine.EFFECT_FOCUS -> onGame(kind, id, a)
             else -> onLog(2, "boink: effect kind $kind is not known")
         }

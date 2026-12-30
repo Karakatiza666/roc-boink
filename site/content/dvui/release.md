@@ -34,8 +34,8 @@ It has no window code. A program with a window can also run without one: `./my-a
 | File | When |
 |---|---|
 | The program | Always |
-| The license files of the platform bundle (`LICENSE`, `THIRD_PARTY_NOTICES.md`, `licenses/`) | Always, because they cover DVUI, SDL3 and the other code in your program |
-| The wgpu-native library and `wgpu-native.md`, which `boink build` puts beside the program | An app that uses the [GPU](/docs/boink/gpu) |
+| The folder `licenses/`, which `boink build` puts beside the program | Always. It has the licenses of DVUI, SDL3 and the other code in your program |
+| The wgpu-native library, which `boink build` puts beside the program | An app that uses the [GPU](/docs/boink/gpu) |
 
 The repository has a script that makes a Linux tarball with a desktop file and an icon: `scripts/package-dvui.sh app <app.roc>`. The script needs a checkout of the repository.
 

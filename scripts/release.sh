@@ -310,6 +310,11 @@ for f in runtime.js "${addons[@]}"; do
 done
 # A file for the bundle's root joins here: bundle() takes every file of the directory.
 notices "$web_dir"
+# The files of licenses/ in a site (zig/boink/src/site.zig).
+cp platforms/web/NOTICES.md "$web_dir/"
+mkdir -p "$web_dir/media"
+cp hostlib/media/AUDIO-LICENSES.md "$web_dir/media/"
+cp hostlib/opus/LICENSE.md "$web_dir/media/OPUS-LICENSE.md"
 # kernel32.lib (export/targets/x64win) is made from mingw-w64's .def files.
 mkdir -p "$web_dir/licenses/boink"
 cp zig/boink/licenses/mingw-w64-COPYING "$web_dir/licenses/boink/"

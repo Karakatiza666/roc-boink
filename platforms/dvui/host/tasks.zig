@@ -3547,7 +3547,7 @@ fn gameTurn(now: u64, arrival: bool) void {
     const goes_idle = out.run == .idle and !gpuMutant("dvui-frame-idle");
     // A replay takes the time of the tape, so a refresh wakes the tasks after the same turn.
     const shown_ns = if (taped) |turn| turn.fixed[4] | @as(u64, turn.fixed[5]) << 32 else t.now_ns;
-    if (!gpuMutant("dvui-frame-no-refresh") and E.Core.frameTurn(out.changed, shown_ns, game_spec.?.every_ns, goes_idle)) {
+    if (!gpuMutant("dvui-frame-no-refresh") and E.Core.frameTurn(out.changed, shown_ns, game_spec.?.every_ns, goes_idle or (out.run == .wake and !gpuMutant("dvui-wake-late")))) {
         if (spec_host) frame_stats.refreshed();
         afterWrite();
     }

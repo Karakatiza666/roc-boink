@@ -42,7 +42,7 @@ def edit(old, new):
 
 shutil.rmtree(DIR, ignore_errors=True)
 git = lambda *a: subprocess.run(["git", *a], capture_output=True, text=True, check=True).stdout
-for f in git("ls-files", "hostlib", "platforms/web", "platforms/macos", "packages", "examples", "tests/e2e", "scripts", "licenses", "platforms/blitz/licenses", "zig/boink/licenses", "platforms/blitz/host/Cargo.lock", "LICENSE", "THIRD_PARTY_NOTICES.md", ".gitignore").splitlines():
+for f in git("ls-files", "hostlib", "platforms/ios", "platforms/android", "platforms/web", "platforms/macos", "packages", "examples", "tests/e2e", "scripts", "licenses", "platforms/blitz/licenses", "zig/boink/licenses", "platforms/blitz/host/Cargo.lock", "LICENSE", "THIRD_PARTY_NOTICES.md", ".gitignore").splitlines():
     if os.path.isfile(f):
         os.makedirs(os.path.dirname(os.path.join(DIR, f)), exist_ok=True)
         shutil.copyfile(f, os.path.join(DIR, f))
@@ -66,6 +66,8 @@ mutant("a missing path", "examples/ports_l3/app.roc", os.remove, "lists examples
 mutant("another holder line", "LICENSE", edit("Heorhii Bulakh", "Nobody"), "LICENSE: another holder line")
 mutant("a crate version that the lock file does not have", TSV, edit("wuff\t0.2.10", "wuff\t0.2.9"), "wuff 0.2.9 is not in the lock file")
 mutant("a missing crate text", "platforms/blitz/licenses/MPL-2.0.txt", os.remove, "no text MPL-2.0.txt for stylo")
+mutant("an old notice file of a platform", "platforms/web/NOTICES.md", edit("Niclas", "Nobody"), "platforms/web/NOTICES.md is not what")
+mutant("a missing notice file of a platform", "platforms/ios/NOTICES.md", os.remove, "platforms/ios/NOTICES.md is not what")
 mutant("a missing file of the boink archive", "zig/boink/licenses/musl-COPYRIGHT", os.remove, "zig/boink/licenses/README.md lists zig/boink/licenses/musl-COPYRIGHT")
 
 mutant("the macOS file does not name a text", "platforms/macos/THIRD_PARTY_LICENSES.md", edit("musl-COPYRIGHT", "musl"), "platforms/macos/THIRD_PARTY_LICENSES.md does not name musl-COPYRIGHT")
