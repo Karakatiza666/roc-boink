@@ -734,6 +734,14 @@ fn testWorkerPool(n: u32) callconv(.c) void {
     workers.setLimit(n);
     jobs.setLimit(n);
 }
+/// `await-jobs N`: 1 when `n` jobs run on threads, 0 when they do not within `ms` of real time.
+fn testJobsRun(n: u32, ms: u32) callconv(.c) u32 {
+    for (0..ms) |_| {
+        if (jobs.counts().running == n) return 1;
+        _ = std.c.nanosleep(&.{ .sec = 0, .nsec = std.time.ns_per_ms }, null);
+    }
+    return 0;
+}
 /// `host expect fork-copies N`, `host expect job-copies N`: the fork chunks and results (0) or
 /// the job answers (1) that the glue copied because they were not unique (perf-010 P13, F8).
 fn testCopies(which: u32) callconv(.c) u64 {
@@ -798,6 +806,7 @@ comptime {
         @export(&testStorageGet, .{ .name = "boink_engine_test_storage_get" });
         @export(&testSaved, .{ .name = "boink_engine_test_saved" });
         @export(&testWorkerPool, .{ .name = "boink_engine_test_worker_pool" });
+        @export(&testJobsRun, .{ .name = "boink_engine_test_jobs_run" });
         @export(&testCopies, .{ .name = "boink_engine_test_copies" });
         @export(&testWorkers, .{ .name = "boink_engine_test_workers" });
         @export(&testWorkWait, .{ .name = "boink_engine_test_work_wait" });

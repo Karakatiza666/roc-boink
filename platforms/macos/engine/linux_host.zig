@@ -198,6 +198,7 @@ extern fn boink_engine_test_stub_reject(l: [*]const u8, ln: usize, kind: u32, d:
 extern fn boink_engine_test_run_effect(n: u64, len: *usize) [*]const u8;
 extern fn boink_engine_test_pending_effects() u32;
 extern fn boink_engine_test_worker_pool(n: u32) void;
+extern fn boink_engine_test_jobs_run(n: u32, ms: u32) u32;
 extern fn boink_engine_test_copies(which: u32) u64;
 extern fn boink_engine_test_workers(out: *[10]u64) void;
 extern fn boink_engine_test_work_wait(ms: u64) u32;
@@ -2952,6 +2953,11 @@ fn step(s: *Sink, w: []const []const u8) Bad!void {
         // Worker answers (pf.Worker and core.Worker), as the spec step.
         if (w.len != 1) return error.BadStep;
         try awaitWork(s);
+    } else if (eq(u8, verb, "await-jobs")) {
+        // `await-jobs N`: until N jobs of core.Worker run, so that a stop finds them on their threads.
+        if (w.len != 2) return error.BadStep;
+        const n = std.fmt.parseInt(u32, w[1], 10) catch return error.BadStep;
+        if (boink_engine_test_jobs_run(n, 30_000) != 1) return failf("not {d} running jobs in 30 s", .{n});
     } else if (eq(u8, verb, "frame")) {
         // F6: `frame MS`, a display refresh at MS; the step draws for MS + 16.
         if (w.len != 2) return error.BadStep;
