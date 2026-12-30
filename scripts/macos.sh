@@ -1145,6 +1145,20 @@ deeplink_test() {
 	"$exe" "$ROOT/tests/deeplink/cases.tsv"
 }
 
+# The libraries of hostlib/media that EXE uses, and their license lists, into the bundle DIR.
+bundle_media() { # exe dir
+	local texts=${MEDIA_DIR:-zig-out/media}/aarch64-macos
+	uses_media "$1" || return 0
+	media_libs "$2/Contents/Frameworks" || return 1
+	mkdir -p "$2/Contents/Resources"
+	if opens_assets "$1"; then
+		packs_lib "$2/Contents/Frameworks" && cp "$texts/PACKS-LICENSES.md" "$2/Contents/Resources/boink-packs.md" || return 1
+	fi
+	if opens_audio "$1"; then
+		audio_lib "$2/Contents/Frameworks" && cp "$texts/AUDIO-LICENSES.md" "$2/Contents/Resources/boink-audio.md" || return 1
+	fi
+}
+
 # NAME.app of a built app: the program, Info.plist, the icon and the assets.
 bundle() { # app
 	local app=$1 exe=$ROOT/$OUT/$1 name dir src=examples/macos/$1/assets iconset size
@@ -1162,16 +1176,7 @@ bundle() { # app
 		gpu_libs "$dir/Contents/Frameworks"
 		cp "$lic" "$dir/Contents/Resources/wgpu-native.md"
 	fi
-	if uses_media "$exe"; then
-		local texts=${MEDIA_DIR:-zig-out/media}/aarch64-macos
-		media_libs "$dir/Contents/Frameworks" || return 1
-		if opens_assets "$exe"; then
-			packs_lib "$dir/Contents/Frameworks" && cp "$texts/PACKS-LICENSES.md" "$dir/Contents/Resources/boink-packs.md" || return 1
-		fi
-		if opens_audio "$exe"; then
-			audio_lib "$dir/Contents/Frameworks" && cp "$texts/AUDIO-LICENSES.md" "$dir/Contents/Resources/boink-audio.md" || return 1
-		fi
-	fi
+	bundle_media "$exe" "$dir" || return 1
 	# The icon: the sizes of an .iconset from the 1024 px PNG, then iconutil.
 	iconset=$ROOT/$OUT/$name.iconset
 	rm -rf "${iconset:?}"
@@ -1600,8 +1605,37 @@ media_stubbed() (
 	media
 )
 
+# bundle_media with stubs for the libraries: what the bundle of an app with the mark MARK holds.
+bundled() ( # mark
+	MEDIA_DIR=$OUT/bundled
+	rm -rf "${MEDIA_DIR:?}"
+	mkdir -p "$MEDIA_DIR/aarch64-macos"
+	echo packs > "$MEDIA_DIR/aarch64-macos/PACKS-LICENSES.md"
+	echo audio > "$MEDIA_DIR/aarch64-macos/AUDIO-LICENSES.md"
+	media_lib() { mkdir -p "$1" && : > "$1/$2"; }
+	printf 'program %s' "$1" > "$MEDIA_DIR/app"
+	bundle_media "$MEDIA_DIR/app" "$MEDIA_DIR/A.app" || exit 1
+	[ ! -d "$MEDIA_DIR/A.app" ] || find "$MEDIA_DIR/A.app" -type f -exec basename {} \; | LC_ALL=C sort | paste -sd' ' -
+)
+
+bundled_check() {
+	local mark want got
+	while IFS='|' read -r mark want; do
+		got=$(bundled "$mark") || return 1
+		[ "$got" = "$want" ] || { echo "macos: FAIL media-check: the bundle of an app with '$mark' holds '$got', want '$want'"; return 1; }
+	done <<-'CASES'
+		|
+		boink:core.Saves.libmedia|libboink_media.dylib
+		boink:core.TextRaster.media|libboink_media.dylib
+		boink:core.Asset.open!.media|boink-packs.md libboink_media.dylib libboink_packs.dylib
+		boink:core.Audio.open!.media|boink-audio.md libboink_audio.dylib libboink_media.dylib
+		boink:core.Asset.open!.media boink:core.Audio.open!.media|boink-audio.md boink-packs.md libboink_audio.dylib libboink_media.dylib libboink_packs.dylib
+	CASES
+}
+
 media_check() {
 	local log body mutant
+	bundled_check || return 1
 	log=$(media_stubbed 2>&1 || true)
 	case $log in
 	*"macos: FAIL"*) echo "$log"; echo "macos: FAIL media-check"; return 1 ;;
@@ -1617,7 +1651,7 @@ media_check() {
 	*"macos: FAIL media nolib: libboink_media.dylib"*) ;;
 	*) echo "$log"; echo "macos: FAIL media-check: its mutant passed"; return 1 ;;
 	esac
-	echo "macos: media-check: pass (each case of media runs with or without the library as its name says)"
+	echo "macos: media-check: pass (each case of media runs with or without the library as its name says, and a bundle has only the libraries that its app uses)"
 }
 
 bundle_check() { # app
