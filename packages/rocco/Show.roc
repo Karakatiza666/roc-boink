@@ -156,6 +156,14 @@ Show :: { stage : Stage, models : Models, speakers : Speakers, library : Library
 		}
 	}
 
+	## Write a part of the paint of the ground again (`Terrain.repaint`): after a change of the
+	## areas, or rows of amounts such as snow.
+	repaint_ground : Show, U64, List(U8) -> Show
+	repaint_ground = |{ stage: a, models: b, speakers: d, library, art, cells, alpha: e, size: f, device: h, groups: i, extra }, offset, bytes| {
+		(a2, extra2) = repainted(a, extra, offset, bytes)
+		{ stage: a2, models: b, speakers: d, library, art, cells, alpha: e, size: f, device: h, groups: i, extra: extra2 }
+	}
+
 	## The figures of a store, for a crowd of thousands: `Troops` of the package `troops`. The spec
 	## has `troops: Kit.troops(..)`.
 	troops : Show, Store(e) -> Show where [e.pose3 : e -> Store.Pose3, e.troop : e -> Troop]
@@ -206,6 +214,18 @@ Show :: { stage : Stage, models : Models, speakers : Speakers, library : Library
 	parts = |{ stage: a, models: b, speakers: d, library, art, cells, alpha: e, size: f, device: h, groups: i, extra }| { stage: a, models: b, speakers: d, library, art, cells, alpha: e, size: f, device: h, groups: i, extra }
 }
 
+repainted : Stage, Extra, U64, List(U8) -> (Stage, Extra)
+repainted = |stage, extra, offset, bytes| {
+	({ grounds, crowds, panels }, place) = extra.take()
+	match grounds.replace(0, no_ground) {
+		Ok({ list, prev }) => {
+			written = prev.repaint(stage, offset, bytes)
+			(written, place.put({ grounds: list.set(0, prev) ?? [], crowds, panels }))
+		}
+		Err(_) => crash "Show.repaint_ground: the spec has no `ground: Kit.ground(..)` in its field `stream`"
+	}
+}
+
 no_ground : Terrain
 no_ground = Terrain.new({ edge: 1, slots: 0, materials: [{ colour: 0, rough: 1 }] })
 
@@ -214,3 +234,16 @@ no_crowd = Troops.none
 
 no_troops : Str
 no_troops = "Show.troops and Show.fallen: the spec has no `troops: Kit.troops(..)`"
+
+# `repaint_ground` writes into the paint of the ground, and keeps the ground for the next frame.
+expect {
+	paint = Terrain.painted({ data: List.repeat(0, 16), source: "" })
+	parts = { ..Stage.no_parts, records: 9, frame: 6, view_group: 7, lit_group: 8 }
+	made = { pipelines: [101, 102], buffers: [201, 202, 203, 204], textures: [], samplers: [], groups: [301, 302] }
+	ground = Terrain.new({ edge: 1, slots: 1, materials: [{ colour: 0, rough: 1 }], paint }).install(made, parts)
+	stage = Stage.new(Stage.flat).install(parts).turn()
+	writes = |s| s.finish().commands().len() > stage.finish().commands().len()
+	(once, extra) = repainted(stage, Extra.new({ grounds: [ground], crowds: [], panels: [] }), 0, [1, 2, 3, 4])
+	(twice, _) = repainted(stage, extra, 4, [5, 6, 7, 8])
+	writes(once) and writes(twice)
+}

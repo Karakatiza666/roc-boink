@@ -321,11 +321,19 @@ Kit(w, a, ev, c) := {
 	## and `Show.terrain` in `show`. `height` gives the height at (x, z), and the steps of the game can call
 	## the same function. `material` gives the number of an entry of `materials`, of 1 to 64. The turns make the
 	## tiles, four in each and the coarse ones first, so there is no service in `App`. `Kit.workers` is for a world
-	## with no border, or for a function that takes milliseconds for a tile.
-	made_land : { width : F32, depth : F32, height : (F32, F32 -> F32), material : (F32, F32 -> U8), materials : List(Terrain.Material) } -> Kit.CellStream(w, Kit(w, a, ev, c))
-	made_land = |{ width, depth, height, material, materials }| {
+	## with no border, or for a function that takes milliseconds for a tile. `paint` gives the colours of
+	## the ground with exact edges: `Terrain.painted(map.picture({ look }))` for a map of `areas`.
+	made_land : { width : F32, depth : F32, height : (F32, F32 -> F32), material : (F32, F32 -> U8), materials : List(Terrain.Material), paint ?: Terrain.Paint } -> Kit.CellStream(w, Kit(w, a, ev, c))
+	made_land = |fixed| {
+		{ width, depth, height, material, materials, .. } = fixed
 		made = { width, depth, height, material }
 		cells = RoccoMade.cells(made)
+		slots = cells.capacity
+		land_conf : Terrain.Config
+		land_conf = match fixed.?paint {
+			Ok(paint) => { edge: RoccoMade.edge, slots, materials, paint }
+			Err(_) => { edge: RoccoMade.edge, slots, materials }
+		}
 		{
 			cells,
 			zone: |_| RoccoMade.zone,
@@ -334,7 +342,7 @@ Kit(w, a, ev, c) := {
 				open!: |_, conf| Ok({ cells: { ..conf, only: These(RoccoMade.keys(made, conf.radii.len())) }, load!: |_, _| {} }),
 				take: |state, open, extra, stage| RoccoMade.take(made, state, open, extra, stage),
 			},
-			ground: Kit.ground({ edge: RoccoMade.edge, slots: cells.capacity, materials }),
+			ground: Kit.ground(land_conf),
 		}
 	}
 
@@ -1688,3 +1696,13 @@ expect fault_of("a", [DeviceLost("gone")]) == "the GPU device was lost: gone"
 expect solved("a.tex: gone", ["b.tex", "a.tex"]) == "" and solved("a.tex: gone", ["b.tex"]) == "a.tex: gone"
 expect [0, 1, 5, 6, 99].map(pause_ms) == [1000, 2000, 32000, 60000, 60000]
 expect done_part({ done: 1, total: 4, failed: 0 }) == 0.25 and done_part({ done: 0, total: 0, failed: 0 }) == 0
+
+# `made_land` gives its paint to the ground, and no paint without one.
+expect {
+	land : Kit.CellStream(U8, Kit(U8, U8, U8, U8))
+	land = Kit.made_land({ width: 32, depth: 32, height: |_, _| 0, material: |_, _| 0, materials: [], paint: Terrain.painted({ data: [1, 2, 3, 4], source: "" }) })
+	plain : Kit.CellStream(U8, Kit(U8, U8, U8, U8))
+	plain = Kit.made_land({ width: 32, depth: 32, height: |_, _| 0, material: |_, _| 0, materials: [] })
+	size = |stream| stream.?ground.map_ok(|g| g.conf.?paint.map_ok(|p| p.data.len()) ?? 0) ?? 99
+	size(land) == 4 and size(plain) == 0
+}
