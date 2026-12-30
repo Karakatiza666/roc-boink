@@ -18,6 +18,7 @@
 # | verify  | `boink check --verify-plugins`         | passes (Upper is deterministic)                |
 # | roc     | `{n + "x"}` in Page.up                 | roc's error at Page.up:13                     |
 # | config  | `prefix: ""`                           | PLUGIN CONFIG at Build.roc:16                 |
+# | pf-abs  | the platform by an absolute path       | roc's report on Build.roc: no absolute path of a platform |
 # | web-path | `web: Web.site("www/out")`            | WEB PATH at Build.roc:16                      |
 # | web-base | `Web.site("dist").base("docs/")`      | WEB BASE at Build.roc:16                      |
 # | web-hash | `Web.single(..).base("/docs").urls(Hash)` | the warning WEB BASE HASH at Build.roc:16; the check passes |
@@ -210,6 +211,14 @@ copy config
 sed -i 's/prefix: "made by upper"/prefix: ""/' "$out/config/Build.roc"
 check config
 expect config $? "── ● PLUGIN CONFIG ── $out/config/Build.roc:16:" '`prefix` is empty'
+
+# pf-abs: roc takes no absolute path of a platform, and says so. boink finds the host there.
+# roc breaks a line after 76 characters, so the check takes the first 60 of the path.
+copy pf-abs
+pf_abs=$PWD/platforms/plugin/main.roc
+sed -i "s|platform \"[^\"]*\"|platform \"$pf_abs\"|" "$out/pf-abs/Build.roc"
+check pf-abs
+expect pf-abs $? "Absolute paths are not allowed for platform specifications." "${pf_abs:0:60}" "the plugin runner did not build from $out/pf-abs/Build.roc"
 
 # web: the `web` field of Build.roc (RT16a), asked of the runner after `configure` and checked.
 # webcase CASE WEB: a copy whose Build.roc has `web: WEB` (line 16).

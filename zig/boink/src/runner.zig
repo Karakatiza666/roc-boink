@@ -1055,7 +1055,7 @@ fn buildRunner(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options
     };
     // The platform host must be there before roc links against it.
     for (locs) |loc| if (!isUrl(loc) and std.mem.endsWith(u8, loc, "platforms/plugin/main.roc")) {
-        const platform_dir = try std.fs.path.join(a, &.{ o.app_dir, std.fs.path.dirname(loc) orelse "." });
+        const platform_dir = try std.fs.path.resolve(a, &.{ o.app_dir, std.fs.path.dirname(loc) orelse "." });
         const host = try roc_targetm.hostPath(a, platform_dir, target);
         Io.Dir.cwd().access(io, host, .{}) catch {
             try err.print(a, "boink: {s}: the plugin platform has no host {s} (run `zig build plugin-host`)\n", .{ build_path, host });
