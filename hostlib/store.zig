@@ -11,7 +11,8 @@
 //! - **Picked files**: a table of handles (at most `MAX_FILES` live, as upstream): a file
 //!   button or a drop zone adds the files the user picked (`addPath`), a test run adds the
 //!   files of its spec's setup (`addBytes`: the contents). Reads and digests run on the
-//!   caller's thread (macOS: the main thread, deviation F1). In a test run a save is recorded
+//!   caller's thread (macOS: the main thread, deviation F1). A folder the user picked is a
+//!   handle of the same table (`addFolder`, design 0010). In a test run a save is recorded
 //!   (`record`) under its suggested name, and `BOINK_SAVE_DIR` writes it there too.
 //!
 //! The unit tests at the end run in `zig build test-native` (build.zig, `hostlib-store`).
@@ -258,8 +259,11 @@ pub fn adopt(s: *Store, new_keys: []const []const u8, new_values: []const []cons
 
 // ---------------------------------------------------------------- picked files
 
-/// A picked file: a path (picked by the user), or contents (a test run's setup).
-pub const File = struct { id: u32, name: []u8, mime: []u8, size: u64, path: []u8, bytes: ?[]u8 };
+/// A picked file or folder: a path (picked by the user), or contents (a test run's setup).
+pub const File = struct { id: u32, name: []u8, mime: []u8, size: u64, path: []u8, bytes: ?[]u8, folder: bool = false };
+
+/// The mime of a folder's handle.
+pub const FOLDER_MIME = "inode/directory";
 
 fn add(s: *Store, name: []const u8, mime: []const u8, size: u64, path: []const u8, bytes: ?[]const u8) u32 {
     if (s.files.items.len >= MAX_FILES) return 0;
@@ -285,6 +289,20 @@ pub fn addPath(s: *Store, path: []const u8, name: []const u8, mime: []const u8, 
 /// A file of a spec's setup (test runs): its handle, 0 when refused.
 pub fn addBytes(s: *Store, name: []const u8, mime: []const u8, bytes: []const u8) u32 {
     return s.add(name, mime, bytes.len, "", bytes);
+}
+
+/// A folder, with the same bound as a file: its handle, 0 when refused.
+pub fn addFolder(s: *Store, path: []const u8, name: []const u8) u32 {
+    const id = s.add(name, FOLDER_MIME, 0, path, null);
+    if (id != 0) s.files.items[s.files.items.len - 1].folder = true;
+    return id;
+}
+
+/// The path that the calls in the folder `id` start from. It is valid until the handle goes.
+pub fn folderPath(s: *Store, id: u64) error{ Gone, NotAFolder }![]const u8 {
+    const f = s.find(id) orelse return error.Gone;
+    if (!f.folder) return error.NotAFolder;
+    return f.path;
 }
 
 pub fn find(s: *Store, id: u64) ?*File {
@@ -599,6 +617,21 @@ test "a range read, of bytes and of a path" {
     try testing.expectError(error.TooLarge, s.read(big, 0, big.size, true));
     const gone = s.find(s.addPath("/nonexistent/boink-store-test", "gone", "", 1)).?;
     try testing.expectError(error.Unreadable, s.read(gone, 0, 1, false));
+}
+
+test "a folder handle: its path, its bound and its release" {
+    var s = testStore();
+    defer s.deinit();
+    const file = s.addBytes("a", "", "a");
+    const dir = s.addFolder("/home/u/photos", "photos");
+    try testing.expectEqualStrings("/home/u/photos", try s.folderPath(dir));
+    try testing.expectEqualStrings(FOLDER_MIME, s.find(dir).?.mime);
+    try testing.expectError(error.NotAFolder, s.folderPath(file));
+    try testing.expectError(error.Gone, s.folderPath(99));
+    try testing.expect(s.release(dir));
+    try testing.expectError(error.Gone, s.folderPath(dir));
+    for (1..MAX_FILES) |_| try testing.expect(s.addFolder("/d", "d") != 0);
+    try testing.expectEqual(@as(u32, 0), s.addFolder("/d", "d"));
 }
 
 test "ids go on after dropFiles" {

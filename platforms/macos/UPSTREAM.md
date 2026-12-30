@@ -76,6 +76,7 @@ Not taken from upstream, with no row above: the code is new, in the places where
 | `platforms/macos/host/Shortcuts.swift` | M7 | the matcher of the `shortcut` element (C4; replaces upstream's `Keys.swift`) |
 | `platforms/macos/host/Pointer.swift` | EV7 | the ten pointer events of `core.Input`: one local event monitor, the typed wire, capture, lock, pen, samples and the click order of a control (G4) |
 | `platforms/macos/host/Anim.swift` | M16 | the Core Animation player of INTRO, LEAVE, REVIVE and FLIP (upstream plays no animation) |
+| `platforms/macos/host/Folders.swift` | 0010 | the folder panel and the security-scoped bookmarks of core `Files` (`boink_host_folder`); upstream has no folders |
 | `platforms/macos/host/Workers.swift` | M18 | the main-thread wake of the worker pool (deviations below) |
 | `platforms/macos/host/Dev.swift` | D3 | dev mode (`boink dev`): the window's frame restored, the poll of the engine's dev mode, the save on SIGTERM (upstream's Reload and Command-R are dropped, decision O6) |
 | `platforms/macos/host/test/Steps.swift`, `Editing.swift`, `UndoProbe.swift`, `TabProbe.swift`, `Spec.swift` | M2 to M17 | the test build's step mode and spec mode (upstream's counterparts are `Script.swift` and `Spec.swift`, not taken) |

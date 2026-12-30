@@ -59,9 +59,10 @@
 //!   `boink_engine_clipboard_done`: then the task waits as for a save), the ranges of kind 81
 //!   (`ALG\tSTART\tLEN`) and of `boink-file`. Media kinds 160 to 179 answer status 3.
 //! - **System services** (design 0010): open and environment (45, 47; `svc_desktop.zig`),
-//!   child processes (50 to 56; `svc_io.zig`), and kinds 180 to 219 (`svc_desktop.zig`,
-//!   `svc_folders.zig`, `svc_region.zig`, `svc_tcp.zig`), status 3 now; SQLite (220 to 226) is
-//!   `svc_sqlite.zig`, on macOS and the Linux test host.
+//!   child processes (50 to 56; `svc_io.zig`), folders, remembered files and app files (190 to
+//!   198; `svc_folders.zig`), and kinds 180 to 219 (`svc_desktop.zig`, `svc_region.zig`,
+//!   `svc_tcp.zig`), status 3 now; SQLite (220 to 226) is `svc_sqlite.zig`, on macOS and the
+//!   Linux test host.
 //! - **Not here** (later steps): spawn, join, first and scopes (`Task` module), R9
 //!   snapshots of a freed block's model (a canceled task that reads through a block
 //!   that went reads the model now).
@@ -329,7 +330,7 @@ fn infoOf(t: *S.Task) *Info {
     return @ptrCast(@alignCast(t.info.?));
 }
 
-fn current() ?*Info {
+pub fn current() ?*Info {
     const t = sched.current orelse return null;
     return if (t.info) |p| @ptrCast(@alignCast(p)) else null;
 }
@@ -924,6 +925,7 @@ fn digest(alg: []const u8, bytes: []const u8) Answer {
 
 fn fileCall(kind: u32, num: u64, text: []const u8) Answer {
     const f = store.find(num) orelse return answer(4, 0, "");
+    if (f.folder and kind != 84) return answer(6, 0, "cannot read a folder");
     if (kind == 84) {
         const u = store.url(f);
         defer gpa.free(u);
