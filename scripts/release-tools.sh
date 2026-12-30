@@ -21,6 +21,13 @@
 # file, url, sha256, bytes), and SHA256SUMS a line. urls.txt has no tool row: urls.txt lists
 # what an app header names and Roc fetches, and Roc never fetches a tool.
 #
+# With them goes boink-sound-VERSION-TARGET[.exe], the encoder for the sounds of asset packs, for the
+# same targets and x86_64-macos. boink downloads it at the first sound of an app and runs only a
+# file with the sha256 in hostlib/opus/pins.zon, so another file never goes into a release. Its rows
+# have the kind "sound-tool".
+#
+#   tools/zig/zig build sound-tools
+#       boink-sound for each target, into zig-out/sound/TARGET/ (RELEASE_SOUND_BIN: another folder).
 #   scripts/release-tools.sh build [TARGET...]
 #       each target's build as its own capped job (scripts/job.sh medium --peak: a cold build
 #       peaked at 0.9 to 1.4 GiB, 64 to 152 s; not inside a job of your own). Default: the
@@ -52,6 +59,7 @@
 
 TOOLS_TARGETS="x86_64-linux aarch64-linux x86_64-windows aarch64-macos"
 TOOLS_MIN_MACOS=15.0
+SOUND_TARGETS="$TOOLS_TARGETS x86_64-macos"
 TOOLS_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 TOOLS_WORK=$TOOLS_ROOT/.tmp/release-tools
 
@@ -122,8 +130,24 @@ release_tools() {
     pairs+=("$t" "$f")
     echo "[release-tools] $f: $(stat -c %s "$out/$f") B" >&2
   done
+  for t in $SOUND_TARGETS; do
+    f=boink-sound-$version-$t$(sound_exe "$t")
+    sound_pinned "${RELEASE_SOUND_BIN:-$TOOLS_ROOT/zig-out/sound}/$t/boink-sound$(sound_exe "$t")" "$t" || die "no boink-sound of $t for the release (tools/zig/zig build sound-tools)"
+    install -m 0755 "${RELEASE_SOUND_BIN:-$TOOLS_ROOT/zig-out/sound}/$t/boink-sound$(sound_exe "$t")" "$out/$f"
+    pairs+=("$t" "$f")
+  done
   tools_rows "$out" "$version" "$base" "${pairs[@]}"
   rm -rf "$st"
+}
+
+sound_exe() { case $1 in *-windows) echo .exe ;; esac; }
+
+# sound_pinned FILE TARGET: FILE has the sha256 of TARGET in hostlib/opus/pins.zon.
+sound_pinned() {
+  local want got
+  want=$(sed -n "s/^    \.@\"$2\" = \"\([0-9a-f]\{64\}\)\",\$/\1/p" "$TOOLS_ROOT/hostlib/opus/pins.zon")
+  got=$(sha256sum "$1" | cut -d' ' -f1) || return 1
+  [ -n "$want" ] && [ "$got" = "$want" ] || { echo "release-tools: $1 has the sha256 $got, and hostlib/opus/pins.zon has ${want:-none} for $2" >&2; return 1; }
 }
 
 # tools_rows DIR VERSION BASE TARGET FILE...: the tool rows in DIR/manifest.json.
@@ -143,10 +167,11 @@ import hashlib, json, os, sys
 dir, version, commit, run, roc, base, *pairs = sys.argv[1:]
 path = os.path.join(dir, "manifest.json")
 man = json.load(open(path)) if os.path.exists(path) else {"version": version, "commit": commit, "run": run, "roc": roc, "base_url": base, "files": []}
-man["files"] = [f for f in man["files"] if f.get("kind") != "tool"]
+man["files"] = [f for f in man["files"] if f.get("kind") not in ("tool", "sound-tool")]
 for target, file in zip(pairs[0::2], pairs[1::2]):
     data = open(os.path.join(dir, file), "rb").read()
-    man["files"].append({"name": f"boink-{target}", "kind": "tool", "target": target, "file": file, "url": f"{base}/{file}",
+    sound = file.startswith("boink-sound-")
+    man["files"].append({"name": f"boink-sound-{target}" if sound else f"boink-{target}", "kind": "sound-tool" if sound else "tool", "target": target, "file": file, "url": f"{base}/{file}",
                          "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)})
 with open(path, "w") as f:
     json.dump(man, f, indent=2)
@@ -193,6 +218,13 @@ for t in targets:
         sys.exit(f"release-tools: {r['file']} is not the manifest's (sha256, bytes or url)")
     print(t, r["file"])
 PY
+  want=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' "$out/manifest.json") || return 1
+  for t in $SOUND_TARGETS; do
+    f=boink-sound-$want-$t$(sound_exe "$t")
+    sound_pinned "$out/$f" "$t" || bad "$f is not the program that boink runs"
+    grep -qF "\"file\": \"$f\"" "$out/manifest.json" || bad "manifest.json has no row of $f"
+    if grep -aqF "$TOOLS_ROOT" "$out/$f"; then bad "$f contains the build machine's path $TOOLS_ROOT"; fi
+  done
   if [ -f "$out/urls.txt" ] && grep -q '^boink-' "$out/urls.txt"; then bad "urls.txt has a tool row (Roc never fetches a tool)"; fi
   while read -r t f; do
     exe=$(tools_exe "$t")
@@ -261,6 +293,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   case ${1:-} in
   build)
     shift
+    [ $# -gt 0 ] || tools/zig/zig build sound-tools || die "boink-sound did not build"
     for t in ${@:-$TOOLS_TARGETS}; do
       scripts/job.sh medium --peak -- bash scripts/release-tools.sh build-one "$t" || die "the build of $t failed"
     done

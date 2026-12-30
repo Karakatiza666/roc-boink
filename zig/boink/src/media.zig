@@ -1,6 +1,6 @@
 //! The files that a native app needs beside its program: `libboink_media` (core `Asset`,
 //! `TextRaster`, `Audio` and `Saves`; hostlib/media) with its license list, the assets of the app,
-//! and for Blitz its `www/`. `boink bundle` moves them to their places in a .app. The hosts look beside the program: the library by its file name,
+//! `libboink_opus` with its license when the assets have Opus sounds, and for Blitz its `www/`. `boink bundle` moves them to their places in a .app. The hosts look beside the program: the library by its file name,
 //! `assets/` and `www/`. An app without one of these gets nothing of it.
 //!
 //! The library comes from `media/<target>/` of the platform (a release bundle, the SDK), from
@@ -16,15 +16,21 @@ const marks = [_][]const u8{ "boink:core.Asset.open!.media", "boink:core.TextRas
 /// The license list beside the program.
 pub const notices = "boink-media.md";
 
-pub const Library = struct { triple: []const u8, name: []const u8 };
+/// The license of the Opus decoder beside the program.
+pub const opus_notices = "boink-opus.md";
+
+/// The first bytes of an Opus sound in an asset pack (hostlib/opus/slice.zig).
+pub const opus_mark = "\x8eBkOpus\x01";
+
+pub const Library = struct { triple: []const u8, name: []const u8, opus: []const u8 };
 
 pub fn library(target: []const u8) ?Library {
     const table = [_]struct { t: []const u8, lib: Library }{
-        .{ .t = "x64glibc", .lib = .{ .triple = "x86_64-linux", .name = "libboink_media.so" } },
-        .{ .t = "arm64glibc", .lib = .{ .triple = "aarch64-linux", .name = "libboink_media.so" } },
-        .{ .t = "x64mingw", .lib = .{ .triple = "x86_64-windows", .name = "boink_media.dll" } },
-        .{ .t = "arm64mac", .lib = .{ .triple = "aarch64-macos", .name = "libboink_media.dylib" } },
-        .{ .t = "x64mac", .lib = .{ .triple = "x86_64-macos", .name = "libboink_media.dylib" } },
+        .{ .t = "x64glibc", .lib = .{ .triple = "x86_64-linux", .name = "libboink_media.so", .opus = "libboink_opus.so" } },
+        .{ .t = "arm64glibc", .lib = .{ .triple = "aarch64-linux", .name = "libboink_media.so", .opus = "libboink_opus.so" } },
+        .{ .t = "x64mingw", .lib = .{ .triple = "x86_64-windows", .name = "boink_media.dll", .opus = "boink_opus.dll" } },
+        .{ .t = "arm64mac", .lib = .{ .triple = "aarch64-macos", .name = "libboink_media.dylib", .opus = "libboink_opus.dylib" } },
+        .{ .t = "x64mac", .lib = .{ .triple = "x86_64-macos", .name = "libboink_media.dylib", .opus = "libboink_opus.dylib" } },
     };
     for (table) |x| if (std.mem.eql(u8, x.t, target)) return x.lib;
     return null;
@@ -50,8 +56,12 @@ pub const Options = struct {
 pub const Result = struct {
     /// The program, when the library is beside it.
     library: ?[]const u8 = null,
+    /// The decoder of Opus sounds is beside it too.
+    opus: bool = false,
     /// The file that the platform does not have.
     missing: ?[]const u8 = null,
+    /// `missing` is the decoder of Opus sounds.
+    missing_opus: bool = false,
     /// The platform is a URL bundle: a missing file is a fault of the bundle.
     bundle: bool = false,
     /// The program is in the app's folder, where the app has `assets/` and its plugins made
@@ -86,6 +96,19 @@ pub fn ship(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, o
 
         const own = try std.fs.path.join(a, &.{ app_dir, "assets" });
         const made = try std.fs.path.join(a, &.{ app_dir, ".boink", std.fs.path.stem(o.app), "assets" });
+        const opus = try std.fs.path.join(a, &.{ to, library(o.target).?.opus });
+        const opus_text = try std.fs.path.join(a, &.{ to, opus_notices });
+        if (try hasOpus(a, io, own) or try hasOpus(a, io, made)) {
+            for ([_][2][]const u8{ .{ from.opus, opus }, .{ from.opus_notices, opus_text } }) |f| replace(io, f[0], f[1]) catch |e| switch (e) {
+                error.FileNotFound => {
+                    r.missing = f[0];
+                    r.missing_opus = true;
+                    return r;
+                },
+                else => return e,
+            };
+            r.opus = true;
+        } else for ([_][]const u8{ opus, opus_text }) |old| cwd.deleteFile(io, old) catch {};
         // In the app's folder nothing is copied: a web build would find the copies beside the
         // plugin's files. The host reads `.boink/<program>/assets` when there is no `assets/`.
         if (in_place) {
@@ -102,7 +125,48 @@ pub fn ship(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, o
     return r;
 }
 
-const Source = struct { lib: []const u8, notices: []const u8, bundle: bool };
+/// Whether a file of the folder `dir` holds an Opus sound. No folder: false.
+fn hasOpus(a: std.mem.Allocator, io: Io, dir: []const u8) !bool {
+    var d = Io.Dir.cwd().openDir(io, dir, .{ .iterate = true }) catch |e| switch (e) {
+        error.FileNotFound => return false,
+        else => return e,
+    };
+    defer d.close(io);
+    var it = d.iterate();
+    while (try it.next(io)) |e| {
+        if (e.name.len == 0 or e.name[0] == '.') continue;
+        const path = try std.fs.path.join(a, &.{ dir, e.name });
+        switch (e.kind) {
+            .directory => if (try hasOpus(a, io, path)) return true,
+            .file, .sym_link => {
+                const data = try Io.Dir.cwd().readFileAlloc(io, path, a, .limited(1 << 30));
+                defer a.free(data);
+                if (std.mem.indexOf(u8, data, opus_mark) != null) return true;
+            },
+            else => {},
+        }
+    }
+    return false;
+}
+
+const Source = struct {
+    lib: []const u8,
+    notices: []const u8,
+    opus: []const u8,
+    opus_notices: []const u8,
+    bundle: bool,
+
+    /// The libraries are in `libs`, the texts are `texts`.
+    fn of(a: std.mem.Allocator, lib: Library, libs: []const u8, texts: [2][]const u8, bundle: bool) !Source {
+        return .{
+            .lib = try std.fs.path.join(a, &.{ libs, lib.name }),
+            .opus = try std.fs.path.join(a, &.{ libs, lib.opus }),
+            .notices = texts[0],
+            .opus_notices = texts[1],
+            .bundle = bundle,
+        };
+    }
+};
 
 fn source(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, app_dir: []const u8, spec: []const u8, target: []const u8) !?Source {
     const lib = library(target) orelse return null;
@@ -114,21 +178,19 @@ fn source(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, app
         const here = try std.process.currentPathAlloc(io, a);
         dir = std.fs.path.dirname(try std.fs.path.resolve(a, &.{ here, app_dir, spec })) orelse return null;
     }
-    const shipped: Source = .{
-        .lib = try std.fs.path.join(a, &.{ dir, "media", target, lib.name }),
-        .notices = try std.fs.path.join(a, &.{ dir, "media", "LICENSES.md" }),
-        .bundle = url,
-    };
-    if (env.get("MEDIA_DIR")) |d| if (d.len > 0) return .{
-        .lib = try std.fs.path.join(a, &.{ d, lib.triple, lib.name }),
-        .notices = try std.fs.path.resolve(a, &.{ dir, "../../hostlib/media/LICENSES.md" }),
-        .bundle = false,
-    };
-    if (url or isDir(io, try std.fs.path.join(a, &.{ dir, "media" }))) return shipped;
+    if (env.get("MEDIA_DIR")) |d| if (d.len > 0) return try .of(a, lib, try std.fs.path.join(a, &.{ d, lib.triple }), try repoTexts(a, dir), false);
+    const media = try std.fs.path.join(a, &.{ dir, "media" });
+    if (url or isDir(io, media)) return try .of(a, lib, try std.fs.path.join(a, &.{ media, target }), .{
+        try std.fs.path.join(a, &.{ media, "LICENSES.md" }),
+        try std.fs.path.join(a, &.{ media, "OPUS-LICENSE.md" }),
+    }, url);
+    return try .of(a, lib, try std.fs.path.resolve(a, &.{ dir, "../../zig-out/media", lib.triple }), try repoTexts(a, dir), false);
+}
+
+fn repoTexts(a: std.mem.Allocator, platform: []const u8) ![2][]const u8 {
     return .{
-        .lib = try std.fs.path.resolve(a, &.{ dir, "../../zig-out/media", lib.triple, lib.name }),
-        .notices = try std.fs.path.resolve(a, &.{ dir, "../../hostlib/media/LICENSES.md" }),
-        .bundle = false,
+        try std.fs.path.resolve(a, &.{ platform, "../../hostlib/media/LICENSES.md" }),
+        try std.fs.path.resolve(a, &.{ platform, "../../hostlib/opus/LICENSE.md" }),
     };
 }
 
@@ -198,6 +260,8 @@ const TestTree = struct {
         for ([_][2][]const u8{
             .{ "pf/media/x64glibc/libboink_media.so", "lib" },
             .{ "pf/media/LICENSES.md", "licenses" },
+            .{ "pf/media/x64glibc/libboink_opus.so", "decoder" },
+            .{ "pf/media/OPUS-LICENSE.md", "opus license" },
             .{ "app/www/a.css", "css" },
             .{ "app/www/img/i.png", "png" },
             .{ "app/www/index.html", "page" },
@@ -249,6 +313,44 @@ test "ship: a program without the calls gets only www/, and no www/ for a host t
     t.o.www = true;
     _ = try ship(a, std.testing.io, &t.env, t.o);
     try std.testing.expect(has(&tmp, "out/www/a.css") and !has(&tmp, "out/assets"));
+}
+
+test "ship: the decoder of Opus sounds only when a file of the assets has one" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var t = try TestTree.init(a, &tmp, true);
+    const files = [_][]const u8{ "out/libboink_opus.so", "out/boink-opus.md" };
+    try tmp.dir.createDirPath(io, "app/assets/deep");
+    // The mark in the made assets, in a folder of the own ones, not at all, and cut off.
+    for ([_]struct { path: []const u8, data: []const u8, want: bool }{
+        .{ .path = "app/.boink/a/assets/x.pack", .data = "pack" ++ opus_mark ++ "..", .want = true },
+        .{ .path = "app/.boink/a/assets/x.pack", .data = "pack", .want = false },
+        .{ .path = "app/assets/deep/s.bin", .data = opus_mark, .want = true },
+        .{ .path = "app/assets/deep/s.bin", .data = opus_mark[0 .. opus_mark.len - 1], .want = false },
+        .{ .path = "app/assets/deep/.s.bin", .data = opus_mark, .want = false },
+    }) |case| {
+        try tmp.dir.writeFile(io, .{ .sub_path = case.path, .data = case.data });
+        const r = try ship(a, io, &t.env, t.o);
+        try std.testing.expect(r.library != null and r.missing == null);
+        try std.testing.expectEqual(case.want, r.opus);
+        // Those of the build before go away.
+        for (files) |f| try std.testing.expectEqual(case.want, has(&tmp, f));
+    }
+    // A platform without it.
+    try tmp.dir.writeFile(io, .{ .sub_path = "app/assets/deep/s.bin", .data = opus_mark });
+    try tmp.dir.deleteFile(io, "pf/media/x64glibc/libboink_opus.so");
+    const r = try ship(a, io, &t.env, t.o);
+    try std.testing.expect(r.missing_opus and std.mem.endsWith(u8, r.missing.?, "libboink_opus.so"));
+    // An app without the calls reads no assets.
+    var other = std.testing.tmpDir(.{});
+    defer other.cleanup();
+    t = try TestTree.init(a, &other, false);
+    try other.dir.writeFile(io, .{ .sub_path = "app/.boink/a/assets/x.pack", .data = opus_mark });
+    try std.testing.expect(!(try ship(a, io, &t.env, t.o)).opus and !has(&other, files[0]));
 }
 
 test "ship: the macOS library beside a program, and nothing beside an archive" {

@@ -235,12 +235,8 @@ pub const Loop = extern struct {
         return if (l.start < l.end and l.end <= frames) l else .{ .end = frames };
     }
 
-    /// The frame of the clip after `frame` frames of a looped voice.
-    fn wrap(l: Loop, frame: u64) u64 {
-        return if (frame < l.end) frame else l.start + (frame - l.end) % (l.end - l.start);
-    }
-
-    fn wrapPlace(l: Loop, p: Place) Place {
+    /// The place in the clip after `p` of a looped voice.
+    noinline fn wrapPlace(l: Loop, p: Place) Place {
         const end = @as(Place, l.end) << 32;
         return if (p < end) p else (@as(Place, l.start) << 32) + (p - end) % (@as(Place, l.end - l.start) << 32);
     }
@@ -283,7 +279,7 @@ const Source = struct {
             if (s.loop) |l| {
                 // Only a loop from the first frame has its end before its start.
                 if (frame < 0) break :at if (l.start == 0) @intCast(@mod(frame, l.end)) else return 0;
-                break :at @intCast(l.wrap(@intCast(frame)));
+                break :at @intCast(l.wrapPlace(@as(Place, @intCast(frame)) << 32) >> 32);
             }
             if (frame < 0 or frame >= s.frames) return 0;
             break :at @intCast(frame);
@@ -1063,7 +1059,7 @@ pub const Mixer = struct {
         }
         const offset = @as(u64, w.int(6)) * clip.clip.rate / std.time.us_per_s;
         if (!looped and offset >= clip.clip.frames) return;
-        const from: u32 = @intCast(if (looped) clip.clip.loop.wrap(offset) else offset);
+        const from: u32 = @intCast(if (looped) clip.clip.loop.wrapPlace(offset << 32) >> 32 else offset);
         const fade_ms = w.int(18);
         const at = m.used[m.count];
         m.voices[at] = .{

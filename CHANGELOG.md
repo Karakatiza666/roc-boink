@@ -40,6 +40,8 @@ Games of [rocconstein](https://github.com/Karakatiza666/rocconstein) on Boink.
 
 - The tool `boink-pack` for `needs` of a plugin: the encoders of asset packs (meshes, animations, pictures and bytes), which are in the plugin runner. It needs no program and no hash.
 - `BOINK_PLUGIN_ROC` names the `roc` that builds the plugins, when a plugin does not compile with the Roc of the app.
+- The tool `boink-sound` for `needs` of a plugin: it makes small Opus files from WAV, FLAC, MP3 and Ogg Vorbis files. boink downloads it, about 1 MB, at the first sound of an app and checks its hash. Later builds need no network. Without the program the build fails and says where to put it.
+- core `Audio` plays the Opus sounds of asset packs, and loops them from a point in the middle without a gap. An app has the decoder only when its assets have such a sound: `libboink_opus` on the desktop and the phones, about 130 KB on x64 Linux. A browser uses its own decoder.
 - A plugin can make assets and Roc modules from the bytes of files: `sources` in `configure`, and the hooks `emit`, `needs` (runs of pinned tools, such as an encoder) and `join`. After a change only the batch of the changed file runs again. [GUIDE](docs/GUIDE.md#files-and-modules-from-bytes), recipe [A plugin for assets](docs/RECIPES.md#a-plugin-for-assets).
 - `transform` and `load` can give a Roc module (`kind: Roc`). Before, boink refused it. roc's errors in it are told at the plugin's file.
 - A message of a plugin can be a warning (`severity: Warning`) and can name another file of the app (`file`). A good output has its warnings in `diags`.

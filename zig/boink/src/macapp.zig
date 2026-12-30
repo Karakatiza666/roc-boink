@@ -353,6 +353,13 @@ fn placeMedia(c: Ctx, identity: []const u8, contents: []const u8) !void {
     }) |file| cwd.rename(try c.join(&.{ contents, "MacOS", file[0] }), cwd, file[1], c.io) catch
         return c.fail(&.{ "the app uses core Asset, TextRaster, Audio or Saves, but boink build gave no ", file[0], " (see its message above)" });
     try sign(c, identity, to);
+    const opus = media.library("arm64mac").?.opus;
+    if (c.exists(try c.join(&.{ contents, "MacOS", opus }))) {
+        const opus_to = try c.join(&.{ frameworks, opus });
+        try cwd.rename(try c.join(&.{ contents, "MacOS", opus }), cwd, opus_to, c.io);
+        try cwd.rename(try c.join(&.{ contents, "MacOS", media.opus_notices }), cwd, try c.join(&.{ contents, "Resources", media.opus_notices }), c.io);
+        try sign(c, identity, opus_to);
+    }
     // The app's assets and those that its plugins made.
     const assets = try c.join(&.{ contents, "MacOS", "assets" });
     if (!c.exists(assets)) return;

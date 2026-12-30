@@ -1,0 +1,9 @@
+// The sha256 of each `boink-sound` of a release. boink runs no other one (zig/boink/src/sound_tool.zig).
+// `zig build sound-pins` writes this file after a change of the encoder, and `zig build sound-pins-check` compares it.
+.{
+    .@"x86_64-linux" = "5a6ea6e8baaa4a81da80ffc7cf937a68a05d0fa2b88c4e58517a191dc1c1b9b4",
+    .@"aarch64-linux" = "1ff9224d0f0610bf3fd884f8127c13224f81f9969b285ec87e39cb18fd197f5f",
+    .@"x86_64-windows" = "90d3fb2862415da71291006e7309bb347b27e2775d1a72b7e469be399bd0088b",
+    .@"aarch64-macos" = "0a80a7a5b0f1067308d53ffee875f8e88ecc2a628ea72000d9fc26a64760cb53",
+    .@"x86_64-macos" = "dfe1a7b9edccb44b1d8267bb4447992d3014ca6bae740ca9d9ec8f5d4f8a7736",
+}

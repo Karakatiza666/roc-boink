@@ -317,12 +317,14 @@ strip_runtime "$web_dir/www/packs.js" platforms/web/www/packs.js
 strip_runtime "$web_dir/www/blocks.js" platforms/web/www/blocks.js
 strip_runtime "$web_dir/www/text.js" platforms/web/www/text.js
 strip_runtime "$web_dir/www/audio.js" platforms/web/www/audio.js
+strip_runtime "$web_dir/www/audio.decode.js" platforms/web/www/audio.decode.js
+strip_runtime "$web_dir/www/audio.opus.js" platforms/web/www/audio.opus.js
 strip_runtime "$web_dir/www/saves.js" platforms/web/www/saves.js
 strip_runtime "$web_dir/www/tape.js" platforms/web/www/tape.js
 # Only `boink build` uses these two, for an exported site and for components of `.js` files, so they are in the bundle and no assets of their own.
 strip_runtime "$web_dir/www/pages.js" platforms/web/www/pages.js
 strip_runtime "$web_dir/www/js.js" platforms/web/www/js.js
-cp platforms/web/www/{runtime.js,router.js,pointer.js,stream.js,locks.js,gpu.js,jobs.js,game.js,send.js,render.js,controls.js,devices.js,assets.js,pictures.js,packs.js,blocks.js,text.js,audio.js,saves.js,tape.js,pages.js,js.js,dev-client.js} "$web_dir/dev/www/"
+cp platforms/web/www/{runtime.js,router.js,pointer.js,stream.js,locks.js,gpu.js,jobs.js,game.js,send.js,render.js,controls.js,devices.js,assets.js,pictures.js,packs.js,blocks.js,text.js,audio.js,audio.decode.js,audio.opus.js,saves.js,tape.js,pages.js,js.js,dev-client.js} "$web_dir/dev/www/"
 # The wasm files of audio.js and packs.js (site.zig `addon_parts`).
 for part in platforms/web/www/{audio,packs}.*.wasm; do
   if [ -f "$part" ]; then cp "$part" "$web_dir/www/" && cp "$part" "$web_dir/dev/www/"; fi

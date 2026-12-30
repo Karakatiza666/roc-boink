@@ -33,6 +33,7 @@ Boink's own code is under the Universal Permissive License 1.0 (`LICENSE`). Some
 | The GPU code of the native hosts (`hostlib/gpu`: in the Android, iOS and macOS platform bundles, and source; the iOS bundle has not wgpu-native itself, which `ios.sh link` downloads) | `wgpu-native` v30.0.0-rb.1 (a fork release of gfx-rs/wgpu-native PR #630 at github.com/Karakatiza666/wgpu-native; MIT OR Apache-2.0, with 117 Rust crates under permissive licenses), which `zig build -Dgpu` downloads; the bundles have one list of its crates, with their texts and the Rust standard library's texts in full (`android/wgpu/`, `ios/app/licenses/` and `gpu/`: `scripts/wgpu-licenses.py`, with the texts of `hostlib/gpu/licenses/` for the crates that publish none) |
 | An Android, iOS or macOS app that uses `core.GpuDevice` | `libwgpu_native` (above); `apk.sh` puts its license list into the APK (`assets/licenses/wgpu-native.md`), `ios.sh link` into the app (`licenses/wgpu-native.md`), `boink build` puts it beside a macOS program (`wgpu-native.md`); ship it with the app (it holds every license text in full) |
 | `libboink_media` of the native hosts (`hostlib/media`, source: files, pictures, sounds and saves), or an app with it | stb_vorbis, stb_image, dr_mp3, dr_wav, on Linux, Windows and Android also miniaudio, and Zig (its standard library, with ports from musl and LLVM compiler-rt); the texts are below. `boink build` puts them beside the program (`boink-media.md`): ship them with it |
+| `libboink_opus` of the native hosts, `audio.opus.wasm` of the web platform and the program `boink-sound` (`hostlib/opus`, source), or an app with Opus sounds | libopus (below) and Zig, and `boink-sound` also dr_libs and stb_vorbis. `boink build` and the scripts of the phones put the license into an app that has the decoder (`boink-opus.md`): ship it with the app |
 | The DVUI platform (source) | Taffy (`zig/taffy/LICENSE`), tls-records (`zig/tls-records/LICENSE`), and the packages its build downloads, under their own licenses |
 
 A web app that you ship contains the platform, so ship these notices and `licenses/` with it. The Roc compiler also links its builtins into your app (Roc, below), and Roc downloads roc-websocket and any other package that an app header names.
@@ -184,6 +185,57 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+```
+
+## libopus (BSD 3-Clause)
+
+https://opus-codec.org. The Opus decoder of the hosts and the encoder `boink-sound` are libopus 1.6.1. `hostlib/opus/LICENSE.md` has the address and the hash of its source.
+
+```
+Copyright 2001-2023 Xiph.Org, Skype Limited, Octasic,
+                    Jean-Marc Valin, Timothy B. Terriberry,
+                    CSIRO, Gregory Maxwell, Mark Borgerding,
+                    Erik de Castro Lopo, Mozilla, Amazon
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+
+- Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+
+- Redistributions in binary form must reproduce the above copyright
+notice, this list of conditions and the following disclaimer in the
+documentation and/or other materials provided with the distribution.
+
+- Neither the name of Internet Society, IETF or IETF Trust, nor the
+names of specific contributors, may be used to endorse or promote
+products derived from this software without specific prior written
+permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+``AS IS'' AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER
+OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+Opus is subject to the royalty-free patent licenses which are
+specified at:
+
+Xiph.Org Foundation:
+https://datatracker.ietf.org/ipr/1524/
+
+Microsoft Corporation:
+https://datatracker.ietf.org/ipr/1914/
+
+Broadcom Corporation:
+https://datatracker.ietf.org/ipr/1526/
 ```
 
 ## miniaudio (MIT No Attribution, or public domain)

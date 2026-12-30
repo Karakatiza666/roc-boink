@@ -24,7 +24,7 @@ function mixerOf(layout) {
   return { x, post: (bytes) => x.post(put(bytes)) };
 }
 function addClip(x, id, frames, channels, rate, step) {
-  const at = x.clip_new(id, frames, channels, rate);
+  const at = x.clip_new(id, frames, channels, rate, 0, frames);
   const samples = new Int16Array(x.memory.buffer, at, frames * channels);
   for (let i = 0; i < samples.length; i++) samples[i] = (((Math.floor(i / channels) * step * ((i % channels) + 1)) % 65536) - 32768) >> 1;
   x.clip_ready(id);
