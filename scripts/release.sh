@@ -30,9 +30,10 @@
 # check build too) has no comments (`boink strip-js`, SJ1); dev/www/ keeps
 # platforms/web/www/runtime.js as it is, for `boink dev`. The add-ons are the same: router.js
 # (RT4), pointer.js (EV2), stream.js (F10), locks.js (ST10), gpu.js (GPU1), jobs.js (core Worker),
-# game.js (core Frame), render.js (core Render), controls.js (core Controls) and effects.js (core Js), www/<name>.js of the bundle and the assets roc-boink-router.js,
+# game.js (core Frame), render.js (core Render), controls.js (core Controls), effects.js (core Js) and observe.js (onsize, onvisible), www/<name>.js of the bundle and the assets roc-boink-router.js,
 # roc-boink-pointer.js, roc-boink-stream.js, roc-boink-locks.js, roc-boink-gpu.js, roc-boink-jobs.js,
-# roc-boink-game.js, roc-boink-render.js, roc-boink-controls.js and roc-boink-effects.js.
+# roc-boink-game.js, roc-boink-render.js, roc-boink-controls.js, roc-boink-effects.js and
+# roc-boink-observe.js.
 #
 # Usage: scripts/release.sh [version] [base_url] [out_dir]   (an empty argument: the default)
 #   version   MAJOR.MINOR.PATCH, default .version of build.zig.zon (scripts/zon-version.sh)
@@ -300,10 +301,11 @@ strip_runtime "$web_dir/www/game.js" platforms/web/www/game.js
 strip_runtime "$web_dir/www/render.js" platforms/web/www/render.js
 strip_runtime "$web_dir/www/controls.js" platforms/web/www/controls.js
 strip_runtime "$web_dir/www/effects.js" platforms/web/www/effects.js
+strip_runtime "$web_dir/www/observe.js" platforms/web/www/observe.js
 # Only `boink build` uses these two, for an exported site and for components of `.js` files, so they are in the bundle and no assets of their own.
 strip_runtime "$web_dir/www/pages.js" platforms/web/www/pages.js
 strip_runtime "$web_dir/www/js.js" platforms/web/www/js.js
-cp platforms/web/www/{runtime.js,router.js,pointer.js,stream.js,locks.js,gpu.js,jobs.js,game.js,render.js,controls.js,effects.js,pages.js,js.js,dev-client.js} "$web_dir/dev/www/"
+cp platforms/web/www/{runtime.js,router.js,pointer.js,stream.js,locks.js,gpu.js,jobs.js,game.js,render.js,controls.js,effects.js,observe.js,pages.js,js.js,dev-client.js} "$web_dir/dev/www/"
 # A file for the bundle's root joins here: bundle() takes every file of the directory.
 notices "$web_dir"
 # kernel32.lib (export/targets/x64win) is made from mingw-w64's .def files.
@@ -325,6 +327,7 @@ strip_runtime "$new/roc-boink-game.js" platforms/web/www/game.js
 strip_runtime "$new/roc-boink-render.js" platforms/web/www/render.js
 strip_runtime "$new/roc-boink-controls.js" platforms/web/www/controls.js
 strip_runtime "$new/roc-boink-effects.js" platforms/web/www/effects.js
+strip_runtime "$new/roc-boink-observe.js" platforms/web/www/observe.js
 notices "$new"
 # A release page has no directories: licenses/joy/LICENSE is licenses-joy-LICENSE there.
 list=$(cd "$new" && find licenses -type f)
@@ -403,6 +406,7 @@ add("roc-boink-game.js", "roc-boink-game.js", base + "/roc-boink-game.js")
 add("roc-boink-render.js", "roc-boink-render.js", base + "/roc-boink-render.js")
 add("roc-boink-controls.js", "roc-boink-controls.js", base + "/roc-boink-controls.js")
 add("roc-boink-effects.js", "roc-boink-effects.js", base + "/roc-boink-effects.js")
+add("roc-boink-observe.js", "roc-boink-observe.js", base + "/roc-boink-observe.js")
 with open(os.path.join(new, "manifest.json"), "w") as f:
     json.dump({"version": version, "commit": commit, "run": run, "roc": roc, "base_url": base, "files": files}, f, indent=2)
     f.write("\n")

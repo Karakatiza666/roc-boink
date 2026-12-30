@@ -38,6 +38,7 @@ Each spec has a golden file `NAME.verdict` beside it, which contains the expecte
 | Model and engine | `expect-law`, `expect-calls`, `expect-writes` |
 | Effects | `stub-http`, `run-effect` |
 | Test host | `host-answer`, `host-event`, `expect-host`, and `folder` in the setup |
+| Menus | `menu`, `context-menu`, `menu-button`, `expect-menu-item` ([menus](/docs/macos/menus)) |
 
 ## The test host
 
@@ -46,6 +47,7 @@ A spec has no real system services. These steps say what the system answers, wha
 | Step | Meaning |
 |---|---|
 | `(host-answer "KIND" "TEXT")` | The next request of the service KIND gets TEXT. `:status 5` gives a failure status, `:hold` waits until the task is canceled |
+| `(host-answer "pick-folder" "photos")` | The next `Files.pick_folder!` picks the folder `photos` of the setup. With no answer the user closes the panel |
 | `(host-answer "file-on-disk" "")` | The next file that `files` or `drop` picks is a real file. The app reads it in the background, and `await-work` delivers the result |
 | `(host-event "NAME" "DATA")` | An event from outside, such as `(host-event "media" "prefers-color-scheme dark")` |
 | `(expect-host "LINE")` | The app made this request. Each step takes one request off the log |

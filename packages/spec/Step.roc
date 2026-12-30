@@ -144,6 +144,16 @@ Step := [
 	StepSource({ source : Str, count : U64 }),
 	ExpectSurfaces({ shown : U64, ticking : U64, time : U64 }),
 	ExpectScene(Loc, Str),
+
+	## A menu choice (macOS, MS-M2): the menu item at the end of a path of titles, in the
+	## menu bar (`menu`: menu titles, then the item), in the context menu at the element
+	## (`context-menu`), or in the menu of a menu button (`menu-button`).
+	Menu(List(Str)),
+	ContextMenu(Loc, List(Str)),
+	MenuButton(Loc, List(Str)),
+
+	## The state of a menu-bar item: `enabled`, `disabled`, `checked` or `unchecked`.
+	ExpectMenuItem({ state : Str, path : List(Str) }),
 	WorkerPool(U64),
 	AwaitWork,
 	ExpectWorkers(List({ name : Str, count : U64 })),
@@ -654,6 +664,7 @@ Step := [
 			(Dvui, s) if !Step.dvui_runs(s) => Ok(Step.not_yet(s, "DVUI"))
 			(Macos, Press({ code, composing, altgraph, .. })) if code != "" or composing or altgraph => Ok("the macOS runner presses a chord at the shortcuts (a declared <shortcut>); :code, :composing and :altgraph are options of the key events of the web, Blitz and spec runners")
 			(Dvui, Press({ chord: k, code, composing, altgraph, .. })) | (DvuiWalk, Press({ chord: k, code, composing, altgraph, .. })) if k.primary or code != "" or composing or altgraph => Ok("the DVUI drivers read a key name only, with no Primary+ and no key option")
+			(Macos, Ime(Enable)) | (Macos, Ime(Disable)) => Ok("a Mac text field always takes the input method: the macOS runner has no ime enable or disable")
 			(Macos, ExpectReact(_)) => Ok("the macOS runner reads no reactivity counters yet (RT1b: native, web, blitz, dvui and dvui-walk)")
 			(Macos, s) if !Step.macos_runs(s) => Ok("the macOS runner does not read it")
 			(DvuiWalk, s) if !Step.dvui_walk_runs(s) => Ok(Step.not_yet(s, "DVUI walk"))
@@ -755,8 +766,11 @@ Step := [
 			ExpectLaw | ExpectCalls(_) | ExpectWrites(_) | ExpectBlocks(_) | ExpectSubs(_) | ExpectTitle(_) | Slide(_, _) | Dump => Bool.True
 			Scroll(_) | ExpectRange(_) | ExpectRows(_, _) | ExpectViews(_) | ExpectAppKit(_) => Bool.True
 			Scheme(_) | Motion(_) | ExpectAnim(_, _) | ExpectLeaving(_) | Screenshot(_) => Bool.True
+			# An input method at the focused field (MC-S9): preedit, commit and clear-commit.
+			Ime(_) => Bool.True
 			StubHttp(_) | StubHttpReject(_) | RunEffect(_) | ExpectPendingEffects(_) => Bool.True
 			Frame(_) | StepSource(_) | ExpectSurfaces(_) | ExpectScene(_, _) => Bool.True
+			Menu(_) | ContextMenu(_, _) | MenuButton(_, _) | ExpectMenuItem(_) => Bool.True
 			WorkerPool(_) | AwaitWork | ExpectWorkers(_) => Bool.True
 			Files(_) | Drop(_) | Reload | ExpectStorage(_, _) | ExpectNoStorage(_) | ExpectSaved(_, _) => Bool.True
 			# The router's history (RT6): the host keeps its stack (`engine/nav.zig`).
@@ -925,6 +939,10 @@ Step := [
 			StepSource(_) => "step-source"
 			ExpectSurfaces(_) => "expect-surfaces"
 			ExpectScene(_, _) => "expect-scene"
+			Menu(_) => "menu"
+			ContextMenu(_, _) => "context-menu"
+			MenuButton(_, _) => "menu-button"
+			ExpectMenuItem(_) => "expect-menu-item"
 			WorkerPool(_) => "worker-pool"
 			AwaitWork => "await-work"
 			ExpectWorkers(_) => "expect-workers"
@@ -1100,7 +1118,7 @@ Step := [
 		}
 
 	host_steps : List(Str)
-	host_steps = ["ime", "drag", "screenshot", "mark", "delta", "bench", "labels", "slide", "dump", "expect-anim", "expect-leaving", "expect-rows", "expect-views", "expect-appkit", "frame", "step-source", "expect-surfaces", "expect-scene", "worker-pool", "await-work", "expect-workers", "host", "dispatch"]
+	host_steps = ["ime", "drag", "screenshot", "mark", "delta", "bench", "labels", "slide", "dump", "expect-anim", "expect-leaving", "expect-rows", "expect-views", "expect-appkit", "frame", "step-source", "expect-surfaces", "expect-scene", "menu", "context-menu", "menu-button", "expect-menu-item", "worker-pool", "await-work", "expect-workers", "host", "dispatch"]
 
 	## The host lines the web runner reads (`(only web (host ...))`): the test hooks of
 	## the old tests/e2e/parity.mjs that no other runner has. `resub` replays, in one
@@ -2688,6 +2706,35 @@ Step := [
 				Ok((ExpectScene(l, v), c2))
 			},
 		},
+		# Menus (macOS step MS-M2): a choice by a path of titles, and a menu-bar item's state.
+		{ name: "menu", arity: Between(2, 16), parse: |c| Step.menu_path(c, 2).map_ok(|(path, c1)| (Menu(path), c1)) },
+		{
+			name: "context-menu",
+			arity: Between(2, 16),
+			parse: |c| {
+				(l, c1) = Step.loc(c)?
+				(path, c2) = Step.menu_path(c1, 1)?
+				Ok((ContextMenu(l, path), c2))
+			},
+		},
+		{
+			name: "menu-button",
+			arity: Between(2, 16),
+			parse: |c| {
+				(l, c1) = Step.loc(c)?
+				(path, c2) = Step.menu_path(c1, 1)?
+				Ok((MenuButton(l, path), c2))
+			},
+		},
+		{
+			name: "expect-menu-item",
+			arity: Between(3, 16),
+			parse: |c| {
+				(state, c1) = Step.choice(c, "menu item state", ["enabled", "disabled", "checked", "unchecked"].map(|w| (w, w)))?
+				(path, c2) = Step.menu_path(c1, 2)?
+				Ok((ExpectMenuItem({ state, path }), c2))
+			},
+		},
 		# Workers (macOS step M18, upstream's steps): the pool size, the wait for every job
 		# in flight, and the pool's counts.
 		{
@@ -2948,6 +2995,23 @@ Step := [
 			return Err({ pos: c.pos, message: "${c.name} names at least one file of the setup" })
 		}
 		Ok((make(target, $names), $c))
+	}
+
+	## The titles of a menu path, each not empty: the menus, then the item; at least `min`.
+	menu_path : Cur, U64 -> Try((List(Str), Cur), Scm.Problem)
+	menu_path = |c, min| {
+		var $path = []
+		var $c = c
+		while Step.has_more($c) {
+			(t, ct) = Step.name_text($c, "a menu title")?
+			$path = $path.append(t)
+			$c = ct
+		}
+		if $path.len() < min {
+			wanted = if (min == 1) "the item" else "a menu and its item"
+			return Err({ pos: c.pos, message: "${c.name} names ${wanted}" })
+		}
+		Ok(($path, $c))
 	}
 
 	## The counts of `expect-workers` (upstream's names).
@@ -3439,6 +3503,10 @@ expect {
 expect steps_of("(test \"s\" (steps (only macos (expect-anim (text \"hi\" :nth 1) \"opacity=0.5 my=0.25\") (expect-leaving 1) (motion reduce))))") == [ExpectAnim({ by: Text("hi"), nth: Nth(1) }, "opacity=0.5 my=0.25"), ExpectLeaving(1), Motion(Reduce)]
 
 ## The drawing surface steps (host steps).
+## Menus (MS-M2): a path of titles in the bar, a context menu and a menu button at an element,
+## and a menu-bar item's state; each is a host step of the macOS runner.
+expect steps_of("(test \"s\" (steps (only macos (menu \"File\" \"New Note\") (context-menu (text \"A\") \"Delete\") (menu-button (role button :name \"Add\") \"More\" \"Ring\") (expect-menu-item checked \"Note\" \"Sort By\" \"Title\"))))") == [Menu(["File", "New Note"]), ContextMenu({ by: Text("A"), nth: Unique }, ["Delete"]), MenuButton({ by: Role({ role: "button", name: "Add" }), nth: Unique }, ["More", "Ring"]), ExpectMenuItem({ state: "checked", path: ["Note", "Sort By", "Title"] })]
+
 expect steps_of("(test \"s\" (steps (only macos (frame 100) (step-source \"synthetic.wave\" 2) (expect-surfaces 1 1 100) (expect-scene (css \"surface\") \"(save) (restore)\"))))") == [Frame(100), StepSource({ source: "synthetic.wave", count: 2 }), ExpectSurfaces({ shown: 1, ticking: 1, time: 100 }), ExpectScene({ by: Css("surface"), nth: Unique }, "(save) (restore)")]
 
 ## The worker steps (host steps, macOS M18).

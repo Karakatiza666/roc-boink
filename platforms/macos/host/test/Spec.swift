@@ -288,8 +288,48 @@ extension StepRun {
         return StepRun.unquoted(w[at])
     }
 
+    /// A step at the recovery sheet (TextEditing.swift), found by its labels: its message
+    /// (`expect-visible`, `expect-absent`, `expect-count`) and its buttons (`click (label
+    /// "Discard")` or `"Copy Text"`, of the first sheet). False for any other step or locator.
+    func lostTextStep(_ verb: String, _ l: SpecLoc, _ args: [String]) throws -> Bool {
+        if l.by != .label { return false }
+        let sheets = host.lostTexts.count
+        if verb == "click" {
+            guard let lost = host.lostTexts.first, l.arg == "Discard" || l.arg == "Copy Text" else { return false }
+            probe.reset()
+            (l.arg == "Discard" ? lost.discardButton : lost.copyButton).performClick(nil)
+            return true
+        }
+        if l.arg != LostText.message { return false }
+        switch verb {
+        case "expect-absent":
+            guard args.isEmpty else { throw Stop.bad }
+            if sheets != 0 { throw fail("\(sheets) found") }
+        case "expect-count":
+            guard args.count == 1 else { throw Stop.bad }
+            try expectNum("count", sheets, try num(args[0]))
+        case "expect-visible":
+            guard args.isEmpty else { throw Stop.bad }
+            if sheets != 1 { throw fail("label \"\(l.arg)\": \(sheets) found, 1 expected") }
+            if host.lostTexts.first?.window.isVisible != true { throw fail("the recovery sheet is not on the screen") }
+        default:
+            return false
+        }
+        return true
+    }
+
+    /// A `lost text "..."` line for each new recovery sheet, as the Linux test host prints.
+    func recordLostTexts() {
+        for lost in host.lostTexts where !lost.recorded {
+            lost.recorded = true
+            out.put("lost text ")
+            out.quoted(lost.text)
+            out.put("\n")
+        }
+    }
+
     /// The events a host can send (`host-event`). A NAME may carry a channel after a space.
-    static let hostEvents: Set<String> = ["paste-text", "paste-files", "open-files", "notification-click", "region", "media", "quit"]
+    static let hostEvents: Set<String> = ["paste-text", "paste-files", "open-files", "notification-click", "notification-permission", "region", "media", "quit"]
 
     /// `host-event "NAME" "DATA"`: the outside world acts. The service of an event adds what
     /// its subscriptions hear; with none, the event changes nothing.
@@ -297,6 +337,26 @@ extension StepRun {
         let head = String(name.prefix { $0 != " " })
         guard StepRun.hostEvents.contains(head) else { throw fail("the test host has no event \"\(head)\"") }
         if head == "media" { try mediaEvent(data) }
+        if head == "notification-click" { clickEvent(data) }
+        if head == "notification-permission" { try permissionEvent(data) }
+    }
+
+    /// `host-event "notification-click" "ID"` or `"ID\tACTION"`: the user clicks the
+    /// notification `ID`, or its action.
+    func clickEvent(_ data: String) {
+        let parts = data.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false)
+        probe.reset()
+        keepClick(String(parts[0]), parts.count > 1 ? String(parts[1]) : "")
+        host.drain()
+    }
+
+    /// `host-event "notification-permission" "granted|denied"`: the user answers the oldest
+    /// open question of the system.
+    func permissionEvent(_ data: String) throws {
+        guard data == "granted" || data == "denied" else { throw fail("a permission is granted or denied, not \"\(data)\"") }
+        guard !heldQuestions.isEmpty else { throw fail("no notification question is open") }
+        probe.reset()
+        host.desktopDone(heldQuestions.removeFirst(), data == "granted" ? 200 : 5, "")
     }
 
     /// `host-event "media" "FEATURE VALUE"`: a change of a system setting.
@@ -600,6 +660,40 @@ extension StepRun {
             guard let word = StepRun.chordWord(chord) else { throw fail("\"\(chord)\" is not a shortcut of Mac.Key") }
             try pressKey(word)
             return
+        case "ime":
+            // `ime preedit "TEXT" [CURSOR]`, `ime commit "TEXT"`, `ime clear-commit "TEXT"`
+            // (MC-S9): the calls of an input method (NSTextInputClient) on the editor of the
+            // focused field, then a pass of the run loop, in which a cancel ends
+            // (TextEditing.swift). CURSOR counts the bytes of TEXT (UTF-8), as on every runner.
+            guard rest.count >= 2, StepRun.isQuoted(rest[1]) else { throw Stop.bad }
+            guard let editor = host.window.firstResponder as? NSTextView, editor.isEditable else {
+                throw fail("no text field or text area has the focus")
+            }
+            probe.reset()
+            let text = StepRun.unquoted(rest[1])
+            let atMarks = NSRange(location: NSNotFound, length: 0)
+            switch (rest[0], rest.count) {
+            case ("preedit", 2), ("preedit", 3):
+                let bytes = Array(text.utf8)
+                let cursor = rest.count == 3 ? Int(try num(rest[2])) : bytes.count
+                guard cursor <= bytes.count, let head = String(bytes: bytes[..<cursor], encoding: .utf8) else {
+                    throw fail("the cursor \(cursor) is not between two characters of the preedit")
+                }
+                // A composition begins at the caret (the end of a selection), as on the Linux
+                // test host, which has no selection.
+                let replacing = editor.hasMarkedText() ? atMarks : NSRange(location: NSMaxRange(editor.selectedRange()), length: 0)
+                editor.setMarkedText(text, selectedRange: NSRange(location: head.utf16.count, length: 0), replacementRange: replacing)
+                if text.isEmpty { editor.unmarkText() }
+            case ("commit", 2):
+                editor.insertText(text, replacementRange: atMarks)
+            case ("clear-commit", 2):
+                editor.setMarkedText("", selectedRange: NSRange(location: 0, length: 0), replacementRange: atMarks)
+                editor.insertText(text, replacementRange: atMarks)
+            default:
+                throw Stop.bad
+            }
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+            return
         case "expect-appkit":
             // `expect-appkit COUNTER MIN MAX` (step M17): the AppKit work since the last action,
             // and its engine, apply and layout time on stderr (reported, not judged).
@@ -652,6 +746,7 @@ extension StepRun {
         }
         let (l, used) = try specLoc(rest)
         let args = Array(rest[used...])
+        if try lostTextStep(verb, l, args) { return }
         // Checks that need no single element.
         if verb == "expect-absent" {
             guard args.isEmpty else { throw Stop.bad }
@@ -1235,6 +1330,7 @@ extension StepRun {
             }
             do {
                 try specStep(st.w)
+                recordLostTexts()
                 // One display pass, as the window server would give a shown window.
                 host.window.display()
                 settleLists()
@@ -1265,6 +1361,8 @@ extension Host {
         timers.removeAll()
         sources.removeAll()
         media.removeAll()
+        clickSubs.removeAll()
+        heldQuestions.removeAll()
         boink_engine_ops_clear()
         boink_engine_deinit()
         boink_engine_ops_clear()

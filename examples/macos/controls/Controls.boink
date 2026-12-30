@@ -3,10 +3,10 @@ import core.Ctx
 
 Size : [Small, Medium, Large]
 
-Model : { user : Str, password : Str, new_password : Str, show : Bool, wifi : Bool, copies : I64, level : I64, size : Size, topics : List(Str), query : Str, searches : U64, city : Str, more : U64, disk : F64, stars : F64, advanced : Bool, page : Str, day : Str, at : Str, tint : Str }
+Model : { user : Str, password : Str, new_password : Str, show : Bool, wifi : Bool, copies : I64, level : I64, size : Size, topics : List(Str), query : Str, searches : U64, city : Str, more : U64, disk : F64, stars : F64, advanced : Bool, page : Str, day : Str, at : Str, tint : Str, note : Str, shout : Str, marks : U64, drafting : Bool, draft : Str }
 
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { user: "", password: "", new_password: "", show: Bool.False, wifi: Bool.False, copies: 1, level: 40, size: Medium, topics: ["mail"], query: "", searches: 0, city: "", more: 0, disk: 40, stars: 3, advanced: Bool.False, page: "General", day: "2026-01-05", at: "09:30", tint: "#3366ff" }
+init! = |_args, _ctx| { user: "", password: "", new_password: "", show: Bool.False, wifi: Bool.False, copies: 1, level: 40, size: Medium, topics: ["mail"], query: "", searches: 0, city: "", more: 0, disk: 40, stars: 3, advanced: Bool.False, page: "General", day: "2026-01-05", at: "09:30", tint: "#3366ff", note: "", shout: "", marks: 0, drafting: Bool.True, draft: "" }
 </script>
 
 <vstack spacing={8} padding={All(16)} align={Fill} width={AtLeast(320)}>
@@ -90,4 +90,18 @@ init! = |_args, _ctx| { user: "", password: "", new_password: "", show: Bool.Fal
 	<time-picker aria-label="At" bind:value={at} />
 	<color-picker aria-label="Tint" bind:value={tint} />
 	<text>Day is {day} at {at}, tint {tint}</text>
+
+	<!-- An input method composes in a field: the app hears the text once, at the commit. A
+	     value the app writes meanwhile shows after a cancel. -->
+	<text-field placeholder="Note" aria-label="Note" bind:value={note} />
+	<text>Note is {note}</text>
+	<button onclick={|_| note = "Held"}>Write the note</button>
+	<text-field placeholder="Shout" aria-label="Shout" value={shout} oninput={|t| shout = t.with_ascii_uppercased()} />
+	<text>Shout is {shout}</text>
+	<!-- A field that goes while an input method composes in it: the host offers the text on a
+	     recovery sheet. -->
+	{#if drafting}<text-field placeholder="Draft" aria-label="Draft" bind:value={draft} />{/if}
+	<button onclick={|_| drafting = !drafting}>Toggle the draft</button>
+	<shortcut keys={[Cmd(K)]} onkey={|_| marks = marks + 1} />
+	<text>Marked {marks.to_str()} times</text>
 </vstack>

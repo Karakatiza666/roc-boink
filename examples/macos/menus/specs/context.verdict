@@ -1,0 +1,8 @@
+test "Menus: the context menu of a row"
+ok 1 expect-count css "row" 2
+ok 2 context-menu text "Ideas" "Delete"
+ok 3 expect-count css "row" 1
+ok 4 expect-visible text "Groceries"
+ok 5 expect-absent text "Ideas"
+ok 6 expect-law
+passed 6 of 6

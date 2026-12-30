@@ -180,6 +180,85 @@ pub fn jsDirs(a: Allocator, io: Io, app_dir: []const u8, name: []const u8) ![]co
 /// The directory of the component files in the site of `boink dev`.
 pub const dev_js_dir = boink_dir ++ "/js";
 
+/// The same for the component stylesheets (jsfile.zig "the stylesheet of a component").
+pub const dev_css_dir = boink_dir ++ "/css";
+
+/// A stylesheet `Card.css` of a component that the app uses.
+const Sheet = struct {
+    place: jsfilem.Place,
+    /// From the app directory.
+    file: []const u8,
+    text: []const u8,
+};
+
+/// The stylesheets of the components that are in the app, in the order of the page: those of a
+/// package before those of the package that uses it, and the app's last, so it wins at equal
+/// specificity. A component is in the app when its mark is in the wasm, or in an exported page (a
+/// component of static content only has nothing in the wasm).
+fn usedSheets(a: Allocator, io: Io, in: Input) ![]const Sheet {
+    var out: std.ArrayList(Sheet) = .empty;
+    const dirs = try jsDirs(a, io, in.app_dir, in.name);
+    const depths = try a.alloc(usize, dirs.len);
+    for (dirs, depths) |d, *n| n.* = if (d.key.len == 0) 0 else 1 + std.mem.count(u8, d.key, "/");
+    var depth = std.mem.max(usize, depths) + 1;
+    while (depth > 0) {
+        depth -= 1;
+        for (dirs, depths) |d, n| {
+            if (n != depth) continue;
+            var dir = Io.Dir.cwd().openDir(io, try std.fs.path.join(a, &.{ in.app_dir, d.dir }), .{ .iterate = true }) catch continue;
+            defer dir.close(io);
+            const first = out.items.len;
+            var it = dir.iterate();
+            while (try it.next(io)) |e| {
+                if (!std.mem.endsWith(u8, e.name, ".css")) continue;
+                const name = try a.dupe(u8, e.name[0 .. e.name.len - ".css".len]);
+                if (!usesMark(in, try jsfilem.cssMark(a, d.key, name))) continue;
+                const file = if (d.dir.len == 0) try a.dupe(u8, e.name) else try std.fmt.allocPrint(a, "{s}/{s}", .{ d.dir, e.name });
+                try out.append(a, .{ .place = .{ .key = d.key, .name = name }, .file = file, .text = try dir.readFileAlloc(io, e.name, a, .limited(16 << 20)) });
+            }
+            std.mem.sort(Sheet, out.items[first..], {}, struct {
+                fn lt(_: void, x: Sheet, y: Sheet) bool {
+                    return std.mem.lessThan(u8, x.file, y.file);
+                }
+            }.lt);
+        }
+    }
+    return out.items;
+}
+
+fn usesMark(in: Input, mark: []const u8) bool {
+    if (std.mem.indexOf(u8, in.wasm, mark) != null) return true;
+    const x = in.exported orelse return false;
+    for (x.pages) |p| if (std.mem.indexOf(u8, p.html.body, mark) != null) return true;
+    return if (x.lost) |r| std.mem.indexOf(u8, r.body, mark) != null else false;
+}
+
+/// Put the component stylesheets into the site; their `<link>` tags.
+fn placeSheets(m: *Maker, prefix: []const u8) ![]const u8 {
+    const a = m.a;
+    var links: std.ArrayList(u8) = .empty;
+    for (try usedSheets(a, m.io, m.in)) |s| {
+        const name = if (m.in.dev) try std.fmt.allocPrint(a, "css/{s}.css", .{try jsfilem.devStem(a, s.place)}) else try hashed(a, try jsfilem.siteStem(a, s.place), s.text, "css");
+        const path = try std.fmt.allocPrint(a, "{s}/{s}", .{ boink_dir, name });
+        try m.put(path, s.text, s.file);
+        try links.print(a, "<link rel=\"stylesheet\" href=\"{s}{s}\">\n", .{ prefix, path });
+    }
+    return links.items;
+}
+
+/// Where the component stylesheets go in a template: before its first stylesheet, so the app's own
+/// CSS wins at equal specificity; else at the end of the head.
+fn sheetsAt(t: []const u8) usize {
+    const end = ifind(t, "</head>", 0).?;
+    var from: usize = 0;
+    while (std.mem.indexOfScalarPos(u8, t[0..end], from, '<')) |p| : (from = p + 1) {
+        if (std.ascii.startsWithIgnoreCase(t[p..], "<style")) return p;
+        const close = std.mem.indexOfScalarPos(u8, t, p, '>') orelse break;
+        if (std.ascii.startsWithIgnoreCase(t[p..], "<link") and ifind(t[p..close], "stylesheet", 0) != null) return p;
+    }
+    return end;
+}
+
 /// The directory of `Made.npm` in the site of `boink dev`. Not the place of its URLs.
 pub const dev_npm_dir = "packages";
 
@@ -555,6 +634,8 @@ pub fn make(a: Allocator, io: Io, all: Input) !Made {
     }
     if (!in.dev and m.errors == 0) if (try licensesOf(&m)) |text| try m.put(licenses_file, text, "");
 
+    const sheet_links = try placeSheets(&m, prefix);
+
     // The shell.
     const shell: []const u8 = blk: {
         const boot_url = try std.fmt.allocPrint(a, "{s}{s}/boot.js", .{ prefix, boink_dir });
@@ -566,9 +647,10 @@ pub fn make(a: Allocator, io: Io, all: Input) !Made {
         }
         if (template) |t| {
             const shown = try std.fs.path.join(a, &.{ www_dir, "index.html" });
-            break :blk (try spliceTemplate(&m, shown, t, tags)) orelse "";
+            break :blk (try spliceTemplate(&m, shown, t, sheet_links, tags)) orelse "";
         }
         var css: std.ArrayList(u8) = .empty;
+        try css.appendSlice(a, sheet_links);
         for (www.items) |f| if (std.mem.indexOfScalar(u8, f.path, '/') == null and std.mem.endsWith(u8, f.path, ".css"))
             try css.print(a, "<link rel=\"stylesheet\" href=\"{s}{s}\">\n", .{ prefix, f.path });
         break :blk try std.fmt.allocPrint(a,
@@ -817,12 +899,13 @@ fn hasCsp(t: []const u8) bool {
     return false;
 }
 
-/// The app's `www/index.html` with boink's tags before `</head>`; null after a WEB SHELL
-/// message.
-fn spliceTemplate(m: *Maker, shown: []const u8, t: []const u8, tags: Tags) !?[]const u8 {
+/// The app's `www/index.html` with boink's tags before `</head>`, and the links of the component
+/// stylesheets at `sheetsAt`; null after a WEB SHELL message.
+fn spliceTemplate(m: *Maker, shown: []const u8, t: []const u8, sheet_links: []const u8, tags: Tags) !?[]const u8 {
     if (!try checkTemplate(m, shown, t)) return null;
+    const at = sheetsAt(t);
     const close = ifind(t, "</head>", 0).?;
-    return try std.mem.concat(m.a, u8, &.{ t[0..close], tags.csp, tags.links, tags.script, t[close..] });
+    return try std.mem.concat(m.a, u8, &.{ t[0..at], sheet_links, t[at..close], tags.csp, tags.links, tags.script, t[close..] });
 }
 
 /// Whether the template may be a shell: false after a WEB SHELL message.
@@ -1210,6 +1293,11 @@ pub fn makeSingle(a: Allocator, io: Io, all: Input) !Made {
     const used = try a.alloc(bool, www.items.len);
     @memset(used, false);
     var css: std.ArrayList(u8) = .empty;
+    // The component stylesheets first, so the app's own CSS wins.
+    for (try usedSheets(a, io, in)) |s| {
+        try css.appendSlice(a, s.text);
+        if (!std.mem.endsWith(u8, css.items, "\n")) try css.append(a, '\n');
+    }
     for (www.items, 0..) |f, k| if (std.mem.indexOfScalar(u8, f.path, '/') == null and std.mem.endsWith(u8, f.path, ".css")) {
         used[k] = true;
         try css.appendSlice(a, try inlineCss(a, f.data, "", www.items, used));
@@ -1673,7 +1761,7 @@ test "site: the template gets boink's tags before </head>, its own CSP is kept, 
     const a = arena.allocator();
     var m: Maker = try .of(a, std.testing.io, testIn(null, .{}), .site);
     const tags = try tagsOf(a, "", "runtime.x.js", "app.y.wasm", "_boink/boot.js", null, "");
-    const ok = (try spliceTemplate(&m, "www/index.html", "<html><head><title>T</title></head><body><div id=\"app\"></div></body></html>", tags)).?;
+    const ok = (try spliceTemplate(&m, "www/index.html", "<html><head><title>T</title></head><body><div id=\"app\"></div></body></html>", "", tags)).?;
     try std.testing.expect(std.mem.indexOf(u8, ok, "<title>T</title><meta http-equiv=\"Content-Security-Policy\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, ok, "boot.js\"></script>\n</head>") != null);
     const own = "<html><head><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'self'\"></head><body><div id=\"app\"></div></body></html>";
@@ -1685,7 +1773,7 @@ test "site: the template gets boink's tags before </head>, its own CSP is kept, 
         "<head></head><div id=\"x\"></div>",
         "<div id=\"app\"></div>",
     }) |bad| {
-        try std.testing.expect(try spliceTemplate(&m, "www/index.html", bad, tags) == null);
+        try std.testing.expect(try spliceTemplate(&m, "www/index.html", bad, "", tags) == null);
     }
     try std.testing.expectEqual(@as(u32, 4), m.errors);
     try std.testing.expect(std.mem.indexOf(u8, m.out.items, "── ● WEB SHELL ── www/index.html") != null);
@@ -2080,6 +2168,16 @@ test "site write: another output directory keeps its files and the user's, and t
     try std.testing.expectEqualStrings("b.html", (try write(a, io, root, "dist", manifest, &site)).?);
     // Only once: the next build knows only its own files.
     try std.testing.expect(try write(a, io, root, "dist/", manifest, &site) == null);
+}
+
+test "css mark: component links go before the first stylesheet of a template, else at the end of the head" {
+    const Case = struct { head: []const u8, at: []const u8 };
+    for ([_]Case{
+        .{ .head = "<head><title>t</title><link rel=\"stylesheet\" href=\"a.css\"></head>", .at = "<link rel=\"stylesheet\"" },
+        .{ .head = "<head><link rel=\"icon\" href=\"a.ico\"><STYLE>b{}</STYLE></head>", .at = "<STYLE>" },
+        .{ .head = "<head><link rel=\"icon\" href=\"a.ico\"></head>", .at = "</head>" },
+        .{ .head = "<head></head><body><style></style></body>", .at = "</head>" },
+    }) |c| try std.testing.expectEqualStrings(c.at, c.head[sheetsAt(c.head)..][0..c.at.len]);
 }
 
 test "site: effects: the `fx` table and effects.js only with the mark of core Js; not in one file; a check error stops the site" {

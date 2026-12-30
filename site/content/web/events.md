@@ -123,7 +123,7 @@ The handler gets the usual event (`Input.PointerEvent`). A target in a shadow ro
 | `onsize={\|s\| ...}` | `Input.Size`: `width` and `height` of the border box, in CSS px | When the element is first laid out, and after each change of its size |
 | `onvisible={\|on\| ...}` | `Bool`: true when a part of the element is in the viewport | At mount, and when it comes into view or goes out of it |
 
-Do not change the size of the element from its own `onsize`. Blitz, DVUI and the mobile targets refuse these events.
+An inline element (a `<span>`) has no box to measure: give it `display: inline-block`. Do not change the size of the element from its own `onsize`. Blitz, DVUI and the mobile targets refuse these events.
 
 ## Facts of the page and media queries
 

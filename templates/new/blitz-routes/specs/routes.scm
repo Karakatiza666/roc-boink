@@ -1,6 +1,6 @@
-; specs/routes.scm: the routes of `boink new --routes`. `boink test` runs it on the native host,
-; with no browser. The app is the app directory's, so the spec names no app. A link click does
-; not move the native runner: the spec navigates to the page instead.
+; specs/routes.scm: the routes of `boink new --routes`. `boink test` runs it on the Blitz spec
+; driver, with no window. The app is the app directory's, so the spec names no app. The spec
+; navigates to the page.
 (test "routes: home, then about"
   (setup)
   (steps

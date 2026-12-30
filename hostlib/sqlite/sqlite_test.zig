@@ -444,6 +444,32 @@ test "the release of a canceled task rolls its transaction back and lets others 
     try std.testing.expectEqual(0, page.at(0, 0).int);
 }
 
+test "a release after the close keeps the queued rollback" {
+    var h: Harness = undefined;
+    try h.init(.{});
+    defer h.deinit();
+    const db = try h.open(1, .memory);
+    try h.run(1, db, NOTE, &.{});
+    const b = try h.begin(1, db);
+    defer b.deinit();
+    try expectOk(b);
+    // The database thread is busy, so the first rollback is still queued at the second release.
+    const slow = h.waiter(1);
+    _ = h.service.exec(slow, db, "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT count(*) FROM n", "");
+    const w2 = h.waiter(2);
+    _ = h.service.query(w2, db, "SELECT count(*) FROM note", "");
+    try std.testing.expect(!try h.answered(w2, 50));
+    // An engine releases a canceled task at the cancel; then the end of its scope closes the
+    // database, and the task's end releases it again.
+    h.service.release(1);
+    h.service.close(null, db);
+    h.service.release(1);
+
+    const a = try h.wait(w2);
+    defer a.deinit();
+    try expectOk(a);
+}
+
 test "cancel: a queued request answers 2 at once, a running statement stops with 2" {
     var h: Harness = undefined;
     try h.init(.{});

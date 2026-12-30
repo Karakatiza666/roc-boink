@@ -1,6 +1,6 @@
-//! The app's own server in `boink dev` (web-tooling 3.1.2 and 3.1.4): the program that the
-//! `server` of `Build.roc` names, built with `boink build`, run on a free port behind the dev
-//! server (devserve.zig `Upstream`), and stopped by PID.
+//! The app's own server in `boink dev` and `boink test --host=web` (web-tooling 3.1.2 and 3.1.4):
+//! the program that the `server` of `Build.roc` names (`readServer`), built with `boink build`, run
+//! on a free port behind the dev server (devserve.zig `Upstream`), and stopped by PID.
 //!
 //! | Environment of the server | Value                                              |
 //! |---------------------------|----------------------------------------------------|
@@ -11,13 +11,16 @@
 //! | `BOINK_DEV`               | `1`                                                |
 //! | `.env` pairs              | as `Build.roc` gives them                          |
 //!
-//! Each line that the server writes to stdout or stderr goes to boink's stderr with the prefix
-//! `server: `. The last `tail_len` lines are kept for the report when the server stops by itself.
+//! Each line that the server writes to stdout or stderr goes to boink's stderr (or `log`) with the
+//! prefix `server: `. The last `tail_len` lines are kept for the report when the server stops by itself.
 
 const std = @import("std");
 const builtin = @import("builtin");
 const Io = std.Io;
 const pluginm = @import("plugin.zig");
+const projectm = @import("project.zig");
+const runnerm = @import("runner.zig");
+const schemam = @import("schema.zig");
 const devm = @import("dev.zig");
 
 /// The lines of the server that the report of a stop holds.
@@ -49,6 +52,8 @@ pub const AppServer = struct {
     www: []const u8,
     /// boink's environment.
     env: *const std.process.Environ.Map,
+    /// Where the server's lines go; null: boink's stderr.
+    log: ?Io.File = null,
 
     child: ?std.process.Child = null,
     /// The port of the running server.
@@ -230,7 +235,7 @@ pub const AppServer = struct {
         s.mutex.lockUncancelable(io);
         defer s.mutex.unlock(io);
         var buf: [1024]u8 = undefined;
-        var w = Io.File.stderr().writerStreaming(io, &buf);
+        var w = (s.log orelse Io.File.stderr()).writerStreaming(io, &buf);
         w.interface.print("server: {s}\n", .{text}) catch {};
         w.interface.flush() catch {};
         const copy = s.gpa.dupe(u8, text) catch return;
@@ -258,6 +263,32 @@ pub const AppServer = struct {
         }
     }
 };
+
+/// What `readServer` needs: the app and the roc of its build.
+pub const Source = struct {
+    roc: []const u8,
+    app_dir: []const u8,
+    /// The app's name: the stem of its file.
+    name: []const u8,
+    env: *const std.process.Environ.Map,
+};
+
+/// The `server` of the app's `Build.roc`, from the plugin runner that the last build of the app
+/// stored; null when it names none. `error.ServerUnread` after the reason in `err`.
+pub fn readServer(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), src: Source) !?projectm.Server {
+    const build_src = Io.Dir.cwd().readFileAlloc(io, try std.fs.path.join(a, &.{ src.app_dir, runnerm.build_file }), a, .limited(16 << 20)) catch "";
+    // Only a `Build.roc` with the word needs its runner.
+    if (std.mem.indexOf(u8, build_src, "server") == null) return null;
+    const loaded = try runnerm.load(a, io, err, .{
+        .roc = src.roc,
+        .app_dir = src.app_dir,
+        .name = src.name,
+        .schema = schemam.html.name,
+        .env = src.env,
+    }) orelse return error.ServerUnread;
+    defer loaded.finish();
+    return loaded.server;
+}
 
 /// A port that the system gives on 127.0.0.1 (bind to port 0, read it, close it).
 fn freePort(io: Io) !u16 {

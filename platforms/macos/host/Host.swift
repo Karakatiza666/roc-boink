@@ -390,6 +390,10 @@ final class Host: NSObject, NSTextFieldDelegate {
     var queued: [(UInt64, UInt32, [UInt8])] = []
     /// The nodes under the pointer that listen for `hover`, outermost first (Hover.swift).
     var hovered: [Node] = []
+    /// The compositions of an input method under way, by node (TextEditing.swift).
+    var compositions: [ObjectIdentifier: TextEditing] = [:]
+    /// The recovery sheets of removed fields that composed, in order (TextEditing.swift).
+    var lostTexts: [LostText] = []
     /// Upstream hook for benchmark counters; always nil here (see `appkitCount`).
     let bench: Bench? = nil
     /// The local monitor of key downs (`listenForShortcuts`, Shortcuts.swift), and the number
@@ -428,6 +432,8 @@ final class Host: NSObject, NSTextFieldDelegate {
     /// process's change of the suite fires those of its keys (`reportStorage`, Files.swift); the
     /// process's own writes fire none.
     var storageSubs: [SourceKey: String] = [:]
+    /// The `notification` subscriptions (`<boink:notification>`) in SUB order (Notify.swift).
+    var clickSubs: [SourceKey] = []
     /// ST9: whether this host observes the key `storageKey` of the defaults (KVO, `observeValue`),
     /// and whether a change came that `drain` did not report yet.
     var storageObserved = false
@@ -585,6 +591,7 @@ final class Host: NSObject, NSTextFieldDelegate {
         timers.removeAll()
         sources.removeAll()
         media.removeAll()
+        clickSubs.removeAll()
         if started {
             // The unmount's records are not applied: the window is going.
             boink_engine_ops_clear()
@@ -623,6 +630,7 @@ final class Host: NSObject, NSTextFieldDelegate {
             // After the events: a new `media` subscription, or a change of the appearance.
             if !applying && !halted { reportMedia() }
             if !applying && !halted && engineDepth == 0 && storageDirty { reportStorage() }
+            if !applying && !halted && engineDepth == 0 { deliverClicks() }
         } while !queued.isEmpty && !halted
         // After the events: the pointer lock that `ctx.unlock_pointer!()` asked to end.
         if !applying && !halted { settlePointer() }

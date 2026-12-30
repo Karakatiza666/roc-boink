@@ -13,6 +13,8 @@
 //                                  same. The page takes its text from its own file (`fresh` of
 //                                  pages.js), with no load, so all of its state stays. `hello` has the
 //                                  number too, and so has the URL of this file (none: 0)
+//   css    {path}                  a component stylesheet has a new text: its `<link>` loads it again, with
+//                                  no reload of the page
 //   server {server}                the app server of a full-stack app is ready (number `server`). The
 //                                  502 page that the dev server gives while it starts or restarts has
 //                                  `down=N` in the URL of this file; it loads again when the number is
@@ -198,6 +200,21 @@ async function newPages(n) {
   console.info(`boink dev: pages ${n}: new text, the same app`);
 }
 
+// The link of the component stylesheet `path` (below _boink/css/) loads it again. The old link stays
+// until the new one is there, so the page has no frame without the styles.
+let sheetSeq = 0;
+function swapSheet(path) {
+  for (const old of document.querySelectorAll('link[rel=stylesheet]')) {
+    const url = new URL(old.href);
+    if (!url.pathname.endsWith(`/_boink/css/${path}`)) continue;
+    url.searchParams.set('v', ++sheetSeq);
+    const next = old.cloneNode();
+    next.href = url.href;
+    next.onload = next.onerror = () => old.remove();
+    old.after(next);
+  }
+}
+
 // The 502 page loads again when the app server is ready after it.
 function serverReady(n) {
   if (down !== null && n > Number(down)) location.reload();
@@ -228,6 +245,7 @@ events.addEventListener('fail', (e) => {
   console.error(`boink dev: build failed\n${text}`);
   show(text);
 });
+events.addEventListener('css', (e) => swapSheet(JSON.parse(e.data).path));
 events.addEventListener('server', (e) => serverReady(JSON.parse(e.data).server));
 events.addEventListener('pages', (e) => newPages(JSON.parse(e.data).pages));
 events.addEventListener('specs', (e) => applySpecs(JSON.parse(e.data)));

@@ -403,6 +403,64 @@ const cases = {
     await is('`fx.file` reads the picked file; `read_file!` reads a file of `fx.add_file`', text(page, '#js-file-out'), `100 ${fixture.subarray(0, 4).toString('hex')}; made by JS`);
   },
 
+  async size() {
+    const page = await open();
+    const box = text(page, '#box-size');
+    await is('the first size is the border box', box, '112 62');
+    await is('width and height of a vertical writing mode', text(page, '#tall-size'), '30 70');
+    await page.click('#widen');
+    await is('a new width', box, '212 62');
+    await page.click('#pad');
+    await is('a change of the padding only', box, '222 72');
+  },
+
+  async visible() {
+    const page = await open();
+    const log = text(page, '#seen-log');
+    await is('out of view at mount', log, 'out ');
+    await page.locator('#seen').scrollIntoViewIfNeeded();
+    await is('scrolled into view', log, 'out in ');
+    await page.locator('#scroller').evaluate((n) => (n.scrollTop = 0));
+    await is('scrolled out of view', log, 'out in out ');
+  },
+
+  async unobserve() {
+    // The elements that each observer watches now.
+    const page = await open({
+      init: () => {
+        window.observed = {};
+        for (const name of ['ResizeObserver', 'IntersectionObserver']) {
+          const set = (window.observed[name] = new Set());
+          const { observe, unobserve } = window[name].prototype;
+          window[name].prototype.observe = function (n, o) {
+            if (n.id === 'watched') set.add(n);
+            observe.call(this, n, o);
+          };
+          window[name].prototype.unobserve = function (n) {
+            set.delete(n);
+            unobserve.call(this, n);
+          };
+        }
+      },
+    });
+    const log = text(page, '#watched-log');
+    const events = async () => (await log()).trim().split(' ').sort();
+    const watching = () => page.evaluate(() => [observed.ResizeObserver.size, observed.IntersectionObserver.size]);
+    await page.locator('#watched').scrollIntoViewIfNeeded();
+    await is('a size and a visibility at mount', events, ['100', 'seen']);
+    await is('both observers watch it', watching, [1, 1]);
+    const before = await log();
+    await page.click('#unwatch');
+    // The element stays while its `out:` play runs.
+    await page.evaluate(() => (document.querySelector('#watched').style.width = '150px'));
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    await is('a leaving block gets no event', log, before);
+    await is('the removed element is not watched', watching, [0, 0]);
+    await is('and got no event', log, before);
+    await page.click('#rewatch');
+    await is('a new element is watched', watching, [1, 1]);
+  },
+
   async upload() {
     const empty = await open();
     uploads.length = 0;
