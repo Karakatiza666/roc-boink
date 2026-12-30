@@ -60,7 +60,8 @@
 //!   (`ALG\tSTART\tLEN`) and of `boink-file`. Media kinds 160 to 179 answer status 3.
 //! - **System services** (design 0010): open and environment (45, 47; `svc_desktop.zig`),
 //!   child processes (50 to 56; `svc_io.zig`), and kinds 180 to 226 (`svc_desktop.zig`,
-//!   `svc_folders.zig`, `svc_region.zig`, `svc_tcp.zig`, `svc_sqlite.zig`), status 3 now.
+//!   `svc_folders.zig`, `svc_region.zig`, `svc_sqlite.zig`), status 3 now; TCP and TLS (210 to
+//!   213, `svc_tcp.zig` on hostlib/net).
 //! - **Not here** (later steps): spawn, join, first and scopes (`Task` module), R9
 //!   snapshots of a freed block's model (a canceled task that reads through a block
 //!   that went reads the model now).
@@ -234,7 +235,7 @@ pub fn init() void {
     sched.on_end = &onEnd;
     sched.on_cancel = &onCancel;
     sched.run_defer = &runDefer;
-    if (svc_io.on) sched.release_conn = &svc_io.release;
+    if (svc_io.on) sched.release_conn = &releaseConn;
     A.on_free = &onFree;
     A.run_tasks = &run;
     workers.clock = &clockNs;
@@ -243,12 +244,19 @@ pub fn init() void {
     jobs.init(.{ .gpa = gpa, .run = &engine.runJob, .drop = &engine.JobGlue.drop, .wake = if (TRACE) null else &jobWake, .clock = &clockNs, .notify = &jobNotify, .note = if (TRACE) &workNote else null, .fatal = &guard.fatal });
 }
 
+/// A scope ended (`sched.release_conn`): a TCP connection, else a child process.
+fn releaseConn(t: *S.Task, id: u64) void {
+    if (id & svc_tcp.CONN_BIT != 0) return svc_tcp.release(id & ~svc_tcp.CONN_BIT);
+    svc_io.release(t, id);
+}
+
 /// Cancel every task, run them until they end (their defers apply), drop the rest.
 pub fn deinit() void {
     if (!ON) return;
     for (live.items) |i| cancelTask(i, "exit");
     var turns: usize = 0;
     while (sched.runnable() > 0 and turns < MAX_TURNS) : (turns += 1) _ = sched.turn();
+    if (svc_io.on) svc_tcp.deinit();
     if (svc_io.on) svc_io.deinit();
     workers.deinit();
     jobs.deinit();
@@ -388,6 +396,7 @@ fn onEnd(t: *S.Task) void {
     workers.askerGone(t.id);
     jobs.askerGone(t.id);
     if (svc_io.on) svc_io.taskEnded(t.id);
+    if (svc_io.on) svc_tcp.taskEnded(t.id);
     // Its `Task` GPU resources go (design 6.3).
     if (gpu_on) gpuEndScope(t.id);
     if (locks.releaseTask(i.serial) > 0) note("t{d} locks released (task end)", .{i.serial});
@@ -793,7 +802,7 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
         180...189 => return svc_desktop.call(kind, num, text, body),
         190...199 => return svc_folders.call(kind, num, text, body),
         200...209 => return svc_region.call(kind, num, text, body),
-        210...219 => return svc_tcp.call(kind, num, text, body),
+        210...219 => return svc_tcp.call(i, kind, num, text, body),
         220...226 => return svc_sqlite.call(kind, num, text, body),
         // GPU kinds of stage 1 (GPU14, GPU15): Android and macOS.
         // 136 `Gpu.submit!` and `Gpu.send!`, 137 `Gpu.limits!` and 138 `Gpu.wait!` go with them.

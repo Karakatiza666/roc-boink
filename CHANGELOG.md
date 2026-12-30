@@ -1,5 +1,10 @@
 ## Unreleased
 
+### Core API: TCP and TLS
+
+- New core `Tcp`: `connect!` (with `tls` and `timeout_ms`), `read!`, `read_line!`, `write!` and `close!` (kinds 210 to 213). A connection closes with the scope that opened it. The macOS engine answers them; the other hosts answer `NotHere`. [TCP and TLS](site/content/boink/tcp.md).
+- `hostlib/net` has `readLine`: the next line of a connection.
+
 ### Core API: grants
 
 - New core `Grant` and an optional `grants` field in `App`: the services that an app may use (`Grant.http`, `files`, `paths`, `clipboard`, `notifications`, `open_urls`, `open_files`, `processes`, `tcp`, `sqlite`, `env`, `print`, `microphone`, `camera`, `js`). `Grant.check` finds a list that is not valid, and `Grant.guard` limits a host call to the list: a call without its grant answers `not granted: Grant.NAME`. An app without `grants` can do everything, as before. [Grants](site/content/boink/grants.md).

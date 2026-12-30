@@ -22,13 +22,15 @@
 //! |---|---|
 //! | `connect` | `num` the connection id (the same id `connect` returned) |
 //! | `read` | `body` the next bytes (every byte read so far, never empty) |
+//! | `readLine` | `body` the next line without its `\n` or `\r\n` (at the end of the stream, the rest) |
 //! | `write`, `close` | nothing |
 //!
-//! Other answers: 2 canceled; 4 no such connection; 7 the peer ended the stream (`read`);
+//! Other answers: 2 canceled; 4 no such connection; 7 the peer ended the stream (the reads);
 //! 6 an error, `text` = class, a tab, the reason. The classes are `refused` (no connection:
 //! the name, the network or the peer), `timeout` (connect and handshake took too long),
 //! `tls` (the certificate, the handshake or a bad record), `closed` (the connection broke)
-//! and `failed` (the host could not start it).
+//! and `failed` (the host could not start it, or a line is longer than the read buffer: the
+//! bytes stay for `read`).
 //!
 //! Every `Service` function runs on the UI thread. A connection stays until `close`, also
 //! after it ended or broke: the engine closes it at the end of its scope, and also when it
@@ -125,12 +127,22 @@ pub const Service = struct {
 
     /// Answer the next bytes of connection `id` (kind 211). Reads are answered in order.
     pub fn read(s: *Service, waiter: Waiter, id: u64) void {
+        s.queueRead(id, .{ .waiter = waiter, .line = false });
+    }
+
+    /// Answer the next line of connection `id` (kind 211), in order with the other reads.
+    pub fn readLine(s: *Service, waiter: Waiter, id: u64) void {
+        s.queueRead(id, .{ .waiter = waiter, .line = true });
+    }
+
+    fn queueRead(s: *Service, id: u64, request: Read) void {
+        const waiter = request.waiter;
         const conn = s.find(id) orelse return s.answerStatus(waiter, status.gone);
         {
             conn.lock.lock();
             defer conn.lock.unlock();
             if (conn.closing) return s.answerStatus(waiter, status.gone);
-            conn.reads.append(s.gpa, waiter) catch return s.answerFailure(waiter, "failed", "OutOfMemory");
+            conn.reads.append(s.gpa, request) catch return s.answerFailure(waiter, "failed", "OutOfMemory");
         }
         conn.efd.signal();
     }
@@ -207,11 +219,11 @@ pub const Service = struct {
             if (conn.connecting and match.matches(conn.connect_waiter)) conn.abort = true;
             var n: usize = 0;
             while (n < conn.reads.items.len) {
-                if (!match.matches(conn.reads.items[n])) {
+                if (!match.matches(conn.reads.items[n].waiter)) {
                     n += 1;
                     continue;
                 }
-                s.answerStatus(conn.reads.orderedRemove(n), status.canceled);
+                s.answerStatus(conn.reads.orderedRemove(n).waiter, status.canceled);
             }
             n = 0;
             while (n < conn.writes.items.len) {
@@ -302,6 +314,12 @@ pub const Service = struct {
     }
 };
 
+/// A read that waits for bytes, or for a whole line.
+const Read = struct { waiter: Waiter, line: bool };
+
+/// Consumed bytes at the front of `inbound` that are dropped in one move.
+const COMPACT_BYTES = 64 << 10;
+
 /// A write that the connection has not taken yet.
 const Held = struct {
     waiter: Waiter,
@@ -340,7 +358,7 @@ const Conn = struct {
     shutting_down: bool = false,
     closing: bool = false,
     close_waiter: ?Waiter = null,
-    reads: std.ArrayList(Waiter) = .empty,
+    reads: std.ArrayList(Read) = .empty,
     writes: std.ArrayList(Held) = .empty,
     exited: std.atomic.Value(bool) = .init(false),
 
@@ -352,6 +370,8 @@ const Conn = struct {
     /// Why the connect failed (an error name).
     open_failure: []const u8 = "",
     inbound: std.ArrayList(u8) = .empty,
+    /// Bytes at the front of `inbound` that a line read has answered.
+    consumed: usize = 0,
     end: ?End = null,
     /// Writes taken and not sent yet, oldest first; each owned.
     outq: std.ArrayList([]u8) = .empty,
@@ -413,7 +433,7 @@ const Conn = struct {
         defer c.lock.unlock();
         const left: u16 = if (c.shutting_down) status.canceled else status.gone;
         c.closing = true;
-        for (c.reads.items) |w| s.answerStatus(w, left);
+        for (c.reads.items) |read| s.answerStatus(read.waiter, left);
         c.reads.clearRetainingCapacity();
         for (c.writes.items) |held| {
             s.answerStatus(held.waiter, left);
@@ -571,20 +591,46 @@ const Conn = struct {
             s.answerStatus(held.waiter, status.ok);
         }
 
-        while (c.reads.items.len > 0) {
-            if (c.inbound.items.len > 0) {
-                s.queue.postOrStatus(c.reads.orderedRemove(0), status.ok, 0, "", c.inbound.items);
-                c.inbound.clearRetainingCapacity();
-                continue;
+        while (c.reads.items.len > 0 and c.answerRead(c.reads.items[0])) _ = c.reads.orderedRemove(0);
+        return .{ .took_write = took_write };
+    }
+
+    /// Answer `read`, the oldest one, if the bytes read so far or the end of the stream allow it.
+    fn answerRead(c: *Conn, read: Read) bool {
+        const s = c.service;
+        const unread = c.inbound.items[c.consumed..];
+        if (read.line) {
+            if (std.mem.indexOfScalar(u8, unread, '\n')) |end| {
+                const line = std.mem.trimEnd(u8, unread[0..end], "\r");
+                s.queue.postOrStatus(read.waiter, status.ok, 0, "", line);
+                c.consume(end + 1);
+                return true;
             }
-            const end = c.end orelse break;
-            const w = c.reads.orderedRemove(0);
-            switch (end) {
-                .eof => s.answerStatus(w, status.eof),
-                .broken => |b| s.answerFailure(w, b.class, b.reason),
+            if (c.end == null) {
+                if (unread.len < s.options.buffer_bytes) return false;
+                s.answerFailure(read.waiter, "failed", "the line is longer than the read buffer");
+                return true;
             }
         }
-        return .{ .took_write = took_write };
+        if (unread.len > 0) {
+            s.queue.postOrStatus(read.waiter, status.ok, 0, "", unread);
+            c.consume(unread.len);
+            return true;
+        }
+        switch (c.end orelse return false) {
+            .eof => s.answerStatus(read.waiter, status.eof),
+            .broken => |b| s.answerFailure(read.waiter, b.class, b.reason),
+        }
+        return true;
+    }
+
+    fn consume(c: *Conn, n: usize) void {
+        c.consumed += n;
+        const left = c.inbound.items.len - c.consumed;
+        if (left > 0 and (c.consumed < COMPACT_BYTES or c.consumed < left)) return;
+        std.mem.copyForwards(u8, c.inbound.items[0..left], c.inbound.items[c.consumed..]);
+        c.inbound.shrinkRetainingCapacity(left);
+        c.consumed = 0;
     }
 
     /// Give the socket as much of the taken writes as it accepts now.
@@ -623,8 +669,11 @@ const Conn = struct {
     fn waitAndReceive(c: *Conn, step: Step) void {
         const t = c.stream.?;
         // A closing connection reads and drops: unread bytes would turn the close into a reset.
-        if (step.closing) c.inbound.clearRetainingCapacity();
-        const want_read = c.end == null and c.inbound.items.len < c.service.options.buffer_bytes;
+        if (step.closing) {
+            c.inbound.clearRetainingCapacity();
+            c.consumed = 0;
+        }
+        const want_read = c.end == null and c.inbound.items.len - c.consumed < c.service.options.buffer_bytes;
         // TLS records already read give no poll event.
         if (want_read and t.pending()) return c.received(t.decode(&c.inbound));
 

@@ -2657,6 +2657,8 @@ fn addJobs(b: *std.Build, m: *std.Build.Module) void {
     const sched = m.import_table.get("sched").?;
     // The IO pool of the adapter (svc_io.zig), the module instance of the scheduler.
     m.addImport("hostio", sched.import_table.get("hostio").?);
+    // TCP and TLS (svc_tcp.zig), over the same hostio.
+    m.addImport("hostnet", hostNet(b, m.resolved_target, m.optimize, sched.import_table.get("hostio").?, b.dependency("tls_records", .{}).module("tls_records")));
     m.addImport("jobs", b.createModule(.{
         .root_source_file = b.path("hostlib/jobs/jobs.zig"),
         .target = m.resolved_target,

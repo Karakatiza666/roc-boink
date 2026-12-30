@@ -195,6 +195,8 @@ const Server = struct {
         echo,
         /// Send "bye" and close.
         say_bye,
+        /// Send "one\r\ntwo\n\nlast" and close.
+        say_lines,
         /// Read nothing until `go`; then count what comes until the end.
         read_late,
         /// Send FLOOD_BYTES, then close.
@@ -247,6 +249,10 @@ const Server = struct {
             },
             .say_bye => {
                 try out.writeAll("bye");
+                try out.flush();
+            },
+            .say_lines => {
+                try out.writeAll("one\r\ntwo\n\nlast");
                 try out.flush();
             },
             .read_late => {
@@ -331,6 +337,46 @@ test "the peer closes: the bytes, then the end, again and again" {
     try h.expectRead(1, id, "bye");
     try h.expectStatus(h.startRead(1, id), status.eof);
     try h.expectStatus(h.startRead(1, id), status.eof);
+    try h.close(1, id);
+}
+
+test "line reads: each line without its end, the rest at the end of the stream" {
+    var server: Server = undefined;
+    try server.start(.say_lines);
+    defer server.stop();
+    var h: Harness = undefined;
+    try h.init(.{});
+    defer h.deinit();
+
+    const id = try h.connect(1, server.target());
+    for ([_][]const u8{ "one", "two", "", "last" }) |expected| {
+        const w = h.waiter(1);
+        h.service.readLine(w, id);
+        const a = try h.wait(w);
+        defer a.deinit();
+        try std.testing.expectEqual(status.ok, a.status);
+        try std.testing.expectEqualStrings(expected, a.body);
+    }
+    const w = h.waiter(1);
+    h.service.readLine(w, id);
+    try h.expectStatus(w, status.eof);
+    try h.close(1, id);
+}
+
+test "a line longer than the buffer fails, and a byte read still gets it" {
+    var server: Server = undefined;
+    try server.start(.echo);
+    defer server.stop();
+    var h: Harness = undefined;
+    try h.init(.{ .buffer_bytes = 16 });
+    defer h.deinit();
+
+    const id = try h.connect(1, server.target());
+    try h.write(1, id, "0123456789abcdefghij");
+    const w = h.waiter(1);
+    h.service.readLine(w, id);
+    try h.expectFailure(w, "failed");
+    try h.expectRead(1, id, "0123456789abcdefghij");
     try h.close(1, id);
 }
 

@@ -25,14 +25,16 @@ const completion = hostio.completion;
 const Answer = tasks.Answer;
 const answer = tasks.answer;
 const answerBytes = tasks.answerBytes;
-const TaskId = sched_mod.TaskId;
+pub const TaskId = sched_mod.TaskId;
+pub const Completion = completion.Completion;
 const gpa = engine.heap;
 
 extern fn boink_host_work_wake() void;
 
-/// A task waiting for a completion: a job's, or the `ready` of a spawned child's pump.
-/// `job`: the job to cancel when the task goes (0: a child's wait).
-const Wait = struct { task: TaskId, seq: u32, job: u64 = 0, done: ?*completion.Completion = null };
+/// A task waiting for a completion: a job's, the `ready` of a spawned child's pump, or a
+/// request of `svc_tcp.zig`. `job`: the job to cancel when the task goes (0: none). `child`:
+/// a child's wait, woken when its scope releases the child.
+const Wait = struct { task: TaskId, seq: u32, job: u64 = 0, child: bool = false, done: ?*completion.Completion = null };
 var waits: std.ArrayList(Wait) = .empty;
 var queue: completion.Queue = undefined;
 var pool: Pool = undefined;
@@ -56,6 +58,37 @@ fn start() void {
     started = true;
     queue = completion.Queue.init(gpa, .{ .wake = &wake });
     pool.init(gpa, &queue, &digestOnWorker);
+}
+
+/// The queue of completions, for a service that posts its own (`svc_tcp.zig`).
+pub fn completions() *completion.Queue {
+    start();
+    return &queue;
+}
+
+/// The waiter of a request that task `i` is about to make; null when it is canceled. Make the
+/// request, then `awaitCompletion`.
+pub fn beginWait(i: *tasks.Info) ?completion.Waiter {
+    const seq = tasks.sched.beginWait() orelse return null;
+    return .{ .task = i.id, .seq = seq };
+}
+
+/// How a wait ended. `done` is the caller's to destroy (null: canceled, or a released child).
+pub const Reply = struct { canceled: bool, done: ?*Completion };
+
+/// Suspend the task of `waiter` until its completion comes, it is canceled, or (a child's
+/// wait) the child is released.
+pub fn awaitCompletion(waiter: completion.Waiter) Reply {
+    return awaitWait(.{ .task = waiter.task, .seq = waiter.seq });
+}
+
+fn awaitWait(wait: Wait) Reply {
+    waits.append(gpa, wait) catch oom();
+    const ok = tasks.sched.endWait();
+    const w = takeWait(wait.task, wait.seq) orelse tasks.guard.fatal("tasks: a pool wait went missing");
+    if (ok) return .{ .canceled = false, .done = w.done };
+    if (w.done) |c| queue.destroy(c);
+    return .{ .canceled = true, .done = null };
 }
 
 /// Stop the pool and the children (after every task ended).
@@ -310,8 +343,7 @@ fn procOf(id: u64) ?*Proc {
 fn procWait(i: *tasks.Info, kind: u32, id: u64) Answer {
     while (true) {
         const pr = procOf(id) orelse return answer(if (kind == 52) 0 else 3, 0, "");
-        const seq = tasks.sched.beginWait() orelse return answer(2, 0, "");
-        const waiter: completion.Waiter = .{ .task = i.id, .seq = seq };
+        const waiter = beginWait(i) orelse return answer(2, 0, "");
         if (kind == 52) {
             switch (pr.readLine(waiter) catch return answer(6, 0, "OutOfMemory")) {
                 .line => |line| {
@@ -325,11 +357,9 @@ fn procWait(i: *tasks.Info, kind: u32, id: u64) Answer {
             tasks.note("t{d} p{d} exit {d}", .{ i.serial, id, code });
             return answer(200, @as(u32, @bitCast(code)), "");
         }
-        waits.append(gpa, .{ .task = i.id, .seq = seq }) catch oom();
-        const ok = tasks.sched.endWait();
-        const w = takeWait(i.id, seq) orelse tasks.guard.fatal("tasks: a pool wait went missing");
-        if (w.done) |c| queue.destroy(c);
-        if (!ok) {
+        const reply = awaitWait(.{ .task = waiter.task, .seq = waiter.seq, .child = true });
+        if (reply.done) |c| queue.destroy(c);
+        if (reply.canceled) {
             if (procOf(id)) |x| x.dropWaiters();
             return answer(2, 0, "");
         }
@@ -356,5 +386,5 @@ pub fn release(_: *tasks.Task, id: u64) void {
         pr.release();
         break;
     };
-    for (waits.items) |w| if (w.job == 0) tasks.sched.wakeIf(w.task, w.seq);
+    for (waits.items) |w| if (w.child) tasks.sched.wakeIf(w.task, w.seq);
 }
