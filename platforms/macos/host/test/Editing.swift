@@ -97,10 +97,10 @@ extension StepRun {
             let (n, used) = try locate(w[1...])
             if 1 + used != w.count { throw Stop.bad }
             out.put("value ")
-            out.quoted(try shown(n))
+            out.quoted(masked(n, try shown(n)))
             if let model = n.attrs["value"] {
                 out.put(" model ")
-                out.quoted(model)
+                out.quoted(masked(n, model))
                 out.put("\n")
             } else {
                 out.line(" model none")
@@ -114,7 +114,7 @@ extension StepRun {
     /// The text view that edits node `n`: a text field's field editor (while it edits), or
     /// a text area's own text view.
     private func editorView(_ n: Node) -> NSTextView? {
-        if n.name == Host.elementName("text-field"), let field = n.view as? NSTextField {
+        if n.name == Host.elementName("text-field"), let field = n.control as? NSTextField {
             return field.currentEditor() as? NSTextView
         }
         if n.name == Host.elementName("text-area"), let scroll = n.view as? NSScrollView {
@@ -132,7 +132,7 @@ extension StepRun {
     /// The text node `n`'s control shows.
     private func shown(_ n: Node) throws -> String {
         if let editor = editorView(n) { return editor.string }
-        if let field = n.view as? NSTextField { return field.stringValue }
+        if let field = n.control as? NSTextField { return field.stringValue }
         out.line("FAIL: \(StepRun.tag(n)) (node \(n.id ?? noHandle)) is not a text-field or text-area")
         throw Stop.failed
     }
@@ -144,7 +144,7 @@ extension StepRun {
         let isArea = n.name == Host.elementName("text-area")
         if let editor = focusedEditor(n) { return editor }
         var target: NSView?
-        if isField, let field = n.view as? NSTextField, field.isEditable { target = field }
+        if isField, let field = n.control as? NSTextField, field.isEditable { target = field }
         if isArea, let editor = editorView(n), editor.isEditable { target = editor }
         guard let view = target else {
             out.line("FAIL: \(StepRun.tag(n)) (node \(n.id ?? noHandle)) is not a text-field or text-area")

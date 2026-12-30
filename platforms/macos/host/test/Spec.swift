@@ -558,6 +558,8 @@ extension StepRun {
             return
         case "expect-value":
             guard args.count == 1 else { throw Stop.bad }
+            // AppKit gives VoiceOver no value of a secure field.
+            if n.control is NSSecureTextField { throw fail("a secure field has no value to read") }
             if StepRun.axValueTags.contains(StepRun.tag(n)) {
                 guard let e = axElement(n) else { throw fail("\(StepRun.tag(n)) has no accessibility element") }
                 try expectStr(axValue(e), try text1(args, 0))
@@ -910,7 +912,7 @@ extension StepRun {
     /// a text area's text view (the views of the key view loop without Full Keyboard Access);
     /// nil for any other element.
     func focusView(_ n: Node) -> NSView? {
-        if n.name == Host.elementName("text-field"), let field = n.view as? NSTextField, field.isEditable, field.isEnabled {
+        if n.name == Host.elementName("text-field"), let field = n.control as? NSTextField, field.isEditable, field.isEnabled {
             return field
         }
         if n.name == Host.elementName("text-area"), let text = (n.view as? NSScrollView)?.documentView as? NSTextView, text.isEditable {
@@ -930,7 +932,7 @@ extension StepRun {
         if n.name == Host.elementName("text-area") {
             return responder === (n.view as? NSScrollView)?.documentView
         }
-        return responder === n.view
+        return responder === n.control
     }
 
     /// A pass of the run loop, so the lists' first-responder observation (Lists.swift

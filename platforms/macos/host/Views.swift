@@ -220,9 +220,7 @@ extension Host {
         case "ui-button":
             view = NSButton(title: "", target: self, action: #selector(pressed(_:)))
         case "ui-text-field":
-            let field = NSTextField(string: "")
-            field.delegate = self
-            view = field
+            view = makeTextField(n)  // Fields.swift
         case "ui-text-area":
             let scroll = NSTextView.scrollableTextView()
             scroll.borderType = .bezelBorder
@@ -337,7 +335,10 @@ extension Host {
     func applyAttr(_ n: Node, _ name: String, _ value: String?) {
         // Drawing surfaces and overlays (Drawing.swift).
         if applyDrawingAttr(n, name, value) { return }
-        switch (n.view, name) {
+        // A `secure={Bool}` field is a container (Fields.swift): the frame is the container's,
+        // every other attribute is the field's in it.
+        let view = ["width", "height", "squeeze"].contains(name) ? n.view : n.control
+        switch (view, name) {
         // Frame: any element
         case (let view?, "width"):
             setLength(view, n, .horizontal, value)
@@ -374,6 +375,11 @@ extension Host {
             configure(box.stack, n)
         case (let box as Box, "opening-height"):
             setSize(box, "opening", value.map { Host.points($0, name) }, priority: .init(box.settled ? 49 : 300))
+        // Secure fields (Fields.swift)
+        case (_, "secure"):
+            (n.view as? SecureField)?.setSecure(value == "true", of: n, in: self)
+        case (let field as NSTextField, "autofill"):
+            field.contentType = value.flatMap(Host.contentType)
         // Surfaces
         case (let surface as Surface, "fill"):
             surface.fill = Host.color(value ?? "clear")

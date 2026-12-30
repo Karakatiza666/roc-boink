@@ -3,6 +3,9 @@
 ### macOS
 
 - `platforms/macos/UPSTREAM.md` names a second upstream commit, roc-native-macos `0039172` (release 0.1.0, 2026-12-28) beside `1b4142f`; a taken file's header may name either, and `scripts/macos-upstream-check.sh` fails on any other commit.
+### Added
+
+- macOS: `<text-field>` has `secure` (no value, or a `Bool` in braces, so a "Show password" box needs no `{#if}`) and `autofill` (`Mac.Autofill`), as on mobile. A secure field's text is masked in the transcript of the Swift step mode. Example: `examples/macos/controls`.
 
 ### Fixed
 

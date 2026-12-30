@@ -27,7 +27,7 @@ extension StepRun {
         let (n, used) = try locate(w[1...])
         if 1 + used != w.count { throw Stop.bad }
         let isArea = n.name == Host.elementName("text-area")
-        let view: NSView? = isArea ? (n.view as? NSScrollView)?.documentView : n.view as? NSTextField
+        let view: NSView? = isArea ? (n.view as? NSScrollView)?.documentView : n.control as? NSTextField
         guard let own = view, let content = host.window.contentView else {
             out.line("FAIL: \(StepRun.tag(n)) (node \(n.id ?? noHandle)) is not a text-field or text-area")
             throw Stop.failed

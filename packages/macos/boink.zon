@@ -60,7 +60,7 @@
         .{ .name = "text", .attrs = .{ "text-style", "font-size", "weight", "design", "color", "overflow", "text-align" }, .doc = "an NSTextField label of its text" },
         .{ .name = "button", .attrs = .{ "role", "enabled", "bezel", "icon", "title-display", "size", "submit", "aria-label" }, .doc = "an NSButton titled by its text" },
         // `aria-label` (text, AX4) is the accessible name; it wins over the text, title or symbol.
-        .{ .name = "text-field", .attrs = .{ "value", "placeholder", "enabled", "bezel", "size", "aria-label", "invalid", "maxlength" }, .doc = "an editable NSTextField; sends input, and blur when it stops editing" },
+        .{ .name = "text-field", .attrs = .{ "value", "placeholder", "enabled", "bezel", "size", "aria-label", "invalid", "maxlength", "secure", "autofill" }, .doc = "an editable NSTextField (`secure`: an NSSecureTextField); sends input, and blur when it stops editing" },
         .{ .name = "text-area", .attrs = .{ "value", "design", "aria-label", "invalid" }, .doc = "an NSTextView in an NSScrollView; sends input, and blur when it stops editing" },
         .{ .name = "checkbox", .attrs = .{ "title", "checked", "enabled", "title-display", "size", "aria-label", "invalid" }, .doc = "a checkbox NSButton" },
         .{ .name = "slider", .attrs = .{ "min", "max", "value", "enabled", "size", "aria-label", "invalid" }, .doc = "an NSSlider" },
@@ -463,6 +463,9 @@
         // `F.issues(key)`; a hole of a `Bool`, so a string cannot be written.
         .{ .name = "invalid", .value = "if ({value}) \"true\" else \"false\"", .static = false, .doc = "Bool: the field is invalid (AXInvalid, the error ring)" },
         .{ .name = "maxlength", .value = "U32.to_str({value})", .doc = "U32: the most characters the field takes (typing past it is refused)" },
+        // `secure` with no value is a secure field; `secure={Bool}` swaps the field's kind in place.
+        .{ .name = "secure", .value = "if ({value}) \"true\" else \"false\"", .words = .{""}, .doc = "no value, or a Bool in braces: the text is hidden, for a password" },
+        .{ .name = "autofill", .value = "Mac.autofill_word({value})", .module = "macos.Mac", .words = .{ "username", "password", "new-password", "one-time-code", "email", "name", "phone" }, .doc = "Mac.Autofill: Username, Password, NewPassword, OneTimeCode, Email, Name, Phone" },
         .{ .name = "bezel", .tag = "button", .value = "Mac.bezel_word({value})", .module = "macos.Mac", .words = .{ "push", "flexible-push", "toolbar", "accessory-bar", "badge", "circular", "small-square", "borderless" }, .doc = "Mac.Bezel: Push, FlexiblePush, Toolbar, AccessoryBar, Badge, Circular, SmallSquare, Borderless" },
         .{ .name = "bezel", .tag = "text-field", .value = "Mac.field_bezel_word({value})", .module = "macos.Mac", .words = .{ "square", "rounded" }, .doc = "Mac.FieldBezel: Square, Rounded" },
         .{ .name = "icon", .value = "Mac.icon_word({value})", .module = "macos.Mac", .doc = "Mac.Icon: NoIcon, Symbol(name)" },
