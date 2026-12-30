@@ -7,7 +7,7 @@ set -eu
 roc=${1:-tools/roc/roc}
 out=${TMPDIR:-.tmp/tmp}/patho
 mkdir -p "$(dirname "$out")"
-"$roc" build tests/markdown/patho.roc --output="$out" > /dev/null
+scripts/roc-ok.sh "$roc" build tests/markdown/patho.roc --output="$out" > /dev/null
 fail=0
 # case, nodes at 1,000, nodes at 2,000
 while read -r name n1 n2; do
