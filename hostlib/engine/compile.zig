@@ -110,6 +110,8 @@ pub const LAZY: u8 = 18;
 /// `each`/`each_sel`, from `Template.lower_checked`): `a` the event, `b` the function. It does nothing; the
 /// compilers tell `misplaced` (set by the host) one time per op: the tree compiler in every
 /// build, the HTML compiler when the host asks (`Options.misplaced`; the web has no such op).
+/// The web's HTML compiler reads op 15 as a media hole (HOLE_MEDIA: `text` its value, `a` the
+/// bind's name), which boink makes for the binds of `<audio>` and `<video>`.
 pub const MISPLACED: u8 = 15;
 
 /// The nesting cap of elements (D11): the depth cap of the Blink HTML parser. A deeper element is left out.
@@ -133,6 +135,9 @@ pub const HOLE_ATTR: u8 = 1;
 pub const HOLE_PROP: u8 = 2;
 pub const HOLE_BOOL: u8 = 3;
 pub const HOLE_STYLE: u8 = 4;
+/// A media hole (web-apis 3.4, op 15 on the web: `bind:paused` and the other binds of `<audio>`
+/// and `<video>`). Its text goes to the host's media code, not to an attribute.
+pub const HOLE_MEDIA: u8 = 5;
 pub const SLOT_EACH: u8 = 0;
 pub const SLOT_SHOW: u8 = 1;
 pub const SLOT_SWITCH: u8 = 2;
@@ -445,12 +450,15 @@ fn modeOf(code: u8) u8 {
     return code - ON;
 }
 
-fn holeKind(code: u8) ?u8 {
+/// The hole kind of an attribute op. Op 15 is a media hole where `media` (the web, whose apps
+/// carry no MISPLACED op), else MISPLACED, which is no hole.
+fn holeKind(code: u8, media: bool) ?u8 {
     return switch (code) {
         ATTR => HOLE_ATTR,
         PROP => HOLE_PROP,
         BOOL => HOLE_BOOL,
         STYLE => HOLE_STYLE,
+        MISPLACED => if (media) HOLE_MEDIA else null,
         else => null,
     };
 }
@@ -2024,13 +2032,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                     for ([_]bool{ false, true }) |style| {
                         for (attrs.start..attrs.end) |k| {
                             const a = &c.ops[k];
-                            const kind: u8 = switch (a.code) {
-                                ATTR => HOLE_ATTR,
-                                PROP => HOLE_PROP,
-                                BOOL => HOLE_BOOL,
-                                STYLE => HOLE_STYLE,
-                                else => continue,
-                            };
+                            const kind = holeKind(a.code, !opts.misplaced) orelse continue;
                             if ((kind == HOLE_STYLE) != style) continue;
                             if (!style and !names.isName(c.str(k, "a"))) continue;
                             try b.holes.append(gpa, .{ .kind = kind, .ref = r, .name = &a.a, .f = a.text, .deps = c.sets(c.str(k, "b"), 0, true) });
@@ -2053,7 +2055,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                         } else if (a.code == STATIC) {
                             b.anim |= animBits(c.str(k, "a"), c.str(k, "b"));
                             try b.attrs.append(gpa, .{ .code = STATIC, .name = &a.a, .value = &a.b, .hole = NONE });
-                        } else if (holeKind(a.code)) |hk| {
+                        } else if (holeKind(a.code, false)) |hk| {
                             if (a.code == ATTR) b.anim |= animBits(c.str(k, "a"), null);
                             try b.attrs.append(gpa, .{ .code = a.code, .name = &a.a, .value = c.empty, .hole = @intCast(b.holes.items.len) });
                             try b.holes.append(gpa, .{ .kind = hk, .ref = r, .name = &a.a, .f = a.text, .attr = nattrs, .deps = c.sets(c.str(k, "b"), 0, true) });

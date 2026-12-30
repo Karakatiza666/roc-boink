@@ -148,6 +148,7 @@ const LEAVE = 13;
 const REVIVE = 14;
 const FLIP = 15;
 const LAZY = 16;
+const MEDIA = 17;
 const NONE = 0xffffffff;
 
 const HTML_NS = 'http://www.w3.org/1999/xhtml';
@@ -512,12 +513,13 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
   files.next = 1;
   // The add-ons of core Http's transfers (F10, stream.js: kinds 105 to 109) and of `Io.exclusive!`
   // (ST10, locks.js: 78 and 79) and of core GpuDevice and Gpu (gpu.js: 120 to 137) and of core
-  // Worker (jobs.js: 140 to 142, 150 to 152) and of core Js (effects.js: 230 to 239, with the mount option `fx`):
-  // `m[name](files, storagePrefix, root, module, signal, addon, fx, warn)` gives the handler, `(k, num, text,
+  // Worker (jobs.js: 140 to 142, 150 to 152) and of core Js (effects.js: 230 to 239, with the mount option `fx`)
+  // and of core Media (media.js: 160 to 179, and the calls 'set' and 'src' of the media holes and `src`):
+  // `m[name](files, storagePrefix, root, module, signal, addon, fx, warn, handle)` gives the handler, `(k, num, text,
   // body, task, ac)` to [status, text, body, num]. A hold goes to the task's current scope, which
   // ends it with the task; `ac.signal` is the task's cancel. A missing add-on is a failure (status
   // 0; for gpu, 3: not on this page). `streams['=' + name]`: the loaded handler, for gpu's kind 127.
-  const streams = (name, ...a) => (streams[name] ??= addon(name).then((m) => (streams['=' + name] = m[name](files, storagePrefix, root, module, owned.signal, addon, fx, warn)))).then((f) => f(...a), (e) => [name == 'gpu' || name == 'jobs' ? 3 : 0, e.message]);
+  const streams = (name, ...a) => (streams[name] ??= addon(name).then((m) => (streams['=' + name] = m[name](files, storagePrefix, root, module, owned.signal, addon, fx, warn, handle)))).then((f) => f(...a), (e) => [name == 'gpu' || name == 'jobs' ? 3 : 0, e.message]);
   // The id of the last job of `core.Worker` this instance asked for.
   let jobsMade = 0;
   // The pointer add-on (EV2, pointer.js): capture, lock, long press, the moves of a finger, the
@@ -1414,11 +1416,18 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
           break;
         }
         case ATTR:
-        case PROP: {
+        case PROP:
+        case MEDIA: {
           const n = nodes[w[i++]];
           let name;
           [name, i] = sref(w, i);
           [s, i] = inline(w, i);
+          if (op === MEDIA) {
+            streams('media', 'set', n, name, s);
+            break;
+          }
+          // A capture's `boink-media:` URL shows as the element's `srcObject` (media.js, once it is there).
+          if (name === 'src') streams['=media']?.('src', n, s);
           if (name[0] === '.') {
             take(n, name.slice(1), s);
             break;
@@ -1644,6 +1653,7 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
         return i;
       case ATTR:
       case PROP:
+      case MEDIA:
         i++;
         skipName();
         skipInline();
@@ -2805,7 +2815,7 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
     let rtext = '';
     let rnum = 0;
     try {
-      if (k > 77 && k < 80 || k > 104) [status, rtext = '', body = new Uint8Array(), rnum = 0] = await Promise.race([streams(k > 229 ? 'effects' : k > 139 ? 'jobs' : k > 119 ? 'gpu' : k > 104 ? 'stream' : 'locks', k, num, text, c, t, ac), stop.then(() => [2])]);
+      if (k > 77 && k < 80 || k > 104) [status, rtext = '', body = new Uint8Array(), rnum = 0] = await Promise.race([streams(k > 229 ? 'effects' : k > 159 ? 'media' : k > 139 ? 'jobs' : k > 119 ? 'gpu' : k > 104 ? 'stream' : 'locks', k, num, text, c, t, ac), stop.then(() => [2])]);
       else if (k === 2) await Promise.race([sleep(num), stop]);
       else if (k === 3) {
         if (!budgetLeft()) await Promise.race([sleep(0), stop]);
@@ -3214,10 +3224,11 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
     // that is no number (the browser's `value` is "") sends U+0015, which `Bind.entry` reads as
     // `Bad("")`; a `select multiple` sends its chosen values joined by ",".
     // A pointer event, a click or a menu (EV2): `pointerData` for the element of each handler.
-    // `hover`: "true" or "false"; a wheel: `wheelData`; `given`: the data of pointer.js.
+    // `hover`: "true" or "false"; a wheel: `wheelData`; `given`: the data of pointer.js (or of
+    // observe.js, media.js). `loadedmetadata`: "DURATION\tWIDTH\tHEIGHT" (`Media.info`).
     const anim = e?.propertyName ?? e?.animationName;
     const ptr = /^(pointer|click|auxclick|contextmenu)/.test(type) && given == null;
-    const data = given ?? (anim != null ? anim + (e.pseudoElement ? ' ' + e.pseudoElement : '') : type === 'submit' ? submitData(t) : type === 'scroll' ? scrollData(t) : type === 'hover' ? String(e.type === 'pointerenter') : type === 'wheel' ? wheelData(e, t) : ptr ? '' : t && t.type === 'file' ? fileData(t) : type === 'keydown' || type === 'keyup' ? keyData(e) : type.startsWith('key') ? e.key : t && (t.type === 'checkbox' || t.type === 'radio') ? String(t.checked) : t?.validity?.badInput ? '\x15' : t?.multiple && t.selectedOptions ? [...t.selectedOptions].map((o) => o.value) + '' : t && t.value != null ? String(t.value) : '');
+    const data = given ?? (anim != null ? anim + (e.pseudoElement ? ' ' + e.pseudoElement : '') : type === 'submit' ? submitData(t) : type === 'scroll' ? scrollData(t) : type === 'hover' ? String(e.type === 'pointerenter') : type === 'wheel' ? wheelData(e, t) : type === 'loadedmetadata' ? `${t.duration}\t${t.videoWidth | 0}\t${t.videoHeight | 0}` : ptr ? '' : t && t.type === 'file' ? fileData(t) : type === 'keydown' || type === 'keyup' ? keyData(e) : type.startsWith('key') ? e.key : t && (t.type === 'checkbox' || t.type === 'radio') ? String(t.checked) : t?.validity?.badInput ? '\x15' : t?.multiple && t.selectedOptions ? [...t.selectedOptions].map((o) => o.value) + '' : t && t.value != null ? String(t.value) : '');
     for (const h of found) h[4] = h[4] ? selected(e, h[3], h[4]) : ptr ? pointerData(e, t, h[3], h[2], type) : data;
     write();
     // G4: hold the click of a toggle (not a prevented one, R-b; not one of a bound radio button

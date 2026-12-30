@@ -78,6 +78,19 @@ A bind of a field of another type is an error, for example `bind:time` of a `Str
 
 A `Clip` has a `file` id. `Io.read_file!`, `Io.file_url!`, `Io.digest_file!`, `Io.save_copy!` and `Http.file_body` take it. `Io.release_file!` frees it.
 
+## On the web
+
+| Part | How |
+|---|---|
+| Capture | `getUserMedia`. The page must be https or localhost, else `NotHere` |
+| Level | An `AnalyserNode` of the capture |
+| Recording | `MediaRecorder`, a file named `recording.webm` (or the extension of its type) |
+| Photo | A frame of the camera, drawn on a canvas |
+| Waveform | `decodeAudioData` of the file |
+| Preview | A `boink-media:` URL in `src` sets the element's `srcObject`. The attribute stays |
+
+The browser asks the user before the first capture. The code is in the add-on `media.js`. A site gets it only when the app uses `core.Media`.
+
 ## Problems
 
 | Problem | Meaning |

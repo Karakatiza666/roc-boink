@@ -26,6 +26,7 @@ const ON_SHAPE = compile.ON_SHAPE;
 const HOLE_ATTR = compile.HOLE_ATTR;
 const HOLE_BOOL = compile.HOLE_BOOL;
 const HOLE_STYLE = compile.HOLE_STYLE;
+const HOLE_MEDIA = compile.HOLE_MEDIA;
 const SLOT_EACH = compile.SLOT_EACH;
 const SLOT_SHOW = compile.SLOT_SHOW;
 const SLOT_SWITCH = compile.SLOT_SWITCH;
@@ -168,6 +169,30 @@ test "an item action outside its list is no attribute; a compile with `misplaced
     defer plain.deinit();
     _ = try run(&plain, &ops);
     try tt.expectEqual(@as(usize, 0), t_misplaced_calls);
+}
+
+test "media hole (web-apis 3.4): op 15 on the web is a hole of kind HOLE_MEDIA with no markup; with `misplaced` it is MISPLACED" {
+    const ops = [_]TOp{ el("video", 0), op(STATIC, "src", "/a.webm", 0), op(MISPLACED, "paused", "", 1), op(ATTR, "title", "", 2), op(MISPLACED, "time", "", 3) };
+    var out = Out{};
+    defer out.deinit();
+    const r = try run(&out, &ops);
+    const tm = out.list.items[r];
+    try tt.expectEqualStrings("<video src=\"/a.webm\"></video>", tm.html);
+    try tt.expectEqual(@as(usize, 3), tm.holes.len);
+    try tt.expectEqual(HOLE_MEDIA, tm.holes[0].kind);
+    try tt.expectEqualStrings("paused", tm.holes[0].name.s);
+    try tt.expectEqual(HOLE_ATTR, tm.holes[1].kind);
+    try tt.expectEqual(HOLE_MEDIA, tm.holes[2].kind);
+    try tt.expectEqual(@as(u32, 3), tm.holes[2].f);
+    // A host that reports item actions outside their list reads op 15 as one of them: no hole.
+    t_misplaced_calls = 0;
+    compile.misplaced = &tMisplaced;
+    defer compile.misplaced = null;
+    var reported = OutD{};
+    defer reported.deinit();
+    const d = try CD.compile(tt.allocator, &ops, &TGATES, &reported, OutD.add);
+    try tt.expectEqual(@as(usize, 1), reported.list.items[d].holes.len);
+    try tt.expectEqual(@as(usize, 2), t_misplaced_calls);
 }
 
 test "adjacent static texts are one DOM node, so the hole after them is node 1" {
