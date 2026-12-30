@@ -235,6 +235,8 @@ extension Host {
             view = scroll
         case "ui-checkbox":
             view = NSButton(checkboxWithTitle: "", target: self, action: #selector(toggled(_:)))
+        case "ui-radio":
+            view = NSButton(radioButtonWithTitle: "", target: self, action: #selector(radioPicked(_:)))
         case "ui-slider":
             let slider = NSSlider(value: 0, minValue: 0, maxValue: 100, target: self, action: #selector(slid(_:)))
             slider.isContinuous = true
@@ -473,6 +475,12 @@ extension Host {
             scroll.documentView?.setAccessibilityLabel(Host.accessibleName(value))
         case (let list as ListBox, "aria-label"):
             list.table.setAccessibilityLabel(Host.accessibleName(value))
+        // A named stack is a group to VoiceOver ("Size, group"), as the radios of a choice.
+        case (let stack as Stack, "aria-label"):
+            let label = Host.accessibleName(value)
+            stack.setAccessibilityElement(label != nil)
+            stack.setAccessibilityRole(.group)
+            stack.setAccessibilityLabel(label)
         case (let bar as NSProgressIndicator, "aria-label"):
             bar.setAccessibilityLabel(Host.accessibleName(value))
         case (let image as NSImageView, "aria-label"):
@@ -822,11 +830,11 @@ extension Host {
     }
 
     /// A hidden title still names the control to VoiceOver; only its symbol
-    /// (or a checkbox's box) is drawn.
+    /// (or a checkbox's box, a radio's dot) is drawn.
     func setTitleDisplay(_ button: NSButton, _ word: String) {
-        let checkbox = byView[ObjectIdentifier(button)]?.name == "ui-checkbox"
+        let marked = ["ui-checkbox", "ui-radio"].contains(byView[ObjectIdentifier(button)]?.name)
         switch word {
-        case "visible": button.imagePosition = checkbox || button.image != nil ? .imageLeading : .noImage
+        case "visible": button.imagePosition = marked || button.image != nil ? .imageLeading : .noImage
         case "hidden": button.imagePosition = .imageOnly
         default: fatal("title display \(word) is not visible or hidden")
         }
@@ -1048,7 +1056,7 @@ extension Host {
         case let overlay as Overlay:
             let kids = owner.children.filter { $0.name != nil }
             overlay.hold(kids.first.flatMap(shownView), kids.dropFirst().first.flatMap(shownView))
-        case let button as NSButton where owner.name == "ui-button" || owner.name == "ui-file-button":
+        case let button as NSButton where owner.name == "ui-button" || owner.name == "ui-file-button" || owner.name == "ui-radio":
             button.title = owner.textContent
             setTitleDisplay(button, owner.attrs["title-display"] ?? "visible")
         case let label as NSTextField where !label.isEditable:

@@ -2502,7 +2502,7 @@ fn scrollTo(s: *Sink, text: []const u8) void {
 fn focusTarget(n: *const Node) bool {
     if (n.kind != ops.PROTO_ELEMENT) return false;
     const eq = std.mem.eql;
-    if (!(eq(u8, n.name, "text-field") or eq(u8, n.name, "text-area") or eq(u8, n.name, "checkbox") or eq(u8, n.name, "dropdown") or eq(u8, n.name, "segmented") or eq(u8, n.name, "picker") or eq(u8, n.name, "slider") or eq(u8, n.name, "switch") or eq(u8, n.name, "stepper"))) return false;
+    if (!(eq(u8, n.name, "text-field") or eq(u8, n.name, "text-area") or eq(u8, n.name, "checkbox") or eq(u8, n.name, "dropdown") or eq(u8, n.name, "segmented") or eq(u8, n.name, "picker") or eq(u8, n.name, "slider") or eq(u8, n.name, "switch") or eq(u8, n.name, "stepper") or eq(u8, n.name, "radio"))) return false;
     return !eq(u8, Sink.attrOf(n, "enabled") orelse "true", "false");
 }
 
@@ -2584,7 +2584,7 @@ fn ptrDown(s: *Sink, h: u32, o: Ptr) Bad!u32 {
 }
 
 fn isControl(name: []const u8) bool {
-    for ([_][]const u8{ "button", "checkbox", "switch", "stepper", "slider", "dropdown", "segmented", "picker", "file-button" }) |c| if (std.mem.eql(u8, name, c)) return true;
+    for ([_][]const u8{ "button", "checkbox", "switch", "radio", "stepper", "slider", "dropdown", "segmented", "picker", "file-button" }) |c| if (std.mem.eql(u8, name, c)) return true;
     return false;
 }
 
@@ -2600,7 +2600,7 @@ fn commonAncestor(s: *Sink, a: [2]u32, b: u32) ?[2]u32 {
 }
 
 /// A control's own action at the release: a button's `click` (a form's `submit` for a submit
-/// button), a checkbox's or switch's `change` to the opposite of its state.
+/// button), a checkbox's or switch's `change` to the opposite of its state, a radio's `change`.
 fn controlActs(s: *Sink, h: u32, o: Ptr) Bad!u32 {
     const n = s.node(h);
     if (std.mem.eql(u8, n.name, "button")) {
@@ -2614,6 +2614,7 @@ fn controlActs(s: *Sink, h: u32, o: Ptr) Bad!u32 {
         defer gpa.free(w);
         return @intFromBool(try fire(s, h, "click", w));
     }
+    if (std.mem.eql(u8, n.name, "radio")) return @intFromBool(try fire(s, h, "change", "true"));
     if (std.mem.eql(u8, n.name, "checkbox") or std.mem.eql(u8, n.name, "switch")) return @intFromBool(try fire(s, h, "change", if (checked(n)) "false" else "true"));
     return 0;
 }
@@ -3202,6 +3203,8 @@ fn roleTags(role: []const u8) ?[]const []const u8 {
     if (eq(u8, role, "textbox")) return &.{ "text-field", "text-area" };
     if (eq(u8, role, "slider")) return &.{"slider"};
     if (eq(u8, role, "switch")) return &.{"switch"};
+    if (eq(u8, role, "radio")) return &.{"radio"};
+    if (eq(u8, role, "group")) return &.{ "vstack", "hstack" };
     if (eq(u8, role, "spinbutton")) return &.{"stepper"};
     if (eq(u8, role, "combobox") or eq(u8, role, "listbox")) return &.{"dropdown"};
     if (eq(u8, role, "radiogroup") or eq(u8, role, "tablist")) return &.{"segmented"};

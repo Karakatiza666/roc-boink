@@ -48,8 +48,8 @@
     // Each element of the host, with its attributes besides `attributes` (the frame). The
     // attributes are those that upstream `platform/Ui.roc` sends for the element.
     .elements = .{
-        .{ .name = "vstack", .attrs = .{ "spacing", "padding", "align", "distribution" }, .swap = true, .disclose = true, .doc = "a vertical NSStackView" },
-        .{ .name = "hstack", .attrs = .{ "spacing", "padding", "align", "distribution" }, .swap = true, .disclose = true, .doc = "a horizontal NSStackView" },
+        .{ .name = "vstack", .attrs = .{ "spacing", "padding", "align", "distribution", "aria-label" }, .swap = true, .disclose = true, .doc = "a vertical NSStackView" },
+        .{ .name = "hstack", .attrs = .{ "spacing", "padding", "align", "distribution", "aria-label" }, .swap = true, .disclose = true, .doc = "a horizontal NSStackView" },
         .{ .name = "form", .attrs = .{ "spacing", "padding", "align" }, .swap = true, .doc = "a vertical stack; Return or its submit button sends submit" },
         .{ .name = "box", .attrs = .{ "fill", "border", "radius", "padding" }, .doc = "a rounded fill and border around one child" },
         .{ .name = "scroll", .attrs = .{ "opening-height", "spacing", "padding" }, .doc = "an NSScrollView around a vertical stack" },
@@ -62,7 +62,8 @@
         // `aria-label` (text, AX4) is the accessible name; it wins over the text, title or symbol.
         .{ .name = "text-field", .attrs = .{ "value", "placeholder", "enabled", "bezel", "size", "aria-label", "invalid", "maxlength", "secure", "autofill" }, .doc = "an editable NSTextField (`secure`: an NSSecureTextField); sends input, and blur when it stops editing" },
         .{ .name = "text-area", .attrs = .{ "value", "design", "aria-label", "invalid" }, .doc = "an NSTextView in an NSScrollView; sends input, and blur when it stops editing" },
-        .{ .name = "checkbox", .attrs = .{ "title", "checked", "enabled", "title-display", "size", "aria-label", "invalid" }, .doc = "a checkbox NSButton" },
+        .{ .name = "checkbox", .attrs = .{ "title", "checked", "value", "enabled", "title-display", "size", "aria-label", "invalid" }, .doc = "a checkbox NSButton; `value` is its item of a `bind:group` list" },
+        .{ .name = "radio", .attrs = .{ "value", "checked", "enabled", "size", "aria-label", "invalid" }, .doc = "a radio NSButton titled by its text; `value` with `bind:group` picks one of a group" },
         .{ .name = "slider", .attrs = .{ "min", "max", "step", "value", "enabled", "size", "aria-label", "invalid" }, .doc = "an NSSlider; `step`: only the values `min`, `min` + `step`, ..." },
         .{ .name = "stepper", .attrs = .{ "min", "max", "step", "value", "wraps", "enabled", "size", "aria-label", "invalid" }, .doc = "an NSStepper (no text: put a `text` beside it); sends input. `wraps` (no value): past `max` comes `min`" },
         .{ .name = "switch", .attrs = .{ "title", "checked", "enabled", "size", "aria-label", "invalid" }, .doc = "an NSSwitch with its title beside it; sends change" },
@@ -112,6 +113,7 @@
     // send `input` or `change`, so an `onclick` on them compiles and never runs.
     .value_events = .{
         .{ .tag = "checkbox", .events = .{"click"}, .doc = "`onclick` on a `<checkbox>` is never sent (AppKit sends `click` only from a button): it sends `change`. Read the value with `bind:checked` or `onchange={|v| ...}`; a click handler on the row around it runs after the change." },
+        .{ .tag = "radio", .events = .{"click"}, .doc = "`onclick` on a `<radio>` is never sent (AppKit sends `click` only from a button): it sends `change`. Read the value with `bind:group` or `onchange={|v| ...}`; a click handler on the row around it runs after the change." },
         .{ .tag = "slider", .events = .{"click"}, .doc = "`onclick` on a `<slider>` is never sent (AppKit sends `click` only from a button): it sends `input`. Read the value with `bind:value` or `oninput={|v| ...}`; a click handler on the row around it runs after the change." },
         .{ .tag = "stepper", .events = .{"click"}, .doc = "`onclick` on a `<stepper>` is never sent (AppKit sends `click` only from a button): it sends `input`. Read the value with `bind:value` or `oninput={|v| ...}`; a click handler on the row around it runs after the change." },
         .{ .tag = "switch", .events = .{"click"}, .doc = "`onclick` on a `<switch>` is never sent (AppKit sends `click` only from a button): it sends `change`. Read the value with `bind:checked` or `onchange={|v| ...}`; a click handler on the row around it runs after the change." },
@@ -272,7 +274,13 @@
         .{ .name = "value", .tag = "segmented", .types = .{ .entry, .list }, .refuse = "`bind:value` of a `{type}` field on a `<segmented>`: it picks one choice. Bind a `Str` (the title), or a field of the type of `values={...}`." },
         .{ .name = "checked", .tag = "checkbox", .hole = 11, .value = "if ({value}) \"true\" else \"false\"", .event = "change", .decode = "{ev} == \"true\"", .doc = "two-way: checked (Bool) and a change handler" },
         .{ .name = "checked", .tag = "switch", .hole = 11, .value = "if ({value}) \"true\" else \"false\"", .event = "change", .decode = "{ev} == \"true\"", .doc = "two-way: on (Bool) and a change handler" },
-        .{ .name = "group", .refuse = "`bind:group`: the macos target has no radio inputs. For one choice of several, use `<segmented bind:value={p}>` or `<dropdown bind:value={p}>`; for each flag, `<checkbox bind:checked={p}>`." },
+        // `bind:group`, as html's (docs/BOINK_SCHEMA.md 16.9): a radio writes its `value`; a
+        // checkbox adds or drops it from a list.
+        .{ .name = "group", .tag = "radio", .hole = 11, .prop = "checked", .attr = "value", .value = "if ({value} == {attr}) \"true\" else \"false\"", .event = "change", .decode = "{attr}", .doc = "radio group: checked when the path equals the value; a change sets the path to the value" },
+        .{ .name = "group", .tag = "checkbox", .hole = 11, .prop = "checked", .attr = "value", .value = "if ({value}.contains({attr})) \"true\" else \"false\"", .event = "change", .peers = true, .decode = "{value}.drop_if(|boink_x| {options}.contains(boink_x)).concat({options}.keep_if(|boink_x| (boink_x == {attr} and {ev} == \"true\") or (boink_x != {attr} and {value}.contains(boink_x))))", .doc = "checkbox group: checked when the list has the value; a change adds or removes it, and the list is in the document order of the group's checkboxes" },
+        .{ .name = "group", .refuse = "`bind:group`: only `<radio>` and `<checkbox>` take `bind:group`." },
+        .{ .name = "value", .tag = "radio", .refuse = "`bind:value` on `<radio>`: a radio picks one value of a group. Write `bind:group={p}` and a `value` on each radio of the group." },
+        .{ .name = "checked", .tag = "radio", .refuse = "`bind:checked` on `<radio>`: a radio that becomes unchecked sends no event, so the path goes stale. Write `bind:group={p}` and a `value` on each radio of the group." },
     },
     // FM3: the wiring of a `bind:` into `F.draft.<rest>` (F declared `Form(...)`): the key and
     // `F.edit(key)` in the bind's act; a choice touches there, a text field on `blur` (FM11:
@@ -285,6 +293,7 @@
         .focus = "[invalid]",
         .choice = .{
             .{ .tag = "checkbox" },
+            .{ .tag = "radio" },
             .{ .tag = "dropdown" },
             .{ .tag = "segmented" },
             .{ .tag = "slider" },

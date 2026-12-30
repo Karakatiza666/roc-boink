@@ -32,7 +32,7 @@ The root is one element, usually a stack. There is no `<window>` element, becaus
 | Layout | `vstack`, `hstack`, `form`, `box`, `scroll`, `divider`, `spacer`, `overlay` |
 | Lists | `list`, `row` |
 | Text and pictures | `text`, `image` (an SF Symbol), `asset-image` |
-| Controls | `button`, `text-field`, `text-area`, `checkbox`, `switch`, `stepper`, `slider`, `dropdown`, `segmented`, `progress` |
+| Controls | `button`, `text-field`, `text-area`, `checkbox`, `radio`, `switch`, `stepper`, `slider`, `dropdown`, `segmented`, `progress` |
 | Files | `file-button`, `drop-zone` |
 | Other | `shortcut`, `hover`, `surface` (drawing), `gpu-surface` |
 
@@ -77,6 +77,19 @@ Attributes with braces take Roc values, and the compiler checks their types. Eve
 
 A `stepper` has no text of its own, so put a `text` beside it and give it an `aria-label`. A `switch` takes its name from its `title`.
 
+### Radio buttons and checkbox groups
+
+```boink
+<vstack aria-label="Size">
+	<radio value={Small} bind:group={size}>Small</radio>
+	<radio value={Large} bind:group={size}>Large</radio>
+</vstack>
+<checkbox title="News" value="news" bind:group={topics} />
+<checkbox title="Mail" value="mail" bind:group={topics} />
+```
+
+Each radio has a `value`, and `bind:group` writes the picked one, so `size` can be a tag union. Checkboxes with `bind:group` share a `List`: each box adds or drops its `value`, in the order of the boxes. An `aria-label` on a `vstack` or `hstack` names the group for VoiceOver.
+
 ## Binds
 
 | Bind | Elements | Type of the field |
@@ -85,8 +98,10 @@ A `stepper` has no text of its own, so put a `text` beside it and give it an `ar
 | `bind:value` | `slider`, `stepper` | A number type |
 | `bind:value` | `dropdown`, `segmented` | `Str`, the title. With `values={list}` beside `choices`, another type |
 | `bind:checked` | `checkbox`, `switch` | `Bool` |
+| `bind:group` | `radio` | The type of `value` |
+| `bind:group` | `checkbox` | A `List` of the type of `value` |
 
-There is no `bind:group`. For one choice of several, use `segmented` or `dropdown`.
+`bind:group` works on `radio` and `checkbox`, as on the [web](/docs/boink/bind). For one choice of several, `segmented` and `dropdown` also work.
 
 ## Not on macOS
 

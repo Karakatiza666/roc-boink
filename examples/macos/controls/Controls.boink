@@ -1,10 +1,12 @@
 <script lang="roc">
 import core.Ctx
 
-Model : { user : Str, password : Str, new_password : Str, show : Bool, wifi : Bool, copies : I64, level : I64 }
+Size : [Small, Medium, Large]
+
+Model : { user : Str, password : Str, new_password : Str, show : Bool, wifi : Bool, copies : I64, level : I64, size : Size, topics : List(Str) }
 
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { user: "", password: "", new_password: "", show: Bool.False, wifi: Bool.False, copies: 1, level: 40 }
+init! = |_args, _ctx| { user: "", password: "", new_password: "", show: Bool.False, wifi: Bool.False, copies: 1, level: 40, size: Medium, topics: ["mail"] }
 </script>
 
 <vstack spacing={8} padding={All(16)} align={Fill} width={AtLeast(320)}>
@@ -28,4 +30,22 @@ init! = |_args, _ctx| { user: "", password: "", new_password: "", show: Bool.Fal
 	<!-- `step`: the slider takes only the values 0, 5, 10, ... -->
 	<slider aria-label="Level" min={0} max={100} step={5} bind:value={level} />
 	<text>Level is {level}</text>
+
+	<!-- One choice of several: each radio has a `value`, and `bind:group` writes the picked one. -->
+	<vstack aria-label="Size">
+		<radio value={Small} bind:group={size}>Small</radio>
+		<radio value={Medium} bind:group={size}>Medium</radio>
+		<radio value={Large} bind:group={size}>Large</radio>
+	</vstack>
+	{#match size}
+		{:case Small}<text>Size is small</text>
+		{:case Medium}<text>Size is medium</text>
+		{:case Large}<text>Size is large</text>
+	{/match}
+	<!-- A checkbox group: each box adds or drops its `value` from the list. -->
+	<hstack aria-label="Topics">
+		<checkbox title="News" value="news" bind:group={topics} />
+		<checkbox title="Mail" value="mail" bind:group={topics} />
+	</hstack>
+	<text>Topics: {Str.join_with(topics, ", ")}</text>
 </vstack>

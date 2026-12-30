@@ -1,4 +1,5 @@
-// The controls that set a value without typing: `switch`, `stepper` and the `step` of a `slider`.
+// The controls that set a value without typing: `switch`, `radio`, `stepper` and the `step` of a
+// `slider`.
 
 import AppKit
 
@@ -108,6 +109,17 @@ extension Host {
             v = slider.minValue + ((v - slider.minValue) / step).rounded() * step
         }
         return min(max(v, slider.minValue), slider.maxValue)
+    }
+
+    @objc func radioPicked(_ sender: NSButton) {
+        guard let n = byView[ObjectIdentifier(sender)] else { return }
+        // AppKit has checked this radio and unchecked those beside it. Each with a `checked`
+        // shows the engine's state until it answers.
+        for case let radio as NSButton in sender.superview?.subviews ?? [] {
+            guard let other = byView[ObjectIdentifier(radio)], other.name == Host.elementName("radio"), let checked = other.attrs["checked"] else { continue }
+            radio.state = checked == "true" ? .on : .off
+        }
+        dispatch("change", at: n, flag: true)
     }
 
     @objc func switched(_ sender: NSSwitch) {
