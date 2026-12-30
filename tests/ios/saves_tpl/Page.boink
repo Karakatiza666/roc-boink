@@ -1,0 +1,26 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+import core.Saves
+
+Model : { shown : Str }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { shown: "" }
+
+keep! : Io(Model) => Try({}, [Canceled])
+keep! = |io| {
+	text =
+		match Saves.write!(io, "slot", [1, 2, 3]) {
+			Ok({}) => "kept"
+			Err(e) => Saves.message(e)
+		}
+	io.write!(|m| { ..m, shown: text })
+	Ok({})
+}
+</script>
+
+<column spacing={4}>
+	<button onclick={|_, ctx| ctx.run!(keep!)}>keep</button>
+	<text id="shown">{shown}</text>
+</column>
