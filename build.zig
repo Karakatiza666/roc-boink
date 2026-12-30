@@ -4702,8 +4702,17 @@ fn addDvuiWindow(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.Bu
         pictures.stdio = .inherit;
         walk_step.dependOn(&pictures.step);
 
+        // A store that a handler starts just before the exit is in the file.
+        const quitstore = link.app(b, roc, "offscreen", .{ .name = "quitstore", .src = "tests/dvui/apps/quitstore.roc" }, host_lib, sdl, ft_lib, ak_lib, editor.build);
+        const kept = b.addSystemCommand(&.{ "sh", "tests/dvui/window/quitstore.sh" });
+        kept.addFileArg(quitstore.exe);
+        kept.addFileInput(b.path("tests/dvui/window/quitstore.sh"));
+        kept.has_side_effects = true;
+        kept.stdio = .inherit;
+        walk_step.dependOn(&kept.step);
+
         // A frame loop's changes of the mixer are heard: a sound device of ALSA that a meter reads.
-        const mixer = link.app(b, roc, "offscreen", .{ .name = "mixer", .src = "tests/dvui/apps/mixer.roc" }, host_lib, sdl, ft_lib, ak_lib, editor.build);
+        const mixer = link.app(b, roc, "offscreen", .{ .name = "mixer", .src = "tests/dvui/apps/mixer.roc" }, host_lib, sdl, ft_lib, ak_lib, quitstore.build);
         if (mediaBesideParts(b, target)) |media| {
             const heard = b.addSystemCommand(&.{"env"});
             heard.addPrefixedFileArg("BOINK_MEDIA_LIB=", media);
