@@ -95,7 +95,7 @@ On MacOS, `<boink:open>` gets the files that Finder opens with the app, or that 
 
 The host keeps the files that arrive while no `<boink:open>` is mounted, for example when the open starts the app. It keeps at most 64. Finder offers the app only for the document types of its `Info.plist`.
 
-With [`grants`](/docs/boink/grants), `<boink:paste>` and `<boink:open>` need `Grant.files`. Without it, the app stops when the element mounts.
+On macOS, with [`grants`](/docs/boink/grants), `<boink:paste>` and `<boink:open>` need `Grant.files`. Without it, the app stops when the element mounts. The web does not check elements.
 
 ## Errors
 
