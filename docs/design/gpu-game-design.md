@@ -174,7 +174,7 @@ game ?: Frame.Loop(model)
 ## Checked shape (section 11.1).
 Frame.loop : Frame.Spec, Lens(model, w), (w, Frame.Input -> w), (w -> Frame.Out) -> Frame.Loop(model)
 Frame.Spec : { surface : Str, at : Str, labels : List(Str), ui_every_ns : U64 }
-Frame.Out : { commands : List(U8), changed : U64, run : [Continue, Idle] }
+Frame.Out : { commands : List(U8), changed : U64, run : [Continue, Idle, Wake] }
 ```
 
 - `surface`: the name of the target surface. The loop runs while that element is mounted and visible, and while the last `run` was `Continue`. `Idle` stops it. The next write under `at` (a "resume" click) starts it again.
@@ -539,7 +539,7 @@ The loop's shape was checked as one type module `Frame.roc` with the roc-syntax 
 Frame :: [].{
 	Lens(s, a) : { get : s -> a, over : s, (a -> a) -> s }
 	Input : { frame : U64, now_ns : U64 }
-	Out : { commands : List(U8), changed : U64, run : [Continue, Idle] }
+	Out : { commands : List(U8), changed : U64, run : [Continue, Idle, Wake] }
 	Spec : { surface : Str, at : Str, labels : List(Str), ui_every_ns : U64 }
 	Loop(model) :: { spec : Frame.Spec, step : model, Frame.Input -> model, out : model -> Frame.Out }
 
@@ -598,7 +598,7 @@ Render(s) :: { device : GpuDevice(s) }.{
 Frame :: [].{
 	Loop(model) :: { spec : Frame.Spec, step : model, Frame.Input -> model, out : model -> Frame.Out }
 	Spec : { surface : Str, at : Str, labels : List(Str), ui_every_ns : U64 }
-	Out : { commands : List(U8), changed : U64, run : [Continue, Idle] }
+	Out : { commands : List(U8), changed : U64, run : [Continue, Idle, Wake] }
 	Input : { frame : U64, now_ns : U64, present_ns : U64, gap_ns : U64, surface : { width : U32, height : U32, scale : F32 }, controls : Controls, audio : [Suspended, Running], reports : List(Frame.Report) }
 	Report : [CommandInvalid(U32, Str), PassInvalid(Str), SoundEnded(U32), DeviceLost(Str)]
 	loop : Frame.Spec, Lens(model, w), (w, Frame.Input -> w), (w -> Frame.Out) -> Frame.Loop(model)

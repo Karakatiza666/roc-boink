@@ -1,0 +1,23 @@
+test "frame wake: a turn wakes the task that waits for it"
+ok 1 advance 16
+ok 2 click css "#go"
+ok 3 advance 16
+ok 4 advance 16
+ok 5 advance 16
+ok 6 expect-text css "#woke" "woke at 0"
+ok 7 advance 16
+ok 8 advance 16
+ok 9 advance 16
+ok 10 advance 16
+ok 11 advance 16
+ok 12 advance 16
+ok 13 advance 16
+ok 14 advance 16
+ok 15 advance 16
+ok 16 advance 16
+ok 17 advance 16
+ok 18 advance 16
+ok 19 expect-text css "#heard" "heard from the task."
+ok 20 expect-text css "#woke" "woke at 8"
+ok 21 expect-law
+passed 21 of 21

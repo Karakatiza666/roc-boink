@@ -22,7 +22,7 @@
 
 use crate::completion::{Completion, Queue, Waiter};
 use crate::gpu_compute::{self as gpu, Job, Obj, Open, Reply, bindcache};
-use crate::roc_platform_abi::{AnonStruct7b4b272252381730 as Raw, ContinueOrIdle, RocListWith, roc_frame, roc_frame_spec};
+use crate::roc_platform_abi::{AnonStruct7b4b272252381730 as Raw, ContinueOrIdleOrWake, RocListWith, roc_frame, roc_frame_spec};
 use crate::store::mutant;
 use std::cell::RefCell;
 use std::collections::{HashSet, VecDeque};
@@ -1407,7 +1407,7 @@ fn turn(n: u32) {
         crate::framestats::done(calls, bytes, c.length, c.elements as usize, c.capacity_or_alloc_ptr, holders);
     }
     let arrival = n > 0;
-    let idle = out.run == ContinueOrIdle::Idle;
+    let idle = out.run == ContinueOrIdleOrWake::Idle;
     // A tape says which kind each turn was, and holds no update that would wake an idle loop.
     #[cfg(feature = "spec")]
     let arrival = taped.as_ref().map_or(arrival, |t| t.arrival);
@@ -1450,7 +1450,7 @@ fn turn(n: u32) {
     if let Some(m) = crate::media::loaded().filter(|_| n == 0) {
         m.frame(listed);
     }
-    refresh(out.changed, ns, idle);
+    refresh(out.changed, ns, idle || (out.run == ContinueOrIdleOrWake::Wake && !mutant("game-wake-late")));
     crate::controls::run_moves();
     // After the refresh: its epoch is not a write that wakes an idle loop.
     with(|l| l.epoch = crate::engine::epoch());
@@ -1464,9 +1464,9 @@ fn raw_lists(l: &Loop) -> [&[u8]; 3] {
 }
 
 /// Show what the turn wrote (design 4.5): the engine calls the holes of the labels that are set.
-fn refresh(changed: u64, ns: u64, idle: bool) {
+fn refresh(changed: u64, ns: u64, at_once: bool) {
     let every = with(|l| l.every_ns);
-    if mutant("game-no-refresh") || !crate::engine::frame_write(changed, ns, every, idle) {
+    if mutant("game-no-refresh") || !crate::engine::frame_write(changed, ns, every, at_once) {
         return;
     }
     #[cfg(feature = "spec")]
