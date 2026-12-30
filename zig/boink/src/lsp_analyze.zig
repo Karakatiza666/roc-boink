@@ -1272,8 +1272,9 @@ const ctx_detail = "the handler's Ctx (effects, tasks, replies); in an {#each} i
 /// `value_type` and `doc`, A9: `F64` in `<boink:frame>`), a typed event's (`.event_values`,
 /// KE1: `Html.KeyEvent` of `onkeydown`), else the event data text.
 fn eventDetail(a: Allocator, sc: *const schemam.Schema, tag: []const u8, ty: []const u8, attr: []const u8) ![]const u8 {
-    if (subOf(sc, tag)) |x| if (x.value.len > 0 or x.persist) return std.fmt.allocPrint(a, "{s}, the event of <{s}>: {s}", .{ x.value_type, tag, x.doc });
+    // A path read first: `on|data.text` of `<boink:window>` is the type of its use (web-apis 3.7).
     if (gen.selectorIn(sc, tag, attr)) |v| return std.fmt.allocPrint(a, "`{s}` of <{s}>, with the type of its use", .{ v, tag });
+    if (subOf(sc, tag)) |x| if (x.value.len > 0 or x.persist) return std.fmt.allocPrint(a, "{s}, the event of <{s}>: {s}", .{ x.value_type, tag, x.doc });
     if (typedEvent(sc, tag, ty, attr)) |t| return std.fmt.allocPrint(a, "{s}, {s}", .{ t.value_type, t.doc });
     return "Str, the event data";
 }
@@ -1281,8 +1282,8 @@ fn eventDetail(a: Allocator, sc: *const schemam.Schema, tag: []const u8, ty: []c
 /// The type of a handler's parameter on `tag`: a subscription's, a typed event's, `_` for a value
 /// of a custom element (Roc finds it), else `Str`.
 fn eventType(sc: *const schemam.Schema, tag: []const u8, ty: []const u8, attr: []const u8) []const u8 {
-    if (subOf(sc, tag)) |x| return x.value_type;
     if (gen.selectorIn(sc, tag, attr) != null) return "_";
+    if (subOf(sc, tag)) |x| return x.value_type;
     if (typedEvent(sc, tag, ty, attr)) |t| return t.value_type;
     return "Str";
 }
@@ -2756,6 +2757,21 @@ test "lsp_analyze: the parameter of a typed event of a custom element (CE2) has 
     try testing.expect(std.mem.indexOf(u8, typed.contents.value, "v : _\n```\n`checked` of <x-a>, with the type of its use") != null);
     const text = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/C.boink", .text = src, .position = pointAfter(src, "s = w") })).?;
     try testing.expect(std.mem.indexOf(u8, text.contents.value, "w : Str") != null);
+}
+
+test "lsp_analyze: web-apis forms: a window path read has the type of its use; status and onsize are typed" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src = "<script lang=\"roc\">\nModel : { on : Bool, s : Str, w : F64 }\n</script>\n<main><boink:window event=\"message\" on|data.text={|t| s = t} /><boink:window event=\"keydown\" on={|k| s = k} /><boink:status of=\"online\" on={|o| on = o} /><div onsize={|z| w = z.width}></div></main>";
+    const path = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/W.boink", .text = src, .position = pointAfter(src, "s = t") })).?;
+    try testing.expect(std.mem.indexOf(u8, path.contents.value, "t : _\n```\n`data.text` of <boink:window>, with the type of its use") != null);
+    const key = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/W.boink", .text = src, .position = pointAfter(src, "s = k") })).?;
+    try testing.expect(std.mem.indexOf(u8, key.contents.value, "k : Str") != null);
+    const status = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/W.boink", .text = src, .position = pointAfter(src, "on = o") })).?;
+    try testing.expect(std.mem.indexOf(u8, status.contents.value, "o : Bool") != null);
+    const size = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/W.boink", .text = src, .position = pointAfter(src, "w = z") })).?;
+    try testing.expect(std.mem.indexOf(u8, size.contents.value, "z : Input.Size") != null);
 }
 
 test "lsp_analyze: a key handler's parameter is an Html.KeyEvent (KE1); its fields come from the schema" {

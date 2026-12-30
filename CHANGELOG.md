@@ -1,5 +1,49 @@
 ## Unreleased
 
+### Core API: grants
+
+- New core `Grant` and an optional `grants` field in `App`: the services that an app may use (`Grant.http`, `files`, `paths`, `clipboard`, `notifications`, `open_urls`, `open_files`, `processes`, `tcp`, `sqlite`, `env`, `print`, `microphone`, `camera`, `js`). `Grant.check` finds a list that is not valid, and `Grant.guard` limits a host call to the list: a call without its grant answers `not granted: Grant.NAME`. An app without `grants` can do everything, as before. [Grants](site/content/boink/grants.md).
+- Every platform (web, Blitz, DVUI, macOS, iOS, Android) checks `grants` before `init!` and stops with the reason, and refuses a host call without its grant. Opening a picked file as an SQLite database needs `Grant.files` with `Grant.sqlite`.
+- macOS: `<file-button>` and `<drop-zone>` stop an app whose grants lack `Grant.files`, an HTTP redirect to an origin that is not granted fails, and a granted `http://` origin with no App Transport Security exception is logged at the start.
+- `Os.open!` and `Os.env!` (also `pf.Desktop`) have a new error, `NotGranted`. An exhaustive `match` on their errors needs a branch for it.
+- New `Io.kind_group` and `Io.Group`: the group of an operation kind, which `Io.restrict` and `Grant.guard` share.
+### Core API: SQLite
+
+- New core `Sqlite`: `open!`, `exec!`, `query!` with typed rows, `each!` by pages, `transaction!`, `migrate!` and `close!` (kinds 220 to 226). Every host answers `NotHere` until its engine has SQLite (later steps). [SQLite](site/content/boink/sqlite.md).
+- `boink build` and `boink bundle` stop when an app with `grants` uses a service without its grant. A web build stops when the app uses `Sqlite`, `Tcp`, `Process` or `Files.remember!`, which the web does not have.
+- `boink bundle` checks `sandbox` of `MacBundle` against the grants: a needed entitlement that is not listed is an error, and a listed one that no grant needs is a warning. `Grant.processes` with `sandbox` is an error.
+
+### Core API: Os and Process
+
+- New core `Os`: `open!` opens a URL or a file in its default program, `env!` reads an environment variable, and `announce!` says a text with the screen reader (kinds 45, 47 and 188). [System calls](site/content/boink/system.md).
+- `Process` moves from the Blitz and DVUI platforms to core, with the same calls and kinds (50 to 56). `pf.Process` and the `open!` and `env!` of `pf.Desktop` pass the calls on to core. They are deprecated in 0.0.10 and go in 0.0.11.
+### Host library: TCP
+
+- New `hostlib/net` (module `hostnet`): TCP and TLS connections of the native hosts for core `Tcp`, a thread per connection, with backpressure in both directions. No host answers the `Tcp` kinds yet. The byte transports of the DVUI host move there.
+
+### Host library: SQLite
+
+- New `hostlib/sqlite` for the native hosts: on Apple it loads the system `libsqlite3.dylib` at the first open; on Linux and Windows it links the SQLite amalgamation 3.55.0 (a lazy dependency with a pinned hash). Each database has its own thread, a transaction lock, a cache of 64 statements and pages of 1000 rows or 1 MiB. The engines use it in later steps (core `Sqlite`, kinds 220 to 226). Test: `zig build hostlib-sqlite-test`. [hostlib](hostlib/README.md).
+### Templates: specs
+
+- Every template of `boink new` has a spec in `specs/`: `counter.scm` (the counter templates) and `routes.scm` (the routed templates). `boink test` runs it on the native host. [Test an app](docs/GUIDE.md#test-an-app).
+
+### Added
+
+- A `.js` or `.ts` component file of a Boink package works, in a local package and in a URL package. The site has it as `_boink/<key>-<Name>.<hash>.js`, and `boink dev` serves it at `_boink/js/<key>/<Name>.js`. Two packages can each have a file of one name. The error JS PACKAGE is removed. [GUIDE](docs/GUIDE.md#share-components-in-a-package).
+- The error JS MISSING: a template of a package imports a module that is no file of the package, at the import line.
+- The error NPM DEP: a component file of a package imports an npm package that the app did not install.
+- A template can use a component template of a package by its tag: `import charts.Bars`, then `<Bars />`. Before, boink also imported a template `Bars` beside it and stopped with NAME TAKEN.
+### boink test on Blitz and DVUI
+
+- `boink test --host=blitz` and `--host=dvui` run the specs on the spec drivers of those platforms, with no window. A spec with no `(app ...)` of the host's kind tests the app under test. [Test an app](docs/GUIDE.md#test-an-app).
+- Fixed: `boink build` of a DVUI template app that uses core `GpuDevice` waited for ever for its own stage lock.
+### macOS: files off the main thread, processes, open, environment
+
+- The engine reads and hashes a picked file, and copies it for `save_copy!`, on a background thread, so a large file no longer stops the window.
+- The `Io` kinds of `pf.Process` (50 to 56), of open (45) and of an environment variable (47) now work on macOS, with the answers that Blitz and DVUI give. The core modules `Os` and `Process` come in a later change.
+- Specs of the macOS runner: `(host-answer "file-on-disk" "")` picks a real file, and `open` requests are recorded for `expect-host`. [BOINK_SPECS](docs/BOINK_SPECS.md#613-built-the-macos-runner).
+
 ### Core API: JS effects
 
 - New in core `Js`: typed endpoints that a JS file beside the Roc module implements (`Js.call`, `Js.events`), with `ask!`, `task`, `fire!`, `listen!`, `next!`, `Js.Handle`, typed errors and fakes (`Js.faked`, `Js.faked_await`). `Io.restrict` passes them only when all six groups are true. This change adds the Roc half; the web runtime and the build check follow. [JavaScript effects](site/content/web/javascript-effects.md).
@@ -11,9 +55,21 @@
 ### macOS: App Sandbox
 
 - `MacBundle.sandbox([...])` in `Build.roc`: `boink bundle` signs the `.app` with the entitlements of the list, and the app stops at its start when its signature lost the sandbox. [Bundle](site/content/macos/bundle.md#app-sandbox).
+### Added
+
+- `boink build` of a web app whose `Build.roc` has `server` writes the server program at `.output` after the site, with `--opt=speed` or the `--server-opt=` options. `boink check` checks the server file too. [GUIDE](docs/GUIDE.md#the-site-of-a-web-build).
+- `boink dev` runs the app's own server: the `server` of `Build.roc`. boink builds it, starts it on a free port with `HOST`, `PORT`, `BOINK_WWW`, `BOINK_DEV` and the `.env` pairs, waits until it accepts connections and sends requests to it. A change builds the server again and starts it; its output comes with the prefix `server:`. Markup swap and model keep stay. [GUIDE](docs/GUIDE.md#run-a-full-stack-app-in-dev-mode).
 ### Specs: the test host of the macOS runner
 
 - New spec steps `host-answer`, `host-event` and `expect-host`, and the setup form `folder`. The macOS runner reads them; the other runners refuse them. [BOINK_SPECS](docs/BOINK_SPECS.md#613-built-the-macos-runner), [Specs](site/content/macos/specs.md).
+### Keys attributes
+
+- boink: a schema can mark an attribute as a shortcut (`check = .keys`). boink checks the text at compile time (error `KEYS`) and writes it for the host; `apple_word` is the macOS form (`mod+shift+k` is `shift+cmd+k`). No shipped element uses it yet. [Key syntax](site/content/boink/keys.md).
+### Fixed
+
+- A handler with a `ctx` that reads a value in a lambda, such as `ctx.run!(|io| save!(name, io))`, no longer captures the whole model in the task or reply. boink reads the value into a local first.
+- A record pun of a model name in a statement of a handler (`{ file, name }`) compiles.
+- `Io(Model)` in a route page or layout is a boink error that says what to write, not a type mismatch in the generated router.
 
 ### Core API: clipboard, camera and microphone, random bytes, digests
 
@@ -21,6 +77,21 @@
 - New: `Io.random_bytes!`, `Ctx.random_bytes!`, `Io.uuid!`, `Io.digest!`, `Io.to_hex`, `Io.digest_file_range!`, `Ctx.digest_file_range!` and `Http.file_part_body` (an upload of a part of a picked file).
 - Web: the clipboard, the random bytes, the digest of a part of a file and the upload of a part of a file work. [Clipboard](site/content/boink/clipboard.md).
 - `Io.restrict`: the media operations are in the `desktop` group; the waveform of a file is in `files`.
+- DVUI: the random bytes, the digest of a part of a file, `Http.file_body` and `Http.file_part_body` work (`file_body` failed before). A `Media` call says `not on DVUI`. In a shortcut, `mod` is Command on macOS and Control elsewhere.
+- Android and iOS: the clipboard of core `Clipboard` (ClipboardManager, UIPasteboard), the random bytes, the digest of a part of a picked file. `Mobile.copy!` is now `Clipboard.copy!`. The media calls answer `NotHere` ("not on Android yet", "not on iOS yet").
+- macOS: the random bytes and the digest of a part of a picked file. The clipboard and the media calls answer `NotHere` ("not on macOS yet").
+- macOS, iOS and Android: `Http.file_part_body` uploads the part of the file. The engine gives the host the line `boink-file-range` `START\tLEN` after `boink-file`. Android now uploads a picked file (`boink-file`); before, it was the network error "files: not on android".
+- The shared engine of macOS, iOS and Android (boink_engine.h): the new host callback `boink_host_clipboard`, which answers at once or later with the new entry `boink_engine_clipboard_done`.
+
+### Templates: clicks outside, observers, page state, media queries, event parts, playback binds
+
+- The handler modifier `|outside` on `onpointerdown` and `onclick`: the handler runs for a press or a click outside the element. Web and Blitz. [web events](site/content/web/events.md#clicks-outside-an-element).
+- New element events `onsize` (an `Input.Size`, CSS px) and `onvisible` (a `Bool`). Web only. `Html.size_data` reads the event data.
+- New `<boink:status of="online|visible|focused">` and `<boink:match query="...">`, each a `Bool` at mount and on each change. `<boink:media>` takes 7 more features on the web.
+- `<boink:window event="message" on|data.text={|t| ...}>` reads a part of the event and decodes it to the type of its use.
+- `<audio>` and `<video>` take `bind:paused`, `bind:time`, `bind:volume`, `bind:muted` and `bind:rate` (hole kind 15). `onloadedmetadata` gives a `Media.Info`. Breaking: it gave the event text before. [Media](site/content/boink/media.md#play-audio-and-video).
+- Each target refuses what its host cannot do, with the reason: Blitz the media binds, `onsize`, `onvisible`, `<boink:match>`, `online` and path reads; DVUI, macOS and mobile `|outside` and `<boink:match>`; macOS and mobile `<boink:status>`.
+- The web runtime does not run these forms yet. They compile and check.
 
 ### Added
 
@@ -41,6 +112,7 @@
 ### macOS
 
 - The IO pool of the DVUI host (files, picked-file reads, digests and copies, child processes), its completion queue and the shared part of its OS layer are now the host library `hostlib/io` (module `hostio`), so that the macOS engine can use them. No change for apps. `zig build hostio-test` runs their tests.
+- The `<window>` element: an app with a `<window>` has that window in place of the implicit one, with `title`, `subtitle`, `size`, `min-size`, `max-size`, `position`, `remember`, `resizable`, `title-bar`, `background`, `state`, `visible` and `edited`, and the events `onclose`, `onactivate` and `onstate` (new types `Mac.Size`, `Mac.WindowPosition`, `Mac.TitleBar`, `Mac.WindowState`, `Mac.CloseReason`). One window at a time for now. A template can have several windows at its root (boink: schema field `roots`, docs/BOINK_SCHEMA.md 31). [Windows](site/content/macos/windows.md).
 - `platforms/macos/UPSTREAM.md` names a second upstream commit, roc-native-macos `0039172` (release 0.1.0, 2026-12-28) beside `1b4142f`; a taken file's header may name either, and `scripts/macos-upstream-check.sh` fails on any other commit.
 ### Added
 
@@ -108,6 +180,7 @@
 - macOS: every app has the standard menu bar: App, File, Edit, View, Go, Window and Help, with Command-W, Command-M, Command-H, About, Services, Hide Others and full screen. Before, it had Quit, Edit and Go only. [Menu bar](site/content/macos/menus.md).
 - macOS: `tooltip` is an attribute of every element, the hover tip (`toolTip`); `Mac.tooltip` is its prop.
 - Web: a file `ports.js` (or `ports.ts`) beside `app.roc` holds the handlers of the app's outgoing ports. `boink build` and `boink dev` import it in the boot and give it to `mount`. boink checks it: a port name that the app sends and the file does not export is the error PORT HANDLER, and `boink.nav` cannot be exported. [boink:port](site/content/web/boink-port.md).
+- `boink test` runs the specs of the app after its `expect`s: each `specs/*.scm` of the app directory, on the native host (no browser). `(app "PATH")` in a spec is a path from the app directory, and a spec with no `(app ...)` tests the app under test. A golden `NAME.verdict` beside a spec is optional; `--bless` writes it. Also `--spec=GLOB`, `--no-specs`, `--specs-only` and `--host` (only `native` in this version). The native host runs on x86_64 Linux, for an app on the web platform of a Boink checkout. [GUIDE](docs/GUIDE.md#test-an-app)
 - `boink bundle app.roc`, on a Mac, builds an app of the macOS platform and writes it as `NAME.app`, with `Info.plist`, the icon, the assets, the GPU libraries of a GPU app and an ad-hoc signature, or your own with `--sign`. It does not notarize. Tested on Linux with stand-ins for `codesign`, `sips` and `iconutil`, and in CI on a Mac with the real tools. [GUIDE](docs/GUIDE.md#a-macos-app-bundle)
 - DVUI test scripts: `key NAME` on the headless host runs the `<boink:key>` shortcuts and `keydown` handlers, as in a window. Before, it knew only `key enter`, as a submit.
 - DVUI: `onrange` of a lazy list runs when the list is empty, with `start`, `end` and `len` of 0, as on the web and on Blitz.

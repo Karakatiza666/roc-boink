@@ -171,6 +171,26 @@ Mac :: [].{
 	## How a date picker shows: a field with a stepper, or the calendar of a month.
 	DateLook : [Field, Calendar]
 
+	## A window's content size in points (`<window size min-size max-size>`).
+	Size : { width : U32, height : U32 }
+
+	## Where a window opens. `System`: the first window is centred, later
+	## ones cascade. `At`: its top-left, in points from the top-left of the
+	## main screen (y goes down).
+	WindowPosition : [System, Centered, At({ x : I32, y : I32 })]
+
+	## A window's title bar. `Transparent` draws it on the window's
+	## background; `OverContent` also lets the content run under it.
+	TitleBar : [Standard, Transparent, OverContent]
+
+	## A window's state: the one it opens in (`state`), and each change by
+	## the user (`onstate`).
+	WindowState : [Normal, Minimized, Zoomed, FullScreen]
+
+	## Why the user asks to close a window (`onclose`): the close button,
+	## Mod+W or File > Close Window (`Close`), or a quit (`Quit`).
+	CloseReason : [Close, Quit]
+
 	## A modifier key of a shortcut.
 	Modifier : [Control, Option, Shift, Command]
 
@@ -1091,6 +1111,52 @@ Mac :: [].{
 			Rounded => "rounded"
 		}
 
+	## A window's size: `WIDTH HEIGHT`, in points.
+	size_word : Mac.Size -> Str
+	size_word = |look| "${look.width.to_str()} ${look.height.to_str()}"
+
+	## Where a window opens: `system`, `centered` or `at X Y`.
+	window_position_word : Mac.WindowPosition -> Str
+	window_position_word = |look|
+		match look {
+			System => "system"
+			Centered => "centered"
+			At({ x, y }) => "at ${x.to_str()} ${y.to_str()}"
+		}
+
+	## The wire word of a title bar.
+	title_bar_word : Mac.TitleBar -> Str
+	title_bar_word = |look|
+		match look {
+			Standard => "standard"
+			Transparent => "transparent"
+			OverContent => "over-content"
+		}
+
+	## The wire word of a window state.
+	window_state_word : Mac.WindowState -> Str
+	window_state_word = |look|
+		match look {
+			Normal => "normal"
+			Minimized => "minimized"
+			Zoomed => "zoomed"
+			FullScreen => "full-screen"
+		}
+
+	## The `state` event's payload, read back; an unknown word is `Normal`.
+	window_state : Str -> Mac.WindowState
+	window_state = |word|
+		match word {
+			"minimized" => Minimized
+			"zoomed" => Zoomed
+			"full-screen" => FullScreen
+			_ => Normal
+		}
+
+	## The `close` event's payload, read back: `quit`, else `Close`.
+	close_reason : Str -> Mac.CloseReason
+	close_reason = |word| if (word == "quit") Quit else Close
+
 	## The wire word of an autofill hint.
 	autofill_word : Mac.Autofill -> Str
 	autofill_word = |hint|
@@ -1504,6 +1570,20 @@ expect {
 				Fallback,
 				Failed([{ stage: Warp, line: 3, column: 12, message: "use of undeclared identifier 'x'" }, { stage: Composite, line: 0, column: 0, message: "too long" }]),
 			]
+}
+
+## A window's attributes in their grammar, and its events read back.
+expect {
+	positions = [Mac.window_position_word(System), Mac.window_position_word(Centered), Mac.window_position_word(At({ x: 40, y: -8 }))]
+	bars = [Mac.title_bar_word(Standard), Mac.title_bar_word(Transparent), Mac.title_bar_word(OverContent)]
+	states = [Normal, Minimized, Zoomed, FullScreen].map(Mac.window_state_word)
+	Mac.size_word({ width: 520, height: 640 }) == "520 640"
+		and positions == ["system", "centered", "at 40 -8"]
+		and bars == ["standard", "transparent", "over-content"]
+		and states == ["normal", "minimized", "zoomed", "full-screen"]
+		and states.map(Mac.window_state) == [Normal, Minimized, Zoomed, FullScreen]
+		and Mac.window_state("other") == Normal
+		and [Mac.close_reason("close"), Mac.close_reason("quit")] == [Close, Quit]
 }
 
 ## A text field's bezel and a dropdown's choices.

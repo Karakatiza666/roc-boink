@@ -39,6 +39,7 @@ const storage_sync = @import("storage_sync.zig");
 const workers = @import("workers.zig");
 const jobs = @import("jobs");
 const dev = @import("dev.zig");
+pub const grants = @import("grants.zig");
 const guard = tasks.guard;
 
 comptime {
@@ -348,6 +349,20 @@ export fn roc_log(s: abi.RocStr) callconv(.c) void {
     boink_host_log(0, b.ptr, b.len);
     s.decref(&HOST);
 }
+export fn roc_grants(text: abi.RocStr) callconv(.c) void {
+    grants.set(bytesOf(&text));
+    text.decref(&HOST);
+}
+export fn boink_engine_element_refused(name: [*]const u8, len: usize) callconv(.c) u32 {
+    return @intFromBool(grants.elementRefused(name[0..len]));
+}
+export fn boink_engine_redirect_allowed(url: [*]const u8, len: usize) callconv(.c) u32 {
+    return @intFromBool(grants.redirectAllowed(url[0..len]));
+}
+export fn boink_engine_granted_origins(len: *usize) callconv(.c) [*]const u8 {
+    len.* = grants.origins().len;
+    return grants.origins().ptr;
+}
 export fn roc_edit(op: abi.RocStr, nums: abi.RocStr) callconv(.c) void {
     A.addEdit(bytesOf(&op), bytesOf(&nums));
     op.decref(&HOST);
@@ -636,6 +651,13 @@ export fn boink_engine_save_done(id: u32, status: u16, where_ptr: ?[*]const u8, 
     tasks.saveDone(id, status, bytes(where_ptr, where_len));
 }
 
+/// The later answer of clipboard call `id` of `boink_host_clipboard` (main thread): 200 (a
+/// read: `text` the clipboard's text), 7 empty, 5 denied, 3 not here (`text` why). The tasks
+/// run before it returns.
+export fn boink_engine_clipboard_done(id: u32, status: u16, text_ptr: ?[*]const u8, text_len: usize) callconv(.c) void {
+    tasks.clipboardDone(id, status, bytes(text_ptr, text_len));
+}
+
 /// `Host.dev!`: the app is a dev build (`boink dev`); dev mode turns on when
 /// `BOINK_DEV_STATE` is set (`dev.zig`).
 export fn roc_dev() callconv(.c) void {
@@ -674,6 +696,7 @@ export fn boink_engine_deinit() callconv(.c) void {
     if (frames_on) frames.stop();
     tasks.deinit();
     A.deinit();
+    grants.reset();
     RENDER_OUT.deinit(heap);
     RENDER_OUT = .empty;
 }
@@ -750,13 +773,16 @@ fn testWorkers(out: [*]u64) callconv(.c) void {
 /// `await-work`: 1 a reply is waiting (then call `boink_engine_work_done`), 0 no job in
 /// flight, 2 none came within `ms` of real time.
 fn testWorkWait(ms: u64) callconv(.c) u32 {
-    // GPU answers (GPU14), then `core.Worker` jobs (hostlib/jobs), then the closures of `pf.Worker`.
+    // GPU answers (GPU14), then `core.Worker` jobs (hostlib/jobs), the closures of `pf.Worker`,
+    // then the IO pool.
     const g = tasks.gpuWaitReply(ms);
     if (g != 0) return g;
     const j = jobs.waitReply(ms);
     if (j == 1) return 1;
     const w = workers.waitReply(ms);
-    return if (w != 0) w else j;
+    if (w == 1) return 1;
+    const p = tasks.ioWaitReply(ms);
+    return if (p != 0) p else if (w != 0) w else j;
 }
 
 /// `await-frame`: 1 the GPU thread woke the host (then call `boink_engine_work_done`), 2 it
@@ -777,7 +803,15 @@ fn testFilesSim(on: u32) callconv(.c) void {
 }
 /// `files`, `drop`: a file of the spec's setup gets a handle (0: refused, 64 live).
 fn testFileAdd(n: ?[*]const u8, nn: usize, m: ?[*]const u8, mn: usize, b: ?[*]const u8, bn: usize) callconv(.c) u32 {
-    return store.addBytes(bytes(n, nn), bytes(m, mn), bytes(b, bn));
+    const name = bytes(n, nn);
+    const content = bytes(b, bn);
+    // `host-answer "file-on-disk"`: a real file, whose reads go through the IO pool.
+    if (spec_host.take("file-on-disk") != null) {
+        var buf: [1024]u8 = undefined;
+        const path = tasks.diskFile(&buf, name, content) orelse return 0;
+        return store.addPath(path, name, bytes(m, mn), content.len);
+    }
+    return store.addBytes(name, bytes(m, mn), content);
 }
 /// `expect-storage`: the value of `key` in the local store; null when there is none.
 fn testStorageGet(k: ?[*]const u8, kn: usize, len: *usize) callconv(.c) ?[*]const u8 {

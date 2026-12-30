@@ -267,7 +267,6 @@ Only the web runs JavaScript. A Blitz window, DVUI, macOS, Android and iOS show 
 
 | Limit | What to do |
 |---|---|
-| A package of templates cannot have a component file | Put the file and its use into the app |
 | A function component has no events | Call `send` and use `bind:` |
 | A template cannot call a function of a component | Put a value in the model and pass it as a prop |
 | With `Web.single`, a script in the `<body>` of `www/index.html` does not run | Write it in the `<head>` |
@@ -288,6 +287,7 @@ Only the web runs JavaScript. A Blitz window, DVUI, macOS, Android and iOS show 
 | `JS PROP` | A name is not a field name, such as `help-text`, or is there two times | Write `help_text`. Use the prop or the bind, not both |
 | `JS PROP` | A text with a hole, or a `bind:` without `{...}` | Write `name={expr}` or `bind:name={path}` |
 | `JS UNUSED` (warning) | Nothing in the file uses the tag of an `import` | Remove the `import` |
-| `JS PACKAGE` | A package of templates uses a component file | Move the file and its use to the app |
+| `JS MISSING` | A template of a package imports a module, and the package has no `.boink`, `.roc`, `.js` or `.ts` file of it | Add the file to the package, or remove the `import` |
+| `NPM DEP` | A component file of a package imports an npm package that the app did not install | Install it in the app, or add it to `npm` in `Build.roc` |
 | `ROUTE FILE` | The component file is in `routes/` | Move it to the directory of `app.roc` |
 | `JS TAG` (console) | Nothing defines the element that the file names, 5 seconds after the page has loaded | Check the name, and the script or the `import` that defines it |

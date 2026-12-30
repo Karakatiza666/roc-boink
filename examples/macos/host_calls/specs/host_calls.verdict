@@ -13,5 +13,8 @@ ok 11 click role button "Bytes"
 ok 12 expect-visible text "set 200 back 1,2,3,250 text AQID+g== bad 6 missing 7 durable 1 cleared 200 after 7"
 ok 13 expect-no-storage "r"
 ok 14 expect-no-storage "bin"
-ok 15 expect-law
-passed 15 of 15
+ok 15 files role button "Pick" "hello.txt"
+ok 16 click role button "Part"
+ok 17 expect-visible text "part 75857a45899985be4c4d941e90b6b396d6c92a4c7437aaf0bf102089fe21379d past e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+ok 18 expect-law
+passed 18 of 18

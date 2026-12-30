@@ -231,6 +231,24 @@ export fn boink_host_save(_: u32, _: [*]const u8, _: usize, _: [*]const u8, _: u
     std.process.exit(3);
 }
 
+/// The clipboard (kinds 40 and 41): a text of this host's own, empty at the start, answered at
+/// once. The last write stays until the next one, as a system clipboard does.
+var CLIPBOARD: std.ArrayList(u8) = .empty;
+var CLIPBOARD_SET = false;
+
+export fn boink_host_clipboard(_: u32, op: u32, text: [*]const u8, text_len: usize, out: *?[*]const u8, out_len: *usize) u32 {
+    if (op == 1) {
+        CLIPBOARD.clearRetainingCapacity();
+        CLIPBOARD.appendSlice(gpa, text[0..text_len]) catch oom();
+        CLIPBOARD_SET = true;
+        return 200;
+    }
+    if (!CLIPBOARD_SET) return 7;
+    out.* = CLIPBOARD.items.ptr;
+    out_len.* = CLIPBOARD.items.len;
+    return 200;
+}
+
 /// The files of the spec's setup (`file NAME TYPE TEXT`), which `files` and `drop` pick.
 const SetupFile = struct { name: []const u8, mime: []const u8, text: []const u8 };
 var SETUP_FILES: std.ArrayList(SetupFile) = .empty;
@@ -367,6 +385,13 @@ export fn boink_host_fatal(ptr: [*]const u8, len: usize) noreturn {
     put("\n");
     flushOut();
     std.process.exit(3);
+}
+
+/// An element that takes files in an app whose grants do not allow them (the Mac applier's text).
+fn refuseElement(name: []const u8) noreturn {
+    var buf: [200]u8 = undefined;
+    const message = std.fmt.bufPrint(&buf, "<{s}> needs Grant.files in the grants of the app", .{name}) catch "an element needs Grant.files";
+    boink_host_fatal(message.ptr, message.len);
 }
 
 /// Spec mode: the transcript goes to stderr, stdout has the verdict lines only.
@@ -625,6 +650,8 @@ const Sink = struct {
     /// The nodes under the pointer that listen for `hover` (handle, gen), outermost first
     /// (`pointer-move`; Hover.swift's `hovered`).
     hovered: std.ArrayList([2]u32) = .empty,
+    /// The `window` elements that opened (handle, gen): each told its opening state (`openWindows`).
+    opened: std.ArrayList([2]u32) = .empty,
     /// The pointers that are down (EV7, Pointer.swift `held`), the element that holds the pointer
     /// lock (handle, gen), and the variants of the two engine mutants (`BOINK_LINUX_MUTANT`:
     /// `click-before-action`, `capture-ignored`; scripts/spec-macos.sh).
@@ -874,6 +901,7 @@ const Sink = struct {
                 const t = s.tmpls.items[op.a] orelse std.debug.panic("sink: CLONE of template {d} before its TEMPLATE", .{op.a});
                 if (op.block == NONE) std.debug.panic("C5: CLONE at {d} has no block handle", .{op.b});
                 for (t.protos, 0..) |p, pi| {
+                    if (p.kind == ops.PROTO_ELEMENT and engine.grants.elementRefused(p.name)) refuseElement(p.name);
                     const attrs = gpa.dupe(PAttr, p.attrs) catch oom();
                     const set = gpa.alloc(bool, attrs.len) catch oom();
                     for (attrs, set) |a, *x| x.* = a.code == ops.ATTR_STATIC;
@@ -1931,6 +1959,8 @@ const Sink = struct {
     fn nameOf(s: *Sink, h: u32) []const u8 {
         const n = s.node(h);
         if (ariaLabel(n)) |name| return name;
+        // A window's name is its title (NSWindow's AXTitle), not the text of its content.
+        if (std.mem.eql(u8, n.name, "window")) return attrOf(n, "title") orelse "";
         // An element with a title that holds others is named by the title, not by their text.
         if (isTitled(n.name)) if (attrOf(n, "title")) |title| return title;
         var out: std.ArrayList(u8) = .empty;
@@ -1939,6 +1969,16 @@ const Sink = struct {
         if (attrOf(n, "title")) |title| return title;
         if (std.mem.eql(u8, n.name, "image")) return attrOf(n, "symbol") orelse "";
         return "";
+    }
+
+    /// The window's title (Applier.swift): the main window's `title` (the first `window`, in
+    /// the tree's order), else the text of the last mounted `<boink:title>`, else empty.
+    fn windowTitle(s: *Sink) []const u8 {
+        var found: std.ArrayList(u32) = .empty;
+        defer found.deinit(gpa);
+        s.findAll(0, "window", null, &found);
+        if (found.items.len > 0) if (attrOf(s.node(found.items[0]), "title")) |title| return title;
+        return if (s.titles.items.len == 0) "" else s.titles.items[s.titles.items.len - 1].text;
     }
 
     fn findAll(s: *Sink, h: u32, tag: []const u8, text: ?[]const u8, out: *std.ArrayList(u32)) void {
@@ -2415,6 +2455,23 @@ fn endLock(s: *Sink) Bad!void {
 }
 
 /// The calls the engine made in the turn that ended (`Ctx.release_pointer!`, `unlock_pointer!`).
+/// A `window` that opened in the last turn hears its opening state (`state`, else `normal`),
+/// one turn, as the Swift host sends it after the window's first layout (Windows.swift).
+fn openWindows(s: *Sink) Bad!void {
+    var found: std.ArrayList(u32) = .empty;
+    defer found.deinit(gpa);
+    s.findAll(0, "window", null, &found);
+    for (found.items) |h| {
+        const e = [2]u32{ h, s.node(h).gen };
+        const known = for (s.opened.items) |o| {
+            if (o[0] == e[0] and o[1] == e[1]) break true;
+        } else false;
+        if (known) continue;
+        s.opened.append(gpa, e) catch oom();
+        if (s.route(h, "state") != null) try send(s, h, "state", Sink.attrOf(s.node(h), "state") orelse "normal");
+    }
+}
+
 fn afterTurn(s: *Sink) Bad!void {
     while (POINTER_N > 0) {
         const c = POINTER_CALLS[0];
@@ -2443,6 +2500,7 @@ fn afterTurn(s: *Sink) Bad!void {
         if (kind == 5) try focusBySelector(s, text[0..len]);
         if (kind == 6) scrollTo(s, text[0..len]);
     }
+    try openWindows(s);
 }
 
 /// The first lazy list at or in the first element `sel` matches (`#id`, else a tag name), or NONE.
@@ -2957,6 +3015,7 @@ fn step(s: *Sink, w: []const []const u8) Bad!void {
         s.calls += boink_engine_test_calls();
         s.sync();
         try focusFirst(s);
+        try openWindows(s);
         return;
     }
     if (eq(u8, verb, "app-state")) {
@@ -3296,6 +3355,7 @@ fn roleTags(role: []const u8) ?[]const []const u8 {
     if (eq(u8, role, "separator")) return &.{"divider"};
     if (eq(u8, role, "list")) return &.{"list"};
     if (eq(u8, role, "listitem")) return &.{"row"};
+    if (eq(u8, role, "window")) return &.{"window"};
     return null;
 }
 
@@ -3572,6 +3632,7 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         s.calls += boink_engine_test_calls();
         s.sync();
         try focusFirst(s);
+        try openWindows(s);
         return;
     }
     if (eq(u8, verb, "expect-storage") or eq(u8, verb, "expect-no-storage")) {
@@ -3665,9 +3726,9 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         return expectNum("subs", s.subs, want);
     }
     if (eq(u8, verb, "expect-document-title")) {
-        // `expect-document-title "T"`: the window's title, the text of the last mounted `<boink:title>`.
+        // `expect-document-title "T"`: the main window's title (`windowTitle`).
         if (rest.len != 1 or !isQuoted(rest[0])) return error.BadStep;
-        const got: []const u8 = if (s.titles.items.len == 0) "" else s.titles.items[s.titles.items.len - 1].text;
+        const got = s.windowTitle();
         if (!eq(u8, got, rest[0][1..])) return failf("the title is \"{s}\"", .{got});
         return;
     }

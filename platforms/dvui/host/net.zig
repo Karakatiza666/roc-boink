@@ -3,7 +3,7 @@
 pub const completion = @import("hostio").completion;
 pub const http = @import("http.zig");
 pub const jar = @import("jar");
-pub const transport = @import("transport.zig");
+pub const transport = @import("hostnet").transport;
 pub const ws = @import("ws.zig");
 pub const stdio = @import("stdio.zig");
 

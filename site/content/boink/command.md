@@ -50,6 +50,7 @@ Other options go to `roc`.
 | `--locked` | all | Stops when the lock file does not fit the [npm packages](/docs/web/assets#packages-from-buildroc) of `Build.roc`. For CI |
 | `--verify-plugins` | all | Runs each plugin twice and fails when the outputs differ |
 | `--output=FILE` | `build` | Writes only the program, native or WebAssembly, not a site |
+| `--server-opt=OPTION` | `build` | A Roc option of the build of the `server` of `Build.roc`, which has `--opt=speed` else |
 | `--check` | `build` | The check build of a web app, for browser tests |
 | `--headless` | `build` | A DVUI app on its headless platform |
 | `--url-scheme=NAME` | `build` | Makes the file that registers a link scheme of a Blitz or macOS app |

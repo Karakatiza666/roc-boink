@@ -1,0 +1,15 @@
+test "File inspector: a file on disk is read off the main thread"
+ok 1 host-answer "file-on-disk" ""
+ok 2 files role button "Choose Files…" "hello.txt"
+ok 3 expect-visible text "1 file"
+ok 4 click role button "Inspect"
+ok 5 expect-visible text "Reading hello.txt"
+ok 6 await-work
+ok 7 expect-visible text "86501f780e3b0baedf53a16cae80a0defcffb5ce1bb167c09ebf9c4f2e669c87"
+ok 8 expect-visible text "hello from a fixture"
+ok 9 click role button "Save Copy…"
+ok 10 await-work
+ok 11 expect-saved "hello.txt" "hello from a fixture\n"
+ok 12 expect-visible text "Saved to hello.txt"
+ok 13 expect-law
+passed 13 of 13

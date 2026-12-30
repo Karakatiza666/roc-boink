@@ -363,6 +363,28 @@ expect 1 "The identifier \`notes\` is not a reverse DNS name" "a bad id"
 expect 1 "Build.roc:13:" "a bad id"
 [ ! -e Notes.app ] || bad "a bad id: Notes.app was written"
 
+# Grants (grants.zig): the marks of the program against `sandbox`. An app without grants (the
+# cases above) is not checked. FAKE_PROGRAM holds the marks. A service without its grant fails
+# the `boink build` that the bundle runs.
+sealed=boink:core.Grant.sealed.mark
+build_roc '.name("Granted")
+		.sandbox([Network, Camera])'
+FAKE_PROGRAM="boink:core.Grant.http.mark" run
+expect 0 "warning: no grant of the app needs Camera of \`sandbox\`" "an entitlement that no grant needs"
+case $got in *"needs Network"*) bad "a needed entitlement is warned: $got" ;; esac
+rm -rf Granted.app
+FAKE_PROGRAM="boink:core.Grant.microphone.mark" run
+expect 2 "a grant of the app needs Microphone: add it to \`sandbox\`" "a missing entitlement"
+[ ! -e Granted.app ] || bad "a missing entitlement: Granted.app was written"
+FAKE_PROGRAM="boink:core.Grant.processes.mark" run
+expect 2 "which a sandboxed app cannot have" "processes in the sandbox"
+[ ! -e Granted.app ] || bad "processes in the sandbox: Granted.app was written"
+build_roc '.name("Granted")'
+FAKE_PROGRAM="$sealed boink:core.Sqlite.open.mark" run
+expect 1 "the app uses Sqlite, but its grants have no Grant.sqlite" "a service without its grant"
+[ ! -e Granted.app ] || bad "a service without its grant: Granted.app was written"
+no_partial grants
+
 # The values of an earlier build do not stay.
 rm Build.roc
 run

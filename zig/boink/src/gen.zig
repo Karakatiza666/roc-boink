@@ -76,8 +76,8 @@ fn hasMod(at: parse.Attr, src: []const u8, word: []const u8) bool {
 }
 
 /// The words a handler takes after a bar (JF4): one mode word and the handler modifiers
-/// (EV1: `|capture` and `|lock` of a pointer handler).
-const handler_words = [_][]const u8{ "shape", "full", "prevent", "stop", "capture", "lock" };
+/// (EV1: `|capture` and `|lock` of a pointer handler; web-apis 3.9: `|outside`).
+const handler_words = [_][]const u8{ "shape", "full", "prevent", "stop", "capture", "lock", "outside" };
 
 /// The name of the custom element that `el` makes in the page; null: it makes none. The one place
 /// that says so: the rest takes the element, however the template names it.
@@ -92,29 +92,47 @@ fn customOf(sc: *const Schema, src: []const u8, el: *const parse.Element) ?*cons
     return if (elementName(src, el) != null) c else null;
 }
 
+/// The subscription of `el`, a `<boink:*>` node; null for another element or an unknown kind.
+fn subOf(sc: *const Schema, src: []const u8, el: *const parse.Element) ?*const schemam.Sub {
+    const tag = el.tag.text(src);
+    if (!std.mem.startsWith(u8, tag, "boink:")) return null;
+    return sc.sub(tag["boink:".len..]);
+}
+
+/// The subscription of `el` when it reads a part of its event (`<boink:window on|data.text>`,
+/// web-apis 3.7), else null.
+fn readingSub(sc: *const Schema, src: []const u8, el: *const parse.Element) ?*const schemam.Sub {
+    const x = subOf(sc, src, el) orelse return null;
+    return if (x.read.len > 0) x else null;
+}
+
 /// The value that a handler of a custom element reads in place of the event text: `checked` of
-/// `onsl-change|checked`, `detail.value` of `onx|detail.value`. Null: none.
+/// `onsl-change|checked`, `detail.value` of `onx|detail.value`; or the part of the event that
+/// a subscription's handler reads, `data.text` of `<boink:window on|data.text>`. Null: none.
 fn selectorOf(sc: *const Schema, src: []const u8, el: *const parse.Element, at: parse.Attr) ?parse.Span {
-    if (at.form != .on or customOf(sc, src, el) == null) return null;
+    if (at.form != .on or (customOf(sc, src, el) == null and readingSub(sc, src, el) == null)) return null;
     for (at.mods) |m| if (!has(&handler_words, m.text(src))) return m;
     return null;
 }
 
-/// `selectorOf` of the handler attribute `attr` (`onsl-change|checked|stop`) on the tag `tag`, for
-/// the language server.
+/// `selectorOf` of the handler attribute `attr` (`onsl-change|checked|stop`, `on|data.text`) on
+/// the tag `tag`, for the language server.
 pub fn selectorIn(sc: *const Schema, tag: []const u8, attr: []const u8) ?[]const u8 {
-    if (sc.custom_elements == null or !schemam.isCustomTag(tag) or !std.mem.startsWith(u8, attr, "on")) return null;
+    const reads = std.mem.startsWith(u8, tag, "boink:") and if (sc.sub(tag["boink:".len..])) |x| x.read.len > 0 else false;
+    if (!reads and (sc.custom_elements == null or !schemam.isCustomTag(tag))) return null;
+    if (!std.mem.startsWith(u8, attr, "on")) return null;
     var words = std.mem.splitScalar(u8, attr, '|');
     _ = words.first();
     while (words.next()) |w| if (w.len > 0 and !has(&handler_words, w)) return w;
     return null;
 }
 
-/// `name` is a property (`checked`, `help-text`) or a path in the event's `detail`.
-fn isSelector(name: []const u8) bool {
+/// `name` is a property (`checked`, `help-text`) or a path in the event's `detail`; with
+/// `any_root`, a path in the event (`data.text`, `target.id`: a subscription's handler).
+fn isSelector(name: []const u8, any_root: bool) bool {
     var parts = std.mem.splitScalar(u8, name, '.');
     const first = parts.first();
-    if (parts.rest().len > 0 and !std.mem.eql(u8, first, "detail")) return false;
+    if (!any_root and parts.rest().len > 0 and !std.mem.eql(u8, first, "detail")) return false;
     parts.reset();
     while (parts.next()) |p| {
         if (p.len == 0) return false;
@@ -224,7 +242,7 @@ fn refusedAttrsIn(sc: *const Schema, src: []const u8, nodes: []const parse.Node,
                     };
                     const num = std.fmt.parseInt(u32, std.mem.trim(u8, text, " \t\r\n"), 10) catch continue;
                     if (num <= over) continue;
-                } else if (r.tag.len != 1) switch (at.value) {
+                } else if (r.tag.len != 1 and !r.any_value) switch (at.value) {
                     .none, .text => {},
                     .expr, .mixed => continue,
                 };
@@ -822,6 +840,7 @@ fn checkWord(sc: *const Schema, a: Allocator, src: []const u8, el: *const parse.
     if (scopem.isComponentTag(tag) or std.mem.startsWith(u8, tag, "boink:")) return;
     const name = plainName(sc, at, src);
     const t = sc.typedOf(tag, name) orelse return;
+    if (t.check == .keys) return checkKeys(a, src, tag, t, at, diag);
     // FM3: a typed attribute with no static form (`aria-invalid` takes a `Bool`).
     if (!t.static) switch (at.value) {
         .expr => return,
@@ -852,6 +871,44 @@ fn checkWord(sc: *const Schema, a: Allocator, src: []const u8, el: *const parse.
     const hint = try didYouMean(a, t.words, word, "", "");
     const tail = if (hint.len > 0) hint else try std.fmt.allocPrint(a, " The values are {s}.", .{try schemam.listText(a, t.words, "", "")});
     return diag.report(pos, "UNKNOWN VALUE", "`{s}=\"{s}\"`: the {s} target has no `{s}` value `{s}`.{s}{s}", .{ at.name.text(src), word, sc.name, name, word, tail, if (std.mem.eql(u8, t.value, "boink_str({value})")) "" else try std.fmt.allocPrint(a, " Or a typed value in braces: `{s}={{...}}` ({s}).", .{ at.name.text(src), t.doc }) });
+}
+
+/// The value of a `keys` attribute (`Typed.check`) is one shortcut as static text.
+fn checkKeys(a: Allocator, src: []const u8, tag: []const u8, t: *const schemam.Typed, at: parse.Attr, diag: *Diag) E!void {
+    const name = at.name.text(src);
+    const text = switch (at.value) {
+        .none => "",
+        .text => |x| try decode(a, x.text(src)),
+        .expr, .mixed => return diag.report(at.name.start, "KEYS", "`{s}` of `<{s}>` is static text: `{s}=\"mod+k\"`.", .{ name, tag, name }),
+    };
+    const list = switch (try shortcutm.parseList(a, text)) {
+        .ok => |list| list,
+        .problem => |p| return failChord(a, name, tag, text, t.keys_form, p.why, at.name.start, diag),
+    };
+    if (list.len > 1) return diag.report(at.name.start, "KEYS", "`{s}=\"{s}\"` of `<{s}>` is a list: it takes one shortcut.", .{ name, text, tag });
+    if (try keysText(a, t.keys_form, list[0]) == null)
+        return failChord(a, name, tag, text, t.keys_form, .{ .unknown_key = list[0].key_word }, at.name.start, diag);
+}
+
+fn failChord(a: Allocator, name: []const u8, tag: []const u8, text: []const u8, form: schemam.KeysForm, why: shortcutm.Problem, pos: u32, diag: *Diag) E {
+    var keys: std.ArrayList([]const u8) = .empty;
+    for (std.enums.values(shortcutm.Key)) |k| {
+        const probe: shortcutm.Shortcut = .{ .mods = .empty, .key = k, .key_word = @tagName(k) };
+        if (try keysText(a, form, probe) != null) try keys.append(a, @tagName(k));
+    }
+    const hint = if (why == .unknown_key)
+        try std.fmt.allocPrint(a, "The keys are {s}.", .{try schemam.listText(a, keys.items, "", "")})
+    else
+        "Write the modifiers `mod`, `ctrl`, `cmd`, `alt` and `shift`, each one time, then one key, with `+` between (`mod+k`, `mod+shift+s`, `escape`, `page_down`).";
+    return diag.report(pos, "KEYS", "`{s}=\"{s}\"` of `<{s}>` is not a shortcut: {s}. {s}", .{ name, text, tag, try why.describe(a), hint });
+}
+
+/// The shortcut as the host of `form` reads it; null: it has no such key.
+fn keysText(a: Allocator, form: schemam.KeysForm, x: shortcutm.Shortcut) Allocator.Error!?[]const u8 {
+    return switch (form) {
+        .canonical => try x.canonical(a),
+        .apple_word => try x.appleWord(a),
+    };
 }
 
 /// Digits, with an optional `.` part (`std.fmt.parseFloat` adds some KB to boink).
@@ -954,18 +1011,28 @@ fn checkMod(sc: *const Schema, a: Allocator, src: []const u8, el: *const parse.E
     const name = at.name.text(src);
     // The words: each is known, one mode word, each handler modifier once.
     const selector = selectorOf(sc, src, el, at);
+    const sub_ = if (selector != null) readingSub(sc, src, el) else subOf(sc, src, el);
     var mode_seen = false;
     for (at.mods, 0..) |m, k| {
         const w = m.text(src);
         const bar = m.start - 1;
         if (selector) |sel| if (!has(&handler_words, w)) {
             if (m.start != sel.start) return diag.report(bar, "MODIFIER", "`{s}`: a handler reads one value, `|{s}` or `|{s}`.", .{ name, sel.text(src), w });
-            if (!isSelector(w)) return diag.report(bar, "MODIFIER", "`{s}`: `|{s}` is no value of a custom element: write a property (`|checked`) or a path in the event's detail (`|detail.value`).", .{ name, w });
+            if (sub_) |_| {
+                if (!isSelector(w, true)) return diag.report(bar, "MODIFIER", "`{s}`: `|{s}` is no path in the event: write names split by dots (`|data.text`, `|target.id`).", .{ name, w });
+                continue;
+            }
+            if (!isSelector(w, false)) return diag.report(bar, "MODIFIER", "`{s}`: `|{s}` is no value of a custom element: write a property (`|checked`) or a path in the event's detail (`|detail.value`).", .{ name, w });
             continue;
+        };
+        // web-apis 3.7: a path read on a subscription whose target reads no part of its event.
+        if (sub_) |x| if (!has(&handler_words, w) and !std.mem.eql(u8, w, "quiet") and at.arg.start == at.arg.end) {
+            if (x.no_read.len > 0) return diag.report(bar, "MODIFIER", "`{s}`: `|{s}` reads a part of the event, and the {s} target cannot: {s}. Remove `|{s}`.", .{ name, w, sc.name, x.no_read, w });
+            if (x.event == .arg) return diag.report(bar, "MODIFIER", "`{s}`: `|{s}` reads a part of the event, and the {s} target gives the handler of `<{s}>` the event text only. Remove `|{s}`.", .{ name, w, sc.name, tag, w });
         };
         // `|quiet` warned in boink 0.13.0 and is an error since 0.14.0 (W7).
         if (std.mem.eql(u8, w, "quiet")) return diag.report(bar, "QUIET IS GONE", "`|quiet` is gone (boink 0.14.0): the labels say what the handler writes (an item field is `xs[].f`), and the mode is inferred. Remove `|quiet` (docs/BOINK_WRITES.md 3.7).", .{});
-        if (!has(&handler_words, w)) return diag.report(bar, "MODIFIER", "Unknown modifier `|{s}`: the modifiers of a handler are `|shape`, `|full`, `|prevent`, `|stop`, `|capture` and `|lock`.{s}{s}", .{ w, try didYouMean(a, &handler_words, w, "|", ""), if (kindOf(sc, at) == .on and elementName(src, el) != null) " A value of a custom element (`|checked`, `|detail.<path>`) is for the web." else "" });
+        if (!has(&handler_words, w)) return diag.report(bar, "MODIFIER", "Unknown modifier `|{s}`: the modifiers of a handler are `|shape`, `|full`, `|prevent`, `|stop`, `|capture`, `|lock` and `|outside`.{s}{s}", .{ w, try didYouMean(a, &handler_words, w, "|", ""), if (kindOf(sc, at) == .on and elementName(src, el) != null) " A value of a custom element (`|checked`, `|detail.<path>`) is for the web." else "" });
         if (std.mem.eql(u8, w, "shape") or std.mem.eql(u8, w, "full")) {
             if (mode_seen) return diag.report(bar, "MODIFIER", "`{s}`: a handler takes one mode modifier, `|shape` or `|full`.", .{name});
             mode_seen = true;
@@ -985,7 +1052,7 @@ fn checkMod(sc: *const Schema, a: Allocator, src: []const u8, el: *const parse.E
         if (at.arg.start == at.arg.end) {
             // `on` alone on an element that is not a subscription: its error is the lowering's.
             if (!std.mem.startsWith(u8, tag, "boink:")) return;
-            return diag.report(bar, "MODIFIER", "`{s}`: the handler of a subscription takes no `|prevent`, `|stop`, `|capture` or `|lock`. For a key, `Html.keyboard` has its own `prevent`.", .{name});
+            return diag.report(bar, "MODIFIER", "`{s}`: the handler of a subscription takes no `|prevent`, `|stop`, `|capture`, `|lock` or `|outside`. For a key, `Html.keyboard` has its own `prevent`.", .{name});
         }
         if (!has(sc.handler_mods, w)) return diag.report(bar, "MODIFIER", "`{s}`: the {s} target cannot honor `|{s}`: {s}. Remove `|{s}`.", .{ name, sc.name, w, sc.handlerModDoc(w), w });
         // EV1: `|capture` and `|lock` only on the events of `handler_mods_on` (`onpointerdown`).
@@ -1600,7 +1667,7 @@ const AtSite = struct { ctx: usize, close: usize, arg: usize, end: usize, helper
 /// 64 of the `On`, op `n` bits 4 and 8.
 /// `capture`, `samples`, `lock` (EV1): `|capture`, a handler that reads the samples of a
 /// move (schema `when_read`), `|lock`: mode bits 128, 256 and 512, op `n` bits 16, 32, 64.
-const HRef = struct { event: []const u8, mode: u8, idx: u32, with: bool, deps: u64 = ALL_FIELDS, drop_self: bool = false, arms: []const u8 = "", writers: []const u8 = "", prevent: bool = false, stop: bool = false, capture: bool = false, samples: bool = false, lock: bool = false };
+const HRef = struct { event: []const u8, mode: u8, idx: u32, with: bool, deps: u64 = ALL_FIELDS, drop_self: bool = false, arms: []const u8 = "", writers: []const u8 = "", prevent: bool = false, stop: bool = false, capture: bool = false, samples: bool = false, lock: bool = false, outside: bool = false };
 
 /// A read or write set with every field (also: more than 64 fields, or unknown).
 const ALL_FIELDS: u64 = 0xFFFF_FFFF_FFFF_FFFF;
@@ -2449,8 +2516,10 @@ pub const Gen = struct {
         return if (g.isField(f)) f else null;
     }
 
+    /// The import lines `im` (a schema entry can need two: `import core.Bind\nimport core.Media`).
     fn addImport(g: *Gen, im: []const u8) !void {
-        if (!inList(g.imports.items, im)) try g.imports.append(g.a, im);
+        var lines = std.mem.splitScalar(u8, im, '\n');
+        while (lines.next()) |line| if (!inList(g.imports.items, line)) try g.imports.append(g.a, line);
     }
 
     // ---- usage of the generated parameters, per table ----
@@ -4062,7 +4131,7 @@ pub const Gen = struct {
         const name = at.arg.text(g.src);
         const kind = if (try g.bindType(at)) |t| t.kind else null;
         const c = customOf(g.opts.schema, g.src, el) orelse return g.opts.schema.bindOfType(tag, name, try g.statics(el), kind);
-        if (c.isAttribute(name) or !isSelector(name) or std.mem.indexOfScalar(u8, name, '.') != null) return null;
+        if (c.isAttribute(name) or !isSelector(name, false) or std.mem.indexOfScalar(u8, name, '.') != null) return null;
         try g.addImport(c.import);
         const b = try g.a.create(schemam.Bind);
         b.* = c.bindFor(kind).*;
@@ -9224,6 +9293,8 @@ pub const Gen = struct {
             .any => {},
             .int => _ = std.fmt.parseInt(u64, arg.?, 10) catch
                 return g.fail(el.open, "SUBSCRIPTION", "`{s}` of `<{s}>` is a whole number of {s}.", .{ arg_name.?, tag, sub.unit }),
+            .media_query => if (!balancedQuery(arg.?))
+                return g.fail(el.open, "SUBSCRIPTION", "`{s}` of `<{s}>` is a media query with balanced parentheses: `{s}=\"(min-width: 40rem)\"`.", .{ arg_name.?, tag, arg_name.? }),
             .words => {
                 // `prefers-color-scheme\ndark\nlight`: the word, then its values.
                 const f = for (sub.words) |f| {
@@ -9231,6 +9302,8 @@ pub const Gen = struct {
                 } else {
                     var names: std.ArrayList([]const u8) = .empty;
                     for (sub.words) |x| try names.append(g.a, x.name);
+                    for (sub.refused_words) |r| if (std.mem.eql(u8, r.name, arg.?))
+                        return g.fail(el.open, "SUBSCRIPTION", "`{s}=\"{s}\"` of `<{s}>`: {s}. The {s} target takes {s}.", .{ arg_name.?, arg.?, tag, r.doc, g.opts.schema.name, try g.orList(names.items) });
                     return g.fail(el.open, "SUBSCRIPTION", "`{s}` of `<{s}>` is {s}, not `{s}`.", .{ arg_name.?, tag, try g.orList(names.items), arg.? });
                 };
                 var full: std.ArrayList(u8) = .empty;
@@ -9243,12 +9316,29 @@ pub const Gen = struct {
             },
         }
         try g.checkHandlerValue(at, el);
+        // web-apis 3.7: a path read (`on|data.text`) goes in the argument, `EVENT|PATH`.
+        if (selectorOf(sc, g.src, el, at.*)) |path| arg = try g.print("{s}|{s}", .{ arg.?, path.text(g.src) });
         // The op's kind.
         const kind = sub.kind;
         // The event the host gives the handler: the argument (a port name, a window event), else the kind.
         const event = if (sub.event == .arg) arg.? else kind;
         const h = try g.handler(at, el, event, sub.value, null, .{});
         return .{ .sub = .{ .kind = kind, .arg = try g.strLit(arg orelse ""), .on = h, .key = null } };
+    }
+
+    /// A media query (`<boink:match query>`): not empty, and each `(` has its `)` after it.
+    fn balancedQuery(q: []const u8) bool {
+        if (std.mem.trim(u8, q, " \t\r\n").len == 0) return false;
+        var depth: usize = 0;
+        for (q) |c| switch (c) {
+            '(' => depth += 1,
+            ')' => {
+                if (depth == 0) return false;
+                depth -= 1;
+            },
+            else => {},
+        };
+        return depth == 0;
     }
 
     /// `el` is a `<boink:effect>`.
@@ -10237,7 +10327,7 @@ pub const Gen = struct {
                 ls = @intCast(nl + 1);
                 scan = ls;
             }
-            const pre = if (isPun(c, u.start)) try g.print("{s}: {s}", .{ u.name, g.arg_names.module }) else g.arg_names.module;
+            const pre = if (isPun(c.toks, u.start)) try g.print("{s}: {s}", .{ u.name, g.arg_names.module }) else g.arg_names.module;
             try ins.append(g.a, .{ .at = u.start, .line = line, .col = u.start - ls + 1, .text = pre });
         }
     }
@@ -13003,7 +13093,7 @@ pub const Gen = struct {
             const pre = if (k == .module_item) g.arg_names.module else "";
             const rep = rep_[pre.len..];
             // A record pun `{ zz: 1, q }` names the field too: `{ zz: 1, q: <read> }` (PN1).
-            if (isPun(c, u.start)) try b.f(g.a, "{s}: ", .{u.name});
+            if (isPun(c.toks, u.start)) try b.f(g.a, "{s}: ", .{u.name});
             try b.s(g.a, pre);
             // The read maps to the name it stands for.
             if (c.srcAt(u.start)) |at| try b.runs.append(g.a, .{ .at = @intCast(b.text.items.len), .src = at, .len = @intCast(@min(rep.len, u.name.len)) });
@@ -13017,23 +13107,23 @@ pub const Gen = struct {
     /// The name at `at` is a record pun: a field of a record literal (`{` or `,` before it,
     /// `}` or `,` after it, and `{` the bracket around it), which names a field and its value.
     /// `{ q }` with no comma is a block that gives `q`, not a pun.
-    fn isPun(c: Code, at: u32) bool {
-        const i = for (c.toks, 0..) |t, k| {
+    fn isPun(toks: []const lex.Tok, at: u32) bool {
+        const i = for (toks, 0..) |t, k| {
             if (t.start == at) break k;
         } else return false;
-        if (i == 0 or i + 1 >= c.toks.len) return false;
-        const before = c.toks[i - 1].kind;
-        const after = c.toks[i + 1].kind;
+        if (i == 0 or i + 1 >= toks.len) return false;
+        const before = toks[i - 1].kind;
+        const after = toks[i + 1].kind;
         if (!(before == .lbrace or before == .comma) or !(after == .rbrace or after == .comma)) return false;
         if (before == .lbrace and after == .rbrace) return false;
         var depth: usize = 0;
         var k = i;
         while (k > 0) {
             k -= 1;
-            switch (c.toks[k].kind) {
+            switch (toks[k].kind) {
                 .rparen, .rbrack, .rbrace => depth += 1,
                 .lparen, .lbrack, .lbrace => {
-                    if (depth == 0) return c.toks[k].kind == .lbrace;
+                    if (depth == 0) return toks[k].kind == .lbrace;
                     depth -= 1;
                 },
                 else => {},
@@ -13223,7 +13313,9 @@ pub const Gen = struct {
         }
     };
 
-    fn splice(g: *Gen, body: *const Body, o: *Buf, reports: bool) E!void {
+    /// `with`: the act has the `Ctx`, so a lambda of the body can be kept past the act (a
+    /// reply or a task).
+    fn splice(g: *Gen, body: *const Body, o: *Buf, reports: bool, with: bool) E!void {
         const tk = body.toks;
         const buf = body.buf;
         const use_at = try g.a.alloc(?u32, tk.len);
@@ -13238,7 +13330,8 @@ pub const Gen = struct {
         const leaf_at = try g.a.alloc(?u32, tk.len);
         @memset(leaf_at, null);
         for (body.leaves, 0..) |lf, k| leaf_at[lf.first] = @intCast(k);
-        // `{@const}` reads outside the leaves, before their statements.
+        // `{@const}` reads outside the leaves, before their statements; with a `Ctx`, the
+        // reads in lambdas too.
         const pre = try g.a.alloc(Hoist, tk.len);
         @memset(pre, .{});
         // EF4c: the reads of a task body, before its first statement.
@@ -13258,8 +13351,13 @@ pub const Gen = struct {
                     if (!in_at) _ = try g.readPathOf(body.uses[u], k, &pre[0]);
                     continue;
                 }
-                if (k != .const_) continue;
-                _ = try g.readOf(body.uses[u].name, k, true, &pre[body.hoist[j]]);
+                if (k == .const_) {
+                    _ = try g.readOf(body.uses[u].name, k, true, &pre[body.hoist[j]]);
+                } else if (with and body.uses[u].in_lambda) {
+                    // A lambda that reads `$boink_m` captures the whole model, so a pending
+                    // reply or task would hold it and the next write would copy (5.8 rule 1).
+                    _ = try g.readPathOf(body.uses[u], k, &pre[body.hoist[j]]);
+                }
             }
         }
         var s: Splice = .{ .g = g, .body = body, .o = o, .prev_end = @min(body.start, tk[0].start) };
@@ -13353,13 +13451,16 @@ pub const Gen = struct {
                 // A `{@const}` (or a payload) outside the leaves was read before its statement,
                 // into `pre` (MH1): the same local, not a fresh one that no line binds.
                 var h: Hoist = .{};
-                const hp = if (body.bind_start) &pre[0] else if (k == .const_) &pre[body.hoist[i]] else &h;
-                const rep = if (body.bind_start) try g.readPathOf(body.uses[u], k, hp) else try g.readOf(body.uses[u].name, k, false, hp);
+                const by_path = body.bind_start or (with and body.uses[u].in_lambda and k != .const_);
+                const hp = if (body.bind_start) &pre[0] else if (by_path or k == .const_) &pre[body.hoist[i]] else &h;
+                const rep = if (by_path) try g.readPathOf(body.uses[u], k, hp) else try g.readOf(body.uses[u].name, k, false, hp);
+                // A record pun names the field too, as in `subst` (PN1).
+                if (isPun(tk, t.start)) try s.line.f(g.a, "{s}: ", .{body.uses[u].name});
                 if (body.srcAt(t.start)) |sp| try s.line.runs.append(g.a, .{ .at = @intCast(s.line.text.items.len), .src = sp, .len = @intCast(@min(rep.len, t.end - t.start)) });
                 try s.line.s(g.a, rep);
                 s.span = t.start + @as(u32, @intCast(body.uses[u].name.len));
                 // EF4d: the local stands for the field path too; go past its tokens.
-                const steps = if (body.bind_start and !(k == .arg and !hp.args)) pathSteps(k, body.uses[u]).len else 0;
+                const steps = if (by_path and !(k == .arg and !hp.args)) pathSteps(k, body.uses[u]).len else 0;
                 if (steps > 0) {
                     const last = tk[i + 2 * steps];
                     s.span = last.end;
@@ -13418,7 +13519,7 @@ pub const Gen = struct {
             for (body.leaves) |lf| for (try g.renderLeaf(lf, body.uses)) |l| try blk.lines.append(g.a, l);
         } else {
             var o: Buf = .{};
-            try g.splice(body, &o, reports);
+            try g.splice(body, &o, reports, with);
             try blk.lines.append(g.a, o);
         }
         // The handler's parameter, when the body reads it: `e = ev` (a subscription's value of `ev`).
@@ -13480,6 +13581,11 @@ pub const Gen = struct {
         if (selectorOf(g.opts.schema, g.src, el, at.*) == null) return "";
         const name = at.param.?.text(g.src);
         for (at.value.expr.toks) |t| if (isWord(g.src, t, name)) {
+            // web-apis 3.7: a part of a subscription's event (`<boink:window on|data.text>`).
+            if (readingSub(g.opts.schema, g.src, el)) |x| {
+                try g.addImport(x.read_import);
+                return x.read;
+            }
             const c = customOf(g.opts.schema, g.src, el).?;
             try g.addImport(c.import);
             return c.read;
@@ -14178,7 +14284,8 @@ pub const Gen = struct {
         const read: []const u8 = if (sends != null) "" else if (at_) |at| try g.readExpr(at, el) else "";
         const logs = read.len > 0 or sends != null;
         if (pre) |pa| try g.pushParam(pa, "", false);
-        if (at_) |at| try g.pushParam(at, value orelse if (typed) |t| t.value else if (read.len > 0) js_value else "", false);
+        // A subscription's path read (`on|data.text`) has a `value` (the event text) and a `read`: the read wins.
+        if (at_) |at| try g.pushParam(at, if (read.len > 0) js_value else value orelse if (typed) |t| t.value else "", false);
         // A body boink made with the `Ctx` (the focus effect of a form) names it `boink_c`.
         if (at_ == null and syn.ctx) try g.scope.append(g.a, .{ .name = syn_ctx, .kind = .{ .ctx = if (g.component or g.at_top) null else g.innermostEach() } });
         defer g.scope.shrinkRetainingCapacity(before);
@@ -14272,10 +14379,12 @@ pub const Gen = struct {
         const stop = if (at_) |at| hasMod(at.*, g.src, "stop") else false;
         const capture = if (at_) |at| hasMod(at.*, g.src, "capture") else false;
         const lock = if (at_) |at| hasMod(at.*, g.src, "lock") else false;
+        const outside = if (at_) |at| hasMod(at.*, g.src, "outside") else false;
         if (prevent) what = try g.print("{s}, prevent", .{what});
         if (stop) what = try g.print("{s}, stop", .{what});
         if (capture) what = try g.print("{s}, capture", .{what});
         if (lock) what = try g.print("{s}, lock", .{what});
+        if (outside) what = try g.print("{s}, outside", .{what});
         if (samples) what = try g.print("{s}, samples", .{what});
         // The event with its labels: `click =rows next_id seed`.
         var ev = event;
@@ -14311,7 +14420,7 @@ pub const Gen = struct {
             try g.addImport("import core.Ctx");
             const idx = try g.addArm(&g.acts_with, false, pos, what, blk.lines.items, blk.result);
             if (mode != 0 and g.component) g.acts_with.items[idx].modes = try g.bindModes(deps);
-            return .{ .event = ev, .mode = mode, .idx = idx, .with = true, .deps = deps, .drop_self = drop_self, .arms = arms orelse "", .writers = ats.tokens, .prevent = prevent, .stop = stop, .capture = capture, .samples = samples, .lock = lock };
+            return .{ .event = ev, .mode = mode, .idx = idx, .with = true, .deps = deps, .drop_self = drop_self, .arms = arms orelse "", .writers = ats.tokens, .prevent = prevent, .stop = stop, .capture = capture, .samples = samples, .lock = lock, .outside = outside };
         }
         const idx = try g.addArm(&g.acts, false, pos, what, blk.lines.items, blk.result);
         if (mode != 0) g.acts.items[idx].modes = try g.bindModes(deps);
@@ -14320,7 +14429,7 @@ pub const Gen = struct {
             g.acts.items[idx].pair = g.act_guard;
             g.acts_mask = true;
         }
-        return .{ .event = ev, .mode = mode, .idx = idx, .with = false, .deps = deps, .drop_self = drop_self, .arms = arms orelse "", .prevent = prevent, .stop = stop, .capture = capture, .samples = samples, .lock = lock };
+        return .{ .event = ev, .mode = mode, .idx = idx, .with = false, .deps = deps, .drop_self = drop_self, .arms = arms orelse "", .prevent = prevent, .stop = stop, .capture = capture, .samples = samples, .lock = lock, .outside = outside };
     }
 
     /// `xs = xs.op(args)` with `xs` a model field and `op` an edit, or `xs = []`; null for
@@ -14668,8 +14777,8 @@ pub const Gen = struct {
     fn hrefEvent(g: *Gen, h: HRef, event: []const u8) ![]const u8 {
         const mode = h.mode | @as(u8, if (h.drop_self) 8 else 0);
         // The handler modifiers (JF4): mode bits 32 (prevent) and 64 (stop); EV1: 128
-        // (capture), 256 (samples) and 512 (lock).
-        const flags = @as(u16, if (h.prevent) 32 else 0) | @as(u16, if (h.stop) 64 else 0) | @as(u16, if (h.capture) 128 else 0) | @as(u16, if (h.samples) 256 else 0) | @as(u16, if (h.lock) 512 else 0);
+        // (capture), 256 (samples) and 512 (lock); web-apis 3.9: 1024 (outside).
+        const flags = @as(u16, if (h.prevent) 32 else 0) | @as(u16, if (h.stop) 64 else 0) | @as(u16, if (h.capture) 128 else 0) | @as(u16, if (h.samples) 256 else 0) | @as(u16, if (h.lock) 512 else 0) | @as(u16, if (h.outside) 1024 else 0);
         // In a component (AW6.3) the mode is masked by the `modes` of the bindable props the
         // handler writes (CB1, `bindModes`, a `U8`); mode 0 needs no mask. The modifiers are
         // not write modes: they go past the mask.
@@ -15091,7 +15200,7 @@ pub const Gen = struct {
                     };
                     switch (at.value) {
                         .none => try out.append(g.a, .{ .static = .{ .name = name, .lit = "\"\"" } }),
-                        .text => |t| try out.append(g.a, .{ .static = .{ .name = name, .lit = try g.strLit(try decode(g.a, t.text(g.src))) } }),
+                        .text => |t| try out.append(g.a, .{ .static = .{ .name = name, .lit = try g.strLit(try g.staticText(tag, plainName(sc, at.*, g.src), try decode(g.a, t.text(g.src)))) } }),
                         .expr => |e| {
                             // A `bind:` entry reads it as `{attr}` (16.9): not a DOM attribute.
                             if (try g.bindReads(el, name)) continue;
@@ -15149,6 +15258,14 @@ pub const Gen = struct {
             }
         }
         return out.toOwnedSlice(g.a);
+    }
+
+    /// The static text of `name` on `tag` as the host reads it: a `keys` attribute in its
+    /// form. `checkKeys` refused each text that is no shortcut.
+    fn staticText(g: *Gen, tag: []const u8, name: []const u8, text: []const u8) E![]const u8 {
+        const t = g.opts.schema.typedOf(tag, name) orelse return text;
+        if (t.check != .keys) return text;
+        return (try keysText(g.a, t.keys_form, shortcutm.parse(text).ok)).?;
     }
 
     /// The value `name={e}` of the custom element `el`: the hole `.name`, whose text the runtime
@@ -17090,7 +17207,7 @@ pub const Gen = struct {
             if (!inList(imports.items, im)) try imports.append(a, im);
         };
         if (g.awaits.items.len > 0) for ([_][]const u8{ "import core.Ctx", "import core.Io" }) |im| if (!inList(imports.items, im)) try imports.append(a, im);
-        for (g.imports.items) |im| if (!inList(imports.items, im)) try imports.append(a, im);
+        for (g.imports.items) |im| if (!inList(imports.items, im) and !importsFromPackage(imports.items, im)) try imports.append(a, im);
         // The op list names `Ctx` and `Template`; the view lowering writes none (step DL).
         if (!g.viewLowering()) for ([_][]const u8{ "import core.Ctx", "import core.Template" }) |im| if (!inList(imports.items, im)) try imports.append(a, im);
         try checkImportNames(g.opts.module, imports.items, g.src, g.diag);
@@ -17747,8 +17864,8 @@ pub const Gen = struct {
     fn handlerSpec(g: *Gen, h: HRef, c: u32, a: []const u8, b: []const u8) ![]const u8 {
         if (h.with) g.op_cx = true;
         // `n`: 1 drop self, 4 prevent, 8 stop (JF4), 16 capture, 32 samples,
-        // 64 lock (EV1); the mode bits above 7 over 8.
-        const n = @as(u64, if (h.drop_self) 1 else 0) | @as(u64, if (h.prevent) 4 else 0) | @as(u64, if (h.stop) 8 else 0) | @as(u64, if (h.capture) 16 else 0) | @as(u64, if (h.samples) 32 else 0) | @as(u64, if (h.lock) 64 else 0);
+        // 64 lock (EV1), 128 outside (web-apis 3.9); the mode bits above 7 over 8.
+        const n = @as(u64, if (h.drop_self) 1 else 0) | @as(u64, if (h.prevent) 4 else 0) | @as(u64, if (h.stop) 8 else 0) | @as(u64, if (h.capture) 16 else 0) | @as(u64, if (h.samples) 32 else 0) | @as(u64, if (h.lock) 64 else 0) | @as(u64, if (h.outside) 128 else 0);
         return g.spec(c, n, a, b, h.idx, if (h.with) 1 else 0);
     }
 
@@ -18443,7 +18560,7 @@ pub const Gen = struct {
         // IT2: a reader mark is in `n` (`itMark`); with no derive, `n` 0 makes less code.
         const it_n = if (g.it_derives.items.len > 0) "boink_o.n" else "0";
         if (mainArms(g.texts.items) > 0) {
-            try o.ln(a, 2, try g.print("3 | 5 | 11 | 12 | 13 | 14 => {{ code: boink_code, n: {s}, a: boink_o.a, b: boink_o.b, text: {s}, keys: boink_st.keys, act: boink_st.act, branch: boink_st.branch }}", .{ it_n, tb }));
+            try o.ln(a, 2, try g.print("3 | 5 | 11 | 12 | 13 | 14 | 15 => {{ code: boink_code, n: {s}, a: boink_o.a, b: boink_o.b, text: {s}, keys: boink_st.keys, act: boink_st.act, branch: boink_st.branch }}", .{ it_n, tb }));
         }
         if (mainArms(g.keys.items) > 0) {
             const kb = try g.print("boink_kb({s}boink_o.i{s})", .{ sp, lp });
@@ -19299,6 +19416,20 @@ fn checkModuleName(module: []const u8, diag: *Diag) E!void {
     return diag.report(0, "NAME TAKEN", "The name `{s}` is taken: it is {s}, so no template can be `{s}.boink`. Rename the file, for example to `{s}View.boink`.", .{ module, what, module, module });
 }
 
+/// `import Chart`, of the use `<Chart>`, where the script has `import charts.Chart`: the template is
+/// the package's (web-tooling 3.2.3), and the module name in the code is the same.
+fn importsFromPackage(imports: []const []const u8, im: []const u8) bool {
+    const name = im["import ".len..];
+    if (std.mem.indexOfScalar(u8, name, '.') != null) return false;
+    for (imports) |other| {
+        if (!std.mem.startsWith(u8, other, "import ")) continue;
+        const path = std.mem.trim(u8, other["import ".len..], " \t");
+        const dot = std.mem.lastIndexOfScalar(u8, path, '.') orelse continue;
+        if (std.mem.eql(u8, path[dot + 1 ..], name)) return true;
+    }
+    return false;
+}
+
 /// A generated module cannot import two modules of one name: the template's own or one beside
 /// it (`import Form`), and the one of a package that the module needs (`import core.Form`).
 fn checkImportNames(module: []const u8, imports: []const []const u8, src: []const u8, diag: *Diag) E!void {
@@ -19489,9 +19620,13 @@ fn compileOnce(a: Allocator, src0: []const u8, opts: Options, diag: *Diag) E!Out
         if (n.* == .snippet) continue;
         try roots.append(a, n);
     }
-    if (roots.items.len != 1) return diag.report(if (roots.items.len > 1) nodeStart(roots.items[1].*) else 0, "ONE ROOT", "The markup must have one root element (version 1).", .{});
-    const root_nodes = try a.alloc(parse.Node, 1);
-    root_nodes[0] = roots.items[0].*;
+    // Several roots: the top-level elements of an app template (`roots`, docs/BOINK_SCHEMA.md
+    // 31), lowered as the children of the implicit root element.
+    const top = if (roots.items.len > 1 and !g.component and opts.route == null) opts.schema.roots else null;
+    if (roots.items.len == 0 or (roots.items.len > 1 and top == null)) return diag.report(if (roots.items.len > 1) nodeStart(roots.items[1].*) else 0, "ONE ROOT", "The markup must have one root element (version 1).", .{});
+    if (top) |x| try checkTopLevel(x, src, roots.items, diag);
+    const root_nodes = try a.alloc(parse.Node, roots.items.len);
+    for (roots.items, root_nodes) |r, *n| n.* = r.*;
     g.tree = file.nodes;
     if (diag.tail.items.len > 0 and opts.explain != .none) {
         var ups: parse.Parser = .{ .src = src0, .gpa = a, .diag = diag, .schema = opts.schema };
@@ -19514,6 +19649,9 @@ fn compileOnce(a: Allocator, src0: []const u8, opts: Options, diag: *Diag) E!Out
         try g.srBody(b, true, false);
         try g.srRootFns(0);
         break :blk try a.dupe(VNode, &.{g.sr_bodies.items[b].tree});
+    } else if (top) |x| blk: {
+        const kids = try g.lower(root_nodes, false);
+        break :blk try a.dupe(VNode, &.{.{ .el = .{ .tag = x.tag, .attrs = &.{}, .kids = kids } }});
     } else blk: {
         const nodes = try g.lower(root_nodes, false);
         // A template of head tags or a static title only, in a build that leaves them out: an
@@ -19550,6 +19688,48 @@ fn compileOnce(a: Allocator, src0: []const u8, opts: Options, diag: *Diag) E!Out
     var out = try g.emit(root, file.scripts, infos.items);
     out.route = route_fns;
     return out;
+}
+
+/// The several root nodes of an app template: each element among them, seen through blocks,
+/// is a top-level element of `x` or a `<boink:...>` node; else the error ONE ROOT at it.
+fn checkTopLevel(x: schemam.Roots, src: []const u8, nodes: []const *const parse.Node, diag: *Diag) E!void {
+    for (nodes) |n| try topLevelIn(x, src, n, diag);
+}
+
+/// `` `<a>` ``, `` `<a>` or `<b>` ``, `` `<a>`, `<b>` or `<c>` ``.
+fn tagChoice(a: Allocator, tags: []const []const u8) E![]const u8 {
+    var o: std.ArrayList(u8) = .empty;
+    for (tags, 0..) |t, k| try o.print(a, "{s}`<{s}>`", .{ if (k == 0) "" else if (k + 1 == tags.len) " or " else ", ", t });
+    return o.items;
+}
+
+fn topLevelIn(x: schemam.Roots, src: []const u8, n: *const parse.Node, diag: *Diag) E!void {
+    switch (n.*) {
+        .element => |el| {
+            const tag = el.tag.text(src);
+            if (std.mem.startsWith(u8, tag, "boink:") or inList(x.tags, tag)) return;
+            return diag.report(el.tag.start, "ONE ROOT", "The markup has several root nodes, and `<{s}>` is one of them. {s} Put it in {s}, or put all the nodes in one element.", .{ tag, x.doc, try tagChoice(diag.gpa, x.tags) });
+        },
+        .text => |t| if (!Gen.isWs(t.text(src))) return diag.report(t.start + @as(u32, @intCast(t.text(src).len - std.mem.trimStart(u8, t.text(src), " \t\r\n").len)), "ONE ROOT", "The markup has several root nodes, and text is one of them. {s}", .{x.doc}),
+        .expr => |e| return diag.report(e.span.start, "ONE ROOT", "The markup has several root nodes, and a text hole is one of them. {s}", .{x.doc}),
+        .if_ => |b| {
+            for (b.arms) |arm| for (arm.body) |*k| try topLevelIn(x, src, k, diag);
+            if (b.else_) |e| for (e) |*k| try topLevelIn(x, src, k, diag);
+        },
+        .each => |b| {
+            for (b.body) |*k| try topLevelIn(x, src, k, diag);
+            if (b.else_) |e| for (e) |*k| try topLevelIn(x, src, k, diag);
+        },
+        .key => |b| for (b.body) |*k| try topLevelIn(x, src, k, diag),
+        .match_ => |b| for (b.cases) |cs| for (cs.body) |*k| try topLevelIn(x, src, k, diag),
+        .await_ => |b| {
+            for (b.pending) |*k| try topLevelIn(x, src, k, diag);
+            if (b.then_) |pt| for (pt.body) |*k| try topLevelIn(x, src, k, diag);
+            if (b.catch_) |pt| for (pt.body) |*k| try topLevelIn(x, src, k, diag);
+        },
+        .snippet, .const_ => {},
+        .render => return diag.report(nodeStart(n.*), "ONE ROOT", "The markup has several root nodes, and a `{{@render}}` is one of them. {s}", .{x.doc}),
+    }
 }
 
 /// The browser's version of a template: no content in the static elements and the merged cases.
@@ -19650,6 +19830,24 @@ fn routeScript(g: *Gen, r: Route, scripts: []const parse.Script, pk: ?usize) E!v
     const w = r.word();
     if (s.component) return g.diag.report(s.body.start, routeTitle(r), "A {s} is not marked `component`: remove it from the `<script>`. Its state is its `Model`, which the router binds field by field.", .{w});
     if (!std.mem.eql(u8, s.model, "Model")) return g.diag.report(s.body.start, routeTitle(r), "A {s}'s state is the type `Model`: remove `model=\"{s}\"` and name the type `Model`.", .{ w, s.model });
+    if (try ioOfModel(g.a, g.src, s.body.start, s.body.end)) |at| return g.diag.report(at, routeTitle(r), "`Io(Model)` in a {s}: `Model` is the {s}'s own state, but its `ctx` is the whole app's, so no task here gets an `Io` of it. Take `Io({{}})` and a `Writer` for what the task writes: `ctx.at(field).run!(|io, w| task!(io, w))`, with `task! : Io({{}}), Writer(T) => ...`.", .{ w, w });
+}
+
+/// Where the text `src[from..end]` has the type `Io(Model)`; a text that does not lex has none.
+fn ioOfModel(a: Allocator, src: []const u8, from: u32, end: u32) !?u32 {
+    var ep: u32 = 0;
+    const toks = lex.lexAll(a, src, from, end, &ep) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return null,
+    };
+    for (toks, 0..) |t, i| {
+        if (i + 3 >= toks.len) break;
+        const words = [_][]const u8{ "Io", "(", "Model", ")" };
+        for (words, toks[i..][0..words.len]) |word, x| {
+            if (!std.mem.eql(u8, src[x.start..x.end], word)) break;
+        } else return t.start;
+    }
+    return null;
 }
 
 /// PU1 (docs/SCRIPT_MODULE_DESIGN.md 3, 3.3, 4.1): the definitions of the `<script>`, and
@@ -20449,11 +20647,11 @@ test "modifier checks moved from the parser (D1): the same titles, texts and pla
     const Case = struct { body: []const u8, title: []const u8, text: []const u8, at: []const u8 };
     const cases = [_]Case{
         .{ .body = "<main><b onclick|quiet={|_| n = 1}>x</b></main>", .title = "QUIET IS GONE", .text = "`|quiet` is gone", .at = "|quiet" },
-        .{ .body = "<main><b onclick|a|b={|_| n = 1}>x</b></main>", .title = "MODIFIER", .text = "Unknown modifier `|a`: the modifiers of a handler are `|shape`, `|full`, `|prevent`, `|stop`, `|capture` and `|lock`.", .at = "|a|b" },
+        .{ .body = "<main><b onclick|a|b={|_| n = 1}>x</b></main>", .title = "MODIFIER", .text = "Unknown modifier `|a`: the modifiers of a handler are `|shape`, `|full`, `|prevent`, `|stop`, `|capture`, `|lock` and `|outside`.", .at = "|a|b" },
         .{ .body = "<main><b class:x|shape={c}>x</b></main>", .title = "MODIFIER", .text = "Only a handler (`on...`) takes a mode modifier.", .at = "class:x" },
         .{ .body = "<main><b on:click|full=\"y\">x</b></main>", .title = "MODIFIER", .text = "Only a handler (`on...`) takes a mode modifier.", .at = "on:click" },
         // The first in source order, inside a block, before the checks of the model.
-        .{ .body = "<main>{#if c}<b onclick|x={|_| n = 1}>x</b>{/if}<b onclick|y={|_| n = 1}>y</b></main>", .title = "MODIFIER", .text = "Unknown modifier `|x`: the modifiers of a handler are `|shape`, `|full`, `|prevent`, `|stop`, `|capture` and `|lock`.", .at = "|x" },
+        .{ .body = "<main>{#if c}<b onclick|x={|_| n = 1}>x</b>{/if}<b onclick|y={|_| n = 1}>y</b></main>", .title = "MODIFIER", .text = "Unknown modifier `|x`: the modifiers of a handler are `|shape`, `|full`, `|prevent`, `|stop`, `|capture`, `|lock` and `|outside`.", .at = "|x" },
     };
     for (cases) |c| {
         const src = try std.mem.concat(a, u8, &.{ head, c.body });
@@ -20488,13 +20686,13 @@ test "handler modifiers (JF4): the words, the target check, mode bits 32 and 64,
         .{ .sc = &schemam.html, .body = "<main><b onclick|full|prevent|shape={|_| n = 1}>x</b></main>", .text = "`onclick|full|prevent|shape`: a handler takes one mode modifier, `|shape` or `|full`.", .at = "|shape" },
         .{ .body = "<main><b onclick|stop|stop={|_| n = 1}>x</b></main>", .text = "`onclick|stop|stop`: `|stop` is written twice.", .at = "|stop={" },
         .{ .sc = &schemam.html, .body = "<main><b onclick|prevent|shape|prevent={|_| n = 1}>x</b></main>", .text = "`onclick|prevent|shape|prevent`: `|prevent` is written twice.", .at = "|prevent={" },
-        .{ .body = "<main><b onclick|prevnt={|_| n = 1}>x</b></main>", .text = "Unknown modifier `|prevnt`: the modifiers of a handler are `|shape`, `|full`, `|prevent`, `|stop`, `|capture` and `|lock`. Did you mean `|prevent`?", .at = "|prevnt" },
+        .{ .body = "<main><b onclick|prevnt={|_| n = 1}>x</b></main>", .text = "Unknown modifier `|prevnt`: the modifiers of a handler are `|shape`, `|full`, `|prevent`, `|stop`, `|capture`, `|lock` and `|outside`. Did you mean `|prevent`?", .at = "|prevnt" },
         .{ .sc = &schemam.dvui, .body = "<window><button onclick|prevnt={|_| n = 1}>x</button></window>", .text = "Unknown modifier `|prevnt`", .at = "|prevnt" },
         .{ .body = "<main><b class:x|prevent={c}>x</b></main>", .text = "Only a handler (`on...`) takes `|prevent`.", .at = "class:x" },
         .{ .body = "<main><input bind:value|stop={s} /></main>", .text = "Only a handler (`on...`) takes `|stop`.", .at = "bind:value" },
         .{ .body = "<main><b class:x|shape={c}>x</b></main>", .text = "Only a handler (`on...`) takes a mode modifier.", .at = "class:x" },
-        .{ .body = "<main><boink:window event=\"keydown\" on|prevent={|e| s = e} /></main>", .text = "`on|prevent`: the handler of a subscription takes no `|prevent`, `|stop`, `|capture` or `|lock`. For a key, `Html.keyboard` has its own `prevent`.", .at = "|prevent" },
-        .{ .body = "<main><boink:every ms=\"10\" on|shape|stop={|_| n = n + 1} /></main>", .text = "`on|shape|stop`: the handler of a subscription takes no `|prevent`, `|stop`, `|capture` or `|lock`.", .at = "|stop" },
+        .{ .body = "<main><boink:window event=\"keydown\" on|prevent={|e| s = e} /></main>", .text = "`on|prevent`: the handler of a subscription takes no `|prevent`, `|stop`, `|capture`, `|lock` or `|outside`. For a key, `Html.keyboard` has its own `prevent`.", .at = "|prevent" },
+        .{ .body = "<main><boink:every ms=\"10\" on|shape|stop={|_| n = n + 1} /></main>", .text = "`on|shape|stop`: the handler of a subscription takes no `|prevent`, `|stop`, `|capture`, `|lock` or `|outside`.", .at = "|stop" },
         // The target check: dvui for good, macos `|prevent` for good (it honors `|stop`).
         .{ .sc = &schemam.dvui, .body = "<window><button onclick|prevent={|_| n = 1}>x</button></window>", .text = "`onclick|prevent`: the dvui target cannot honor `|prevent`: its host sends an event to one handler and has no default action to prevent. Remove `|prevent`.", .at = "|prevent" },
         .{ .sc = &schemam.dvui, .body = "<window><button onclick|stop={|_| n = 1}>x</button></window>", .text = "`onclick|stop`: the dvui target cannot honor `|stop`: its host sends an event to one handler only. Remove `|stop`.", .at = "|stop" },
@@ -22134,6 +22332,118 @@ test "boink:key on html: the key events, and a list of shortcuts in canonical fo
     try std.testing.expect(std.mem.indexOf(u8, dv.roc, "Sub(\"key\", \"shortcut\\nmod+shift+one\", ") != null);
 }
 
+/// Test helper of the web-apis forms: `body` compiles on `sc` and its Roc has each of `has`.
+fn expectLowers(a: Allocator, sc: *const Schema, head: []const u8, body: []const u8, has_: []const []const u8) !void {
+    const src = try std.mem.concat(a, u8, &.{ head, body });
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+    const out = compile(a, src, .{ .file = "M.boink", .module = "M", .schema = sc }, &d) catch |e| {
+        if (d.items.items.len > 0) std.debug.print("{s}\ngot: {s}: {s}\n", .{ body, d.items.items[0].title, d.items.items[0].body });
+        return e;
+    };
+    for (has_) |w| if (std.mem.indexOf(u8, out.roc, w) == null) {
+        std.debug.print("{s}\nmissing {s} in:\n{s}\n", .{ body, w, out.roc });
+        return error.TestUnexpectedResult;
+    };
+}
+
+/// Test helper of the web-apis forms: `body` on `sc` is the error `title` whose text starts with `text`.
+fn expectRefused(a: Allocator, sc: *const Schema, head: []const u8, body: []const u8, title: []const u8, text: []const u8) !void {
+    const src = try std.mem.concat(a, u8, &.{ head, body });
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+    if (compile(a, src, .{ .file = "M.boink", .module = "M", .schema = sc }, &d)) |_| {
+        std.debug.print("no message: {s}\n", .{body});
+        return error.TestUnexpectedResult;
+    } else |_| {}
+    const m = d.items.items[0];
+    if (!std.mem.eql(u8, title, m.title) or !std.mem.startsWith(u8, m.body, text)) {
+        std.debug.print("{s} on {s}\nwant: {s}: {s}\ngot:  {s}: {s}\n", .{ body, sc.name, title, text, m.title, m.body });
+        return error.TestUnexpectedResult;
+    }
+}
+
+const web_apis_head = "<script lang=\"roc\">\nModel : { s : Str, w : F64, seen : Bool, paused : Bool, t : F64, n : U32 }\n</script>\n";
+
+test "handler modifier outside (web-apis 3.9): mode bit 1024 and op n 128 on pointerdown and click; refused elsewhere" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const h = web_apis_head;
+    try expectLowers(a, &schemam.html, h, "<main><ul onpointerdown|outside={|_| seen = Bool.False}></ul></main>", &.{ "boink_on(\"pointerdown\", 1024, 0)", "n: 128, a: \"pointerdown\"" });
+    try expectLowers(a, &schemam.html, h, "<main><ul onclick|outside|stop={|_| seen = Bool.False}></ul></main>", &.{"boink_on(\"click\", 1088, 0)"});
+    // Blitz copies html: its host (H1) runs it.
+    try expectLowers(a, &schemam.blitz, h, "<main><ul onclick|outside={|_| seen = Bool.False}></ul></main>", &.{"boink_on(\"click\", 1024, 0)"});
+    try expectRefused(a, &schemam.html, h, "<main><input oninput|outside={|v| s = v} /></main>", "MODIFIER", "`oninput|outside`: `|outside` goes only on `onpointerdown` and `onclick`: it watches the presses and clicks of the page outside the element");
+    try expectRefused(a, &schemam.html, h, "<main><boink:window event=\"click\" on|outside={|_| seen = Bool.False} /></main>", "MODIFIER", "`on|outside`: the handler of a subscription takes no `|prevent`, `|stop`, `|capture`, `|lock` or `|outside`.");
+    try expectRefused(a, &schemam.html, h, "<main><b onclick|outsde={|_| seen = Bool.False}>x</b></main>", "MODIFIER", "Unknown modifier `|outsde`: the modifiers of a handler are `|shape`, `|full`, `|prevent`, `|stop`, `|capture`, `|lock` and `|outside`. Did you mean `|outside`?");
+    try expectRefused(a, &schemam.dvui, h, "<window><button onclick|outside={|_| seen = Bool.False}>x</button></window>", "MODIFIER", "`onclick|outside`: the dvui target cannot honor `|outside`: its host sends a press to the widget under the pointer only");
+    try expectRefused(a, &schemam.macos, h, "<vstack><button onclick|outside={|_| seen = Bool.False}>x</button></vstack>", "MODIFIER", "`onclick|outside`: the macos target cannot honor `|outside`: the macOS host sends a press");
+    try expectRefused(a, &schemam.android, h, "<column><button onclick|outside={|_| seen = Bool.False}>x</button></column>", "MODIFIER", "`onclick|outside`: the android target cannot honor `|outside`: a native control gets its own touches only");
+}
+
+test "window path reads (web-apis 3.7): on|data.text lowers to EVENT|PATH with Js.read; refused where no part is read" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const h = web_apis_head;
+    try expectLowers(a, &schemam.html, h, "<main><boink:window event=\"message\" on|data.text={|x| s = x} /></main>", &.{ "Sub(\"window\", \"message|data.text\", ", "match Js.read(boink_ev)", "\nimport core.Js", "<boink:window on|data.text>: " });
+    try expectLowers(a, &schemam.html, h, "<main><boink:window event=\"click\" on|target.id={|x| s = x} /><boink:window event=\"keydown\" on={|k| s = k} /></main>", &.{ "\"click|target.id\"", "Sub(\"window\", \"keydown\", " });
+    // A parameter that the body does not read decodes nothing.
+    try expectLowers(a, &schemam.html, h, "<main><boink:window event=\"message\" on|data={|_| seen = Bool.True} /></main>", &.{"\"message|data\""});
+    try expectRefused(a, &schemam.html, h, "<main><boink:window event=\"message\" on|data..text={|x| s = x} /></main>", "MODIFIER", "`on|data..text`: `|data..text` is no path in the event: write names split by dots");
+    try expectRefused(a, &schemam.html, h, "<main><boink:window event=\"message\" on|data|origin={|x| s = x} /></main>", "MODIFIER", "`on|data|origin`: a handler reads one value, `|data` or `|origin`.");
+    try expectRefused(a, &schemam.blitz, h, "<main><boink:window event=\"message\" on|data.text={|x| s = x} /></main>", "MODIFIER", "`on|data.text`: `|data.text` reads a part of the event, and the blitz target cannot: Blitz runs no JavaScript");
+    try expectRefused(a, &schemam.dvui, h, "<window><boink:window event=\"files\" on|data={|x| s = x} /></window>", "MODIFIER", "`on|data`: `|data` reads a part of the event, and the dvui target gives the handler of `<boink:window>` the event text only.");
+}
+
+test "boink:status and boink:match (web-apis 3.6): Bool subscriptions, the words of each target, a balanced query" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const h = web_apis_head;
+    try expectLowers(a, &schemam.html, h, "<main><boink:status of=\"online\" on={|on| seen = on} /><boink:match query=\"(min-width: 40rem) and (hover: hover)\" on={|on| seen = on} /></main>", &.{ "Sub(\"status\", \"online\", ", "Sub(\"match\", \"(min-width: 40rem) and (hover: hover)\", ", "boink_ev == \"true\"" });
+    try expectLowers(a, &schemam.html, h, "<main><boink:media feature=\"prefers-contrast\" on={|v| s = v} /></main>", &.{"Sub(\"media\", \"prefers-contrast\\nmore\\nless\\ncustom\\nno-preference\", "});
+    try expectLowers(a, &schemam.blitz, h, "<main><boink:status of=\"visible\" on={|on| seen = on} /></main>", &.{"Sub(\"status\", \"visible\", "});
+    try expectLowers(a, &schemam.dvui, h, "<window><boink:status of=\"focused\" on={|on| seen = on} /></window>", &.{"Sub(\"status\", \"focused\", "});
+    try expectRefused(a, &schemam.html, h, "<main><boink:match on={|on| seen = on} /></main>", "SUBSCRIPTION", "`<boink:match>` needs `query=\"...\"`.");
+    try expectRefused(a, &schemam.html, h, "<main><boink:match query=\"(min-width: 40rem\" on={|on| seen = on} /></main>", "SUBSCRIPTION", "`query` of `<boink:match>` is a media query with balanced parentheses");
+    try expectRefused(a, &schemam.html, h, "<main><boink:match query=\" \" on={|on| seen = on} /></main>", "SUBSCRIPTION", "`query` of `<boink:match>` is a media query with balanced parentheses");
+    try expectRefused(a, &schemam.html, h, "<main><boink:status of=\"battery\" on={|on| seen = on} /></main>", "SUBSCRIPTION", "`of` of `<boink:status>` is `online`, `visible` or `focused`, not `battery`.");
+    try expectRefused(a, &schemam.dvui, h, "<window><boink:status of=\"online\" on={|on| seen = on} /></window>", "SUBSCRIPTION", "`of=\"online\"` of `<boink:status>`: a DVUI app has no network state; an `Http` request that fails gives its error. The dvui target takes `focused`.");
+    try expectRefused(a, &schemam.blitz, h, "<main><boink:status of=\"online\" on={|on| seen = on} /></main>", "SUBSCRIPTION", "`of=\"online\"` of `<boink:status>`: a desktop app on Blitz has no network state");
+    try expectRefused(a, &schemam.blitz, h, "<main><boink:media feature=\"pointer\" on={|v| s = v} /></main>", "SUBSCRIPTION", "`feature=\"pointer\"` of `<boink:media>`: the Blitz host reads `prefers-color-scheme` and `prefers-reduced-motion` only.");
+    try expectRefused(a, &schemam.blitz, h, "<main><boink:match query=\"(hover: hover)\" on={|on| seen = on} /></main>", "SUBSCRIPTION", "`<boink:match>`: a media query of any text needs the CSS engine of a browser.");
+    try expectRefused(a, &schemam.dvui, h, "<window><boink:match query=\"(hover: hover)\" on={|on| seen = on} /></window>", "SUBSCRIPTION", "`<boink:match>`: a media query needs the CSS engine of a browser.");
+    try expectRefused(a, &schemam.macos, h, "<vstack><boink:status of=\"focused\" on={|on| seen = on} /></vstack>", "SUBSCRIPTION", "`<boink:status>`: the macOS host does not send the state of the app");
+    try expectRefused(a, &schemam.ios, h, "<column><boink:match query=\"(hover: hover)\" on={|on| seen = on} /></column>", "SUBSCRIPTION", "`<boink:match>`: a media query needs the CSS engine of a browser.");
+}
+
+test "media bind and observers (web-apis 3.1.3, 3.4, 3.6): hole 15, the Media mark, typed events; refusals" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const h = web_apis_head;
+    try expectLowers(a, &schemam.html, h, "<main><video src=\"/a.webm\" bind:paused={paused} bind:time={t} bind:volume={w} bind:muted={seen} bind:rate={w} onloadedmetadata={|i| w = i.duration}></video></main>", &.{
+        "\nimport core.Media",
+        "\nimport core.Bind",
+        "Media.bind_text(boink_flag(paused))",
+        "Media.bind_text(t.to_str())",
+        "{ c: 15, n: 0, a: \"paused\"",
+        "{ c: 15, n: 0, a: \"time\"",
+        "Media.info(boink_ev)",
+        "|t| Bind.value(boink_bound, t)",
+    });
+    try expectLowers(a, &schemam.html, h, "<main><audio bind:time={n}></audio></main>", &.{"Media.bind_text(n.to_str())"});
+    try expectLowers(a, &schemam.html, h, "<main><div onsize={|z| w = z.width} onvisible={|on| seen = on}></div></main>", &.{ "Html.size_data(boink_ev)", "\nimport html.Html" });
+    try expectRefused(a, &schemam.html, h, "<main><div bind:time={t}></div></main>", "BIND", "`bind:time`");
+    try expectRefused(a, &schemam.html, h, "<main><video bind:time={s}></video></main>", "BIND TYPE", "`bind:time` of a `Str` field: the position is a number of seconds. Declare the field `F64`.");
+    try expectRefused(a, &schemam.html, h, "<main><video bind:paused={t}></video></main>", "BIND TYPE", "`bind:paused` of a `F64` field: the element is paused or it plays.");
+    try expectRefused(a, &schemam.blitz, h, "<main><video bind:paused={paused}></video></main>", "BIND", "`bind:paused` on `<audio>` or `<video>`: Blitz draws no audio and no video");
+    try expectRefused(a, &schemam.blitz, h, "<main><div onsize={|z| w = z.width}></div></main>", "UNKNOWN EVENT", "`onsize`: the blitz target has no event `size`: the Blitz host does not watch the size of an element yet.");
+    try expectRefused(a, &schemam.blitz, h, "<main><div onvisible={|on| seen = on}></div></main>", "UNKNOWN EVENT", "`onvisible`: the blitz target has no event `visible`: ");
+    try expectRefused(a, &schemam.dvui, h, "<window><column onsize={|z| w = z.width}></column></window>", "UNKNOWN EVENT", "`onsize`: the dvui target has no event `size`: DVUI lays out each frame");
+    try expectRefused(a, &schemam.android, h, "<column onvisible={|on| seen = on}></column>", "UNKNOWN EVENT", "`onvisible`: the android target has no event `visible`: ");
+}
+
 test "typed attributes (T7): an encoder hole with its import and map entry; the words of a static value" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -22305,6 +22615,56 @@ test "targets (T11): macos; an item of an each in a list is one element; typed e
     var dw: Diag = .{ .gpa = a, .file = "M.boink", .src = word };
     try std.testing.expectError(error.Reported, compile(a, word, .{ .file = "M.boink", .module = "M", .schema = &schemam.macos }, &dw));
     try std.testing.expectEqualStrings("UNKNOWN VALUE", dw.items.items[0].title);
+}
+
+test "MS-W1: macos window: refused size attributes in any form, the top-level roots in the implicit `app`, typed attributes and events" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nModel : { docs : List({ id : U64, t : Str }), b : Bool, w : U32 }\n</script>\n";
+    const bad = [_]struct { body: []const u8, title: []const u8, text: []const u8, at: []const u8 }{
+        .{ .body = "<window width={Fixed(300)}></window>", .title = "REFUSED ATTRIBUTE", .text = "`<window width>`: a window is sized by `size`", .at = "width" },
+        .{ .body = "<window height=\"fixed:3\"></window>", .title = "REFUSED ATTRIBUTE", .text = "`<window height>`: a window is sized by `size`", .at = "height" },
+        .{ .body = "<window squeeze={Yield}></window>", .title = "REFUSED ATTRIBUTE", .text = "`<window squeeze>`: a window is not in a stack", .at = "squeeze" },
+        .{ .body = "<window></window><vstack></vstack>", .title = "ONE ROOT", .text = "The markup has several root nodes, and `<vstack>` is one of them. Only top-level elements (windows) can be root nodes beside each other. Put it in `<window>`, or put all the nodes in one element.", .at = "vstack></vstack>" },
+        .{ .body = "{#if b}<window></window>{:else}<text>x</text>{/if}<window></window>", .title = "ONE ROOT", .text = "The markup has several root nodes, and `<text>` is one of them.", .at = "text>x" },
+        .{ .body = "<window></window>\nloose", .title = "ONE ROOT", .text = "The markup has several root nodes, and text is one of them.", .at = "loose" },
+        .{ .body = "<window><vstack><window></window></vstack></window>", .title = "NESTING", .text = "`<window>` in `<vstack>`: A window is a top-level element of the app, not a view in a window.", .at = "window></window></vstack>" },
+        .{ .body = "<window onclick={|_| b = Bool.True}></window>", .title = "VALUE EVENT", .text = "`onclick` on a `<window>` is never sent", .at = "onclick" },
+    };
+    for (bad) |c| {
+        const src = try std.mem.concat(a, u8, &.{ head, c.body });
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        try std.testing.expectError(error.Reported, compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &schemam.macos }, &d));
+        const m = d.items.items[0];
+        if (!std.mem.eql(u8, c.title, m.title) or !std.mem.startsWith(u8, m.body, c.text)) {
+            std.debug.print("{s}: got {s}: {s}\n", .{ c.body, m.title, m.body });
+            return error.TestUnexpectedResult;
+        }
+        try std.testing.expectEqual(std.mem.indexOf(u8, src, c.at).?, m.pos);
+    }
+    // Several top-level roots, through blocks and beside a `<boink:...>` node, are the children
+    // of one `app` node; one window alone is the root as it is.
+    const many = head ++ "{#each docs as x (x.id)}<window title={x.t}></window>{/each}\n{#if b}<window title=\"Settings\"></window>{/if}\n<boink:title>T</boink:title>";
+    var dm: Diag = .{ .gpa = a, .file = "M.boink", .src = many };
+    const out = try compile(a, many, .{ .file = "M.boink", .module = "M", .schema = &schemam.macos }, &dm);
+    try std.testing.expect(std.mem.indexOf(u8, out.roc, "\"app\"") != null);
+    const one = head ++ "<window title=\"Notes\" subtitle=\"All\" size={{ width: 520, height: w }} min-size={{ width: 360, height: 240 }} position={At({ x: 10, y: 20 })} remember=\"main\"\n" ++
+        " resizable={b} title-bar={OverContent} background={WindowBackground} state={Zoomed} visible={b} edited={b}\n" ++
+        " onclose={|why| b = why == Quit} onactivate={|on| b = on} onstate={|st| b = st == FullScreen}><text>x</text></window>";
+    var d1: Diag = .{ .gpa = a, .file = "M.boink", .src = one };
+    const out1 = try compile(a, one, .{ .file = "M.boink", .module = "M", .schema = &schemam.macos }, &d1);
+    try std.testing.expect(std.mem.indexOf(u8, out1.roc, "\"app\"") == null);
+    for ([_][]const u8{ "Mac.size_word({ width: 520, height: w })", "Mac.window_position_word(At({ x: 10, y: 20 }))", "Mac.title_bar_word(OverContent)", "Mac.window_state_word(Zoomed)", "Mac.close_reason(", "Mac.window_state(", "== \"true\"" }) |n|
+        if (std.mem.indexOf(u8, out1.roc, n) == null) {
+            std.debug.print("missing {s} in:\n{s}\n", .{ n, out1.roc });
+            return error.TestUnexpectedResult;
+        };
+    // A component keeps one root.
+    const comp = "<script lang=\"roc\" component>\n</script>\n<window></window><window></window>";
+    var dc: Diag = .{ .gpa = a, .file = "C.boink", .src = comp };
+    try std.testing.expectError(error.Reported, compile(a, comp, .{ .file = "C.boink", .module = "C", .schema = &schemam.macos }, &dc));
+    try std.testing.expectEqualStrings("ONE ROOT", dc.items.items[0].title);
 }
 
 test "IT1: an each over a Dict, a Set, a range or a call makes its list from the source; a List field keeps its accessor; a pattern binds its names" {
@@ -25178,6 +25538,39 @@ test "LD6 (LOAD_DESIGN 5.5 M1): a load with a known name of its file is NAME CLA
     }
 }
 
+test "a lambda of a handler with a `Ctx` reads locals bound before it, so it does not capture the model" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src = "<script lang=\"roc\">\nModel : { file : U32, feed : { url : Str }, n : U64, ids : List(U64) }\n</script>\n" ++
+        "<div><button onclick={|_, ctx| ctx.run!(|io| work!(file, feed.url, { n, file }, io))}>a</button>\n" ++
+        "<button onclick={|_| for x in List.keep_if(ids, |i| i > n) { n = x } }>b</button></div>\n";
+    var d: Diag = .{ .gpa = a, .file = "P.boink", .src = src };
+    const out = try compile(a, src, .{ .file = "P.boink", .module = "P", .schema = &schemam.html }, &d);
+    for ([_][]const u8{
+        "boink_r1 = $boink_m.file\n",
+        "boink_r2 = $boink_m.feed.url\n",
+        "boink_r3 = $boink_m.n\n",
+        "run!(|io| work!(boink_r1, boink_r2, { n: boink_r3, file: boink_r1 }, io))",
+        // No `Ctx`: nothing keeps the lambda, and the read stays in place.
+        "|i| i > $boink_m.n",
+    }) |x| if (std.mem.indexOf(u8, out.roc, x) == null) {
+        std.debug.print("missing {s} in:\n{s}\n", .{ x, out.roc });
+        return error.TestUnexpectedResult;
+    };
+}
+
+test "a route page with `Io(Model)` is an error: its `ctx` is the app's" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src = "<script lang=\"roc\">\nModel : { n : U64 }\n\ninit : {} -> Model\ninit = |_| { n: 0 }\n\nsave! : Io(Model) => Try({}, [Canceled])\nsave! = |_| Ok({})\n</script>\n<button onclick={|_, ctx| ctx.run!(save!)}>a</button>";
+    var d: Diag = .{ .gpa = a, .file = "P.boink", .src = src };
+    try std.testing.expectError(error.Reported, compile(a, src, .{ .file = "P.boink", .module = "P", .schema = &schemam.html, .route = .{ .role = .page } }, &d));
+    try std.testing.expectEqualStrings("PAGE", d.items.items[0].title);
+    try std.testing.expect(std.mem.startsWith(u8, d.items.items[0].body, "`Io(Model)` in a page:"));
+}
+
 test "`<boink:head>`: the tags in a whole module, nothing of them in a browser's or a native app" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -25332,4 +25725,62 @@ test "static text kept out of Roc: what is a part, what stays, the rows of a tab
     }
     try std.testing.expectEqual(code[0], code[1]);
     try std.testing.expect(code[0] != code[2]);
+}
+
+/// The macOS schema with two elements that take `keys`, one in each form. No element of a
+/// shipped schema has `.check = .keys` yet (menu items will).
+const keys_fixture: schemam.Schema = blk: {
+    var s = schemam.macos;
+    s.elements = s.elements ++ &[_]schemam.Element{ .{ .name = "menu-item", .attrs = &.{"keys"} }, .{ .name = "chord", .attrs = &.{"keys"} } };
+    s.typed = &[_]schemam.Typed{
+        .{ .name = "keys", .tag = "menu-item", .check = .keys, .keys_form = .apple_word },
+        .{ .name = "keys", .tag = "chord", .check = .keys },
+    } ++ s.typed;
+    break :blk s;
+};
+
+test "keys attribute: a shortcut is written in the form of the schema entry" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src = "<script lang=\"roc\">\nModel : { s : Str }\n</script>\n<vstack><menu-item keys=\"Mod+Shift+K\">A</menu-item><menu-item keys=\" alt+PageUp \">B</menu-item><chord keys=\"Shift+MOD+Enter\">C</chord></vstack>";
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+    const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &keys_fixture }, &d);
+    for ([_][]const u8{ "shift+cmd+k", "option+page-up", "mod+shift+enter" }) |w| {
+        const quoted = try std.fmt.allocPrint(a, "\"{s}\"", .{w});
+        if (std.mem.indexOf(u8, out.roc, quoted) == null) {
+            std.debug.print("missing: {s} in\n{s}\n", .{ quoted, out.roc });
+            return error.TestUnexpectedResult;
+        }
+    }
+}
+
+test "keys attribute: what is not one shortcut in static text is the error KEYS" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const Case = struct { attr: []const u8, text: []const u8 };
+    const cases = [_]Case{
+        .{ .attr = "keys=\"mod+esc\"", .text = "`keys=\"mod+esc\"` of `<menu-item>` is not a shortcut: `esc` is no key. The keys are `a`, `b`, " },
+        .{ .attr = "keys=\"hyper+s\"", .text = "`hyper` is no modifier. Write the modifiers" },
+        .{ .attr = "keys=\"mod+ctrl+k\"", .text = "`mod` with `ctrl` is one key two times" },
+        .{ .attr = "keys=\"\"", .text = "it has no key" },
+        .{ .attr = "keys", .text = "it has no key" },
+        .{ .attr = "keys=\"mod+insert\"", .text = "`insert` is no key" },
+        .{ .attr = "keys=\"mod+k, mod+p\"", .text = "`keys=\"mod+k, mod+p\"` of `<menu-item>` is a list: it takes one shortcut." },
+        .{ .attr = "keys={s}", .text = "`keys` of `<menu-item>` is static text: `keys=\"mod+k\"`." },
+        .{ .attr = "keys=\"mod+{s}\"", .text = "is static text" },
+    };
+    for (cases) |c| {
+        const src = try std.mem.concat(a, u8, &.{ "<script lang=\"roc\">\nModel : { s : Str }\n</script>\n<menu-item ", c.attr, ">A</menu-item>" });
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        try std.testing.expectError(error.Reported, compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &keys_fixture }, &d));
+        try std.testing.expectEqualStrings("KEYS", d.items.items[0].title);
+        if (std.mem.indexOf(u8, d.items.items[0].body, c.text) == null) {
+            std.debug.print("{s}: wanted `{s}` in `{s}`\n", .{ c.attr, c.text, d.items.items[0].body });
+            return error.TestUnexpectedResult;
+        }
+        // The keys that the form has no word for are not offered.
+        try std.testing.expect(std.mem.indexOf(u8, d.items.items[0].body, "`insert`, ") == null);
+    }
 }

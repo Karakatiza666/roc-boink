@@ -35,11 +35,12 @@ init! = |args, ctx| {
 	{ page: "one", log: [] }
 }
 
-show : Try({}, [OpenFailed(Str), Canceled]) -> Str
+show : Try({}, [OpenFailed(Str), NotGranted, Canceled]) -> Str
 show = |r|
 	match r {
 		Ok(_) => "ok"
 		Err(OpenFailed(why)) => "failed(${why})"
+		Err(NotGranted) => "not granted"
 		Err(Canceled) => "canceled"
 	}
 

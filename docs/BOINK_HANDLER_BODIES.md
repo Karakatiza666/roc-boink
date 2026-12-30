@@ -145,7 +145,7 @@ This replaces `parseStmt` with a classifier: it does not need to know `if`, `mat
 | Part | Form |
 |---|---|
 | Opening | `var $boink_m = m` (the last use of the parameter `m`) |
-| Free names | A free model name in copied text becomes `$boink_m.f` (an item `boink_item_K($boink_m, env, d)`), so it reads the current model, as the prelude does today. Inside a write's right side, the names are hoisted to fresh locals right before the leaf (`boink_r3 = $boink_m.draft`) so that no closure given to `boink_over_*` captures the model (5.8 rule 1) |
+| Free names | A free model name in copied text becomes `$boink_m.f` (an item `boink_item_K($boink_m, env, d)`), so it reads the current model, as the prelude does today. Inside a write's right side, the names are hoisted to fresh locals right before the leaf (`boink_r3 = $boink_m.draft`) so that no closure given to `boink_over_*` captures the model (5.8 rule 1). In a handler with a `Ctx`, a name read in a lambda (a task or a reply) is hoisted before its statement in the same way, with its field path |
 | Leaf write | `$boink_m = <today's writePlace on $boink_m>`: `{ ..$boink_m, f: e }`, `boink_over_f($boink_m, |f| e)`, `boink_over_K($boink_m, env, d, |x| e)`. Edits: today's `renderEdit` lines, then the reassignment |
 | `model = e` | `$boink_m = e` |
 | `drop(x)`, `select` | `$boink_m = boink_drop_K($boink_m, env, d)`, `boink_select_K` |

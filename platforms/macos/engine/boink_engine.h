@@ -347,6 +347,11 @@ uint32_t boink_engine_file_add(const uint8_t *path, size_t path_len, const uint8
  * The tasks run before it returns. */
 void boink_engine_save_done(uint32_t id, uint16_t status, const uint8_t *where, size_t where_len);
 
+/* The later answer of clipboard call `id` (boink_host_clipboard returned 0), on the main thread,
+ * outside the engine, as a turn of its own: status 200 (a read: `text` the clipboard's text), 7
+ * empty, 5 denied, 3 not here (`text` why). An answer for a call nobody waits for is dropped. */
+void boink_engine_clipboard_done(uint32_t id, uint16_t status, const uint8_t *text, size_t text_len);
+
 /* Dev mode (`boink dev`, engine/dev.zig): on only in a dev build of the app run with
  * BOINK_DEV_STATE set. boink_engine_dev_on gives 1 when it is on (after boink_engine_start).
  * Call boink_engine_dev_poll on the main thread, outside the engine, every 50 ms: 0 nothing,
@@ -362,6 +367,15 @@ uint32_t boink_engine_dev_poll(void);
 void boink_engine_dev_save(const uint8_t *where, size_t where_len);
 const uint8_t *boink_engine_dev_place(size_t *len);
 const uint8_t *boink_engine_dev_error(size_t *len);
+
+/* The app's grants (core App.grants). An app without them is refused nothing.
+ * boink_engine_element_refused: 1 when element NAME (the schema's name) takes files and the
+ * grants do not allow them: stop the app at its mount. boink_engine_redirect_allowed: 1 when a
+ * redirect may go to URL (any thread). boink_engine_granted_origins: the granted HTTP origins,
+ * a line SCHEME://HOST:PORT each, valid until the next start. */
+uint32_t boink_engine_element_refused(const uint8_t *name, size_t len);
+uint32_t boink_engine_redirect_allowed(const uint8_t *url, size_t len);
+const uint8_t *boink_engine_granted_origins(size_t *len);
 
 /* Unmount and drop every Roc value the engine holds. The last call. */
 void boink_engine_deinit(void);
@@ -405,17 +419,32 @@ void boink_host_storage_write(const uint8_t *key, size_t key_len, const uint8_t 
                               uint32_t present);
 
 /* A save (M13, Ctx.save_file!, save_copy!): show the save panel with the suggested name; write
- * `body`, or copy the file at `path` when `path_len` > 0 (all borrowed for the call). Answer
+ * `body`. A `path_len` > 0 is a copy of the picked file at `path`: macOS writes nothing and only
+ * answers with the place the panel gave, and the engine copies (all borrowed for the call). Answer
  * with boink_engine_save_done on the main thread, as a turn of its own. Called on the main
  * thread, from a task's fiber. */
 void boink_host_save(uint32_t id, const uint8_t *name, size_t name_len, const uint8_t *body, size_t body_len,
                      const uint8_t *path, size_t path_len);
+
+/* A desktop request (design 0010): `kind` 45 opens `text` (a URL or a file path, borrowed for
+ * the call) in its default app. Gives the status of the answer: 200 done, 6 failed. Called on the
+ * main thread, from a task, on the main stack. macOS; a test build never calls it. */
+uint32_t boink_host_desktop(uint32_t kind, const uint8_t *text, size_t len);
 
 /* The app asks for the pointer (Ctx.release_pointer!, say kind 13; Ctx.unlock_pointer!, say kind
  * 14): `what` 1 lets the pointer `id` go (a capture of `|capture` ends, no event), 2 ends the pointer
  * lock (`id` 0). Called on the main thread, inside the handler's turn: set the state only, and send
  * the `lock` event after the turn. */
 void boink_host_pointer(uint32_t what, uint64_t id);
+
+/* The clipboard (core Clipboard: kind 40 reads, Clipboard.text!; kind 41 writes, set_text!): `op` 0
+ * reads the plain text, 1 writes `text` (borrowed for the call). Answer at once with a status: 200
+ * (a read sets *out and *out_len to the text, valid until the next call), 7 empty, 5 denied, 3 not
+ * here (*out the reason). Or return 0 and answer later with boink_engine_clipboard_done(id, ...).
+ * Called on the main thread, from a task's fiber: a host that cannot run its clipboard there
+ * (Android's JNI, UIKit) returns 0. */
+uint32_t boink_host_clipboard(uint32_t id, uint32_t op, const uint8_t *text, size_t text_len, const uint8_t **out,
+                              size_t *out_len);
 
 #ifdef __cplusplus
 }

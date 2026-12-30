@@ -312,6 +312,14 @@ extension Host {
 
     // MARK: Structure
 
+    /// An element that takes files stops the app at its mount when the app has grants without
+    /// `Grant.files`. `name` is the mirror's `ui-` name.
+    private func requireGrants(_ name: String) {
+        let element = String(name.dropFirst(3))
+        let refused = Array(element.utf8).withUnsafeBufferPointer { boink_engine_element_refused($0.baseAddress, $0.count) }
+        if refused != 0 { fatal("<\(element)> needs Grant.files in the grants of the app") }
+    }
+
     /// CLONE: the nodes `base ..< base + n` of the template's protos, with their static
     /// attributes and listeners; the top-level ones go before node `before` (or last in
     /// the root). No view yet (C1: `finishBatch`).
@@ -326,6 +334,7 @@ extension Host {
             let n: Node
             switch p.kind {
             case UInt32(BOINK_PROTO_ELEMENT):
+                requireGrants(p.name)
                 n = Node(.element(p.name))
                 n.defs = p.defs
                 n.attrs = p.statics
@@ -442,21 +451,23 @@ extension Host {
         if titleGone != nil || titles.contains(where: { !$0.alive }) {
             titleGone = nil
             titles.removeAll { !$0.alive }
-            window.title = titles.last?.text ?? titleBase
+            showTitle(titles.last?.text ?? titleBase)
         }
         let tops = fresh
         fresh = []
         for top in tops {
             guard let id = top.id, nodes[id] === top, let parent = top.parent else { continue }
-            // A `hover` has no view: its child's stands in its place (Hover.swift).
+            // A `hover` has no view: its child's stands in its place (Hover.swift). The implicit
+            // `app` element holds windows as the root does (Windows.swift).
             var owner = parent
             while owner.name == Host.hoverName, let up = owner.parent { owner = up }
-            if owner !== root {
+            if owner !== root && owner.name != Host.appName {
                 guard let view = owner.view, !(view is ListBox) else { continue }
             }
             build(top)
             markChildren(parent)
         }
+        syncWindows()
     }
 
     /// Make the views of `n` and the nodes under it that have none, each with its
@@ -541,7 +552,7 @@ extension Host {
             let entry = (key: Host.sourceKey(block, index), text: arg, alive: true)
             if let i = titleGone { titles[i] = entry } else { titles.append(entry) }
             titleGone = nil
-            window.title = titles.last { $0.alive }?.text ?? titleBase
+            showTitle(titles.last { $0.alive }?.text ?? titleBase)
             #if BOINK_TEST
             fakeClock?.subs += 1
             #endif

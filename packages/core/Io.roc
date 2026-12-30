@@ -487,6 +487,39 @@ Io(s) :: {
 		start!: |key, child!| (io.start!)(key, |c| child!(Io.restrict(c, allow))),
 	}
 
+	## The group of an operation kind (DESIGN.md 5.3), for `restrict` and core `Grant`: `Net`
+	## HTTP, WebSockets and TCP; `Stdio` standard input and output and `exit!`; `Files` paths,
+	## picked files, folders and SQLite; `Storage` local and session storage; `Desktop` the
+	## clipboard, the microphone and camera, sounds, opening URLs, notifications, environment
+	## variables, print and announce; `Processes` child processes; `Js` JS effects; `Free`
+	## time, random bytes, digests, keys, the model, tasks, workers and the region.
+	Group : [Net, Stdio, Files, Storage, Desktop, Processes, Js, Free]
+
+	## The group of `kind`: 1, 19 to 28, 105 to 109 (HTTP transfers) and 210 to 213 (TCP)
+	## `Net`; 10, 11, 15 `Stdio`; 30 to 39, 80 to 89, 166 (the waveform of a file), 190 to 198
+	## (folders) and 220 to 226 (SQLite) `Files`; 70 to 79 `Storage`; 40 to 47, 160 to 179
+	## (media, but 168, the permission state) and 180 to 188 `Desktop`; 50 to 59 `Processes`;
+	## 230 to 239 `Js`; every other kind `Free`.
+	kind_group : U32 -> Io.Group
+	kind_group = |kind|
+		if kind == 1 or (kind >= 19 and kind <= 28) or (kind >= 105 and kind <= 109) or (kind >= 210 and kind <= 213) {
+			Net
+		} else if kind == 10 or kind == 11 or kind == 15 {
+			Stdio
+		} else if (kind >= 30 and kind <= 39) or (kind >= 80 and kind <= 89) or kind == 166 or (kind >= 190 and kind <= 198) or (kind >= 220 and kind <= 226) {
+			Files
+		} else if kind >= 70 and kind <= 79 {
+			Storage
+		} else if (kind >= 40 and kind <= 47) or (kind >= 160 and kind <= 179 and kind != 168) or (kind >= 180 and kind <= 188) {
+			Desktop
+		} else if kind >= 50 and kind <= 59 {
+			Processes
+		} else if kind >= 230 and kind <= 239 {
+			Js
+		} else {
+			Free
+		}
+
 	# ------------------------------------------------------------ tests
 
 	## For core `Js.faked`: an `Io` that answers an operation with `answer` where it gives one,
@@ -559,30 +592,19 @@ finish! = |io, result|
 		}
 	}
 
-# The kind groups of `restrict` (DESIGN.md 5.3): 1, 19 to 28, 105 to 109 (HTTP
-# transfers) and 210 to 213 (TCP) net; 10, 11, 15 stdio; 30 to 39, 80 to 89, 166 (the
-# waveform of a file), 190 to 198 (folders) and 220 to 226 (SQLite) files; 70 to 79
-# storage; 40 to 47, 160 to 179 (media, but 168, the permission state) and 180 to 188
-# desktop; 50 to 59 processes; 230 to 239 (JS effects) all six groups; the rest (time,
-# keys, the model, tasks, workers, the region) always.
+# Whether `allow` lets an operation of `kind` through (`restrict`). JS effects can do
+# anything, so they need all six groups.
 allowed : Io.Allow, U32 -> Bool
 allowed = |allow, kind|
-	if kind == 1 or (kind >= 19 and kind <= 28) or (kind >= 105 and kind <= 109) or (kind >= 210 and kind <= 213) {
-		allow.net
-	} else if kind == 10 or kind == 11 or kind == 15 {
-		allow.stdio
-	} else if (kind >= 30 and kind <= 39) or (kind >= 80 and kind <= 89) or kind == 166 or (kind >= 190 and kind <= 198) or (kind >= 220 and kind <= 226) {
-		allow.files
-	} else if kind >= 70 and kind <= 79 {
-		allow.storage
-	} else if (kind >= 40 and kind <= 47) or (kind >= 160 and kind <= 179 and kind != 168) or (kind >= 180 and kind <= 188) {
-		allow.desktop
-	} else if kind >= 50 and kind <= 59 {
-		allow.processes
-	} else if kind >= 230 and kind <= 239 {
-		allow.net and allow.stdio and allow.files and allow.storage and allow.processes and allow.desktop
-	} else {
-		Bool.True
+	match Io.kind_group(kind) {
+		Net => allow.net
+		Stdio => allow.stdio
+		Files => allow.files
+		Storage => allow.storage
+		Desktop => allow.desktop
+		Processes => allow.processes
+		Js => allow.net and allow.stdio and allow.files and allow.storage and allow.processes and allow.desktop
+		Free => Bool.True
 	}
 
 expect {

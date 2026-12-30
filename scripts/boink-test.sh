@@ -185,9 +185,10 @@ for dir in examples/*/ examples/macos/*/ examples/android/*/ examples/ios/*/; do
   # A platform folder (examples/android/, examples/macos/) is no app: it has no app.roc.
   [ -f "${dir}app.roc" ] || continue
   # A routed example (a routes/ tree, RT3): `boink test` runs its app's expects and the
-  # round trips boink writes into its Route.roc.
+  # round trips boink writes into its Route.roc. `--no-specs`: the specs of examples/ name their
+  # app with a path from the repo root, and spec-native runs them.
   if [ -d "${dir}routes" ]; then
-    out=$(timeout 300 "$boink" test --roc="$roc" "${dir}app.roc" 2>&1)
+    out=$(timeout 300 "$boink" test --no-specs --roc="$roc" "${dir}app.roc" 2>&1)
     if [ $? -eq 0 ]; then
       echo "PASS boink test ${dir}app.roc"
     else
