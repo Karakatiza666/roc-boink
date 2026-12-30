@@ -106,11 +106,19 @@
         // MS-W1 (design 0010 mac-shell 3.7): a window while it is mounted. Its children are its
         // content, a vertical stack. An app with no `window` has the one implicit window.
         .{ .name = "window", .attrs = .{ "title", "subtitle", "size", "min-size", "max-size", "position", "remember", "resizable", "title-bar", "background", "state", "visible", "edited" }, .doc = "an NSWindow while it is mounted; its children are its content (a vertical stack); sends close, activate and state" },
+        // MS-M2 (design 0010 mac-shell 3.5): menus. They have no view: the host makes the
+        // NSMenu objects from the elements. A `menu-item` sends click when the user chooses it
+        // or presses its `keys`.
+        .{ .name = "menu-bar", .doc = "menus that the app adds to the standard menu bar; no view" },
+        .{ .name = "menu", .attrs = .{ "title", "slot" }, .doc = "a menu of the menu bar (`title`), the items of a standard menu (`slot`), or a submenu; no view" },
+        .{ .name = "menu-item", .attrs = .{ "keys", "enabled", "checked", "icon", "standard", "aria-label" }, .doc = "an NSMenuItem titled by its text; sends click when it is chosen or its keys are pressed" },
+        .{ .name = "context-menu", .doc = "the menu of a secondary click on its parent's view; no view" },
+        .{ .name = "menu-button", .attrs = .{ "title", "icon", "enabled", "bezel", "size", "title-display", "aria-label" }, .doc = "a pull-down NSPopUpButton with a fixed title; its children are its menu" },
     },
     // MS-W1: the top-level elements of an app (docs/BOINK_SCHEMA.md 31). A template with several
     // root nodes, each a window or a `<boink:...>` node, has them in the implicit `app`
     // element, which has no view.
-    .roots = .{ .tag = "app", .tags = .{"window"}, .doc = "Only top-level elements (windows) can be root nodes beside each other." },
+    .roots = .{ .tag = "app", .tags = .{ "window", "menu-bar" }, .doc = "Only top-level elements (windows and menu bars) can be root nodes beside each other." },
     // MS-N1: where the elements go (docs/BOINK_SCHEMA.md 30).
     .nest = .{
         .{ .tag = "window", .parents = .{}, .doc = "A window is a top-level element of the app, not a view in a window." },
@@ -118,6 +126,12 @@
         // other child).
         .{ .tag = "tab", .parents = .{"tabs"}, .doc = "A tab is a page of a `<tabs>`." },
         .{ .tag = "tabs", .kids = .{"tab"}, .doc = "Each child of a `<tabs>` is a `<tab>`." },
+        // MS-M2: menus hold only menu items, submenus and dividers.
+        .{ .tag = "menu-bar", .kids = .{"menu"}, .doc = "A menu bar holds menus." },
+        .{ .tag = "menu", .parents = .{ "menu-bar", "menu", "context-menu", "menu-button" }, .kids = .{ "menu-item", "menu", "divider" }, .doc = "A menu is in a menu bar, a menu, a context menu or a menu button, and holds menu items, submenus and dividers." },
+        .{ .tag = "menu-item", .parents = .{ "menu", "context-menu", "menu-button" }, .doc = "A menu item is a choice of a menu." },
+        .{ .tag = "context-menu", .kids = .{ "menu-item", "menu", "divider" }, .doc = "A context menu holds menu items, submenus and dividers." },
+        .{ .tag = "menu-button", .kids = .{ "menu-item", "menu", "divider" }, .doc = "A menu button holds menu items, submenus and dividers." },
     },
     // The frame: every element (upstream `frame_attrs`).
     .attributes = .{ "width", "height", "squeeze", "id", "tooltip" },
@@ -162,6 +176,11 @@
         .{ .tag = "combo-box", .events = .{"click"}, .doc = "`onclick` on a `<combo-box>` is never sent (AppKit sends `click` only from a button): it sends `input`. Read the value with `bind:value` or `oninput={|v| ...}`; a click handler on the row around it runs after the change." },
         .{ .tag = "text-area", .events = .{"click"}, .doc = "`onclick` on a `<text-area>` is never sent (AppKit sends `click` only from a button): it sends `input`. Read the value with `bind:value` or `oninput={|v| ...}`; a click handler on the row around it runs after the change." },
         .{ .tag = "window", .events = .{"click"}, .doc = "`onclick` on a `<window>` is never sent: a window is not a control. Put the handler on a button in it; a window sends `onclose`, `onactivate` and `onstate`." },
+        // MS-M2: the menu elements that hold items send nothing; the items do.
+        .{ .tag = "menu-bar", .events = .{"click"}, .doc = "`onclick` on a `<menu-bar>` is never sent: a menu bar is not a control. Put the handler on a `<menu-item>` in it." },
+        .{ .tag = "menu", .events = .{"click"}, .doc = "`onclick` on a `<menu>` is never sent: opening a menu is not a choice. Put the handler on a `<menu-item>` in it." },
+        .{ .tag = "context-menu", .events = .{"click"}, .doc = "`onclick` on a `<context-menu>` is never sent: opening a menu is not a choice. Put the handler on a `<menu-item>` in it, or `oncontextmenu` on its parent." },
+        .{ .tag = "menu-button", .events = .{"click"}, .doc = "`onclick` on a `<menu-button>` is never sent: a click opens its menu. Put the handler on a `<menu-item>` in it." },
     },
     // EV5: the typed events, as html's (`import core.Input`): the pointer events and clicks are an
     // `Input.PointerEvent`, the wheel an `Input.WheelEvent`, `hover` and `lock` a `Bool`. An
@@ -626,6 +645,38 @@
         .{ .name = "state", .tag = "window", .value = "Mac.window_state_word({value})", .module = "macos.Mac", .words = .{ "normal", "minimized", "zoomed", "full-screen" }, .doc = "Mac.WindowState: Normal, Minimized, Zoomed, FullScreen: the state the window opens in, read at the mount" },
         .{ .name = "visible", .tag = "window", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool: false hides the window, which stays mounted (true)" },
         .{ .name = "edited", .tag = "window", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool: the edited dot in the close button" },
+        // MS-M2: menus. `keys` is one shortcut of the core grammar (docs/BOINK_SCHEMA.md 31),
+        // checked by boink and written in the words of Shortcuts.swift. A standard item of the
+        // menu bar (Menus.swift) has its keys first: an item with the same keys never runs
+        // (error MENU KEY), unless it is that standard item.
+        .{
+            .name = "keys",
+            .tag = "menu-item",
+            .check = .keys,
+            .keys_form = .apple_word,
+            .owner_attr = "standard",
+            .shadowed_by = "shortcut",
+            .reserved = .{
+                .{ .keys = "mod+q", .owner = "quit" },
+                .{ .keys = "mod+w", .owner = "close" },
+                .{ .keys = "mod+h", .owner = "hide" },
+                .{ .keys = "alt+mod+h", .owner = "hide-others" },
+                .{ .keys = "mod+m", .owner = "minimize" },
+                .{ .keys = "ctrl+cmd+f", .owner = "full-screen" },
+                .{ .keys = "alt+mod+t", .owner = "show-toolbar" },
+                .{ .keys = "mod+comma", .owner = "settings", .declared = true },
+                .{ .keys = "mod+z", .owner = "undo" },
+                .{ .keys = "shift+mod+z", .owner = "redo" },
+                .{ .keys = "mod+x", .owner = "cut" },
+                .{ .keys = "mod+c", .owner = "copy" },
+                .{ .keys = "mod+v", .owner = "paste" },
+                .{ .keys = "mod+a", .owner = "select-all" },
+            },
+            .doc = "one shortcut: `mod+n`, `shift+mod+backspace`",
+        },
+        .{ .name = "slot", .tag = "menu", .value = "Mac.menu_slot_word({value})", .module = "macos.Mac", .words = .{ "app", "file", "edit", "view", "window", "help" }, .doc = "Mac.MenuSlot: App, File, Edit, View, Window, Help: the standard menu that takes the items" },
+        .{ .name = "standard", .tag = "menu-item", .value = "Mac.standard_item_word({value})", .module = "macos.Mac", .words = .{ "about", "settings", "quit", "hide", "hide-others", "show-all", "close", "minimize", "zoom", "full-screen", "bring-all-to-front", "undo", "redo", "cut", "copy", "paste", "delete", "select-all" }, .doc = "Mac.StandardItem: About, Settings, Quit, Hide, HideOthers, ShowAll, Close, Minimize, Zoom, FullScreen, BringAllToFront, Undo, Redo, Cut, Copy, Paste, Delete, SelectAll" },
+        .{ .name = "bezel", .tag = "menu-button", .value = "Mac.bezel_word({value})", .module = "macos.Mac", .words = .{ "push", "flexible-push", "toolbar", "accessory-bar", "badge", "circular", "small-square", "borderless" }, .doc = "Mac.Bezel: Push, FlexiblePush, Toolbar, AccessoryBar, Badge, Circular, SmallSquare, Borderless" },
         // C4: the shortcuts of a `shortcut` element (docs/BOINK_SCHEMA.md 21.2).
         .{ .name = "keys", .value = "Mac.keys_word({value})", .module = "macos.Mac", .doc = "List(Mac.Shortcut): Cmd(N), CmdShift(Z), Plain(Escape), With([Control, Option], K)" },
     },

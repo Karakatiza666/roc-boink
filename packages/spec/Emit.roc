@@ -291,6 +291,9 @@ Emit := [].{
 			StepSource({ source, count }) => [q(source), count.to_str()]
 			ExpectSurfaces({ shown, ticking, time }) => [shown.to_str(), ticking.to_str(), time.to_str()]
 			ExpectScene(l, t) => [Emit.loc(l), q(t)]
+			Menu(path) => path.map(q)
+			ContextMenu(l, path) | MenuButton(l, path) => [Emit.loc(l)].concat(path.map(q))
+			ExpectMenuItem({ state, path }) => [state].concat(path.map(q))
 			WorkerPool(k) => [k.to_str()]
 			ExpectWorkers(ws) => ws.join_map(|w| [q(w.name), w.count.to_str()])
 			ExpectViews({ target, min, max }) => [Emit.loc(target), min.to_str(), max.to_str()]
@@ -495,7 +498,7 @@ Emit := [].{
 
 expect {
 	match Step.parse(every) {
-		Ok(spec) => spec.steps.len() == 121 and spec.setup.len() == 10
+		Ok(spec) => spec.steps.len() == 125 and spec.setup.len() == 10
 		Err(_) => Bool.False
 	}
 }

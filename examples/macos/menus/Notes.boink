@@ -1,0 +1,54 @@
+<script lang="roc">
+import core.Ctx
+import macos.Mac
+
+# Menus (site/content/macos/menus.md): New Note and Delete All in the standard File menu, a
+# Note menu with a check mark and a submenu from `{#each}`, a context menu on each row and a
+# menu button. Mod+K belongs to the `<shortcut>`, which hears a key before the menu bar does:
+# the Clear Log item runs only when it is chosen.
+Model : { notes : List(Str), pinned : Bool, sort : Str, layers : List(Str), log : Str }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { notes: ["Groceries", "Ideas"], pinned: Bool.False, sort: "Date", layers: [], log: "none" }
+
+# Not a list literal, so boink does not warn that the shortcut shadows the menu key.
+log_keys : List(Mac.Shortcut)
+log_keys = [Cmd(K)]
+</script>
+
+<vstack padding={All(16)}>
+	<menu-bar>
+		<menu slot={File}>
+			<menu-item keys="mod+n" onclick={|_| notes = notes.append("Untitled")}>New Note</menu-item>
+			<divider />
+			<menu-item keys="mod+shift+backspace" enabled={!notes.is_empty()} onclick={|_| notes = []}>Delete All</menu-item>
+		</menu>
+		<menu title="Note">
+			<menu-item keys="mod+p" checked={pinned} enabled={!notes.is_empty()} onclick={|_| pinned = !pinned}>Pinned</menu-item>
+			<menu-item keys="mod+k" onclick={|_| log = "menu"}>Clear Log</menu-item>
+			<menu title="Sort By">
+				{#each ["Date", "Title"] as s (s)}
+					<menu-item checked={sort == s} onclick={|_| sort = s}>{s}</menu-item>
+				{/each}
+			</menu>
+		</menu>
+	</menu-bar>
+	<shortcut keys={log_keys} onkey={|_| log = "shortcut"} />
+	<list>
+		{#each notes as note (note)}
+			<row>
+				<text>{note}</text>
+				<context-menu>
+					<menu-item onclick={|_| notes = notes.drop_if(|n| n == note)}>Delete</menu-item>
+				</context-menu>
+			</row>
+		{/each}
+	</list>
+	<menu-button title="Add Layer" icon={Symbol("plus")}>
+		<menu-item onclick={|_| layers = layers.append("Ring")}>Ring</menu-item>
+		<menu-item onclick={|_| layers = layers.append("Wave")}>Wave</menu-item>
+	</menu-button>
+	<text>{notes.len().to_str()} notes, by {sort}{if pinned ", pinned" else ""}</text>
+	<text>Layers: {Str.join_with(layers, ", ")}</text>
+	<text>Log: {log}</text>
+</vstack>

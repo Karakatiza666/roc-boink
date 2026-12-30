@@ -736,6 +736,9 @@ const Sink = struct {
     /// `BOINK_LINUX_MUTANT=preedit-input` (MC-S9, scripts/spec-macos.sh): a preedit sends `input`
     /// with the field's text, as `controlTextDidChange` did before the input method rule.
     mutant_preedit_input: bool = false,
+    /// `BOINK_LINUX_MUTANT=menu-keys` (MS-M2, scripts/spec-macos.sh): a key that no `shortcut`
+    /// takes runs no menu item; keys.scm of examples/macos/menus must fail.
+    mutant_menu_keys: bool = false,
     /// The table of each `list` (Lists.swift `ListBox`), by the list's handle, and the AppKit
     /// table calls and diagnostics counted since the last action (`ak`, by `AK`).
     tables: std.AutoHashMapUnmanaged(u32, Table) = .empty,
@@ -768,6 +771,7 @@ const Sink = struct {
             s.mutant_lazy_rows = std.mem.eql(u8, m, "lazy-rows");
             s.mutant_preedit_input = std.mem.eql(u8, m, "preedit-input");
             s.mutant_play_reduce = std.mem.eql(u8, m, "play-reduce");
+            s.mutant_menu_keys = std.mem.eql(u8, m, "menu-keys");
         }
         s.place(0, .{ .kind = ops.PROTO_ELEMENT, .name = "window", .attrs = &.{}, .set = &.{}, .parent = NONE, .tmpl = NONE, .base = 0, .block = NONE, .gen = 0 });
         return s;
@@ -2006,6 +2010,8 @@ const Sink = struct {
             }
             return;
         }
+        // A menu's items are not text of the view around it (MS-M2).
+        if (n.kind == ops.PROTO_ELEMENT and holdsMenu(n.name)) return;
         gap.* = true;
         for (n.kids.items) |k| s.textWalk(k, out, gap);
         gap.* = true;
@@ -2033,6 +2039,8 @@ const Sink = struct {
         if (ariaLabel(n)) |name| return name;
         // A window's name is its title (NSWindow's AXTitle), not the text of its content.
         if (std.mem.eql(u8, n.name, "window")) return attrOf(n, "title") orelse "";
+        // A menu's name is its title, a standard menu's the menu's (NSMenu `title`).
+        if (holdsMenu(n.name)) return menuTitle(n);
         // An element with a title that holds others is named by the title, not by their text.
         if (isTitled(n.name)) if (attrOf(n, "title")) |title| return title;
         var out: std.ArrayList(u8) = .empty;
@@ -2298,14 +2306,160 @@ fn hearKey(s: *Sink, word: []const u8) Bad!void {
     var found: std.ArrayList(u32) = .empty;
     defer found.deinit(gpa);
     s.findAll(0, "shortcut", null, &found);
+    // A `shortcut` that lists the word takes it, with or without a handler (Shortcuts.swift).
+    var taken = false;
     for (found.items) |h| {
         const keys = Sink.attrOf(s.node(h), "keys") orelse continue;
         var it = std.mem.tokenizeScalar(u8, keys, ' ');
         const listed = while (it.next()) |k| {
             if (std.mem.eql(u8, k, word)) break true;
         } else false;
+        taken = taken or listed;
         if (listed and s.route(h, "key") != null) try send(s, h, "key", word);
     }
+    // AppKit gives the key to the menu bar after the key monitor (MS-M2).
+    if (!taken and !s.mutant_menu_keys) try menuKey(s, word);
+}
+
+// ---------------------------------------------------------------------------
+// Menus (MS-M2, design 0010 mac-shell 3.5). `menu-bar`, `menu`, `context-menu` and
+// `menu-button` hold `menu-item`s; the Swift host makes NSMenus of them (Menus.swift). Here
+// the steps `menu`, `context-menu` and `menu-button` choose an item by its path of titles,
+// and a key that no `shortcut` takes runs the enabled menu-bar item with those keys.
+// ---------------------------------------------------------------------------
+
+/// The elements that hold menu items: their items are no text of a view.
+fn holdsMenu(tag: []const u8) bool {
+    for ([_][]const u8{ "menu-bar", "menu", "context-menu", "menu-button" }) |t| if (std.mem.eql(u8, tag, t)) return true;
+    return false;
+}
+
+/// The title of a `menu`: its `title`, else the title of the standard menu of its `slot`
+/// (`App` for the app menu, whose real title is the app's name).
+fn menuTitle(n: *const Node) []const u8 {
+    if (Sink.attrOf(n, "title")) |title| return title;
+    const slot = Sink.attrOf(n, "slot") orelse return "";
+    const titles = [_][2][]const u8{ .{ "app", "App" }, .{ "file", "File" }, .{ "edit", "Edit" }, .{ "view", "View" }, .{ "window", "Window" }, .{ "help", "Help" } };
+    for (titles) |t| if (std.mem.eql(u8, t[0], slot)) return t[1];
+    return "";
+}
+
+/// A menu item AppKit lets the user choose: not `enabled=false`, and with an action (an
+/// `onclick` or a `standard` command); an item with neither is grey, as an NSMenuItem with
+/// no action.
+fn menuItemEnabled(s: *Sink, h: u32) bool {
+    const n = s.node(h);
+    if (Sink.attrOf(n, "enabled")) |e| if (std.mem.eql(u8, e, "false")) return false;
+    return s.route(h, "click") != null or Sink.attrOf(n, "standard") != null;
+}
+
+/// The menu item at the end of `path` in the menus of `holders`: menu titles, then the
+/// item's title. Each menu with a title of the path is searched, so the menus of one slot
+/// and of several menu bars merge, as in the bar.
+fn menuItemAt(s: *Sink, holders: []const u32, path: []const []const u8) Bad!u32 {
+    var level: std.ArrayList(u32) = .empty;
+    defer level.deinit(gpa);
+    level.appendSlice(gpa, holders) catch oom();
+    for (path, 0..) |title, k| {
+        const is_item = k + 1 == path.len;
+        var next: std.ArrayList(u32) = .empty;
+        for (level.items) |h| for (s.node(h).kids.items) |kid| {
+            const n = s.node(kid);
+            if (n.kind != ops.PROTO_ELEMENT) continue;
+            if (is_item and std.mem.eql(u8, n.name, "menu-item") and std.mem.eql(u8, s.nameOf(kid), title)) {
+                next.deinit(gpa);
+                return kid;
+            }
+            if (!is_item and std.mem.eql(u8, n.name, "menu") and std.mem.eql(u8, menuTitle(n), title)) next.append(gpa, kid) catch oom();
+        };
+        if (is_item or next.items.len == 0) {
+            next.deinit(gpa);
+            return failf("no {s} \"{s}\" in the menu", .{ if (is_item) "item" else "submenu", title });
+        }
+        level.deinit(gpa);
+        level = next;
+    }
+    return error.BadStep;
+}
+
+/// The user chooses the menu item `h`: it sends `click`. A disabled item cannot be chosen. A
+/// `standard` item with no `onclick` does the host's command, which this host does not have.
+fn chooseMenuItem(s: *Sink, h: u32) Bad!void {
+    if (!menuItemEnabled(s, h)) return failf("the menu item \"{s}\" is disabled", .{s.nameOf(h)});
+    if (s.route(h, "click") == null) return;
+    return send(s, h, "click", "");
+}
+
+/// `menu "TITLE"... "ITEM"`: an item of the menu bar, chosen.
+fn chooseInBar(s: *Sink, path: []const []const u8) Bad!void {
+    var bars: std.ArrayList(u32) = .empty;
+    defer bars.deinit(gpa);
+    s.findAll(0, "menu-bar", null, &bars);
+    return chooseMenuItem(s, try menuItemAt(s, bars.items, path));
+}
+
+/// `context-menu LOC "ITEM"...`: the innermost context menu at `h` (a `context-menu` child of
+/// `h` or of an element above it, as `NSView.menu` of the nearest view that has one).
+fn chooseInContextMenu(s: *Sink, h: u32, path: []const []const u8) Bad!void {
+    var at = h;
+    while (at != NONE) : (at = s.node(at).parent) {
+        for (s.node(at).kids.items) |kid| {
+            const n = s.node(kid);
+            if (n.kind == ops.PROTO_ELEMENT and std.mem.eql(u8, n.name, "context-menu"))
+                return chooseMenuItem(s, try menuItemAt(s, &.{kid}, path));
+        }
+        if (at == 0) break;
+    }
+    return failf("no context menu at {s} or above it", .{s.node(h).name});
+}
+
+/// `menu-button LOC "ITEM"...`: the pull-down menu of the menu button `h`.
+fn chooseInMenuButton(s: *Sink, h: u32, path: []const []const u8) Bad!void {
+    const n = s.node(h);
+    if (!std.mem.eql(u8, n.name, "menu-button")) return failf("{s} is not a menu button", .{n.name});
+    if (Sink.attrOf(n, "enabled")) |e| if (std.mem.eql(u8, e, "false")) return failf("the menu button \"{s}\" is disabled", .{s.nameOf(h)});
+    return chooseMenuItem(s, try menuItemAt(s, &.{h}, path));
+}
+
+/// A key that no `shortcut` took: the first enabled menu item of a menu bar whose `keys` is
+/// the word runs (NSMenu key equivalents). A disabled one takes the key and does nothing.
+fn menuKey(s: *Sink, word: []const u8) Bad!void {
+    var bars: std.ArrayList(u32) = .empty;
+    defer bars.deinit(gpa);
+    s.findAll(0, "menu-bar", null, &bars);
+    var items: std.ArrayList(u32) = .empty;
+    defer items.deinit(gpa);
+    for (bars.items) |b| s.findAll(b, "menu-item", null, &items);
+    for (items.items) |h| {
+        const keys = Sink.attrOf(s.node(h), "keys") orelse continue;
+        if (!std.mem.eql(u8, keys, word)) continue;
+        if (!menuItemEnabled(s, h)) return;
+        return chooseMenuItem(s, h);
+    }
+}
+
+/// The state of a menu-bar item for `expect-menu-item`: `enabled` or `disabled`, `checked` or
+/// `unchecked`.
+fn expectMenuItem(s: *Sink, state: []const u8, path: []const []const u8) Bad!void {
+    var bars: std.ArrayList(u32) = .empty;
+    defer bars.deinit(gpa);
+    s.findAll(0, "menu-bar", null, &bars);
+    const h = try menuItemAt(s, bars.items, path);
+    const eq = std.mem.eql;
+    const got: []const u8 = if (eq(u8, state, "enabled") or eq(u8, state, "disabled"))
+        (if (menuItemEnabled(s, h)) "enabled" else "disabled")
+    else if (eq(u8, state, "checked") or eq(u8, state, "unchecked"))
+        (if (checked(s.node(h))) "checked" else "unchecked")
+    else
+        return error.BadStep;
+    if (!eq(u8, got, state)) return failf("the item is {s}", .{got});
+}
+
+/// The quoted words of `w`, without their quotes; at least `min` of them.
+fn quotedPath(w: []const []const u8, min: usize, buf: [][]const u8) Bad![]const []const u8 {
+    if (w.len < min or w.len > buf.len) return error.BadStep;
+    for (0..w.len) |k| buf[k] = try text1(w, k);
+    return buf[0..w.len];
 }
 
 /// The element of `h` (handle, gen) is still mounted.
@@ -3400,6 +3554,21 @@ fn step(s: *Sink, w: []const []const u8) Bad!void {
         const l = try locate(s, w[2 .. w.len - 1]);
         if (2 + l.used + 1 != w.len) return error.BadStep;
         try send(s, l.h, w[1], w[w.len - 1][1..]);
+    } else if (eq(u8, verb, "menu")) {
+        // MS-M2: `menu "TITLE"... "ITEM"`, an item of the menu bar.
+        var buf: [16][]const u8 = undefined;
+        try chooseInBar(s, try quotedPath(w[1..], 2, &buf));
+    } else if (eq(u8, verb, "context-menu") or eq(u8, verb, "menu-button")) {
+        // `context-menu LOC "ITEM"...`, `menu-button LOC "ITEM"...`: the locator is the tag
+        // and its text, then the path.
+        const l = try locate(s, w[1..]);
+        var buf: [16][]const u8 = undefined;
+        const path = try quotedPath(w[1 + l.used ..], 1, &buf);
+        if (eq(u8, verb, "menu-button")) try chooseInMenuButton(s, l.h, path) else try chooseInContextMenu(s, l.h, path);
+    } else if (eq(u8, verb, "press")) {
+        // `press "WORD"`: a key in the words of Shortcuts.swift (`cmd+n`).
+        if (w.len != 2 or !isQuoted(w[1])) return error.BadStep;
+        try hearKey(s, w[1][1..]);
     } else {
         // click, submit, toggle: LOC; fill, choose: LOC "TEXT".
         const Verb = struct { name: []const u8, event: []const u8, data: bool };
@@ -3496,7 +3665,7 @@ const Loc = struct { by: By, name: []const u8, arg: []const u8, nth: ?usize };
 /// The macOS element tags of an accessibility role (the vocabulary of `packages/macos`).
 fn roleTags(role: []const u8) ?[]const []const u8 {
     const eq = std.mem.eql;
-    if (eq(u8, role, "button")) return &.{ "button", "file-button" };
+    if (eq(u8, role, "button")) return &.{ "button", "file-button", "menu-button" };
     if (eq(u8, role, "checkbox")) return &.{"checkbox"};
     if (eq(u8, role, "textbox")) return &.{ "text-field", "text-area" };
     if (eq(u8, role, "slider")) return &.{"slider"};
@@ -3518,6 +3687,9 @@ fn roleTags(role: []const u8) ?[]const []const u8 {
     if (eq(u8, role, "list")) return &.{"list"};
     if (eq(u8, role, "listitem")) return &.{"row"};
     if (eq(u8, role, "window")) return &.{"window"};
+    if (eq(u8, role, "menubar")) return &.{"menu-bar"};
+    if (eq(u8, role, "menu")) return &.{ "menu", "context-menu" };
+    if (eq(u8, role, "menuitem")) return &.{"menu-item"};
     return null;
 }
 
@@ -3958,6 +4130,19 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         s.loopsReduced();
         return;
     }
+    // Menus (MS-M2): `menu "TITLE"... "ITEM"` chooses an item of the menu bar;
+    // `expect-menu-item STATE "TITLE"... "ITEM"` reads one.
+    if (eq(u8, verb, "menu")) {
+        var buf: [16][]const u8 = undefined;
+        const path = try quotedPath(rest, 2, &buf);
+        s.resetCounts();
+        return chooseInBar(s, path);
+    }
+    if (eq(u8, verb, "expect-menu-item")) {
+        if (rest.len < 1) return error.BadStep;
+        var buf: [16][]const u8 = undefined;
+        return expectMenuItem(s, rest[0], try quotedPath(rest[1..], 2, &buf));
+    }
     if (eq(u8, verb, "press")) {
         // A chord at the focus (C4): `press focused "Meta+n"`. The locator form is not read.
         if (rest.len != 2 or !eq(u8, rest[0], "focused") or !isQuoted(rest[1])) return error.BadStep;
@@ -4080,6 +4265,11 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         var o = try parsePtr(args);
         o.button = 3;
         return ptrClick(s, h, o);
+    } else if (eq(u8, verb, "context-menu") or eq(u8, verb, "menu-button")) {
+        // MS-M2: `context-menu LOC "ITEM"...`, `menu-button LOC "ITEM"...`.
+        var buf: [16][]const u8 = undefined;
+        const path = try quotedPath(args, 1, &buf);
+        return if (eq(u8, verb, "menu-button")) chooseInMenuButton(s, h, path) else chooseInContextMenu(s, h, path);
     } else if (eq(u8, verb, "pointer-down")) {
         _ = try ptrDown(s, h, try parsePtr(args));
         return;
