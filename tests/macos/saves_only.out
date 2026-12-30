@@ -1,0 +1,21 @@
+> host-parts
+= | views 0 calls 0 blocks 0
+> start
+= TEMPLATE 1 PROTO 5 ATTRDEF 2 HANDLER 1 CLONE 1 TEXT 1 ATTR 1 | views 3 calls 2 blocks 1
+> click button "save"
+= | views 0 calls 0 blocks 1 tasks 1
+  @0 t1 start
+  @0 t1 media 159: asked
+> await-work
+= TEXT 1 | views 0 calls 2 blocks 1
+  @0 t1 media 159: 200
+  @0 t1 media 159: asked
+  @0 t1 media 159: 200
+  @0 t1 write (calls 1)
+  @0 t1 write (calls 1)
+  @0 t1 end
+> dump
+(window
+  (vstack :spacing "4"
+    (button "save")
+    (text :id "shown" "read 2")))
