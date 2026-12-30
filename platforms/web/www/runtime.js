@@ -2187,9 +2187,10 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
         if (arg === 'online') return follow(() => navigator.onLine, [[window, 'online'], [window, 'offline']]);
         if (arg === 'visible') return follow(() => document.visibilityState === 'visible', [[document, 'visibilitychange']]);
         return follow(() => document.hasFocus(), [[window, 'focus'], [window, 'blur']]);
-      // `<boink:region>`: region.js sends the formats and gives its stop function.
-      case 'boink:core.Region': {
-        const stop = streams('region', 0, go);
+      // `<boink:region>` and `<boink:paste>`: the add-on calls `go` and gives its stop function.
+      case 'boink:core.Region':
+      case 'paste': {
+        const stop = streams(kind === 'paste' ? 'paste' : 'region', 0, go);
         return () => stop.then((f) => f.call?.());
       }
       // The frame clock (`Html.on_frame`, docs/ANIMATION_DESIGN.md 5.4, 8.7): on each animation

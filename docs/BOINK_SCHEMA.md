@@ -1797,7 +1797,7 @@ The compile side of `.tmp/design-0010/web-apis.md` 3.4, 3.6, 3.7 and 3.9. The we
 | `onloadedmetadata={\|i\| ...}` | `Media.info({ev})`, a `Media.Info` (wire `DURATION\tWIDTH\tHEIGHT`) | html |
 | `<boink:status of="online" on={\|on\| ...} />` | `Sub("status", "online", ...)`, a `Bool` | html: `online`, `visible`, `focused`. Blitz: `focused`, `visible`. DVUI: `focused`. macOS, mobile: refused |
 | `<boink:region on={\|r\| ...} />` | `Sub("boink:core.Region", "", ...)`, a `Region` (`Region.of_text({ev})`). The kind is also the mark of the add-on `region.js` | html, macOS. Blitz: refused. DVUI, mobile: no entry |
-| `<boink:paste on={\|p\| ...} />` | `Sub("paste", "", ...)`, a `Files.Pasted` (`Files.pasted({ev})`) | macOS. Blitz, DVUI, mobile: refused. web: no entry yet |
+| `<boink:paste on={\|p\| ...} />` | `Sub("paste", "", ...)`, a `Files.Pasted` (`Files.pasted({ev})`) | html, macOS. On the web paste.js listens. Blitz, DVUI, mobile: refused |
 | `<boink:open on={\|got\| ...} />` | `Sub("open", "", ...)`, `Ctx.picked({ev})` | macOS. html, Blitz, DVUI, mobile: refused |
 | `<boink:match query="(min-width: 40rem)" on={\|on\| ...} />` | `Sub("match", QUERY, ...)`, a `Bool` | html only |
 | `<boink:media feature="pointer">` | as before, with more features | html: 9 features. Blitz: the first 2, the rest in `refused_words` |
