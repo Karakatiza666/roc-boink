@@ -60,7 +60,7 @@ final class SecureField: NSView {
         for d in n.defs where d.name != "secure" && !AnimPlayer.isSpec(d.name) {
             if let value = n.attrs[d.name] { host.applyAttr(n, d.name, value) }
         }
-        guard let selection, host.window.makeFirstResponder(field) else { return }
+        guard let selection, (field.window ?? host.window).makeFirstResponder(field) else { return }
         field.currentEditor()?.selectedRange = selection
     }
 }

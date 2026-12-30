@@ -1,5 +1,5 @@
 > start
-= TEMPLATE 1 PROTO 17 ATTRDEF 22 HANDLER 7 CLONE 1 TEXT 4 ATTR 15 PROP 2 | views 9 calls 22 blocks 1
+= TEMPLATE 1 PROTO 20 ATTRDEF 20 HANDLER 7 SLOT 1 CLONE 1 TEXT 3 ATTR 14 PROP 2 | views 12 calls 21 blocks 1
 > dump
 (window
   (window :title "Untitled" :subtitle "Saved" :size "480 320" :min-size "360 240" :max-size "1200 900" :position "centered" :remember "notes" :title-bar "transparent" :background "window-background" :state "normal" :edited "false"
@@ -9,8 +9,11 @@
       (button :enabled "false" "Save")
       (spacer)
       (text :color "secondary-label" "Not the main window" ", " "normal"))
-    (checkbox :title "Save when quitting" :checked "false")
-    (text :color "secondary-label" "Close requests: " "0" ", quit requests: " "0")))
+    (text :color "secondary-label" "Close requests: " "0")
+    (hstack
+      (box
+        (button "Details"))
+      (spacer))))
 > fill text-field "Name" "Groceries"
 = ATTR 1 PROP 1 | views 0 calls 2 blocks 1
 > fill text-area "Milk, eggs"
@@ -24,8 +27,11 @@
       (button :enabled "true" "Save")
       (spacer)
       (text :color "secondary-label" "Not the main window" ", " "normal"))
-    (checkbox :title "Save when quitting" :checked "false")
-    (text :color "secondary-label" "Close requests: " "0" ", quit requests: " "0")))
+    (text :color "secondary-label" "Close requests: " "0")
+    (hstack
+      (box
+        (button "Details"))
+      (spacer))))
 > click button "Save"
 = ATTR 3 | views 0 calls 3 blocks 1
 > send activate window "true"
@@ -41,8 +47,11 @@
       (button :enabled "false" "Save")
       (spacer)
       (text :color "secondary-label" "Main window" ", " "zoomed"))
-    (checkbox :title "Save when quitting" :checked "false")
-    (text :color "secondary-label" "Close requests: " "0" ", quit requests: " "0")))
+    (text :color "secondary-label" "Close requests: " "0")
+    (hstack
+      (box
+        (button "Details"))
+      (spacer))))
 > send state window "minimized"
 = TEXT 1 | views 0 calls 1 blocks 1
 > send state window "normal"
@@ -50,7 +59,7 @@
 > send activate window "false"
 = TEXT 1 | views 0 calls 1 blocks 1
 > send close window "close"
-= TEXT 1 | views 0 calls 5 blocks 1
+= TEXT 1 | views 0 calls 1 blocks 1
 > dump
 (window
   (window :title "Groceries" :subtitle "Saved" :size "480 320" :min-size "360 240" :max-size "1200 900" :position "centered" :remember "notes" :title-bar "transparent" :background "window-background" :state "normal" :edited "false"
@@ -60,20 +69,8 @@
       (button :enabled "false" "Save")
       (spacer)
       (text :color "secondary-label" "Not the main window" ", " "normal"))
-    (checkbox :title "Save when quitting" :checked "false")
-    (text :color "secondary-label" "Close requests: " "1" ", quit requests: " "0")))
-> fill text-area "Bread"
-= ATTR 3 PROP 1 | views 0 calls 4 blocks 1
-> close-window
-close: event
-= TEXT 1 | views 0 calls 5 blocks 1
-> quit
-quit: event
-quit: canceled
-= TEXT 1 | views 0 calls 5 blocks 1
-> toggle checkbox "Save when quitting"
-= ATTR 1 | views 0 calls 1 blocks 1
-> quit
-quit: event
-quit: done
-= TEXT 1 ATTR 3 | views 0 calls 5 blocks 1
+    (text :color "secondary-label" "Close requests: " "1")
+    (hstack
+      (box
+        (button "Details"))
+      (spacer))))

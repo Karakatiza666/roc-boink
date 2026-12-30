@@ -7,11 +7,11 @@ import macos.Mac
 # the user minimizes, zooms or enters full screen. A close request is counted: the window stays
 # until the app unmounts it, and this app never does. A quit asks the window first while its text
 # is not saved (`Quit`): with "Save when quitting" the app saves it and the quit goes on, else the
-# quit stops.
-Model : { name : Str, text : Str, saved : Str, main : Bool, state : Mac.WindowState, asked : U64, quits : U64, save_on_quit : Bool }
+# quit stops. The Details button opens a popover: Escape asks it to close, and Done unmounts it.
+Model : { name : Str, text : Str, saved : Str, main : Bool, state : Mac.WindowState, asked : U64, quits : U64, save_on_quit : Bool, details : Bool }
 
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { name: "Untitled", text: "", saved: "", main: Bool.False, state: Normal, asked: 0, quits: 0, save_on_quit: Bool.False }
+init! = |_args, _ctx| { name: "Untitled", text: "", saved: "", main: Bool.False, state: Normal, asked: 0, quits: 0, save_on_quit: Bool.False, details: Bool.False }
 
 is_quit : Mac.CloseReason -> Bool
 is_quit = |why|
@@ -47,4 +47,16 @@ state_text = |state|
 	</hstack>
 	<checkbox title="Save when quitting" bind:checked={save_on_quit} />
 	<text color={SecondaryLabel}>Close requests: {asked.to_str()}, quit requests: {quits.to_str()}</text>
+	<hstack>
+		<box>
+			<button onclick={|_| details = !details}>Details</button>
+			{#if details}
+				<popover edge={Bottom} aria-label="Note details" onclose={|_| details = Bool.False}>
+					<text>{text.count_utf8_bytes().to_str()} bytes of text</text>
+					<button onclick={|_| details = Bool.False}>Done</button>
+				</popover>
+			{/if}
+		</box>
+		<spacer />
+	</hstack>
 </window>

@@ -4,7 +4,7 @@ description: "The <window> element of a macOS app: its title, size, place, title
 
 A macOS app without a `<window>` element has one window. It fits its content, and `<boink:title>` gives its title. A `<window>` element gives the app a window of its own: while the element is mounted, the window is open. When the app unmounts it, the window closes.
 
-<!-- with
+<!-- with macos
 import macos.Mac
 Model : { name : Str, text : Str, saved : Str, state : Mac.WindowState, asked : U64 }
 -->
@@ -104,3 +104,41 @@ save_on = |why, text, saved|
 In this example, `save_on` returns `text` for `Quit`, so a quit saves the text and the app ends. For `Close` it returns `saved`, so the window stays edited.
 
 In a spec, `close-window` closes the main window and `expect-held` reads the result: `close` (the window stays) or `none` (it closed). `quit`, `answer-question "Discard"` or `"Cancel"`, and `expect-quit` (`none`, `waiting`, `canceled`, `done`) are steps of the macOS runner (see [specs](/docs/macos/specs)).
+
+## Popover
+
+While a `<popover>` is mounted, a popover points at the element around it. To point at one button, put the button and the popover in a `<box>`.
+
+<!-- with macos
+import macos.Mac
+Model : { details : Bool, text : Str }
+-->
+```boink
+<box>
+	<button onclick={|_| details = !details}>Details</button>
+	{#if details}
+		<popover edge={Bottom} aria-label="Note details" onclose={|_| details = Bool.False}>
+			<text>{text.count_utf8_bytes().to_str()} bytes of text</text>
+			<button onclick={|_| details = Bool.False}>Done</button>
+		</popover>
+	{/if}
+</box>
+```
+
+The children of a `<popover>` are its content, a vertical stack. The popover takes no room in the element around it.
+
+| Attribute | Value | Meaning |
+|---|---|---|
+| `edge` | `Mac.Edge`: `Top`, `Bottom` (default), `Leading`, `Trailing` | The side of the element that the popover prefers. macOS uses another side when there is no room. |
+| `aria-label` | text | The name of the popover for VoiceOver. |
+
+| Event | When |
+|---|---|
+| `onclose` | The user presses Escape or clicks outside the popover. The popover stays open. To close it, the app unmounts it. |
+
+| Case | Rule |
+|---|---|
+| A popover with no element around it | The host stops with a message. |
+| Pointer events (`onpointerdown` and the other pointer events) and hover in a popover | Not yet. Buttons and other controls work. |
+| Spec | `(role popover :name "Note details")` finds it. `(press "Escape")` sends `close`. |
+

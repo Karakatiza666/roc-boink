@@ -114,6 +114,7 @@
         .{ .name = "menu-item", .attrs = .{ "keys", "enabled", "checked", "icon", "standard", "aria-label" }, .doc = "an NSMenuItem titled by its text; sends click when it is chosen or its keys are pressed" },
         .{ .name = "context-menu", .doc = "the menu of a secondary click on its parent's view; no view" },
         .{ .name = "menu-button", .attrs = .{ "title", "icon", "enabled", "bezel", "size", "title-display", "aria-label" }, .doc = "a pull-down NSPopUpButton with a fixed title; its children are its menu" },
+        .{ .name = "popover", .attrs = .{ "edge", "aria-label" }, .doc = "an NSPopover at the element around it, while mounted; its children are its content (a vertical stack); sends close (Escape, a click outside)" },
     },
     // MS-W1: the top-level elements of an app (docs/BOINK_SCHEMA.md 31). A template with several
     // root nodes, each a window or a `<boink:...>` node, has them in the implicit `app`
@@ -176,6 +177,7 @@
         .{ .tag = "combo-box", .events = .{"click"}, .doc = "`onclick` on a `<combo-box>` is never sent (AppKit sends `click` only from a button): it sends `input`. Read the value with `bind:value` or `oninput={|v| ...}`; a click handler on the row around it runs after the change." },
         .{ .tag = "text-area", .events = .{"click"}, .doc = "`onclick` on a `<text-area>` is never sent (AppKit sends `click` only from a button): it sends `input`. Read the value with `bind:value` or `oninput={|v| ...}`; a click handler on the row around it runs after the change." },
         .{ .tag = "window", .events = .{"click"}, .doc = "`onclick` on a `<window>` is never sent: a window is not a control. Put the handler on a button in it; a window sends `onclose`, `onactivate` and `onstate`." },
+        .{ .tag = "popover", .events = .{"click"}, .doc = "`onclick` on a `<popover>` is never sent: a popover is not a control. Put the handler on a button in it; a popover sends `onclose`." },
         // MS-M2: the menu elements that hold items send nothing; the items do.
         .{ .tag = "menu-bar", .events = .{"click"}, .doc = "`onclick` on a `<menu-bar>` is never sent: a menu bar is not a control. Put the handler on a `<menu-item>` in it." },
         .{ .tag = "menu", .events = .{"click"}, .doc = "`onclick` on a `<menu>` is never sent: opening a menu is not a choice. Put the handler on a `<menu-item>` in it." },
@@ -678,6 +680,7 @@
         .{ .name = "slot", .tag = "menu", .value = "Mac.menu_slot_word({value})", .module = "macos.Mac", .words = .{ "app", "file", "edit", "view", "window", "help" }, .doc = "Mac.MenuSlot: App, File, Edit, View, Window, Help: the standard menu that takes the items" },
         .{ .name = "standard", .tag = "menu-item", .value = "Mac.standard_item_word({value})", .module = "macos.Mac", .words = .{ "about", "settings", "quit", "hide", "hide-others", "show-all", "close", "minimize", "zoom", "full-screen", "bring-all-to-front", "undo", "redo", "cut", "copy", "paste", "delete", "select-all" }, .doc = "Mac.StandardItem: About, Settings, Quit, Hide, HideOthers, ShowAll, Close, Minimize, Zoom, FullScreen, BringAllToFront, Undo, Redo, Cut, Copy, Paste, Delete, SelectAll" },
         .{ .name = "bezel", .tag = "menu-button", .value = "Mac.bezel_word({value})", .module = "macos.Mac", .words = .{ "push", "flexible-push", "toolbar", "accessory-bar", "badge", "circular", "small-square", "borderless" }, .doc = "Mac.Bezel: Push, FlexiblePush, Toolbar, AccessoryBar, Badge, Circular, SmallSquare, Borderless" },
+        .{ .name = "edge", .tag = "popover", .value = "Mac.edge_word({value})", .module = "macos.Mac", .words = .{ "top", "bottom", "leading", "trailing" }, .doc = "Mac.Edge: Top, Bottom, Leading, Trailing: the side of the element the popover prefers (Bottom)" },
         // C4: the shortcuts of a `shortcut` element (docs/BOINK_SCHEMA.md 21.2).
         .{ .name = "keys", .value = "Mac.keys_word({value})", .module = "macos.Mac", .doc = "List(Mac.Shortcut): Cmd(N), CmdShift(Z), Plain(Escape), With([Control, Option], K)" },
     },

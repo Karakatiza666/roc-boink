@@ -1,5 +1,9 @@
 ## Unreleased
 
+### macOS: popover
+
+- New element `<popover edge={...}>`: while it is mounted, an NSPopover points at the element around it. Escape and a click outside send `onclose`. [Windows](site/content/macos/windows.md).
+
 ### macOS: menus in the app
 
 - The macOS host makes the menus of `<menu-bar>` (in the standard menus by `slot`), `<context-menu>` and `<menu-button>`, with `keys`, check marks and `standard` commands. [Menus](site/content/macos/menus.md).

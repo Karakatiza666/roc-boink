@@ -191,6 +191,10 @@ Mac :: [].{
 	## Mod+W or File > Close Window (`Close`), or a quit (`Quit`).
 	CloseReason : [Close, Quit]
 
+	## The side of its element that a `<popover edge>` prefers. `Leading`
+	## and `Trailing` follow the direction of the text.
+	Edge : [Top, Bottom, Leading, Trailing]
+
 	## The standard menu that a `<menu slot>` adds its items to.
 	MenuSlot : [App, File, Edit, View, Window, Help]
 
@@ -1165,6 +1169,16 @@ Mac :: [].{
 	close_reason : Str -> Mac.CloseReason
 	close_reason = |word| if (word == "quit") Quit else Close
 
+	## The wire word of a popover's edge.
+	edge_word : Mac.Edge -> Str
+	edge_word = |edge|
+		match edge {
+			Top => "top"
+			Bottom => "bottom"
+			Leading => "leading"
+			Trailing => "trailing"
+		}
+
 	## The wire word of a standard menu.
 	menu_slot_word : Mac.MenuSlot -> Str
 	menu_slot_word = |slot|
@@ -1629,6 +1643,9 @@ expect {
 		and Mac.window_state("other") == Normal
 		and [Mac.close_reason("close"), Mac.close_reason("quit")] == [Close, Quit]
 }
+
+## A popover's edge in its grammar.
+expect [Top, Bottom, Leading, Trailing].map(Mac.edge_word) == ["top", "bottom", "leading", "trailing"]
 
 ## The standard menus and commands of the menu elements in their grammar.
 expect {

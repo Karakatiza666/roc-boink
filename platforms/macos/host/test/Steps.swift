@@ -390,7 +390,7 @@ final class StepRun {
             // A menu's items are not text of the view around it.
             if Host.holdsMenu(n) { break }
             gap = true
-            for child in n.children { textWords(child, &out, &gap) }
+            for child in n.children where child.name != Host.popoverName { textWords(child, &out, &gap) }
             gap = true
         }
     }
