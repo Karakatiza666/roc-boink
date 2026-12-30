@@ -51,8 +51,11 @@ export function stream(files) {
       else if (v.length) headers.push([n, v.join('\t')]);
     }
     const max = d['max-bytes'] ? +d['max-bytes'] : Infinity;
-    const file = d.file && files.get(+d.file);
+    // `boink-file`: the picked file `ID`, or its part `ID\tSTART\tLEN`.
+    const [fileId, at, len] = (d.file ?? '').split('\t');
+    let file = d.file && files.get(+fileId);
     if (d.file && !file) return [0, 'no such file'];
+    if (len !== undefined) file = file.slice(+at, +at + +len);
     // The events not read yet, the read that waits for one, the end once it came.
     const q = [];
     let wake = null;

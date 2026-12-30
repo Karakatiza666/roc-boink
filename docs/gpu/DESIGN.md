@@ -823,7 +823,7 @@ Nothing outlives its owner, and every running task is reachable from a mounted b
 | Kind | Operation | Arguments | Answer | Waits |
 |---|---|---|---|---|
 | 0 | mode probe | — | status 0 (host); 7 in `Io.scripted` | no |
-| 1 | HTTP request | `num` timeout ms (0 none); `text` `"METHOD URL\nname\tvalue\n..."` (a `boink-` name is a directive, never sent: `boink-max-bytes`, `boink-redirect`, `boink-credentials`, `boink-file`, `boink-init`; core `Http`, F3). `boink-file` is `ID`, the picked file as the body, or `ID\tSTART\tLEN`, at most `LEN` bytes of it from byte `START` (`Http.file_part_body`; 4 no such file); `body` | status: the HTTP status, 0 network error (`text` the reason), 1 timeout, 2 canceled, 4 opaque (web: no-cors, a manual redirect); `text` response headers as `name\tvalue` lines, then `boink-url` the final URL; `body` | yes |
+| 1 | HTTP request | `num` timeout ms (0 none); `text` `"METHOD URL\nname\tvalue\n..."` (a `boink-` name is a directive, never sent: `boink-max-bytes`, `boink-redirect`, `boink-credentials`, `boink-file`, `boink-init`; core `Http`, F3). `boink-file` is `ID`, the picked file as the body, or `ID\tSTART\tLEN`, at most `LEN` bytes of it from byte `START` (`Http.file_part_body`; a file that is gone is a network error, 0); `body` | status: the HTTP status, 0 network error (`text` the reason), 1 timeout, 2 canceled, 4 opaque (web: no-cors, a manual redirect); `text` response headers as `name\tvalue` lines, then `boink-url` the final URL; `body` | yes |
 | 2 | sleep | `num` ms | 200, or 2 | yes |
 | 3 | yield | — | 200, or 2 | yes (returns at once with budget) |
 | 4 | random bytes (`io.random_bytes!`) | `num` the count, at most 65536 (a larger count: 6, no body) | 200 `body` the bytes of a secure random source | no |
