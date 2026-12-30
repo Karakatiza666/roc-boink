@@ -2205,8 +2205,32 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
     }
   }
 
-  // A picked file `num` (80 read, `text` "START\tLEN" a range; 81 digest; 82 save, `num` 0
-  // the body; 83 release; 84 a `blob:` URL). An answer, or a promise of one for 80 and 81.
+  // `n` random bytes (kind 4): 6 over the 65536 that one call of the browser takes.
+  const random = (n) => (n > 65536 ? [6] : [200, '', crypto.getRandomValues(new Uint8Array(n))]);
+
+  // The clipboard (40 read, 41 write `text`): 7 no text, 5 refused, 3 no clipboard here. It
+  // starts in the caller's turn, so a write from a handler is inside the user's gesture.
+  async function clipboard(k, text) {
+    try {
+      if (k === 41) return await navigator.clipboard.writeText(text), [200];
+      const got = await navigator.clipboard.readText();
+      return got ? [200, got] : [7];
+    } catch (err) {
+      if (err.name === 'NotAllowedError') return [5];
+      return [3, navigator.clipboard ? String(err) : 'the clipboard needs https or localhost'];
+    }
+  }
+
+  // The body of the directive `boink-file`: the picked file `ID`, or its part `ID\tSTART\tLEN`.
+  function fileBody(v) {
+    const [id, at, len] = v.split('\t');
+    const f = files.get(+id);
+    return len === undefined ? f : f?.slice(+at, +at + +len);
+  }
+
+  // A picked file `num` (80 read, `text` "START\tLEN" a range or ""; 81 digest, `text` "ALG" or
+  // "ALG\tSTART\tLEN"; 82 save, `num` 0 the body; 83 release; 84 a `blob:` URL). An answer,
+  // or a promise of one for 80 and 81.
   function pickedFile(k, num, text, data) {
     const f = files.get(num);
     if (k === 82) {
@@ -2225,21 +2249,30 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
       return [200];
     }
     if (k === 84) return [200, (f.url ||= URL.createObjectURL(f))];
-    const [at, len] = k === 80 && text ? text.split('\t').map(Number) : [0, f.size];
+    const range = text.split('\t');
+    const alg = k === 81 && range.shift();
+    const [at, len] = range.length === 2 ? range.map(Number) : [0, f.size];
     if (!text && f.size > 268435456) return [8, '', undefined, f.size];
     return f
       .slice(at, at + len)
       .arrayBuffer()
-      .then((b) => (k === 80 ? b : crypto.subtle.digest(text, b)))
+      .then((b) => (alg ? crypto.subtle.digest(alg, b) : b))
       .then((b) => [200, '', new Uint8Array(b)], (err) => [6, String(err)]);
   }
 
-  // A `Ctx.Effect` `Call` (kinds in docs/gpu/DESIGN.md 5.3): 6 the URL, 16 a digest, 70 to
-  // 77 storage, 80 to 84 picked files.
+  // A `Ctx.Effect` `Call` (kinds in docs/gpu/DESIGN.md 5.3): 4 random bytes, 6 the URL, 16 a
+  // digest, 40 and 41 the clipboard, 70 to 77 storage, 80 to 84 picked files.
   function call(e) {
     const k = e.kind;
     const done = ([s, t, b, n]) => replyCall(e.id, s, t, b, n);
-    if (k === 6) done([200, currentUrl()]);
+    if (k === 4) done(random(e.num));
+    else if (k === 6) done([200, currentUrl()]);
+    else if (k === 40 || k === 41)
+      clipboard(k, e.text).then((a) => {
+        // `Clipboard.copy!` reads no answer: a failed write shows in the console only.
+        if (k === 41 && a[0] !== 200) console.error(`boink: clipboard: ${a[1] || 'the write was refused'}`);
+        done(a);
+      });
     else if (k === 16) crypto.subtle.digest(e.text, e.data).then((h) => done([200, '', new Uint8Array(h)]), () => done([6]));
     else if ((k >= 70 && k <= 77) || (k >= 80 && k <= 84)) Promise.resolve((k < 80 ? store : pickedFile)(k, e.num, e.text, e.data)).then(done);
     else done([3, `not on the web: kind ${k}`]);
@@ -2540,6 +2573,10 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
     switch ((k > 77 && k < 80 || k > 104) && k != 127 ? 1 : k) {
       case 0:
         return 0;
+      case 4: {
+        const [s, , b] = random(num);
+        return answer(out, s, '', 0, b);
+      }
       case 5:
         return answer(out, 200, '', Date.now());
       case 18:
@@ -2605,6 +2642,8 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
       case 20:
       case 23:
       case 24:
+      case 40:
+      case 41:
       case 60:
       case 61:
       case 63:
@@ -2663,6 +2702,7 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
         if (!budgetLeft()) await Promise.race([sleep(0), stop]);
       } else if (k === 13) await Promise.race([new Promise((done) => parked.push(done)), stop]);
       else if (k === 16) body = new Uint8Array(await crypto.subtle.digest(text, c));
+      else if (k === 40 || k === 41) [status, rtext = ''] = await Promise.race([clipboard(k, text), stop.then(() => [2])]);
       else if (k === 60) {
         // Join a child: 3 when it gave a result, 2 when not (or this task was canceled).
         const ch = spawned.get(num);
@@ -2687,7 +2727,7 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
       else {
         // "METHOD URL\nname\tvalue..." (repeated names kept); a `boink-` name is a directive
         // for the host, never a header (core Http, H6): `boink-max-bytes` the body limit,
-        // `boink-file` the picked file that is the body, `boink-credentials` and
+        // `boink-file` the picked file (or a part of it) that is the body, `boink-credentials` and
         // `boink-redirect` fetch's options, `boink-init` (JSON) the other fetch options, spread
         // first so they never replace these. The answer: status 4 for an opaque response
         // (no-cors, a manual redirect), else the headers and `boink-url` the final URL.
@@ -2700,8 +2740,8 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
           if (n.startsWith('boink-')) d[n.slice(6)] = v.join('\t');
           else if (v.length) headers.push([n, v.join('\t')]);
         }
-        const opts = { ...(d.init && JSON.parse(d.init)), method: first.slice(0, sp), headers, credentials: d.credentials, redirect: d.redirect, signal: ac.signal, body: d.file ? files.get(+d.file) : c.length ? c : null };
-        if (d.file && !opts.body) throw 0;
+        const opts = { ...(d.init && JSON.parse(d.init)), method: first.slice(0, sp), headers, credentials: d.credentials, redirect: d.redirect, signal: ac.signal, body: d.file ? fileBody(d.file) : c.length ? c : null };
+        if (d.file && !opts.body) throw (rtext = 'no such file');
         let late = false;
         const timer = num > 0 ? setTimeout(() => ((late = true), ac.abort()), num) : null;
         try {

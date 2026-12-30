@@ -1,0 +1,194 @@
+<script lang="roc">
+import core.Clipboard
+import core.Ctx
+import core.Hmac
+import core.Http
+import core.Io
+
+# One field for each output that the test reads, and `file` the id of the picked file
+# (the digest and upload cases; 0 none).
+Model : {
+	pasted : Str,
+	copied : Str,
+	from_ctx : Str,
+	first : Str,
+	second : Str,
+	uuid : Str,
+	over : Str,
+	file : U32,
+	ctx_range : Str,
+	range : Str,
+	whole : Str,
+	mac1 : Str,
+	mac2 : Str,
+	answer : Str,
+}
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| {
+	pasted: "",
+	copied: "",
+	from_ctx: "",
+	first: "",
+	second: "",
+	uuid: "",
+	over: "",
+	file: 0,
+	ctx_range: "",
+	range: "",
+	whole: "",
+	mac1: "",
+	mac2: "",
+	answer: "",
+}
+
+# ---- clipboard ----
+
+shown : Try(Str, Clipboard.Problem) -> Str
+shown = |r|
+	match r {
+		Ok(text) => "text: ${text}"
+		Err(Empty) => "empty"
+		Err(Denied) => "denied"
+		Err(NotHere(why)) => "not here: ${why}"
+		Err(Canceled) => "canceled"
+	}
+
+task_copy! : Io(Model) => Try({}, [Canceled])
+task_copy! = |io| {
+	result =
+		match Clipboard.set_text!(io, "from a task") {
+			Ok({}) => "copied"
+			Err(Denied) => "denied"
+			Err(NotHere(why)) => "not here: ${why}"
+			Err(Canceled) => return Err(Canceled)
+		}
+	io.write!(|m| { ..m, copied: result })
+	Ok({})
+}
+
+task_paste! : Io(Model) => Try({}, [Canceled])
+task_paste! = |io| {
+	result = shown(Clipboard.text!(io))
+	io.write!(|m| { ..m, pasted: result })
+	Ok({})
+}
+
+# ---- random ----
+
+fill! : Io(Model) => Try({}, [Canceled])
+fill! = |io| {
+	first = Io.to_hex(io.random_bytes!(32))
+	second = Io.to_hex(io.random_bytes!(32))
+	uuid = io.uuid!()
+	# The bound of one call, then one over it: no bytes.
+	over = "${io.random_bytes!(65536).len().to_str()} ${io.random_bytes!(65537).len().to_str()}"
+	io.write!(|m| { ..m, first: first, second: second, uuid: uuid, over: over })
+	Ok({})
+}
+
+# ---- digest ----
+
+hex_or : Try(List(U8), [Canceled, Gone, Unreadable(Str), TooLarge(U64)]) -> Str
+hex_or = |r|
+	match r {
+		Ok(bytes) => Io.to_hex(bytes)
+		Err(_) => "failed"
+	}
+
+# Bytes 10 to 29 of the picked file, then all of it.
+hash_file! : U32, Io(Model) => Try({}, [Canceled])
+hash_file! = |file, io| {
+	range = hex_or(io.digest_file_range!(Sha256, file, 10, 20))
+	whole = hex_or(io.digest_file!(Sha256, file))
+	io.write!(|m| { ..m, range: range, whole: whole })
+	Ok({})
+}
+
+# The test cases 1 and 2 of RFC 4231.
+sign! : Io(Model) => Try({}, [Canceled])
+sign! = |io| {
+	mac1 = Io.to_hex(Hmac.sign!(io, Sha256, List.repeat(0x0b, 20), "Hi There".to_utf8()))
+	mac2 = Io.to_hex(Hmac.sign!(io, Sha256, "Jefe".to_utf8(), "what do ya want for nothing?".to_utf8()))
+	io.write!(|m| { ..m, mac1: mac1, mac2: mac2 })
+	Ok({})
+}
+
+# ---- upload ----
+
+part : U32, U64, U64 -> Http
+part = |file, start, len| Http.post("/upload").file_part_body(file, start, len)
+
+answered : Try(Str, Http.Error) -> Str
+answered = |r|
+	match r {
+		Ok(text) => text
+		Err(HttpErr(p)) => Http.message(HttpErr(p))
+		Err(Canceled) => "canceled"
+	}
+
+send! : Http, Io(Model) => Try({}, [Canceled])
+send! = |req, io| {
+	answer = answered(req.send!(io, Http.as_text))
+	io.write!(|m| { ..m, answer: answer })
+	Ok({})
+}
+
+# The same request through a transfer (`open!`), which the stream add-on sends.
+stream! : Http, Io(Model) => Try({}, [Canceled])
+stream! = |req, io| {
+	answer =
+		match req.open!(io) {
+			Ok(transfer) => answered(transfer.collect!(Http.as_text, |_| {}))
+			Err(e) => answered(Err(e))
+		}
+	io.write!(|m| { ..m, answer: answer })
+	Ok({})
+}
+</script>
+
+<main>
+	<section id="clipboard">
+		<button id="copy" onclick={|_, ctx| Clipboard.copy!(ctx, "from a handler")}>Copy</button>
+		<button id="paste" onclick={|_, ctx| Clipboard.paste!(ctx, |r| |m| { ..m, pasted: shown(r) })}>Paste</button>
+		<button id="task-copy" onclick={|_, ctx| ctx.run!(task_copy!)}>Copy in a task</button>
+		<button id="task-paste" onclick={|_, ctx| ctx.run!(task_paste!)}>Paste in a task</button>
+		<p id="copied">{copied}</p>
+		<p id="pasted">{pasted}</p>
+	</section>
+	<section id="random">
+		<button id="random-ctx" onclick={|_, ctx| Ctx.random_bytes!(ctx, 32, |bytes| |m| { ..m, from_ctx: Ctx.to_hex(bytes) })}>From a handler</button>
+		<button id="random-task" onclick={|_, ctx| ctx.run!(fill!)}>From a task</button>
+		<p id="from-ctx">{from_ctx}</p>
+		<p id="first">{first}</p>
+		<p id="second">{second}</p>
+		<p id="uuid">{uuid}</p>
+		<p id="over">{over}</p>
+	</section>
+	<section id="digest">
+		<input id="file" type="file" onchange={|e| file = Ctx.picked(e).files.first().map_ok(|f| f.id) ?? 0} />
+		<p id="picked">{file.to_str()}</p>
+		<button id="digest-ctx" onclick={|_, ctx| Ctx.digest_file_range!(ctx, Sha256, file, 10, 20, |bytes| |m| { ..m, ctx_range: Ctx.to_hex(bytes) })}>Hash a part from a handler</button>
+		<button id="digest-task" onclick={|_, ctx|
+			id = file
+			ctx.run!(|io| hash_file!(id, io))}>Hash in a task</button>
+		<button id="hmac" onclick={|_, ctx| ctx.run!(sign!)}>HMAC</button>
+		<p id="ctx-range">{ctx_range}</p>
+		<p id="range">{range}</p>
+		<p id="whole">{whole}</p>
+		<p id="mac1">{mac1}</p>
+		<p id="mac2">{mac2}</p>
+	</section>
+	<section id="upload">
+		<button id="part" onclick={|_, ctx|
+			req = part(file, 10, 20)
+			ctx.run!(|io| send!(req, io))}>Send a part</button>
+		<button id="tail" onclick={|_, ctx|
+			req = part(file, 90, 20)
+			ctx.run!(|io| send!(req, io))}>Send past the end</button>
+		<button id="stream" onclick={|_, ctx|
+			req = part(file, 10, 20)
+			ctx.run!(|io| stream!(req, io))}>Stream a part</button>
+		<p id="answer">{answer}</p>
+	</section>
+</main>
