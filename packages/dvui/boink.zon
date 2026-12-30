@@ -517,6 +517,8 @@
             .arg = "event",
             .value = "Dvui.key_data({ev})",
             .value_type = "Dvui.KeyEvent",
+            .import = "import dvui.Dvui",
+            .key_events = .{ "keydown", "shortcut" },
             .key_names = .{
                 "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u",
                 "v", "w", "x", "y", "z", "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
@@ -524,7 +526,7 @@
                 "f10", "f11", "f12", "enter", "escape", "space", "backspace", "delete", "insert", "home", "end", "page_up",
                 "page_down", "up", "down", "left", "right", "minus", "equal", "comma", "period", "slash",
             },
-            .doc = "keys: event=keydown (on gets a Dvui.KeyEvent) or event=shortcut with keys=\"ctrl+s\"",
+            .doc = "keys: event=keydown (on gets a Dvui.KeyEvent) or event=shortcut with keys=\"ctrl+s\" (mod: Command on macOS, else Control)",
         },
         // As html's (`Dvui.on_scheme`, `Dvui.on_reduced_motion`): the feature and its
         // keywords, the default last; the parameter of `on` is the keyword that holds.

@@ -1721,6 +1721,18 @@ Not provided: `Touch.rotationAngle` and the Safari `gesture*` events (use `Input
 
 macOS, Android and iOS have no window events: the element is the error `SUBSCRIPTION`. In L3 on DVUI, `Dvui.on_window_focus`, `Dvui.on_appearance`, `Dvui.on_quit` and `Dvui.on_files_dropped` give typed values, and `Dvui.on_resize` gives the size of the window, which has no template form.
 
+### Keys
+
+`<boink:key>` takes the keys of the whole page (web, Blitz) or of the window (DVUI), whatever has the focus. It is mounted and unmounted with its block.
+
+| Form | Web, Blitz | DVUI |
+|---|---|---|
+| `event="keydown"` | `on` gets an `Html.KeyEvent`, as `Html.on_key_down` | `on` gets a `Dvui.KeyEvent` |
+| `event="keyup"` | `on` gets an `Html.KeyEvent` | no |
+| `event="shortcut" keys="mod+k, mod+shift+p"` | A list of shortcuts, with `repeat` for key repeats. `on` gets the shortcut | One shortcut. `on` gets the keys text |
+
+A shortcut is modifiers (`mod`, `ctrl`, `cmd`, `alt`, `shift`) and one key, with `+` between them. `mod` is Command on Apple and Control elsewhere. The site docs have the list of keys: [web events](../site/content/web/events.md).
+
 ### Keys on DVUI
 
 A DVUI template takes keys with `<boink:key>`. `event="keydown"` gets each key that no widget took, as `Dvui.on_key_down`; its `on` gets a `Dvui.KeyEvent` (`key`, `ctrl`, `shift` and so on). `event="shortcut"` takes one shortcut in `keys`, as `Dvui.shortcut`; its `on` gets the keys text. The element is mounted and unmounted with its block, so a shortcut can be there for one part of the window only.
