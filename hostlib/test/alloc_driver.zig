@@ -269,6 +269,19 @@ export fn realloc_counts() u32 {
     if (alloc.ROC_ALLOCS != calls + 1 or alloc.ROC_BYTES != bytes + 8 * k) return 9;
     // The header tells a block of Roc from one of the host (the capture check of the web host).
     if (HDR and (!alloc.spanIsRoc(alloc.spanOf(q)) or alloc.spanIsRoc(alloc.spanOf(c)))) return 10;
+    // Where the data of the block can start, for the alignments 16, 8 and 4.
+    if (HDR) {
+        for ([_]usize{ 16, 8, 4 }, [_]u32{ 1 << 4, 1 << 2, 1 << 1 | 1 << 2 }) |alignment, want| {
+            const r = alloc.rocAlloc(64, alignment);
+            if (r == 0) return 3;
+            var got: u32 = 0;
+            for (0..9) |word| if (alloc.isDataStart(alloc.spanOf(r), r + 4 * word)) {
+                got |= @as(u32, 1) << @intCast(word);
+            };
+            alloc.hostDealloc(r);
+            if (got != want) return 11;
+        }
+    }
     alloc.hostDealloc(q);
     alloc.hostDealloc(c);
     const t = alloc.checkTables();
