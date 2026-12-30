@@ -12,6 +12,7 @@
 // | a size is negative | a build that fails at Yard.rocl:LINE. The game goes on |
 // | the size is right again | a build. The game goes on, because its state goes over the build |
 // | the page loads again after a change with no build | the level is the newest |
+// | Shed.rocl, which the game draws and does not take while it runs | a build. While it is the same, the rows above need none |
 // | the kind of the level gets a tag | a build, and a line says why |
 // | Place.roc uses `Yard.built` twice | a changed value needs a build, and a line says why |
 // | an entity gets another type | the game starts again, and a line says why |
@@ -44,6 +45,7 @@ const file = (name) => {
 };
 const level = file('Yard.rocl');
 const place = file('Place.roc');
+const shed = file('Shed.rocl');
 
 let fails = 0;
 const check = (ok, what) => {
@@ -132,6 +134,10 @@ try {
   await values('a value after that build', saved, (s) => s.crates.some(([x]) => x === 20));
   await page.reload();
   await rests([[0, 4], [20, 4]], 60000, 'a page that loads again has the newest level');
+
+  old = builds();
+  shed('wall(1, 2, 1)', 'wall(1, 3, 1)');
+  check((await until(() => builds() === old + 1, 300000)) && (await until(async () => (await seen()).state === 'ready', 60000)), 'a level that the game does not take needs a build');
 
   old = builds();
   level('Kind := [Crate]', 'Kind := [Crate, Lamp]');

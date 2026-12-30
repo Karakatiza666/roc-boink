@@ -797,7 +797,6 @@ fn emitLive(ctx: *Ctx, app: []const u8) !u8 {
         if (m.data.name.len == 0) continue;
         var uses: livem.Uses = .{ .module = mod, .name = m.data.name, .file = m.data.file };
         for (texts.items) |text| if (!livem.has(of_plugins.items, text)) try uses.read(a, text);
-        if (try uses.problem(a)) |why| return if (uses.takes) livePrint(ctx, why) else 3;
         // The program, with the modules that the value needs.
         var needs: std.StringArrayHashMapUnmanaged(void) = .empty;
         try needs.put(a, mod, {});
@@ -813,6 +812,7 @@ fn emitLive(ctx: *Ctx, app: []const u8) !u8 {
         const asset = try std.fs.path.join(a, &.{ live, sitem.assets_dir, m.data.file });
         // The empty file stands for the value of the build, which this still is.
         if (!changed) if (readText(ctx, asset)) |now| if (now.len == 0) continue;
+        if (try uses.problem(a)) |why| return if (uses.takes) livePrint(ctx, why) else 3;
         const program = try livem.withPackages(a, m.data.program, app_src) orelse return 3;
         const path = try std.fs.path.join(a, &.{ live, "live.roc" });
         try writeIfChanged(ctx, path, program);
