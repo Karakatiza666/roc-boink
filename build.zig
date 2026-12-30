@@ -4702,8 +4702,23 @@ fn addDvuiWindow(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.Bu
         run.stdio = .inherit;
         walk_step.dependOn(&run.step);
 
+        // A step settles with no frame after it: a lazy list with inputs in its rows, and
+        // the focus of a field that is out of the view of its scroll.
+        var last_app = l.build;
+        for ([_][]const u8{ "lazy_inputs", "off_view" }) |name| {
+            const a = link.app(b, roc, "offscreen", .{ .name = name, .src = b.fmt("tests/dvui/apps/{s}.roc", .{name}) }, host_lib, sdl, ft_lib, ak_lib, last_app);
+            const step_run = b.addSystemCommand(&.{ "env", "SDL_VIDEO_DRIVER=offscreen", "BOINK_LOG=0", "BOINK_CHECK=1", "timeout", "60" });
+            step_run.addFileArg(a.exe);
+            step_run.addArg("--input");
+            step_run.addFileArg(b.path(b.fmt("tests/dvui/apps/{s}.txt", .{name})));
+            step_run.has_side_effects = true;
+            step_run.stdio = .inherit;
+            walk_step.dependOn(&step_run.step);
+            last_app = a.build;
+        }
+
         // A run with no check renders no whole view after an `every` tick.
-        const ticks = link.app(b, roc, "offscreen", .{ .name = "every_law", .src = "tests/dvui/apps/every_law.roc", .warns = true }, host_lib, sdl, ft_lib, ak_lib, l.build);
+        const ticks = link.app(b, roc, "offscreen", .{ .name = "every_law", .src = "tests/dvui/apps/every_law.roc", .warns = true }, host_lib, sdl, ft_lib, ak_lib, last_app);
         const no_law = b.addSystemCommand(&.{ "sh", "tests/dvui/window/every-law.sh" });
         no_law.addFileArg(ticks.exe);
         no_law.addFileInput(b.path("tests/dvui/window/every-law.sh"));

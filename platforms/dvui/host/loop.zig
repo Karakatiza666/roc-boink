@@ -1191,10 +1191,14 @@ const Input = struct {
                 in.at -= 1;
                 in.injected = false;
                 in.retries += 1;
+                // A widget that is out of the view of its scroll: the walk shows it, as a
+                // user would scroll to it before the click.
+                if (td != null) st.walker.reveal = h;
                 dvui.refresh(null, @src(), null);
             }
             return false;
         }
+        st.walker.reveal = tree_mod.NONE;
         _ = tw.addEventMouseMotion(.{ .pt = td.?.rect.center() }) catch {};
         return true;
     }
