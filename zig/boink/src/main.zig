@@ -22,6 +22,7 @@
 //!       `forApp`, `forFile`; docs/BOINK_SCHEMA.md 17.1). For check, build, test and run, a
 //!       value that is not a boink target is roc's (`--target=x64glibc`).
 //!   boink bundle [bundle options] [build options] [app.roc]   the .app of a macOS app (macapp.zig)
+//!   boink bundle [--output-dir=DIR] [package dir]   the archive of a package with templates (pkgbundle.zig)
 //!   boink new <dir> [--platform=<name>] [--urls=<file>]   a new app from a template (new.zig)
 //!   boink lsp                                the language server on stdio (lsp.zig, 12.2)
 //!   boink strip-js IN OUT                    IN without its comments to OUT (jsstrip.zig)
@@ -56,6 +57,7 @@ const stagem = @import("stage.zig");
 const routesm = @import("routes.zig");
 const staticm = @import("static.zig");
 const bundlem = @import("bundle.zig");
+const pkgbundlem = @import("pkgbundle.zig");
 const npmm = @import("npm.zig");
 const pkgfilem = @import("pkgfile.zig");
 const sitem = @import("site.zig");
@@ -97,6 +99,8 @@ const usage =
     \\       boink plugin pin [app.roc]
     \\       boink bundle [--name=NAME] [--id=ID] [--icon=PNG] [--version=V] [--build=N] [--url-scheme=SCHEME] [--sign=IDENTITY] [--roc=<roc>] [roc options] [app.roc]
     \\       (on macOS: builds a macOS app and writes NAME.app, signed ad hoc without --sign)
+    \\       boink bundle [--output-dir=DIR] [--roc=<roc>] [check options] [package dir]
+    \\       (a package with templates: boink check, then the archive of its release URL, whose name it prints)
     \\       boink ios-retag sim|device APP.a   (mark the arm64mac archive of an app for iOS, in place)
     \\       boink strip-js IN OUT   (write the JavaScript file IN without its comments to OUT)
     \\       boink flavor --platform=web --axes=release [-o out.roc] main.roc
@@ -322,6 +326,9 @@ fn run(ctx: *Ctx, args: []const [:0]const u8) !u8 {
         if (std.mem.eql(u8, cmd, sub)) return rocCmd(ctx, sub, args[2..]);
     }
     if (std.mem.eql(u8, cmd, "bundle")) {
+        if (try pkgbundlem.packageEntry(ctx.a, ctx.io, Io.Dir.cwd(), args[2..])) |entry| {
+            return pkgbundlem.main(ctx.a, ctx.io, ctx.env, entry, args[2..]);
+        }
         const rest = try withApp(ctx, cmd, args[2..]) orelse return 2;
         flushErr(ctx);
         return macappm.main(ctx.a, ctx.io, ctx.env, appOf(rest), rest);
@@ -4509,6 +4516,7 @@ test {
     _ = @import("schema.zig");
     _ = @import("dev.zig");
     _ = @import("macapp.zig");
+    _ = @import("pkgbundle.zig");
     _ = @import("flavor.zig");
     _ = @import("stage.zig");
     _ = @import("static.zig");

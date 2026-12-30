@@ -26,6 +26,7 @@
 ### Added
 
 - `core.Input` has `SortEvent`, `Reorder`, `apply_reorder`, `Size`, `TextSelection` and `Places`, and `core.Lazy` has `pick`. `Dvui.SortEvent` is now `Input.SortEvent` (the same record), and `Dvui.reorder_data` gives the `Input.Reorder` of a `<reorder>`. [GUIDE](docs/GUIDE.md#events).
+- `boink bundle` in a package folder, or `boink bundle <dir>`, makes the archive of a release: it checks the package, then packs its `.roc`, `.boink`, `.js`, `.ts`, `.css` files and `package.toml`, with the compiled modules that `roc bundle` needs. [GUIDE](docs/GUIDE.md#share-components-in-a-package).
 
 ### Fixed
 
