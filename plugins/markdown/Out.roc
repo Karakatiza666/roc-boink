@@ -86,6 +86,10 @@ Out :: [].{
 	## The text of the output.
 	text : W -> Str
 	text = |w| Str.from_utf8_lossy(w.out)
+
+	## A text as `Text` mode writes it.
+	escaped : Str -> Str
+	escaped = |s| Out.text(Out.all(Out.empty, { bytes: s.to_utf8(), pos: s.to_utf8().map(|_| Out.gen) }, Text))
 }
 
 ## The entity for a byte that boink's markup would read (or `""`).

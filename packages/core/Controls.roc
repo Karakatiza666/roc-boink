@@ -29,7 +29,7 @@ import Io
 ## | 16, 17 | pointer x, y (F32, device pixels) |
 ## | 18, 19 | mouse motion dx, dy (F32, CSS pixels) |
 ## | 20, 21 | mouse buttons held, pressed (bits in the order of `Button`) |
-## | 22 | bit 0 pointer locked, bit 1 focused, bits 8 to 15 a count that changes with the key labels |
+## | 22 | bit 0 pointer locked, bit 1 focused, bit 2 a touch device, bits 8 to 15 a count that changes with the key labels |
 ## | 23 to 26 | keys released |
 ## | 27 | mouse buttons released |
 ## | 28 to 30 | wheel dx, dy (F32, CSS pixels), zoom (F32, log2 of the scale) |
@@ -241,6 +241,12 @@ Controls :: { g0 : Eight, g1 : Eight, g2 : Eight, g3 : Eight, g4 : Eight, g5 : E
 	## Whether the window has the focus. A host that sends no focus gives False.
 	focused : Controls -> Bool
 	focused = |c| c.word(22).bitwise_and(2) != 0
+
+	## Whether the main pointer of the machine is a finger: a phone or a tablet. A laptop with a
+	## touch screen and a mouse gives False. It says what to show before the player has used any
+	## device; after that the device of the last input counts.
+	touch_first : Controls -> Bool
+	touch_first = |c| c.word(22).bitwise_and(4) != 0
 
 	## The motion of the wheel since the last frame in CSS pixels. `zoom` is the pinch of a
 	## trackpad, as the log2 of the scale.
@@ -595,6 +601,7 @@ expect {
 	c.key_released(KeyA) and c.key_released(NumLock) and !c.key_released(KeyB) and !c.key_down(KeyA) and c.button_released(Secondary) and !c.button_released(Primary)
 }
 
+expect with_words([(22, 4)]).touch_first() and !with_words([(22, 4)]).focused() and !with_words([(22, 3)]).touch_first()
 expect with_words([(22, 2)]).focused() and !with_words([(22, 2)]).pointer_locked() and !with_words([(22, 1)]).focused()
 
 expect {

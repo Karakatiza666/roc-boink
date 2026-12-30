@@ -65,7 +65,7 @@ RoccoWorker :: [].{
 	cells : Str, c, Lane.Maker(c) -> Worker.Service
 	cells = |name, scratch, make| Worker.service(name, |_| Ok(Lane.new(scratch, make)), |lane, job| lane.step(job))
 
-	## Start `count` services of `cells`, for the field `lanes!` of `stream`. `Ok` has their ports.
+	## Start `count` services of `cells`, for `Kit.workers`. `Ok` has their ports.
 	open_cells! : Io(s), Worker.Service, U64 => Try(List(U32), Str)
 	open_cells! = |io, service, count|
 		if count == 0 {

@@ -57,14 +57,12 @@
 # | md-folder-cmd | `explain`, `emit --parts` and `check --no-plugins` of md-folder | rows at content/boink/page.md:25:18; the module; each claimed file is told |
 # | md-folder-clash | two files of the folder, a component, a Roc module and a file beside the app with one module name | an error that names both files |
 # | md-folder-bad | `folder: "../x"`, a folder that is not there, a file with no module name, a link out of the app | an error of each |
-# | mmd     | plugins/markdown-mermaid; Diagrams.md after Page.md | 5 SVG diagrams with names, labels as text, no `id`; other code blocks as before |
-# | mmd-off | as mmd with the markdown plugin     | the `mermaid` block stays a code block        |
+# | mmd     | plugins/markdown; Diagrams.md after Page.md | 9 SVG diagrams with names, labels as text, theme and series colors, no `id`; other code blocks as before |
 # | mmd-edges | a flowchart with parallel edges    | it draws (the runner is built with --opt=dev) |
-# | mmd-syntax, mmd-kind | a diagram that does not parse; a `pie` | MERMAID at its line in Page.md |
+# | mmd-syntax, mmd-chart, mmd-kind | a flowchart and a pie that do not parse; a `mindmap` | MERMAID at its line in Page.md |
 # | md-parts | `emit --stdin --no-build --parts` of md's Page.md | one JSON object: the plugin's `.boink` text (the stage's Page.boink) and its map |
 # | md-explain | `boink explain --app=` of md's Page.md; `emit --stdin --no-build` of a buffer with an unclosed hole | rows at Page.md:25:18; UNCLOSED HOLE at Page.md:46:3, the stage unchanged |
 set -u
-. scripts/roc-env.sh
 boink=$1 roc=$2
 out=build/plugin-e2e
 rm -rf "$out"
@@ -88,13 +86,13 @@ copy() {
 
 # build CASE: boink build of the copy to wasm on the check platform (it reads the app's `ops`).
 build() {
-	with_diagram_roc "$out/$1" timeout 300 "$boink" build --roc="$roc" --opt=dev --target=wasm32 --wasm-stack-size=1048576 \
+	timeout 300 "$boink" build --roc="$roc" --opt=dev --target=wasm32 --wasm-stack-size=1048576 \
 		--output="$out/$1.wasm" "$out/$1/app.roc" > "$out/$1.log" 2>&1
 }
 
 # check CASE: boink check of the copy; the log has its messages.
 check() {
-	with_diagram_roc "$out/$1" timeout 300 "$boink" check --roc="$roc" "$out/$1/app.roc" > "$out/$1.log" 2>&1
+	timeout 300 "$boink" check --roc="$roc" "$out/$1/app.roc" > "$out/$1.log" 2>&1
 }
 
 # expect CASE TEXT...: the case failed, and its log has each TEXT.
@@ -656,62 +654,67 @@ sed -i 's|folder: "../x"|folder: "none"|' "$d/Build.roc"
 check md-folder-bad
 expect md-folder-bad $? "$d/none is not a directory"
 
-# mmd: plugins/markdown-mermaid draws the `mermaid` blocks of Diagrams.md, one of each
-# kind, as inline SVG; labels with `{`, `<`, `"` and `&` are text; other blocks stay code.
-mmd_copy() { # CASE: the md case with plugins/markdown-mermaid, Diagrams.md after Page.md
+# mmd: plugins/markdown draws the `mermaid` blocks of Diagrams.md, one of each kind, as
+# inline SVG; labels with `{`, `<`, `"` and `&` are text; other blocks stay code, among them
+# a `text` block with Mermaid source.
+mmd_copy() { # CASE: the md case with Diagrams.md after Page.md
 	md_copy "$1"
-	sed -i 's|^\tmd: "../../../plugins/markdown/main.roc",|\tmd: "../../../plugins/markdown-mermaid/main.roc",|; s|^import md.Markdown|import md.MarkdownMermaid|; s|BoinkPlugin.use(Markdown.plugin, |BoinkPlugin.use(MarkdownMermaid.plugin, |' "$out/$1/Build.roc"
 	cat tests/plugin/markdown/Diagrams.md >> "$out/$1/Page.md"
 }
 mmd_copy mmd
 page=$out/mmd/.boink/app/Page.boink
 if ! build mmd || [ ! -s "$out/mmd.wasm" ]; then
 	bad "mmd: boink build failed" mmd
-elif [ "$(grep -c '^<svg viewBox=' "$page")" != 5 ] || [ "$(grep -c '^<figure class="mermaid" style="margin: 1em 0">$' "$page")" != 5 ]; then
-	bad "mmd: Page.boink has not 5 diagrams" mmd
+elif [ "$(grep -c '^<svg viewBox=' "$page")" != 9 ] || [ "$(grep -c '^<figure class="mermaid" style="margin: 1em 0">$' "$page")" != 9 ]; then
+	bad "mmd: Page.boink has not 9 diagrams" mmd
 elif ! grep -qF 'aria-label="Sign in"' "$page" || ! grep -qF '<desc>How a user signs in.</desc>' "$page" || ! grep -qF 'aria-label="State diagram"' "$page"; then
 	bad "mmd: no name or description of a diagram" mmd
 elif ! grep -qF '>&#123;a&#125; &lt; b &amp; &quot;c&quot;</text>' "$page" || ! grep -qF '>&#123;hi&#125; &lt; &amp; &quot;you&quot;</text>' "$page"; then
 	bad "mmd: a label is not escaped" mmd
 elif grep -qE ' id="|<style|<marker' <(sed -n '/<figure class="mermaid"/,/<\/figure>/p' "$page"); then
 	bad "mmd: an id, a style or a marker in a diagram" mmd
+elif ! grep -qF 'style="--mermaid:themed;fill:var(--mermaid-node,#ffffff);stroke:var(--mermaid-border,#28253d)"' "$page" || ! grep -qF 'fill:var(--mermaid-text,#28253d)' "$page"; then
+	bad "mmd: no theme colors in a diagram" mmd
+elif ! grep -qF 'aria-label="Cups sold"' "$page" || ! grep -qF 'aria-label="Pie chart: Pets"' "$page" || ! grep -qF 'aria-label="Gantt chart"' "$page" || ! grep -qF 'aria-label="Timeline: Flights"' "$page"; then
+	bad "mmd: no name of a chart" mmd
+elif ! grep -qF '>&#123;a&#125; &lt; b</text>' "$page" || ! grep -qF '>c &amp; d</text>' "$page" || ! grep -qF '>Vostok 1</text>' "$page"; then
+	bad "mmd: no label of a chart, or it is not escaped" mmd
+elif ! grep -qF 'var(--mermaid-series-1,#1b8eec)' "$page" || ! grep -qF 'var(--mermaid-series-2,#e55616)' "$page"; then
+	bad "mmd: no series colors in a chart" mmd
 elif ! grep -qF '<pre><code class="language-text">flowchart LR' "$page" || ! grep -qF '<pre><code class="language-roc">x = &#123; a: 1 &#125;' "$page"; then
 	bad "mmd: another code block changed" mmd
 else
-	say "mmd ok (5 diagrams, escaped labels, other code blocks as before)"
-fi
-# The plugin without diagrams leaves a mermaid block as code.
-md_copy mmd-off
-cat tests/plugin/markdown/Diagrams.md >> "$out/mmd-off/Page.md"
-if ! check mmd-off || ! grep -qF '<pre><code class="language-mermaid">' "$out/mmd-off/.boink/app/Page.boink"; then
-	bad "mmd-off: the markdown plugin did not keep the mermaid block as code" mmd-off
-else
-	say "mmd-off ok"
+	say "mmd ok (9 diagrams, escaped labels, theme and series colors, other code blocks as before)"
 fi
 # Parallel edges: with an optimized runner the draw of this flowchart ends in a segfault on
-# Roc nightly 12-16 (`with_diagram_roc`), so boink builds this plugin's runner with --opt=dev (runner.zig `runnerOpt`).
+# Roc nightly 12-16, so boink builds the plugin's runner with --opt=dev (runner.zig `runnerOpt`).
 mmd_copy mmd-edges
 {
 	printf '\n```mermaid\nflowchart TD\n'
 	for i in 0 1 2 3; do printf '  a%s-->b%s\n  a%s-->b%s\n' $i $i $i $i; done
 	printf '```\n'
 } >> "$out/mmd-edges/Page.md"
-if ! check mmd-edges || [ "$(grep -c '^<svg viewBox=' "$out/mmd-edges/.boink/app/Page.boink")" != 6 ]; then
+if ! check mmd-edges || [ "$(grep -c '^<svg viewBox=' "$out/mmd-edges/.boink/app/Page.boink")" != 10 ]; then
 	bad "mmd-edges: the flowchart with parallel edges did not draw" mmd-edges
 else
 	say "mmd-edges ok"
 fi
-# A syntax error and an unsupported kind are the plugin's error MERMAID at the line.
+# A syntax error of a flowchart and of a chart, and an unsupported kind, are the plugin's error MERMAID at the line.
 mmd_copy mmd-syntax
 line=$(($(wc -l < "$out/mmd-syntax/Page.md") + 5))
 printf '\n```mermaid\nflowchart TD\n  A --> B\n  C[unfinished\n```\n' >> "$out/mmd-syntax/Page.md"
 check mmd-syntax
 expect mmd-syntax $? "── ● MERMAID ── $out/mmd-syntax/Page.md:$line:3" "not valid in this diagram"
+mmd_copy mmd-chart
+line=$(($(wc -l < "$out/mmd-chart/Page.md") + 5))
+printf '\n```mermaid\npie\n  "Cats" : 3\n  "Dogs" : many\n```\n' >> "$out/mmd-chart/Page.md"
+check mmd-chart
+expect mmd-chart $? "── ● MERMAID ── $out/mmd-chart/Page.md:$line:3" "is not a number"
 mmd_copy mmd-kind
 line=$(($(wc -l < "$out/mmd-kind/Page.md") + 3))
-printf '\n```mermaid\npie\n  title Pets\n```\n' >> "$out/mmd-kind/Page.md"
+printf '\n```mermaid\nmindmap\n  Pets\n```\n' >> "$out/mmd-kind/Page.md"
 check mmd-kind
-expect mmd-kind $? "── ● MERMAID ── $out/mmd-kind/Page.md:$line:1" "Not supported: diagram type: pie."
+expect mmd-kind $? "── ● MERMAID ── $out/mmd-kind/Page.md:$line:1" "Not supported: diagram type: mindmap."
 
 # md-explain (PL1b): `boink explain --app=` of Page.md in the md copy, each row at Page.md
 # through the plugin's map; `--stdin --no-build` (the language server) on a buffer with an

@@ -133,7 +133,7 @@ See [Static export](/docs/web/static-export).
 | `PLUGIN CONFIG`, `PLUGIN KIND` | The plugin refused its options, or the kind does not exist |
 | `PLUGIN EXE`, `PLUGIN PIN` | An Exe plugin's file is missing or changed. Run `boink plugin pin` |
 | `PLUGIN RUNNER`, `PLUGIN CRASH`, `PLUGIN LIMIT`, `BOINK PLUGIN` | The plugin runner failed, crashed or gave too much output |
-| `FRONT MATTER`, `UNCLOSED HOLE`, `LINK`, `HIGHLIGHT`, `MERMAID` | Errors of the [markdown plugin](/docs/boink/plugins) |
+| `FRONT MATTER`, `UNCLOSED HOLE`, `LINK`, `HIGHLIGHT`, `MERMAID` | Errors of the [markdown plugin](/docs/boink/plugins), with [diagrams](/docs/boink/plugins#diagrams) |
 
 ## Views written in Roc
 

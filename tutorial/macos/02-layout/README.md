@@ -33,7 +33,7 @@ Three things here decide who gets the spare room:
 - `distribution={FillEqually}` gives the two buttons the same width.
 - `width={Fill}` makes an element take the spare width, so the note is centered.
 
-`<divider />` draws a separator line. [Templates and AppKit elements](../../../site/content/macos/templates.md) lists all layout elements.
+`<divider />` draws a separator line. [AppKit elements](../../../site/content/macos/templates.md) lists all layout elements.
 
 ## Try it
 

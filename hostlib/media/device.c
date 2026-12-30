@@ -1,5 +1,5 @@
 // The sound device of Linux, Windows and Android for device.zig: miniaudio (public domain or MIT-0),
-// without its mixer and its decoders. LICENSES.md has its version and text.
+// without its mixer and its decoders. AUDIO-LICENSES.md has its version and text.
 #include <stdlib.h>
 #ifndef _WIN32
 #include <dlfcn.h>

@@ -1,0 +1,5 @@
+test "DVUI scripts/editor_unlinked"
+ok 1 host "checks" "<code_editor>: add `editor: {}` to `main = App.{ ... }`"
+ok 2 click css "#open"
+ok 3 expect-count css "#src" 1
+passed 3 of 3

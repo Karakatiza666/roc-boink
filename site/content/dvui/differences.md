@@ -13,7 +13,8 @@ The template language, the model and the handlers are the same as on the web. Th
 | `style:` | Not available |
 | `<a href>` | A button with [`Router.push!`](/docs/dvui/routes) |
 | `\|prevent`, `\|stop` on a handler | Not available. An event goes to one widget |
-| Custom elements | Not available |
+| Custom elements, `<boink:head>` | Not available |
+| `<boink:port>` | Compiles, but nothing sends to it |
 
 ## Animation
 
@@ -32,7 +33,7 @@ Reduced motion follows the system on Linux with GNOME, on Windows and on macOS. 
 
 | Subject | On DVUI |
 |---|---|
-| Files, processes, standard input | [There](/docs/dvui/tasks), not in a browser |
+| Files, processes, standard input | [There](/docs/dvui/system), not in a browser |
 | Streaming HTTP transfers and `file_body` | Not available |
 | HTTPS with your own certificate | `BOINK_CA_FILE=cert.pem` adds it |
 | Screen readers | Not on Linux arm64 |

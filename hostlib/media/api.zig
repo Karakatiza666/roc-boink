@@ -1,5 +1,6 @@
 //! The C ABI of files, pictures, sounds and saves for native hosts: `libboink_media` (export.zig over
-//! media.zig) defines one table, `boink_media_api`. A host takes the library only into an app that
+//! media.zig) defines one table, `boink_media_api`. Of sounds it has only the calls, and finds the rest
+//! in `libboink_audio` (audio_api.zig). A host takes the library only into an app that
 //! uses core `Asset`, `Audio` or `Saves`, in the way of `boink_gpu_api` (hostlib/gpu/api.zig). Without
 //! it the host answers 3 to the kinds below and has none of the facts `assets`, `audio` and `saves`.
 //!

@@ -1,0 +1,36 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+
+# EL1 with IT1: the items of a computed list are made from its source (`rows`: `files` and
+# `session.active`). A task that starts in an item writes the root model, so it can change the
+# other items too: the each watches its source (`EachBy(1, ...)`). An each whose items start no
+# task, and a List field with a plain item name, stay `Each`.
+Session : { active : Str, opened : List(Str) }
+
+Model : { files : List(Str), session : Session, users : List({ id : U64, name : Str }) }
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { files: ["a", "b"], session: { active: "", opened: [] }, users: [] }
+
+rows : List(Str), Session -> List({ path : Str, is_active : Bool })
+rows = |files, s| files.map(|path| { path, is_active: path == s.active })
+
+open! : Str, Io(Model) => Try({}, [Canceled])
+open! = |path, io| {
+	io.sleep!(1)?
+	io.write!(|m| { ..m, session: { active: path, opened: m.session.opened.append(path) } })
+	Ok({})
+}
+</script>
+
+<main>
+	{#each rows(files, session) as file (file.path)}
+		<p class:active={file.is_active} onclick={|_, ctx| ctx.run!(|io| open!(file.path, io))}>{file.path}</p>
+	{/each}
+	{#each users as { id, name } (id)}
+		<button onclick={|_, ctx| ctx.run!(|io| open!(name, io))}>{name}</button>
+	{/each}
+	{#each rows(files, session) as file (file.path)}<i class:active={file.is_active}>{file.path}</i>{/each}
+	{#each session.opened as path (path)}<b>{path}</b>{/each}
+</main>

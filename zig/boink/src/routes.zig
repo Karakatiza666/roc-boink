@@ -707,7 +707,7 @@ pub fn scan(a: Allocator, entries: []const Entry, opts: Options) !Tree {
         break;
     };
     if (s.errors > 0) return s.done(&.{}, "", "");
-    std.mem.sort(Variant, variants.items, {}, variantLess);
+    std.sort.heap(Variant, variants.items, {}, variantLess);
     // The pages in priority order (each by its first variant): the order of `Route`'s tags
     // and of every list made from the pages.
     {

@@ -1,5 +1,8 @@
+import rocl.Diff
 import rocl.Doc
+import rocl.Fmt
 import rocl.Lower
+import rocl.Tree
 
 ## Files that a generator makes from lines and pieces of lines, most of them damaged. For each file:
 ##
@@ -7,6 +10,8 @@ import rocl.Lower
 ## - After an edit, `Doc.change` gives the same as `Doc.read` of the new text.
 ## - Each error is at a place of the text.
 ## - Each run of the module has the same text in the file.
+## - `Diff` finds nothing between a file and itself, and `Diff` and `Tree` read every file.
+## - `Fmt.layout` takes a file with no error, and gives the same text again for its own output.
 RandomTest :: [].{
 
 	## The files with a problem and what is wrong, of `count` files from the number `first` on.
@@ -105,6 +110,9 @@ problems = |number| {
 		("change", is_same(changed, Doc.read(new_text))),
 		("map", is_mapped(doc, text)),
 		("changed map", is_mapped(changed, new_text)),
+		("diff", Diff.changes(doc, doc).is_empty() and (Diff.changes(doc, changed) == [] or Diff.text(Diff.changes(changed, doc)) != "")),
+		("tree", Tree.rows(doc).len() + 1 >= Doc.items(doc).len()),
+		("layout", is_laid_out(doc)),
 	].keep_if(|(_, is_good)| !is_good).map(|(name, _)| name)
 }
 
@@ -152,4 +160,49 @@ is_mapped = |doc, text| {
 	) and output.anchors.all(|a| is_place(src, a.src_line, a.src_col) and is_place(out, a.out_line, a.out_col))
 }
 
+is_laid_out : Doc -> Bool
+is_laid_out = |doc|
+	match Fmt.layout(doc) {
+		Ok(text) => Fmt.layout(Doc.read(text)) == Ok(text)
+		Err(HasErrors) => !Doc.errors(doc).is_empty()
+		Err(Unsafe) => False
+	}
+
+## A file with no error, with comments, blank lines and items over several lines at random places.
+good_file : U64 -> Str
+good_file = |number| {
+	unit = if (number % 3 == 0) "  " else if (number % 3 == 1) "\t" else "   "
+	ending = if (number % 5 == 0) "\r\n" else "\n"
+	var $r = start_of(number)
+	var $depth = 0
+	var $lines = ["yard = Level.new({})"]
+	var $i = 0.U64
+	while $i < 12 {
+		$r = next($r)
+		$depth = if ($i == 0) 0 else below($r, $depth + 2)
+		indented = |deeper, text| "${Str.repeat(unit, deeper)}${text}"
+		$r = next($r)
+		between = pick(["", "", "\n", "\n\n\n", "# c", "   # c\n", "\t\t\t\t# c\n\n"], $r)
+		$lines = if (between == "") $lines else $lines.append(between)
+		$r = next($r)
+		# Deeper than all items, so that each line belongs to the item above it.
+		deep = Str.repeat(" ", 60)
+		record = "f({\n${deep} x: 1,\n\n${deep}# in\n${deep}      y: [2,\n${deep}3]\n${deep}})"
+		$lines = $lines.append(indented($depth + 1, pick(["f(1)  # tail", "g${$i.to_str()} = f( 1,2 )", record, "for i in 0..<2", "if x"], $r)))
+		$r = next($r)
+		more = pick(["", "", ".at(1)", "+ 2 # sum\n${deep}# why\n${deep}.at({\n${deep}   x: 1 })"], $r)
+		$lines = if (more == "") $lines else $lines.append("${deep}${more}")
+		$i = $i + 1
+	}
+	Str.join_with($lines, "\n").replace_each("\n", ending)
+}
+
 expect RandomTest.failures(0, 1500) == []
+
+# At least half of these files have no error, and `Fmt` changes nearly all of them.
+expect {
+	files : List(Doc)
+	files = (0.U64..<400).iter().map(|n| Doc.read(good_file(n))).collect()
+	good = files.keep_if(|doc| Doc.errors(doc).is_empty())
+	good.len() >= 200 and files.all(is_laid_out) and good.count_if(|doc| Fmt.layout(doc) != Ok(Doc.text(doc))) > good.len() // 2
+}

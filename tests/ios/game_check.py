@@ -176,6 +176,8 @@ def game(out, fingers):
     check("mouse up" in text, "the first finger let the mouse go")
     check("heard é b" in text, "Frame.tell! reaches the game")
     check("sound running" in text, "the sound runs")
+    clips = re.search(r"clips (\d+) (\d+);", text)
+    check(bool(clips) and int(clips[1]) > 0 and int(clips[2]) == 400_000_000, f"the Ogg sound and the Opus sound of 400 ms are decoded: {clips and clips[0]}")
     check(any("the sound is here" in l for l in app.lines), "the audio session is active")
     # The app waits at the step `hide`, so these screenshots can take their time.
     app.wait(r"ios nav soon 18 hide")

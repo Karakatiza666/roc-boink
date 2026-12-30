@@ -45,7 +45,7 @@ screenshot "counter.png"
 close
 ```
 
-For more steps, such as tests with time and HTTP, see [Testing](../../../site/content/dvui/testing.md).
+For more steps, such as tests with time and HTTP, see [Test scripts](../../../site/content/dvui/testing.md).
 
 ## Try it
 

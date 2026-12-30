@@ -1,4 +1,5 @@
-//! audio.decode.wasm: the decoders of hostlib/media for the worker of platforms/web/www/audio.js. No
+//! audio.decode.wasm, the decoders of hostlib/media, and audio.opus.wasm, the one of hostlib/opus, for the worker
+//! platforms/web/www/audio.decode.js. No
 //! export may have the name of a libc function, such as `read` or `close`.
 
 const std = @import("std");
@@ -8,7 +9,7 @@ const Decoder = media.Decoder;
 const gpa = std.heap.c_allocator;
 /// The samples of one `decode_next`.
 var out: [2 * 4096]i16 = undefined;
-var failure: media.Error = error.UnknownFormat;
+var failure: media.Error = error.Damaged;
 
 /// Memory for the bytes of a file, null when there is none.
 export fn bytes_new(len: usize) ?[*]u8 {

@@ -80,10 +80,10 @@
     :root:not([data-theme="light"]) { @apply theme-dark; }
   }
   html { background: var(--bg); }
-  /* The menus without JavaScript: open while their button or one of their links has the focus. An
+  /* The menus without JavaScript: open while a button of theirs or one of their links has the focus. An
      `!important` of this layer is stronger than the classes that keep a menu closed. */
   @media (scripting: none) {
-    button:focus + * > .menu, .menu:is(:focus-within, :hover) { visibility: visible !important; translate: none !important; pointer-events: auto !important; }
+    button:focus + * > .menu, .frame:has(#platform-button:focus) #docs-menu, .menu:is(:focus-within, :hover) { visibility: visible !important; translate: none !important; pointer-events: auto !important; }
   }
   button { cursor: pointer; }
   /* The page does not scroll behind the open drawer. The gutter keeps the width of the page; beside
@@ -156,17 +156,38 @@
     background: linear-gradient(45deg, transparent 43%, var(--on) 43% 57%, transparent 57%), linear-gradient(-45deg, transparent 43%, var(--on) 43% 57%, transparent 57%);
   }
 
-  /* ---- what is there for one platform, on a page for each: the chosen one's, else web's ---- */
-  :root[data-platform]:not([data-platform="web"]) [data-for="web"],
-  :root:not([data-platform="blitz"]) [data-for="blitz"],
-  :root:not([data-platform="dvui"]) [data-for="dvui"],
-  :root:not([data-platform="macos"]) [data-for="macos"],
-  :root:not([data-platform="mobile"]) [data-for="mobile"] { display: none !important; }
+  /* ---- what is there for one platform, on a page for each: the chosen one's, else web's. `data-for` has one platform or more, or is empty for all ---- */
+  :root:is(:not([data-platform]), [data-platform="web"]) [data-for]:not([data-for=""], [data-for~="web"]),
+  :root[data-platform="blitz"] [data-for]:not([data-for=""], [data-for~="blitz"]),
+  :root[data-platform="dvui"] [data-for]:not([data-for=""], [data-for~="dvui"]),
+  :root[data-platform="macos"] [data-for]:not([data-for=""], [data-for~="macos"]),
+  :root[data-platform="mobile"] [data-for]:not([data-for=""], [data-for~="mobile"]) { display: none !important; }
 
   /* ---- the word or icon on the theme switch: the theme that it gives ---- */
   :root[data-theme="light"] .when-dark, :root[data-theme="dark"] .when-light { display: none; }
   @media (prefers-color-scheme: light) { :root:not([data-theme]) .when-dark { display: none; } }
   @media (prefers-color-scheme: dark) { :root:not([data-theme]) .when-light { display: none; } }
+
+  /* ---- diagrams (plugins/markdown) ---- with the colours of the site. A wide one scrolls
+     sideways, because its text is too small to read when it shrinks to the width of a phone. */
+  .mermaid {
+    --mermaid-background: var(--bg);
+    --mermaid-node: var(--bg);
+    --mermaid-border: var(--ink);
+    --mermaid-text: var(--ink);
+    --mermaid-line: var(--ink);
+    --mermaid-label: var(--bg);
+    --mermaid-group: var(--panel);
+    --mermaid-note: var(--panel);
+    min-width: 0;
+    overflow-x: auto;
+    @variant wide { grid-column-start: 2; }
+    /* As a code sample on the phone, it runs to both edges. The figure has its margin in `style`. */
+    @variant max-mid { margin-inline: -24px !important; }
+  }
+  /* The SVG has its own `max-width: 100%` in its `style`. */
+  .mermaid > svg { max-width: none !important; }
+  @container page (max-width: 799.98px) { .mermaid > svg { display: block; margin-inline: auto; } }
 
   /* ---- code ---- */
   .code { font-variant-ligatures: none; tab-size: 2; word-spacing: 0; }
@@ -178,7 +199,7 @@
 
 /* ---- scrollbars: a 1px rule with a square 8px block on it, the accent under the pointer ----
    `html` and `.scroll-page` stand on the page's colour, `.scroll-field` on the field, so it has the
-   colours of the other theme; `.scroll-x` is the thinner one of code and tables. */
+   colours of the other theme; `.scroll-x` is the thinner one of code and tables, and of diagrams. */
 html::-webkit-scrollbar, .scroll-page::-webkit-scrollbar, .scroll-field::-webkit-scrollbar { width: 16px; height: 16px; }
 html::-webkit-scrollbar-track, .scroll-page::-webkit-scrollbar-track { background: linear-gradient(var(--rule), var(--rule)) center / 1px 100% no-repeat; }
 html::-webkit-scrollbar-thumb, .scroll-page::-webkit-scrollbar-thumb { background: var(--ink) content-box; border: solid transparent; border-width: 0 4px; min-height: 48px; }
@@ -186,14 +207,14 @@ html::-webkit-scrollbar-thumb:hover, .scroll-page::-webkit-scrollbar-thumb:hover
 .scroll-field::-webkit-scrollbar-track { background: linear-gradient(var(--onrule), var(--onrule)) center / 1px 100% no-repeat; }
 .scroll-field::-webkit-scrollbar-thumb { background: var(--on) content-box; border: solid transparent; border-width: 0 4px; min-height: 48px; }
 .scroll-field::-webkit-scrollbar-thumb:hover { background-color: var(--onhere); }
-.scroll-x::-webkit-scrollbar { width: 8px; height: 8px; }
-.scroll-x::-webkit-scrollbar-corner { background: transparent; }
-.scroll-x::-webkit-scrollbar-track { background: linear-gradient(var(--rule), var(--rule)) center / 100% 1px no-repeat; }
-.scroll-x::-webkit-scrollbar-track:vertical { background-size: 1px 100%; }
-.scroll-x::-webkit-scrollbar-thumb { background: var(--soft); min-width: 48px; min-height: 48px; }
-.scroll-x::-webkit-scrollbar-thumb:hover { background: var(--here); }
+.scroll-x::-webkit-scrollbar, .mermaid::-webkit-scrollbar { width: 8px; height: 8px; }
+.scroll-x::-webkit-scrollbar-corner, .mermaid::-webkit-scrollbar-corner { background: transparent; }
+.scroll-x::-webkit-scrollbar-track, .mermaid::-webkit-scrollbar-track { background: linear-gradient(var(--rule), var(--rule)) center / 100% 1px no-repeat; }
+.scroll-x::-webkit-scrollbar-track:vertical, .mermaid::-webkit-scrollbar-track:vertical { background-size: 1px 100%; }
+.scroll-x::-webkit-scrollbar-thumb, .mermaid::-webkit-scrollbar-thumb { background: var(--soft); min-width: 48px; min-height: 48px; }
+.scroll-x::-webkit-scrollbar-thumb:hover, .mermaid::-webkit-scrollbar-thumb:hover { background: var(--here); }
 @supports not selector(::-webkit-scrollbar) {
   html, .scroll-page { scrollbar-color: var(--ink) transparent; scrollbar-width: thin; }
   .scroll-field { scrollbar-color: var(--on) transparent; scrollbar-width: thin; }
-  .scroll-x { scrollbar-color: var(--soft) transparent; scrollbar-width: thin; }
+  .scroll-x, .mermaid { scrollbar-color: var(--soft) transparent; scrollbar-width: thin; }
 }

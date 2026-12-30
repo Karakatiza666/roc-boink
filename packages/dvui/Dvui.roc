@@ -6,6 +6,7 @@ import core.Ctx
 import core.Io
 import core.Input
 import core.Lazy
+import core.Editor
 import Prop
 import Color
 import Style
@@ -13,6 +14,7 @@ import Theme
 import Icon
 import Asset
 import Tween
+import EditorWire
 
 ## The desktop frontend (layer 3): the vocabulary of what DVUI renders
 ## (docs/gpu/DESIGN.md 4.9). A namespace of functions, as `Html` is. A widget is
@@ -28,7 +30,7 @@ import Tween
 ## shadow, opacity), `paint` (bg, fg, border), `children` (gap, align, justify,
 ## equal), `click`, `hover`, `font` (font, font_size, weight, italic), `wrap`, `text_flow`
 ## (selectable, text_align), `edit` (value, placeholder, input events), `submit`,
-## `check`, `slide`, `pick`, `focus` (disabled, tab order, autofocus, focus
+## `code` (the props of `code_editor`), `check`, `slide`, `pick`, `focus` (disabled, tab order, autofocus, focus
 ## events), `window`. Props any node takes (`id`, `class`, `tooltip`,
 ## `align_self`, `anchor`, `on_with`) have no capability. The types are erased
 ## when the view is built: the wire output is the same as untyped attributes.
@@ -166,6 +168,20 @@ Dvui :: [].{
 		accepts_wrap : TextArea -> {}
 		accepts_wrap = |_| {}
 		accepts_focus : TextArea -> {}
+		accepts_focus = |_| {}
+	}
+
+	## The marker of `code_editor`.
+	CodeEditor := [].{
+		accepts_box : CodeEditor -> {}
+		accepts_box = |_| {}
+		accepts_paint : CodeEditor -> {}
+		accepts_paint = |_| {}
+		accepts_font : CodeEditor -> {}
+		accepts_font = |_| {}
+		accepts_code : CodeEditor -> {}
+		accepts_code = |_| {}
+		accepts_focus : CodeEditor -> {}
 		accepts_focus = |_| {}
 	}
 
@@ -785,6 +801,74 @@ Dvui :: [].{
 	text_area : List(Prop(s, Dvui.TextArea)) -> View(s)
 	text_area = |props| View.node("text_area", flat(props), [])
 
+	## A code editor with line numbers. The app holds the text, and with it the selection, the
+	## colours and the steps of undo (core `Editor`):
+	##
+	## ```roc
+	## Dvui.code_editor([
+	##     Dvui.code_of(|m| m.text),
+	##     Dvui.on_edit(|edit, m| { ..m, text: Editor.apply(m.text, edit), history: m.history.push(edit) }),
+	##     Dvui.spans_of(|m| m.spans),
+	## ])
+	## ```
+	##
+	## The editor shows the app's text: an edit that `on_edit` does not apply is undone. Tab
+	## indents, and Escape then Tab leaves the editor. The font is the mono font of the theme
+	## unless `font_family` names another one of fixed width.
+	##
+	## `main` needs the field `editor: {}` (core `App`). boink adds it to an app that it builds.
+	code_editor : List(Prop(s, Dvui.CodeEditor)) -> View(s)
+	code_editor = |props| View.node("code_editor", flat(props), [])
+
+	code_of : (s -> Str) -> Prop(s, w) where [w.accepts_code : w -> {}]
+	code_of = |f| Prop.one(Hole(12, "value", View.str_fn(f)))
+
+	## Each edit of the user. Several keys that came in one frame are one edit.
+	on_edit : (Editor.Edit, s -> s) -> Prop(s, w) where [w.accepts_code : w -> {}]
+	on_edit = |k| Prop.one(On("edit", 0, Pure(|s, _, _, ev| k(EditorWire.edit(ev), s))))
+
+	## The selection. The editor scrolls to the caret when the app moves it.
+	selection_of : (s -> Editor.Selection) -> Prop(s, w) where [w.accepts_code : w -> {}]
+	selection_of = |f| Prop.one(Hole(11, "selection", View.str_fn(|s| EditorWire.selection(f(s)))))
+
+	on_select : (Editor.Selection, s -> s) -> Prop(s, w) where [w.accepts_code : w -> {}]
+	on_select = |k| Prop.one(On("select", 0, Pure(|s, _, _, ev| k(EditorWire.selection_data(ev), s))))
+
+	## The colours, for the text of the same model, in the order of the text. The editor moves
+	## the spans that it has with each edit until the app gives new ones.
+	spans_of : (s -> List(Editor.Span)) -> Prop(s, w) where [w.accepts_code : w -> {}]
+	spans_of = |f| Prop.one(Hole(11, "spans", View.str_fn(|s| EditorWire.spans(f(s)))))
+
+	## Messages at places of the text, moved with an edit as `spans_of`.
+	marks_of : (s -> List(Editor.Mark)) -> Prop(s, w) where [w.accepts_code : w -> {}]
+	marks_of = |f| Prop.one(Hole(11, "marks", View.str_fn(|s| EditorWire.marks(f(s)))))
+
+	## What Tab inserts: a tab, or spaces up to the next multiple of their number (at most 16).
+	tab_key : Editor.Indent -> Prop(s, w) where [w.accepts_code : w -> {}]
+	tab_key = |i| Prop.static("indent", EditorWire.indent(i))
+
+	# What boink writes for the attributes and events of a `<code_editor>` (packages/dvui/boink.zon).
+	edited : Str, Str -> Str
+	edited = |old, ev| Editor.apply(old, EditorWire.edit(ev))
+
+	edit_data : Str -> Editor.Edit
+	edit_data = |ev| EditorWire.edit(ev)
+
+	selection_wire : Editor.Selection -> Str
+	selection_wire = |s| EditorWire.selection(s)
+
+	selection_data : Str -> Editor.Selection
+	selection_data = |ev| EditorWire.selection_data(ev)
+
+	spans_wire : List(Editor.Span) -> Str
+	spans_wire = |list| EditorWire.spans(list)
+
+	marks_wire : List(Editor.Mark) -> Str
+	marks_wire = |list| EditorWire.marks(list)
+
+	indent_wire : Editor.Indent -> Str
+	indent_wire = |i| EditorWire.indent(i)
+
 	## Show each character of a `text_input` as a dot.
 	password : {} -> Prop(s, w) where [w.accepts_submit : w -> {}]
 	password = |{}| Prop.static("password", "")
@@ -1317,7 +1401,11 @@ Dvui :: [].{
 	## Retained drawing: the shapes of the model, drawn every frame from the hole's
 	## last value (the hole runs only when the model changes).
 	canvas : List(Prop(s, Dvui.Canvas)), (s -> List(Dvui.Shape)) -> View(s)
-	canvas = |props, shapes| View.node("canvas", flat(props).append(Hole(11, "shapes", View.str_fn(|m| Str.join_with(shapes(m).map(shape_wire), "\n")))), [])
+	canvas = |props, shapes| View.node("canvas", flat(props).append(Hole(11, "shapes", View.str_fn(|m| Dvui.shapes_wire(shapes(m))))), [])
+
+	## The shapes for the markup of a template: `<canvas shapes={Dvui.shapes_wire(shapes)} />`.
+	shapes_wire : List(Dvui.Shape) -> Str
+	shapes_wire = |shapes| Str.join_with(shapes.map(shape_wire), "\n")
 
 	## The GPU surface of a canvas: `GpuDevice.surface!(name)` of the app gets a surface of the
 	## canvas's size in device pixels, and the canvas draws its picture at each `frame!`, under

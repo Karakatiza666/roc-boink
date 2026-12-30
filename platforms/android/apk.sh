@@ -27,8 +27,10 @@
 # An app without the mark gets neither.
 #
 # Media (core Asset, Audio, Saves and TextRaster): an app archive with a mark of `media_marks` is linked with
-# libboink_media.a, the file beside ENGINE_A (or MEDIA_A), and `gpu-lib` puts its licenses beside JNI_DIR for
-# assets/licenses/boink-media.md. An app without a mark gets neither.
+# libboink_media.a, the file beside ENGINE_A (or MEDIA_A). An app without a mark does not get it. The mark of Asset adds
+# libboink_packs.a (or PACKS_A), and `gpu-lib` puts its licenses beside JNI_DIR for assets/licenses/boink-packs.md. The mark
+# of Audio adds libboink_audio.a (or AUDIO_A) with boink-audio.md in the same way, and an Opus sound in the ASSETS of such
+# an app adds libboink_opus.a (or OPUS_A).
 #
 #   ASSETS            the folder of the files of core Asset, which go to assets/app/ (after `boink build` of an
 #                     app with plugins it is .boink/NAME/assets for the app file NAME.roc)
@@ -79,6 +81,22 @@ link() { # ABI ENGINE_A JNI_A APP_A OUT_DIR [GPU_A]
 		media=${MEDIA_A:-$(dirname "$2")/libboink_media.a}
 		[ -f "$media" ] || die "$4 uses files, sounds, saves or texts of core: no $media (set MEDIA_A)"
 		media="-Wl,-u,boink_media_api $media"
+		# Each library before the one that needs it, which has a weak null with the name of its table.
+		if opens_assets "$4"; then
+			packs=${PACKS_A:-$(dirname "$2")/libboink_packs.a}
+			[ -f "$packs" ] || die "$4 calls Asset.open!: no $packs (set PACKS_A)"
+			media="-Wl,-u,boink_packs_api $packs $media"
+		fi
+		if opens_audio "$4"; then
+			audio=${AUDIO_A:-$(dirname "$2")/libboink_audio.a}
+			[ -f "$audio" ] || die "$4 calls Audio.open!: no $audio (set AUDIO_A)"
+			media="-Wl,-u,boink_audio_api $audio $media"
+			if has_opus; then
+				opus=${OPUS_A:-$(dirname "$2")/libboink_opus.a}
+				[ -f "$opus" ] || die "$ASSETS has Opus sounds: no $opus (set OPUS_A)"
+				media="-Wl,-u,boink_opus_api $opus $media"
+			fi
+		fi
 	fi
 	# shellcheck disable=SC2086
 	"$BIN/$(triple "$1")$API-clang" -shared -o "$5/libboink_app.so" -Wl,-soname,libboink_app.so \
@@ -95,6 +113,15 @@ boink:core.Audio.open!.media
 boink:core.Saves.libmedia'
 
 uses_media() { grep -aqF "$media_marks" "$1"; }
+opens_assets() { grep -aqF 'boink:core.Asset.open!.media' "$1"; }
+opens_audio() { grep -aqF 'boink:core.Audio.open!.media' "$1"; }
+
+# ASSETS has an Opus sound: its first bytes (hostlib/opus/slice.zig).
+has_opus() {
+	[ -n "${ASSETS:-}" ] || return 1
+	[ -d "$ASSETS" ] || die "ASSETS=$ASSETS: no such folder"
+	[ -n "$(find -L "$ASSETS" -type f -exec env LC_ALL=C grep -laF "$(printf '\216BkOpus\001')" {} +)" ]
+}
 
 # The notices every APK carries as assets/licenses/ (bionic crt BSD-2-Clause, Apache-2.0 of AndroidX); repo or bundle layout.
 # With a libwgpu_native.so in JNI_DIR, also wgpu-native.md (the file next to JNI_DIR).
@@ -109,7 +136,15 @@ notices() { # BUILD_DIR JNI_DIR: prints the asset root
 	if ls "$2"/*/libwgpu_native.so > /dev/null 2>&1; then
 		cp "$2/../wgpu-native.md" "$d/wgpu-native.md" || { echo "apk.sh: libwgpu_native.so in $2 and no wgpu-native.md next to it" >&2; exit 2; }
 	fi
-	if [ -f "$2/../boink-media.md" ]; then cp "$2/../boink-media.md" "$d/"; fi
+	for part in packs audio opus; do
+		if [ -f "$2/../boink-$part.md" ]; then cp "$2/../boink-$part.md" "$d/"; fi
+	done
+	if has_opus; then
+		for so in "$2"/*/libboink_app.so; do
+			opens_audio "$so" || continue
+			LC_ALL=C grep -aqF 'boink:libboink_opus' "$so" || { echo "apk.sh: $ASSETS has Opus sounds, but $so was linked without their decoder: set ASSETS for \`link\` too" >&2; exit 2; }
+		done
+	fi
 	if [ -n "${ASSETS:-}" ]; then
 		[ -d "$ASSETS" ] || { echo "apk.sh: ASSETS=$ASSETS: no such folder" >&2; exit 2; }
 		cp -RL "$ASSETS" "$1/license-assets/app"
@@ -176,12 +211,20 @@ XML
 	(cd "$r" && pwd)
 }
 
-# The library of an app that uses core GpuDevice into JNI_DIR, and the notices of it and of libboink_media beside JNI_DIR.
+# The library of an app that uses core GpuDevice into JNI_DIR, and the notices of it and of the libraries of hostlib/media and hostlib/opus beside JNI_DIR.
 gpu_lib() { # ABI APP_A JNI_DIR
-	rm -f "$3/../boink-media.md"
-	if uses_media "$2"; then
-		for m in "$HERE/media/LICENSES.md" "$HERE/../../hostlib/media/LICENSES.md"; do [ -f "$m" ] && break; done || true
-		cp "$m" "$3/../boink-media.md" || die "$2 uses files, sounds, saves or texts of core: no licenses of libboink_media"
+	rm -f "$3/../boink-packs.md" "$3/../boink-audio.md" "$3/../boink-opus.md"
+	if opens_assets "$2"; then
+		for m in "$HERE/media/PACKS-LICENSES.md" "$HERE/../../hostlib/media/PACKS-LICENSES.md"; do [ -f "$m" ] && break; done || true
+		cp "$m" "$3/../boink-packs.md" || die "$2 calls Asset.open!: no licenses of libboink_packs"
+	fi
+	if opens_audio "$2"; then
+		for m in "$HERE/media/AUDIO-LICENSES.md" "$HERE/../../hostlib/media/AUDIO-LICENSES.md"; do [ -f "$m" ] && break; done || true
+		cp "$m" "$3/../boink-audio.md" || die "$2 calls Audio.open!: no licenses of libboink_audio"
+		if has_opus; then
+			for m in "$HERE/media/OPUS-LICENSE.md" "$HERE/../../hostlib/opus/LICENSE.md"; do [ -f "$m" ] && break; done || true
+			cp "$m" "$3/../boink-opus.md" || die "$ASSETS has Opus sounds: no license of libboink_opus"
+		fi
 	fi
 	# An app with no mark: none, also not one of an earlier build into the same JNI_DIR.
 	grep -aq 'boink:core.GpuDevice.open!' "$2" || { rm -f "$3/$1/libwgpu_native.so"; return 0; }

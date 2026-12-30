@@ -47,6 +47,7 @@ const devm = @import("dev.zig");
 const flavorm = @import("flavor.zig");
 const schemam = @import("schema.zig");
 const labelsm = @import("labels.zig");
+const made_report = @import("made_report.zig");
 const srcmap = @import("srcmap.zig");
 const pluginm = @import("plugin.zig");
 const plugin_diagm = @import("plugin_diag.zig");
@@ -1278,6 +1279,24 @@ fn dvuiOps(a: std.mem.Allocator, src: []const u8, st: *const Stage, pkgs: []cons
     return std.fmt.allocPrint(a, "ops: {s}.ops", .{mod});
 }
 
+/// A module that draws a code editor: a template with `<code_editor>`, or Roc that calls `Dvui.code_editor`.
+fn drawsEditor(text: []const u8) bool {
+    return std.mem.indexOf(u8, text, "\"code_editor\"") != null or std.mem.indexOf(u8, text, "Dvui.code_editor(") != null;
+}
+
+/// A module of the copy `st` of a package, or of a package in it, draws a code editor.
+fn packageDrawsEditor(ctx: *Ctx, st: *const Stage) !bool {
+    var dir = try Io.Dir.cwd().openDir(ctx.io, st.abs, .{ .iterate = true });
+    defer dir.close(ctx.io);
+    var it = dir.iterate();
+    while (try it.next(ctx.io)) |e| {
+        if (e.kind != .file or !std.mem.endsWith(u8, e.name, ".roc")) continue;
+        if (drawsEditor(try dir.readFileAlloc(ctx.io, e.name, ctx.a, .limited(64 << 20)))) return true;
+    }
+    for (st.pkgs) |*p| if (try packageDrawsEditor(ctx, p)) return true;
+    return false;
+}
+
 /// The platforms whose dev build is `dev: {}` in the app copy; the web's is the dev flavor.
 fn devField(base: ?flavorm.Platform) bool {
     return switch (base orelse return false) {
@@ -1395,20 +1414,20 @@ const Exporting = struct {
 };
 
 /// The names of the export program and of the static text of the pages, in the directory of a build.
-const export_exe = "export";
+const export_exe = "export" ++ (if (roc_targetm.host()) |row| row.exe_suffix else "");
 const export_parts = "static.html";
 
 /// Whether this system has the host of the export program. `BOINK_EXPORT=0` (tests only): no.
 fn canExport(ctx: *Ctx) bool {
     if (ctx.env.get("BOINK_EXPORT")) |x| if (std.mem.eql(u8, x, "0")) return false;
-    return builtin.os.tag == .linux and builtin.cpu.arch == .x86_64;
+    return roc_targetm.host() != null;
 }
 
 /// Static export: `boink build --export` of the app in a process of its own, beside the wasm (it
 /// has its own copy of the app). False after a message.
 fn startExport(ctx: *Ctx, plan: *const SitePlan, roc: []const u8) !bool {
     if (!canExport(ctx)) {
-        try runnerm.webError(ctx.a, ctx.io, &ctx.err, plan.app_dir, "EXPORT HOST", "boink exports on x86_64 Linux only in this version. Build the site there, for example in CI, or remove `.export`.");
+        try runnerm.webError(ctx.a, ctx.io, &ctx.err, plan.app_dir, "EXPORT HOST", "boink has no export program for this system: it has one for Linux x64 and arm64, macOS x64 and arm64, and Windows x64. Build the site on one of them, for example in CI, or remove `.export`.");
         return false;
     }
     const cwd = Io.Dir.cwd();
@@ -1701,7 +1720,7 @@ fn nativeFiles(ctx: *Ctx, args: []const [:0]const u8, code: u8) !u8 {
     if (std.mem.endsWith(u8, exe, "/")) exe = try std.fs.path.join(ctx.a, &.{ exe, std.fs.path.stem(app) });
     const r = try mediam.ship(ctx.a, ctx.io, ctx.env, .{ .app = app, .spec = spec, .exe = exe, .target = if (mac) "arm64mac" else dvuigpum.target(args), .www = which == &schemam.blitz });
     if (r.missing) |m| {
-        try ctx.err.print(ctx.a, "boink: {s} uses core Asset, TextRaster, Audio or Saves, but there is no {s}{s}\n", .{ app, m, if (r.bundle) " in the platform bundle" else " (zig build media-libs, or MEDIA_DIR); without it these calls fail" });
+        try ctx.err.print(ctx.a, "boink: {s} {s}, but there is no {s}{s}\n", .{ app, r.missing_part.use(), m, if (r.bundle) " in the platform bundle" else " (zig build media-libs, or MEDIA_DIR); without it these calls fail" });
         flushErr(ctx);
         return if (r.bundle) 1 else code;
     }
@@ -1709,7 +1728,15 @@ fn nativeFiles(ctx: *Ctx, args: []const [:0]const u8, code: u8) !u8 {
         try ctx.err.print(ctx.a, "boink: {s} has assets/ and assets of its plugins, and a program reads one folder: build with --output into another folder\n", .{app});
         flushErr(ctx);
     }
-    if (r.library) |p| try Io.File.stdout().writeStreamingAll(ctx.io, try std.fmt.allocPrint(ctx.a, "boink: {s} uses libboink_media: it, {s} and the assets are beside it; ship them with it\n", .{ p, mediam.notices }));
+    if (r.library) |p| {
+        var names: []const u8 = "";
+        var it = r.parts.iterator();
+        while (it.next()) |part| {
+            names = try std.fmt.allocPrint(ctx.a, "{s}libboink_{t}, ", .{ names, part });
+            if (part.notices()) |text| names = try std.fmt.allocPrint(ctx.a, "{s}{s}, ", .{ names, text });
+        }
+        try Io.File.stdout().writeStreamingAll(ctx.io, try std.fmt.allocPrint(ctx.a, "boink: {s} uses libraries of boink: {s}and the assets are beside it; ship them with it\n", .{ p, names }));
+    }
     return code;
 }
 
@@ -1793,6 +1820,41 @@ test "stage: a DVUI build's app copy gets `ops` of the template that `view` name
         const copy = try tmp.dir.readFileAlloc(io, ".boink/app/app.roc", a, .limited(1 << 20));
         try std.testing.expect(std.mem.indexOf(u8, copy, try std.fmt.allocPrint(a, "main = {s}\n", .{c.want})) != null);
         _ = &st;
+    }
+}
+
+test "stage: the app copy of a DVUI build with a code editor gets `editor: {}`" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const app_dir = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const head = "app [Model, main] {\n\tpf: platform \"p/platforms/dvui/main.roc\",\n}\n\n";
+    const page = "<script lang=\"roc\">\nModel : { t : Str }\n</script>\n<window>{s}</window>\n";
+    const editor = "<code_editor bind:value={t} />";
+    // `want` "": the build ends with a message.
+    const cases = [_]struct { body: []const u8, main: []const u8, want: []const u8 }{
+        .{ .body = editor, .main = "App.{ init!, view }", .want = "App.{ init!, view, ops: Page.ops, editor: {} }" },
+        .{ .body = editor, .main = "App.{ init!, view, editor: {} }", .want = "App.{ init!, view, editor: {}, ops: Page.ops }" },
+        .{ .body = "<text_area bind:value={t} />", .main = "App.{ init!, view }", .want = "App.{ init!, view, ops: Page.ops }" },
+        .{ .body = editor, .main = "made(view)", .want = "" },
+    };
+    const boink_file = try std.fs.path.join(a, &.{ app_dir, "Page.boink" });
+    for (cases) |c| {
+        const at = std.mem.indexOf(u8, page, "{s}").?;
+        try tmp.dir.writeFile(io, .{ .sub_path = "Page.boink", .data = try std.mem.concat(a, u8, &.{ page[0..at], c.body, page[at + 3 ..] }) });
+        try tmp.dir.writeFile(io, .{ .sub_path = "app.roc", .data = try std.fmt.allocPrint(a, "{s}main = {s}\n\nview = Page.view\n", .{ head, c.main }) });
+        var ctx: Ctx = .{ .a = a, .io = io, .env = undefined, .target = &schemam.dvui };
+        const st = try stage(&ctx, app_dir, "app", &.{boink_file}, &.{}, null);
+        if (c.want.len == 0) {
+            try std.testing.expect(st == null);
+            try std.testing.expect(std.mem.indexOf(u8, ctx.err.items, "add the field `editor: {}`") != null);
+            continue;
+        }
+        const copy = try tmp.dir.readFileAlloc(io, ".boink/app/app.roc", a, .limited(1 << 20));
+        try std.testing.expect(std.mem.indexOf(u8, copy, try std.fmt.allocPrint(a, "main = {s}\n", .{c.want})) != null);
     }
 }
 
@@ -2286,7 +2348,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
             } else false;
             try pass.insertSlice(ctx.a, app_at.?, deps);
             app_at = app_at.? + deps.len;
-            if (!target) try pass.append(ctx.a, "--target=" ++ roc_targetm.export_target);
+            if (!target) if (roc_targetm.host()) |row| try pass.append(ctx.a, try roc_targetm.targetArg(ctx.a, row));
         } else return 1;
     } else if (!user_dep and (check_stage or dev_keep)) {
         const template = boinks.items.len > 0 or claimed.len > 0 or plugin_modules or devm.hasBuildFile(ctx.io, app_dir) or devm.hasRoutes(ctx.io, app_dir);
@@ -2315,9 +2377,16 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     const pkgs = if (Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20))) |app_src| (try templatePackages(ctx, app_dir, app_src)).len > 0 else |_| false;
     const has_routes = (try routesm.readDisk(ctx.a, ctx.io, app_dir)) != null;
     if (boinks.items.len == 0 and claimed.len == 0 and !plugin_modules and !dev_keep and !pkgs and !has_routes) {
-        // No templates: plain roc, with the terminal.
+        // No templates: plain roc. `run` has the terminal, the others lose the warnings of
+        // `moduleAlias`.
         ctx.made = true;
         if (keyed) try rebuild.forget(ctx.a, ctx.io, output);
+        if (!std.mem.eql(u8, sub, "run")) {
+            flushErr(ctx);
+            try pass.appendSlice(ctx.a, tail);
+            const res = try runRoc(ctx, roc, sub, sub, pass.items) orelse return 2;
+            return showRoc(ctx, res, try dedupe(ctx.a, res.stdout), try dedupe(ctx.a, res.stderr));
+        }
         var argv = try rocArgv(ctx, roc, sub);
         try argv.appendSlice(ctx.a, pass.items);
         try argv.appendSlice(ctx.a, tail);
@@ -2356,8 +2425,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
         // `{todo.title + 1}`; the retry stays for a crash.)
         const report = try std.mem.concat(ctx.a, u8, &.{ res.stdout, res.stderr });
         var v = try keepm.verdict(ctx.a, report, st.cwd, p.app_abs, p.first);
-        const crashed = !(res.term == .exited and res.term.exited <= 2) or std.mem.indexOf(u8, report, "in the Roc compiler") != null;
-        if (v == .none and crashed) v = .mixed;
+        if (v == .none and rocCrashed(res)) v = .mixed;
         if (v != .none) {
             try writeIfChanged(ctx, p.app_abs, p.plain);
             p.on = false;
@@ -2382,21 +2450,8 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
         res.stdout = @constCast(if (ctx.site != null and !ctx.site.?.dev) "The code is that of the last build: roc did not run.\n" else "");
         res.stderr = &.{};
     }
-    var out = try translate(ctx, &st, res.stdout);
-    const err_out = try translate(ctx, &st, res.stderr);
-    // `roc build` gives its count on stdout and the reports on stderr.
-    const less_e = reports(res.stderr, "\u{2717}") -| reports(err_out, "\u{2717}");
-    const less_w = reports(res.stderr, "\u{25cf}") -| reports(err_out, "\u{25cf}");
-    if (less_e + less_w > 0) if (try recountBuild(ctx.a, out, less_e, less_w)) |text| {
-        out = text;
-    };
-    try Io.File.stdout().writeStreamingAll(ctx.io, out);
-    try Io.File.stderr().writeStreamingAll(ctx.io, err_out);
+    const code = try showRoc(ctx, res, try translate(ctx, &st, res.stdout), try translate(ctx, &st, res.stderr));
     if (keep_line.len > 0) try Io.File.stderr().writeStreamingAll(ctx.io, keep_line);
-    const said = try std.mem.concat(ctx.a, u8, &.{ res.stdout, "\n", res.stderr });
-    const left = try std.mem.concat(ctx.a, u8, &.{ out, "\n", err_out });
-    var code = try rocCode(ctx, res.term);
-    if (code == 2 and aliasesOnly(said, left)) code = 0;
     // The mistake of a NEAR NAME is silent, so `boink check` fails (docs/SCRIPT_MODULE_DESIGN.md
     // 3.4); `build` and `dev` go on.
     if (std.mem.eql(u8, sub, "check") and code == 0 and ctx.near_name) return 2;
@@ -2452,10 +2507,44 @@ fn runRoc(ctx: *Ctx, roc: []const u8, first: []const u8, sub: []const u8, pass: 
     } else {
         try argv.appendSlice(ctx.a, pass);
     }
-    return std.process.run(ctx.a, ctx.io, .{ .argv = argv.items }) catch |e| {
-        try ctx.err.print(ctx.a, "boink: cannot run {s}: {s}\n", .{ roc, @errorName(e) });
+    const res = try spawnRoc(ctx, argv.items) orelse return null;
+    if (!std.mem.eql(u8, first, "check") or !rocCrashed(res)) return res;
+    for (argv.items) |x| if (std.mem.eql(u8, x, "--no-cache")) return res;
+    // A cached check can crash where a check with no cache reports the error of the author
+    // (roc-lang/roc #15281). The option comes first: `argv` can have the arguments of the app.
+    try argv.insert(ctx.a, 2, "--no-cache");
+    return spawnRoc(ctx, argv.items);
+}
+
+fn spawnRoc(ctx: *Ctx, argv: []const []const u8) !?std.process.RunResult {
+    return std.process.run(ctx.a, ctx.io, .{ .argv = argv }) catch |e| {
+        try ctx.err.print(ctx.a, "boink: cannot run {s}: {s}\n", .{ argv[0], @errorName(e) });
         return null;
     };
+}
+
+/// roc ended without a report of its own: a signal, an exit code of a signal, or a panic.
+fn rocCrashed(res: std.process.RunResult) bool {
+    return !(res.term == .exited and res.term.exited <= 2) or
+        std.mem.indexOf(u8, res.stdout, in_roc) != null or std.mem.indexOf(u8, res.stderr, in_roc) != null;
+}
+
+/// What the crash handler of roc writes.
+const in_roc = "in the Roc compiler";
+
+/// Writes what is left of roc's output, `out` and `err_out`, and gives the exit code of boink: 0
+/// when every warning of roc was a `moduleAlias`.
+fn showRoc(ctx: *Ctx, res: std.process.RunResult, out: []const u8, err_out: []const u8) !u8 {
+    // `roc build` gives its count on stdout and the reports on stderr.
+    const less_e = reports(res.stderr, "\u{2717}") -| reports(err_out, "\u{2717}");
+    const less_w = reports(res.stderr, "\u{25cf}") -| reports(err_out, "\u{25cf}");
+    const counted = if (less_e + less_w > 0) try recountBuild(ctx.a, out, less_e, less_w) orelse out else out;
+    try Io.File.stdout().writeStreamingAll(ctx.io, counted);
+    try Io.File.stderr().writeStreamingAll(ctx.io, err_out);
+    const said = try std.mem.concat(ctx.a, u8, &.{ res.stdout, "\n", res.stderr });
+    const left = try std.mem.concat(ctx.a, u8, &.{ counted, "\n", err_out });
+    const code = try rocCode(ctx, res.term);
+    return if (code == 2 and aliasesOnly(said, left)) 0 else code;
 }
 
 /// The options of `roc run` that `roc check` takes too: the dependency
@@ -2629,11 +2718,7 @@ fn claimedFiles(ctx: *Ctx, dir_path: []const u8) !?[]const Claimed {
         }
     };
     if (failed) return null;
-    std.mem.sort(Claimed, out.items, {}, struct {
-        fn less(_: void, x: Claimed, y: Claimed) bool {
-            return std.mem.lessThan(u8, x.path, y.path);
-        }
-    }.less);
+    sortm.unique(Claimed, "path", out.items);
     return out.items;
 }
 
@@ -3313,11 +3398,27 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
             p.off = std.mem.trimEnd(u8, old[want.len..], "\n");
         }
     };
+    // The DVUI platform links the code of its editor only for an app with the field `editor`.
+    const draws_editor = at == null and ctx.target == &schemam.dvui and editor: {
+        for (copies.items) |c| if (drawsEditor(c.text)) break :editor true;
+        var made = st.boink.keyIterator();
+        while (made.next()) |f| if (drawsEditor(try cwd.readFileAlloc(io, try std.fs.path.join(ctx.a, &.{ dir, f.* }), ctx.a, .limited(64 << 20)))) break :editor true;
+        for (pkg_stages.items) |*pk| if (try packageDrawsEditor(ctx, pk)) break :editor true;
+        break :editor false;
+    };
     for (copies.items) |c| {
         var text = c.text;
         // Every DVUI build draws from the op list: the app's copy gets `ops` (`dvuiOps`).
         const is_app = at == null and std.mem.eql(u8, std.fs.path.stem(c.name), name);
-        const ops = if (is_app and ctx.target == &schemam.dvui) try dvuiOps(ctx.a, text, &st, pkg_stages.items) else "";
+        var ops = if (is_app and ctx.target == &schemam.dvui) try dvuiOps(ctx.a, text, &st, pkg_stages.items) else "";
+        if (is_app and draws_editor and !keepm.literalHas(text, "editor")) {
+            if (keepm.appLiteral(text) != null) {
+                ops = if (ops.len > 0) try std.fmt.allocPrint(ctx.a, "{s}, editor: {{}}", .{ops}) else "editor: {}";
+            } else if (std.mem.indexOf(u8, text, "editor: {}") == null) {
+                try ctx.err.print(ctx.a, "boink: {s} has a code editor, and `main` is not an `App.{{ ... }}` literal: add the field `editor: {{}}` to its `App`\n", .{c.name});
+                return null;
+            }
+        }
         if (kp == null and ops.len > 0) {
             var unused: u32 = 0;
             text = try keepm.addDev(ctx.a, text, ops, false, &unused);
@@ -3614,9 +3715,16 @@ fn translate(ctx: *Ctx, st0: *const Stage, text: []const u8) ![]u8 {
         // Text of the template: the map. Code boink wrote: the `# Foo.boink:L:C what`
         // comment above it names the template part it was written for.
         var wrote: ?[]const u8 = null;
+        const body = ls[k + 1 .. end];
+        // The call that a plugin wrote for an item, and the line that a crash names.
+        var by_plugin = false;
+        const named_line = if (made != null) (if (made_report.crashLine(body)) |n| map.sourceLine(n) else null) else null;
         const p = map.run(gl, h.col) orelse blk: {
             if (made) |m| {
-                if (map.anchor(gl, h.col)) |x| break :blk x;
+                if (map.anchor(gl, h.col)) |x| {
+                    by_plugin = true;
+                    break :blk x;
+                }
                 const from = if (m.file.len > 0) try std.fmt.allocPrint(ctx.a, " for {s}", .{m.file}) else "";
                 try o.appendSlice(ctx.a, line);
                 try o.print(ctx.a, "\n\nThe plugin `{s}` wrote this module{s}. The error is in the plugin or in its input.", .{ m.plugin, from });
@@ -3631,8 +3739,27 @@ fn translate(ctx: *Ctx, st0: *const Stage, text: []const u8) ![]u8 {
             break :blk Pos{ .line = c.line, .col = c.col, .end = c.col + 1 };
         };
         const boink_abs = try std.fs.path.resolveAlloc(ctx.a, &.{ st.cwd, src_path });
-        try o.appendSlice(ctx.a, try reheader(ctx.a, line, h, try std.fmt.allocPrint(ctx.a, "{s}:{d}:{d}", .{ try shown(ctx, st, boink_abs, rel), p.line, p.col })));
+        const at_file = named_line orelse p;
+        try o.appendSlice(ctx.a, try reheader(ctx.a, line, h, try std.fmt.allocPrint(ctx.a, "{s}:{d}:{d}", .{ try shown(ctx, st, boink_abs, rel), at_file.line, at_file.col })));
         const boink_src = Io.Dir.cwd().readFileAlloc(ctx.io, src_path, ctx.a, .limited(16 << 20)) catch continue;
+        if (named_line) |n| {
+            // The item, the first line of the definition that ran, and the text of the crash.
+            const item = std.mem.trimEnd(u8, lineOf(boink_src, n.line), " \r");
+            try o.appendSlice(ctx.a, try std.mem.concat(ctx.a, u8, &.{ "\n\n", std.mem.trimStart(u8, item, " \t"), "\n^\n\n" ++ made_report.item_crashed ++ "\n\n", std.mem.trimEnd(u8, lineOf(boink_src, p.line), " \r"), "\n\n", try std.mem.join(ctx.a, "\n", body[made_report.crashText(body) orelse 0 ..]) }));
+            k = end - 1;
+            continue;
+        }
+        if (by_plugin) {
+            if (try made_report.neverResolved(ctx.a, body)) try o.appendSlice(ctx.a, try std.mem.concat(ctx.a, u8, &.{ "\n\n" ++ plugin_wrote, made.?.plugin, "` wrote this call." }));
+            if (try made_report.itemHint(ctx.a, body)) |hint| {
+                pending_hint = hint;
+                // In place of roc's own hint, which tells to add the method to the type.
+                const from = for (body, 0..) |l, i| {
+                    if (std.mem.startsWith(u8, l, "Hint: ")) break i;
+                } else body.len;
+                @memset(body[from..], "");
+            }
+        }
         const s_full = lineOf(boink_src, p.line);
         const s_line = std.mem.trimStart(u8, s_full, " \t");
         const s_ind = s_full.len - s_line.len;
@@ -3647,14 +3774,22 @@ fn translate(ctx: *Ctx, st0: *const Stage, text: []const u8) ![]u8 {
             try o.print(ctx.a, "\n\n{s}\n\nboink wrote the code below for this `{s}` ({s}:{d}:{d}):", .{ ex.items, what, try shown(ctx, st, abs, rel), gl, h.col });
             continue;
         }
-        // Roc's excerpt: the generated line (indent dropped) and its carets.
+        // Roc's excerpt: the generated line (indent dropped) and its carets. An expression of
+        // several lines has no carets: in the module of a plugin the excerpt then ends at a blank line.
         const g_line = std.mem.trim(u8, lineOf(gen_src, gl), " \t\r");
         var j = k + 1;
+        var last = j;
         while (j + 1 < ls.len and header(ls[j]) == null) : (j += 1) {
-            if (std.mem.eql(u8, std.mem.trimEnd(u8, ls[j], " \r"), g_line) and isCaretLine(ls[j + 1])) break;
+            if (!std.mem.eql(u8, std.mem.trimEnd(u8, ls[j], " \r"), g_line)) continue;
+            last = j + 1;
+            if (isCaretLine(ls[last])) break;
+            if (made == null) continue;
+            while (last < end and std.mem.trim(u8, ls[last], " \r").len > 0) last += 1;
+            last -= 1;
+            break;
         } else j = ls.len;
         var carets: usize = 1;
-        if (j < ls.len) carets = std.mem.count(u8, ls[j + 1], "^");
+        if (j < ls.len) carets = std.mem.count(u8, ls[last], "^");
         carets = @max(1, @min(carets, p.end -| p.col));
         try ex.appendNTimes(ctx.a, '^', carets);
         if (j < ls.len) {
@@ -3665,7 +3800,7 @@ fn translate(ctx: *Ctx, st0: *const Stage, text: []const u8) ![]u8 {
             }
             try o.append(ctx.a, '\n');
             try o.appendSlice(ctx.a, ex.items);
-            k = j + 1;
+            k = last;
         } else {
             try o.print(ctx.a, "\n\n{s}", .{ex.items});
         }
@@ -3673,6 +3808,9 @@ fn translate(ctx: *Ctx, st0: *const Stage, text: []const u8) ![]u8 {
     if (pending_hint != null) try flushHint(ctx, &o, &pending_hint);
     return dedupe(ctx.a, try o.toOwnedSlice(ctx.a));
 }
+
+/// The start of the sentence on a call that a plugin wrote and whose type roc does not know.
+const plugin_wrote = "The plugin `";
 
 /// The `Module.name` that a report of roc says another file cannot reach, or null.
 fn missingName(line: []const u8) ?struct { module: []const u8, name: []const u8 } {
@@ -3823,6 +3961,7 @@ fn dedupe(a: std.mem.Allocator, raw: []const u8) ![]u8 {
     for (blocks.items, gone) |b, *g| g.* = moduleAlias(b);
     try unresolvedToo(a, blocks.items, gone);
     try loadUses(a, blocks.items, gone);
+    made_report.sameCrash(blocks.items, gone);
     for (blocks.items, 0..) |x, i| for (blocks.items[i + 1 ..], i + 1..) |y, j| {
         const fx = x[0 .. std.mem.indexOfScalar(u8, x, '\n') orelse x.len];
         if (gone[i] or gone[j] or !sameSpot(x, y, fx)) continue;
@@ -3903,14 +4042,15 @@ fn noHeaderExcerpt(a: std.mem.Allocator, text: []const u8) ![]const u8 {
 }
 
 /// A mistake in a value of the template leaves its type open, and then Roc also reports each call
-/// that boink wrote for the value ("never resolved to a concrete type"). These go when there is
+/// that boink or a plugin wrote for the value ("never resolved to a concrete type"). These go when there is
 /// another error, which is the one to repair.
 fn unresolvedToo(a: std.mem.Allocator, blocks: []const []const u8, gone: []bool) !void {
     const open = try a.alloc(bool, blocks.len);
     var other = false;
     for (blocks, open) |b, *u| {
         const flat = try std.mem.replaceOwned(u8, a, b, "\n", " ");
-        u.* = std.mem.indexOf(u8, b, "\nboink wrote the code below") != null and std.mem.indexOf(u8, flat, " never resolved to a concrete type,") != null;
+        const theirs = std.mem.indexOf(u8, b, "\n" ++ plugin_wrote) != null and std.mem.indexOf(u8, b, "` wrote this call.") != null;
+        u.* = (theirs or std.mem.indexOf(u8, b, "\nboink wrote the code below") != null) and std.mem.indexOf(u8, flat, " never resolved to a concrete type,") != null;
         const lead = dash ++ dash ++ " \u{2717} ";
         if (std.mem.startsWith(u8, b, lead) and !u.*) other = true;
     }
@@ -4571,6 +4711,26 @@ test "Roc modules of a plugin: in the copy with their maps, roc's error at the s
         try expectIn(got, c[2]);
     }
 
+    // A crash that names a line of the file, and one that names a line with nothing in the module.
+    const crash = "\u{2500}\u{2500} \u{2717} compile time crash \u{2500}\u{2500}\u{2500} {s}/.boink/app/N.roc:3:3\n\nThis definition crashed during compile-time evaluation.\n\na = 1\n^\n\nThe crash happened in the module M (line 1, column 7), with this message:\n\n    a size (line {d}) is wrong\n\n";
+    const at_two = try translate(&ctx, &st, try std.fmt.allocPrint(a, crash, .{ app_dir, 2 }));
+    try expectIn(at_two, "N.n:2:1\n\nb = 2\n^\n\nThis item crashed when the build ran this definition:\n\na = 1\n\nThe crash happened in the module M (line 1, column 7), with this message:\n\n    a size (line 2) is wrong\n");
+    try expectIn(try translate(&ctx, &st, try std.fmt.allocPrint(a, crash, .{ app_dir, 9 })), "N.n:1:2");
+
+    // An expression of several lines has no carets.
+    const long = try translate(&ctx, &st, try std.fmt.allocPrint(a, "\u{2500}\u{2500} \u{2717} type mismatch \u{2500}\u{2500}\u{2500} {s}/.boink/app/N.roc:4:1\n\nIt is wrong.\n\nb = 2\n    .more()\n\nIt has the type:\n\n", .{app_dir}));
+    try expectIn(long, "N.n:2:1\n\nIt is wrong.\n\nb = 2\n^\n\nIt has the type:\n");
+
+    // A call that the plugin wrote (an anchor): the meaning of a missing method, and no report for
+    // a type that only another error left open.
+    const missing = try std.fmt.allocPrint(a, "\u{2500}\u{2500} \u{2717} missing method \u{2500}\u{2500}\u{2500} {s}/.boink/app/N.roc:4:1\n\nIt has no method.\n\nThe value's type, which does not have a method named to_box_part, is:\n\n    Level(_k)\n\nHint: For this to work, the type would need it.\n\n", .{app_dir});
+    const open = try std.fmt.allocPrint(a, "\u{2500}\u{2500} \u{2717} missing method \u{2500}\u{2500}\u{2500} {s}/.boink/app/N.roc:4:1\n\nThis call is on a value of type c, which never resolved to a\nconcrete type, so it has no x method.\n\n", .{app_dir});
+    const both = try translate(&ctx, &st, try std.mem.concat(a, u8, &.{ missing, open }));
+    try expectIn(both, "Hint: a `Level` cannot be owned by a `Box`.");
+    try std.testing.expect(std.mem.indexOf(u8, both, "For this to work") == null);
+    try std.testing.expect(std.mem.indexOf(u8, both, "never resolved") == null);
+    try expectIn(try translate(&ctx, &st, open), "The plugin `rocs` wrote this call.");
+
     // A module of the app with the name of each kind.
     for ([_][2][]const u8{
         .{ "N.roc", "both make the module `N`" },
@@ -4832,9 +4992,11 @@ test {
     _ = plugin_pathm;
     _ = plugin_diagm;
     _ = plugin_emitm;
+    _ = made_report;
     _ = roc_targetm;
     _ = @import("devserve.zig");
     _ = @import("near.zig");
+    _ = @import("text.zig");
     _ = @import("new.zig");
     _ = parse;
     _ = gen;
@@ -4844,6 +5006,7 @@ test {
     _ = runnerm;
     _ = routesm;
     _ = @import("scope.zig");
+    _ = @import("sound_tool.zig");
     _ = @import("schema.zig");
     _ = @import("dev.zig");
     _ = @import("macapp.zig");

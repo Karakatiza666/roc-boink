@@ -1,12 +1,12 @@
 app [build] {
-	md: "../../plugins/markdown-mermaid/main.roc",
+	md: "../../plugins/markdown/main.roc",
 	pf: platform "../../platforms/plugin/main.roc",
 	plugin: "../../packages/plugin/main.roc",
 }
 
 import plugin.BoinkPlugin
 import plugin.Build
-import md.MarkdownMermaid
+import md.Markdown
 import "H2.boink" as h2 : Str
 
 # The build of this app: the markdown plugin claims `.md` files, with boink's holes on and
@@ -14,6 +14,6 @@ import "H2.boink" as h2 : Str
 build : Build
 build = Build.{
 	plugins: [
-		BoinkPlugin.use(MarkdownMermaid.plugin, { holes: Bool.True, elements: { h2: Static("H2", h2) } }),
+		BoinkPlugin.use(Markdown.plugin, { holes: Bool.True, elements: { h2: Static("H2", h2) } }),
 	],
 }

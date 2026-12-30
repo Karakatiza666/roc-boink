@@ -142,7 +142,7 @@ fn bundle(c: Ctx, can_run: bool, app: []const u8, args: []const [:0]const u8) !u
     const assets = try c.join(&.{ app_dir, "assets" });
     if (c.exists(assets)) try copyTree(c, assets, try c.join(&.{ resources, "assets" }), 0);
     if (macosgpu.needsLibs(bytes)) try placeGpu(c, o.sign, contents);
-    if (media.needsLibrary(bytes)) try placeMedia(c, o.sign, contents);
+    if (media.needsLibrary(bytes)) try placeMedia(c, o.sign, contents, bytes);
     if (icon) |png| try makeIcon(c, png, work, resources);
     try cwd.writeFile(c.io, .{ .sub_path = try c.join(&.{ contents, "Info.plist" }), .data = try infoPlist(c.a, .{
         .name = name,
@@ -339,20 +339,27 @@ fn placeGpu(c: Ctx, identity: []const u8, contents: []const u8) !void {
     }
 }
 
-/// `boink build` puts libboink_media, its license list and the assets beside the program: move
-/// them to their places in the bundle, and sign the library before the bundle.
-fn placeMedia(c: Ctx, identity: []const u8, contents: []const u8) !void {
+/// `boink build` puts the libraries of media.zig, their license lists and the assets beside the program: move
+/// them to their places in the bundle, and sign the libraries before the bundle. `program`: its bytes.
+fn placeMedia(c: Ctx, identity: []const u8, contents: []const u8, program: []const u8) !void {
     const cwd = Io.Dir.cwd();
     const frameworks = try c.join(&.{ contents, "Frameworks" });
     try cwd.createDirPath(c.io, frameworks);
-    const library = media.library("arm64mac").?.name;
-    const to = try c.join(&.{ frameworks, library });
-    for ([_][2][]const u8{
-        .{ library, to },
-        .{ media.notices, try c.join(&.{ contents, "Resources", media.notices }) },
-    }) |file| cwd.rename(try c.join(&.{ contents, "MacOS", file[0] }), cwd, file[1], c.io) catch
-        return c.fail(&.{ "the app uses core Asset, TextRaster, Audio or Saves, but boink build gave no ", file[0], " (see its message above)" });
-    try sign(c, identity, to);
+    for (std.enums.values(media.Part)) |part| {
+        const library = media.library("arm64mac").?.file(part);
+        // The assets decide on the decoder of Opus sounds.
+        if (switch (part) {
+            .media => false,
+            .packs => !media.opensAssets(program),
+            .audio => !media.opensAudio(program),
+            .opus => !c.exists(try c.join(&.{ contents, "MacOS", library })),
+        }) continue;
+        const to = try c.join(&.{ frameworks, library });
+        const notices: [2][]const u8 = if (part.notices()) |name| .{ name, try c.join(&.{ contents, "Resources", name }) } else .{ "", "" };
+        for ([_][2][]const u8{ .{ library, to }, notices }) |file| if (file[0].len > 0) cwd.rename(try c.join(&.{ contents, "MacOS", file[0] }), cwd, file[1], c.io) catch
+            return c.fail(&.{ "the app ", part.use(), ", but boink build gave no ", file[0], " (see its message above)" });
+        try sign(c, identity, to);
+    }
     // The app's assets and those that its plugins made.
     const assets = try c.join(&.{ contents, "MacOS", "assets" });
     if (!c.exists(assets)) return;

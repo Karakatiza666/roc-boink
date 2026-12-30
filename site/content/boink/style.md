@@ -42,7 +42,7 @@ Boink checks the form of the name, not whether CSS has such a property, so a mis
 |---|---|
 | A value that varies, such as a width or a position | `style:` |
 | A style that is on or off | [`class:`](/docs/boink/class) |
-| A rule for many elements | [CSS](/docs/boink/css) |
+| A rule for many elements | CSS on [the web](/docs/web/css) or [Blitz](/docs/blitz/css) |
 
 A custom property from `style:` is a good way to give a value to your CSS rules.
 

@@ -4,7 +4,8 @@
 # - Intro: a heading with its slug id, emphasis, a code span, a literal brace.
 # - Guide: a table with alignment and an escaped pipe, a code block with its language, and
 #   two headings with the same text (`code`, `code-1`); `{#guide}` sets an id; two
-#   `mermaid` blocks are diagrams, and the render law holds on the page. The `##` headings
+#   `mermaid` blocks are diagrams, whose colors the page can set with CSS, and the render law
+#   holds on the page. The `##` headings
 #   have the markup of H2.boink; the rail of DocPage.boink lists them (`Guide.headings`), and
 #   a click in it goes to the heading.
 # - Counter: a hole in prose reads the bound count; the button writes it, and the parent
@@ -42,6 +43,12 @@ main! = |_args| {
 	# Two diagrams: SVG elements with a role and a name, their labels as text, no ids.
 	expect_eq!(page, "[...document.querySelectorAll('article figure.mermaid > svg')].map(s => s.namespaceURI.slice(-3) + ':' + s.getAttribute('role') + ':' + s.getAttribute('aria-label')).join(',')", "svg:img:From a page to HTML,svg:img:Sequence diagram", Diagrams)?
 	expect_eq!(page, "[...document.querySelector('figure.mermaid svg').querySelectorAll('text')].map(t => t.textContent).sort().join(',') + '|' + document.querySelectorAll('figure.mermaid [id]').length", "Guide.md,Page,Plugin,boink|0", Labels)?
+	# The theme: a label has its default color, and the color of `--mermaid-text` when an element
+	# around the diagram sets it.
+	fill = "getComputedStyle(document.querySelector('figure.mermaid text')).fill"
+	expect_eq!(page, fill, "rgb(40, 37, 61)", DefaultColor)?
+	expect_eq!(page, "(document.querySelector('article').style.setProperty('--mermaid-text', 'rgb(1, 2, 3)'), ${fill})", "rgb(1, 2, 3)", ThemeColor)?
+	expect_eq!(page, "(document.querySelector('article').style.removeProperty('--mermaid-text'), ${fill})", "rgb(40, 37, 61)", UnsetColor)?
 	guide_law = Browser.law!(page)?
 	if (!(guide_law.starts_with("ok "))) {
 		Err(RenderLaw(guide_law))

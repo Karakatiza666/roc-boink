@@ -82,6 +82,25 @@ Editor :: [].{
 		{ at: start, removed: slice(old, start, a.len() - $same), added: slice(new, start, b.len() - $same) }
 	}
 
+	## Two edits as one, when the second goes on where the first ended: letters up to the end of
+	## a word, or letters deleted one after the other. `History` joins its steps with it.
+	## `Apart`: they are two steps.
+	join : Editor.Edit, Editor.Edit -> Try(Editor.Edit, [Apart])
+	join = |a, b| {
+		typed = a.removed == "" and b.removed == "" and b.at == a.at + a.added.count_utf8_bytes()
+		backspaced = a.added == "" and b.added == "" and b.at + b.removed.count_utf8_bytes() == a.at
+		deleted = a.added == "" and b.added == "" and b.at == a.at
+		if typed and !(ends_word(a.added) and !ends_word(b.added)) and !b.added.contains("\n") {
+			Ok({ ..a, added: a.added.concat(b.added) })
+		} else if backspaced {
+			Ok({ at: b.at, removed: b.removed.concat(a.removed), added: "" })
+		} else if deleted {
+			Ok({ ..a, removed: a.removed.concat(b.removed) })
+		} else {
+			Err(Apart)
+		}
+	}
+
 	## The steps of undo and redo. It does not hold the text.
 	History :: { past : List(Editor.Edit), future : List(Editor.Edit), open : Bool }.{
 
@@ -92,8 +111,11 @@ Editor :: [].{
 		## a word, and so are letters deleted one after the other.
 		push : Editor.History, Editor.Edit -> Editor.History
 		push = |h, edit| {
+			if edit.removed == edit.added {
+				return h
+			}
 			joined = match h.past.last() {
-				Ok(last) if h.open => join(last, edit)
+				Ok(last) if h.open => Editor.join(last, edit)
 				_ => Err(Apart)
 			}
 			match joined {
@@ -142,23 +164,6 @@ after : Editor.Edit -> Editor.Selection
 after = |edit| {
 	caret = edit.at + edit.added.count_utf8_bytes()
 	{ anchor: caret, caret }
-}
-
-# Two edits as one step of undo, when the second goes on where the first ended.
-join : Editor.Edit, Editor.Edit -> Try(Editor.Edit, [Apart])
-join = |a, b| {
-	typed = a.removed == "" and b.removed == "" and b.at == a.at + a.added.count_utf8_bytes()
-	backspaced = a.added == "" and b.added == "" and b.at + b.removed.count_utf8_bytes() == a.at
-	deleted = a.added == "" and b.added == "" and b.at == a.at
-	if typed and !(ends_word(a.added) and !ends_word(b.added)) and !b.added.contains("\n") {
-		Ok({ ..a, added: a.added.concat(b.added) })
-	} else if backspaced {
-		Ok({ at: b.at, removed: b.removed.concat(a.removed), added: "" })
-	} else if deleted {
-		Ok({ ..a, removed: a.removed.concat(b.removed) })
-	} else {
-		Err(Apart)
-	}
 }
 
 ends_word : Str -> Bool
@@ -223,6 +228,16 @@ expect {
 			forgot = u.history.push({ at: 0, removed: "", added: "x" }).redo("xabc").is_err()
 			u.text == "abc" and u.selection == { anchor: 3, caret: 3 } and again == Ok("a") and forgot
 		}
+		Err(_) => Bool.False
+	}
+}
+
+# An edit that changes nothing is no step: a page can get `input` twice for one change.
+expect {
+	replaced = Editor.change("a 😀", "a 😁")
+	h = Editor.History.new({}).push(replaced).push(Editor.change("a 😁", "a 😁"))
+	match h.undo("a 😁") {
+		Ok(u) => u.text == "a 😀"
 		Err(_) => Bool.False
 	}
 }

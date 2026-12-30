@@ -48,12 +48,12 @@ The steps of a release (bundles, platforms, boink archives, tag, GitHub release,
 | `platforms/web/` | Layer 1, the block platform: `main.roc`, `Template.roc`, `Host.roc`, the Zig host (`host/`), `www/` (`runtime.js`, dev server), `law/` (render law check on and off) |
 | `packages/core/` | Layer 2 package: `View`, `Lift`, `Lens`, `Ctx`, `Await`, `Out`, `Attr`, `TestHost` |
 | `packages/html/` | Layer 3 package: `Html` |
-| `packages/diagram/` | Mermaid text to SVG elements as data, over the `mermaid` package of roc-graph-layout; used by `plugins/markdown-mermaid`. No release bundle |
 | `packages/markdown/` | Markdown package: `Md.parse` (CommonMark and GFM tables to a plain tree); its parser is the one of `plugins/markdown` |
 | `packages/rocco/` | The adapter from the rocconstein game packages to `Frame`, `GpuDevice`, `Render` and `Worker` (`packages/rocco/README.md`). No release bundle yet |
 | `examples/` | Apps on the block platform. A file (`counter.roc`) or a directory with `app.roc`, optional `www/` and `tests/` (`todomvc/`, `shared/`) |
 | `tests/unit/` | Expects that need both packages (TestHost checks of `Html` views, TodoMVC, shared state). Not released |
 | `tests/e2e/` | Browser tests of the examples (`run.roc`, `Browser.roc`, `*_test.roc`) |
+| `assets/readme/` | The pictures of the header of `README.md`. `scripts/gen-readme-header.py` generates them, and its first lines have the commands to run it |
 | `hostlib/` | Host code of the block host, and the engine the hosts share (`hostlib/engine/`). See [hostlib/README.md](../hostlib/README.md) |
 | `experiments/` | Design prototypes |
 | `licenses/` | Licences of code taken from other projects: [Joy](../licenses/joy/README.md) |
@@ -321,6 +321,7 @@ A user of a release takes two things: the URL of the platform bundle, which an a
 | `roc-boink-html-widgets-<hash>.tar.zst` | The components package (`packages/ui` with `ui.css`, alias `ui`) |
 | `roc-boink-valid-<hash>.tar.zst` | The validation package (`packages/valid`, alias `valid`; it depends on nothing, so a server can import it) |
 | `roc-boink-markdown-<hash>.tar.zst` | The Markdown package (`packages/markdown`, alias `md`; `Md.parse` gives the blocks of a text as a plain tree; it depends on nothing) |
+| `roc-boink-rocl-<hash>.tar.zst`, `rocl-<hash>.tar.zst` | The reader of `.rocl` files (`packages/rocl`, alias `rocl`) and the program `rocl` (`programs/rocl`), which `roc install rocl URL` builds. `urls.txt` has the package only, because no header names an app |
 | `roc-boink-web-<hash>.tar.zst` | The web platform, one bundle for every app (hand-written or with templates) and every stage. Its root is the platform with the release host, so `roc build` makes the production build. `check/` is the platform with the check host and the render law check, and `dev/` the platform of `boink dev` with the files of its client (`www/dev-client.js`, `www/runtime.js` and the add-ons; the server is part of boink); `boink check`, `boink build --check` and `boink dev` build on them |
 | `roc-boink-runtime.js` | The browser runtime, without its comments and indentation: the file a page hosts, for a release build and a check build alike. The same file is `www/runtime.js` of `roc-boink-web`; `dev/www/` keeps the commented source |
 | `roc-boink-router.js` | The router's add-on, without its comments and indentation (`www/router.js` of `roc-boink-web`; `dev/www/` keeps the commented source). A hand-written page that uses `core.Router` passes it to `mount` as `addons: { router: () => import('./roc-boink-router.js') }` |

@@ -6,23 +6,41 @@ description: "Run a Blitz desktop app with boink dev: markup changes show with n
 
 ```sh
 boink dev app.roc
+boink dev app.roc -- notes.txt    # arguments for the app
 ```
 
-boink reads the platform line of `app.roc`, so you do not name the host. The released platform has dev mode in it, and you need no other tool. Give the app's own arguments after `--`:
+boink reads the platform line of `app.roc`, so you do not name the host. The released platform has dev mode in it, and you need no other tool.
 
-```sh
-boink dev app.roc -- notes.txt
-```
+Press Ctrl-C to stop. For the flags of the command, see [The boink command](/docs/boink/command#dev). In your [editor](/docs/boink/editors), `boink lsp` shows the errors as you type.
 
 ## What happens on a save
 
 | You change | What happens |
 |---|---|
 | Markup | The window shows the new markup. No build runs, and the model stays |
+| The text of a file that a [plugin](/docs/boink/plugins) claims, such as Markdown | The same as for markup |
 | Code | boink builds the app and starts it again. boink keeps the model and the place of the window |
-| Code, with a compile error | The error report shows over the app. The app continues with its last good build |
+| Code, with a compile error | The error report shows over the app. The app continues with its last good build. The next good build removes the report |
 
-The model is kept only when the new build can read what the old one saved. After a change of the shape of the model, the app can start from `init!` again.
+## How the model is kept
+
+After a code change the app gets the model that it had. boink saves the model as JSON text and reads it back after the build. When the new build cannot read the text, for example because a field has another name, the app starts with the model of `init!`.
+
+To save or read the model in your own way, write `keep` in `app.roc` and give it to `main`. This is what boink does without it:
+
+```roc app.roc
+main = App.{ init!, view, ops, keep }
+
+keep : Ctx.Keep(Model)
+keep = {
+	save: |m| Json.to_str_try(m).map_err(Str.inspect),
+	load: |text, _fresh| Json.parse(text).map_err(Str.inspect),
+}
+```
+
+The second argument of `load` is the model of `init!`. With it you can keep only a part of the old model. A model with a type that has no JSON form needs its own `keep`, and boink names that type. A release build ignores `keep`.
+
+When the model is not kept, the window shows the reason for some seconds.
 
 ## A host other than the default
 
@@ -33,5 +51,3 @@ In a checkout of the repository, an app on `platforms/blitz/main.roc` uses a hos
 ## Without a window
 
 `boink test app.roc` runs the `expect` lines of your modules. It needs no display and no GPU. See [Testing](/docs/boink/testing).
-
-For dev mode on the other platforms, see [boink dev](/docs/boink/dev-mode).

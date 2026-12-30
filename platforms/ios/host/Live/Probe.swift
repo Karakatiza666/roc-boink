@@ -10,7 +10,6 @@
 // finger on the element with this id, DX and DY points from its corner; tests/ios/fingers.m makes the touch), `key HID down|up`,
 // `rotate landscape|portrait`, `rate N` (frames each second, 0 for all), `audio began|ended|reset` (what the system says about the
 // session) and `focus N` (a move of `Controls.port`).
-import AVFAudio
 import Foundation
 import UIKit
 
@@ -111,9 +110,10 @@ import UIKit
         case "rate":
             host.frames.slowRate = Float(first) ?? 0
         case "audio":
-            let name = first == "reset" ? AVAudioSession.mediaServicesWereResetNotification : AVAudioSession.interruptionNotification
-            let type = first == "began" ? AVAudioSession.InterruptionType.began : .ended
-            NotificationCenter.default.post(name: name, object: AVAudioSession.sharedInstance(), userInfo: [AVAudioSessionInterruptionTypeKey: type.rawValue])
+            // The names of AVFAudio, which only an app with sounds is linked with. A type of 1 is the start of an interruption.
+            let name = first == "reset" ? "AVAudioSessionMediaServicesWereResetNotification" : "AVAudioSessionInterruptionNotification"
+            let type: UInt = first == "began" ? 1 : 0
+            NotificationCenter.default.post(name: Notification.Name(name), object: nil, userInfo: ["AVAudioSessionInterruptionTypeKey": type])
         default:
             host.devices.moveFocus(UInt32(first) ?? 0)
         }

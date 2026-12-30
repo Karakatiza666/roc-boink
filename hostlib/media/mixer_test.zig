@@ -273,6 +273,38 @@ test "a clip ends at its length, and a loop goes on with no click at the loop po
     try near(1000, pitch(r.fresh(200)), 0.01);
 }
 
+test "a loop in the middle: the start once, then the loop, and without a loop the end too" {
+    var r = try Rig.start(.{ .rate = rate });
+    defer r.stop();
+    // Each frame knows its number.
+    var ramp: [1000]i16 = undefined;
+    for (&ramp, 0..) |*x, i| x.* = @intCast(i * 16);
+    r.m.setClip(1, .{ .frames = ramp.len, .channels = 1, .rate = rate, .samples = &ramp, .loop = .{ .start = 300, .end = 900 } });
+    r.m.clipReady(1);
+    const frameAt = struct {
+        fn f(rig: *Rig, i: usize) f64 {
+            return rig.left.items[i] * 32768 / 16;
+        }
+    }.f;
+    r.play(.{ .voice = 1, .loop = true, .pan = -1 });
+    r.run(30);
+    for (0..3500) |i| try near(@floatFromInt(if (i < 900) i else 300 + (i - 900) % 600), frameAt(&r, delay + i), 0.01);
+    // A start behind the end of the loop is a place in the loop: 1650 is 300 + 750 % 600.
+    r.play(.{ .voice = 1, .loop = true, .pan = -1, .offset_us = 34_375 });
+    const from = r.left.items.len;
+    r.run(8);
+    for (500..800) |i| try near(@floatFromInt(300 + (150 + i) % 600), frameAt(&r, from + delay + i), 0.01);
+    // A voice without a loop goes on behind frame 900 and ends at frame 1000, where it fades.
+    r.play(.{ .voice = 1, .pan = -1 });
+    const last = r.left.items.len;
+    r.run(12);
+    try near(890, frameAt(&r, last + delay + 890), 0.01);
+    try expect(frameAt(&r, last + delay + 950) > 300 and frameAt(&r, last + delay + 1000) == 0);
+    try expect(r.m.count == 0);
+    // A loop that is not inside the clip is the whole clip.
+    for ([_]mx.Loop{ .{}, .{ .start = 5, .end = 5 }, .{ .start = 0, .end = 1001 }, .{ .start = 900, .end = 200 } }) |l| try testing.expectEqual(mx.Loop{ .start = 0, .end = 1000 }, l.of(1000));
+}
+
 test "a clip that starts or ends far from 0 gives no click, and a quiet edge stays as it is" {
     var r = try Rig.start(.{ .rate = rate });
     defer r.stop();

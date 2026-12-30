@@ -675,6 +675,8 @@ All rocconstein URLs of an app must be of one rocconstein release, the one that 
 
 The [rocconstein README](https://github.com/Karakatiza666/rocconstein#readme) describes the packages and their examples.
 
+A turn of a game must change its lists in place. [Change lists in place](https://github.com/Karakatiza666/rocconstein#change-lists-in-place) in that README says how to write such a change and how to find a copy.
+
 ## HTTP
 
 `Http` (`import core.Http`) builds a request as a value and sends it from a task. There is one HTTP API for every platform: web (`fetch`), Blitz, DVUI, macOS and Android. A request is plain data until `send!` runs it, so a test runs it with `Io.scripted` or with a spec stub. Tasks need JSPI in a browser (see Tasks above and the README, "Install").
@@ -3063,7 +3065,7 @@ boink build --target=arm64glibc --opt=speed --output=game.a app.roc
 ASSETS=.boink/app/assets ORIENTATION=sensorLandscape FULLSCREEN=1 sh <platform>/android/apk.sh apk out arm64-v8a=game.a
 ```
 
-An app that reads assets, plays sounds, keeps saves or draws text into images gets the code for this (about 850 KB) and its licenses in `assets/licenses/boink-media.md`. Another app gets neither.
+An app that reads assets, plays sounds, keeps saves or draws text into images gets the code for this (about 200 KB on arm64). An app that calls `Asset.open!` also gets the decoders of packs, PNG and JPEG (about 230 KB) and their licenses in `assets/licenses/boink-packs.md`. An app that calls `Audio.open!` also gets the mixer and the decoders of sounds (about 250 KB) and `boink-audio.md`. An `<img>` needs none of them. Another app gets nothing of this.
 
 With `FULLSCREEN=1`, a `<gpu-surface>` at the edge of the safe area goes on to the edge of the screen. The other elements of the page stay in the safe area, so no button is under the camera. The space around the page has the `palette` of its root element. What the game draws at the edge of its surface can be under the camera or cut by a round corner: put important text in the page, or away from the edge.
 
@@ -3223,7 +3225,7 @@ boink bundle --id=com.example.notes --version=1.0 --opt=size app.roc
 
 The other options are those of `boink build`, without `--output`: the output is always `NAME.app`.
 
-The bundle holds the program, `Info.plist`, the icon and a copy of the app's `assets/`. An app that calls `GpuDevice.open!` also gets the two GPU libraries in `Contents/Frameworks` and their license list in `Contents/Resources`. An app that uses `Asset`, `TextRaster`, `Audio` or `Saves` gets `libboink_media.dylib` and its license list in the same way. A second run replaces `NAME.app`. A directory or file of that name that `boink bundle` did not make stays, and the command fails.
+The bundle holds the program, `Info.plist`, the icon and a copy of the app's `assets/`. An app that calls `GpuDevice.open!` also gets the two GPU libraries in `Contents/Frameworks` and their license list in `Contents/Resources`. An app that uses `Asset`, `TextRaster`, `Audio` or `Saves` gets `libboink_media.dylib` in the same way. One that calls `Asset.open!` also gets `libboink_packs.dylib`, and one that calls `Audio.open!` gets `libboink_audio.dylib`, each with its license list. A second run replaces `NAME.app`. A directory or file of that name that `boink bundle` did not make stays, and the command fails.
 
 ### Sign and notarize
 
@@ -3478,7 +3480,19 @@ build = Build.{
 
 `Build` has two optional fields: `plugins` (none by default) and `web`, what a web build writes (below).
 
-`Build.roc` can also name the plugin platform and the `BoinkPlugin` package by their release URLs, `roc-boink-plugin` and `roc-boink-plugin-api` in the release's `urls.txt` (Linux x64). A plugin package then names the same `roc-boink-plugin-api` URL. The plugin platform's target is x64musl: its host has no C library, so roc links the plugin runner as one static executable that runs on any x86_64 Linux.
+`Build.roc` can also name the plugin platform and the `BoinkPlugin` package by their release URLs, `roc-boink-plugin` and `roc-boink-plugin-api` in the release's `urls.txt`. A plugin package then names the same `roc-boink-plugin-api` URL.
+
+An app with a `Build.roc` builds on these systems. boink picks the target of the system that it runs on, and roc links the plugin runner from a host with no C library. No SDK and no C compiler is necessary.
+
+| System | Roc target | The plugin runner |
+|---|---|---|
+| Linux x64 | x64musl | A static executable |
+| Linux arm64 | arm64musl | A static executable |
+| macOS x64 | x64mac | Links `libSystem` only |
+| macOS arm64 | arm64mac | Links `libSystem` only. It has roc's ad-hoc signature |
+| Windows x64 | x64win | `runner.exe`. It imports `kernel32.dll` only |
+
+On Windows, a plugin that is an `Exe` must be a program. Windows cannot start a shell script as a program.
 
 | Kind | What it is | What it can do |
 |---|---|---|
@@ -3669,7 +3683,7 @@ build = Build.{ web: Web.site("dist").base("/docs").export({ origin: "https://me
 
 | Limit | Detail |
 |---|---|
-| The system | `boink build` exports on x86_64 Linux only in this version (EXPORT HOST). Build the site there, for example in CI |
+| The system | `boink build` exports on Linux x64 and arm64, macOS x64 and arm64, and Windows x64. On another system it stops with EXPORT HOST |
 | The shape | `Web.site` with path URLs. Not `Web.single` and not `.urls(Hash)` (EXPORT SITE) |
 | Hosts | The files are tested with a local server and Chromium. No export was run on a real GitHub Pages host yet |
 
@@ -3685,6 +3699,16 @@ pages = Nav.docs.map(|d| { slug: d.slug })
 The record has the parameters of the page. `pages` is a [name that boink knows](#the-names-that-boink-knows) in a page, also without export: do not use it there for a value of your own. In a page with no parameter nothing reads it, and boink warns ROUTE PAGES. An app with no `routes/` has one page, `index.html`.
 
 A file is `docs/intro.html` and also `docs/intro/index.html`, so both kinds of hosts find it.
+
+The names of these files must work on Linux, macOS and Windows. The export checks this on each system and stops with EXPORT PAGE before it writes a file of the site:
+
+| Refused | Examples |
+|---|---|
+| Two URLs whose files or directories differ only in upper and lower case | `/about` and `/About`, `/docs/a` and `/Docs/b` |
+| One name as a file and as a directory | `/a` and `/a.html` |
+| A part with `<` `>` `:` `"` `\|` `?` `*` `\` or a control character | `/a:b`, `/what%3F` |
+| A part that ends with a space or a dot | `/a.`, `/a%20` |
+| A part that is the name of a Windows device (`CON`, `PRN`, `AUX`, `NUL`, `COM1` to `COM9`, `LPT1` to `LPT9`), with or without an extension, in any case | `/con`, `/nul.txt` |
 
 | URL or page | What is written |
 |---|---|
@@ -3770,10 +3794,10 @@ A file that prints a view itself (`Html.render`, `view.render`) needs all of the
 
 | Message | Cause | Cure |
 |---|---|---|
-| EXPORT HOST | `.export` on a system other than x86_64 Linux | Build there, for example in CI, or remove `.export` |
+| EXPORT HOST | `.export` on a system with no export program (not Linux x64 or arm64, macOS x64 or arm64, Windows x64) | Build on one of these, for example in CI, or remove `.export` |
 | EXPORT SITE | `.export` with `Web.single` or `.urls(Hash)` | Use `Web.site` with path URLs |
 | WEB ORIGIN | `origin` is not a scheme and a host, for example it has a path or ends with `/` | Write `https://host`. The path is `.base(...)` |
-| EXPORT PAGE | A value of `pages` gives the URL of another page, two values give one URL or file, or a value cannot be a name of a file (empty, `.`, `..`, with `/`, longer than 200 bytes) | Change the values of `pages`, or rename a route |
+| EXPORT PAGE | A value of `pages` gives the URL of another page, two values give one URL or file, a value cannot be a name of a file (empty, `.`, `..`, with `/`, longer than 200 bytes), or a file name is refused by the table in "Which pages get a file" | Change the values of `pages`, or rename a route |
 | ROUTE PAGES (warning) | `pages` in a page whose URL has no parameter. Also without export | Remove it, or rename it if it is a value of your own |
 | EXPORT CRASH | The list of pages or the render of a page crashes, or gives no answer in 60 seconds. The message has the URL. No file of the site changes | Fix the code of that page |
 | EXPORT TEXT | boink did not find the text of a static part. This is a fault of boink | Report it |
@@ -3830,8 +3854,8 @@ build = Build.{ plugins: [BoinkPlugin.use(Markdown.plugin, { holes: Bool.True })
 | Front matter | A YAML subset between two `---` lines at the start of the file. It becomes the record `meta` of the module (`Intro.meta.title`); the table is in `plugins/markdown/Front.roc` |
 | Heading ids | The slug of the heading's text (lower case, `-` for a space, no other punctuation); a slug used before gets `-1`, `-2`. `# Title {#name}` sets the id. A heading with a hole and no `{#name}` has no id |
 | Headings as a value | `headings : List({ level : U64, id : Str, text : Str })` of the module (`Intro.headings`): each heading with an id, in order. A page whose own script defines `headings` must rename it |
-| Code blocks | `<pre><code class="language-roc">`, with no highlight unless the option `highlight` gives one |
-| Errors | The plugin's errors (FRONT MATTER, UNCLOSED HOLE, LINK, HIGHLIGHT), boink's errors and roc's errors in a hole or in a front matter field are told at the line and column of the `.md` file |
+| Code blocks | `<pre><code class="language-roc">`, with no highlight unless the option `highlight` gives one. A `mermaid` block is a [diagram](#mermaid-diagrams) |
+| Errors | The plugin's errors (FRONT MATTER, UNCLOSED HOLE, LINK, HIGHLIGHT, MERMAID), boink's errors and roc's errors in a hole or in a front matter field are told at the line and column of the `.md` file |
 
 The front matter subset:
 
@@ -3920,7 +3944,7 @@ A component gets the props that its `Props` names, so name only what it uses. HT
 | `{@render children()}` | Once on each way through the `{#if}`s. `img` and `hr` have none |
 | Other components (`<Badge label={text} />`) | They stay uses, so behaviour can stand in a static element |
 
-Anything else is PLUGIN CONFIG at the plugin's line in `Build.roc`, and the message names the component. An edit of a component that `Build.roc` imports builds the plugin runner again (17 to 30 seconds measured; about 5 with `plugins/markdown-mermaid`).
+Anything else is PLUGIN CONFIG at the plugin's line in `Build.roc`, and the message names the component. An edit of a component that `Build.roc` imports builds the plugin runner again, which takes several seconds.
 
 | Option | Rule |
 |---|---|
@@ -3931,27 +3955,57 @@ Recipe: [docs/RECIPES.md](RECIPES.md) "Your own headings and links in a page".
 
 #### Mermaid diagrams
 
-`plugins/markdown-mermaid` is the markdown plugin with diagrams: a fenced code block with the language `mermaid` becomes an inline SVG, drawn when the app builds. Name it in `Build.roc` in place of `plugins/markdown`:
-
-```roc
-md: "../../plugins/markdown-mermaid/main.roc",
-```
-
-```roc
-import md.MarkdownMermaid
-
-build = Build.{ plugins: [BoinkPlugin.use(MarkdownMermaid.plugin, { holes: Bool.True })] }
-```
+The markdown plugin makes an inline SVG from a fenced code block with the language `mermaid`, and draws it when the app builds. The package [mermaid-diagram](https://github.com/Karakatiza666/mermaid-diagram) draws the diagrams. The plugin has no option for them.
 
 | Item | Rule |
 |---|---|
-| Kinds | `flowchart` (`graph`), `sequenceDiagram`, `erDiagram`, `classDiagram`, `stateDiagram`, `stateDiagram-v2`. The syntax is what the [`mermaid` package of roc-graph-layout](https://github.com/lukewilliamboswell/roc-graph-layout) reads |
-| Not supported | Other kinds (`pie`, `gantt`, ...), `click` and links, HTML in labels, `%%{...}%%` directives, braces as holes |
+| Kinds | `flowchart` (`graph`), `sequenceDiagram`, `erDiagram`, `classDiagram`, `stateDiagram` and `stateDiagram-v2`, with the syntax that the [`mermaid` package of roc-graph-layout](https://github.com/lukewilliamboswell/roc-graph-layout) reads. Bar and line charts (`xychart`, `xychart-beta`), `pie`, `gantt` and `timeline`, with the syntax and the limits of [mermaid-diagram](https://github.com/Karakatiza666/mermaid-diagram#readme) |
+| Not supported | Other kinds, such as `mindmap`. Front matter in a diagram, `%%{...}%%` directives, `click` and links, braces as holes. HTML in labels, except `<br>` in charts |
 | Errors | MERMAID at the line in the `.md` file. When no one line is the cause (two faults), it is at the first line of the block, and the message says so. To show the source, give the block another language, such as `text` |
 | Name | `accTitle:` is the name of the diagram (`role="img"`), else its kind. `accDescr:` is its description |
-| Look | A white background with the default Mermaid colors, also on a dark page. A wide diagram shrinks to the width of the page |
-| Roc | The packages that draw (roc-graph-layout 0.5.0) do not compile with the Roc of this version. Give boink Roc nightly-2026-12-16-0107675 for the plugins: `BOINK_PLUGIN_ROC=/path/to/roc boink build app.roc`. The app is still built with the Roc of its header. The variable goes for all plugins of the app |
+| Colors | A white background with the default Mermaid colors, also on a dark page, until the page sets [its own](#colors-of-a-diagram) |
+| Size | A diagram is in `<figure class="mermaid">`. A wide one shrinks to the width of the page. To scroll it sideways instead: `figure.mermaid { overflow-x: auto; } figure.mermaid > svg { max-width: none !important; }` |
 | Font | Labels are measured with Inter and are not embedded: give the page Inter as a web font, else `sans-serif` is used and a label can be a little wider or narrower |
-| Build cost | The plugin runner of an app with diagrams builds in about 5 seconds (once) and is about 13 MB. boink builds it with `--opt=dev`, because the optimized runner of the pinned compiler crashes on some diagrams; a draw takes longer than optimized code would. An app that names `plugins/markdown` has no added cost |
+| Build cost | Every app with the markdown plugin has this cost, also with no diagram. The first build downloads the diagram packages (4.5 MB) once. The plugin runner is about 15 MB and builds in about 25 seconds of CPU time. boink builds it with `--opt=dev`, because the optimized runner of the pinned compiler crashes on some diagrams, so a page of 2,000 lines takes about 0.2 seconds of CPU time to convert |
 
-The package `packages/diagram` gives the same drawing as data (`Diagram.draw : Str -> Try(Svg, List(Str))`: the elements and attributes of the SVG), for a view that an app builds with `Html.el`. It adds about 2.4 MB (900 KB gzip) to a web app. Known fault: with the pinned compiler, an app built with `--opt=speed` or `--opt=size` that calls `Diagram.draw` can crash on a flowchart that joins the same nodes more than once. The plugin does not have this fault. Do not use `Diagram.draw` on text from strangers: the crash ends the program, and a very long word or deep `loop` blocks take much time or memory.
+##### Colors of a diagram
+
+A page sets the colors with CSS custom properties. Set them on the figure or on an element around it. A diagram changes when a property changes, so a switch between a light and a dark theme needs no build.
+
+```css
+figure.mermaid {
+  --mermaid-background: var(--page);
+  --mermaid-node: var(--page);
+  --mermaid-border: var(--ink);
+  --mermaid-text: var(--ink);
+  --mermaid-line: var(--ink);
+  --mermaid-label: var(--page);
+  --mermaid-group: var(--panel);
+  --mermaid-note: var(--panel);
+}
+```
+
+| Property | What it colors |
+|---|---|
+| `--mermaid-background` | The background, hollow arrow heads, the numbers of the messages of `autonumber`, shadows, thin borders between the shapes of a chart |
+| `--mermaid-node` | The inside of boxes: nodes, participants, entities, classes and states |
+| `--mermaid-border` | The outlines of boxes, subgraphs and notes, and the lifelines of a sequence diagram |
+| `--mermaid-text` | All text |
+| `--mermaid-line` | Edges, messages and relations, with their arrow heads, the frames of `loop` and `alt`, the axes and grid lines of a chart, the line of a timeline |
+| `--mermaid-label` | The box behind the text of an edge, and the tab of a `loop` or `alt` frame |
+| `--mermaid-group` | The inside of a subgraph, the sections and events of charts, the days off of a `gantt` |
+| `--mermaid-note` | The inside of a note |
+| `--mermaid-series-1` to `--mermaid-series-8` | The series of an `xychart`, the slices of a pie, the tasks of a `gantt`, the sections and periods of a `timeline` |
+
+- A property that is not set keeps the default color of each part. Some default colors differ from box to box.
+- Set the text color together with the inside colors, so that text stays readable.
+- A color that the diagram sets (`style`, `classDef`, `linkStyle`) stays as written, in both themes. If you set `fill` there, set `color` too.
+- A renderer that does not know `var()`, such as the SVG renderer of Blitz, shows the default colors. So does a page whose Content Security Policy blocks `style` attributes.
+
+The package [mermaid-diagram](https://github.com/Karakatiza666/mermaid-diagram) gives the same drawing as data (`Diagram.draw : Str -> Try(Svg, List(Str))`: the elements and attributes of the SVG), for a view that an app builds with `Html.el`. An element with a color of the theme also has a `style` attribute with its `var()`, and `Diagram.theme_names` lists the names. An app names the package by its URL:
+
+```roc
+mermaid_diagram: "https://github.com/Karakatiza666/mermaid-diagram/releases/download/0.1.1/6ECd6oDrN6nNiTLEPtS8dDX96FprFeYtpaHZ4MS6M9Qr.tar.zst",
+```
+
+It adds about 2.4 MB (900 KB gzip) to a web app, measured with the five diagrams without the charts. Known fault: with the pinned compiler, an app built with `--opt=speed` or `--opt=size` that calls `Diagram.draw` can crash on a flowchart that joins the same nodes more than once. The plugin does not have this fault. Do not use `Diagram.draw` on text from strangers: the crash ends the program, and in a flowchart or one of the four other diagrams of roc-graph-layout a very long word or deep `loop` blocks take much time or memory.

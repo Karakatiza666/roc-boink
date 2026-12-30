@@ -72,6 +72,11 @@ pub fn cacheDir(a: std.mem.Allocator, env: *const std.process.Environ.Map, hash:
     return cacheDirOn(builtin.os.tag, a, env, hash);
 }
 
+/// The folder of the programs that boink downloads (sound_tool.zig), below the same root. Null as `cacheDir`.
+pub fn toolsDir(a: std.mem.Allocator, env: *const std.process.Environ.Map) !?[]const u8 {
+    return try std.fs.path.join(a, &.{ try cacheRoot(builtin.os.tag, a, env) orelse return null, "boink", "tools" });
+}
+
 /// The text for a null `cacheDir`.
 pub const no_cache_dir = if (builtin.os.tag == .windows)
     "none of XDG_CACHE_HOME, LOCALAPPDATA and HOME is set: roc's package cache is unknown"
@@ -79,16 +84,20 @@ else
     "neither XDG_CACHE_HOME nor HOME is set: roc's package cache is unknown";
 
 fn cacheDirOn(os: std.Target.Os.Tag, a: std.mem.Allocator, env: *const std.process.Environ.Map, hash: []const u8) !?[]const u8 {
+    return try std.fs.path.join(a, &.{ try cacheRoot(os, a, env) orelse return null, "roc", "packages", hash });
+}
+
+fn cacheRoot(os: std.Target.Os.Tag, a: std.mem.Allocator, env: *const std.process.Environ.Map) !?[]const u8 {
     const set = struct {
         fn get(e: *const std.process.Environ.Map, key: []const u8) ?[]const u8 {
             const v = e.get(key) orelse return null;
             return if (v.len == 0) null else v;
         }
     }.get;
-    if (set(env, "XDG_CACHE_HOME")) |x| return try std.fs.path.join(a, &.{ x, "roc", "packages", hash });
-    if (os == .windows) if (set(env, "LOCALAPPDATA")) |l| return try std.fs.path.join(a, &.{ l, "roc", "packages", hash });
+    if (set(env, "XDG_CACHE_HOME")) |x| return x;
+    if (os == .windows) if (set(env, "LOCALAPPDATA")) |l| return l;
     const home = set(env, "HOME") orelse return null;
-    return try std.fs.path.join(a, &.{ home, ".cache", "roc", "packages", hash });
+    return try std.fs.path.join(a, &.{ home, ".cache" });
 }
 
 /// The platform of a release bundle URL, `.../roc-boink-<name>-<hash>.tar.zst`: the name is

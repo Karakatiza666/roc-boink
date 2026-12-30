@@ -1,5 +1,6 @@
-//! The Roc targets of the plugin runner (docs/design/plugin-hosts-design.md, section 5): the
-//! only file of zig/boink/src that names one. boink always passes `--target=` to roc. It
+//! The Roc targets of the plugin runner and of the export program
+//! (docs/design/plugin-hosts-design.md, sections 5 and 11): the only file of zig/boink/src that
+//! names one. boink always passes `--target=` to roc. It
 //! imports only `std` and `builtin`, so tests/boink/roc_target_mutants.py compiles it alone.
 
 const std = @import("std");
@@ -26,10 +27,6 @@ pub const rows = [_]Row{
     .{ .name = "arm64mac", .os = .macos, .arch = .aarch64, .enabled = true },
     .{ .name = "x64win", .os = .windows, .arch = .x86_64, .exe_suffix = ".exe", .inputs = &.{ "libhost.a", "kernel32.lib" }, .enabled = true },
 };
-
-/// The target of the export program (platforms/web/export.roc), until static export has the
-/// targets of the runner (step P11).
-pub const export_target = "x64musl";
 
 /// The row of a system; null when boink has no plugin host for it.
 pub fn find(os: std.Target.Os.Tag, arch: std.Target.Cpu.Arch) ?Row {
@@ -91,7 +88,6 @@ test "rows: each name, system, suffix and inputs" {
         try std.testing.expectEqualStrings("libhost.a", row.inputs[0]);
     }
     try std.testing.expectEqualStrings("kernel32.lib", got[got.len - 1].inputs[1]);
-    try std.testing.expectEqualStrings("x64musl", export_target);
 }
 
 test "find: the enabled rows" {

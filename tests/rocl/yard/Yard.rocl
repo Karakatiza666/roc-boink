@@ -1,0 +1,41 @@
+import assets.Look
+import scene.Level
+import scene.Ref
+import scene.Thing
+
+Kind := [Start, Lamp, Crate({ hp : U32 }), Guard({ from : Ref, to : Ref })]
+
+# A prefab is a function that gives a thing.
+hut : F32 -> Thing(Kind)
+hut = |h| Thing.wall(2, h / 2, 2).at(0, h / 2, 0)
+	lamp = Thing.spawn(Kind.Lamp).at(0, h / 2, 0)
+		Look.ball(0.2, 0xFFA0_E0FF)
+
+yard : Level(Kind)
+yard = Level.new({})
+	Thing.wall(12, 0.5, 12).at(0, -0.5, 0)
+	Thing.spawn(Kind.Start).at(0, 1, -8)
+	bench = Thing.wall(1.2, 0.5, 0.9).at(-6, 0.5, 6)
+		mug = Thing.prop(Capsule({ r: 0.1, half: 0.1 })).at(0.4, 0.7, 0).paint(0xFF30_70A0)
+	Thing.prop(Box({
+		hx: 0.55,
+		hy: 0.55, # a large crate
+		hz: 0.55,
+	}))
+			.at(8, 0.55, 8)
+			.is(Kind.Crate({ hp: 3 }))
+	home = hut(4).at(6, 0, -6)
+	hut(3).at(-6, 0, -6).edit(&lamp, |t| t.at(0, 2, 0))
+	for i in 0.U64..<4
+		let x = 4 * i.to_f32() - 6
+		post = Thing.new({}).at(x, 0, 3)
+		if i % 2 == 0
+			Thing.wall(0.1, 0.5, 0.1).at(x, 0.5, 3)
+	Thing.spawn(Kind.Guard({ from: names.post.nth(0), to: &home.lamp })).at(0, 1, 3)
+
+# The rows of the level. A wrong size or name stops the build.
+built : Level.Built(Kind)
+built = yard.build().resolve(|kind, ref| match kind {
+	Guard({ from, to }) => Guard({ from: ref(from), to: ref(to) })
+	_ => kind
+})

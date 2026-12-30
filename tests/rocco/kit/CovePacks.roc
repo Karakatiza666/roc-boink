@@ -6,7 +6,7 @@ import "art/cove/wind.wav" as wind : List(U8)
 import "art/later/words.bin" as words : List(U8)
 
 ## The packs `cove` and `later`, which have the numbers 1 and 2. No encoder runs here: the mesh of
-## the coin stays plain, and `coin.texture` is the output of `boink-pack picture colour` for its picture.
+## the coin and the sounds stay as they are, and `coin.texture` is the output of `boink-pack picture colour` for its picture.
 CovePacks :: [].{
 	cove : Try(Bake.Packed, List(Bake.Problem))
 	cove = Bake.pack({
@@ -14,7 +14,7 @@ CovePacks :: [].{
 		folder: "art/cove",
 		files: [{ path: "art/cove/coin.glb", bytes: coin }, { path: "art/cove/pling.wav", bytes: pling }, { path: "art/cove/wind.wav", bytes: wind }],
 		options: {},
-	}, [[], coin_texture])
+	}, [[], coin_texture, [], []])
 
 	later : Try(Bake.Packed, List(Bake.Problem))
 	later = Bake.pack({ name: "later", folder: "art/later", files: [{ path: "art/later/words.bin", bytes: words }], options: {} }, [])

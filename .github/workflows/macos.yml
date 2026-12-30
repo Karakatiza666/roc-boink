@@ -522,8 +522,8 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(needs.select.outputs.oses) }}
-    # The sum of the checks' own limits is 35 minutes.
-    timeout-minutes: 40
+    # The sum of the checks' own limits is 40 minutes.
+    timeout-minutes: 45
     env:
       RELEASES: ${{ needs.select.outputs.releases }}
       SHOTS: ${{ needs.select.outputs.shots }}
@@ -609,6 +609,13 @@ jobs:
         timeout-minutes: 5
         shell: bash
         run: scripts/macos-release.sh deeplink < /dev/null 2>&1 | tee release-deeplink.log
+      - name: boink bundle (About.app made by the CLI)
+        id: bundle-cli
+        if: ${{ !cancelled() && env.RELEASES != '[]' && contains(env.RELEASES, 'about') }}
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: bash
+        run: scripts/macos-release.sh bundle-cli < /dev/null 2>&1 | tee release-bundle-cli.log
       - name: window captures
         id: shots
         if: ${{ !cancelled() && env.SHOTS != '[]' }}
@@ -653,7 +660,7 @@ jobs:
             "ST9 and ST10=${{ (env.RELEASES == '[]' || !contains(env.RELEASES, 'sync')) && 'not-asked' || steps.sync.outcome }}" \
             "deep links=${{ env.RELEASES == '[]' && 'not-asked' || steps.deeplink.outcome }}" \
             "window captures=${{ env.SHOTS == '[]' && 'not-asked' || steps.shots.outcome }}"
-      - name: gate (builds, launch smoke, UserDefaults, quarantine)
+      - name: gate (builds, launch smoke, UserDefaults, quarantine, boink bundle)
         if: always()
         shell: bash
         run: |
@@ -664,7 +671,8 @@ jobs:
             "build and bundle=${{ steps.prep.outcome }}" \
             "launch smoke=${{ env.RELEASES == '[]' && 'not-asked' || steps.smoke.outcome }}" \
             "Stopwatch UserDefaults=${{ env.RELEASES == '[]' && 'not-asked' || steps.stopwatch.outcome }}" \
-            "quarantine=${{ env.RELEASES == '[]' && 'not-asked' || steps.quarantine.outcome }}"
+            "quarantine=${{ env.RELEASES == '[]' && 'not-asked' || steps.quarantine.outcome }}" \
+            "boink bundle=${{ (env.RELEASES == '[]' || !contains(env.RELEASES, 'about')) && 'not-asked' || steps.bundle-cli.outcome }}"
 
   # The boink that users download for macOS, made as the release makes it: on Linux, cross-built by the pinned zig
   # (scripts/release-tools.sh build-one, then archive-one: bin/boink signed ad hoc by zig's linker, the licenses), and
@@ -1186,7 +1194,12 @@ jobs:
   games:
     needs: select
     if: needs.select.outputs.games != '[]'
-    runs-on: macos-26
+    # Two systems: the window server of a runner decides whether a window counts as visible.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
@@ -1202,11 +1215,14 @@ jobs:
         run: scripts/macos.sh host test 2>&1 | tee games-host.log
       - name: boink, the plugin host, the GPU and media libraries
         shell: bash
-        run: tools/zig/zig build -Dgpu boink plugin-host macos-gpu macos-media --summary all 2>&1 | tee games-build.log
+        run: tools/zig/zig build -Dgpu boink plugin-host macos-gpu macos-media sound-tools --summary all 2>&1 | tee games-build.log
       - name: the games
         shell: bash
         env:
           GAMES: ${{ join(fromJSON(needs.select.outputs.games), ' ') }}
+          # On macOS 26 the window of the step mode does not count as visible, and wgpu draws nothing. An app that
+          # `open` starts is visible there.
+          GAMES_STEPS: ${{ matrix.os == 'macos-26' && '0' || '1' }}
         run: |
           # shellcheck disable=SC2086 # one word for each game
           scripts/macos.sh games .tmp/rocconstein $GAMES 2>&1 | tee games.log
@@ -1214,10 +1230,12 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: log-games
+          name: log-games-${{ matrix.os }}
           path: |
             *.log
             .tmp/macos/games/*.out
+            .tmp/macos/games/*.txt
+            .tmp/macos/games/*.log
             .tmp/macos/games/*.err
             .tmp/macos/games/*.png
           include-hidden-files: true
@@ -1290,7 +1308,7 @@ jobs:
 
   # The plugin runner on macOS (docs/design/plugin-hosts-design.md 7.2): real Build.roc builds
   # for arm64mac (scripts/plugin-smoke.sh builds boink and the hosts here); the x64mac runner
-  # runs under Rosetta when the runner has it, else it only links.
+  # runs under Rosetta when the runner has it, else it only links. Then scripts/npm-field.sh.
   plugin:
     needs: [select, plugin-pages]
     if: needs.select.outputs.plugin == 'true'
@@ -1308,14 +1326,32 @@ jobs:
         env:
           SMOKE_REF: .tmp/pages-x64musl/pages.txt
         run: scripts/plugin-smoke.sh 2>&1 | tee plugin-smoke.log
+      # `npm` of Build.roc with npm, pnpm, Yarn and bun (ci/npm-tools) against a registry of the test.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: npm-field
+        shell: bash
+        run: |
+          set -o pipefail
+          tools/zig/zig build host boink plugin-host 2>&1 | tee npm-build.log
+          (cd site && npm ci --ignore-scripts --no-audit --no-fund)
+          tools_path=$(scripts/npm-tools.sh new "$RUNNER_TEMP/npm-tools")
+          PATH="$tools_path:$PATH" scripts/npm-field.sh "$PWD/tools/roc/roc" 18340 Npm Pnpm Yarn Bun 2>&1 | tee npm-field.log
+          # Without esbuild the script skips a part and passes.
+          ! grep '^SKIP' npm-field.log
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: log-plugin
+          include-hidden-files: true
           path: |
             *.log
             build/plugin-smoke/*.log
             build/plugin-smoke/pages.txt
+            .tmp/npm-field/*.log
+            .tmp/npm-field/log*
+            .tmp/npm-field/requests
           retention-days: 7
 
   # TL1, the Talon install of boink on macOS (scripts/boink-tool-mac.sh ci): the boink tool hosts, then

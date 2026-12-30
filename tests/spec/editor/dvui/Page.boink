@@ -1,0 +1,28 @@
+<script lang="roc">
+import core.Ctx
+import source.Source
+
+Model : { source : Source.Doc }
+
+big : Str
+big = Str.repeat("if value 42 else \"text\" of a line\n", 1500)
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { source: Source.new("") }
+</script>
+
+<window title="Editor" size="640 640">
+	<column pad="8" gap="4">
+	<code_editor id="src" a11y="Source" width="600" height="300" bind:value={source.text} bind:selection={source.selection} onedit={|e| source = Source.edited(source, e, source.text)} spans={source.spans} marks={source.marks} indent={Spaces(4)} />
+	<label id="text" wrap="clip">{Source.shown(source.text)}</label>
+	<label id="size">{Source.size(source.text)}</label>
+	<label id="place">{Source.place(source.selection)}</label>
+	<label id="marks">{source.marks.len()} marks</label>
+	<button id="undo" onclick={|_| source = Source.undo(source)}>Undo</button>
+	<button id="redo" onclick={|_| source = Source.redo(source)}>Redo</button>
+	<button id="small" onclick={|_| source = Source.new("if x\n\t1 TODO\r\nend 😀é")}>Small</button>
+	<button id="big" onclick={|_| source = Source.new(big)}>Big</button>
+	<button id="huge" onclick={|_| source = Source.new(Str.repeat(big, 10))}>Huge</button>
+	<button id="upper" onclick={|_| source = Source.new(source.text.with_ascii_uppercased())}>Upper</button>
+	</column>
+</window>

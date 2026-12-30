@@ -154,8 +154,14 @@ move = |g, c| {
 	if (fired) moved.cue(0, Bump) else moved
 }
 
+# A second square at the top left stands for the touch controls: it is there while the device that
+# the player used last is touch.
 show : World, Show -> Show
-show = |w, s| s.eye(Field({ width: 640, height: 360 })).hud((w.x, w.y), square)
+show = |w, s| {
+	device = s.device()
+	seen = s.eye(Field({ width: 640, height: 360 })).hud((w.x, w.y), square)
+	if (device == Touch) seen.hud((30, 30), square) else seen
+}
 
 square : Pen, (F32, F32) -> Pen
 square = |pen, (x, y)| pen.sprite({ image: Book.white, w: 40, h: 40, tint: 0xFFFF_FFFF }, { x, y, angle: 0 })

@@ -1,6 +1,6 @@
 # Authoring for rocconstein: the `.rocl` format and the IDE
 
-Status: the format, the plugin and the IDE are not built. The packages of rocconstein that hold the declared content are built, except `Rig` and `Part` (3). Rocconstein is a game engine made of pure Roc packages that import no host. This document describes how its declared content is written, built and edited.
+Status: the format (`packages/rocl`) and its plugin (`plugins/rocl`) are built, and so is the command line tool `rocl` (`programs/rocl`). The IDE is in work, in the folder `ide/` of rocconstein. The packages of rocconstein that hold the declared content are built. Rocconstein is a game engine made of pure Roc packages that import no host. This document describes how its declared content is written, built and edited.
 
 `tests/author_doc` checks the examples: `check.py` runs `roc check` and `roc test` on each `roc` block with a file name against the packages, and compares each `.rocl` example with the Roc that it stands for.
 
@@ -91,7 +91,7 @@ A definition at column 0 with no block is plain Roc, such as `built` above. A li
 2. After that, a line that is deeper than the first line also belongs to the item if it starts with one of these:
    - `.` and a lowercase letter
    - `+`, `and`, `or` or `??`
-   - `*`, `/`, `//`, `%`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `|>`, `->`, `?`, `..<` or `..=`. None of them can start a Roc expression, so the line cannot be an item. Roc accepts a line break before each of them inside `( )`.
+   - `*`, `/`, `//`, `%`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `|>`, `->`, `?`, `..<` or `..=`. None of them can start a Roc expression, so the line cannot be an item.
 
    `and` and `or` count only as whole words. `order = ...` and `android(...)` are items. Rule 2 repeats, so an item can have many such lines, and a call in one of them can span lines.
 3. Every continuation line is deeper than the first line. The one exception is a line that starts with a closing bracket, which may have the indentation of the first line.
@@ -118,7 +118,7 @@ Rule 2 has one risk. If someone deletes the first line of an item and leaves its
 
 Rule 3 keeps an error local. Without it one missing bracket takes the rest of the file into one item, and an IDE cannot work with a broken file.
 
-The first indented line sets the unit of the file, a tab or some spaces. A line that is not a multiple of the unit, or is more than one level below its owner, is an error. Continuation lines are exempt. The formatter writes tabs.
+The unit of the file is a tab or some spaces: the step that most deeper lines have. So one wrong line does not mark the others. A line that is not a multiple of the unit, or is more than one level below its owner, is an error. Continuation lines are exempt. The formatter writes tabs.
 
 Roc accepts neither `&path` nor `let x = 1` in an expression today. So these marks do not change the meaning of valid Roc. A later Roc release could claim them.
 
@@ -194,7 +194,8 @@ Yard :: [].{
 |---|---|
 | `Yard :: [].{ .. }` | All definitions are inside the type of the module, so they see each other by their own names, as in the file |
 | `own(31, ..)` | The number is the source line. The engine puts it into its messages |
-| `.named(names.post.nth(n1))` | The reader adds `named` to an item with a name. In a `for` it also adds the number of the turn |
+| `.named(names.post.nth(n1))` | The reader adds `named` to an item with a name. In a `for` it also adds the number of the turn. An expression with an operator gets brackets: `sum = a + b` gives `(a + b).named(names.sum)` |
+| `$p1`, `n1` | The names that the reader makes get a `_` at their end when the file uses the same name |
 | `names` | A record with a `Ref` for each name of the file. An option of the plugin says which module has `Ref`. It is `scene.Ref` without the option |
 
 The types decide what may own what:
@@ -226,9 +227,10 @@ A name before an item is written as a Roc definition.
 | A value that no item should own | At column 0 it is a plain definition. Deeper it needs `let`: `let h = 0.5 * i` |
 | `let` forgotten | `h = 3` is read as an item. Roc reports that a number has no method `to_rig_part`, and that `h` is not in scope where it is used. The tool rewrites the first error as "write `let`" |
 | Public names, prefab parameters, types | Plain Roc at column 0. A type line deeper is an error |
-| An item in a `for` | One name per turn (`lamp#0`, `lamp#1`). In a `for` inside a `for` the number counts all turns. `&lamp` is valid only in that turn, and the reader reports it elsewhere |
+| An item in a `for` | One name per turn (`lamp#0`, `lamp#1`). In a `for` inside a `for` the number counts all turns. `&lamp` is valid only in that turn, where it is the lamp of the turn. The reader reports it elsewhere |
 | `=` and `==` inside an expression | Ordinary Roc. The reader looks for `name =` only at the start of an item |
 | `name =` with the expression on the next line | Error: put the expression on the line of the name |
+| An item name that starts with `_` | Error at the line: Roc has no such record field |
 | Two items with one name, or an item with the name of a definition at column 0 | Error at the line |
 | A definition at column 0 that is called `names`, or like a generated lens (`at_slew`) | Error at the line |
 | An item whose type has no method `named`, such as a step of a `Do` | Error at the line: the tool says that this item cannot have a name |
@@ -240,8 +242,8 @@ A name before an item is written as a Roc definition.
 | `&lamp` | The item `lamp` of this file |
 | `&home.lamp` | The `lamp` inside the item `home`. `home = hut(4)` is a prefab, and several huts of a level can each have a `lamp`. `home` must be an item. The name of the definition, `&hut.lamp`, does not work |
 | `.edit(&lamp, ..)` | In `edit`, the name counts inside the thing that `edit` changes |
-| `names.post.nth(2)` | The item `post` of the third turn of its `for`, from outside of the loop |
-| `&arm.luff` | A lens (4), if no item has the name `arm` |
+| `names.post.nth(2)` | The item `post` of the third turn of its `for`, from outside of the loop. `&post.nth(2)` is an error there |
+| `&arm.luff` | A lens (4), if no item has the name `arm`. A call of the lens is `(&arm.luff)(..)` |
 
 An item name hides a state field with the same name. A mix-up is a type error, because a `Ref` is not a lens.
 
@@ -260,6 +262,27 @@ A person or a model that knows Roc must learn three differences:
 `for` and `if` lines become Roc's own `for` and `if`. The body of a `for` sees the loop variable. A helper call such as `hut(4)` is an ordinary item.
 
 Roc must know the type of a loop number that only calls a method. So write `0.U64..<4` when the body has `i.to_f32()`.
+
+`let` takes a pattern, and a `for` or `if` with nothing below it is no error:
+
+```rocl Street.rocl
+import scene.Level
+import scene.Ref
+import scene.Thing
+
+Kind := [Lamp, Moth({ around : Ref })]
+
+place : U64 -> (F32, F32)
+place = |i| (3 * i.to_f32(), 1)
+
+street : Level(Kind)
+street = Level.new({})
+	for i in 0..<3
+		let (x, z) = place(i)
+		lamp = Thing.spawn(Kind.Lamp).at(x, 3, z)
+		Thing.spawn(Kind.Moth({ around: &lamp })).at(x, 3.2, z)
+	Thing.spawn(Kind.Moth({ around: names.lamp.nth(2) })).at(0, 1, 0)
+```
 
 For a row of equal things, `copies` needs no loop: `crate.at(-7, 0.5, 0).copies(8, (2, 0, 0))`. A name gets a number there too, as `post#0` in a `for`.
 
@@ -404,18 +427,67 @@ keys = Bindings.new([("Move", Act.Move), ("Jump", Act.Jump), ("Back", Act.Back)]
 
 The player can change the keys while the game runs (`Kit.rebind`). The saved text names a key by its context, its action and its place among the keys of the action. So another name for a context or an action drops the choice of the player.
 
-Section 11 has the Roc of both files.
+The buses of the mixer. A bus feeds its owner, and the bus of `Mix.of` is the master:
 
-### 2.9 What goes in which file
+```rocl Buses.rocl
+import sound.Mix
+import sound.Sound
+
+master : Mix.Bus
+master = Mix.Bus.new
+	Mix.Bus.new.called("world").effect(Compress({ threshold_db: -6, ratio: 4, attack_ms: 5, release_ms: 50 }))
+		Mix.Bus.new.called("steps").gain(0.8)
+		Mix.Bus.new.called("weather").effect(LowPass({ hz: 8000 }))
+	Mix.Bus.new.called("music").gain(0.5).play_on()
+			.duck(Bus(1), { db: -9, attack_ms: 30, release_ms: 400 })
+
+mix : Mix
+mix = Mix.of(master)
+
+rain : Sound
+rain = Sound.of({ id: 7 }).on(mix.bus("weather")).loop()
+```
+
+A bus with no owner is not in the mix. A bus at column 0 is a definition that nothing uses, so `mix.bus` stops the build where a sound names it.
+
+Section 11 has the Roc of these files.
+
+### 2.9 When Roc is as good
+
+A `.rocl` file helps where items own items. Parts of real games, written both ways, gave the same program:
+
+| Part | Lines in Roc | Lines in `.rocl` | Compiled game | Better form |
+|---|---|---|---|---|
+| Input map of `examples/dots`, two contexts and 22 bindings | 46, of 398 in the module | 37, and 393 in the two modules | The wasm is equal byte for byte | Either. `.rocl` has no commas and brackets around the bindings, and an error has the line of the binding. It needs a second module with the type `Act`, and `Act.` before each action. The example stays in Roc |
+| Plan of the guard in `examples/cove/town` | 16 | 24 | Equal size, equal data, the same functions in another order | Roc for a plan of this size, because the level names and the actions stay beside it. `.rocl` for a plan with more levels |
+| Collision layers of `examples/cove` | 2 | 3 | As the plan. A tape of one build plays in the other with equal hashes | Roc. A list has no owners |
+| Buses, as `Buses.rocl` | 11 | 9 | Equal bytes for the mixer | `.rocl`. In Roc each level of the tree is one more pair of brackets around `feed`. No example has buses of its own |
+| A sound, a door, a coin that turns | | | | Roc. A `Sound` is one value with methods. A turn that never ends is one line in the step of the entity, and `Do` has no part in it. A door is a rig (3) |
+
+| Mistake | What the author sees |
+|---|---|
+| `Key(Spce)` | At the key: `Maybe Spce should be Space?` |
+| A stick on an action with an index over 7, or an action that is not in the list | At the binding: `line 26: play binds two axes to fire, which has index 8` |
+| An action of the list with no binding | At `keys`: `no context binds press. Bind it to a source, or to Unbound until the player chooses one` |
+| `Area(3)` with three areas | At `keys`: `fire is bound to Area(3), and the list of areas has only 3` |
+| A binding one level too deep | At the binding: ``a `Binding` cannot own items`` |
+| A bus with no owner, a wrong name, one name for two buses | At the sound: `no bus of the mix has the name weather. The names are world, steps` |
+| A sound among the buses | At the sound: ``a `Sound` cannot be owned by a `Bus` `` |
+| A layer twice in the list | At the list: `the layer things is in the list twice` |
+| A wrong name of a layer | At the name: `no layer veiw. The layers are things, people, view` |
+| A `seq` with no steps | At the `seq`: ``line 9: `seq`, `first` and `loop` need at least one step`` |
+
+### 2.10 What goes in which file
 
 | Content | Form |
 |---|---|
 | Levels, prefabs, spawns, markers | `.rocl` |
-| Behaviour scripts | `.rocl` with items of `Do`. They compile to constant rows. An entity keeps a cursor, which a save holds too |
-| Input maps | `.rocl` with `Context` and `Binding` |
-| Sound buses | `.rocl` with items of `Mix.Bus`. Each item feeds its owner, and `Mix.of` takes the master bus |
-| Collision layers, touch areas, images and texts | One plain definition, at column 0 of a `.rocl` file or in Roc: `Phys.Layers.new(["ground", "player"])`, `List(Touch.Area)`, `Book.Spec`. They are lists with no tree |
-| Rigs | `.rocl` (3), when `Rig` and `Part` are built |
+| Behaviour scripts | `.rocl` or Roc (2.9), with items of `Do`. They compile to constant rows. An entity keeps a cursor, which a save holds too |
+| Input maps | `.rocl` or Roc (2.9), with `Context` and `Binding` |
+| Sound buses | `.rocl` with items of `Mix.Bus` (2.8). Each item feeds its owner, and `Mix.of` takes the master bus |
+| Sounds | Roc, one constant for each: `Sound.of(Props.boom).vary(0.1)` |
+| Collision layers, touch areas, images and texts | Roc, one definition: `Phys.Layers.new(["ground", "player"])`, `List(Touch.Area)`, `Book.Spec`. They are lists with no tree |
+| Rigs | `.rocl` (3) |
 | Materials, animation tracks | Later. Clips come from glTF files |
 | Models, clips, images, sounds, fonts | Files in `art/`. The asset plugin of rocconstein bakes each folder into a pack and writes a Roc module with a handle for each asset, so a `.rocl` file has `Look.model(Props.crate)` |
 | Balance tables, waves | `.rocl` when edited by hand. CSV import when a spreadsheet is the source |
@@ -427,7 +499,7 @@ Section 11 has the Roc of both files.
 
 A `Material` item owns vertex buffers, a buffer owns attributes, and a group owns slots. `build` adds up the offsets and the stride and gives a `Gfx.Shape`. The plugin checks the bindings against the WGSL text, because Roc has no WGSL parser.
 
-### 2.10 Rules for generated data
+### 2.11 Rules for generated data
 
 Authoring does not run in the frame. The result is constant data and pure functions. These rules hold for every `build` function:
 
@@ -443,7 +515,7 @@ Authoring does not run in the frame. The result is constant data and pure functi
 
 ## 3. Joints by indentation
 
-A part has one owner, so it has exactly one connection to it. The indentation is that connection, and the line of the owned part describes it. `Rig`, `Part` and `Rope` are not built. The checks of this document use stand-ins with these signatures.
+A part has one owner, so it has exactly one connection to it. The indentation is that connection, and the line of the owned part describes it. `scene` has `Rig`, `Part` and `Rope`.
 
 ```rocl Crane.rocl
 import scene.Part
@@ -479,15 +551,25 @@ Section 11 has its Roc.
 | Which joint connects a part to its owner? | The one on the part's own line: `.hinge(axis, value)` or `.slide(axis, value)`. With neither, the part is fixed to its owner, as `cab` |
 | Where is the joint? | `.on(x, y, z)`, measured from the middle of the owner. `.centre(x, y, z)` is the middle of the part, measured from the joint |
 | Limits | `.limits(lo, hi)` after the joint |
+| Speed | `.speed(v)` after the joint, in radians or metres a second. The value of the state is then a target, and the joint moves to it. Without `speed` the joint has the value at once |
+| A fixed turn, such as that of each sail of a windmill | `.turn(axis, angle)`, in the order of the joints |
 | The value of the joint | A lens on the rig's state, as `&slew` (4) |
 | Which types | `Rig(s)` and `Part(s)`, where `s` is the state of the rig |
 | A part with several owned parts | Several lines at one deeper level. Each has its own joint |
 | Two degrees of freedom at one place | A chain, `.hinge(X, &pitch).hinge(Y, &yaw)`. A part holds a list of joints, applied in order |
-| A loop, a rope, a closed linkage | An item of the rig that names both ends: `Rope.between(&trolley, &mast, 9)`. A tree cannot express it, and the forward pass below does not solve it. The first version draws the rope as a line |
+| A loop, a rope, a closed linkage | An item of the rig that names both ends: `Rope.between(&trolley, &mast, 9)`. A tree cannot express it, and the pose pass below does not solve it. The rope is drawn only: a straight line when it is taut, and a line that hangs when its ends are nearer than its length |
 
-The pose of a part is `owner * on * joint(value) * centre`.
+The pose of a part is `owner * on * joints * centre`.
 
-A rig of the first version is a pose pass. The game owns the joint values, and the rig can drive kinematic bodies with `Place`.
+`crane.build()` in a constant gives a `Rig.Built(State)`. The world of the game holds a `State`, which the game changes by the names of its fields, and a `Rig.Moving`, which the phase `Rig.phase` changes in each step. A rig is a pose pass: owners come before the parts that they own. It drives a kinematic body for each part with `Place`. `crane.reached(moving, state)` writes the values that the joints have now into the state, by the same lenses.
+
+| Question | Answer |
+|---|---|
+| A body between a part and a wall | A joint with a `speed` goes back a little, waits half a second and tries again. So a door does not crush a player. `.crushes()` makes a press that goes through |
+| A body that can move | The part pushes it, whatever its mass |
+| A player on a part | The physics world carries it. The picture takes the poses of the parts and of the player from the same step |
+| Many copies of one rig, such as doors | A list of `State` and a list of `Rig.Moving`, with one `Rig.phase_all` |
+| A rig that changed, with a save from before or a reload of its data | Each joint keeps the value of the joint with the same name. A new one starts at the value of the state |
 
 `phys` has joints between bodies (`Phys.JointSpec`): `Ball`, `Hinge`, `Slide`, `Fixed` and `Rope`, with motors and springs. The CPU backend refuses `Slide` and `Fixed`, and the GPU backend has no joints. Later the same file can give joint records in place of poses. Then the physics world owns the joint value and not the game. A joint with a motor or a spring of its own can then own a leaf for it: `Motor.speed(2)`.
 
@@ -505,7 +587,7 @@ The template compiler makes lenses from paths. `bind:value={filter.text}` gives 
 
 | Kind of file | State behind `&` | What the lens does | State |
 |---|---|---|---|
-| Rig | The joint values: `{ slew, arm: { luff, reach } }` | The solver reads each joint. The game, an animation, inverse kinematics or a slider in the IDE writes it | With `Rig` |
+| Rig | The joint values: `{ slew, arm: { luff, reach } }` | The solver reads each joint. The game, an animation, inverse kinematics or a slider in the IDE writes it | Exists |
 | Settings and tuning | A settings record or the world | `Debug.knob(Setting.new("gravity", 0, 20), &gravity)` is a row of the debug panel | `Setting` and `knob` exist |
 | Level | What a save keeps: doors, switches, picked items | `Door.new(...).open(&doors.north)` shows and changes one field | Later. A door is a kind of the game: `.is(Kind.Door(..))` |
 | Animation | The state of a rig or a scene | A track names its target: `Track.on(&arm.luff)` owns its keys | Later |
@@ -561,19 +643,20 @@ The engine must not import Boink. So `RoccoFrame.lens` (4.2) is in the package `
 
 ### 5.1 One reader for all
 
-One pure Roc package, `rocl`, holds the reader, the edit operations, the lowering and the source map. The build plugin, the IDE and a command line tool use it.
+One pure Roc package, `rocl`, holds the reader, the lowering and the source map. The build plugin, the IDE and the command line tool `rocl` use it. `rocl` is a Roc program: `roc install` makes it from the bundle of a release, and `boink` has no part of it.
 
-The reader keeps the text. An edit replaces the bytes of a piece, inserts lines, removes lines or changes the indentation of a block. So an edit in the IDE never reformats other lines.
+The reader keeps the text. An edit of the IDE replaces the bytes of a piece, inserts lines, removes lines or changes the indentation of a block. So an edit in the IDE never reformats other lines.
 
 | Tool | For |
 |---|---|
-| `rocl check FILE` | Reader errors and Roc errors at source lines, as text or JSON |
+| `rocl check FILE..` | Errors of the reader and of Roc at the lines of the file, and a warning for `turn` before `at` on a prefab, as text or JSON |
 | `rocl tree FILE` | The owners as the reader sees them, with names and lines |
-| `rocl diff A B` | Items added, removed, changed, and moved to another owner |
-| `rocl fmt FILE` | Indentation, and `roc fmt --stdin` for each expression |
-| `rocl set`, `rocl move`, `rocl rename` | The edit operations of the IDE, for a script or a model |
+| `rocl diff OLD NEW` | Items added, removed, changed, and moved to another owner |
+| `rocl fmt FILE..` | Indentation, and `roc fmt --stdin` for each expression. `--check` changes nothing |
+| `rocl eval FILE [NAME]` | The rows of the level NAME (`built` without it) as bytes of the package `save` |
+| `rocl set`, `rocl move`, `rocl rename` | The edit operations of the IDE, for a script or a model. Not built |
 
-A model edits the text directly, then runs `check` and `diff`. It does not need the edit operations, but they are safer for a rename.
+A model edits the text directly, then runs `check` and `diff`. It does not need the edit operations. They would be safer for a rename.
 
 ### 5.2 A wrong indentation
 
@@ -610,11 +693,15 @@ The reader works item by item, so an error stays in its item. The outline and al
 
 ### 5.6 Errors from Roc
 
-The lowering copies each expression and changes only the `&` references in it. It records the source line of each output line. The plugin protocol has this already (`runs` and `anchors`). Three rules make the errors readable:
+The lowering copies each expression and changes only the `&` references in it. It records the source line of each output line. The plugin gives this to boink (`runs` and `anchors`), and `boink check`, `boink build`, `boink dev` and `boink lsp` show each error of Roc at its place in the `.rocl` file. boink also does this:
 
-- Drop "never resolved to a concrete type" for an item that has another error. Every wrong argument also gives this second error.
-- Rewrite a missing `to_x_part` method as "a `Level` cannot be owned by a `Thing`".
-- Roc reports a `crash` of the engine at the definition that it evaluates, such as `built`. When the message has a line of the file, as in `(line 20): the sizes of a body are above 0`, report the error at that line.
+| Report of Roc | What the author sees |
+|---|---|
+| "never resolved to a concrete type" at a call that the plugin wrote | Nothing when there is another error, because each wrong argument gives this second error too |
+| `Level` has no method `to_thing_part` | The hint "a `Level` cannot be owned by a `Thing`" |
+| `Do` has no method `named` | The hint "a `Do` cannot have a name" |
+| A constant crashed, and the message has `line 20` | The report is at line 20. The line is looked for in the file of the constant. When a prefab of another `.rocl` file crashes, the message has the right number and the wrong file |
+| `roc check` ends with a crash of the compiler | boink runs it again with `--no-cache` (roc-lang/roc #15281) |
 
 ## 6. The IDE on Boink DVUI
 
@@ -640,7 +727,7 @@ A DVUI canvas with a `gpu` name can show anything that the IDE's own process dra
 
 | Mode | What it shows | How | Needs |
 |---|---|---|---|
-| Edit (version 1) | The evaluated level or rig: poses, shapes, looks, selection, handles | An evaluation program prints the rows of the level as bytes, with the codec that Roc derives and the package `save` uses. The IDE checks them with `Level.of_rows` and draws them with `Stage`, `Models` and `Gizmo`. A click becomes a ray with `Camera.unproject`. `phys-cpu` in the IDE can also let the bodies fall | The evaluation program (BR4). The kind of the game needs a codec: `encoder_for : _` and `parser_for : _` |
+| Edit (version 1) | The evaluated level or rig: poses, shapes, looks, selection, handles | An evaluation program prints the rows of the level as bytes, with the codec that Roc derives and the package `save` uses. The IDE checks them with `Level.of_rows` and draws them with `Stage`, `Models` and `Gizmo`. A click becomes a ray with `Camera.unproject`. `phys-cpu` in the IDE can also let the bodies fall | `rocl eval` prints the rows. The kind of the game needs a codec: `encoder_for : _` and `parser_for : _` |
 | Play (later) | The running game with its rules, shaders and input | The game runs as a child with no window and draws into a texture (`target: Image(..)` in its `Stage.Config`), then sends frames. The IDE puts each frame into the canvas and sends keys and pointer back | Host work (P5). A headless DVUI tool already runs the GPU kinds, the frame loop and a read-back of the picture |
 
 Edit mode does not run the game's own render code. It shows engine items with engine looks. A custom shader shows in the asset preview and in the window of the game.
@@ -673,7 +760,7 @@ P2 is a new host widget `code_editor` around the same DVUI widget, so that `text
 | The same, as a texture | `Asset.of_bytes!` and `Asset.upload!` decode the bytes into a texture, for the world panel or a material | |
 | Fonts | A sample text, the same way | |
 | Materials and WGSL | Drawn on a sphere or a cube in a second GPU canvas. A `Gfx.Shape` is data with WGSL text, so the IDE can make the pipeline at run time. Errors of the WGSL compiler show as text | An item type for materials |
-| Prefabs and rigs in `.rocl` | Drawn as in edit mode, alone. A rig gets a slider for each joint | `Rig` |
+| Prefabs and rigs in `.rocl` | Drawn as in edit mode, alone. A rig gets a slider for each joint | |
 | `.glb` models | Drawn with `Models`. The package `gltf` is pure Roc, so the IDE bakes the file without a build (`Bake.pack`) and gives the pack to `Library`. A slider plays a clip | Not probed in a DVUI app |
 | Sound | Name, size and length, and `Audio.load!` and `Audio.play!` play it | A waveform |
 
@@ -685,7 +772,7 @@ Version 1 needs no new platform work for this panel.
 |---|---|---|---|
 | P1 | `text_area`: an option for no line wrap, and `cache_layout` | Editor | Small |
 | P2 | `code_editor`: styled ranges, line marks, gutter, caret and selection, edits as ranges | Editor | Large |
-| P3 | BR4, the evaluation command | World in edit mode | Medium. A generated headless program can do it first |
+| P3 | BR4, the evaluation command | World in edit mode | Done: `rocl eval` |
 | P4 | `Process`: read a number of bytes. It reads whole lines today | Evaluated data in binary, language server | Small |
 | P5 | A headless game that keeps running, sends frames through shared memory, and takes input and a new size. A canvas that shows such frames | World in play mode | Large. After version 1 |
 
@@ -733,7 +820,7 @@ A Roc plugin in the roc-boink repository claims `.rocl`. It holds the package `r
 | BR1. Accept `Roc` output | Readable generated code | Exists |
 | BR2. Severity and a file in `Diag` | Warnings, such as a constraint across a loop | Exists |
 | BR3. Bytes in, files out | Models, images, sounds and fonts, and the module with their handles. A level with models needs it, because it names them through this module | Exists. The asset plugin of rocconstein uses it |
-| BR4. An evaluation command that prints the constants of a module as data | The world panel and hot reload step 2 | Missing. A generated headless program can do it first |
+| BR4. An evaluation command that prints the constants of a module as data | The world panel and hot reload step 2 | Exists: `rocl eval` |
 
 ## 9. Milestones
 
@@ -744,11 +831,9 @@ A Roc plugin in the roc-boink repository claims `.rocl`. It holds the package `r
 | M3 | Platform: P1, then P2 | A file of 50 KB is edited with colors and error marks |
 | M4 | IDE version 1: code editor, world panel in edit mode with selection and a move handle, asset preview, outline, problems, one undo history. The game plays in its own window | An edit in the text moves the item in the world panel. A drag of the item changes its numbers in the file and no other byte. A broken file keeps the outline and the last good world. An image, a model, a material and a prefab show in the preview |
 | M5 | After version 1: play mode in the world panel. First a spike that sends frames of a headless game to a canvas, then P5 | The spike gives the delay and the copy time per frame. `prophunt3d` is played inside the IDE. A crash of the game leaves the IDE open |
-| M6 | Rig types and the pose pass with no allocation in the frame | A crane drives kinematic bodies in an example. The allocation count per frame does not change |
+| M6 | Rig types and the pose pass with no allocation in the frame | Done: `examples/crane` of rocconstein |
 | M7 | Inspector, more handles. Hot reload step 2 | A slider changes one number in the file and no other byte. A moved wall shows in the running game with no build |
-| M8 | Sound buses, materials, tracks. Then importers | One example uses each |
-
-M6 depends only on M2 and can run beside the IDE work.
+| M8 | Sound buses, materials, tracks. Then importers | One example uses each. Buses: done, but no game has its own yet |
 
 ## 10. Risks and open measurements
 
@@ -761,7 +846,7 @@ M6 depends only on M2 and can run beside the IDE work.
 | Evaluation in the compiler gets slow for large levels | `roc check` of a level with 1,000 things takes 0.37 s, with 4,000 things 0.89 s (nightly 12-16). Split larger levels into files |
 | Play mode is slow or late, because each frame goes through memory | The spike in M5. The game keeps its own window |
 | The code editor grows into a project of its own | P2 is the whole list for version 1. No completion, folding or several carets |
-| Lens closures cost time or allocate in the frame | Not measured. If they do, the lowering can write a direct function for each path |
+| Lens closures cost time or allocate in the frame | They do not allocate. For 1,000 moving parts the rig takes 0.2 ms of a step, and a whole step with their bodies takes 1.2 ms on x64 and 1.6 ms on wasm32 |
 | `Do` has no parallel steps | The cursor has room for 4 lanes. Design them when a game needs them |
 | Models write the format badly | M2 tests it with scripted edits |
 | `boink dev` loses the model on a restart, because `Kit` has no codec | Hot reload step 2 avoids the restart |
@@ -831,6 +916,68 @@ Keys :: [].{
 
 	keys : Bindings(Act)
 	keys = Bindings.new([("Move", Act.Move), ("Jump", Act.Jump), ("Back", Act.Back)], [play, menu])
+}
+```
+
+`Buses.rocl` (2.8):
+
+```roc Buses.roc
+import sound.Mix
+import sound.Sound
+
+Buses :: [].{
+	master : Mix.Bus
+	master = {
+		var $p1 = Mix.Bus.new
+		$p1 = $p1.own(6, {
+			var $p2 = Mix.Bus.new.called("world").effect(Compress({ threshold_db: -6, ratio: 4, attack_ms: 5, release_ms: 50 }))
+			$p2 = $p2.own(7, Mix.Bus.new.called("steps").gain(0.8))
+			$p2 = $p2.own(8, Mix.Bus.new.called("weather").effect(LowPass({ hz: 8000 })))
+			$p2
+		})
+		$p1 = $p1.own(9, Mix.Bus.new.called("music").gain(0.5).play_on()
+			.duck(Bus(1), { db: -9, attack_ms: 30, release_ms: 400 }))
+		$p1
+	}
+
+	mix : Mix
+	mix = Mix.of(master)
+
+	rain : Sound
+	rain = Sound.of({ id: 7 }).on(mix.bus("weather")).loop()
+}
+```
+
+`Street.rocl` (2.5):
+
+```roc Street.roc
+import scene.Level
+import scene.Ref
+import scene.Thing
+
+Street :: [].{
+	names : { lamp : Ref }
+	names = { lamp: Ref.of("lamp") }
+
+	Kind := [Lamp, Moth({ around : Ref })]
+
+	place : U64 -> (F32, F32)
+	place = |i| (3 * i.to_f32(), 1)
+
+	street : Level(Kind)
+	street = {
+		var $p1 = Level.new({})
+		var $n1 = 0.U64
+		for i in 0..<3 {
+			n1 = $n1
+			$n1 = n1 + 1
+			(x, z) = place(i)
+			$p1 = $p1.own(14, Thing.spawn(Kind.Lamp).at(x, 3, z).named(names.lamp.nth(n1)))
+			$p1 = $p1.own(15, Thing.spawn(Kind.Moth({ around: names.lamp.nth(n1) })).at(x, 3.2, z))
+		}
+		$p1 = $p1.own(16, Thing.spawn(Kind.Moth({ around: names.lamp.nth(2) })).at(0, 1, 0))
+		$p1
+	}
 }
 ```
 

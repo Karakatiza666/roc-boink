@@ -6,10 +6,12 @@
 //!
 //! | Thread | Work |
 //! | --- | --- |
-//! | loader, two | opens files, inflates, decodes pictures, packed slices and sounds, opens the sound device |
+//! | loader, two | opens files, inflates, decodes pictures and packed slices, opens the mixer and loads clips |
 //! | uploader | kind 145 in parts, within the budget of the frame |
 //! | saver | kind 159, one call after the other |
-//! | keeper and device | audio.zig |
+//!
+//! The mixer and the decoders of sounds are in `libboink_audio` (audio.zig), which has threads of its own. The decoders of
+//! packed slices and pictures are in `libboink_packs` (packs_export.zig).
 //!
 //! A thread starts with the first job for it.
 
@@ -18,12 +20,14 @@ const api = @import("api.zig");
 const files = @import("files.zig");
 const image = @import("image.zig");
 const pack = @import("pack");
-const decode = @import("decode");
 const saves_zig = @import("saves.zig");
-const audio_zig = @import("audio.zig");
+const audio_api = @import("audio_api.zig");
+const packs_api = @import("packs_api.zig");
+const find = @import("find.zig");
 const sys = @import("sys.zig");
-const Audio = audio_zig.Audio;
 const gpa = sys.heap;
+
+const no_packs = "this app has no libboink_packs. `boink build` puts it beside the program of an app that calls Asset.open!";
 
 /// The port of `Audio.send!`.
 pub const audio_port = 0x8000_0001;
@@ -64,7 +68,9 @@ pub const Options = struct {
     assets: union(enum) { none, folder: []const u8, opener: files.Opener } = .none,
     /// The folder of the saves. Null: 159 answers 3.
     saves: ?[]const u8 = null,
-    audio: audio_zig.Options = .{},
+    audio: audio_api.Options = .{},
+    /// `libboink_audio`, or null. A test gives the table of audio_export.zig.
+    find_audio: *const fn () ?*const audio_api.Api = find.Library(audio_api, "boink_audio").table,
     /// False: an upload does not wait for frames. For spec hosts.
     paced: bool = true,
 };
@@ -72,7 +78,10 @@ pub const Options = struct {
 const Queue = std.ArrayList(*Job);
 
 /// The bytes of a slice, or the blocks of its picture.
-const Unpack = union(enum) { bytes, blocks: struct { shape: pack.texture.Shape, format: pack.blocks.Format } };
+const Unpack = union(enum) { bytes, blocks: struct { shape: packs_api.Shape, format: packs_api.Format } };
+
+/// 4 bytes for each pixel, the top row first.
+const Picture = struct { width: u32, height: u32, rgba: []u8 };
 
 const Job = struct {
     ticket: u64,
@@ -84,7 +93,7 @@ const Job = struct {
     /// The file that `num` named when the call came. A `close!` after it does no harm.
     source: ?*files.Source = null,
     /// Of an upload: the picture, after a loader has decoded it.
-    picture: ?image.Picture = null,
+    picture: ?Picture = null,
     /// Of the upload of a packed slice, after the uploader has asked for the texture: what a loader makes.
     unpack: ?Unpack = null,
     /// And then what it made. `source` has these bytes.
@@ -141,7 +150,9 @@ pub const Service = struct {
     saves: saves_zig.Saves,
     opening: sys.Lock = .{},
     layout: []u8 = &.{},
-    audio: std.atomic.Value(?*Audio) = .init(null),
+    /// The table of `audio`, from before `audio` has its value.
+    sound: *const audio_api.Api = undefined,
+    audio: std.atomic.Value(?*anyopaque) = .init(null),
     hidden: std.atomic.Value(bool) = .init(false),
 
     /// The strings of `options` stay with the caller until `stop` returns.
@@ -164,7 +175,7 @@ pub const Service = struct {
         s.turn.broadcast();
         s.lock.unlock();
         for (s.threads) |t| if (t) |thread| thread.join();
-        if (s.audio.raw) |a| a.close();
+        if (s.audio.raw) |a| s.sound.close(a);
 
         for ([_]*Queue{ &s.loads, &s.uploads, &s.waiting }) |q| {
             for (q.items) |j| s.unuse(j);
@@ -275,7 +286,7 @@ pub const Service = struct {
     /// Nobody gets this answer.
     fn discard(s: *Service, kind: u32, a: Answer) void {
         if (a.status == 200 and kind == 143) s.close(a.num);
-        if (a.status == 200 and kind == 154) if (s.audio.load(.acquire)) |x| x.free(@intCast(a.num));
+        if (a.status == 200 and kind == 154) if (s.audio.load(.acquire)) |x| s.sound.free(x, @intCast(a.num));
         a.deinit();
     }
 
@@ -295,7 +306,7 @@ pub const Service = struct {
     fn free(j: *Job) void {
         if (j.answer) |a| a.deinit();
         if (j.source) |x| x.drop();
-        if (j.picture) |p| p.deinit();
+        if (j.picture) |p| gpa.free(p.rgba);
         gpa.free(j.text);
         gpa.free(j.body);
         gpa.destroy(j);
@@ -325,8 +336,8 @@ pub const Service = struct {
     pub fn tell(s: *Service, kind: u32, num: u64, body: []const u8) void {
         if (kind == 147) return s.close(num);
         const a = s.audio.load(.acquire) orelse return;
-        if (kind == 155) a.free(std.math.cast(u32, num) orelse return);
-        if (kind == 156 and num == audio_port) a.post(body);
+        if (kind == 155) s.sound.free(a, std.math.cast(u32, num) orelse return);
+        if (kind == 156 and num == audio_port) s.sound.post(a, body.ptr, body.len);
     }
 
     pub fn endScope(s: *Service, scope: u64) void {
@@ -468,6 +479,7 @@ pub const Service = struct {
             error.BadDeflate => .say(9, "deflate: the bytes are damaged", .{}),
             error.BadPack => .say(9, "packed: the bytes are damaged, or the slice has another size", .{}),
             error.NewerPack => .say(3, "packed: this host is older than the pack", .{}),
+            error.NoPacks => .say(3, no_packs, .{}),
             error.WrongSize => .say(9, "deflate: the slice has another size", .{}),
             error.Changed => .say(0, "the file on the disk has changed", .{}),
             error.ReadFailed => .say(0, "the file cannot be read", .{}),
@@ -489,14 +501,14 @@ pub const Service = struct {
         return .{ .status = 200, .body = slice.bytes(gpa, j.source.?, &j.stop) catch |e| return noBytes(e) };
     }
 
-    fn pictureOf(j: *Job, slice: files.Slice) union(enum) { ok: image.Picture, no: Answer } {
+    fn pictureOf(j: *Job, slice: files.Slice) union(enum) { ok: Picture, no: Answer } {
+        const packs = files.findPacks() orelse return .{ .no = noBytes(error.NoPacks) };
         const bytes = slice.bytes(gpa, j.source.?, &j.stop) catch |e| return .{ .no = noBytes(e) };
         defer gpa.free(bytes);
-        return .{ .ok = image.decode(gpa, bytes) catch |e| return .{ .no = switch (e) {
-            error.OutOfMemory => .{ .status = 8 },
-            error.WebP => .say(3, "picture: {s}", .{image.message(e)}),
-            else => .say(9, "picture: {s}", .{image.message(e)}),
-        } } };
+        var p: packs_api.Picture = .{};
+        packs.picture(bytes.ptr, bytes.len, &p);
+        const rgba = p.rgba orelse return .{ .no = if (p.status == 8) .{ .status = 8 } else .say(@intCast(p.status), "picture: {s}", .{p.why}) };
+        return .{ .ok = .{ .width = p.width, .height = p.height, .rgba = rgba[0 .. @as(usize, p.width) * p.height * 4] } };
     }
 
     /// The decoder is the slow part of the upload of a picture, so both loaders do it.
@@ -562,14 +574,17 @@ pub const Service = struct {
             .bytes => return slice.bytes(gpa, j.source.?, &j.stop),
             .blocks => |x| x,
         };
+        const packs = files.findPacks() orelse return error.NoPacks;
         const in = try slice.stored(gpa, j.source.?);
         defer gpa.free(in);
-        return pack.texture.decode(gpa, in, texture.shape, texture.format, &j.stop) catch |e| switch (e) {
-            error.WrongSize => error.WrongPicture,
-            error.Damaged => error.BadPack,
-            error.Unknown => error.NewerPack,
-            error.OutOfMemory, error.Stopped => |x| x,
-        };
+        var out: ?[*]u8 = null;
+        var len: usize = 0;
+        switch (packs.texture(in.ptr, in.len, &texture.shape, texture.format, @ptrCast(&j.stop.raw), &out, &len)) {
+            .wrong_size => return error.WrongPicture,
+            .stopped => return error.Stopped,
+            else => |p| try files.Slice.packError(p),
+        }
+        return out.?[0..len];
     }
 
     // ------------------------------------------------------------ changed files
@@ -694,11 +709,10 @@ pub const Service = struct {
         s.opening.lock();
         defer s.opening.unlock();
         if (s.audio.raw != null) return if (std.mem.eql(u8, s.layout, j.body)) .{ .status = 200, .num = audio_port } else .say(9, "the mixer is open with other buses", .{});
-        const a = Audio.open(gpa, j.body, s.options.audio) catch |e| return switch (e) {
-            error.OutOfMemory => .{ .status = 8 },
-            error.TooLong => .say(9, "the buses are too many bytes", .{}),
-            error.BadLayout => .say(9, "the buses of the mix are not right", .{}),
-        };
+        s.sound = s.options.find_audio() orelse return .say(3, "this app has no libboink_audio. `boink build` puts it beside the program of an app that calls Audio.open!", .{});
+        var got: audio_api.Opened = .{};
+        s.sound.open(j.body.ptr, j.body.len, &s.options.audio, &got);
+        const a = got.audio orelse return .say(@intCast(got.status), "{s}", .{got.why});
         s.layout = j.body;
         j.body = &.{};
         s.audio.store(a, .seq_cst);
@@ -706,7 +720,7 @@ pub const Service = struct {
         var hidden = false;
         while (s.hidden.load(.seq_cst) != hidden) {
             hidden = !hidden;
-            a.hide(hidden);
+            s.sound.hide(a, @intFromBool(hidden));
         }
         return .{ .status = 200, .num = audio_port };
     }
@@ -719,27 +733,32 @@ pub const Service = struct {
             .no => |no| return no,
         };
         const tab = std.mem.indexOfScalar(u8, j.text, '\t') orelse j.text.len;
-        const mode: Audio.Mode = if (std.mem.eql(u8, j.text[tab..], "\t1")) .decode else if (std.mem.eql(u8, j.text[tab..], "\t2")) .stream else .auto;
+        const mode: audio_api.Mode = if (std.mem.eql(u8, j.text[tab..], "\t1")) .decode else if (std.mem.eql(u8, j.text[tab..], "\t2")) .stream else .auto;
         const bytes = slice.bytes(gpa, j.source.?, &j.stop) catch |e| return noBytes(e);
-        const clip = a.load(bytes, mode, &j.stop) catch |e| return switch (e) {
-            error.Stopped => .{ .status = 2 },
-            error.OutOfMemory, error.Full => .{ .status = 8 },
-            error.TooManyClips => .say(8, "too many clips", .{}),
-            else => |x| .say(9, "{s}", .{decode.message(x)}),
-        };
+        var clip: audio_api.Clip = .{};
+        s.sound.load(a, bytes.ptr, bytes.len, mode, @ptrCast(&j.stop.raw), &clip);
+        if (clip.status != 200) return .say(@intCast(clip.status), "{s}", .{clip.why});
         var answer: Answer = .say(200, "{d}\t{d}", .{ clip.ns, clip.channels });
         answer.num = clip.id;
         return answer;
     }
 
     /// The words 192 to 196 of the fixed block of a frame (packages/core/Frame.roc).
-    pub fn audioState(s: *Service, now_ns: u64) audio_zig.State {
-        return if (s.audio.load(.acquire)) |a| a.state(now_ns) else @splat(0);
+    pub fn audioState(s: *Service, now_ns: u64) [5]u32 {
+        var out: [5]u32 = @splat(0);
+        if (s.audio.load(.acquire)) |a| s.sound.state(a, now_ns, &out);
+        return out;
     }
 
     pub fn hide(s: *Service, hidden: bool) void {
         s.hidden.store(hidden, .seq_cst);
-        if (s.audio.load(.seq_cst)) |a| a.hide(hidden);
+        if (s.audio.load(.seq_cst)) |a| s.sound.hide(a, @intFromBool(hidden));
+    }
+
+    /// What the system does with the sound: 0 takes it away, 1 gives it back, 2 has another device.
+    pub fn systemAudio(s: *Service, what: u32) void {
+        const a = s.audio.load(.acquire) orelse return;
+        if (what == 2) s.sound.open_again(a) else s.sound.interrupt(a, @intFromBool(what == 0));
     }
 
     // ------------------------------------------------------------ saves
@@ -1066,12 +1085,12 @@ const Upload = struct {
     /// The size of a picture counts its texels as RGBA8, and the size of other slices the bytes of the levels.
     fn unpackTexture(u: *Upload, slice: files.Slice, t: Texture, first: u64, count: u64) Error!Unpack {
         if (count == 0 or first + count > t.levels) return u.no(9, "levels {d}+{d} of {d}", .{ first, count, t.levels });
-        const format: pack.blocks.Format = if (t.is(&.{"Bc7"})) .bc7 else if (t.is(&.{"Bc5"})) .bc5 else if (t.is(&.{"Astc4x4"})) .astc else if (t.is(&.{"EacRg11"})) .eac_rg11 else return .bytes;
+        const format: packs_api.Format = if (t.is(&.{"Bc7"})) .bc7 else if (t.is(&.{"Bc5"})) .bc5 else if (t.is(&.{"Astc4x4"})) .astc else if (t.is(&.{"EacRg11"})) .eac_rg11 else return .bytes;
         const in = slice.kindOf(u.j.source.?) catch |e| return u.bad(Service.noBytes(e));
         if (in != @backingInt(pack.Kind.picture) and in != @backingInt(pack.Kind.pixels)) return .bytes;
         const shape: pack.texture.Shape = .{ .width = Texture.level(t.w, @intCast(first)), .height = Texture.level(t.h, @intCast(first)), .levels = @intCast(count) };
         if (shape.texels() * 4 != slice.size) return u.no(9, "{d} bytes for {d} bytes of a picture", .{ slice.size, shape.texels() * 4 });
-        return .{ .blocks = .{ .shape = shape, .format = format } };
+        return .{ .blocks = .{ .shape = .{ .width = shape.width, .height = shape.height, .levels = shape.levels }, .format = format } };
     }
 
     fn range(u: *Upload, slice: files.Slice, id: u64, from: u64, len: u64) Error!void {

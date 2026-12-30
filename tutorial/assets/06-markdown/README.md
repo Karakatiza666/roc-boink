@@ -38,7 +38,7 @@ You like it a lot.
 
 boink reads every `.md` file next to `app.roc` this way, except a `README.md`. In those files, put braces that are plain text inside backticks or code blocks.
 
-For diagrams, name `plugins/markdown-mermaid` instead, and a `mermaid` code block becomes a drawing.
+A `mermaid` code block becomes a drawing of the diagram.
 
 The full rules are in [the markdown plugin](../../../docs/GUIDE.md#the-markdown-plugin) and [Markdown pages](../../../docs/RECIPES.md#markdown-pages).
 

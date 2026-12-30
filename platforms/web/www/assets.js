@@ -39,6 +39,8 @@ const INFLATE_BYTES = 1 << 13;
 const READ_BYTES = 1 << 18;
 // The most bytes of one write.
 const PART_BYTES = 1 << 20;
+// The index of the asset packs of a game (packages/rocco/Kit.roc).
+const PACK_INDEX = 'packs.index';
 
 export function assets(files, prefix, root, module, signal, addon, streams) {
   // The open files by id: { len, bytes } of `of_bytes!`, or { len, blob, download } of `open!`.
@@ -67,6 +69,14 @@ export function assets(files, prefix, root, module, signal, addon, streams) {
     open.clear();
   });
 
+  // The packs come after their index, so their decoders and shaders get ready beside it.
+  async function warmPacks() {
+    addon('packs').then((m) => m.warm()).catch(() => {});
+    const env = streams['=gpu']?.env;
+    const device = await env?.device();
+    if (device && !Array.isArray(device)) (await addon('blocks')).warm(env, device);
+  }
+
   function add(file) {
     const id = next++;
     open.set(id, file);
@@ -88,6 +98,7 @@ export function assets(files, prefix, root, module, signal, addon, streams) {
       downloads.set(path, d);
     }
     d.users++;
+    if (path === PACK_INDEX) warmPacks().catch(() => {});
     try {
       const blob = await Promise.race([d.blob, aborted(abort)]);
       const answer = add({ len: blob.size, blob, download: d });

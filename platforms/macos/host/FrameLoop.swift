@@ -28,6 +28,8 @@ final class FrameDriver: NSObject {
     static var stepNow: UInt64?
     /// The refreshes of the display link so far, and whether a `frame-link` step runs.
     private var refreshes = 0
+    /// Of each of them: when its turn started, and how long the turn held the main thread, in seconds.
+    private var turns: [(at: Double, took: Double)] = []
     private var forced = false
     #endif
 
@@ -95,6 +97,8 @@ final class FrameDriver: NSObject {
         guard let host, !host.stopped, !halted, !host.applying, host.engineDepth == 0 else { return }
         #if BOINK_TEST
         refreshes += 1
+        let began = CACurrentMediaTime()
+        defer { turns.append((began, CACurrentMediaTime() - began)) }
         #endif
         host.devices.refresh()
         let now = FrameDriver.nanoseconds(CACurrentMediaTime())
@@ -112,6 +116,7 @@ final class FrameDriver: NSObject {
     func awaitRefreshes(_ count: Int, seconds: Double) -> Bool {
         FrameDriver.stepNow = nil
         refreshes = 0
+        turns = []
         forced = true
         sync()
         let deadline = Date().addingTimeInterval(seconds)
@@ -121,6 +126,18 @@ final class FrameDriver: NSObject {
         forced = false
         sync()
         return refreshes >= count
+    }
+
+    /// `frame-times`: the turns of the last `awaitRefreshes`, without the first ten.
+    func report() -> String {
+        let run = turns.dropFirst(10)
+        guard let first = run.first, let last = run.last, run.count > 2 else { return "\(turns.count) turns" }
+        func spread(_ values: [Double]) -> String {
+            let v = values.sorted()
+            return [v[v.count / 2], v[v.count * 95 / 100], v[v.count - 1]].map { String(format: "%.1f", $0 * 1000) }.joined(separator: " ")
+        }
+        let gaps = zip(run.dropFirst(), run).map { $0.at - $1.at }
+        return "\(turns.count) turns, \(String(format: "%.1f", Double(run.count - 1) / (last.at - first.at))) a second; ms (median, 95 %, most): between turns \(spread(gaps)), main thread \(spread(run.map(\.took)))"
     }
     #endif
 }

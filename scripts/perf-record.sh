@@ -29,10 +29,9 @@
 #   web/render.js.raw, web/render.js.br   the same of render.js, the add-on of core Render
 #   web/controls.js.raw, web/controls.js.br  the same of controls.js, the add-on of core Controls
 #   web/{devices,assets,pictures,packs,blocks,text,audio,saves}.js.raw and .br  the same of the add-ons of core Facts,
-#            Asset, TextRaster, Audio and Saves. assets.js, pictures.js, packs.js and blocks.js are recorded
-#            only (budget "-")
+#            Asset, TextRaster, Audio and Saves. assets.js and pictures.js are recorded only (budget "-")
 #   web/audio.{mixer,decode}.wasm.raw and .br  the wasm files of audio.js, which `zig build host` makes, and
-#   web/packs.{decode,heights}.wasm.raw and .br  those of packs.js (budget "-")
+#   web/packs.{decode,heights}.wasm.raw and .br  those of packs.js
 #   web/js.js.raw, web/js.js.br              the same of js.js, which starts the components of `.js` files
 #   web/pointer.js.raw, web/pointer.js.br the same of pointer.js, the pointer add-on (EV2)
 #   tool/boink.x86_64-linux  the x86_64 Linux boink of a release, stripped: the build of
@@ -126,7 +125,7 @@ web/size/slots_nested.wasm size examples/slots_nested/app.roc
 web/size/render_value.wasm size examples/render_value/app.roc
 web/size/tree.wasm size examples/tree/app.roc"
 # Keys recorded with no budget ("-"): a new line of one gets "-", not recorded + 1 %.
-NOBUDGET="web/size/parts.wasm web/size/slots_nested.wasm web/size/render_value.wasm web/assets.js.raw web/assets.js.br web/pictures.js.raw web/pictures.js.br web/packs.js.raw web/packs.js.br web/blocks.js.raw web/blocks.js.br web/packs.decode.wasm.raw web/packs.decode.wasm.br web/packs.heights.wasm.raw web/packs.heights.wasm.br"
+NOBUDGET="web/size/parts.wasm web/size/slots_nested.wasm web/size/render_value.wasm web/assets.js.raw web/assets.js.br web/pictures.js.raw web/pictures.js.br"
 
 t0=$(date +%s)
 rm -rf "$WORK"
@@ -277,7 +276,7 @@ done < "$MEASURED"
 # A line with no key: a key that the script no longer measures (host lines only with --hosts).
 if [ -f "$RECORD" ]; then
 	while IFS=$'\t' read -r key _; do
-		case $key in blitz/* | dvui/*) [ $HOSTS -eq 1 ] || continue ;; esac
+		case $key in blitz/* | dvui/*) [ $HOSTS -eq 1 ] || continue ;; bundle/*) continue ;; esac
 		if ! awk -F'\t' -v k="$key" '$1 == k { f = 1 } END { exit !f }' "$MEASURED"; then
 			if [ $UPDATE -eq 1 ]; then
 				echo "[perf] $key: no longer measured; its line goes"
@@ -333,8 +332,9 @@ if [ $UPDATE -eq 1 ]; then
 			esac
 			printf '%s\t%s\t%s\n' "$key" "$bytes" "$bud"
 		done < "$MEASURED"
-		# Host lines not measured this time are kept.
+		# Host lines not measured this time are kept, and the bundle lines (recorded by hand).
 		[ $HOSTS -eq 1 ] || { [ -f "$RECORD" ] && grep -E '^(blitz|dvui)/' "$RECORD"; }
+		[ -f "$RECORD" ] && grep -E '^bundle/' "$RECORD"
 	} > "$new"
 	mkdir -p "$(dirname "$RECORD")"
 	mv "$new" "$RECORD"

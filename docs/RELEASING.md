@@ -38,6 +38,8 @@ Every file goes into `dist/VERSION/`, and from there to the release page. A rele
 
 **Tools.** Four `boink` archives, one for each target, made by `scripts/release-tools.sh`, which `scripts/release-platforms.sh VERSION` calls. Each has a row in `manifest.json` (`"kind": "tool"`) and a line in `SHA256SUMS`, and none in `urls.txt`, because Roc does not download a tool.
 
+With them goes `boink-sound-VERSION-TARGET` (`.exe` on Windows), the encoder for the sounds of asset packs, about 1 MB, for these targets and `x86_64-macos` (`"kind": "sound-tool"`). boink downloads it at the first sound of an app, and runs only a file with the `sha256` in `hostlib/opus/pins.zon`. After a change of the encoder, run `tools/zig/zig build sound-pins`.
+
 | Archive | Target |
 |---|---|
 | `boink-VERSION-x86_64-linux.tar.gz` | x86_64 Linux |
@@ -98,6 +100,8 @@ These ten files are uploaded beside `roc-boink-runtime.js`. Each add-on is loade
 `pages.js` and `js.js` are in `roc-boink-web` only, under `www/` and `dev/www/`, because only a site that `boink build` or `boink dev` makes uses them. `pages.js` is for a static export, and `js.js` starts the components of `.js` files. `scripts/release-stages.sh` fails when the bundle lacks a script of `platforms/web/www/`.
 
 `dev-client.js` is in `roc-boink-web` under `dev/www/` only, and `boink dev` serves it. It is not a release file.
+
+`audio.js` starts the worker `audio.decode.js`, which loads `audio.opus.js` at the first Opus sound, and that loads `audio.opus.wasm` in a browser that cannot decode Opus. They are in `roc-boink-web` beside it. A site has the last two only when a file of its assets has an Opus sound.
 
 The plugin platform and the macOS platform have no header file: a plugin names `roc-boink-plugin` and `roc-boink-plugin-api` in its `Build.roc`, and a macOS app takes its URLs from `manifest-macos.json` (section 6). `scripts/release.sh` copies the license files from the repository (`LICENSE`, `THIRD_PARTY_NOTICES.md` and `licenses/`). A release page has no directories, so each `/` of a path under `licenses/` becomes `-`: `licenses/joy/LICENSE` becomes `licenses-joy-LICENSE`. Every bundle and every archive also holds its own license files, and the extension holds `LICENSE.txt` and `THIRD_PARTY_NOTICES.md` (only the sections of the npm packages that it bundles). Upload them all with the rest.
 
@@ -230,6 +234,8 @@ Each bundle has `package.toml` at its root, next to `main.roc`. The Talon regist
 | `roc-boink-html-widgets` | `packages/ui/package.toml` |
 | `roc-boink-valid` | `packages/valid/package.toml` |
 | `roc-boink-markdown` | `packages/markdown/package.toml` |
+| `roc-boink-rocl` | `packages/rocl/package.toml` |
+| `rocl` | `programs/rocl/package.toml` |
 | `roc-boink-appkit` | `packages/macos/package.toml` |
 | `roc-boink-plugin-api` | `packages/plugin/package.toml` |
 | `roc-boink-dvui` | `packages/dvui/package.toml` |
@@ -269,17 +275,57 @@ An app names its platform by the URL of the bundle, in its header, and Roc downl
 
 ### The plugin platform
 
-`roc-boink-plugin-api` (the package of `packages/plugin`) and `roc-boink-plugin` (the platform of `platforms/plugin`, `"kind": "platform"`) are made by `scripts/release-plugin.sh`. The platform's `main.roc` names the API by its release URL, and the host is in `targets/TARGET/libhost.a` for each target of `main.roc`. A plugin's `Build.roc` names both URLs: `pf: platform "<roc-boink-plugin URL>"` and `plugin: "<roc-boink-plugin-api URL>"`. The host is built by `tools/zig/zig build plugin-host`. `check` builds a copy of `examples/plugin` on the plugin URLs from an empty Roc cache.
+`roc-boink-plugin-api` (the package of `packages/plugin`) and `roc-boink-plugin` (the platform of `platforms/plugin`, `"kind": "platform"`) are made by `scripts/release-plugin.sh`. The platform's `main.roc` names the API by its release URL. A plugin's `Build.roc` names both URLs: `pf: platform "<roc-boink-plugin URL>"` and `plugin: "<roc-boink-plugin-api URL>"`. The hosts are built by `tools/zig/zig build plugin-host`, all five on Linux. The targets are the enabled rows of `zig/boink/src/roc_target.zig`.
 
-Native runs of the plugin runner. `scripts/plugin-smoke.sh` builds real `Build.roc` apps on the machine it runs on: a Roc plugin, `examples/docs_md`, an `Exe` plugin, refused plugin paths, a crash, the time, memory and stack limits. The pages of `examples/docs_md` must be equal to the pages of Linux x64.
+| Target | Files in `targets/TARGET/` of the bundle |
+|---|---|
+| x64musl, arm64musl, x64mac, arm64mac | `libhost.a` |
+| x64win | `libhost.a`, `kernel32.lib` (from the mingw-w64 `.def` files of Zig; its license is `licenses/boink/mingw-w64-COPYING`) |
+
+| Check | Where | What it does |
+|---|---|---|
+| Bundle contents | `release-plugin.sh`, `release-platforms.sh check` | `plugin_bundle_check`: the bundle names each target and holds each of its files |
+| Cross links | `release-platforms.sh check`, `tests/release/platform_check_test.sh` | `plugin_cross_check`: `roc build --target=` of a copy of `examples/plugin` on the plugin URLs, for each target, from an empty Roc cache, then the file format of each runner |
+
+The check needs rustup's llvm-tools (`release-normalize.py` normalizes the hosts). The bundle of five targets is 490,383 B compressed and 2,517,768 B expanded (`perf/sizes.tsv`, row `bundle/roc-boink-plugin.tar.zst`, no budget).
+
+Native runs of the plugin runner and of static export. `scripts/plugin-smoke.sh` builds real `Build.roc` apps on the machine it runs on: a Roc plugin, `examples/docs_md`, an `Exe` plugin, refused plugin paths, a crash, the time, memory and stack limits. The pages of `examples/docs_md` must be equal to the pages of Linux x64.
 
 | Runs | How to start it | When |
 |---|---|---|
-| Linux x64 and arm64, Windows: workflow `plugin-targets` (no inputs) | `gh workflow run plugin-targets.yml --ref <branch>` | Before a release that changes `platforms/plugin`, `zig/boink/src/runner.zig`, `roc_target.zig`, `plugin_path.zig` or the Roc pin |
+| Linux x64 and arm64, Windows: workflow `plugin-targets` (no inputs) | `gh workflow run plugin-targets.yml --ref <branch>`, or push to `plugin-hosts` or a `plugin-ci-*` branch | Before a release that changes `platforms/plugin`, `platforms/web/export.roc`, `zig/boink/src/export.zig`, `zig/boink/src/runner.zig`, `roc_target.zig`, `plugin_path.zig` or the Roc pin |
 | macOS arm64 (x64mac under Rosetta): jobs `plugin-pages` and `plugin` of `macos.yml` | name `plugin` in `ci/macos-jobs`, then push to a `macos-ci-*` branch | The same |
 | This machine | `scripts/plugin-smoke.sh` | While you work on the plugin runner |
 
 GitHub starts a `workflow_dispatch` workflow only when its file is also on the default branch.
+
+`npm` of `Build.roc`. `scripts/npm-field.sh` installs packages with npm, pnpm, Yarn and bun from a registry of the test. `ci/npm-tools` has the two sets of versions, and `scripts/npm-tools.sh <set> <dir>` installs one set and prints its PATH entry. CI step `npm-field` of `scripts/ci.sh` runs only npm, so run these before a release that changes `zig/boink/src/npm.zig`, `jsfile.zig` or a version in `ci/npm-tools`.
+
+| Runs | Sets and tools | How to start it |
+|---|---|---|
+| Job `npm` of workflow `plugin-targets`: Linux x64 | `new` and `old`, all four tools | As the runs above |
+| The same job: Linux arm64 and Windows x64 | `new`, all four tools | As the runs above |
+| Job `plugin` of `macos.yml`: macOS arm64 | `new`, all four tools | As the runs above |
+| This machine | Any set | The commands below |
+
+```sh
+tools/zig/zig build host boink plugin-host
+(cd site && npm ci --ignore-scripts)    # esbuild, for a component file that imports a package
+dir=$(scripts/npm-tools.sh new .tmp/npm-tools)
+PATH="$dir:$PATH" scripts/npm-field.sh "$PWD/tools/roc/roc" 18340 Npm Pnpm Yarn Bun
+```
+
+### The export hosts of the web platform
+
+`roc-boink-web` holds the export platform of static export in `export/` (`platforms/web/export.roc`), with the inputs of each enabled row of `zig/boink/src/roc_target.zig` in `export/targets/TARGET/`: `libhost.a`, and for x64win also `kernel32.lib` (license: `licenses/boink/mingw-w64-COPYING`). `tools/zig/zig build export-host` builds all of them on Linux. `release.sh` normalizes them, so it needs rustup's llvm-tools.
+
+| Check | Where | What it does |
+|---|---|---|
+| Bundle contents | `release.sh`, `release-platforms.sh check` | `export_bundle_check`: `export/main.roc` names each target and the bundle holds each of its files |
+| Cross links | `zig build plugin-cross` (CI) | `boink build --export --target=` of an app for each target, then the file format of each program |
+| Native runs | `scripts/plugin-smoke.sh` (workflow `plugin-targets`, `macos.yml` job `plugin`) | The export program and a site with `.export`; the HTML files must be equal to those of Linux x64 |
+
+The bundle is 904,547 B compressed and 6,413,517 B expanded. The growth is accepted and has no budget (`perf/sizes.tsv`, row `bundle/roc-boink-web.tar.zst`).
 
 ### DVUI
 
@@ -315,8 +361,8 @@ Each target job runs `scripts/dvui-target-smoke.sh`: `boink build --headless` of
 |---|---|
 | `apk.sh` | The link and the APK of an app |
 | `engine/libboink_app.map` | The version script of the link |
-| `lib/ABI/libboink_engine.a`, `libboink_jni.a`, `libboink_gpu.a`, `libboink_media.a` | The engine, JNI, GPU and media archives of arm64-v8a and x86_64, with no debug info |
-| `media/LICENSES.md` | The licenses of `libboink_media.a`; `apk.sh` puts them into the APK of an app that uses files, sounds, saves or texts |
+| `lib/ABI/libboink_engine.a`, `libboink_jni.a`, `libboink_gpu.a`, `libboink_media.a`, `libboink_packs.a`, `libboink_audio.a`, `libboink_opus.a` | The engine, JNI, GPU, media, pack, sound and Opus archives of arm64-v8a and x86_64, with no debug info |
+| `media/PACKS-LICENSES.md`, `AUDIO-LICENSES.md`, `OPUS-LICENSE.md` | The licenses of `libboink_packs.a`, `libboink_audio.a` and `libboink_opus.a`; `apk.sh` puts each into the APK of an app that has the library |
 | `wgpu/ABI/libwgpu_native.so`, `wgpu/THIRD_PARTY_LICENSES.md` | wgpu-native and its license list (every text in full); `apk.sh` puts the `.so` and the list into the APK of a GPU app only |
 | `include/boink_engine.h`, `boink_mobile.h` | The headers of the engine and of the mobile wire |
 | `settings.gradle.kts`, `gradle.properties`, `host/app/`, `host/core/src/main/` | The Gradle host |
@@ -431,7 +477,7 @@ With `bundle_url` (the release URL of `roc-boink-blitz`), the jobs take `urls.tx
 
 A release is byte-reproducible: two builds of the same commit, with the same pinned tools, give the same assets. Most of them are path-independent; two hosts are reproducible only at the same checkout path.
 
-- Path-independent (identical across checkout paths and machines): `roc-boink-web`, `rocco`, `roc-boink-core`, `roc-boink-html`, `roc-boink-html-widgets`, `roc-boink-valid`, `roc-boink-markdown`, `roc-boink-plugin-api`, `roc-boink-plugin`, `roc-boink-tool`, `roc-boink-dvui`, `roc-boink-dvui-platform`, `roc-boink-appkit`, the boink app bundle, the four `boink-VERSION-TARGET.tar.gz` archives and the `.vsix`, with their rows in `urls.txt`, `manifest.json` and `SHA256SUMS`.
+- Path-independent (identical across checkout paths and machines): `roc-boink-web`, `rocco`, `roc-boink-core`, `roc-boink-html`, `roc-boink-html-widgets`, `roc-boink-valid`, `roc-boink-markdown`, `roc-boink-rocl`, `rocl`, `roc-boink-plugin-api`, `roc-boink-plugin`, `roc-boink-tool`, `roc-boink-dvui`, `roc-boink-dvui-platform`, `roc-boink-appkit`, the boink app bundle, the four `boink-VERSION-TARGET.tar.gz` archives and the `.vsix`, with their rows in `urls.txt`, `manifest.json` and `SHA256SUMS`.
 - Same path only: `targets/{x64glibc,arm64glibc,x64mingw}/libhost.a` of `roc-boink-blitz`, and so the Blitz bundle's hash and its rows in `urls.txt`, `manifest.json`, `SHA256SUMS` and `header-blitz.roc`; and `libhost.a` of the macOS platform bundle. Why: cargo hashes a path dependency outside the workspace root (the Blitz host's `../sched` and its `[patch]` sources under `.tmp/blitz/*-src`) by its absolute path into `-C metadata`, which goes into symbol names; on macOS, the Swift and Zig objects keep a layout or a hash that comes from the compile directory, even after stripping. To reproduce them, rebuild at the same checkout path: `/home/runner/work/roc-boink/roc-boink` for a CI build (GitHub's workspace path), or the same local path. For 0.0.6: a cargo workspace for the Blitz host, and on the Mac Swift's `-file-compilation-dir`/`-debug-prefix-map` and a fixed Zig compile directory.
 
 Two scripts make it so:
@@ -484,7 +530,7 @@ gh release create VERSION -R Karakatiza666/roc-boink --draft \
   dist/VERSION/*
 ```
 
-`dist/VERSION/*` is every file of the release directory, and the only upload: the bundles (`rocco` too), the four `boink` archives, `boink-vscode-VERSION.vsix`, the Talon tool bundles (`roc-boink-tool-HASH.tar.zst` and `boink-HASH.tar.zst`), `roc-boink-runtime.js` and its 16 add-ons (`roc-boink-router.js`, `roc-boink-pointer.js`, `roc-boink-stream.js`, `roc-boink-locks.js`, `roc-boink-gpu.js`, `roc-boink-jobs.js`, `roc-boink-game.js`, `roc-boink-send.js`, `roc-boink-render.js`, `roc-boink-controls.js`, `roc-boink-devices.js`, `roc-boink-assets.js`, `roc-boink-pictures.js`, `roc-boink-packs.js`, `roc-boink-blocks.js`, `roc-boink-text.js`, `roc-boink-audio.js`, `roc-boink-saves.js`), `manifest.json`, `urls.txt`, `SHA256SUMS`, the headers, the license files, the macOS platform bundle and `manifest-macos.json`, and the iOS platform bundle, `manifest-ios.json` and `header-ios.roc` from section 3. The list is in "What a release holds". Do not rename a file.
+`dist/VERSION/*` is every file of the release directory, and the only upload: the bundles (`rocco` too), the four `boink` archives, the five `boink-sound` programs, `boink-vscode-VERSION.vsix`, the Talon tool bundles (`roc-boink-tool-HASH.tar.zst` and `boink-HASH.tar.zst`), `roc-boink-runtime.js` and its 16 add-ons (`roc-boink-router.js`, `roc-boink-pointer.js`, `roc-boink-stream.js`, `roc-boink-locks.js`, `roc-boink-gpu.js`, `roc-boink-jobs.js`, `roc-boink-game.js`, `roc-boink-send.js`, `roc-boink-render.js`, `roc-boink-controls.js`, `roc-boink-devices.js`, `roc-boink-assets.js`, `roc-boink-pictures.js`, `roc-boink-packs.js`, `roc-boink-blocks.js`, `roc-boink-text.js`, `roc-boink-audio.js`, `roc-boink-saves.js`), `manifest.json`, `urls.txt`, `SHA256SUMS`, the headers, the license files, the macOS platform bundle and `manifest-macos.json`, and the iOS platform bundle, `manifest-ios.json` and `header-ios.roc` from section 3. The list is in "What a release holds". Do not rename a file.
 
 Check that the draft holds every file, and nothing else:
 

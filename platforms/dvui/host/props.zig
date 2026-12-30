@@ -127,6 +127,10 @@ pub const Style = struct {
     line_height: ?f32 = null,
     /// A text input's suggestions, one per line (`suggest_of`).
     suggest: ?[]const u8 = null,
+    /// The texts of a `code_editor` (editwire.zig).
+    spans: ?[]const u8 = null,
+    marks: ?[]const u8 = null,
+    selection: ?[]const u8 = null,
     // Desktop: subscriptions, widgets 3.
     /// `transition`: color and opacity changes of the node move to their new value over
     /// this many ms (0: at once). On `animate`, `expander` and `dialog`: the enter duration.
@@ -138,8 +142,9 @@ pub const Style = struct {
     branch: bool = false,
     /// `tree_view`: the expanded keys, one per line, when the model owns them (`expanded_of`).
     expanded: ?[]const u8 = null,
-    /// `tree_view`: logical px per depth level.
-    indent: f32 = 16,
+    /// `tree_view`: logical px per depth level (null: 16). `code_editor`: the spaces that Tab
+    /// inserts (0 or null: a tab).
+    indent: ?f32 = null,
     /// `color_picker`: an alpha slider and alpha in the hex entry.
     alpha: bool = false,
     /// `table`: the x alignment of each column ("start center end ...").
@@ -721,6 +726,24 @@ pub fn apply(st: *Style, name: []const u8, value: []const u8) Result {
                 return P;
             }
         }.f },
+        .{ "spans", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.spans = v;
+                return P;
+            }
+        }.f },
+        .{ "marks", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.marks = v;
+                return P;
+            }
+        }.f },
+        .{ "selection", struct {
+            fn f(s: *Style, v: []const u8) ?Dirty {
+                s.selection = v;
+                return P;
+            }
+        }.f },
         // Widgets 3.
         .{ "transition", struct {
             fn f(s: *Style, v: []const u8) ?Dirty {
@@ -945,6 +968,7 @@ test "every prop name of packages/dvui/Dvui.roc has a parser" {
         .{ "col_sizes", "120 fill fit 20%" }, .{ "shapes", "R 1 2 3 4 @primary" }, .{ "series", "-\ta\t0 1" },
         .{ "gpu", "fractal" },                .{ "a11y", "Save" },                 .{ "caption", "Email" },
         .{ "fit", "cover" },                  .{ "line_height", "1.5" },           .{ "suggest", "a\nb" },
+        .{ "spans", "020" },                  .{ "marks", "0 1 0 0\n" },           .{ "selection", "0 1" },
         .{ "width", "50%" },                  .{ "hover:shadow", "0 2 4 @text" },  .{ "picks", "many" },
     };
     // Widgets 3.

@@ -354,3 +354,14 @@ test "the records of the port of the devices" {
         try testing.expectEqualStrings(case[1], m.text[0..m.len]);
     }
 }
+
+test "a phone says in each block that it starts with touch, and other machines do not" {
+    var d: Devices = .{};
+    try expectEqual(comptime @import("builtin").abi.isAndroid() or @import("builtin").os.tag == .ios, d.touch_first);
+    d.touch_first = true;
+    var b = vsync(&d);
+    try expectEqual(1 << 1 | 1 << 2, b[flags]);
+    d.setFocus(false, 0);
+    b = vsync(&d);
+    try expectEqual(1 << 2, b[flags]);
+}

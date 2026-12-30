@@ -1,12 +1,32 @@
 ## Unreleased
 
+### Games
+
+Games of [rocconstein](https://github.com/Karakatiza666/rocconstein) on Boink.
+
+- `rocco`: `Kit` runs a whole game from one `Kit.Spec`: the canvas, the input, the fixed steps, the picture of `Show`, sounds, rumble, models and asset packs. A turn of `Kit.loop` allocates the new model and nothing else. The parts that a game can do without are fields of the spec, and a game that does not write a field does not have its code. `Held` keeps the large parts of a game that has no `Kit`, so that a turn does not copy them into the model. [README](packages/rocco/README.md)
+- `rocco`: `Kit.rebind` changes the keys of the player, and `Kit.keys`, `listening` and `heard` serve a form for it. `Kit.debug` is a panel with the allocations of each phase, probes and knobs. `Kit.run_without_gpu` steps a game with no GPU. `told` gets the texts of the page (`Frame.tell!`), so a tape starts from the menu. `Show.labels` draws names over heads.
+- `rocco`: a game starts with the small levels of its textures, its loads run side by side, and the large levels follow while it runs. A large level that fails is tried again. `RoccoWorker.close!` stops a physics service.
+- A web page of a game preloads the add-ons of its load and the index of its asset packs.
+- Level files: the package `rocl` reads a `.rocl` file, with an edit that reads only the items that it changes, and makes its Roc module. The plugin `plugins/rocl` does this in a build.
+- The program `rocl` for level files: `rocl check` (also `--json`), `tree`, `diff` by items and their owners, `fmt`, and `eval` for the rows of a level as bytes of the package `save`. It warns of a `turn` before the `at` of a placed prefab. Install it with `roc install rocl URL`.
+- `core.Controls` holds numbers only, and has the gamepads, touches, wheel, key labels and focus of menus. `core` has `Asset`, `Audio`, `Saves`, `TextRaster` and `Facts` on the web, DVUI, Blitz and macOS, and a game loop runs on macOS as on the other hosts.
+- Tapes: `core.Tape` records the frame loop of a web page from its first frame, with the calls of its tasks and the texts of the page. A native program, DVUI, Blitz, macOS, iOS and Android play a tape.
+- `zig build sound-tool` builds `boink-sound`, an Opus encoder for sounds. The asset plugin does not use it yet.
+- An error in the Roc module of a plugin is told at the line of the plugin's file that it names.
+- DVUI: `Dvui.shapes_wire` gives the shapes of a `<canvas>` in a template: `<canvas shapes={Dvui.shapes_wire(shapes)} />`.
+
 ### Fixed
 
+- `.rocl` files: a crash of a constant with a line in its message showed at the definition and not at that line, when roc broke the sentence before the message. An input map had this for each mistake.
+- A task that an item of an `{#each}` over a computed list starts, as `{#each rows(files, picked) as r (r.id)}` with `onclick={|_, ctx| ctx.run!(|io| open!(r.id, io))}`, refreshed only that item after its write, and the other items stayed stale. The same held for an `{#each}` with a pattern. In a page or layout of `routes/` it held for a list with `ctx.at(rows)` in its items. All items now refresh when the write reaches the source of the list.
 - macOS, iOS and Android: `io.when!` did not wake after a write of a handler or a refresh of the frame loop, only after a write of a task. It now wakes after each of them, as on the web.
 - A lambda in a handler that reads the model, as `ctx.at(likes).run!(|io, w| count!(params.id, io, w))` or `n = rows.count_if(|r| r > limit)`, now reads a value that boink takes before the statement. Before, the lambda read the model variable itself. Roc from nightly 12-27 on refuses such code, and a task of an `{#each}` item held the whole model while it waited. In the condition of a `while` such a lambda is the new error WHILE READ.
+- Web: on a busy page, a vsync turn of `App.game` could have an earlier time than the arrival turn before it. Its `gap_ns` then was a huge number, and an app that added it to a clock stopped with "Integer addition overflowed". The time of a turn now never goes back.
 - Plugins: `boink check` refused an app (PLUGIN PATH) when a string in a plugin's module ended with the word `import`, as a page that shows the word in a code sample. `build` and `dev` passed, as their modules do not have that markup.
 - A frame loop on macOS or Android with a GPU slower than the display showed each picture later than the one before. A refresh is now skipped while two command lists wait for the GPU thread.
 - DVUI: a `text_input` or `text_area` with more than 10,000 bytes cut the text at 10,000, and the next edit sent the cut text in `input`, so the app lost the rest. A text of any length now stays whole.
+- On Windows, `boink build` of a site with `.export` did not end after the export program gave the pages: boink waited for the reads of the program before it stopped it. boink now stops the program first. `boink lsp` and the device tools of `boink dev` had the same wait after a time limit.
 - A write of a bind from a node below the top of a recursive snippet in a component did not update the levels above it, and the render law failed.
 - An `{#await}` of a task in a recursive snippet or in a component that renders itself showed, below the top level, the values of the root node or other items, with no error. It is now the error REC PLACE: put the `{#await}` in a component of its own. An `{#await}` of a load is not changed.
 - `boink explain` of a component with a recursive snippet failed with `SCOPE CHECK` ("this is a boink bug").
@@ -21,29 +41,41 @@
 ### Plugins
 
 - The tool `boink-pack` for `needs` of a plugin: the encoders of asset packs (meshes, animations, pictures and bytes), which are in the plugin runner. It needs no program and no hash.
-- `BOINK_PLUGIN_ROC` names the `roc` that builds the plugins, when a plugin does not compile with the Roc of the app. `plugins/markdown-mermaid` needs it for now: see [GUIDE](docs/GUIDE.md#mermaid-diagrams).
+- `BOINK_PLUGIN_ROC` names the `roc` that builds the plugins, when a plugin does not compile with the Roc of the app.
+- The tool `boink-sound` for `needs` of a plugin: it makes small Opus files from WAV, FLAC, MP3 and Ogg Vorbis files. boink downloads it, about 1 MB, at the first sound of an app and checks its hash. Later builds need no network. Without the program the build fails and says where to put it.
+- Native apps have only the parts of the media code that they use. An app with saves or texts has `libboink_media`, 227 KB on x64 Linux in place of 907 KB. The decoders of packs, PNG and JPEG are in `libboink_packs`, for an app that calls `Asset.open!`, and the mixer with the decoders of sounds is in `libboink_audio`, for an app that calls `Audio.open!`. `boink build` puts each library beside the program with its license list (`boink-packs.md`, `boink-audio.md`): ship them with it. There is no `boink-media.md`.
+- core `Audio` plays the Opus sounds of asset packs, and loops them from a point in the middle without a gap. An app has the decoder only when its assets have such a sound: `libboink_opus` on the desktop and the phones, about 130 KB on x64 Linux. A browser uses its own decoder.
 - A plugin can make assets and Roc modules from the bytes of files: `sources` in `configure`, and the hooks `emit`, `needs` (runs of pinned tools, such as an encoder) and `join`. After a change only the batch of the changed file runs again. [GUIDE](docs/GUIDE.md#files-and-modules-from-bytes), recipe [A plugin for assets](docs/RECIPES.md#a-plugin-for-assets).
 - `transform` and `load` can give a Roc module (`kind: Roc`). Before, boink refused it. roc's errors in it are told at the plugin's file.
 - A message of a plugin can be a warning (`severity: Warning`) and can name another file of the app (`file`). A good output has its warnings in `diags`.
 - `configure` gets `env.host`, the system that boink runs on.
-- An app with a `Build.roc` builds on arm64 Linux too, not only on x86_64 Linux. The runner is cross-linked in CI; it is not yet run on an arm64 machine.
+- Mermaid diagrams: a page sets their colors with the CSS custom properties `--mermaid-background`, `-node`, `-border`, `-text`, `-line`, `-label`, `-group` and `-note`, so a diagram can follow a dark theme. With none set, a diagram looks as before. In `Diagram.draw`, an element with a color of the theme has a new `style` attribute. [GUIDE](docs/GUIDE.md#colors-of-a-diagram).
+- Mermaid diagrams are part of `plugins/markdown`, and `plugins/markdown-mermaid` is removed: an app that named it names `plugins/markdown` and `Markdown.plugin`. In every app with the markdown plugin, a `mermaid` fence, which was a code block, is now a diagram, and the error MERMAID when it cannot be drawn. To show the source, give the block another language, such as `text`. `Markdown.plugin_with`, `convert_with` and `Fence` are removed. The plugin runner of every app with the markdown plugin is built with `--opt=dev` and is about 15 MB, and its first build downloads 4.5 MB of packages. [GUIDE](docs/GUIDE.md#mermaid-diagrams).
+- Mermaid diagrams: bar and line charts (`xychart`), `pie`, `gantt` and `timeline` also draw, with the series colors `--mermaid-series-1` to `-8`. [GUIDE](docs/GUIDE.md#mermaid-diagrams).
+- The package `packages/diagram` is now the package [mermaid-diagram](https://github.com/Karakatiza666/mermaid-diagram), which an app names by its URL. A header that names `packages/diagram` by path must name the URL. The module `Diagram` has the same API.
+- The release of `roc-boink-plugin` holds the runner host of each target: x64musl, arm64musl, x64mac, arm64mac and x64win (with `kernel32.lib`). The release check links the runner of each target from the bundle.
+- An app with a `Build.roc` builds on Linux x64 and arm64, macOS x64 and arm64, and Windows x64, not only on x86_64 Linux. CI on Linux links the runner of each target; see `docs/RELEASING.md` for the runs on the other systems.
 - Windows: boink looks for the plugin packages of a URL in roc's package cache on Windows, `%LOCALAPPDATA%\roc\packages` (or `%XDG_CACHE_HOME%\roc\packages`). Before, it looked in `%HOME%\.cache` and said "roc did not download". The message now names the file that it looked for.
 - Windows: the plugin runner starts also when its path is longer than 260 characters (an app in a deep directory). Before, this failed with FileNotFound.
+- CI runs `npm` of `Build.roc` with npm, pnpm, Yarn and bun on Linux x64 and arm64, macOS arm64 and Windows x64 (`docs/RELEASING.md`).
 
 ### Static export
 
-- `Web.export({})` in `Build.roc`: `boink build` writes a complete HTML file for each URL of a web app, and the app starts in the browser on top of it. With `origin` the pages have canonical links and the site has `sitemap.xml`. x86_64 Linux only in this version; not yet tried on a real GitHub Pages host. [GUIDE](docs/GUIDE.md#static-export), recipe [A site on GitHub Pages](docs/RECIPES.md#a-site-on-github-pages), example `examples/export`.
+- `Web.export({})` in `Build.roc`: `boink build` writes a complete HTML file for each URL of a web app, and the app starts in the browser on top of it. With `origin` the pages have canonical links and the site has `sitemap.xml`. Export works on Linux x64 and arm64, macOS x64 and arm64, and Windows x64. CI on Linux links the export program of each target; see `docs/RELEASING.md` for the runs on the other systems. Not yet tried on a real GitHub Pages host. [GUIDE](docs/GUIDE.md#static-export), recipe [A site on GitHub Pages](docs/RECIPES.md#a-site-on-github-pages), example `examples/export`.
 - A page with a parameter gives the values to export as `pages` in its `<script>`. `pages` is now a name that boink knows in a page, also without export: an app that used it there for its own value must rename it. In a page with no parameter it is the warning ROUTE PAGES.
 - Content that no user action can change is in the HTML files only and not in the wasm. There is nothing to mark, and a live component may stand anywhere. The build summary says how much text is in the wasm, and `boink explain` says why for each element.
 - A link gets the file of the next page and swaps it in; the running app and the state of its layouts stay. A URL with no file gets `404.html`, which shows the not-found page.
 - `boink dev` serves the pages of such an app as a host does, with real 404s. An edit of static text reaches the open page with no build.
 - `boink build` of such an app does not run roc when the code is that of the last build. `--no-cache` runs it.
+- The export refuses, on every system and before it writes a file of the site, two URLs whose files differ only in upper and lower case, a name that is both a file and a directory, and a name that Windows cannot hold (EXPORT PAGE). [GUIDE](docs/GUIDE.md#which-pages-get-a-file).
 - New messages: EXPORT SITE, EXPORT HOST, EXPORT PAGE, EXPORT CRASH, EXPORT TEXT, WEB ORIGIN, STATIC SCRIPT.
 - `<boink:head>` holds `<meta>` and `<link>` elements for the `<head>` of a page that is rendered to HTML; `Html.head_of` gives them to a server. Other content is HEAD ELEMENT.
 - A web app without `.export` loads a little more JavaScript: about 400 bytes (gzip) for a routed app, about 200 for one without routes.
 
 ### New
 
+- `rocco`: a large world can come from files. `stream` of `Kit.Spec` has the field `from`: `Kit.workers(lanes!)` for cells that workers make, in place of `lanes!`, or `Kit.land(Vale.land)` for a land that the plugin `assets` of rocconstein baked. `seed` is optional. `Show.height_at` gives the height of the ground, or says that it is not loaded there. The kind 7 of a `Packed` slice has the heights and materials of a land with a bound of the error, `boink-pack` writes it, and a web page loads `packs.heights.wasm` (4.5 KB with Brotli) only at the first such slice.
+- DVUI: `<code_editor>` (`Dvui.code_editor`), an editor for source text with line numbers, colours for parts of the text, marks with a message, a selection that the app reads and sets, indentation with Tab, and undo in the app. Core `Editor` has the types and `Editor.History`, which also serve a `<textarea>` on the web. An app without the element does not contain its code. [TEMPLATES](docs/dvui/TEMPLATES.md#a-code-editor)
 - DVUI: `wrap` on a `text_area`. `wrap="clip"` (`Dvui.wrap(Clip)`) keeps each line whole, and the area scrolls sideways. The CSS `white-space: nowrap` does the same.
 - DVUI: a `text_input` or `text_area` of more than 4096 bytes keeps its layout between frames, so a key costs the lines on the screen and not the whole text.
 - Roc pin: nightly-2026-12-28-23ebd0a (was nightly-2026-12-16-0107675). Programs are smaller (a 3D game by 3 to 14 %) and build faster. Two forms of Roc that 12-16 took are errors now. A lambda cannot read a `var` of the function around it: write `n = $n` before the lambda and read `n` in it. `x->f()` only updates a `var`: call a function on a value with `x |> f()`.

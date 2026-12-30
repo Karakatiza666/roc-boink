@@ -32,7 +32,7 @@ A `<slider>` goes from `min` to `max` in steps of `step`. The `placeholder` of a
 
 The last label reads three fields, so it changes when you use the inputs.
 
-For all elements, see [Templates on DVUI](../../../site/content/dvui/templates.md).
+For all elements, see [DVUI elements](../../../site/content/dvui/templates.md).
 
 ## Try it
 

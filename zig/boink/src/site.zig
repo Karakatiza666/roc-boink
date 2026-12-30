@@ -55,6 +55,7 @@ const pluginm = @import("plugin.zig");
 const stagem = @import("stage.zig");
 const flavor = @import("flavor.zig");
 const hostsm = @import("hosts.zig");
+const mediam = @import("media.zig");
 const exportm = @import("export.zig");
 const sitemapm = @import("sitemap.zig");
 const default_icons = @import("default_icons");
@@ -72,7 +73,7 @@ pub const addon_names = [_][]const u8{ "router", "pointer", "stream", "locks", "
 /// The other files of an add-on in `www/`, `<add-on>.<rest>`. In a site each has the hash of the
 /// `.js` file in its name (`audio.<h>.js`, `audio.<h>.mixer.wasm`), so the add-on can make its URL
 /// from its own.
-pub const addon_parts = [_][]const u8{ "audio.mixer.wasm", "audio.decode.wasm", "packs.decode.wasm", "packs.heights.wasm" };
+pub const addon_parts = [_][]const u8{ "audio.mixer.wasm", "audio.decode.js", "audio.decode.wasm", "audio.opus.js", "audio.opus.wasm", "packs.decode.wasm", "packs.heights.wasm" };
 
 /// The add-ons that only some apps need. A site has such an add-on when its wasm holds one of the
 /// marks. A mark is a text that a module of packages/core sends to the host.
@@ -193,11 +194,7 @@ fn usedComponents(a: Allocator, io: Io, in: Input) ![]const Component {
         if (std.mem.indexOf(u8, in.wasm, mark) == null) continue;
         try out.append(a, .{ .name = try a.dupe(u8, name), .mark = mark, .file = try a.dupe(u8, e.name), .text = try dir.readFileAlloc(io, e.name, a, .limited(16 << 20)) });
     }
-    std.mem.sort(Component, out.items, {}, struct {
-        fn lt(_: void, x: Component, y: Component) bool {
-            return std.mem.lessThan(u8, x.name, y.name);
-        }
-    }.lt);
+    sortm.unique(Component, "name", out.items);
     return out.items;
 }
 
@@ -628,13 +625,20 @@ pub fn make(a: Allocator, io: Io, all: Input) !Made {
     try m.put(try std.fmt.allocPrint(a, "{s}/boot.js", .{boink_dir}), boot, "");
     try m.put(try std.fmt.allocPrint(a, "{s}/{s}", .{ boink_dir, runtime_name }), in.platform.runtime, "");
     try m.put(try std.fmt.allocPrint(a, "{s}/{s}", .{ boink_dir, wasm_name }), in.wasm, "");
+    // devserve.zig serves these folders directly.
+    if (!in.dev and std.mem.indexOf(u8, in.wasm, asset_mark) != null) for (try assetDirs(a, in.app_dir, in.name)) |dir| try putAssets(&m, dir, "");
+    const opus = for (m.files.items) |f| {
+        if (std.mem.startsWith(u8, f.path, assets_dir ++ "/") and std.mem.indexOf(u8, f.data, mediam.opus_mark) != null) break true;
+    } else false;
     for (in.platform.addons, addon_files.items) |ad, name| {
         try m.put(try std.fmt.allocPrint(a, "{s}/{s}", .{ boink_dir, name.text }), ad.text, "");
         const stem = name.text[0 .. name.text.len - ".js".len];
-        for (ad.parts) |p| try m.put(try std.fmt.allocPrint(a, "{s}/{s}.{s}", .{ boink_dir, stem, p.path }), p.data, "");
+        for (ad.parts) |p| {
+            // The decoder of Opus sounds.
+            if (!opus and std.mem.startsWith(u8, p.path, "opus.")) continue;
+            try m.put(try std.fmt.allocPrint(a, "{s}/{s}.{s}", .{ boink_dir, stem, p.path }), p.data, "");
+        }
     }
-    // devserve.zig serves these folders directly.
-    if (!in.dev and std.mem.indexOf(u8, in.wasm, asset_mark) != null) for (try assetDirs(a, in.app_dir, in.name)) |dir| try putAssets(&m, dir, "");
     var hosts_made: hostsm.Out = .{};
     {
         var hashed_files: std.ArrayList([]const u8) = .empty;
@@ -655,11 +659,7 @@ pub fn make(a: Allocator, io: Io, all: Input) !Made {
     }
     for (www.items) |f| try m.put(f.path, f.data, try std.fs.path.join(a, &.{ www_dir, f.path }));
     if (m.errors > 0) return .{ .messages = m.out.items, .errors = m.errors, .sources = try m.watched() };
-    std.mem.sort(File, m.files.items, {}, struct {
-        fn lt(_: void, x: File, y: File) bool {
-            return std.mem.lessThan(u8, x.path, y.path);
-        }
-    }.lt);
+    sortm.unique(File, "path", m.files.items);
     var host_files: std.ArrayList([]const u8) = .empty;
     for (hosts_made.site) |f| try host_files.append(a, f.path);
     const project = try a.alloc(File, hosts_made.project.len);
@@ -1516,7 +1516,8 @@ pub fn loadPlatform(a: Allocator, io: Io, env: *const std.process.Environ.Map, a
         var parts: std.ArrayList(File) = .empty;
         for (addon_parts) |part| {
             if (!std.mem.startsWith(u8, part, name) or part[name.len] != '.') continue;
-            const data = Io.Dir.cwd().readFileAlloc(io, try std.fs.path.join(a, &.{ www, part }), a, .limited(16 << 20)) catch continue;
+            const is_script = std.mem.endsWith(u8, part, ".js");
+            const data = (if (is_script) try readJs(a, io, www, part, repo) else Io.Dir.cwd().readFileAlloc(io, try std.fs.path.join(a, &.{ www, part }), a, .limited(16 << 20)) catch null) orelse continue;
             try parts.append(a, .{ .path = part[name.len + 1 ..], .data = data });
         }
         try ads.append(a, .{ .name = name, .text = text, .parts = parts.items });
@@ -1971,6 +1972,16 @@ test "site: the folder assets/ and the assets of plugins, for an app of core Ass
     try std.testing.expectEqualStrings("assets/img/b.png", fileOf(made.files, "assets/img/b.png"));
     try std.testing.expect(std.mem.indexOf(u8, try listOf(a, made.files), "assets/c.pack\n") != null);
     try std.testing.expect(std.mem.indexOf(u8, try listOf(a, made.files), "hidden") == null);
+
+    // The decoder of Opus sounds is there when an asset has one.
+    in.platform.addons = &.{.{ .name = "audio", .text = "export function audio() {}\n", .parts = &.{ .{ .path = "mixer.wasm", .data = "mix" }, .{ .path = "opus.js", .data = "js" }, .{ .path = "opus.wasm", .data = "wasm" } } }};
+    in.wasm = "boink:core.Asset.open! boink:core.Audio.open!";
+    for ([_]struct { []const u8, usize }{ .{ "pack" ++ mediam.opus_mark, 2 }, .{ "pack", 0 } }) |case| {
+        try tmp.dir.writeFile(io, .{ .sub_path = try std.fmt.allocPrint(a, "{s}/c.pack", .{made_dir}), .data = case[0] });
+        const list = try listOf(a, (try make(a, io, in)).files);
+        try std.testing.expectEqual(case[1], std.mem.count(u8, list, ".opus."));
+        try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, list, ".mixer.wasm"));
+    }
 
     try tmp.dir.writeFile(io, .{ .sub_path = "www/assets/a.ogg", .data = "other" });
     const clash = try make(a, io, in);

@@ -2,7 +2,7 @@
 # file or change the transcript of tests/macos/devices. Run by hand, about 1 minute for each app mutant:
 #   zig build macos-linux-test -Dmacos-only=devices
 #   python3 -I tests/macos/devices_mutants.py ZIG APP.a libboink_media.so [PART_OF_A_NAME]
-# APP.a: `boink build --target=x64glibc --opt=speed` of the app. Exits 1 when a mutant survives, does not
+# APP.a: `boink build --target=x64glibc --opt=speed` of the app. The library has libboink_audio.so beside it. Exits 1 when a mutant survives, does not
 # apply or does not compile.
 import difflib, os, re, shutil, subprocess, sys, tempfile
 
@@ -53,12 +53,13 @@ def edit(path, old, new):
 def modules(engine):
     """The modules of the Linux test host, with ENGINE for its files."""
     t = ["-target", "x86_64-linux-gnu", "-mcpu", "baseline", "-Odebug"]
-    names = ["boink_engine", "sched", "store", "anim_spec", "jobs", "gpu_api", "gpu_commands", "host_frame", "media_api", "text_sheet"]
+    names = ["boink_engine", "sched", "store", "anim_spec", "jobs", "gpu_api", "gpu_commands", "host_frame", "media_api", "text_sheet", "host_tape"]
     paths = {
         "boink_engine": "hostlib/engine/root.zig", "sched": "platforms/dvui/host/sched.zig", "store": "hostlib/store.zig",
         "anim_spec": "hostlib/anim/spec.zig", "jobs": "hostlib/jobs/jobs.zig", "gpu_api": "hostlib/gpu/api.zig",
         "gpu_commands": "hostlib/gpu/commands.zig", "host_frame": "hostlib/frame/root.zig", "media_api": "hostlib/media/api.zig",
         "text_sheet": "platforms/dvui/host/text_sheet.zig",
+        "host_tape": "hostlib/tape/tape.zig",
     }
     out = t + [x for n in names for x in ("--dep", n)] + [f"-Mroot={engine}linux_host.zig"]
     for n in names:
