@@ -42,6 +42,7 @@
 //!   zig build macos-linux-spec  the specs of examples/macos/*/specs on it (scripts/spec-macos.sh)
 //!   zig build android-archive  examples/android/counter as the x64glibc and arm64glibc app archives, checked (A3)
 //!   zig build android-engine, android-engine-test  the Android engine adapter (staged macOS adapter, A4) and its tests
+//!   zig build android-linux       the Linux test host of the Android platform (`boink test --host=android`)
 //!   zig build android-linux-test  the Android template apps on the recording sink (tests/android/), parity with tests/macos/
 //!   zig build dev-android         `boink dev` on an Android app with a fake adb (scripts/dev-android.sh)
 //!   zig build dev-ios             `boink dev` on an iOS app with a fake simctl (scripts/dev-ios.sh linux)
@@ -1717,6 +1718,8 @@ fn addIosCore(b: *std.Build) void {
 //   zig build android-engine-test  the Fake replay of the staged adapter (adapter_test.zig), the
 //                                  header layout (header_test.zig), the ELF symbol check of both
 //                                  archives (elf_check.zig)
+//   zig build android-linux        zig-out/android-linux/libhost.a: the recording sink, the spec
+//                                  host of `boink test --host=android`
 //   zig build android-linux-test   examples/android/{counter,controls,rows,fade,motion,tasks,search,fetch} and
 //                                  tests/android/lazy_tpl on the recording sink against tests/android/<app>.out
 //                                  (-Dandroid-update writes them, -Dandroid-only=NAME), then
@@ -2141,6 +2144,10 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
     }) });
     addJobs(b, host.root_module);
     addAndroidGpu(b, host.root_module);
+    // The spec host of `boink test --host=android` (zig/boink/src/spectest.zig): the macOS Linux
+    // test host's spec mode with the Android root.
+    const install = b.addInstallFileWithDir(host.getEmittedBin(), .{ .custom = "android-linux" }, "libhost.a");
+    b.step("android-linux", "Build the Linux test host of the Android platform (the macOS recording sink with the Android engine root) into zig-out/android-linux/libhost.a").dependOn(&install.step);
     const step = b.step("android-linux-test", "Build examples/android/{counter,controls,rows,fade,motion,tasks,search,fetch,persist,net}, tests/android/lazy_tpl and tests/spec/loads_l3/android.roc for x64glibc, run them on the Android recording sink, compare with tests/android/<app>.out and with the macOS twin's transcript (tests/android/parity.py)");
     // `twin`: the transcript of tests/macos that the op stream must match (rules: <app>.parity).
     // `app`: an L3 app at that path, with `module` the .roc module beside it.

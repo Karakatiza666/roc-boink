@@ -3411,7 +3411,7 @@ boink test --specs-only --bless  # write the golden NAME.verdict beside each spe
 
 | Option | Meaning |
 |---|---|
-| `--host=H` | The host of the specs. Without it, the host of the app's platform: `native` for a web app (TestHost, with no browser), `blitz`, `dvui` or `macos`. `web` runs a web app in headless Chromium; `blitz` and `dvui` run the app on the spec driver of that platform, with no window; `macos` runs it on the test host of the macOS platform. `android` and `ios` come in a later version |
+| `--host=H` | The host of the specs. Without it, the host of the app's platform: `native` for a web app (TestHost, with no browser), `blitz`, `dvui`, `macos` or `android`. `web` runs a web app in headless Chromium; `blitz` and `dvui` run the app on the spec driver of that platform, with no window; `macos` and `android` run it on the test host of that platform. `ios` comes in a later version |
 | `--flavor=F` | `web` only: the build that the specs run on. `check` (the default: `expect-law` and the other check steps work) or `release` |
 | `--install-browser` | `web` only: download the browser of the web specs into the cache of boink, then stop |
 | `--spec=GLOB` | Only the specs whose file name matches. `*` is any text, `?` is one character |
@@ -3426,7 +3426,7 @@ boink test --specs-only --bless  # write the golden NAME.verdict beside each spe
 | 1 | An `expect`, the server check or a spec fails. A failed `roc test` or server check stops the command before the specs |
 | 2 | A bad command line, a host that cannot run here, or no spec that matches `--spec` |
 
-Every template of `boink new` has a spec in `specs/`: the counter has `specs/counter.scm`, the routed templates (`--routes`) have `specs/routes.scm`, and the server-rendered one (`--ssr`) has `specs/home.scm`. `boink test` runs it on the host of the app's platform (the native host for a web app), so a new web, Blitz, DVUI or macOS app passes at once. Android and iOS have no spec host yet: use `--no-specs`. Its spec names no app: the app is the one of the app directory.
+Every template of `boink new` has a spec in `specs/`: the counter has `specs/counter.scm`, the routed templates (`--routes`) have `specs/routes.scm`, and the server-rendered one (`--ssr`) has `specs/home.scm`. `boink test` runs it on the host of the app's platform (the native host for a web app), so a new web, Blitz, DVUI, macOS or Android app passes at once. iOS has no spec host yet: use `--no-specs`. Its spec names no app: the app is the one of the app directory.
 
 A spec, `specs/counter.scm`, for the counter of `boink new`:
 
@@ -3451,7 +3451,7 @@ specs (native): 1 of 1 passed
 
 | Rule | Detail |
 |---|---|
-| The app | A spec with no `(app ...)` tests the app under test. `(app "PATH")` is a path from the app directory. `(app "dvui.roc" dvui)` and `(app "x.roc" macos)` name the app of the DVUI and macOS hosts. Each host takes the `(app ...)` of its own kind, else the app under test |
+| The app | A spec with no `(app ...)` tests the app under test. `(app "PATH")` is a path from the app directory. `(app "dvui.roc" dvui)`, `(app "x.roc" macos)` and `(app "y.roc" android)` name the app of the DVUI, macOS and Android hosts. Each host takes the `(app ...)` of its own kind, else the app under test |
 | Goldens | Optional. When `NAME.verdict` is beside `NAME.scm`, the lines of the run must be equal to it (the reason after ` # ` and the `react` lines are not compared). Without a golden, the spec passes when all its steps pass |
 | A host golden | A host that refuses a step, or that has other steps in an `(only ...)` block, has its golden in `NAME.<host>.verdict`. `--bless` writes it there |
 | No silent skip | A host that cannot run a step of the spec gives one `error` line for the whole spec, and the spec fails (unless its golden holds that line). A spec whose `(hosts ...)` does not name the host gives one `skip` line and passes |
@@ -3489,6 +3489,21 @@ specs (native): 1 of 1 passed
 | What it does not run | `test-id` locators, checks of a served page, `wait` and `until`, `expect-react` | The same |
 
 On a Mac the test host replaces the host library of the checkout's macOS platform. Run `scripts/macos.sh host` before you build the app for use.
+
+### The Android host
+
+`boink test --host=android` builds the app for x64glibc and links it with the Linux test host of the Android platform: the engine of the Android platform with the recording sink of the macOS Linux test host. There is no device, no emulator and no Kotlin host.
+
+| Item | Detail |
+|---|---|
+| Where it runs | x86_64 Linux |
+| Which apps | Apps on the Android platform of a Boink checkout |
+| What it needs | zig (`zig build android-linux` builds the host) |
+| Its files | `.boink/test/android/` in the app directory |
+| Time limit | 60 s for each spec |
+| What it does not run | The steps that the macOS host does not run (`test-id` locators, checks of a served page, `wait` and `until`, `expect-react`), `:kind touch` and `long-press` (its pointer is a mouse or a pen), `expect-appkit` |
+
+Use `(only android ...)` for steps that only this host runs.
 
 A release bundle of a platform has no spec host yet: an app that names one can use only `--no-specs`.
 

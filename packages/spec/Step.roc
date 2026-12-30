@@ -225,7 +225,13 @@ Step := [
 	## The runners (docs/BOINK_SPECS.md 1). `Dvui` is the DVUI spec driver on the
 	## engine, `DvuiWalk` the same driver on the DVUI walk (DVUI's testing
 	## backend: real widgets, synthetic input; docs/BOINK_SPECS.md 6.4).
-	Host : [Native, Web, Blitz, Dvui, DvuiWalk, Macos]
+	## `Android` is the Linux test host of the Android platform: the macOS
+	## test host's spec mode with the Android engine root.
+	Host : [Native, Web, Blitz, Dvui, DvuiWalk, Macos, Android]
+
+	## The host names, for the messages that list them.
+	host_list : Str
+	host_list = "native, web, blitz, dvui, dvui-walk, macos or android"
 
 	## The setup of a spec. `App` names the app and its view vocabulary.
 	## `Page` is the path of the page the web runner opens on the run's base URL
@@ -237,7 +243,7 @@ Step := [
 	## and ignore it.
 	## `Storage` seeds the spec-local store before the app starts (`local-storage`,
 	## `session-storage`); `File` is a file the `files` and `drop` steps pick by name.
-	Setup : [App({ path : Str, view : [Html, Dvui, Macos] }), Args(Str), Seed(U64), InitialLocation(Str), File({ name : Str, mime : Str, text : Str }), Storage({ area : [Local, Session], key : Str, value : Str }), Page(Str), Hosts(List(Host)), Bare, Folder({ name : Str, files : List({ path : Str, text : Str }) })]
+	Setup : [App({ path : Str, view : [Html, Dvui, Macos, Android] }), Args(Str), Seed(U64), InitialLocation(Str), File({ name : Str, mime : Str, text : Str }), Storage({ area : [Local, Session], key : Str, value : Str }), Page(Str), Hosts(List(Host)), Bare, Folder({ name : Str, files : List({ path : Str, text : Str }) })]
 
 	## A step, the hosts of its `only` block (empty: a core step) and where
 	## it was written.
@@ -351,6 +357,7 @@ Step := [
 					n = match other {
 						App({ view: Dvui, .. }) => "app (dvui)"
 						App({ view: Macos, .. }) => "app (macos)"
+						App({ view: Android, .. }) => "app (android)"
 						_ => Step.setup_name(other)
 					}
 					if $seen.contains(n) {
@@ -402,7 +409,7 @@ Step := [
 				while $i < rest.len() {
 					match Scm.arg(rest, $i) {
 						Sym(h, hpos) => {
-							host = Step.host_of(h) ? |_| { pos: hpos, message: "unknown host ${h}; a host is native, web, blitz, dvui, dvui-walk or macos" }
+							host = Step.host_of(h) ? |_| { pos: hpos, message: "unknown host ${h}; a host is ${Step.host_list}" }
 							if $hosts.contains(host) {
 								return Err({ pos: hpos, message: "host ${h} is named twice" })
 							}
@@ -413,7 +420,7 @@ Step := [
 					}
 				}
 				if $hosts.is_empty() {
-					return Err({ pos, message: "only names at least one host: native, web, blitz, dvui, dvui-walk or macos" })
+					return Err({ pos, message: "only names at least one host: ${Step.host_list}" })
 				}
 				sub = rest.drop_first($i)
 				if sub.is_empty() {
@@ -442,6 +449,7 @@ Step := [
 			"blitz" => Ok(Blitz)
 			"dvui" => Ok(Dvui)
 			"macos" => Ok(Macos)
+			"android" => Ok(Android)
 			"dvui-walk" => Ok(DvuiWalk)
 			_ => Err(NotAHost)
 		}
@@ -454,6 +462,7 @@ Step := [
 			Blitz => "blitz"
 			Dvui => "dvui"
 			Macos => "macos"
+			Android => "android"
 			DvuiWalk => "dvui-walk"
 		}
 
@@ -501,13 +510,14 @@ Step := [
 		)
 
 	## The view vocabulary of a runner's app: DVUI (on the engine and on the
-	## walk) runs `window`, `row`, `button`...; macOS its own vocabulary; the other
-	## runners run HTML.
-	view_of : Host -> [Html, Dvui, Macos]
+	## walk) runs `window`, `row`, `button`...; macOS and Android their own
+	## vocabularies; the other runners run HTML.
+	view_of : Host -> [Html, Dvui, Macos, Android]
 	view_of = |host|
 		match host {
 			Dvui | DvuiWalk => Dvui
 			Macos => Macos
+			Android => Android
 			_ => Html
 		}
 
@@ -531,6 +541,8 @@ Step := [
 						"the ${Step.host_name(host)} runner needs an app of the dvui vocabulary: (setup (app \"PATH.roc\" dvui))"
 					} else if want == Macos {
 						"the macos runner needs an app of the macos vocabulary: (setup (app \"PATH.roc\" macos))"
+					} else if want == Android {
+						"the android runner needs an app of the android vocabulary: (setup (app \"PATH.roc\" android))"
 					} else {
 						"the ${Step.host_name(host)} runner needs an html app: (setup (app \"PATH.roc\"))"
 					},
@@ -618,7 +630,7 @@ Step := [
 	refusal : Step, Host -> Try(Str, [Runs])
 	refusal = |step, host|
 		match (host, step) {
-			(Native, s) | (Web, s) | (Blitz, s) | (Dvui, s) | (DvuiWalk, s) if Step.test_host_step(s) => Ok("the recording test host of the macOS runner reads it")
+			(Native, s) | (Web, s) | (Blitz, s) | (Dvui, s) | (DvuiWalk, s) if Step.test_host_step(s) => Ok("the recording test hosts of the macOS and Android runners read it")
 			# SP5, F10: the web runner answers a request from its stub in the page (test-http.js); a stub of
 			# chunks answers a transfer's reads (Io kinds 105 to 109, stream.js) chunk by chunk.
 			(Web, ExpectAllocs(_)) => Ok("allocation limits come with SP5")
@@ -667,6 +679,15 @@ Step := [
 			(Macos, Ime(Enable)) | (Macos, Ime(Disable)) => Ok("a Mac text field always takes the input method: the macOS runner has no ime enable or disable")
 			(Macos, ExpectReact(_)) => Ok("the macOS runner reads no reactivity counters yet (RT1b: native, web, blitz, dvui and dvui-walk)")
 			(Macos, s) if !Step.macos_runs(s) => Ok("the macOS runner does not read it")
+			# The Android runner is the Linux test host of the macOS runner with the Android
+			# engine root (platforms/android/engine/linux_host.zig), so it reads the same steps,
+			# but the AppKit counts. Its pointer is a mouse or a pen, as on the Linux test host.
+			(Android, LongPress(_, _)) => Ok("the Android test host sends a mouse and a pen only, so it has no finger to hold; the native runner runs it")
+			(Android, s) if Step.touch_option(s) => Ok("the Android test host sends a mouse and a pen only (:kind mouse|pen); the native runner runs :kind touch")
+			(Android, Press({ code, composing, altgraph, .. })) if code != "" or composing or altgraph => Ok("the Android test host presses a chord at the shortcuts (a declared <shortcut>); :code, :composing and :altgraph are options of the key events of the web, Blitz and spec runners")
+			(Android, ExpectReact(_)) => Ok("the Android test host reads no reactivity counters yet (RT1b: native, web, blitz, dvui and dvui-walk)")
+			(Android, ExpectAppKit(_)) => Ok("a count of AppKit views: the macOS runner reads it")
+			(Android, s) if !Step.macos_runs(s) => Ok("the Android test host does not read it")
 			(DvuiWalk, s) if !Step.dvui_walk_runs(s) => Ok(Step.not_yet(s, "DVUI walk"))
 			_ => Err(Runs)
 		}
@@ -1776,7 +1797,7 @@ Step := [
 				F(sx) => Scm.symbol(sx, "a host")?
 				T(t) => t.text
 			}
-			host = Step.host_of(h) ? |_| Scm.bad(Step.sx_of(i), "unknown host ${h}; a host is native, web, blitz, dvui or dvui-walk")
+			host = Step.host_of(h) ? |_| Scm.bad(Step.sx_of(i), "unknown host ${h}; a host is ${Step.host_list}")
 			if $out.contains(host) {
 				return Err(Scm.bad(Step.sx_of(i), "host ${h} is named twice"))
 			}
@@ -3132,7 +3153,7 @@ Step := [
 			arity: Between(1, 2),
 			parse: |c| {
 				(path, c1) = Step.name_text(c, "the app's path")?
-				(view, c2) = if (Step.has_more(c1)) Step.choice(c1, "view", [("html", Html), ("dvui", Dvui), ("macos", Macos)])? else (Html, c1)
+				(view, c2) = if (Step.has_more(c1)) Step.choice(c1, "view", [("html", Html), ("dvui", Dvui), ("macos", Macos), ("android", Android)])? else (Html, c1)
 				Ok((App({ path, view }), c2))
 			},
 		},
@@ -3409,7 +3430,7 @@ expect problem_of("(test \"t\" (steps (click (button \"+\"))))") == "1:25: unkno
 expect problem_of("(test \"t\" (steps (click (role button))))") == "1:25: a role locator is (role ROLE :name \"NAME\"), optionally with :nth K"
 expect problem_of("(test \"t\" (steps\n  (labels)))") == "2:3: labels is a host step; put it in (only HOST ...)"
 expect problem_of("(test \"t\" (steps (expect-rows (css \"list\") 5)))") == "1:18: expect-rows is a host step; put it in (only HOST ...)"
-expect problem_of("(test \"t\" (steps (only mac (labels))))") == "1:24: unknown host mac; a host is native, web, blitz, dvui, dvui-walk or macos"
+expect problem_of("(test \"t\" (steps (only mac (labels))))") == "1:24: unknown host mac; a host is native, web, blitz, dvui, dvui-walk, macos or android"
 expect problem_of("(test \"t\" (steps (only web (only dvui (labels)))))") == "1:28: only blocks do not nest"
 expect problem_of("(test \"t\" (steps (until 3000 (click (label \"a\")))))") == "1:30: until repeats a check (an expect- step), got click"
 expect problem_of("(test \"t\" (setup (args \"a\")))") == "1:1: the test has no (steps ...) section"
@@ -3580,7 +3601,7 @@ expect problem_of("(test \"s\" (steps (expect-status \"items\" 200)))") == "1:33
 expect problem_of("(test \"s\" (steps (expect-status \"/\" 99)))") == "1:37: an HTTP status is 100 to 999"
 expect problem_of("(test \"s\" (steps (expect-body-has \"/\" \"\")))") == "1:39: the text must not be empty"
 expect problem_of("(test \"s\" (setup (hosts web web)) (steps (expect-law)))") == "1:29: host web is named twice"
-expect problem_of("(test \"s\" (setup (hosts browser)) (steps (expect-law)))") == "1:25: unknown host browser; a host is native, web, blitz, dvui or dvui-walk"
+expect problem_of("(test \"s\" (setup (hosts browser)) (steps (expect-law)))") == "1:25: unknown host browser; a host is native, web, blitz, dvui, dvui-walk, macos or android"
 
 ## `bare` (docs/BOINK_SPECS.md 6.11): no arguments, once, and not with a served page.
 expect {
@@ -3770,5 +3791,41 @@ expect problem_of("(test \"t\" (setup (folder \"p\" (\"../a\" \"x\"))) (steps (e
 
 expect {
 	spec = Step.parse("(test \"t\" (steps (host-event \"quit\" \"\")))") ?? { name: "", setup: [], steps: [] }
-	Step.for_host(spec, Native).map_err(Scm.describe) == Err("1:18: host-event does not run on native: the recording test host of the macOS runner reads it; put it in (only ...) for the other hosts")
+	Step.for_host(spec, Native).map_err(Scm.describe) == Err("1:18: host-event does not run on native: the recording test hosts of the macOS and Android runners read it; put it in (only ...) for the other hosts")
+}
+
+## The Android runner (WT-T5) is the Linux test host of the macOS runner with the Android engine
+## root: it reads the macOS runner's steps and its own `only android` blocks.
+expect Step.host_of("android") == Ok(Android) and Step.host_name(Android) == "android"
+
+expect android_steps("(expect-visible (text \"0\")) (click (role button :name \"+\")) (expect-text (css \"text\") \"1\") (expect-law)") == Ok(4)
+
+expect android_steps("(only android (host-answer \"share\" \"ok\")) (only macos (expect-appkit makeView 1 40))") == Ok(1)
+
+## It refuses a finger, the AppKit counts, real time, the reactivity counters and key options.
+expect android_steps("(click (css \"#a\") :kind touch)") == Err("1:18: click does not run on android: the Android test host sends a mouse and a pen only (:kind mouse|pen); the native runner runs :kind touch; put it in (only ...) for the other hosts")
+
+expect android_steps("(long-press (css \"#a\"))") == Err("1:18: long-press does not run on android: the Android test host sends a mouse and a pen only, so it has no finger to hold; the native runner runs it; put it in (only ...) for the other hosts")
+
+expect android_steps("(only android (expect-appkit makeView 1 40))") == Err("1:32: expect-appkit does not run on android: a count of AppKit views: the macOS runner reads it")
+
+expect android_steps("(wait 10)") == Err("1:18: wait does not run on android: the Android test host does not read it; put it in (only ...) for the other hosts")
+
+expect android_steps("(expect-react \"x\")") == Err("1:18: expect-react does not run on android: the Android test host reads no reactivity counters yet (RT1b: native, web, blitz, dvui and dvui-walk); put it in (only ...) for the other hosts")
+
+expect android_steps("(press \"S\" :code \"KeyS\")").map_err(|e| e.starts_with("1:18: press does not run on android: the Android test host presses a chord")) == Err(Bool.True)
+
+## An Android app is named with the view `android`; the other runners do not take it.
+expect {
+	parsed = Step.parse("(test \"a\" (setup (app \"m.roc\" android)) (steps (expect-law)))") ?? { name: "", setup: [], steps: [] }
+	Step.app_for(parsed, Android) == Ok("m.roc") and Step.app_for(parsed, Macos).is_err() and Step.app_for(parsed, Native).is_err()
+}
+
+expect problem_of("(test \"a\" (setup (app \"m.roc\" android) (app \"n.roc\" android)) (steps (expect-law)))") == "1:40: app (android) is given more than once"
+
+## The number of steps the Android runner reads in a spec of the steps `body`, or its refusal.
+android_steps : Str -> Try(U64, Str)
+android_steps = |body| {
+	spec = Step.parse("(test \"a\" (steps ${body}))").map_err(|p| "does not parse: ${Scm.describe(p)}")?
+	Step.for_host(spec, Android).map_ok(|ps| ps.len()).map_err(Scm.describe)
 }

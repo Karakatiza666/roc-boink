@@ -1,6 +1,6 @@
 # Print the canonical step lines of `.scm` specs (docs/BOINK_SPECS.md 4).
 #
-#   emit [--host native|web|blitz|dvui|dvui-walk|macos] [--driver [--app PATH]] [--out DIR] FILE.scm...
+#   emit [--host native|web|blitz|dvui|dvui-walk|macos|android] [--driver [--app PATH]] [--out DIR] FILE.scm...
 #
 # Without --host: every step, `only` blocks as `only HOST...` prefixes.
 # With --host: the lines that runner reads (core steps and its own `only`
@@ -32,7 +32,7 @@ import spec.Step
 import spec.Emit
 
 usage : Str
-usage = "usage: emit [--host native|web|blitz|dvui|dvui-walk|macos] [--driver [--app PATH]] [--out DIR] FILE.scm..."
+usage = "usage: emit [--host native|web|blitz|dvui|dvui-walk|macos|android] [--driver [--app PATH]] [--out DIR] FILE.scm..."
 
 main! = |raw_args| {
 	var $host = Err(All)
