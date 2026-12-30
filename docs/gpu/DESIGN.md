@@ -901,7 +901,7 @@ Nothing outlives its owner, and every running task is reachable from a mounted b
 | 180 to 188 | notification post, cancel, permission; reveal, Quick Look, open a handle; print the window, PDF of an element; announce (design 0010; `Io.restrict` group `desktop`) | | 3 until a host has the service | |
 | 190 to 198 | folder pick, list, open in folder, write in folder, delete or make in folder, remember, recall, forget, make an app file (group `files`) | | 3 until a host has the service | |
 | 200 | the region (always allowed) | | 3 until a host has the service | |
-| 210 to 213 | TCP connect, read, write, close (group `net`) | | 3 until a host has the service | |
+| 210 to 213 | TCP connect, read, write, close (group `net`) | | macOS; 3 on the other hosts | |
 | 220 to 226 | SQLite open, exec, query, next page, begin, end, close (group `files`) | | 3 until a host has the service | |
 | 230 | JS effect call (core `Js.Call.ask!`) | `text` `boink:core.Js\tMODULE.NAME\nJSON`, the input as JSON | 200 `text` the answer JSON (empty reads as `{}`); 2 canceled; 3 not here (`text`); 4 a freed handle (`text`); 5 no module or export; 6 `text` the failure JSON (`fx.fail`); 7 `text` the thrown message; 9 `text` the answer has no JSON form | yes |
 | 231 | free a JS handle (`Js.free!`) | `num` the handle | 200; 4 no such handle | no |

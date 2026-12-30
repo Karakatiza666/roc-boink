@@ -32,17 +32,26 @@ const HOST_CALLBACKS = [_][]const u8{ "boink_host_fatal", "boink_host_log", "boi
 /// the loader of `libboink_gpu.dylib` (`dlopen`, `dlsym`) and the answer wait; for random
 /// bytes (kind 4): `arc4random_buf`; for folders (kinds 190 to 198): `realpath`.
 const LIBSYSTEM = [_][]const u8{
-    "malloc",            "free",                 "realloc",                   "memcpy",         "memmove",            "memset",               "bzero",             "__stack_chk_fail",          "__stack_chk_guard",
-    "mmap",              "mprotect",             "madvise",                   "munmap",         "__error",            "sigaction",            "sigaltstack",       "write",                     "_exit",
-    "clock_gettime",     "_tlv_bootstrap",       "pthread_create",            "pthread_detach", "pthread_mutex_lock", "pthread_mutex_unlock", "pthread_cond_wait", "pthread_cond_timedwait",    "pthread_cond_signal",
-    "pthread_attr_init", "pthread_attr_destroy", "pthread_attr_setstacksize", "pthread_kill",   "pthread_self",       "sysconf",              "getenv",            "open",                      "pread",
-    "close",             "flock",                "mkdir",                     "fopen",          "fwrite",             "fclose",               "memset_pattern16",  "pthread_cond_broadcast",    "dlopen",
-    "dlsym",             "arc4random_buf",       "realpath",
+    "malloc",                  "free",                  "realloc",                              "memcpy",                            "memmove",                          "memset",                                "bzero",                                  "__stack_chk_fail",                 "__stack_chk_guard",
+    "mmap",                    "mprotect",              "madvise",                              "munmap",                            "__error",                          "sigaction",                             "sigaltstack",                            "write",                            "_exit",
+    "clock_gettime",           "_tlv_bootstrap",        "pthread_create",                       "pthread_detach",                    "pthread_mutex_lock",               "pthread_mutex_unlock",                  "pthread_cond_wait",                      "pthread_cond_timedwait",           "pthread_cond_signal",
+    "pthread_attr_init",       "pthread_attr_destroy",  "pthread_attr_setstacksize",            "pthread_kill",                      "pthread_self",                     "sysconf",                               "getenv",                                 "open",                             "pread",
+    "close",                   "flock",                 "mkdir",                                "fopen",                             "fwrite",                           "fclose",                                "memset_pattern16",                       "pthread_cond_broadcast",           "dlopen",
+    "dlsym",                   "arc4random_buf",        "realpath",
     // The IO pool (hostlib/io, design 0010): files, picked-file reads and child processes.
-                     "__divti3",       "__getdirentries64",  "__ulock_wait2",        "__ulock_wake",      "chdir",                     "close$NOCANCEL",
-    "dup2",              "environ",              "execve",                    "faccessat",      "fcntl",              "fork",                 "fstatat",           "fsync",                     "getpid",
-    "getrlimit",         "kill",                 "mkdirat",                   "nanosleep",      "openat",             "pipe",                 "poll",              "pthread_attr_setguardsize", "pthread_join",
-    "read",              "renameat",             "setpgid",                   "unlinkat",       "wait4",
+                                "__divti3",                          "__getdirentries64",                "__ulock_wait2",                         "__ulock_wake",                           "chdir",                            "close$NOCANCEL",
+    "dup2",                    "environ",               "execve",                               "faccessat",                         "fcntl",                            "fork",                                  "fstatat",                                "fsync",                            "getpid",
+    "getrlimit",               "kill",                  "mkdirat",                              "nanosleep",                         "openat",                           "pipe",                                  "poll",                                   "pthread_attr_setguardsize",        "pthread_join",
+    "read",                    "renameat",              "setpgid",                              "unlinkat",                          "wait4",
+    // TCP and TLS (hostlib/net, design 0010): sockets, and what `std.Io.Threaded` of its DNS and
+    // connect links.
+                               "_NSGetExecutablePath",                  "accept",                                 "bind",                             "clock_getres",
+    "connect",                 "fchdir",                "fchmod",                               "fchmodat",                          "fchown",                           "fcopyfile",                             "freeaddrinfo",                           "fstat",                            "ftruncate",
+    "futimens",                "getaddrinfo",           "getcwd",                               "getsockname",                       "if_nametoindex",                   "ioctl",                                 "isatty",                                 "linkat",                           "listen",
+    "lseek",                   "posix_spawn",           "posix_spawn_file_actions_addchdir_np", "posix_spawn_file_actions_addclose", "posix_spawn_file_actions_adddup2", "posix_spawn_file_actions_addfchdir_np", "posix_spawn_file_actions_addinherit_np", "posix_spawn_file_actions_destroy", "posix_spawn_file_actions_init",
+    "posix_spawnattr_destroy", "posix_spawnattr_init",  "posix_spawnattr_setflags",             "posix_spawnattr_setpgroup",         "preadv",                           "pthread_threadid_np",                   "pwrite",                                 "pwritev",                          "readlinkat",
+    "readv",                   "realpath$DARWIN_EXTSN", "recvfrom",                             "recvmsg",                           "renameatx_np",                     "sendfile",                              "sendmsg",                                "sendto",                           "setsockopt",
+    "shutdown",                "sigemptyset",           "socket",                               "socketpair",                        "symlinkat",                        "sysctlbyname",                          "utimensat",                              "writev",
 };
 /// Defined by the library.
 const DEFINED = [_][]const u8{

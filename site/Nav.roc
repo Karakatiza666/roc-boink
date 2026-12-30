@@ -34,11 +34,11 @@ Nav :: {}.{
 	## on one line. An id in `without` that is no shared page stops the build.
 	platforms : List(Platform)
 	platforms = [
-		{ slug: "web", name: "Web", covers: "WASM apps, server rendering and static hosting.", without: ["boink/notifications", "boink/sqlite"] },
-		{ slug: "blitz", name: "Blitz", covers: "HTML and CSS views in native windows.", without: ["boink/notifications", "boink/sqlite", "boink/files"] },
-		{ slug: "dvui", name: "DVUI", covers: "GPU-drawn desktop apps with native widgets.", without: ["boink/notifications", "boink/style", "boink/files"] },
+		{ slug: "web", name: "Web", covers: "WASM apps, server rendering and static hosting.", without: ["boink/notifications", "boink/sqlite", "boink/tcp"] },
+		{ slug: "blitz", name: "Blitz", covers: "HTML and CSS views in native windows.", without: ["boink/notifications", "boink/sqlite", "boink/files", "boink/tcp"] },
+		{ slug: "dvui", name: "DVUI", covers: "GPU-drawn desktop apps with native widgets.", without: ["boink/notifications", "boink/style", "boink/files", "boink/tcp"] },
 		{ slug: "macos", name: "MacOS", covers: "Native AppKit apps written as templates.", without: ["boink/class", "boink/style", "boink/boink-window", "boink/boink-frame", "boink/boink-leave", "boink/games", "boink/keys"] },
-		{ slug: "mobile", name: "Mobile", covers: "Android and iOS apps with native elements.", without: ["boink/notifications", "boink/class", "boink/style", "boink/boink-window", "boink/boink-frame", "boink/games", "boink/keys", "boink/sqlite", "boink/files"] },
+		{ slug: "mobile", name: "Mobile", covers: "Android and iOS apps with native elements.", without: ["boink/notifications", "boink/class", "boink/style", "boink/boink-window", "boink/boink-frame", "boink/games", "boink/keys", "boink/sqlite", "boink/files", "boink/tcp"] },
 	]
 
 	## The sections of the docs with the pages of all platforms, in the order of the sidebar. A reader
@@ -184,6 +184,7 @@ Nav :: {}.{
 				("boink/http", "HTTP"),
 				("boink/storage", "Storage"),
 				("boink/sqlite", "SQLite"),
+				("boink/tcp", "TCP and TLS"),
 				("boink/files", "Folders and files"),
 				("boink/clipboard", "Clipboard"),
 				("boink/media", "Camera, microphone, playback"),

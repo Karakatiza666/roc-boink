@@ -4,7 +4,7 @@
 //! it too.
 //!
 //! A database belongs to the innermost scope of the task that opened it: the scheduler holds
-//! its id as a connection (`CONN`), and the end of the scope closes it (`closeScoped`). The
+//! its id as a connection (`conn_ids.zig`), and the end of the scope closes it (`close`). The
 //! end or cancel of a task stops its statements and rolls its transaction back (`release`).
 //!
 //! `AppData(NAME)` is `<Application Support>/<app>/NAME` (`tasks.appSupportDir`); a test run
@@ -15,6 +15,7 @@
 const std = @import("std");
 const tasks = @import("tasks.zig");
 const svc_io = @import("svc_io.zig");
+const conn_ids = @import("conn_ids.zig");
 const engine = @import("root.zig");
 
 pub const on = svc_io.on and @hasDecl(@import("root"), "boink_sqlite") and @import("root").boink_sqlite;
@@ -25,9 +26,6 @@ const TRACE = @hasDecl(@import("root"), "boink_test_entries");
 const Answer = tasks.Answer;
 const answer = tasks.answer;
 const gpa = engine.heap;
-
-/// The bit of a database in the scheduler's connection ids (child processes count from 1).
-pub const CONN: u64 = 1 << 63;
 
 var service: if (on) ?hs.Service else void = if (on) null else {};
 /// The data folder of a test run, made at the first `AppData` open.
@@ -48,10 +46,10 @@ pub fn release(task: u64) void {
     }
 }
 
-/// The scope that opened the database of `conn` ended.
-pub fn closeScoped(conn: u64) void {
+/// Close the database `db` with no answer (the end of its scope).
+pub fn close(db: u64) void {
     if (on) {
-        if (service) |*s| s.close(null, conn & ~CONN);
+        if (service) |*s| s.close(null, db);
     }
 }
 
@@ -59,7 +57,7 @@ pub fn closeScoped(conn: u64) void {
 pub fn call(i: *tasks.Info, kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
     if (!on) return answer(3, 0, "SQLite: " ++ tasks.not_here ++ " yet");
     if (i.canceled) {
-        if (kind == 226) closeScoped(num);
+        if (kind == 226) close(num);
         return answer(2, 0, "");
     }
     if (service == null) service = .init(gpa, svc_io.completions(), .{});
@@ -111,7 +109,7 @@ fn open(i: *tasks.Info, s: anytype, num: u64, text: []const u8) Answer {
         return answer(2, 0, "");
     };
     defer svc_io.destroy(done);
-    if (done.status == 200) tasks.sched.addConn(CONN | id);
+    if (done.status == 200) tasks.sched.addConn(conn_ids.join(.database, id));
     return tasks.answerBytes(done.status, done.num, done.text, done.body);
 }
 
