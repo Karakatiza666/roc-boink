@@ -22,7 +22,8 @@
 // the nearest element first, then on its ancestors. An event that does not
 // bubble runs only the handlers of its target. A `|stop` handler is the last on
 // the path, and a `|prevent` one calls preventDefault (JF4; the flags of all the
-// handlers the event runs are ORed). Events that the ops fire while
+// handlers the event runs are ORed). A `|outside` handler is not on that path:
+// it has a capture listener on `document` (`runOutside`). Events that the ops fire while
 // they are applied (blur of a moved element) are dropped. The event data is the
 // key name (key events), "true"/"false" (checkbox, radio), or the value.
 //
@@ -237,6 +238,10 @@ function propertyOf(n, name) {
 const bindEvents = (n, name) => ['input', 'change', 'show', 'after-show', 'hide', 'after-hide', 'open', 'close', 'toggle'].flatMap((e) => [e, `${nameOf(n).split('-')[0]}-${e}`]).concat(name + '-changed');
 // The children of a `template` are in its `.content` (as the HTML parser has them): the node
 // whose child nodes the reader, a ref path and the law read.
+// The `flags` bit of a `|outside` handler (bit 26 of the handler word).
+const OUTSIDE = 32;
+// The events of `<boink:window>` that `document` gets.
+const DOCUMENT_EVENTS = /^(visibilitychange|selectionchange|readystatechange|pointerlockchange|fullscreenchange)$/;
 const contentOf = (n) => (n instanceof HTMLTemplateElement ? n.content : n);
 
 // Elements whose children are HTML again, as the HTML parser has it:
@@ -383,6 +388,8 @@ function restartable(module, options) {
   const ports = new Map();
   const calls = new Map();
   let live = null;
+  // `export default` of ports.js (mount option `ports`): it runs once, for the first instance that is up.
+  let start = options.ports?.default;
   let up, fail;
   const ready = new Promise((ok, no) => ((up = ok), (fail = no)));
   const run = async (opts) => {
@@ -420,6 +427,9 @@ function restartable(module, options) {
       onPortCall: (name, f) => (calls.set(name, f), live?.onPortCall(name, f)),
     });
     up(app);
+    const first = start;
+    start = null;
+    first?.(app);
   };
   run(options);
   return ready;
@@ -428,7 +438,7 @@ function restartable(module, options) {
 // One instance of the app's module. `life`: its restart number `n` and the `limit`, `dead`
 // once it trapped, `trap` (called on a trap), `drop` (set here: what it owns goes), the
 // page's `records` and port handlers (`ports`, `calls`).
-async function boot(module, { wasm, root, addons, pages, title, flags = '', check = false, hydrate = false, storagePrefix = (typeof wasm === 'string' ? new URL(wasm, location).pathname : '') + ':' }, life) {
+async function boot(module, { wasm, root, addons, pages, title, flags = '', check = false, hydrate = false, storagePrefix = (typeof wasm === 'string' ? new URL(wasm, location).pathname : '') + ':', ports: handlers = {}, warn = false, fx }, life) {
   // The wait imports need the instance, so they call `wait` and `ioCall` (below) late.
   const instance = await WebAssembly.instantiate(module, imports(module, (...a) => wait(...a), (...a) => ioCall(...a)));
   const x = instance.exports;
@@ -462,6 +472,13 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
   // Port listeners: name -> Set of "block:index". JS handlers of outgoing ports: name -> function.
   const ports = new Map();
   const outPorts = new Map();
+  // `warn` (dev and check builds): says once that a call or a port found nothing.
+  const told = new Set();
+  const tell = (text) => {
+    if (!warn || told.has(text)) return;
+    told.add(text);
+    console.warn(`boink: ${text}`);
+  };
   // `Ctx.focus!` and `focus_last!` ("first SELECTOR" or "last SELECTOR"): after the
   // update that asked, in a task of its own, so the rest of the key press that asked
   // (keypress, which a browser sends to the element focused by then) does not reach it:
@@ -472,8 +489,10 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
     try {
       all = root.querySelectorAll(v.slice(i + 1));
     } catch {}
-    const el = v.startsWith('last') ? all[all.length - 1] : all[0];
+    const last = v.startsWith('last');
+    const el = last ? all[all.length - 1] : all[0];
     if (el) setTimeout(focusOn, 0, el);
+    else tell(`focus${last ? '_last' : ''}!: no element matches "${v.slice(i + 1)}"`);
   });
   // Add-ons (RT4, EV2): the first use of a port that has one (a subscription, a command) loads it
   // with the page's importer, `await addons[name]()`, and calls `name(sendPort, root)`, which gives
@@ -485,17 +504,20 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
   const site = pages && { root, pages, inLeave, title: (t = own) => ((titles[0][0] = t), showTitle()) };
   const nav = (v) => (nav.f ??= Promise.all([addon('router'), site && typeof pages !== 'string' && addon('pages')]).then(([m, p]) => m.router(sendPort, root, p?.pages(site)))).then((f) => f(v));
   outPorts.set('boink.nav', nav);
-  for (const [name, f] of life.ports) outPorts.set(name, f);
-  // Files picked in file inputs, by id. The bytes stay in JS.
+  // The handlers of ports.js, before `init!` runs; then what the page registered on an instance before this one.
+  const given = Object.entries(handlers).filter(([name, f]) => name !== 'default' && typeof f === 'function');
+  for (const [name, f] of [...given, ...life.ports]) outPorts.set(name, f);
+  // Files picked in file inputs, by id (`files.next` the next one; effects.js adds files too). The bytes stay in JS.
   const files = new Map();
-  let nextFile = 1;
+  files.next = 1;
   // The add-ons of core Http's transfers (F10, stream.js: kinds 105 to 109) and of `Io.exclusive!`
   // (ST10, locks.js: 78 and 79) and of core GpuDevice and Gpu (gpu.js: 120 to 137) and of core
-  // Worker (jobs.js: 140 to 142, 150 to 152): `m[name](files, storagePrefix, root, module, signal, addon)` gives the handler, `(k, num, text,
+  // Worker (jobs.js: 140 to 142, 150 to 152) and of core Js (effects.js: 230 to 239, with the mount option `fx`):
+  // `m[name](files, storagePrefix, root, module, signal, addon, fx, warn)` gives the handler, `(k, num, text,
   // body, task, ac)` to [status, text, body, num]. A hold goes to the task's current scope, which
   // ends it with the task; `ac.signal` is the task's cancel. A missing add-on is a failure (status
   // 0; for gpu, 3: not on this page). `streams['=' + name]`: the loaded handler, for gpu's kind 127.
-  const streams = (name, ...a) => (streams[name] ??= addon(name).then((m) => (streams['=' + name] = m[name](files, storagePrefix, root, module, owned.signal, addon)))).then((f) => f(...a), (e) => [name == 'gpu' || name == 'jobs' ? 3 : 0, e.message]);
+  const streams = (name, ...a) => (streams[name] ??= addon(name).then((m) => (streams['=' + name] = m[name](files, storagePrefix, root, module, owned.signal, addon, fx, warn)))).then((f) => f(...a), (e) => [name == 'gpu' || name == 'jobs' ? 3 : 0, e.message]);
   // The id of the last job of `core.Worker` this instance asked for.
   let jobsMade = 0;
   // The pointer add-on (EV2, pointer.js): capture, lock, long press, the moves of a finger, the
@@ -924,7 +946,7 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
       const s = find(el);
       const b = v.slice(nl + 1);
       const sp = b.lastIndexOf(' ');
-      if (!s) return;
+      if (!s) return tell(`scroll_to!: ${el ? 'no lazy list in' : 'no element matches'} "${v.slice(0, nl)}"`);
       const arg = b.slice(2, sp);
       let p = b[0] === 'i' ? Number(arg) : x.lazy_find(...two(s.bh), s.si, ...writeStr(arg)) >>> 0;
       if (p !== NONE) goto(s, p, b.slice(sp + 1));
@@ -1033,7 +1055,7 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
       fire(block, index, '');
       naming = '';
     }
-    // Media subscriptions mounted by this update send their first value now. An entry
+    // Subscriptions to a value mounted by this update send their first value now. An entry
     // whose subscription went, or was replaced under the same id, in that update does not.
     while (mounted.length > 0) {
       const [id, stop, send] = mounted.shift();
@@ -1444,13 +1466,14 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
           let ev;
           [ev, i] = sref(w, i);
           // [block, handler index, flags]: flags (bits 27 to 31) 1 `|lock`, 2 a samples reader, 4
-          // `|capture`, 8 `|prevent`, 16 `|stop`. A pointer event, a menu or a pointer flag loads
-          // the pointer add-on, which marks the node.
+          // `|capture`, 8 `|prevent`, 16 `|stop`, and from bit 26 32 `|outside`. A pointer event, a
+          // menu or a pointer flag loads the pointer add-on, which marks the node.
           const block = w[i++] + w[i++] * 4294967296;
           const h = w[i++];
-          const f = h >>> 27;
-          (n[HANDLERS] ??= {})[ev] = [block, h & 0x7ffffff, f];
-          if (/^[.']/.test(ev)) for (const e of bindEvents(n, ev.slice(1))) listen(e, f);
+          const f = (h >>> 27) | ((h >>> 21) & OUTSIDE);
+          (n[HANDLERS] ??= {})[ev] = [block, h & 0x3ffffff, f];
+          if (f & OUTSIDE) watchOutside(n, ev);
+          else if (/^[.']/.test(ev)) for (const e of bindEvents(n, ev.slice(1))) listen(e, f);
           else listen(ev.split('|')[0], f);
           if (f & 7 || ev.startsWith('pointer') || ev === 'contextmenu') withPointer((p) => p.mark(n, ev, f));
           break;
@@ -2008,35 +2031,102 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
     return `${k}\t${e.code}\t${String.fromCharCode(64 + f)}`;
   }
 
+  // ---- shortcuts (`<boink:key event="shortcut">`) ----
+
+  // The bits of `keyData`'s flag byte that a modifier of shortcut.zig needs. `mod` is primary;
+  // `ctrl` is the Control key (primary off Apple, secondary on Apple), `cmd` the other one.
+  const MOD_BITS = { mod: 1, ctrl: apple ? 8 : 1, cmd: apple ? 1 : 8, alt: 4, shift: 2 };
+  // The keys of shortcut.zig that match the physical key (`code`), so on every keyboard layout.
+  const CODE_WORDS = { Space: 'space', Minus: 'minus', Equal: 'equal', Comma: 'comma', Period: 'period', Slash: 'slash', Semicolon: 'semicolon', Quote: 'quote', Backquote: 'backquote', Backslash: 'backslash', BracketLeft: 'bracket_left', BracketRight: 'bracket_right' };
+  // The key of a key event as shortcut.zig names it: a Latin letter by the key it types, a
+  // digit and punctuation by `code`.
+  function keyWord(e, key) {
+    if (/^[a-z]$/i.test(key)) return key.toLowerCase();
+    if (/^Digit[0-9]$/.test(e.code)) return e.code[5];
+    if (Object.hasOwn(CODE_WORDS, e.code)) return CODE_WORDS[e.code];
+    // Option on a Mac types another character: the letter is that of `code`.
+    if (e.altKey && /^Key[A-Z]$/.test(e.code)) return e.code[3].toLowerCase();
+    return key.replace(/^Arrow/, '').replace(/^Page(?=.)/, 'page_').toLowerCase();
+  }
+  // An element that takes text: a shortcut with no `mod`, `ctrl`, `cmd` or `alt` is typing there.
+  const takesText = (n) => n.isContentEditable || n.localName === 'textarea' || (n.localName === 'input' && !/^(button|checkbox|radio|range|color|file|image|reset|submit)$/.test(n.type));
+
+  // The keydown listener of `shortcuts` (canonical: `mod+shift+k`): `go` gets the one that
+  // matches, whose default action is prevented. `repeat`: '1' to also give the repeats.
+  function shortcutListener([repeat, ...shortcuts], go) {
+    const wanted = shortcuts.map((text) => {
+      const mods = text.split('+');
+      const word = mods.pop();
+      return { text, word, bits: mods.reduce((bits, m) => bits | MOD_BITS[m], 0) };
+    });
+    return (e) => {
+      if (composingKey(e)) return;
+      const data = keyData(e);
+      const bits = data.charCodeAt(data.length - 1) & 15;
+      const word = keyWord(e, data.slice(0, data.indexOf('\t')));
+      const hit = wanted.find((w) => w.bits === bits && w.word === word);
+      if (!hit || (!(bits & ~MOD_BITS.shift) && takesText(e.composedPath()[0]))) return;
+      e.preventDefault();
+      if (!e.repeat || repeat === '1') go(hit.text);
+    };
+  }
+
   const currentUrl = () => location.pathname + location.search + location.hash;
 
   // Start a source. Returns its stop function.
   function startSub(block, index, kind, arg) {
     const go = (data) => fire(block, index, data);
+    // A value with a change event on each of `sources` ([target, type]): sent after the update
+    // that mounts the node, then on each change, only when it differs from the last one sent.
+    const follow = (read, sources) => {
+      let sent;
+      const send = () => {
+        const value = String(read());
+        if (value !== sent) go((sent = value));
+      };
+      for (const [target, type] of sources) target.addEventListener(type, send);
+      const stop = () => {
+        for (const [target, type] of sources) target.removeEventListener(type, send);
+      };
+      mounted.push([`${block}:${index}`, stop, send]);
+      return stop;
+    };
     switch (kind) {
       case 'every': {
         const h = setInterval(() => go(String(Date.now())), Number(arg));
         return () => clearInterval(h);
       }
       case 'window': {
+        // `EVENT|PATH`: the handler reads that part of the event, as JSON.
+        const [type, path] = arg.split('|');
+        const target = DOCUMENT_EVENTS.test(type) ? document : window;
         // KE1: a key of a composition reaches no window subscription.
         const f = (e) => {
           if (e.type.startsWith('key') && composingKey(e)) return;
-          go(e.type.startsWith('key') ? e.key : '');
+          if (path) go(json(path.split('.').reduce((o, k) => o?.[k], e) ?? null) ?? 'null');
+          else go(e.type.startsWith('key') ? e.key : '');
         };
-        window.addEventListener(arg, f);
-        return () => window.removeEventListener(arg, f);
+        target.addEventListener(type, f);
+        return () => target.removeEventListener(type, f);
       }
       case 'key': {
-        // arg: event, prevent flag, keys (an empty list matches all keys), split by newlines.
-        const [event, prevent, ...keys] = arg.split('\n');
-        const f = (e) => {
-          if (composingKey(e)) return;
-          const data = keyData(e);
-          if (keys.length > 0 && !keys.includes(data.slice(0, data.indexOf('\t')))) return;
-          if (prevent === '1') e.preventDefault();
-          go(data);
-        };
+        // arg: `shortcut`, repeat flag and shortcuts; or event, prevent flag and keys (an empty
+        // list matches all keys), split by newlines.
+        let [event, ...rest] = arg.split('\n');
+        let f;
+        if (event === 'shortcut') {
+          event = 'keydown';
+          f = shortcutListener(rest, go);
+        } else {
+          const [prevent, ...keys] = rest;
+          f = (e) => {
+            if (composingKey(e)) return;
+            const data = keyData(e);
+            if (keys.length > 0 && !keys.includes(data.slice(0, data.indexOf('\t')))) return;
+            if (prevent === '1') e.preventDefault();
+            go(data);
+          };
+        }
         document.addEventListener(event, f);
         return () => document.removeEventListener(event, f);
       }
@@ -2065,21 +2155,22 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
         starts.push([block, index, arg.trim()]);
         return () => {};
       // A media preference (`Html.on_scheme`): arg is the feature, then its keywords, split by
-      // newlines; the last is the default. The matching keyword is sent after the update that
-      // mounts the node, then on each change, but only when it differs from the last one sent.
+      // newlines; the last is the default. The matching keyword is sent.
       case 'media': {
         const [feature, ...values] = arg.split('\n');
         const lists = values.map((v) => matchMedia(`(${feature}: ${v})`));
-        let sent;
-        const send = () => {
-          const v = values[lists.findIndex((l) => l.matches)] ?? values.at(-1);
-          if (v !== sent) go((sent = v));
-        };
-        lists.forEach((l) => l.addEventListener('change', send));
-        const stop = () => lists.forEach((l) => l.removeEventListener('change', send));
-        mounted.push([`${block}:${index}`, stop, send]);
-        return stop;
+        return follow(() => values[lists.findIndex((l) => l.matches)] ?? values.at(-1), lists.map((l) => [l, 'change']));
       }
+      // `<boink:match query>`: any media query, true while it holds.
+      case 'match': {
+        const list = matchMedia(arg);
+        return follow(() => list.matches, [[list, 'change']]);
+      }
+      // `<boink:status of>`: a fact of the page.
+      case 'status':
+        if (arg === 'online') return follow(() => navigator.onLine, [[window, 'online'], [window, 'offline']]);
+        if (arg === 'visible') return follow(() => document.visibilityState === 'visible', [[document, 'visibilitychange']]);
+        return follow(() => document.hasFocus(), [[window, 'focus'], [window, 'blur']]);
       // The frame clock (`Html.on_frame`, docs/ANIMATION_DESIGN.md 5.4, 8.7): on each animation
       // frame while the node is mounted, the frame time in ms (the rAF time stamp). After its
       // UNSUB (also one in the update that this frame's handler makes) no frame is asked for.
@@ -2286,9 +2377,12 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
     x.drop_reply(t.id);
   }
 
-  function dialog(selector) {
+  // `call`: `show_modal!` or `close_modal!`, for the warning.
+  function dialog(selector, call) {
     const el = document.querySelector(selector);
-    return el && typeof el.showModal === 'function' ? el : null;
+    if (typeof el?.showModal === 'function') return el;
+    tell(`${call}: ${el ? 'not a <dialog>:' : 'no element matches'} "${selector}"`);
+    return null;
   }
 
   // Effects read from the host and not run yet. Reading them also files task effects at
@@ -2342,12 +2436,15 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
         case 8:
           console.log(e.text);
           break;
-        case 12:
-          outPorts.get(e.name)?.(e.value);
+        case 12: {
+          const f = outPorts.get(e.name);
+          if (f) f(e.value);
+          else tell(`port "${e.name}" has no handler: add export function ${e.name} to ports.js`);
           break;
+        }
         case 13: {
           // The view can set `open` first. close() here would send a close event.
-          const d = dialog(e.text);
+          const d = dialog(e.text, 'show_modal!');
           if (d && !d.matches(':modal')) {
             d.open = false;
             d.showModal();
@@ -2355,7 +2452,7 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
           break;
         }
         case 14: {
-          const d = dialog(e.text);
+          const d = dialog(e.text, 'close_modal!');
           // The view can remove `open` first.
           if (d && (d.open ||= d.matches(':modal'))) d.close();
           break;
@@ -2390,7 +2487,7 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
   let pendingTasks = 0;
   const { taskErrors, taskFailures } = life.records;
   // JS handlers of port calls (`Await.port_call!`): name -> function (value) -> string or promise.
-  const portCalls = new Map(life.calls);
+  const portCalls = new Map([...given, ...life.calls]);
 
   // Running tasks: id -> task (`newTask`). A task keeps its scopes (pf.Task, R8): the
   // body scope first, then each open `Task.scope!`; a scope holds its spawned children,
@@ -2404,7 +2501,8 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
   let parked = [];
   // Task nodes mounted by the update being applied: [block, index, label], started after it.
   const starts = [];
-  // Media subscriptions mounted by the update being applied: [id, stop, send] (`startSub`).
+  // Subscriptions to a value (media, match, status) mounted by the update being applied: [id,
+  // stop, send] (`follow` of `startSub`).
   const mounted = [];
   // The label of the task node whose starter runs now, for the task path (R12).
   let naming = '';
@@ -2568,9 +2666,10 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
       streams('jobs', k, id, text, u8().slice(cp, cp + cl), ioTasks.get(task));
       return answer(out, 200, '', id);
     }
-    // The transfer kinds 105 to 109 (stream.js), the GPU kinds from 120 (gpu.js) and the job wait
-    // 141 (jobs.js) wait as kind 1 does; not 127 (a GPU free), which does not wait.
-    switch ((k > 77 && k < 80 || k > 104) && k != 127 ? 1 : k) {
+    // The transfer kinds 105 to 109 (stream.js), the GPU kinds from 120 (gpu.js), the job wait
+    // 141 (jobs.js) and the JS effects 230 to 239 (effects.js) wait as kind 1 does; not 127 (a GPU
+    // free), 231 (a JS handle free) and 234 (a JS stream stop), which do not wait.
+    switch ((k > 77 && k < 80 || k > 104) && k != 127 && k != 231 && k != 234 ? 1 : k) {
       case 0:
         return 0;
       case 4: {
@@ -2614,6 +2713,10 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
       case 127:
         // A GPU free: no add-on yet, no handle to free.
         return streams['=gpu']?.(k, num)[0] ?? 200;
+      case 231:
+      case 234:
+        // With no add-on yet there is no handle or stream.
+        return answer(out, ...(streams['=effects']?.(k, num) ?? [4]));
       case 21:
       case 22:
       case 25:
@@ -2696,7 +2799,7 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
     let rtext = '';
     let rnum = 0;
     try {
-      if (k > 77 && k < 80 || k > 104) [status, rtext = '', body = new Uint8Array(), rnum = 0] = await Promise.race([streams(k > 139 ? 'jobs' : k > 119 ? 'gpu' : k > 104 ? 'stream' : 'locks', k, num, text, c, t, ac), stop.then(() => [2])]);
+      if (k > 77 && k < 80 || k > 104) [status, rtext = '', body = new Uint8Array(), rnum = 0] = await Promise.race([streams(k > 229 ? 'effects' : k > 139 ? 'jobs' : k > 119 ? 'gpu' : k > 104 ? 'stream' : 'locks', k, num, text, c, t, ac), stop.then(() => [2])]);
       else if (k === 2) await Promise.race([sleep(num), stop]);
       else if (k === 3) {
         if (!budgetLeft()) await Promise.race([sleep(0), stop]);
@@ -3015,7 +3118,7 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
     for (const n of path) {
       if (n[LEAVING]) return null;
       const hs = flags & 16 ? null : n[HANDLERS];
-      if (hs?.[type]) {
+      if (hs?.[type] && !(hs[type][2] & OUTSIDE)) {
         found.push([...hs[type], n]);
         flags |= hs[type][2];
       }
@@ -3125,6 +3228,42 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
       answering = null;
     }
     if (own) showModel(field);
+  }
+
+  // ---- clicks outside (`|outside`) ----
+
+  // Event type -> the elements that have an `|outside` handler of it.
+  const outsiders = new Map();
+  function watchOutside(n, type) {
+    let elements = outsiders.get(type);
+    if (!elements) {
+      outsiders.set(type, (elements = new Set()));
+      listenOn(document, type, (e) => runOutside(e, elements), { capture: true, signal: owned.signal });
+    }
+    elements.add(n);
+  }
+
+  // Run the handlers of the elements that the event's path does not have (a target in a shadow
+  // root counts by the path). A leaving block is inert: its elements get no event, and its events
+  // run no handler. An element that is gone is forgotten here.
+  function runOutside(e, elements) {
+    if (painting) return;
+    if (heldClick) runHeld();
+    const path = e.composedPath();
+    if (path.some((n) => n[LEAVING])) return;
+    const found = [];
+    for (const n of elements) {
+      if (!isIn(n)) elements.delete(n);
+      else if (!path.includes(n) && !inLeave(n)) {
+        const [block, handler, flags] = n[HANDLERS][e.type];
+        found.push([block, handler, flags, n, pointerData(e, e.target, n, flags, e.type)]);
+      }
+    }
+    for (const f of found) {
+      if (f[2] & 8) e.preventDefault();
+      if (f[2] & 16) e.stopPropagation();
+      dispatch(f);
+    }
   }
 
   // ---- custom elements (docs/BOINK_SCHEMA.md 11.2) ----
@@ -3375,7 +3514,7 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
   function fileData(t) {
     const f = t.files && t.files[0];
     if (!f) return '';
-    const id = nextFile++;
+    const id = files.next++;
     files.set(id, f);
     return `${id}\t${f.size}\t${f.type}\t${f.name}`;
   }

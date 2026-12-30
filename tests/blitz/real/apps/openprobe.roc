@@ -21,11 +21,12 @@ main = App.{ init!, view }
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| {}
 
-show : Try({}, [OpenFailed(Str), Canceled]) -> Str
+show : Try({}, [OpenFailed(Str), NotGranted, Canceled]) -> Str
 show = |r|
 	match r {
 		Ok(_) => "ok"
 		Err(OpenFailed(why)) => "failed: ${why}"
+		Err(NotGranted) => "not granted"
 		Err(Canceled) => "canceled"
 	}
 

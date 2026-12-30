@@ -83,6 +83,33 @@ for s in "${specs[@]}"; do
 		bad=1
 	fi
 done
+# The grants example without `Grant.files` (nofiles.roc) must stop at the mount of its file
+# button: the runner's line is `fatal:` and it exits 3, which no spec golden can hold.
+case " ${specs[*]} " in *examples/macos/grants/*)
+	if build_app "$root" examples/macos/grants/nofiles.roc "$work/bin/grants-nofiles"; then
+		timeout 60 "$work/bin/grants-nofiles" "$work/lines/grants.txt" >"$work/out/grants.nofiles" 2>&1
+		rc=$?
+		if [ $rc = 3 ] && grep -q '^fatal: <file-button> needs Grant.files in the grants of the app$' "$work/out/grants.nofiles"; then
+			echo "spec-macos: examples/macos/grants/nofiles.roc stops at the file button"
+		else
+			cat "$work/out/grants.nofiles" >&2
+			echo "spec-macos: examples/macos/grants/nofiles.roc did not stop at the file button (exit $rc)" >&2
+			bad=1
+		fi
+		# `boink build` finds the grants of an app by their marks (core Grant): each one must be
+		# a byte run in the built program.
+		app_exe=$work/bin/$(echo examples/macos/grants/app.roc | tr / _ | sed 's/\.roc$//')
+		for name in sealed http files paths clipboard notifications open_urls open_files processes tcp sqlite env print microphone camera js; do
+			grep -aqF "boink:core.Grant.$name.mark" "$app_exe.a" "$work/bin/grants-nofiles.a" || {
+				echo "spec-macos: the grants example does not hold the mark of Grant.$name" >&2
+				bad=1
+			}
+		done
+	else
+		bad=1
+	fi
+	;;
+esac
 [ $bad = 0 ] || { echo "spec-macos: FAIL" >&2; exit 1; }
 
 if [ $mutant = 1 ]; then

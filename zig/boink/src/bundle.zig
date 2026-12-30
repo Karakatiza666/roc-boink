@@ -32,6 +32,8 @@ pub const In = struct {
     name: []const u8,
     /// The component files, from the app directory: `Chart.js`, `.boink/app/pkg/charts/Chart.js`.
     files: []const []const u8,
+    /// The effect modules (jsfx.zig), which go to `jsfile.fxDir`. Not in the mode `single`.
+    fx: []const Fx = &.{},
     mode: Mode,
     /// The packages are those of `npm` in `Build.roc`.
     npm: bool = false,
@@ -39,13 +41,16 @@ pub const In = struct {
 
 pub const File = struct { path: []const u8, data: []const u8 };
 
+/// The effect module at `place` of the bundle, made of `file`.
+pub const Fx = struct { place: jsfilem.Place, file: []const u8 };
+
 /// What the page loads for one component file.
 pub const Entry = struct { js: []const u8, css: ?[]const u8 = null };
 
 pub const Made = struct {
     /// Paths below the directory of the bundle.
     files: []const File = &.{},
-    /// One for each of `In.files`, in the same order. Empty in the modes `single` and `check`.
+    /// One for each of `In.files` and then of `In.fx`, in the same order. Empty in the modes `single` and `check`.
     entries: []const Entry = &.{},
     /// The files of the app that the bundle has, from the app directory. After an error, those
     /// that the messages name.
@@ -125,10 +130,12 @@ const url_types = [_][]const u8{ ".woff2", ".woff", ".ttf", ".otf", ".eot", ".sv
 /// Run esbuild on `in.files`, which are in the app directory.
 pub fn run(a: Allocator, io: Io, in: In) !Made {
     var said: Said = .{ .a = a, .io = io, .app_dir = in.app_dir, .npm = in.npm };
+    // The file that a message with no place in one is about.
+    const first = if (in.files.len > 0) in.files[0] else in.fx[0].file;
     const tool = switch (try findTool(a, io, in.app_dir, in.npm)) {
         .ok => |path| path,
         else => |fault| {
-            try said.noTool(in.files[0], fault);
+            try said.noTool(first, fault);
             return said.made();
         },
     };
@@ -151,9 +158,16 @@ pub fn run(a: Allocator, io: Io, in: In) !Made {
         try argv.appendSlice(a, &.{ "--format=iife", "--global-name=" ++ single_name, "--minify", try cat(a, &.{ "--outfile=", out_dir, "/" ++ single_js }), try cat(a, &.{ "./", out_dir, "/" ++ entry }) });
     } else {
         try argv.appendSlice(a, &.{ "--format=esm", "--splitting", "--chunk-names=[name].[hash]", "--asset-names=[name].[hash]", try cat(a, &.{ "--outdir=", out_dir }) });
-        // `[dir]` is the directory of the output name (`out=in`): a package's file in `boink dev`.
+        // `[dir]` is the directory of the output name (`out=in`): a package's file in `boink dev`,
+        // and of an effect module. `--outbase` keeps it when all entries are in one directory.
+        try argv.append(a, "--outbase=.");
         try argv.appendSlice(a, if (in.mode == .dev) &.{"--entry-names=[dir]/[name]"} else &.{ "--entry-names=[dir]/[name].[hash]", "--minify" });
         for (in.files) |f| try argv.append(a, try cat(a, &.{ try entryStem(a, f, in.mode), "=./", f }));
+        const dev = in.mode == .dev;
+        for (in.fx) |f| {
+            const stem = if (dev) try jsfilem.devStem(a, f.place) else try jsfilem.siteStem(a, f.place);
+            try argv.append(a, try cat(a, &.{ jsfilem.fxDir(dev), "/", stem, "=./", f.file }));
+        }
     }
 
     var env: std.process.Environ.Map = .init(a);
@@ -168,12 +182,12 @@ pub fn run(a: Allocator, io: Io, in: In) !Made {
     }) catch |e| switch (e) {
         error.OutOfMemory => return e,
         else => {
-            try said.fail(in.files[0], "JS BUNDLE", &.{ "esbuild (`", tool, "`) did not run: ", @errorName(e), "." });
+            try said.fail(first, "JS BUNDLE", &.{ "esbuild (`", tool, "`) did not run: ", @errorName(e), "." });
             return said.made();
         },
     };
     if (ran.term != .exited or ran.term.exited != 0) {
-        try said.tell(in.files[0], ran.stderr);
+        try said.tell(first, ran.stderr);
         return said.made();
     }
     if (in.mode == .check) return .{};
@@ -221,12 +235,14 @@ fn read(a: Allocator, io: Io, in: In, out_dir: []const u8, meta_text: []const u8
     var files: std.ArrayList(File) = .empty;
     var sources: Names = .{};
     var packages: Names = .{};
-    const entries = try a.alloc(Entry, if (in.mode == .single) 0 else in.files.len);
+    const entries = try a.alloc(Entry, if (in.mode == .single) 0 else in.files.len + in.fx.len);
+    const entry_inputs = try a.alloc([]const u8, entries.len);
+    for (entry_inputs, 0..) |*f, k| f.* = if (k < in.files.len) in.files[k] else in.fx[k - in.files.len].file;
     for (outputs.object.keys(), outputs.object.values()) |path, out| {
         const data = try Io.Dir.cwd().readFileAlloc(io, try std.fs.path.join(a, &.{ in.app_dir, path }), a, .limited(256 << 20));
         const name = path[out_dir.len + 1 ..];
         try files.append(a, .{ .path = name, .data = data });
-        if (textOf(out, "entryPoint")) |point| for (in.files[0..entries.len], entries) |f, *e| if (eql(u8, f, point)) {
+        if (textOf(out, "entryPoint")) |point| for (entry_inputs, entries) |f, *e| if (eql(u8, f, point)) {
             e.* = .{ .js = name, .css = if (textOf(out, "cssBundle")) |css| css[out_dir.len + 1 ..] else null };
         };
         const inputs = fieldOf(out, "inputs") orelse continue;
@@ -234,7 +250,7 @@ fn read(a: Allocator, io: Io, in: In, out_dir: []const u8, meta_text: []const u8
             if (plugin_pathm.packageOf(file)) |dir| {
                 if (in.npm and !std.mem.startsWith(u8, dir, npm_dir)) {
                     var said: Said = .{ .a = a, .io = io, .app_dir = in.app_dir };
-                    try said.fail(in.files[0], "JS IMPORT", &.{ "esbuild takes a package from `", dir, "` and not from `npm` in `Build.roc`, because that directory is above the app. Remove the package there." });
+                    try said.fail(if (in.files.len > 0) in.files[0] else in.fx[0].file, "JS IMPORT", &.{ "esbuild takes a package from `", dir, "` and not from `npm` in `Build.roc`, because that directory is above the app. Remove the package there." });
                     return said.made();
                 }
                 // A package that the bundle has no text of needs no licence.

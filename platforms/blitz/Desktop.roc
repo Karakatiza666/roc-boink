@@ -51,7 +51,7 @@ Desktop :: [].{
 	## click on an `<a href>` opens only http, https and mailto). A target with a leading `-` is
 	## `OpenFailed` on every system, as `xdg-open` would read it as an option: write `./-name`
 	## for such a file.
-	open! : Io(s), Str => Try({}, [OpenFailed(Str), Canceled])
+	open! : Io(s), Str => Try({}, [OpenFailed(Str), NotGranted, Canceled])
 	open! = |io, target| Os.open!(io, target)
 
 	## Show a desktop notification: `notify-send` on Linux, `osascript` on macOS. The title and
@@ -62,7 +62,7 @@ Desktop :: [].{
 	notify! = |io, title, body| launched(io.op!(46, 0, "${title}\u(0)${body}", []))
 
 	## An environment variable. The same as `core.Os.env!`.
-	env! : Io(s), Str => Try(Str, [NotSet])
+	env! : Io(s), Str => Try(Str, [NotSet, NotGranted])
 	env! = |io, name| Os.env!(io, name)
 }
 

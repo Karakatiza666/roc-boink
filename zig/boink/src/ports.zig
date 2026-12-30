@@ -105,42 +105,63 @@ pub const Call = struct {
     }
 };
 
-const Lang = enum { roc, template };
+pub const Lang = enum { roc, template };
 
-/// The calls of `src`. A template has code in its `<script>` blocks and in `{...}`.
+/// The offsets of the bytes of `src` that are code: not in a comment or a literal. A template
+/// has code in its `<script>` blocks and in `{...}`.
+pub const CodeBytes = struct {
+    src: []const u8,
+    lang: Lang,
+    i: usize = 0,
+    in_script: bool = false,
+    /// Open braces of the markup.
+    depth: usize = 0,
+
+    pub fn of(src: []const u8, lang: Lang) CodeBytes {
+        return .{ .src = src, .lang = lang, .in_script = lang == .roc };
+    }
+
+    pub fn next(c: *CodeBytes) ?usize {
+        const src = c.src;
+        while (c.i < src.len) {
+            const at = c.i;
+            const rest = src[at..];
+            const is_code = c.in_script or c.depth > 0;
+            if (c.lang == .template and c.in_script and std.mem.startsWith(u8, rest, "</script>")) {
+                c.in_script = false;
+                c.i += "</script>".len;
+            } else if (!is_code and std.mem.startsWith(u8, rest, "<!--")) {
+                c.i = after(src, at, "-->");
+            } else if (!is_code and std.mem.startsWith(u8, rest, "<style")) {
+                c.i = after(src, at, "</style>");
+            } else if (!is_code and std.mem.startsWith(u8, rest, "<script")) {
+                c.i = after(src, at, ">");
+                c.in_script = true;
+            } else if (is_code and skipped(src, at) > at) {
+                c.i = skipped(src, at);
+            } else if (c.lang == .template and !c.in_script and src[at] == '{') {
+                c.depth += 1;
+                c.i += 1;
+                // `{#if`: the `#` starts a block, not a comment.
+                if (c.i < src.len and src[c.i] == '#') c.i += 1;
+            } else if (c.lang == .template and !c.in_script and src[at] == '}') {
+                c.depth -|= 1;
+                c.i += 1;
+            } else {
+                c.i += 1;
+                if (is_code) return at;
+            }
+        }
+        return null;
+    }
+};
+
+/// The calls of `src` (`CodeBytes`).
 pub fn callsOf(a: Allocator, src: []const u8, lang: Lang) error{OutOfMemory}![]const Call {
     var out: std.ArrayList(Call) = .empty;
-    var in_script = lang == .roc;
-    // Open braces of the markup.
-    var depth: usize = 0;
-    var i: usize = 0;
-    while (i < src.len) {
-        const rest = src[i..];
-        const is_code = in_script or depth > 0;
-        if (lang == .template and in_script and std.mem.startsWith(u8, rest, "</script>")) {
-            in_script = false;
-            i += "</script>".len;
-        } else if (!is_code and std.mem.startsWith(u8, rest, "<!--")) {
-            i = after(src, i, "-->");
-        } else if (!is_code and std.mem.startsWith(u8, rest, "<style")) {
-            i = after(src, i, "</style>");
-        } else if (!is_code and std.mem.startsWith(u8, rest, "<script")) {
-            i = after(src, i, ">");
-            in_script = true;
-        } else if (is_code and skipped(src, i) > i) {
-            i = skipped(src, i);
-        } else if (lang == .template and !in_script and src[i] == '{') {
-            depth += 1;
-            i += 1;
-            // `{#if`: the `#` starts a block, not a comment.
-            if (i < src.len and src[i] == '#') i += 1;
-        } else if (lang == .template and !in_script and src[i] == '}') {
-            depth -|= 1;
-            i += 1;
-        } else {
-            if (is_code and src[i] == '.') if (callAt(src, i)) |call| try out.append(a, call);
-            i += 1;
-        }
+    var bytes: CodeBytes = .of(src, lang);
+    while (bytes.next()) |i| {
+        if (src[i] == '.') if (callAt(src, i)) |call| try out.append(a, call);
     }
     return out.items;
 }
@@ -151,7 +172,7 @@ fn after(src: []const u8, i: usize, end: []const u8) usize {
 }
 
 /// The offset after the comment or literal of Roc that starts at `i`; `i` when none does.
-fn skipped(src: []const u8, i: usize) usize {
+pub fn skipped(src: []const u8, i: usize) usize {
     if (src[i] == '#' or std.mem.startsWith(u8, src[i..], "\\\\")) return std.mem.indexOfScalarPos(u8, src, i, '\n') orelse src.len;
     if (src[i] != '"' and src[i] != '\'') return i;
     var j = i + 1;
@@ -162,7 +183,7 @@ fn skipped(src: []const u8, i: usize) usize {
 }
 
 /// The offset of the first byte from `i` that is no blank and no comment.
-fn skipBlanks(src: []const u8, i: usize) usize {
+pub fn skipBlanks(src: []const u8, i: usize) usize {
     var j = i;
     while (j < src.len) {
         if (std.ascii.isWhitespace(src[j])) j += 1 else if (src[j] == '#') j = skipped(src, j) else break;
@@ -194,7 +215,7 @@ fn nextArgument(src: []const u8, i: usize) ?usize {
 }
 
 /// The text of the literal at `i` when it is the whole argument.
-fn literalAt(src: []const u8, i: usize) ?[]const u8 {
+pub fn literalAt(src: []const u8, i: usize) ?[]const u8 {
     if (i >= src.len or src[i] != '"') return null;
     const end = skipped(src, i);
     if (end < i + 2 or src[end - 1] != '"') return null;
@@ -204,7 +225,7 @@ fn literalAt(src: []const u8, i: usize) ?[]const u8 {
     return if (next < src.len and (src[next] == ',' or src[next] == ')')) name else null;
 }
 
-fn isWord(c: u8) bool {
+pub fn isWord(c: u8) bool {
     return std.ascii.isAlphanumeric(c) or c == '_';
 }
 
@@ -226,7 +247,7 @@ fn callAt(src: []const u8, dot: usize) ?Call {
     return call;
 }
 
-fn isJsName(name: []const u8) bool {
+pub fn isJsName(name: []const u8) bool {
     if (name.len == 0 or std.ascii.isDigit(name[0])) return false;
     for (name) |c| if (!(isWord(c) or c == '$' or c >= 0x80)) return false;
     return true;
@@ -283,13 +304,13 @@ pub fn check(a: Allocator, io: Io, app_dir: []const u8, out_dir: []const u8, por
     return said;
 }
 
-fn shownPath(a: Allocator, app_dir: []const u8, file: []const u8) ![]const u8 {
+pub fn shownPath(a: Allocator, app_dir: []const u8, file: []const u8) ![]const u8 {
     return if (eql(u8, app_dir, ".")) file else std.fs.path.join(a, &.{ app_dir, file });
 }
 
 /// The `.roc` and `.boink` files below `rel` of the app directory, but those of dot directories,
 /// packages, `www/`, the site and another app.
-fn sourceFiles(a: Allocator, io: Io, app_dir: []const u8, rel: []const u8, out_dir: []const u8, out: *std.ArrayList([]const u8)) !void {
+pub fn sourceFiles(a: Allocator, io: Io, app_dir: []const u8, rel: []const u8, out_dir: []const u8, out: *std.ArrayList([]const u8)) !void {
     const path = if (rel.len == 0) app_dir else try std.fs.path.join(a, &.{ app_dir, rel });
     var dir = Io.Dir.cwd().openDir(io, path, .{ .iterate = true }) catch return;
     defer dir.close(io);

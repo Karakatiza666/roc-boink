@@ -99,6 +99,7 @@ if [ $fail = 0 ]; then
 	mutant 'a send after the end is taken' 'if (this.#run !== run) return;
       this.#wire' 'this.#wire'
 	mutant 'one value of a send only' ".join('\\n')" "[0]"
+	mutant 'no handler of a sent name' 'this.dispatchEvent(new Event(`js-' '(new Event(`js-' 
 	mutant 'a failed component starts again' 'this.#failed = true;' ''
 	mutant 'the content stays hidden after an error' "this.#slot.name = '';" ''
 	mutant 'no destroy' 'run.glue?.destroy?.();' ''

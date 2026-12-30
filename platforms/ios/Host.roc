@@ -41,6 +41,10 @@ Host :: [].{
 	## failed request, so the app does not wait for ever.
 	fail! : Block, Box(({ model : Box(a), env : List(U64), status : U16, headers : List({ name : Str, value : Str }), body : List(U8), time : I64, value : Str } -> Box(a))) => {}
 
+	## The grants of the app (core `App.grants`), a line for each name and for each granted
+	## origin of HTTP. Called once, before `init!`, and only for an app with `grants`.
+	grants! : Str => {}
+
 	log! : Str => {}
 
 	## An edit report of the running handler (`Ctx.say!` kind 10, docs/BOINK_WRITES.md

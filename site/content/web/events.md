@@ -114,7 +114,7 @@ init! = |_args, _ctx| { open: False }
 </main>
 ```
 
-The handler gets the usual event (`Input.PointerEvent`). A target in a shadow root counts by its path. DVUI, macOS and the mobile targets refuse `|outside`.
+The handler gets the usual event (`Input.PointerEvent`). A target in a shadow root counts by its path. A leaving block gets no event, and a press in a leaving block runs no handler. An element cannot have both `onclick` and `onclick|outside`. DVUI, macOS and the mobile targets refuse `|outside`.
 
 ## Size and visibility of an element
 

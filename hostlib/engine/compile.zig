@@ -182,16 +182,19 @@ pub const STOP_N: u32 = 8;
 pub const CAPTURE_N: u32 = 16;
 pub const SAMPLES_N: u32 = 32;
 pub const LOCK_N: u32 = 64;
+/// `|outside` of a press or click handler (Roc mode bit 1024).
+pub const OUTSIDE_N: u32 = 128;
 /// The wire of the modifiers: the top bits of the handler word of a host's ON op
 /// (`Handler.wire`): 31 `|stop`, 30 `|prevent`, and for a host with `Options.pointer` (the web,
-/// Blitz; EV2, EV3) 29 `|capture`, 28 a samples reader, 27 `|lock`. No engine has 2^27 handlers
+/// Blitz; EV2, EV3) 29 `|capture`, 28 a samples reader, 27 `|lock`, 26 `|outside`. No engine has 2^26 handlers
 /// in a template, so the index keeps its bits (`WIRE_INDEX`).
 pub const WIRE_PREVENT: u32 = 1 << 30;
 pub const WIRE_STOP: u32 = 1 << 31;
 pub const WIRE_CAPTURE: u32 = 1 << 29;
 pub const WIRE_SAMPLES: u32 = 1 << 28;
 pub const WIRE_LOCK: u32 = 1 << 27;
-pub const WIRE_INDEX: u32 = WIRE_LOCK - 1;
+pub const WIRE_OUTSIDE: u32 = 1 << 26;
+pub const WIRE_INDEX: u32 = WIRE_OUTSIDE - 1;
 
 pub const NONE: u32 = 0xFFFF_FFFF;
 
@@ -533,8 +536,9 @@ pub const Options = struct {
     /// The HTML output tells `misplaced` for each MISPLACED op (Blitz, `H.misplaced_report`).
     /// false (the web, whose apps carry no such op): the call is not compiled in, 0 B.
     misplaced: bool = false,
-    /// The host reads the `|capture`, samples and `|lock` flags of a pointer handler (EV1:
-    /// `Handler.capture`, `samples`, `lock`; the web, Blitz, macOS, DVUI). false: not compiled in, 0 B.
+    /// The host reads the `|capture`, samples, `|lock` and `|outside` flags of a pointer handler
+    /// (EV1: `Handler.capture`, `samples`, `lock`, `outside`; the web, Blitz, macOS, DVUI).
+    /// false: not compiled in, 0 B.
     pointer: bool = false,
     /// The host has the lazy slot (WN): op LAZY is a SLOT_LAZY. false: it does not know op LAZY (0 B).
     lazy: bool = false,
@@ -610,26 +614,29 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             capture: PFlag = pflag_off,
             samples: PFlag = pflag_off,
             lock: PFlag = pflag_off,
+            /// `|outside` of one act of the event (`Options.pointer` hosts only).
+            outside: PFlag = pflag_off,
 
             /// The mode of a host that has no wire word of the ON op (macOS): the mode bits and the
             /// modifier bits of `Attr.On` (32 `|prevent`, 64 `|stop`, 128 `|capture`, 256 samples,
-            /// 512 `|lock`).
+            /// 512 `|lock`, 1024 `|outside`).
             pub fn modeWord(h: *const @This()) u32 {
                 var m: u32 = @as(u32, h.mode) | (if (h.prevent) @as(u32, 32) else 0) | (if (h.stop) @as(u32, 64) else 0);
                 if (opts.pointer) {
                     if (h.capture) m |= 128;
                     if (h.samples) m |= 256;
                     if (h.lock) m |= 512;
+                    if (h.outside) m |= 1024;
                 }
                 return m;
             }
 
             /// The handler word of the ON op: index `k`, `WIRE_PREVENT` and `WIRE_STOP`, and with
-            /// `Options.pointer` `WIRE_CAPTURE`, `WIRE_SAMPLES` and `WIRE_LOCK`.
+            /// `Options.pointer` `WIRE_CAPTURE`, `WIRE_SAMPLES`, `WIRE_LOCK` and `WIRE_OUTSIDE`.
             pub fn wire(h: *const @This(), k: u32) u32 {
                 std.debug.assert(k <= WIRE_INDEX);
                 var w = k | (if (h.prevent) WIRE_PREVENT else 0) | (if (h.stop) WIRE_STOP else 0);
-                if (opts.pointer) w |= (if (h.capture) WIRE_CAPTURE else 0) | (if (h.samples) WIRE_SAMPLES else 0) | (if (h.lock) WIRE_LOCK else 0);
+                if (opts.pointer) w |= (if (h.capture) WIRE_CAPTURE else 0) | (if (h.samples) WIRE_SAMPLES else 0) | (if (h.lock) WIRE_LOCK else 0) | (if (h.outside) WIRE_OUTSIDE else 0);
                 return w;
             }
         };
@@ -2096,6 +2103,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                             h.capture = h.capture or c.ops[j].n & CAPTURE_N != 0;
                             h.samples = h.samples or c.ops[j].n & SAMPLES_N != 0;
                             h.lock = h.lock or c.ops[j].n & LOCK_N != 0;
+                            h.outside = h.outside or c.ops[j].n & OUTSIDE_N != 0;
                         }
                         h.mode |= m & MODE_UP;
                         all &= m;

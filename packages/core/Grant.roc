@@ -119,6 +119,11 @@ Grant :: { mark : Str, data : Grant.Data }.{
 	name : Grant -> Str
 	name = |grant| grant.mark.drop_prefix(mark_prefix).drop_suffix(".mark")
 
+	## The origins of `Grant.http`, each `SCHEME://HOST:PORT` in lower case with its port, for a
+	## host that checks what `guard` cannot see (the redirects of a request).
+	origins : List(Grant) -> List(Str)
+	origins = |grants| sealed(grants).origins.map(|o| "${o.scheme}://${o.host}:${o.port.to_str()}")
+
 	## Why a list cannot be sealed: a grant twice (its name), an origin that is not
 	## `SCHEME://HOST[:PORT]` with `http` or `https`, a scheme that is not letters, digits, `+`, `-`
 	## and `.` (at least two, the first a letter), the scheme `file`, a program that is not a full
@@ -173,7 +178,7 @@ Grant :: { mark : Str, data : Grant.Data }.{
 	## | 160 | `microphone` when the text asks for audio, `camera` when it asks for a camera |
 	## | 186, 187 | `print` |
 	## | 210 | `tcp`, by the host (the text up to a tab) and the port (`num`) |
-	## | 220 to 226 | `sqlite` |
+	## | 220 to 226 | `sqlite`; 220 of a picked file also `files` |
 	## | 230 to 239 | `js` |
 	##
 	## The other kinds pass: the operations on a stream, a connection, a process or a capture that a
@@ -272,7 +277,9 @@ missing = |s, kind, num, text|
 			if kind >= 30 and kind <= 39 {
 				need(s, "paths")
 			} else if kind >= 220 and kind <= 226 {
-				need(s, "sqlite")
+				# Kind 220 with the text "picked" opens a picked file as the database.
+				need(s, "sqlite")?
+				if (kind == 220 and text == "picked") need(s, "files") else Ok({})
 			} else {
 				need(s, "files")
 			}
@@ -485,6 +492,10 @@ expect all_grants.all(|g| g.mark.count_utf8_bytes() >= 24 and g.mark == "${mark_
 expect sealed_mark.count_utf8_bytes() >= 24
 expect all_grants.map(Grant.name) == ["http", "files", "paths", "clipboard", "notifications", "open_urls", "open_files", "processes", "tcp", "sqlite", "env", "print", "microphone", "camera", "js"]
 
+# `origins`.
+expect Grant.origins([Grant.files, Grant.http({ origins: ["HTTPS://API.example.com", "http://[::1]:3000"] })]) == ["https://api.example.com:443", "http://[::1]:3000"]
+expect Grant.origins([]) == []
+
 # `check`.
 expect Grant.check(all_grants) == Ok({}) and Grant.check([]) == Ok({})
 expect Grant.check([Grant.files, Grant.sqlite, Grant.files]) == Err(ListedTwice("files"))
@@ -557,6 +568,9 @@ expect [46, 180, 181, 182].all(|k| missing(nothing, k, 0, "") == Err("notificati
 expect [30, 35, 39].all(|k| missing(nothing, k, 0, "/tmp") == Err("paths")) and missing(sealed([Grant.paths]), 31, 0, "/tmp/a") == Ok({})
 expect [80, 81, 82, 83, 84, 89, 166, 183, 184, 185, 190, 198].all(|k| missing(nothing, k, 0, "") == Err("files")) and [80, 166, 185, 194].all(|k| missing(sealed([Grant.files]), k, 0, "") == Ok({}))
 expect [220, 226].all(|k| missing(nothing, k, 0, "") == Err("sqlite")) and missing(sealed([Grant.sqlite]), 223, 0, "") == Ok({})
+# A picked file as the database needs `files` too; the app's data and memory do not.
+expect missing(sealed([Grant.sqlite]), 220, 0, "memory") == Ok({}) and missing(sealed([Grant.sqlite]), 220, 0, "data\tapp.db") == Ok({})
+expect missing(sealed([Grant.sqlite]), 220, 7, "picked") == Err("files") and missing(sealed([Grant.files]), 220, 7, "picked") == Err("sqlite") and missing(sealed([Grant.sqlite, Grant.files]), 220, 7, "picked") == Ok({})
 expect [186, 187].all(|k| missing(nothing, k, 0, "") == Err("print")) and missing(sealed([Grant.print]), 186, 0, "") == Ok({})
 expect [230, 234, 239].all(|k| missing(nothing, k, 0, "boink:core.Js\tmaps.open\n{}") == Err("js")) and missing(sealed([Grant.js]), 230, 0, "") == Ok({})
 # The free services: time, random bytes, stdio, digests, storage, workers, the region.

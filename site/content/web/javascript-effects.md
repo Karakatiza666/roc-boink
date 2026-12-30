@@ -69,6 +69,45 @@ An endpoint with no error of its own has the error type `[Never]`.
 
 `Js.free!(io, handle)` frees a handle before its scope ends. A later use gives `Gone`.
 
+## Write the JavaScript
+
+The file exports one function for each endpoint. The function gets the input and `fx`. It returns the answer, or a promise of it.
+
+```js
+// Pdf.js, the JavaScript of Pdf.roc.
+export async function text({ file, max_pages }, fx) {
+  const bytes = await fx.file(file).arrayBuffer();
+  if (bytes.byteLength === 0) throw fx.fail({ NotPdf: 'the file is empty' });
+  return { pages: 1, text: '...' };
+}
+```
+
+| Member of `fx` | Use |
+|---|---|
+| `signal` | An `AbortSignal`. It aborts when the task is canceled, or when the stream stops. Stop the work then |
+| `fail(value)` | Gives an error to throw. `value` is the JSON of the error type of the endpoint |
+| `own(object, free)` | Gives a handle for Roc. Put it in the answer. `free(object)` runs once, when the scope of the handle ends or Roc calls `Js.free!` |
+| `file(id)` | The `File` or `Blob` of a picked file id |
+| `add_file(blob, name)` | Makes a picked file id for `blob`. Roc reads it with `read_file!`, `file_url!` or `Http.file_body` |
+| `emit(value)` | A stream only: sends one value to Roc |
+| `end(error)` | A stream only: ends the stream. With `fx.fail(value)` or another error, the stream fails |
+
+A stream function starts the stream and returns its stop function. The stop function runs once: when the stream ends, at `stop!`, or when the scope of the listener ends.
+
+```js
+export function moves({ map }, fx) {
+  const send = () => fx.emit({ zoom: map.getZoom() });
+  map.on('moveend', send);
+  return () => map.off('moveend', send);
+}
+```
+
+A listener keeps at most 256 values that `next!` did not read. A new value then drops the oldest one. A dev or check build prints a warning one time.
+
+The top-level code of the file runs one time, at the first call. Keep the state of an SDK in a top-level variable. Use a handle for objects that you make many times, or that must be freed. When the app restarts after a crash, the runtime frees the handles of the old instance.
+
+A dev or check build prints a warning in the console when the JavaScript throws, when the answer has no JSON form, and when an endpoint is missing.
+
 ## Types and errors
 
 Values cross as JSON by the rules of [JavaScript components](/docs/web/javascript-components). The Roc types are the truth. Extra fields in an answer are ignored, so add a field on the JavaScript side first. Send a large integer as a `Str`.
@@ -91,6 +130,29 @@ The error of a call is `[Canceled, Failed(e), JsErr(Js.Problem)]`. `Failed(e)` i
 `Js.message(err)` gives an English line for a banner or a log.
 
 `Io.restrict` lets JS effects through only when all six groups of `Io.Allow` are true, because JavaScript can do anything.
+
+## The build check
+
+`boink check` and `boink build` read each `Js.call` and `Js.events` in the `.roc` files and `<script>` blocks of the app. The JavaScript of a module `Pdf` is `Pdf.js` or `Pdf.ts` beside the Roc file that declares the endpoint. Each endpoint is a named export of that file: `export function text`, `export async function text`, `export const text` or `export { a as text }`.
+
+| Message | Cause |
+|---|---|
+| `JS EFFECT NAME` | The name is not a literal `"Module.export"`, or one module name has two files |
+| `JS EFFECT FILE` | There is no `Pdf.js` or `Pdf.ts` beside the Roc file |
+| `JS EFFECT EXPORT` | The file has no export of that name. The message lists the exports |
+| `JS EFFECT DEFAULT` (warning) | The file has a default export. It is not used |
+| `JS EFFECT BUILTIN` (warning) | The file uses a browser API that core has, such as `fetch` or `localStorage`. The message names the core form |
+| `JS EFFECT PLATFORM` | A build or check for Blitz, DVUI, macOS, Android or iOS, and the app imports a module that declares an effect. The message names the chain of imports |
+
+If an SDK needs a browser API, write the name after `boink-allow:` on the line:
+
+```js
+const res = await fetch(url, { signal: fx.signal }); // boink-allow: fetch
+```
+
+`boink build` puts the files of the effect modules in `_boink/fx/` when the app calls one. They load at their first call. They can import npm packages and share code with [JavaScript components](/docs/web/javascript-components). An app of one file (`Web.single`) cannot have JS effects.
+
+A package can hold effect modules too. boink puts the key of the package before each name (`maps/Maps.geocode`), so module names of packages do not clash, and the file is `_boink/fx/maps-Maps.<hash>.js`.
 
 ## Test without JavaScript
 

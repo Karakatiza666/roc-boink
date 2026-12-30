@@ -1,0 +1,30 @@
+test "Processes: run, spawn, write, kill, cancel; env and open"
+ok 1 click role button "Run"
+ok 2 await-work
+ok 3 expect-visible text "run 200 code 0 out hello world; missing 4 /no/such/program"
+ok 4 click role button "Spawn"
+ok 5 await-work
+ok 6 expect-visible text "lines one,two code 3"
+ok 7 click role button "Echo"
+ok 8 await-work
+ok 9 expect-visible text "wrote 200 read ping after close 3 code 0"
+ok 10 click role button "Kill"
+ok 11 await-work
+ok 12 expect-visible text "killed 143"
+ok 13 click role button "Sleep"
+ok 14 expect-visible text "sleeping"
+ok 15 host "expect" "running" "1"
+ok 16 click role button "Stop"
+ok 17 expect-visible text "stopped"
+ok 18 host "expect" "running" "0"
+ok 19 await-work
+ok 20 expect-visible text "stopped"
+ok 21 host-answer "open" ""
+ok 22 host-answer "open" "denied" :status 6
+ok 23 click role button "System"
+ok 24 expect-visible text "unset 7 path 200 opened 200 refused 6 denied"
+ok 25 expect-host "open https://example.com/docs"
+ok 26 expect-host "open /no/such/file"
+ok 27 expect-host
+ok 28 expect-law
+passed 28 of 28

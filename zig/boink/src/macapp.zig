@@ -18,6 +18,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const Io = std.Io;
 const macosgpu = @import("macosgpu.zig");
+const grants = @import("grants.zig");
 const schema = @import("schema.zig");
 const urlscheme = @import("urlscheme.zig");
 
@@ -106,12 +107,14 @@ pub const Entitlement = enum {
     }
 };
 
-/// The entitlements that the grants of the built `program` need; null when the app has no
-/// grants, so there is nothing to check `sandbox` against. boink has no grants yet (design
-/// 0010 mac-services, step SV7, reads their marks in `program` here).
-fn grantEntitlements(program: []const u8) ?[]const Entitlement {
-    _ = program;
-    return null;
+/// The entitlements that the grants of the built `program` need (grants.zig); null when the
+/// app has no grants, so there is nothing to check `sandbox` against.
+fn grantEntitlements(a: std.mem.Allocator, program: []const u8) error{ ProcessesInSandbox, OutOfMemory }!?[]const Entitlement {
+    const set = grants.scan(program);
+    if (!set.sealed) return null;
+    var needed: std.ArrayList(Entitlement) = .empty;
+    try grants.entitlements(a, set, &needed);
+    return needed.items;
 }
 
 const EntitlementGap = struct { missing: ?Entitlement = null, unused: std.EnumSet(Entitlement) };
@@ -131,7 +134,11 @@ fn entitlementGap(listed: []const Entitlement, needed: []const Entitlement) Enti
 /// Fail when the grants of the app need an entitlement that `sandbox` does not list, and warn
 /// for one that no grant needs.
 fn checkEntitlements(c: Ctx, listed: []const Entitlement, program: []const u8) !void {
-    const needed = grantEntitlements(program) orelse return;
+    const found = grantEntitlements(c.a, program) catch |e| switch (e) {
+        error.ProcessesInSandbox => return c.fail(&.{"the app has Grant.processes, which a sandboxed app cannot have: remove `sandbox` of MacBundle in Build.roc, or the grant"}),
+        else => return e,
+    };
+    const needed = found orelse return;
     var gap = entitlementGap(listed, needed);
     if (gap.missing) |e| return c.fail(&.{ "a grant of the app needs ", @tagName(e), ": add it to `sandbox` of MacBundle in Build.roc" });
     var unused = gap.unused.iterator();

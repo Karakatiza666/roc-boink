@@ -121,7 +121,8 @@ const Web = struct {
     pub const gpa = lib.alloc.allocator;
 
     pub const output = compile.Output.html;
-    /// The ON op's handler word carries `|capture`, samples and `|lock` (EV2, `Handler.wire`).
+    /// The ON op's handler word carries `|capture`, samples, `|lock` and `|outside` (EV2,
+    /// `Handler.wire`).
     pub const pointer_flags = true;
     pub const gates = GATES;
     pub const sets = SETS;
@@ -228,7 +229,7 @@ const Web = struct {
         // The event alone: write labels may follow it in the op (W2).
         ops.pushNameBytes(hd.name);
         pushHandle(i);
-        // The index, with the modifiers in its top five bits (JF4, EV2, `Handler.wire`).
+        // The index, with the modifiers in its top six bits (JF4, EV2, `Handler.wire`).
         ops.push(hd.wire(k));
     }
     pub inline fn sub(i: u32, sb: *const E.Compiler.Sub, k: u32) void {
@@ -1277,8 +1278,9 @@ const NO_WAIT_HI: u32 = 3 | 0x7f << 6 | 7 << 18;
 fn noWait(kind: u32) bool {
     const k = kind -% 100;
     if (k < 64) return NO_WAIT >> @intCast(k) & 1 != 0;
-    // GPU free 127, Worker submit 140, cancel 142 and service close 151 (docs/design/gpu-worker-design.md 6.5).
-    if (k == 127 or k == 140 or k == 142 or k == 151) return true;
+    // GPU free 127, Worker submit 140, cancel 142 and service close 151 (docs/design/gpu-worker-design.md 6.5);
+    // JS handle free 231 and stream stop 234 (core `Js`).
+    if (k == 127 or k == 140 or k == 142 or k == 151 or k == 231 or k == 234) return true;
     return k < 96 and NO_WAIT_HI >> @intCast(k - 64) & 1 != 0;
 }
 

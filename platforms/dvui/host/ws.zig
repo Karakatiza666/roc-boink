@@ -1,7 +1,7 @@
 //! WebSocket client connections (RFC 6455), one IO thread per connection
 //! (docs/gpu/DESIGN.md 6.8, kinds 20 to 28 of 5.3, section 7).
 //!
-//! The IO thread owns the socket and its `Transport` (`transport.zig`: plain TCP, or TLS for
+//! The IO thread owns the socket and its `Transport` (hostlib/net/transport.zig: plain TCP, or TLS for
 //! `wss://`): DNS, TCP (`TCP_NODELAY`), the TLS handshake, the opening handshake, frames,
 //! masking, fragment assembly, Pong answers, keepalive Pings, the closing handshake and a
 //! bounded inbound queue of whole messages. Its loop `poll`s the socket and an eventfd:
@@ -33,7 +33,7 @@
 const std = @import("std");
 const completion = @import("hostio").completion;
 const http = @import("http.zig");
-const transport = @import("transport.zig");
+const transport = @import("hostnet").transport;
 const Transport = transport.Transport;
 const os = @import("os.zig");
 const sys = os.sys;

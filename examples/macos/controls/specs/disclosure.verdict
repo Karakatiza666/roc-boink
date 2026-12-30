@@ -1,0 +1,12 @@
+test "Controls: disclosure"
+ok 1 expect-visible role group "Network"
+ok 2 expect-visible text "Proxy is off"
+ok 3 expect-absent text "Advanced content"
+ok 4 click label "Advanced"
+ok 5 expect-visible text "Advanced content"
+ok 6 expect-visible text "Advanced is open"
+ok 7 click label "Advanced"
+ok 8 expect-absent text "Advanced content"
+ok 9 expect-absent text "Advanced is open"
+ok 10 expect-law
+passed 10 of 10

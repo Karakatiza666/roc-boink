@@ -12,6 +12,7 @@
 //! | `<base>/_boink/boot.js`, `app.wasm`  | `<out>/site/_boink/boot.js`, `<out>/app.wasm`              |
 //! | `<base>/_boink/js/<file>`            | `<out>/site/_boink/js/<file>`: the components of the app   |
 //! | `<base>/_boink/js/<key>/<file>`      | the same, of the package `<key>` (`a/b` when nested; jsfile.zig) |
+//! | `<base>/_boink/js/fx-modules/<file>` | the same, the effect modules (`fx-modules/<key>/<file>`)   |
 //! | `<base>/_boink/css/[<key>/]<file>`   | `<out>/site/_boink/css/...`: the component stylesheets     |
 //! | `<base>/_boink/<add-on>.js`          | the server directory's add-on (site.zig `addon_names`)     |
 //! | `<base>/_boink/<file>`               | `<out>/site/packages/_boink/<file>`: of an npm package     |
@@ -36,6 +37,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const Io = std.Io;
 const sitem = @import("site.zig");
+const jsfilem = @import("jsfile.zig");
 
 /// What boink tells the pages.
 pub const Msg = union(enum) {
@@ -787,8 +789,11 @@ fn segmentOk(seg: []const u8, windows: bool) bool {
 }
 
 /// `path` below `_boink/js/` is a file of the site: `Chart.js`, or the key path of a package before it
-/// (`charts/ui/Chart.js`), whose parts are Roc names.
-fn jsPathOk(path: []const u8, windows: bool) bool {
+/// (`charts/ui/Chart.js`), whose parts are Roc names. An effect module has the directory
+/// `jsfile.fxDir` before that.
+fn jsPathOk(file_path: []const u8, windows: bool) bool {
+    const fx_dir = comptime jsfilem.fxDir(true) ++ "/";
+    const path = if (std.mem.startsWith(u8, file_path, fx_dir)) file_path[fx_dir.len..] else file_path;
     const slash = std.mem.lastIndexOfScalar(u8, path, '/') orelse return segmentOk(path, windows);
     var keys = std.mem.splitScalar(u8, path[0..slash], '/');
     while (keys.next()) |k| {
@@ -1567,7 +1572,14 @@ test "runtime.js gets the keep line; the add-ons, the boot and dev.js" {
     try testing.expectEqualStrings("card", sheet.body);
     try testing.expect(sheet.has("content-type: text/css"));
     try testing.expectEqual(404, (try f.get("/_boink/css/..%2fboot.js")).status);
-    for ([_][]const u8{ "/_boink/js/None.js", "/_boink/js/%2e%2e/boot.js", "/_boink/js/..%2fboot.js", "/_boink/js/boot.js", "/_boink/js/.x", "/_boink/js/A/b.js", "/_boink/js/charts/.x", "/_boink/js/charts//Chart.js", "/_boink/js/../boot.js", "/_boink/js/charts/", "/_boink/js/" }) |p| try testing.expectEqual(404, (try f.get(p)).status);
+    try f.write("out/site/_boink/js/fx-modules/Pdf.js", "effect");
+    try f.write("out/site/_boink/js/fx-modules/maps/Maps.js", "maps effect");
+    // A package with the key `fx` has a directory of its own.
+    try f.write("out/site/_boink/js/fx/Chart.js", "fx chart");
+    try testing.expectEqualStrings("effect", (try f.get("/_boink/js/fx-modules/Pdf.js?v=12ab34cd")).body);
+    try testing.expectEqualStrings("maps effect", (try f.get("/_boink/js/fx-modules/maps/Maps.js")).body);
+    try testing.expectEqualStrings("fx chart", (try f.get("/_boink/js/fx/Chart.js")).body);
+    for ([_][]const u8{ "/_boink/js/None.js", "/_boink/js/%2e%2e/boot.js", "/_boink/js/..%2fboot.js", "/_boink/js/boot.js", "/_boink/js/.x", "/_boink/js/A/b.js", "/_boink/js/charts/.x", "/_boink/js/fx-modules/.x", "/_boink/js/a-b/Chart.js", "/_boink/js/charts//Chart.js", "/_boink/js/../boot.js", "/_boink/js/charts/", "/_boink/js/" }) |p| try testing.expectEqual(404, (try f.get(p)).status);
     try testing.expectEqualStrings("client", (try f.get("/__boink/dev.js?build=0")).body);
     try testing.expectEqualStrings("boot", (try f.get("/_boink/boot.js")).body);
     for ([_][]const u8{ "/_boink/other.js", "/_boink/gpu.js", "/_boink/nope" }) |p| try testing.expectEqual(404, (try f.get(p)).status);

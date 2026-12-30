@@ -4,18 +4,64 @@
 
 - A file `Name.css` beside `Name.boink`, in the app or in a package, is the stylesheet of the component on the web. `boink build` writes each one that the app uses to `_boink/` and links it before your own CSS. `Web.single` inlines it. `boink dev` applies a saved stylesheet with no build and no reload (event `css`). [The stylesheet of a component](docs/GUIDE.md#the-stylesheet-of-a-component).
 
+### Web: JS effects run
+
+- The web runtime runs JS effects in tasks: `ask!`, `task`, `fire!`, `listen!`, `next!`, `stop!` and `Js.free!`. The new add-on `effects.js` (release asset `roc-boink-effects.js`) loads only for an app that calls a JS effect, and each effect module loads at its first call. A cancel aborts `fx.signal`. Handles and streams end with the scope that got them. [JavaScript effects](site/content/web/javascript-effects.md#write-the-javascript).
+### JS effects in packages
+
+- A package can hold effect modules (`Maps.roc` with `Maps.js`). boink copies it and puts its key before each name of the copy (`maps/Maps.geocode`). The site file is `_boink/fx/<key>-<Module>.<hash>.js`. [GUIDE](docs/GUIDE.md#share-components-in-a-package).
+- `boink dev` serves the effect files at `_boink/js/fx-modules/`, so a package with the key `fx` has no clash.
+
+### Web: `ports.js` before `init!`, and warnings in dev and check builds
+
+- The runtime takes the handlers of `ports.js` (mount option `ports`) before `init!`, so a `port_send!` in `init!` arrives. The default export runs once, after the app has mounted. A function export also answers `Await.port_call!`.
+- `boink dev` and `boink build --check` (mount option `warn`) print a console warning for a port value with no handler, and for `focus!`, `focus_last!`, `show_modal!`, `close_modal!` and `scroll_to!` with nothing to act on. [Ports](site/content/web/boink-port.md).
+### Blitz: keys, clicks outside, files and window facts
+
+- Blitz runs `<boink:key event="shortcut">`, the `|outside` handlers, and `<boink:status of="focused|visible">`.
+- `Io.random_bytes!`, the digest of a part of a picked file, and `Http.file_body` and `file_part_body` (the Blitz host refused `file_body` before). The media kinds (160 to 179) answer "not on Blitz". [Blitz keyboard](site/content/blitz/keyboard.md), [Blitz system](site/content/blitz/system.md).
+
+### Web: shortcuts, clicks outside, window paths, status and media queries
+
+- The web runtime runs `<boink:key event="shortcut">`, `|outside` on `onpointerdown` and `onclick`, a path on `<boink:window>` (`on|data.text`), the document events of `<boink:window>`, `<boink:status>` and `<boink:match>`. [Web events](site/content/web/events.md).
+- A handler with `|outside` and a handler of the same event without it on one element are the error MODIFIER.
+### Core API: region formats
+
+- New core `Region`: the formats that the user set on the system (kind 200). `Region.current!` reads them, and `integer`, `number`, `percent`, `bytes`, `date`, `time` and `local` format in pure Roc, so a view, a job and an `expect` can use them. `Region.default` has the ISO forms. No host reports a region yet (later steps), so `current!` gives `Region.default`.
+### Core API: Files
+
+- New core `Files`: folders (`pick_folder!`, `list!`, `file_in!`, `folder_in!`, `write_in!`, `delete_in!`, `make_folder_in!`), access over launches (`remember!`, `recall!`, `forget!`), app files (`make!`), `reveal!`, `preview!` and `open!` (kinds 183 to 185 and 190 to 198), and the data of a paste (`Files.pasted`). A path that could leave its folder is `Denied`. Every host answers `NotHere` until its engine has these calls (later steps). [Folders and files](site/content/boink/files.md).
+### JS components: events
+
+- A function component takes handlers: `on<name>={|v| ...}` or `{|v, ctx| ...}` runs when the file calls `send({ name: v })`. A name has a bind or a handler, not both (`COMPONENT EVENT`). Before, `on<event>` on a function component was an error. [JavaScript components](site/content/web/javascript-components.md#events-of-a-function-component).
+
+### JS effects: build check and site
+
+- `boink check` and `boink build` check each `Js.call` and `Js.events` against the `.js` or `.ts` file beside the Roc module: `JS EFFECT NAME`, `FILE`, `EXPORT`, and the warnings `DEFAULT` and `BUILTIN` (`// boink-allow:`). [JavaScript effects](site/content/web/javascript-effects.md#the-build-check).
+- A web site has the effect files in `_boink/fx/` and the boot option `fx` when the app calls one.
+- A build or check for Blitz, DVUI, macOS, Android or iOS of an app that imports an effect module fails with `JS EFFECT PLATFORM`.
 ### Core API: grants
 
-- New core `Grant` and an optional `grants` field in `App`: the services that an app may use (`Grant.http`, `files`, `paths`, `clipboard`, `notifications`, `open_urls`, `open_files`, `processes`, `tcp`, `sqlite`, `env`, `print`, `microphone`, `camera`, `js`). `Grant.check` finds a list that is not valid, and `Grant.guard` limits a host call to the list: a call without its grant answers `not granted: Grant.NAME`. An app without `grants` can do everything, as before. The platforms use the check and the guard in a later step. [Grants](site/content/boink/grants.md).
+- New core `Grant` and an optional `grants` field in `App`: the services that an app may use (`Grant.http`, `files`, `paths`, `clipboard`, `notifications`, `open_urls`, `open_files`, `processes`, `tcp`, `sqlite`, `env`, `print`, `microphone`, `camera`, `js`). `Grant.check` finds a list that is not valid, and `Grant.guard` limits a host call to the list: a call without its grant answers `not granted: Grant.NAME`. An app without `grants` can do everything, as before. [Grants](site/content/boink/grants.md).
+- Every platform (web, Blitz, DVUI, macOS, iOS, Android) checks `grants` before `init!` and stops with the reason, and refuses a host call without its grant. Opening a picked file as an SQLite database needs `Grant.files` with `Grant.sqlite`.
+- macOS: `<file-button>` and `<drop-zone>` stop an app whose grants lack `Grant.files`, an HTTP redirect to an origin that is not granted fails, and a granted `http://` origin with no App Transport Security exception is logged at the start.
+- `Os.open!` and `Os.env!` (also `pf.Desktop`) have a new error, `NotGranted`. An exhaustive `match` on their errors needs a branch for it.
 - New `Io.kind_group` and `Io.Group`: the group of an operation kind, which `Io.restrict` and `Grant.guard` share.
 ### Core API: SQLite
 
 - New core `Sqlite`: `open!`, `exec!`, `query!` with typed rows, `each!` by pages, `transaction!`, `migrate!` and `close!` (kinds 220 to 226). Every host answers `NotHere` until its engine has SQLite (later steps). [SQLite](site/content/boink/sqlite.md).
+- `boink build` and `boink bundle` stop when an app with `grants` uses a service without its grant. A web build stops when the app uses `Sqlite`, `Tcp`, `Process` or `Files.remember!`, which the web does not have.
+- `boink bundle` checks `sandbox` of `MacBundle` against the grants: a needed entitlement that is not listed is an error, and a listed one that no grant needs is a warning. `Grant.processes` with `sandbox` is an error.
+- DVUI has `Sqlite`: the SQLite amalgamation is compiled into the desktop hosts (on macOS the system library is used). `AppData` files are in the data folder of the app. The simulation of specs answers `NotHere`.
 
 ### Core API: Os and Process
 
 - New core `Os`: `open!` opens a URL or a file in its default program, `env!` reads an environment variable, and `announce!` says a text with the screen reader (kinds 45, 47 and 188). [System calls](site/content/boink/system.md).
 - `Process` moves from the Blitz and DVUI platforms to core, with the same calls and kinds (50 to 56). `pf.Process` and the `open!` and `env!` of `pf.Desktop` pass the calls on to core. They are deprecated in 0.0.10 and go in 0.0.11.
+### Host library: TCP
+
+- New `hostlib/net` (module `hostnet`): TCP and TLS connections of the native hosts for core `Tcp`, a thread per connection, with backpressure in both directions. No host answers the `Tcp` kinds yet. The byte transports of the DVUI host move there.
+
 ### Host library: SQLite
 
 - New `hostlib/sqlite` for the native hosts: on Apple it loads the system `libsqlite3.dylib` at the first open; on Linux and Windows it links the SQLite amalgamation 3.55.0 (a lazy dependency with a pinned hash). Each database has its own thread, a transaction lock, a cache of 64 statements and pages of 1000 rows or 1 MiB. The engines use it in later steps (core `Sqlite`, kinds 220 to 226). Test: `zig build hostlib-sqlite-test`. [hostlib](hostlib/README.md).
@@ -29,10 +75,20 @@
 - The error JS MISSING: a template of a package imports a module that is no file of the package, at the import line.
 - The error NPM DEP: a component file of a package imports an npm package that the app did not install.
 - A template can use a component template of a package by its tag: `import charts.Bars`, then `<Bars />`. Before, boink also imported a template `Bars` beside it and stopped with NAME TAKEN.
+
+### boink test on macOS
+
+- `boink test --host=macos` runs the specs of a macOS app: on x86_64 Linux on the Linux test host, on an arm64 Mac on the Swift test host. It runs apps on the macOS platform of a Boink checkout. [Test an app](docs/GUIDE.md#test-an-app).
+
 ### boink test on Blitz and DVUI
 
 - `boink test --host=blitz` and `--host=dvui` run the specs on the spec drivers of those platforms, with no window. A spec with no `(app ...)` of the host's kind tests the app under test. [Test an app](docs/GUIDE.md#test-an-app).
 - Fixed: `boink build` of a DVUI template app that uses core `GpuDevice` waited for ever for its own stage lock.
+### macOS: files off the main thread, processes, open, environment
+
+- The engine reads and hashes a picked file, and copies it for `save_copy!`, on a background thread, so a large file no longer stops the window.
+- The `Io` kinds of `pf.Process` (50 to 56), of open (45) and of an environment variable (47) now work on macOS, with the answers that Blitz and DVUI give. The core modules `Os` and `Process` come in a later change.
+- Specs of the macOS runner: `(host-answer "file-on-disk" "")` picks a real file, and `open` requests are recorded for `expect-host`. [BOINK_SPECS](docs/BOINK_SPECS.md#613-built-the-macos-runner).
 
 ### Core API: JS effects
 
@@ -117,6 +173,10 @@
 - macOS: `<switch>` (`bind:checked`), `<stepper>` (`bind:value`, `wraps`) and `step` on `<slider>`.
 - macOS: `<radio>`, `bind:group` on `<radio>` and `<checkbox>`, and `aria-label` on `<vstack>` and `<hstack>`.
 - macOS: `<search-field>` and `<combo-box>`.
+- macOS: `<link>` (a route or a URL), `<meter>` and `<progress spinner>`.
+- macOS: `<group-box>` and `<disclosure>` (`bind:open`).
+- macOS: `<tabs>` and `<tab>` (`bind:value`).
+- macOS: `<date-picker>`, `<time-picker>` and `<color-picker>`, with the value text of the web `input` (`bind:value`).
 
 ### Fixed
 

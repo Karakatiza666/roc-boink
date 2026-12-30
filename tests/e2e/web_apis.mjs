@@ -1,9 +1,10 @@
 // The browser and device APIs of the web platform in headless Chromium, on the site of
-// examples/web_apis: node web_apis.mjs <case|all> <the site directory> <port>. Run by
-// scripts/web-apis.sh. Exit 1 on a failed check.
+// examples/web_apis: node web_apis.mjs <case|all> <the site of the check build> <port> [<the site of
+// the release build>, on the next port]. Run by scripts/web-apis.sh. Exit 1 on a failed check.
 //
 // A case is a function of `cases` below. `open(options)` gives a page of the app in a new browser
-// context (options: `permissions`, `init` a script that runs before the page's own); `is` checks
+// context (options: `permissions`, `init` a script that runs before the page's own, `release` for
+// the release build); `is` checks
 // until a probe gives the value. An error on the console that a case did not take fails it.
 import http from 'node:http';
 import { createHash } from 'node:crypto';
@@ -12,11 +13,11 @@ import path from 'node:path';
 import { browserEnv } from '../../scripts/browser-env.mjs';
 
 const { chromium } = await import(process.env.PW);
-const [wanted, dist, port] = process.argv.slice(2);
+const [wanted, dist, port, releaseDist] = process.argv.slice(2);
 const mime = { '.js': 'text/javascript', '.wasm': 'application/wasm', '.html': 'text/html; charset=utf-8', '.css': 'text/css' };
 // The bodies that the app sent to POST /upload.
 const uploads = [];
-const server = http.createServer((req, res) => {
+const serve = (dir) => http.createServer((req, res) => {
   const p = new URL(req.url, 'http://x').pathname;
   if (req.method === 'POST' && p === '/upload') {
     const chunks = [];
@@ -27,7 +28,7 @@ const server = http.createServer((req, res) => {
     });
     return;
   }
-  const file = path.join(dist, p === '/' ? 'index.html' : p);
+  const file = path.join(dir, p === '/' ? 'index.html' : p);
   try {
     const body = readFileSync(file);
     res.writeHead(200, { 'content-type': mime[path.extname(file)] ?? 'text/plain' }).end(body);
@@ -35,8 +36,15 @@ const server = http.createServer((req, res) => {
     res.writeHead(404).end();
   }
 });
-await new Promise((done) => server.listen(Number(port), '127.0.0.1', done));
-const origin = `http://127.0.0.1:${port}`;
+const servers = [];
+async function listen(dir, port) {
+  const server = serve(dir);
+  servers.push(server);
+  await new Promise((done) => server.listen(port, '127.0.0.1', done));
+  return `http://127.0.0.1:${port}`;
+}
+const origin = await listen(dist, Number(port));
+const releaseOrigin = releaseDist && (await listen(releaseDist, Number(port) + 1));
 const browser = await chromium.launch({ env: browserEnv(), args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
 
 let fails = 0;
@@ -44,14 +52,14 @@ let name = '';
 const contexts = [];
 const errors = [];
 
-async function open({ permissions = [], init } = {}) {
+async function open({ permissions = [], init, release } = {}) {
   const context = await browser.newContext({ permissions });
   contexts.push(context);
   if (init) await context.addInitScript(init);
   const page = await context.newPage();
   page.on('pageerror', (e) => errors.push(`page: ${e.message}`));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
-  await page.goto(origin);
+  await page.goto(release ? releaseOrigin : origin);
   return page;
 }
 
@@ -140,6 +148,261 @@ const cases = {
     await is('HMAC-SHA-256, RFC 4231 case 2', text(page, '#mac2'), '5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843');
   },
 
+  async shortcut() {
+    const page = await open();
+    // Runs after the app's listener on `document`: whether the key's default was prevented.
+    await page.evaluate(() => addEventListener('keydown', (e) => (window.prevented = e.defaultPrevented)));
+    const heard = async () => (await text(page, '#shortcuts')()).trim();
+    const prevented = () => page.evaluate(() => window.prevented);
+    const key = (init) => page.evaluate((init) => void document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })), init);
+    let want = [];
+    const fires = async (what, press, shortcut) => {
+      await press();
+      want.push(shortcut);
+      await is(what, heard, want.join(' '));
+    };
+    // A shortcut that fires after it, so the one before had its turn.
+    const nothing = async (what, press) => {
+      await press();
+      await fires(what, () => page.keyboard.press('Control+KeyJ'), 'mod+j');
+    };
+    await fires('Control+K is mod+k off Apple', () => page.keyboard.press('Control+KeyK'), 'mod+k');
+    await is('and its default is prevented', prevented, true);
+    await nothing('Shift+Control+K is not mod+k', () => page.keyboard.press('Shift+Control+KeyK'));
+    await nothing('nor is Alt+Control+K', () => page.keyboard.press('Alt+Control+KeyK'));
+    await page.keyboard.down('Control');
+    await fires('a press of mod+k', () => page.keyboard.down('KeyK'), 'mod+k');
+    await page.keyboard.down('KeyK');
+    await is('a repeat is prevented too', prevented, true);
+    await page.keyboard.up('KeyK');
+    await fires('and does not fire: mod+j is next', () => page.keyboard.down('KeyJ'), 'mod+j');
+    await fires('with `repeat` a repeat fires', () => page.keyboard.down('KeyJ'), 'mod+j');
+    await page.keyboard.up('KeyJ');
+    await page.keyboard.up('Control');
+    await fires('mod+minus on a German layout is the key at Minus', () => key({ key: 'ß', code: 'Minus', ctrlKey: true }), 'mod+minus');
+    await nothing('and not the key that types a minus there', () => key({ key: '-', code: 'Slash', ctrlKey: true }));
+    await fires('a Cyrillic layout gives the US letter', () => key({ key: 'л', code: 'KeyK', ctrlKey: true }), 'mod+k');
+    await fires('Shift+Slash is shift+slash', () => page.keyboard.press('Shift+Slash'), 'shift+slash');
+    await fires('Alt+PageDown', () => page.keyboard.press('Alt+PageDown'), 'alt+page_down');
+    await fires('k alone', () => page.keyboard.press('KeyK'), 'k');
+    await page.focus('#box');
+    await fires('k with a checkbox focused', () => page.keyboard.press('KeyK'), 'k');
+    for (const field of ['#typing', '#editable']) {
+      await page.focus(field);
+      await nothing(`k does not fire in ${field}`, () => page.keyboard.press('KeyK'));
+      await nothing(`nor does shift+slash in ${field}`, () => page.keyboard.press('Shift+Slash'));
+      await fires(`mod+k does in ${field}`, () => page.keyboard.press('Control+KeyK'), 'mod+k');
+    }
+    await is('a k in a field is typed', () => page.inputValue('#typing'), 'k?');
+    await fires('mod+u while its block is there', () => page.keyboard.press('Control+KeyU'), 'mod+u');
+    await page.click('#drop-extra');
+    await nothing('and not after', () => page.keyboard.press('Control+KeyU'));
+
+    const mac = await open({ init: () => Object.defineProperty(navigator, 'userAgentData', { value: { platform: 'macOS' } }) });
+    await mac.keyboard.press('Control+KeyK');
+    await mac.keyboard.press('Meta+KeyK');
+    await mac.keyboard.press('Control+KeyJ');
+    await mac.keyboard.press('Meta+KeyJ');
+    await is('on Apple mod is Command', async () => (await text(mac, '#shortcuts')()).trim(), 'mod+k mod+j');
+  },
+
+  async keydown() {
+    const page = await open();
+    await page.keyboard.down('Shift');
+    await page.keyboard.down('KeyA');
+    await is('a key has key, code and mods', text(page, '#key-down'), 'A KeyA shift');
+    await page.keyboard.down('KeyA');
+    await is('and repeat', text(page, '#key-down'), 'A KeyA shift repeat');
+    await page.keyboard.up('KeyA');
+    await is('keyup too', text(page, '#key-up'), 'A KeyA shift');
+    await page.keyboard.up('Shift');
+    await page.keyboard.press('Control+KeyB');
+    await is('Control is primary off Apple', text(page, '#key-down'), 'b KeyB primary');
+    // A key of an input method's composition reaches no subscription.
+    await page.evaluate(() => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'q', code: 'KeyQ', isComposing: true, bubbles: true })));
+    await page.keyboard.press('Enter');
+    await is('then Enter', text(page, '#key-down'), 'Enter Enter');
+  },
+
+  async outside() {
+    const page = await open();
+    const menus = () => page.locator('#menu').count();
+    const count = text(page, '#menu-outside');
+    const opened = async () => {
+      await page.click('#open-menu');
+      await is('the menu is open', menus, 1);
+    };
+    await opened();
+    await page.click('#item');
+    await is('a press inside keeps the menu', async () => [await menus(), await count()], [1, '0']);
+    await page.click('#elsewhere');
+    await is('a press outside closes it', count, '1');
+    await page.dispatchEvent('#elsewhere', 'pointerdown');
+    await is('a leaving element gets no event', async () => [await menus(), await count()], [1, '1']);
+    await is('the menu goes', menus, 0);
+    await opened();
+    // The banner leaves: a press on it does nothing. `click()` presses nothing, so the menu stays.
+    await page.evaluate(() => document.querySelector('#drop-banner').click());
+    await page.dispatchEvent('#banner', 'pointerdown');
+    await is('a press in a leaving block does nothing', async () => [await page.locator('#banner').count(), await count()], [1, '1']);
+    await page.dispatchEvent('#elsewhere', 'pointerdown');
+    await is('one elsewhere does', count, '2');
+    const links = text(page, '#link-outside');
+    const before = Number(await links());
+    await page.click('#link');
+    await page.click('#elsewhere');
+    await is('a click|outside runs for a click elsewhere only', links, String(before + 1));
+  },
+
+  async 'window-path'() {
+    const page = await open();
+    const logged = [];
+    page.on('console', (m) => logged.push(m.text()));
+    await page.evaluate(() => postMessage({ text: 'from a message' }, '*'));
+    await is('`on|data.text` reads the message', text(page, '#message'), 'from a message');
+    await page.click('#elsewhere');
+    await is('`on|target.id` reads the click', text(page, '#target-id'), 'elsewhere');
+    await page.evaluate(() => postMessage({ other: 1 }, '*'));
+    await is('a value that does not decode is logged', () => logged.length > 0, true);
+    await is('and runs no handler', text(page, '#message'), 'from a message');
+  },
+
+  async status() {
+    const page = await open();
+    const facts = () => Promise.all(['#online', '#visible', '#focused'].map((s) => text(page, s)()));
+    await is('the values at mount', facts, ['online', 'visible', 'focused']);
+    await page.context().setOffline(true);
+    await is('offline', text(page, '#online'), 'offline');
+    await page.context().setOffline(false);
+    await is('online again', text(page, '#online'), 'online');
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+      document.hasFocus = () => false;
+      dispatchEvent(new Event('blur'));
+    });
+    await is('hidden and blurred', facts, ['online', 'hidden', 'blurred']);
+    await page.evaluate(() => {
+      delete document.visibilityState;
+      document.dispatchEvent(new Event('visibilitychange'));
+      delete document.hasFocus;
+      dispatchEvent(new Event('focus'));
+    });
+    await is('and back', facts, ['online', 'visible', 'focused']);
+  },
+
+  async match() {
+    const page = await open();
+    await is('wide at mount', text(page, '#wide'), 'wide');
+    await page.setViewportSize({ width: 600, height: 600 });
+    await is('under 40rem', text(page, '#wide'), 'narrow');
+    await page.setViewportSize({ width: 640, height: 600 });
+    await is('40rem', text(page, '#wide'), 'wide');
+  },
+
+  async 'ports-init'() {
+    const page = await open();
+    const sent = (name) => () => page.evaluate((name) => document.body.dataset[name], name);
+    await is('a value that `init!` sends reaches ports.js', sent('ready'), 'sent by init!');
+    await is('the default export runs once, after the mount', text(page, '#greeted'), 'from ports.js, run 1');
+    await page.click('#echo');
+    await is('a handler sends to ports.js', sent('echo'), 'from a handler');
+    await page.click('#double');
+    await is('a function export answers a port call', text(page, '#doubled'), '42');
+    // The page's own handlers win, also on the instance after a restart.
+    await page.evaluate(() => {
+      window.app.onPort('echo', (v) => (window.own = v));
+      window.app.onPort('ready', (v) => (window.again = v));
+    });
+    await page.click('#echo');
+    await is('`onPort` replaces a handler of ports.js', () => page.evaluate(() => window.own), 'from a handler');
+    await page.click('#crash');
+    await is('the app restarts and `init!` sends again', () => page.evaluate(() => window.again), 'sent by init!');
+    await is('the default export does not run again', text(page, '#greeted'), '');
+  },
+
+  async warn() {
+    const misses = async (release) => {
+      const page = await open({ release });
+      const warnings = [];
+      page.on('console', (m) => m.type() === 'warning' && m.text().startsWith('boink:') && warnings.push(m.text()));
+      for (const button of await page.locator('.misses').all()) {
+        await button.click();
+        await button.click();
+      }
+      // The focus moves in a task of its own, after the effects of the clicks before.
+      await page.click('#focus-found');
+      await is('a selector that matches works', () => page.evaluate(() => document.activeElement.id), 'target');
+      return warnings;
+    };
+    const dev = await misses(false);
+    await is('a dev or check build warns once for each call and selector', () => dev, [
+      'boink: focus!: no element matches "nowhere"',
+      'boink: focus_last!: no element matches ".nowhere"',
+      'boink: show_modal!: no element matches ".no-dialog"',
+      'boink: show_modal!: not a <dialog>: "#not-dialog"',
+      'boink: close_modal!: no element matches ".no-dialog"',
+      'boink: scroll_to!: no element matches ".no-list"',
+      'boink: scroll_to!: no lazy list in "#not-dialog"',
+      'boink: port "nobody" has no handler: add export function nobody to ports.js',
+    ]);
+    const released = await misses(true);
+    await is('a release build prints nothing', () => released, []);
+  },
+
+  async 'js-call'() {
+    const page = await open();
+    await page.click('#js-calls');
+    const lines = async () => (await text(page, '#js-calls-out')()).split('\n');
+    await is('five outcomes', async () => (await lines()).length, 5);
+    const [echo, refused, crashed, wrong, nothing] = await lines();
+    await is('an answer decodes', () => echo, 'hi 1,2,3');
+    await is('`fx.fail` is the typed failure', () => refused, 'Failed: Refused("no").');
+    await is('another throw is Thrown with its message', () => crashed, 'The JavaScript threw: boom');
+    await is('an answer of the wrong type is Undecodable with the endpoint', () => wrong.startsWith('The answer does not fit its type: Fx.wrong: '), true);
+    await is('`undefined` answers {}', () => nothing, 'empty');
+    await is('the JS module loaded once, from _boink/js/fx/ or _boink/fx/', () => page.evaluate(() => performance.getEntriesByType('resource').filter((r) => /\/fx\/Fx\./.test(r.name)).length), 1);
+  },
+
+  async 'js-cancel'() {
+    const page = await open();
+    const log = () => page.evaluate(() => globalThis.fx_log ?? []);
+    await page.click('#js-slow');
+    await page.click('#js-slow');
+    await is('the second call answers', text(page, '#js-slow-out'), 'done 2');
+    await is('the restart aborted the signal of the first, and only that', log, ['aborted 1 true']);
+  },
+
+  async 'js-handle'() {
+    const page = await open();
+    const log = () => page.evaluate(() => globalThis.fx_log ?? []);
+    await page.click('#js-handle');
+    await is('a handle in a nested input is the object', text(page, '#js-handle-out'), '6 7');
+    await is('the scope end frees it once', log, ['freed 7']);
+    await page.click('#js-gone');
+    await is('a use after `free!` is Gone', text(page, '#js-gone-out'), 'The object was freed: Fx.bump: handle 2');
+    await is('`free!` freed it, and the scope end did not again', log, ['freed 7', 'freed 0']);
+  },
+
+  async 'js-listen'() {
+    const page = await open();
+    const log = () => page.evaluate(() => globalThis.fx_log ?? []);
+    await page.click('#js-listen');
+    await is('`next!` reads 3 values, then Ended', text(page, '#js-listen-out'), '1 2 3 ended');
+    await is('the end ran the stop function', log, ['stopped 3']);
+    await page.click('#js-endless');
+    await is('two values of a stream with no end', text(page, '#js-endless-out'), '1 2 ');
+    await is('the scope end ran its stop function', log, ['stopped 3', 'stopped 0']);
+  },
+
+  async 'js-file'() {
+    const page = await open();
+    await pick(page);
+    await is('the file is picked', text(page, '#picked'), '1');
+    await page.click('#js-file');
+    await is('`fx.file` reads the picked file; `read_file!` reads a file of `fx.add_file`', text(page, '#js-file-out'), `100 ${fixture.subarray(0, 4).toString('hex')}; made by JS`);
+  },
+
   async upload() {
     const empty = await open();
     uploads.length = 0;
@@ -184,5 +447,5 @@ for (name of names) {
   for (const context of contexts.splice(0)) await context.close();
 }
 await browser.close();
-server.close();
+for (const server of servers) server.close();
 process.exit(fails ? 1 : 0);
