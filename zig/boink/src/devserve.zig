@@ -32,6 +32,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const Io = std.Io;
 const sitem = @import("site.zig");
+const livem = @import("live.zig");
 
 /// What boink tells the pages.
 pub const Msg = union(enum) {
@@ -387,9 +388,11 @@ const Exchange = struct {
             if (std.mem.endsWith(u8, sub, ".css") and try x.file(try x.join(&.{ x.s.opts.out, "site", sitem.dev_npm_dir, sub }), "text/css", false)) return;
             const path = try x.join(&.{ x.s.opts.www, sub });
             if (try x.file(path, mimeType(path), true)) return;
-            // The assets of the app are beside www/. Those of its plugins are beside the build directory.
-            if (std.mem.startsWith(u8, rest, "/" ++ sitem.assets_dir ++ "/")) for ([_][]const u8{ x.s.opts.www, x.s.opts.out }) |beside| {
-                const asset = try x.join(&.{ std.fs.path.dirname(beside) orelse ".", sub });
+            // The assets of the app are beside www/. Those of its plugins are beside the build directory. The last
+            // folder has the values that the running app takes with no build.
+            const stage_dir = std.fs.path.dirname(x.s.opts.out) orelse ".";
+            if (std.mem.startsWith(u8, rest, "/" ++ sitem.assets_dir ++ "/")) for ([_][]const u8{ std.fs.path.dirname(x.s.opts.www) orelse ".", stage_dir, try livem.liveDir(x.a, stage_dir) }) |beside| {
+                const asset = try x.join(&.{ beside, sub });
                 if (try x.file(asset, mimeType(asset), true)) return;
             };
         }
