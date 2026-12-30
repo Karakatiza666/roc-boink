@@ -1,5 +1,6 @@
 import BoinkPlugin
 import Npm
+import Server
 import Web
 
 ## What an app's `Build.roc` gives boink. Each field is optional.
@@ -10,6 +11,9 @@ import Web
 ## later: an older boink installs nothing and does not say it.
 ##
 ## `web`: what a web build writes (`Web`).
+##
+## `server`: the server program of the app (`Server`), and `apps`: the app files of a project of many
+## apps. Both need boink 0.0.10 or later.
 ##
 ## ```roc
 ## build : Build
@@ -22,4 +26,6 @@ Build := {
 	plugins : List(BoinkPlugin.Use) ?? [],
 	npm : Npm ?? None,
 	web : Web ?? Web.site("dist"),
+	server : Server ?? Server.none,
+	apps : List(Str) ?? [],
 }

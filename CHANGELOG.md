@@ -1,5 +1,9 @@
 ## Unreleased
 
+### Added
+
+- `Build.roc` has the fields `server` (the module `plugin.Server`: `Server.roc`, `.answers`, `.env`, `.output`) and `apps`, with the errors SERVER FILE, SERVER PATH and PROJECT APP. boink reads and checks them; no command uses them in this change. [GUIDE](docs/GUIDE.md#the-server-and-the-apps-of-a-project).
+
 ### Fixed
 
 - Web: on a busy page, a vsync turn of `App.game` could have an earlier time than the arrival turn before it. Its `gap_ns` then was a huge number, and an app that added it to a clock stopped with "Integer addition overflowed". The time of a turn now never goes back.
