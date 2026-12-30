@@ -708,7 +708,7 @@ The lowering copies each expression and changes only the `&` references in it. I
 
 ## 6. The IDE on Boink DVUI
 
-Version 1 has three panels: a code editor, the world of the game, and a preview of assets. An outline and a list of problems come almost free from the reader. The inspector was added after it. Play inside the world panel comes later. In version 1 the game runs under `boink dev` in its own window, which the author starts. A command that starts and stops it is not built.
+Version 1 has three panels: a code editor, the world of the game, and a preview of assets. An outline and a list of problems come almost free from the reader. The inspector was added after it. Play inside the world panel comes later. In version 1 the game runs under `boink dev` in its own window or page. The commands Run and Stop start and end it.
 
 ### 6.1 Processes
 
@@ -717,12 +717,15 @@ IDE (Boink DVUI app)                              child processes
   documents, undo, reader `rocl`   -- lowered Roc -->  `roc check`, evaluation program
   code editor | assets | problems  <-- items, errors --
   world panel, edit mode: `Solid` draws the evaluated items
-  later: start and stop            -->              `boink dev`: the game in its own window
-  after that: world panel, play    <-- frames, -- input -->  the game, with no window
+  Run and Stop                     -->              `boink dev`: the game in its own window
+  later: world panel, play         <-- frames, -- input -->  the game, with no window
 ```
 
 - The model holds the documents, the selection and the layout. All panels are views of one document, so there is no synchronization between text and tree.
 - The reader runs in the IDE. Code of the game cannot, because a compiled Roc app loads no new Roc code. So evaluation and play are child processes. A crash of the game does not close the IDE.
+- Run saves all files and starts `boink dev --stdio`. Its lines give the state of the button, the errors of each build and the crashes. `--stdio` puts them on standard output, and ends the session when standard input closes. So the server, a build that runs and a desktop game also end when the IDE crashes. On Windows a build that runs then first goes to its end (from the code, not tried).
+- `boink dev` opens no browser. The IDE gives the address to the system with `Desktop.open!` of the DVUI platform, and only an `http` or `https` address.
+- A crash has a place only when its message is a text in the sources. The wasm of a build has no names of Roc functions and no lines, so the stack does not help.
 
 ### 6.2 The world panel
 
@@ -755,7 +758,7 @@ Play mode copies each frame from the GPU to shared memory and back. A prototype 
 - The IDE draws its whole window for each frame of the game, which takes 17 to 21 % of a processor core.
 - A shared texture saves less than 2 ms. It needs new functions in `wgpu-native` for Vulkan and Direct3D, because it gives native handles only on Metal. So play mode uses shared memory.
 
-The next step is a command of the IDE that starts and stops `boink dev`, before play mode. A game in its own window has no extra delay. On the web, that window also shows a changed value of a level with no build. Play mode needs a build for the desktop, where each change is a build.
+Run and Stop came before play mode. A game in its own window has no extra delay. On the web, that window also shows a changed value of a level with no build. Play mode needs a build for the desktop, where each change is a build.
 
 ### 6.3 The code editor
 
@@ -797,7 +800,7 @@ Version 1 needs no new platform work for this panel.
 | P2 | `code_editor`: styled ranges, line marks, gutter, caret and selection, edits as ranges | Editor | Large |
 | P3 | BR4, the evaluation command | World in edit mode | Done: `rocl eval` |
 | P4 | `Process`: read a number of bytes. It reads whole lines today | Evaluated data in binary, language server | Small |
-| P5 | A headless game that keeps running, sends the picture of its window through shared memory, and takes input and a new size. A canvas that shows such frames and waits a short time for the next one | World in play mode | Large. After the command that starts and stops `boink dev` |
+| P5 | A headless game that keeps running, sends the picture of its window through shared memory, and takes input and a new size. A canvas that shows such frames and waits a short time for the next one | World in play mode | Large |
 
 Version 1 uses fixed `split` and `tabs`. DVUI has a docking widget that Boink does not offer yet. `tree_view` has no drag and drop, so moving an item in the outline comes later.
 
@@ -861,7 +864,7 @@ A Roc plugin in the roc-boink repository claims `.rocl`. It holds the package `r
 | M2 | Tools `check`, `tree`, `diff`, `fmt`. Lines `state` and `&path` | A model makes ten scripted edits to the arena, and `diff` finds each wrong owner |
 | M3 | Platform: P1, then P2 | A file of 50 KB is edited with colors and error marks |
 | M4 | IDE version 1: code editor, world panel in edit mode with selection and a move handle, asset preview, outline, problems, one undo history. The game plays in its own window | An edit in the text moves the item in the world panel. A drag of the item changes its numbers in the file and no other byte. A broken file keeps the outline and the last good world. An image, a model, a material and a prefab show in the preview |
-| M5 | After version 1: play mode in the world panel. The spike is done (6.2). First a command that starts and stops `boink dev`, then P5 | `prophunt3d` is played inside the IDE. A crash of the game leaves the IDE open |
+| M5 | After version 1: play mode in the world panel. The spike is done (6.2). Run and Stop with the game in its own window are done. P5 is open | `prophunt3d` is played inside the IDE. A crash of the game leaves the IDE open |
 | M6 | Rig types and the pose pass with no allocation in the frame | Done: `examples/crane` of rocconstein |
 | M7 | Inspector, more handles. Hot reload step 2 | The inspector, the handles to turn and to move on the ground, and step 2 on the web are done: a field changes one number in the file and no other byte, and a moved wall shows in the running game with no build. Step 2 on the desktop and step 2a are open |
 | M8 | Sound buses, materials, tracks. Then importers | One example uses each. Buses: done, but no game has its own yet |

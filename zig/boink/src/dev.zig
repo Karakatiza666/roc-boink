@@ -3,7 +3,11 @@
 //! docs/DEV-MODEL-KEEP.md 7; docs/MOBILE_DEV_DESIGN.md).
 //!
 //!   boink dev [--host=web|blitz|macos|dvui|android|ios] [--device=ID] [--port=N] [--poll-ms=N] [--max-seconds=N]
-//!             [--max-builds=N] [--no-host-build] [boink build options] [app.roc] [-- app arguments]
+//!             [--max-builds=N] [--no-host-build] [--stdio] [boink build options] [app.roc] [-- app arguments]
+//!
+//! `--stdio` is for a program that starts `boink dev`, such as an editor: the messages, and the output
+//! of a desktop app, go to standard output, and the session ends when standard input closes. So it
+//! also ends when that program crashes.
 //!
 //! Without `app.roc`, `dev` takes `app.roc` of the working directory.
 //!
@@ -173,6 +177,8 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
             o.device = x[9..];
         } else if (std.mem.eql(u8, x, "--no-host-build")) {
             o.no_host_build = true;
+        } else if (std.mem.eql(u8, x, "--stdio")) {
+            devserve.to_stdout = true;
         } else if (std.mem.eql(u8, x, "--")) {
             for (args[k + 1 ..]) |w| try app_args.append(a, w);
             break;
@@ -360,6 +366,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
     // The programs of the session before can be those of this one.
     if (dev.site) dev.exported = try dev.hasPages(a);
     interrupt.install();
+    if (devserve.to_stdout) try interrupt.followStdin(io);
     defer dev.end();
 
     dev.build() catch |e| {
@@ -376,6 +383,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
     const start = now(io);
     while (!interrupt.hit() and (o.max_seconds == 0 or now(io) - start < o.max_seconds * std.time.ms_per_s)) {
         try io.sleep(.fromMilliseconds(o.poll_ms), .awake);
+        dev.lookApp();
         var s = stamp(io, app_dir, &dev.watch);
         if (!std.meta.eql(s, app_stamp)) {
             // Wait until the files stay the same for one poll (an editor may write in steps).
@@ -479,6 +487,21 @@ const interrupt = struct {
 
     fn on(_: std.posix.SIG) callconv(.c) void {
         flag.store(true, .seq_cst);
+    }
+
+    /// `--stdio`: the end of standard input is a SIGTERM to boink and its children, so that a build
+    /// that runs ends too. On Windows, and when boink does not lead its process group, the build first goes to its end.
+    fn followStdin(io: Io) !void {
+        (try std.Thread.spawn(.{}, untilEnd, .{io})).detach();
+    }
+
+    fn untilEnd(io: Io) void {
+        var buf: [256]u8 = undefined;
+        var r = Io.File.stdin().readerStreaming(io, &buf);
+        _ = r.interface.discardRemaining() catch {};
+        if (flag.swap(true, .seq_cst) or builtin.os.tag == .windows) return;
+        const pid = if (builtin.os.tag == .linux) std.os.linux.getpid() else std.c.getpid();
+        std.posix.kill(-pid, .TERM) catch {};
     }
 };
 
@@ -1024,12 +1047,31 @@ const Dev = struct {
         defer argv.deinit(std.heap.page_allocator);
         try argv.append(std.heap.page_allocator, d.desk.exe);
         try argv.appendSlice(std.heap.page_allocator, d.desk.args);
-        d.desk.child = std.process.spawn(io, .{ .argv = argv.items, .environ_map = d.desk.env }) catch |e| {
+        d.desk.child = std.process.spawn(io, .{
+            .argv = argv.items,
+            .environ_map = d.desk.env,
+            .stdin = if (devserve.to_stdout) .ignore else .inherit,
+            .stderr = if (devserve.to_stdout) .{ .file = Io.File.stdout() } else .inherit,
+        }) catch |e| {
             try say(io, "boink dev: cannot start {s}: {s}\n", .{ d.desk.exe, @errorName(e) });
             return;
         };
         d.desk.running = build_n;
         try say(io, "boink dev: started build {d}\n", .{build_n});
+    }
+
+    /// Tell the end of an app that ended by itself: its window was closed, or it crashed. The next build
+    /// starts it again. Not on Windows, where only `stopApp` waits for the app.
+    fn lookApp(d: *Dev) void {
+        if (builtin.os.tag == .windows or d.desk.child == null) return;
+        const pid = d.desk.child.?.id orelse return;
+        const status = reap(pid) orelse return;
+        d.desk.child = null;
+        d.sayEnded(status);
+    }
+
+    fn sayEnded(d: *Dev, status: Ended) void {
+        say(d.io, "boink dev: build {d} ended ({s} {d})\n", .{ d.desk.running, if (status.signal) "signal" else "exit", status.code }) catch {};
     }
 
     /// End the running app as level 1 does: SIGTERM (Windows: the quit file `dev-state.quit`),
@@ -1053,7 +1095,7 @@ const Dev = struct {
         while (t < 50) : (t += 1) {
             if (reap(pid)) |status| {
                 c.id = null;
-                say(io, "boink dev: build {d} ended ({s} {d})\n", .{ d.desk.running, if (status.signal) "signal" else "exit", status.code }) catch {};
+                d.sayEnded(status);
                 return;
             }
             io.sleep(.fromMilliseconds(100), .awake) catch {};
@@ -1573,13 +1615,13 @@ fn now(io: Io) i64 {
 
 fn say(io: Io, comptime fmt: []const u8, args: anytype) !void {
     var buf: [4096]u8 = undefined;
-    var w = Io.File.stderr().writerStreaming(io, &buf);
+    var w = devserve.terminal().writerStreaming(io, &buf);
     try w.interface.print(fmt, args);
     try w.interface.flush();
 }
 
 fn usage(io: Io) !u8 {
-    try say(io, "usage: boink dev [--host=web|blitz|macos|dvui|android|ios] [--device=ID] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--no-host-build] [boink build options] [app.roc] [-- app arguments]\n", .{});
+    try say(io, "usage: boink dev [--host=web|blitz|macos|dvui|android|ios] [--device=ID] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--no-host-build] [--stdio] [boink build options] [app.roc] [-- app arguments]\n", .{});
     return 2;
 }
 

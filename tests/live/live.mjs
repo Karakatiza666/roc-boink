@@ -14,6 +14,7 @@
 // | the kind of the level gets a tag | a build, and a line says why |
 // | Place.roc uses `Yard.built` twice | a changed value needs a build, and a line says why |
 // | an entity gets another type | the game starts again, and a line says why |
+// | the game crashes at a step | `boink dev` says the message, once for the page |
 //
 // The times from the save to the new state in the page go to stdout.
 import { spawn } from 'node:child_process';
@@ -133,6 +134,13 @@ try {
   place('look, row: row.number }', 'look, row: row.number, hp: 1 }');
   check(await until(() => /not kept: /.test(log.slice(lines)), 300000), `a crate of another type starts the game again: ${/not kept: .*/.exec(log.slice(lines))?.[0]}`);
   check(await until(async () => (await seen()).state === 'ready' && (await seen()).crates.length === 2, 60000), `and the new game runs: ${(await seen()).text}`);
+
+  place('steps: w.steps + 1', 'steps: if (w.steps % 50 == 49) crash "no more steps" else w.steps + 1');
+  check(await until(() => log.includes('boink dev: the app crashed: no more steps\n'), 300000), 'a crash of the game is told');
+  // It starts again after a crash, and crashes again.
+  check(await until(() => log.includes('boink: the app stopped: '), 60000), 'the game crashes until it stops');
+  await new Promise((r) => setTimeout(r, 1000));
+  check(log.split('boink dev: the app crashed: ').length === 2, 'and the crash is told once');
 } finally {
   await browser.close();
   dev.kill('SIGTERM');

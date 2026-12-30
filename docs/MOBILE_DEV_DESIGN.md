@@ -138,7 +138,7 @@ Targets: a code change shows in 4 s, a markup change in 0.2 s [inferred]; MI5 me
 ## 4. CLI
 
 ```
-boink dev [--host=web|blitz|macos|dvui|android|ios] [--device=ID] [--no-host-build] [boink build options] app.roc
+boink dev [--host=web|blitz|macos|dvui|android|ios] [--device=ID] [--no-host-build] [--stdio] [boink build options] app.roc
 ```
 
 | Option | Android | iOS |

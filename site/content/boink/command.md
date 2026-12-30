@@ -67,6 +67,7 @@ Other options go to `roc`.
 | `--no-host-build` | Does not build the host (in a checkout of boink) |
 | `--poll-ms=N` | How often to look for changes |
 | `--max-seconds=N`, `--max-builds=N` | Stops by itself, for scripts |
+| `--stdio` | For an editor that starts `boink dev`: the messages go to standard output, and the end of standard input stops it |
 | `-- args` | Arguments of the app |
 
 It also takes the options of `boink build`.
