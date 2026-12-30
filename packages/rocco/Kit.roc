@@ -169,6 +169,7 @@ Kit(w, a, ev, c) := {
 	## | `no_gpu` | write `Kit.run_without_gpu`. A game with no GPU then gets `Ready` all the same, for tests and servers |
 	## | `contexts` | runs before the actions of each turn, also in a pause, to turn contexts of the keys on and off from the controls, such as the pointer lock: `\|m, c\| m.turn_on(look, Look, c.pointer_locked())` |
 	## | `view` | what one player sees and does with no step: a camera, a selection, the gestures of the mouse or the fingers. It runs once in each frame, after the steps. `eye.frame` has the size, the controls and the time, and `eye.alpha` is where the picture is between the last two steps (`Store.fold_drawn3`). It writes into fields of the world that no phase and no save reads |
+	## | `passes` | GPU work of each frame: smoke, sparks, a cloth. It gets the world and the encoder of the frame, writes the passes that run before the picture, and gives both back: `\|w, pen, eye\| (w1, pen1)`. It runs after `view`, once in each frame that draws. `show` then draws from the buffers |
 	## | `menu` | the actions that move the focus of the page: `\|out, acts\| Menu.write(out, acts, [(Up, Up), ..])` |
 	## | `room` | instances of models and voices at once, before a list grows. The default is 4,096 and 64 |
 	## | `stream` | the cells of a large world and its `Zone`. `from`: write `Kit.workers(lanes!)` for cells that workers make, where `lanes!` opens the workers and gives their ports, or `Kit.land(Vale.vale)` for a land that the plugin `assets` baked. `seed`: of the world, for the workers. `ground`: write `Kit.ground` with the config of `Terrain`, and call `Show.terrain` |
@@ -196,6 +197,7 @@ Kit(w, a, ev, c) := {
 		no_gpu ?: Kit.NoGpuPart(Kit(w, a, ev, c)),
 		menu ?: List(U8), Actions(a) -> List(U8),
 		view ?: w, Actions(a), Kit.Eye -> w,
+		passes ?: w, Encoder, Kit.Eye -> (w, Encoder),
 		contexts ?: Mapper(a), Controls -> Mapper(a),
 		room ?: { models : U64, voices : U64 },
 		stream ?: { cells : Cells.Config, zone : w -> Zone, seed ?: w -> U64, from : Kit.CellSource(Kit(w, a, ev, c)), ground ?: Kit.GroundPart(Kit(w, a, ev, c)) },
@@ -203,7 +205,7 @@ Kit(w, a, ev, c) := {
 		live ?: [Off, On(Kit.LivePart(w, a, ev, c))],
 	}
 
-	## A frame that is about to be drawn, for `view`.
+	## A frame that is about to be drawn, for `view` and `passes`.
 	Eye : { frame : Frame.Input, alpha : F32 }
 
 	# The compiler leaves code out only when the functions of a missing field are all that call it.
@@ -576,12 +578,13 @@ Kit(w, a, ev, c) := {
 		(panels, game) = debugged(spec, panels0, game0, i)
 		(land1, cells1, enc1, stage1) = streamed(spec, land_files, cells, enc.reset(), game.user, stage, grounds, i)
 		(game1, x) = Game.step(Box.unbox(rules), game, { now_ns: i.now_ns, first: acts.first, later: acts.later }, RoccoFrame.lend(enc1, i, cells1, events))
+		(game2, enc2) = passed(spec, viewed(spec, game1, acts.first, i), x.post, i)
 		{
-			game: viewed(spec, game1, acts.first, i),
+			game: game2,
 			parts: place.put({ bindings, mapper, speakers, rumble, stage: stage1, models, cells: x.cache.cells, land_files: land1 }),
 			library,
 			art,
-			enc: x.post,
+			enc: enc2,
 			devices: menu(spec, devices.clear(), acts.first),
 			events: x.events,
 			status,
@@ -826,6 +829,19 @@ viewed = |spec, state, acts, i|
 			{ user: see(user, acts, { frame: i, alpha }), events, cues, engine }
 		}
 		_ => state
+	}
+
+# The GPU work of `passes`, on a turn that draws.
+passed : Kit.Spec(w, a, ev, c), Game.State(w, Actions(a), ev, c), Encoder, Frame.Input -> (Game.State(w, Actions(a), ev, c), Encoder)
+passed = |spec, state, enc, i|
+	match (spec.?passes, i.turn) {
+		(Ok(work), Vsync) => {
+			alpha = Game.alpha(state)
+			{ user, events, cues, engine } = state
+			(user1, enc1) = work(user, enc, { frame: i, alpha })
+			({ user: user1, events, cues, engine }, enc1)
+		}
+		_ => (state, enc)
 	}
 
 # The records for the gamepads and the focus. The port is that of `core.Controls`.
