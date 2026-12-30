@@ -2,6 +2,7 @@
 
 ### Fixed
 
+- DVUI: a label with `padding` and wrapped text could lose its last line, because its height was that of the text in the whole box and not in the box without the padding.
 - DVUI: a BMP with its top row first, or any picture with a side below 0 in its header, stopped the app, and a file of 76 bytes that claimed 480 million pixels took over a minute and 5 GB. On a GPU host, a picture larger than a texture of the GPU, often 8192 or 16384 pixels, made the whole window blank. A BMP with its top row first is now drawn. A picture that cannot be drawn leaves its place empty, with one line on standard error.
 - A frame loop that answered `Idle` did not run when its canvas got another size, so the canvas kept a picture of the old size until the next input. A new size now runs the loop again.
 - DVUI: a `ctx.store!` in the handler of `<boink:window event="quit">`, or in a click just before the window closes, was often lost, because the exit canceled it before it began. The exit now lets each task begin first, so the value is kept.
