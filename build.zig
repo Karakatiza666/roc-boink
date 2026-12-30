@@ -828,6 +828,8 @@ pub fn build(b: *std.Build) void {
         build_run.step.dependOn(host_step);
         // The template apps (tests/parity/specs/todos_flip_tpl.scm, SP4a) build with boink.
         if (boink_step) |s| build_run.step.dependOn(s);
+        // Some of them have plugins in their Build.roc.
+        build_run.step.dependOn(plugin_host_step);
         b.step("spec-web-build", "Build what the web specs and their mutants open (scripts/spec-web.sh --build): the spec apps, hydrate and the web runner").dependOn(&build_run.step);
         const run = b.addSystemCommand(&.{ "scripts/spec-web.sh", roc, opt, e2e_web_port, "--no-mutant" });
         run.has_side_effects = true;
