@@ -246,7 +246,7 @@ pub const Audio = struct {
                 .post => m.post(r.bytes),
                 .clip => {
                     const b = bodyOf(r);
-                    m.setClip(b.id, .{ .frames = b.frames, .channels = b.channels, .rate = b.rate, .samples = b.samples });
+                    m.setClip(b.id, .{ .frames = b.frames, .channels = b.channels, .rate = b.rate, .samples = b.samples, .loop = b.loop });
                     m.clipReady(b.id);
                 },
                 .free => m.freeClip(bodyOf(r).id),
@@ -304,6 +304,7 @@ pub const Audio = struct {
             .channels = d.channels,
             .rate = d.rate,
             .samples = if (c.decoder == null) c.samples.items.ptr else null,
+            .loop = .{ .start = d.loop_start, .end = d.loop_end },
         } });
         return .{ .id = c.id, .ns = (@as(u64, c.frames) * ns_per_s + d.rate / 2) / d.rate, .channels = d.channels };
     }
@@ -506,15 +507,20 @@ const Player = struct {
     serial: u32 = 0,
     clip: ?*Clip = null,
     decoder: ?decode.Decoder = null,
-    looped: bool = false,
+    /// The part that repeats. Null: play once.
+    loop: ?mixer_zig.Loop = null,
+    /// The next frame of `decoder`.
+    at: u32 = 0,
     done: bool = true,
 
     fn begin(p: *Player, wanted: mixer_zig.Ring.Request, clip: ?*Clip) void {
-        p.* = .{ .serial = wanted.serial, .clip = clip, .looped = wanted.looped };
+        p.* = .{ .serial = wanted.serial, .clip = clip };
         const c = clip orelse return;
         const d = (c.decoder orelse return).again(c.file) catch return;
         p.decoder = d;
+        if (wanted.looped) p.loop = (mixer_zig.Loop{ .start = d.loop_start, .end = d.loop_end }).of(c.frames);
         if (wanted.from > 0) d.seek(wanted.from) catch return;
+        p.at = wanted.from;
         p.done = false;
     }
 
@@ -527,18 +533,26 @@ const Player = struct {
     fn next(p: *Player, out: []i16) u32 {
         const d = p.decoder.?;
         var got: u32 = 0;
-        // True after a jump to the start that gave no frame yet.
+        // True after a jump in a loop that gave no frame yet.
         var jumped = false;
         while (got < part) {
-            const n = d.read(out[got * d.channels .. part * d.channels]) catch 0;
+            const left = if (p.loop) |l| l.end -| p.at else part;
+            const n = if (left == 0) 0 else d.read(out[got * d.channels ..][0 .. @min(part - got, left) * d.channels]) catch 0;
             got += n;
+            p.at +|= n;
             if (n > 0) jumped = false;
             if (got == part) break;
-            // The next frame after the last one of a loop is the first one.
-            if (!p.looped or jumped or std.meta.isError(d.seek(0))) {
+            const l = p.loop orelse {
+                p.done = true;
+                break;
+            };
+            // An Ogg file can have fewer frames than it says, so the end of the loop is also where no frame comes.
+            if (n > 0 and p.at < l.end) continue;
+            if (jumped or std.meta.isError(d.seek(l.start))) {
                 p.done = true;
                 break;
             }
+            p.at = l.start;
             jumped = true;
         }
         return got;
@@ -549,7 +563,7 @@ const Player = struct {
 
 const Kind = enum(u32) { skip, post, clip, free, hide };
 
-const Body = extern struct { id: u32, frames: u32 = 0, channels: u32 = 0, rate: u32 = 0, samples: ?[*]const i16 = null };
+const Body = extern struct { id: u32, frames: u32 = 0, channels: u32 = 0, rate: u32 = 0, samples: ?[*]const i16 = null, loop: mixer_zig.Loop = .{} };
 
 const Message = struct { kind: Kind, body: Body };
 
@@ -661,6 +675,65 @@ const Clock = struct {
         return c.last;
     }
 };
+
+test "a stream repeats the loop of its sound, and plays it once to the end without a loop" {
+    // A decoder of a sound whose frames know their number.
+    const Fake = struct {
+        at: u32 = 0,
+        const frames = 10_000;
+        var last: @This() = .{};
+        fn of(p: *anyopaque) *@This() {
+            return @ptrCast(@alignCast(p));
+        }
+        fn open(_: [*]const u8, _: usize, info: *decode.opus_api.Info) callconv(.c) ?*anyopaque {
+            info.* = .{ .channels = 1, .rate = 1000, .frames = frames, .loop_start = 2_000, .loop_end = 7_500 };
+            return &last;
+        }
+        fn again(p: *anyopaque) callconv(.c) ?*anyopaque {
+            of(p).at = 0;
+            return p;
+        }
+        fn close(_: *anyopaque) callconv(.c) void {}
+        fn read(p: *anyopaque, out: [*]i16, count: u32) callconv(.c) i32 {
+            const n = @min(count, frames - of(p).at);
+            for (out[0..n], of(p).at..) |*x, i| x.* = @intCast(i);
+            of(p).at += n;
+            return @intCast(n);
+        }
+        fn seek(p: *anyopaque, frame: u32) callconv(.c) u32 {
+            of(p).at = frame;
+            return 1;
+        }
+        const table: decode.opus_api.Api = .{ .open = open, .again = again, .close = close, .read = read, .seek = seek };
+        fn find() ?*const decode.opus_api.Api {
+            return &table;
+        }
+    };
+    const before = decode.findOpus;
+    defer decode.findOpus = before;
+    decode.findOpus = Fake.find;
+    var file = decode.opus_magic.*;
+    const d = try decode.Decoder.open(&file);
+    var c: Clip = .{ .file = &file, .frames = @intCast(d.frames), .decoder = d };
+    for ([_]bool{ true, false }) |looped| for ([_]u32{ 0, 4_321 }) |from| {
+        var p: Player = .{};
+        p.begin(.{ .serial = 1, .clip = 1, .from = from, .looped = looped }, &c);
+        var want = from;
+        var out: [2 * part]i16 = undefined;
+        for (0..12) |_| {
+            const n = p.next(&out);
+            for (out[0..n]) |x| {
+                try std.testing.expectEqual(want, @as(u32, @intCast(x)));
+                want += 1;
+                if (looped and want == 7_500) want = 2_000;
+            }
+            if (!looped and p.done) break;
+            try std.testing.expectEqual(part, n);
+        }
+        try std.testing.expect(looped or want == Fake.frames);
+        p.end();
+    };
+}
 
 test "the clock is even, never goes back, and follows a device that lost time" {
     const ms = ns_per_ms;

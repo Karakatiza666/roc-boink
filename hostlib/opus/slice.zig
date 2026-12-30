@@ -44,7 +44,7 @@ pub fn packetFrames(packet: []const u8, rate: u32) ?u32 {
     return if (n > 0) @intCast(n) else null;
 }
 
-pub const Error = error{ OutOfMemory, Cut, Damaged, Unsupported };
+pub const Error = error{ OutOfMemory, Cut, Damaged };
 
 pub const Loop = struct { start: u32, end: u32 };
 

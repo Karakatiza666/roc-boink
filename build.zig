@@ -2791,13 +2791,7 @@ fn mediaModule(b: *std.Build, root: []const u8, target: std.Build.ResolvedTarget
     const codecs = make(b, "../pack/pack", target, .ReleaseSafe, strip);
     module.addImport("pack", codecs);
     for ([_]*std.Build.Module{ module, decode }) |m| {
-        if (sysroot) |s| {
-            m.addSystemIncludePath(.{ .cwd_relative = b.fmt("{s}/usr/include", .{s}) });
-            m.addSystemIncludePath(.{ .cwd_relative = b.fmt("{s}/usr/include/{t}-linux-android", .{ s, t.cpu.arch }) });
-        } else if (t.os.tag == .ios) {
-            // Zig has the libc headers of macOS. They are the same for iOS.
-            m.addSystemIncludePath(.{ .cwd_relative = b.pathResolve(&.{ std.fs.path.dirname(b.graph.zig_exe) orelse ".", "lib/libc/include/any-darwin-any" }) });
-        } else m.link_libc = true;
+        addLibcHeaders(b, m, sysroot);
         m.addIncludePath(b.dependency("stb", .{}).path("."));
         m.addIncludePath(b.dependency("dr_libs", .{}).path("."));
     }
@@ -2807,6 +2801,7 @@ fn mediaModule(b: *std.Build, root: []const u8, target: std.Build.ResolvedTarget
     const flags: []const []const u8 = if (t.abi.isAndroid() and t.cpu.arch == .aarch64) &(common ++ .{"-mbranch-protection=standard"}) else &common;
     decode.addCSourceFile(.{ .file = b.path("hostlib/media/decode.c"), .flags = flags });
     module.addCSourceFile(.{ .file = b.path("hostlib/media/image.c"), .flags = flags });
+    if (t.abi.isAndroid() or t.os.tag == .ios) module.addCSourceFile(.{ .file = b.path("hostlib/media/opus_none.c"), .flags = &.{"-Os"} });
     if (!t.os.tag.isDarwin()) {
         module.addIncludePath((b.lazyDependency("miniaudio", .{}) orelse return null).path("."));
         module.addCSourceFile(.{ .file = b.path("hostlib/media/device.c"), .flags = flags });
@@ -2818,7 +2813,35 @@ fn mediaModule(b: *std.Build, root: []const u8, target: std.Build.ResolvedTarget
 /// takes it only into an app that uses core `Asset`, `Audio` or `Saves`. `.static` for Android and iOS,
 /// `.dynamic` for the hosts that load it. Null until miniaudio is fetched.
 fn mediaLib(b: *std.Build, target: std.Build.ResolvedTarget, linkage: std.builtin.LinkMode, sysroot: ?[]const u8) ?*std.Build.Step.Compile {
-    const lib = b.addLibrary(.{ .linkage = linkage, .name = "boink_media", .root_module = mediaModule(b, "export", target, .ReleaseSafe, sysroot) orelse return null });
+    return hostLib(b, "boink_media", mediaModule(b, "export", target, .ReleaseSafe, sysroot) orelse return null, linkage);
+}
+
+/// `libboink_opus`, the decoder for the Opus sounds of asset packs (hostlib/opus/export.zig). `boink build` ships it
+/// with an app whose assets have such sounds, and with no other. Null until libopus is fetched.
+fn opusLib(b: *std.Build, target: std.Build.ResolvedTarget, linkage: std.builtin.LinkMode, sysroot: ?[]const u8) ?*std.Build.Step.Compile {
+    const sources = opus.Sources.of(b) orelse return null;
+    const m = b.createModule(.{ .root_source_file = b.path("hostlib/opus/export.zig"), .target = target, .optimize = .ReleaseSafe, .pic = true, .stack_check = false, .strip = true, .sanitize_c = .off });
+    for ([_][]const u8{ "opus_api", "sys" }) |name| m.addImport(name, b.createModule(.{ .root_source_file = b.path(b.fmt("hostlib/media/{s}.zig", .{name})) }));
+    addLibcHeaders(b, m, sysroot);
+    opus.addDecoder(b, m, sources);
+    return hostLib(b, "boink_opus", m, linkage);
+}
+
+/// The C library of a module, or only its headers where the app is linked with another tool.
+/// `sysroot`: of the Android NDK.
+fn addLibcHeaders(b: *std.Build, m: *std.Build.Module, sysroot: ?[]const u8) void {
+    const t = m.resolved_target.?.result;
+    if (sysroot) |s| {
+        m.addSystemIncludePath(.{ .cwd_relative = b.fmt("{s}/usr/include", .{s}) });
+        m.addSystemIncludePath(.{ .cwd_relative = b.fmt("{s}/usr/include/{t}-linux-android", .{ s, t.cpu.arch }) });
+    } else if (t.os.tag == .ios) {
+        // Zig has the libc headers of macOS. They are the same for iOS.
+        m.addSystemIncludePath(.{ .cwd_relative = b.pathResolve(&.{ std.fs.path.dirname(b.graph.zig_exe) orelse ".", "lib/libc/include/any-darwin-any" }) });
+    } else m.link_libc = true;
+}
+
+fn hostLib(b: *std.Build, name: []const u8, module: *std.Build.Module, linkage: std.builtin.LinkMode) *std.Build.Step.Compile {
+    const lib = b.addLibrary(.{ .linkage = linkage, .name = name, .root_module = module });
     lib.link_function_sections = true;
     lib.link_data_sections = true;
     if (linkage == .dynamic) lib.link_gc_sections = true;
@@ -2848,8 +2871,11 @@ fn addMediaLibs(b: *std.Build) void {
             step.dependOn(&b.addSystemCommand(&.{ "echo", b.fmt("[media-libs] SKIP {s}: no NDK sysroot at {s} (set ANDROID_NDK_HOME)", .{ x.name, sysroot }) }).step);
             continue;
         }
-        const lib = mediaLib(b, target, x.linkage, if (android) sysroot else null) orelse return;
-        step.dependOn(&b.addInstallFileWithDir(lib.getEmittedBin(), .{ .custom = b.fmt("media/{s}", .{x.name}) }, lib.out_filename).step);
+        const headers = if (android) sysroot else null;
+        for ([_]?*std.Build.Step.Compile{ mediaLib(b, target, x.linkage, headers), opusLib(b, target, x.linkage, headers) }) |made| {
+            const lib = made orelse return;
+            step.dependOn(&b.addInstallFileWithDir(lib.getEmittedBin(), .{ .custom = b.fmt("media/{s}", .{x.name}) }, lib.out_filename).step);
+        }
     }
 }
 

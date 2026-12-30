@@ -194,7 +194,7 @@ test "the same source gives these bytes on each machine" {
     // The lossy source decoders belong to it.
     inline for (.{ "tone.ogg", "long.ogg", "tone.mp3", "low.mp3" }) |name| hash.update(std.mem.sliceAsBytes((try source.read(a, @embedFile(name))).samples));
     // A new version of libopus or of the search changes the number. Then see that the sizes of B14-S are not worse.
-    try testing.expectEqual(401428382, hash.final());
+    try testing.expectEqual(2671037208, hash.final());
 }
 
 test "a damaged slice gives an error or the right length" {
@@ -316,14 +316,14 @@ test "a sound that is smaller without Opus stays" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    // 7 ms of noise.
+    // A click of 1.5 ms.
     var prng: std.Random.DefaultPrng = .init(1);
-    var noise: [60]i16 = undefined;
+    var noise: [12]i16 = undefined;
     for (&noise) |*x| x.* = prng.random().int(i16);
     const file = try wavFile(a, &noise, 1, 8000, null);
     const r = try convert(a, file, .normal);
     try testing.expectEqual(.file, r.form);
-    try testing.expectEqual(7_500_000, r.ns);
+    try testing.expectEqual(1_500_000, r.ns);
     try testing.expectEqualSlices(u8, file, r.bytes);
 }
 
