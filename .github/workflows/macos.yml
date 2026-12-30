@@ -1215,7 +1215,7 @@ jobs:
         run: scripts/macos.sh host test 2>&1 | tee games-host.log
       - name: boink, the plugin host, the GPU and media libraries
         shell: bash
-        run: tools/zig/zig build -Dgpu boink plugin-host macos-gpu macos-media --summary all 2>&1 | tee games-build.log
+        run: tools/zig/zig build -Dgpu boink plugin-host macos-gpu macos-media sound-tools --summary all 2>&1 | tee games-build.log
       - name: the games
         shell: bash
         env:
