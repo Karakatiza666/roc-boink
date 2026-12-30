@@ -230,6 +230,24 @@ export fn boink_host_save(_: u32, _: [*]const u8, _: usize, _: [*]const u8, _: u
     std.process.exit(3);
 }
 
+/// The clipboard (kinds 40 and 41): a text of this host's own, empty at the start, answered at
+/// once. The last write stays until the next one, as a system clipboard does.
+var CLIPBOARD: std.ArrayList(u8) = .empty;
+var CLIPBOARD_SET = false;
+
+export fn boink_host_clipboard(_: u32, op: u32, text: [*]const u8, text_len: usize, out: *?[*]const u8, out_len: *usize) u32 {
+    if (op == 1) {
+        CLIPBOARD.clearRetainingCapacity();
+        CLIPBOARD.appendSlice(gpa, text[0..text_len]) catch oom();
+        CLIPBOARD_SET = true;
+        return 200;
+    }
+    if (!CLIPBOARD_SET) return 7;
+    out.* = CLIPBOARD.items.ptr;
+    out_len.* = CLIPBOARD.items.len;
+    return 200;
+}
+
 /// The files of the spec's setup (`file NAME TYPE TEXT`), which `files` and `drop` pick.
 const SetupFile = struct { name: []const u8, mime: []const u8, text: []const u8 };
 var SETUP_FILES: std.ArrayList(SetupFile) = .empty;

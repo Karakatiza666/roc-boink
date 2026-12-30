@@ -85,6 +85,11 @@ export fn boink_engine_save_done(id: u32, status: u16, _: [*c]const u8, _: usize
     _ = entry(std.fmt.bufPrint(&buf, "save-done {d} {d}", .{ id, status }) catch unreachable);
 }
 
+export fn boink_engine_clipboard_done(id: u32, status: u16, _: [*c]const u8, _: usize) void {
+    var buf: [64]u8 = undefined;
+    _ = entry(std.fmt.bufPrint(&buf, "clipboard-done {d} {d}", .{ id, status }) catch unreachable);
+}
+
 // A lazy each (WN8): logged as the other entries are, so the bridge test sees each argument.
 export fn boink_engine_lazy_range(block: u64, slot: u32, start: u32, end: u32, view: u32) void {
     var buf: [128]u8 = undefined;

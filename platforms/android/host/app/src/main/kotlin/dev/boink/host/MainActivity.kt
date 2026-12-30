@@ -29,6 +29,18 @@ import androidx.activity.compose.setContent
 import java.io.File
 import java.lang.ref.WeakReference
 
+/** Core Clipboard on ClipboardManager. Android 10 and later give a read only to the app in front (else: no text). */
+class AndroidClipboard(private val context: Context) : SystemClipboard {
+    private val manager = context.getSystemService(ClipboardManager::class.java)
+
+    override fun text(): String? {
+        val clip = manager.primaryClip ?: return null
+        return if (clip.itemCount == 0) null else clip.getItemAt(0).coerceToText(context)?.toString()
+    }
+
+    override fun setText(text: String) = manager.setPrimaryClip(ClipData.newPlainText("text", text))
+}
+
 /** The process-wide session: the engine starts once; Activities attach and detach. */
 object Session {
     private val main = Handler(Looper.getMainLooper())
@@ -50,7 +62,8 @@ object Session {
         val store = FileStore(File(context.applicationContext.filesDir, "boink"), log = { level, text -> Log.println(if (level == 2) Log.ERROR else Log.INFO, "Boink", text) })
         val engine = JniEngine()
         val h = Host(engine, clock = System::currentTimeMillis, uptime = SystemClock::uptimeMillis, player = ComposePlayer(), playLog = Probe.playLog(context), isMain = { Looper.myLooper() == Looper.getMainLooper() }, store = store,
-            net = HttpNet({ main.post(it) }, JniCookieJar(), { level, text -> Log.println(if (level == 2) Log.ERROR else Log.INFO, "Boink", text) }))
+            net = HttpNet({ main.post(it) }, JniCookieJar(), { level, text -> Log.println(if (level == 2) Log.ERROR else Log.INFO, "Boink", text) }),
+            clipboard = AndroidClipboard(context.applicationContext))
         // Native callbacks arrive after the entry returned; effects become turns of their own.
         BoinkEngine.callbacks = object : NativeCallbacks {
             override fun log(level: Int, bytes: ByteArray) {

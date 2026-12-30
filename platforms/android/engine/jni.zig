@@ -32,7 +32,7 @@ const CLOCK_MONOTONIC = 1;
 
 // The callbacks' prototypes are the header's.
 comptime {
-    for (.{ "boink_host_log", "boink_host_now", "boink_host_fatal", "boink_host_http_start", "boink_host_http_cancel", "boink_host_work_wake", "boink_host_frame_now", "boink_host_storage_write", "boink_host_save", "boink_host_pointer" }) |n| {
+    for (.{ "boink_host_log", "boink_host_now", "boink_host_fatal", "boink_host_http_start", "boink_host_http_cancel", "boink_host_work_wake", "boink_host_frame_now", "boink_host_storage_write", "boink_host_save", "boink_host_pointer", "boink_host_clipboard" }) |n| {
         if (@TypeOf(@field(c, n)) != @TypeOf(@field(@This(), n))) @compileError(n ++ ": not the prototype of boink_engine.h");
     }
     if (@sizeOf(c.boink_op) != 48 or @alignOf(c.boink_op) != 8 or @offsetOf(c.boink_op, "block") != 40) @compileError("op ABI");
@@ -63,6 +63,8 @@ const STORAGE_WRITE = 3;
 const STORAGE_REMOVE = 4;
 const SAVE = 5;
 const POINTER = 6;
+const CLIPBOARD_READ = 7;
+const CLIPBOARD_WRITE = 8;
 
 fn dup(p: ?[*]const u8, n: usize) []u8 {
     if (n == 0) return &.{};
@@ -137,6 +139,13 @@ pub export fn boink_host_save(id: u32, name: [*c]const u8, name_len: usize, body
 
 pub export fn boink_host_pointer(what: u32, id: u64) void {
     push(POINTER, (@as(u64, what) << 56) | (id & 0x00ff_ffff_ffff_ffff), &.{}, &.{});
+}
+
+/// Kinds 40 and 41 (core Clipboard): Kotlin's ClipboardManager is not reached from a fiber, so the call is an
+/// effect and Kotlin answers with `clipboardDone` in a turn of its own (status 0: later).
+pub export fn boink_host_clipboard(id: u32, op: u32, text: [*c]const u8, text_len: usize, _: [*c][*c]const u8, _: [*c]usize) u32 {
+    if (op == 1) push(CLIPBOARD_WRITE, id, dup(text, text_len), &.{}) else push(CLIPBOARD_READ, id, &.{}, &.{});
+    return 0;
 }
 
 /// The time of an arrival turn: the clock of `System.nanoTime` and of Choreographer's frame times.
@@ -386,6 +395,18 @@ fn jSaveDone(env: [*c]c.JNIEnv, _: c.jclass, id: c.jint, status: c.jint, where: 
     defer release(w);
     enter();
     c.boink_engine_save_done(@bitCast(id), @intCast(status), w.ptr, w.len);
+    leave(env);
+}
+
+fn jClipboardDone(env: [*c]c.JNIEnv, _: c.jclass, id: c.jint, status: c.jint, text: c.jbyteArray) callconv(.c) void {
+    if (status < 0 or status > 0xffff) {
+        _ = env.*.*.ThrowNew.?(env, env.*.*.FindClass.?(env, "java/lang/IllegalArgumentException"), "boink: a clipboard status is 0 to 65535");
+        return;
+    }
+    const t = bytesIn(env, text);
+    defer release(t);
+    enter();
+    c.boink_engine_clipboard_done(@bitCast(id), @intCast(status), t.ptr, t.len);
     leave(env);
 }
 
@@ -688,6 +709,7 @@ pub const methods = [_]c.JNINativeMethod{
     native("left", "(J)I", &jLeft),
     native("httpDone", "(II[B[B)V", &jHttpDone),
     native("saveDone", "(II[B)V", &jSaveDone),
+    native("clipboardDone", "(II[B)V", &jClipboardDone),
     native("workDone", "()V", &jWorkDone),
     native("lazyRange", "(JIIII)V", &jLazyRange),
     native("lazyPin", "(JIJ)V", &jLazyPin),

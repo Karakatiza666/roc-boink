@@ -1,14 +1,20 @@
-# tests/android/phone_tpl on the Android recording sink: `Mobile.share!`, `copy!` and `haptic!` (an `open` line is what the
-# host is asked) and `<boink:media feature="app-state">`, told at mount and at each change.
+# tests/android/phone_tpl on the Android recording sink: `Mobile.share!` and `haptic!` (an `open` line is what the
+# host is asked), `copy!` (core `Clipboard.copy!`, kind 41, on this host's own clipboard) and `<boink:media feature="app-state">`,
+# told at mount and at each change. `Paste` (kind 40) gives "(empty)" before the first copy, then the copied text.
+# `Probe`: 32 random bytes twice (they differ), 65537 bytes answer 6, a media kind answers 3.
 start
 dump
+click button "Paste"
 click button "Share"
 click button "Copy"
+click button "Paste"
 click button "Tap"
 click button "Success"
 click button "Warning"
 click button "Error"
 click button "Both"
+click button "Paste"
+click button "Probe"
 app-state background
 app-state background
 app-state active

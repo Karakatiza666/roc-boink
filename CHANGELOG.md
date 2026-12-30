@@ -22,6 +22,10 @@
 - Web: the clipboard, the random bytes, the digest of a part of a file and the upload of a part of a file work. [Clipboard](site/content/boink/clipboard.md).
 - `Io.restrict`: the media operations are in the `desktop` group; the waveform of a file is in `files`.
 - DVUI: the random bytes, the digest of a part of a file, `Http.file_body` and `Http.file_part_body` work (`file_body` failed before). A `Media` call says `not on DVUI`. In a shortcut, `mod` is Command on macOS and Control elsewhere.
+- Android and iOS: the clipboard of core `Clipboard` (ClipboardManager, UIPasteboard), the random bytes, the digest of a part of a picked file. `Mobile.copy!` is now `Clipboard.copy!`. The media calls answer `NotHere` ("not on Android yet", "not on iOS yet").
+- macOS: the random bytes and the digest of a part of a picked file. The clipboard and the media calls answer `NotHere` ("not on macOS yet").
+- macOS, iOS and Android: `Http.file_part_body` uploads the part of the file. The engine gives the host the line `boink-file-range` `START\tLEN` after `boink-file`. Android now uploads a picked file (`boink-file`); before, it was the network error "files: not on android".
+- The shared engine of macOS, iOS and Android (boink_engine.h): the new host callback `boink_host_clipboard`, which answers at once or later with the new entry `boink_engine_clipboard_done`.
 
 ### Added
 
