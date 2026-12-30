@@ -33,6 +33,7 @@ const gen = @import("gen.zig");
 const devm = @import("dev.zig");
 const devserve = @import("devserve.zig");
 const appserverm = @import("appserver.zig");
+const projectm = @import("project.zig");
 
 /// The values of `--host`: those of `boink dev --host`, plus `native`.
 pub const Host = enum { native, web, blitz, dvui, macos, android, ios };
@@ -151,7 +152,18 @@ pub const Input = struct {
     roc: []const u8,
     /// The app under test, as the command line names it.
     app: []const u8,
+    /// The server of the app's project, for the web specs; null: the app's own `Build.roc` names it.
+    server: ?ProjectServer = null,
 };
+
+/// The server of a project of many apps: its directory, and what the `server` of its `Build.roc` says.
+pub const ProjectServer = struct { dir: []const u8, want: projectm.Server };
+
+/// The number of specs of the app `app` that `--spec` picks.
+pub fn count(a: std.mem.Allocator, io: Io, app: []const u8, opts: Options) !usize {
+    const specs_dir = try std.fs.path.join(a, &.{ std.fs.path.dirname(app) orelse ".", "specs" });
+    return (try listSpecs(a, io, app, specs_dir, opts.spec_glob, viewOf(opts.host))).len;
+}
 
 /// The spec half of `boink test`. Exit 0 when every spec passes, 1 when one fails, 2 when the
 /// host cannot run here or `--spec` matches no spec.
@@ -175,7 +187,10 @@ pub fn run(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, in
     };
     defer runner.close();
     switch (runner) {
-        .web => |*w| w.flavor = opts.flavor,
+        .web => |*w| {
+            w.flavor = opts.flavor;
+            w.project_server = in.server;
+        },
         else => {},
     }
     // The program of each app, by its path; null after a failed build.
@@ -758,6 +773,7 @@ const Web = struct {
     runner: Made = .unmade,
     /// The build that the servers serve now.
     served: ?Served = null,
+    project_server: ?ProjectServer = null,
 
     const Made = union(enum) { unmade, failed, path: []const u8 };
 
@@ -901,7 +917,7 @@ const Web = struct {
         const app_dir = std.fs.path.dirname(app) orelse ".";
         const name = std.fs.path.stem(app);
         var err: std.ArrayList(u8) = .empty;
-        const want = appserverm.readServer(a, w.io, &err, .{ .roc = w.roc, .app_dir = app_dir, .name = name, .env = w.env }) catch |e| switch (e) {
+        const want = if (w.project_server) |p| p.want else appserverm.readServer(a, w.io, &err, .{ .roc = w.roc, .app_dir = app_dir, .name = name, .env = w.env }) catch |e| switch (e) {
             error.ServerUnread => return try std.fmt.allocPrint(a, "{s}boink test: cannot read the server of {s}\n", .{ err.items, app }),
             else => return e,
         } orelse return null;
@@ -915,7 +931,7 @@ const Web = struct {
             .gpa = std.heap.smp_allocator,
             .self = try std.process.executablePathAlloc(w.io, a),
             .build_opts = &.{try std.fmt.allocPrint(a, "--roc={s}", .{w.roc})},
-            .app_dir = app_dir,
+            .app_dir = if (w.project_server) |p| p.dir else app_dir,
             .file = want.file,
             .pairs = want.env,
             .exe = try std.fs.path.join(a, &.{ build_dir, "server" }),
@@ -1229,7 +1245,7 @@ fn runToolIn(a: std.mem.Allocator, io: Io, argv: []const []const u8, seconds: i6
     // A crash is no time limit: 128 + the signal, as a shell gives it.
     const code: ?u8 = switch (term) {
         .exited => |c| c,
-        .signal => |sig| 128 +| @as(u8, @truncate(@intFromEnum(sig))),
+        .signal => |sig| 128 +| @as(u8, @truncate(@backingInt(sig))),
         .stopped, .unknown => null,
     };
     return .{ .stdout = stdout, .stderr = stderr, .code = code };

@@ -10,6 +10,11 @@
 ### Many apps in one project
 
 - `boink build` in a directory whose `Build.roc` has `apps` (or `boink build Build.roc`) builds each app in list order and writes one site: each app under its base, the project `www/` at the root, and one set of host configs (`_redirects`, `_headers`, `staticwebapp.config.json`, `.htaccess`, and `.boink/project/hosts/`) with the rules of the longer bases first. Then the project's server. `boink check` checks each app and the server. Errors PROJECT BASE, PROJECT APP, PROJECT SERVER. [Many apps in one project](docs/GUIDE.md#many-apps-in-one-project), [A site of many apps](docs/RECIPES.md#a-site-of-many-apps).
+### `boink dev` and `boink test` of a project
+
+- `boink dev` in a directory whose `Build.roc` has `apps` serves all apps on one port, each under its base, with the server of the project behind it. A change builds the apps that have the file, and each page hears only of its app.
+- `boink test` there runs the `expect`s and the specs of each app. [`boink dev` and `boink test` of a project](docs/GUIDE.md#boink-dev-and-boink-test-of-a-project).
+
 ### Fixes
 
 - A template beside yours whose name is the last part of a module that boink imports (`Io` and `core.Io`) is `NAME TAKEN` again. boink no longer drops its import without a message.

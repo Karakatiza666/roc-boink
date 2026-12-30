@@ -25,6 +25,12 @@
 //! also with a slash at the end, is `pages/docs/intro.html`, and any other URL gets `404.html` with the
 //! status 404. All have the dev client.
 //!
+//! A project of many apps (`boink dev` of a project) is one server that listens, with each app
+//! mounted behind it (`mount`): a server of its own that does not listen, with its build directory,
+//! state and event stream. A request goes to the app of the longest base that holds its path, and
+//! `/__boink/*?app=<name>` to the app of that name. A path of no app gets a file of the project's
+//! www/, else 404. A message, or a change of the app server, that the front server gets goes to each app.
+//!
 //! With `.testing` (`boink test --host=web`, spectest.zig) a page has no dev client and runtime.js no
 //! keep line. The page gets the test scripts of the web spec runner as serve.mjs gives them, by the
 //! words of its query (`test_scripts`: `?manual-time` is the test clock), served at
@@ -92,6 +98,13 @@ pub const Options = struct {
     upstream: ?Upstream = null,
     /// The test server of `boink test --host=web`: no dev client, the test scripts by query word.
     testing: bool = false,
+    /// A mounted app: its name in `/__boink/*?app=` (letters, digits, `.`, `_` and `-`). "" for the
+    /// one app of a session.
+    app_name: []const u8 = "",
+    /// A mounted app: its base. Null: the server reads it from the site of the last build.
+    base: ?[]const u8 = null,
+    /// The app at `/` of a project: the project's www/, whose files are beside the app's own.
+    root_www: ?[]const u8 = null,
 };
 
 pub const max_connections = 64;
@@ -145,7 +158,10 @@ pub const Server = struct {
     gpa: std.mem.Allocator,
     io: Io,
     opts: Options,
-    listener: Io.net.Server,
+    /// Null: a mounted app.
+    listener: ?Io.net.Server,
+    /// The apps of a project behind this server; guarded by `mutex`. They go away with it.
+    mounts: std.ArrayList(*Server) = .empty,
     group: Io.Group = .init,
     stopping: std.atomic.Value(bool) = .init(false),
     conns: std.atomic.Value(u32) = .init(0),
@@ -169,7 +185,7 @@ pub const Server = struct {
         const s = try gpa.create(Server);
         errdefer gpa.destroy(s);
         s.* = .{ .gpa = gpa, .io = io, .opts = opts, .listener = try listen(io, opts.port), .dir = opts.dir, .upstream = opts.upstream };
-        errdefer s.listener.deinit(io);
+        errdefer s.listener.?.deinit(io);
         try s.group.concurrent(io, accept, .{s});
         return s;
     }
@@ -189,8 +205,19 @@ pub const Server = struct {
         }
     }
 
+    /// An app behind this server, with `opts.base` and `opts.app_name`. This server stops it.
+    pub fn mount(s: *Server, opts: Options) !*Server {
+        const app = try s.gpa.create(Server);
+        errdefer s.gpa.destroy(app);
+        app.* = .{ .gpa = s.gpa, .io = s.io, .opts = opts, .listener = null, .dir = opts.dir, .upstream = opts.upstream };
+        s.mutex.lockUncancelable(s.io);
+        defer s.mutex.unlock(s.io);
+        try s.mounts.append(s.gpa, app);
+        return app;
+    }
+
     pub fn port(s: *const Server) u16 {
-        return s.listener.socket.address.getPort();
+        return s.listener.?.socket.address.getPort();
     }
 
     pub fn setDir(s: *Server, dir: []const u8) void {
@@ -201,11 +228,21 @@ pub const Server = struct {
 
     pub fn stop(s: *Server) void {
         const io = s.io;
-        const gpa = s.gpa;
         s.stopping.store(true, .seq_cst);
         s.wake();
+        for (s.mounts.items) |app| {
+            app.stopping.store(true, .seq_cst);
+            app.wake();
+        }
         s.group.cancel(io);
-        s.listener.deinit(io);
+        s.listener.?.deinit(io);
+        for (s.mounts.items) |app| app.destroy();
+        s.mounts.deinit(s.gpa);
+        s.destroy();
+    }
+
+    fn destroy(s: *Server) void {
+        const gpa = s.gpa;
         for (s.ring) |f| gpa.free(f);
         gpa.free(s.state.@"error");
         gpa.free(s.state.nokeep);
@@ -213,9 +250,31 @@ pub const Server = struct {
         gpa.destroy(s);
     }
 
+    /// The server that answers `url`: this one, or an app mounted behind it (the file header).
+    fn route(s: *Server, url: []const u8, query: []const u8) *Server {
+        s.mutex.lockUncancelable(s.io);
+        defer s.mutex.unlock(s.io);
+        if (underPrefix(url, "/__boink")) {
+            const name = queryValue(query, "app") orelse return s;
+            for (s.mounts.items) |app| if (eql(app.opts.app_name, name)) return app;
+            return s;
+        }
+        var best = s;
+        var best_len: usize = 0;
+        for (s.mounts.items) |app| {
+            const base = app.opts.base.?;
+            if (base.len > best_len and (eql(base, "/") or underPrefix(url, base))) {
+                best = app;
+                best_len = base.len;
+            }
+        }
+        return best;
+    }
+
     /// The paths of the app server from now on; null: there is none (`boink dev` reads `Build.roc`
     /// again after a change). The prefixes must live as long as the server.
     pub fn setAnswers(s: *Server, upstream: ?Upstream) void {
+        for (s.mounts.items) |app| app.setAnswers(upstream);
         s.mutex.lockUncancelable(s.io);
         defer s.mutex.unlock(s.io);
         s.upstream = upstream;
@@ -224,6 +283,7 @@ pub const Server = struct {
     /// The app server listens on `port`, or null: it stops or restarts. A port also tells the pages
     /// (event `server`), so a 502 page loads again.
     pub fn setUpstream(s: *Server, port_or_null: ?u16) !void {
+        for (s.mounts.items) |app| try app.setUpstream(port_or_null);
         s.mutex.lockUncancelable(s.io);
         defer s.mutex.unlock(s.io);
         s.upstream_port = port_or_null;
@@ -235,6 +295,7 @@ pub const Server = struct {
 
     /// Keep the message's state and send it to every page.
     pub fn post(s: *Server, msg: Msg) !void {
+        for (s.mounts.items) |app| try app.post(msg);
         s.mutex.lockUncancelable(s.io);
         defer s.mutex.unlock(s.io);
         try s.postLocked(msg);
@@ -321,7 +382,7 @@ pub const Server = struct {
     fn accept(s: *Server) Io.Cancelable!void {
         const io = s.io;
         while (!s.stopping.load(.seq_cst)) {
-            const stream = s.listener.accept(io) catch |e| switch (e) {
+            const stream = s.listener.?.accept(io) catch |e| switch (e) {
                 error.Canceled => return error.Canceled,
                 else => {
                     try io.sleep(.fromMilliseconds(10), .awake);
@@ -418,6 +479,7 @@ const Exchange = struct {
         }
         const url = try urlPath(x.a, head.target) orelse return x.plain(.bad_request, "bad request");
         if (hosts != 1 or !ourHost(x.host.?)) return x.plain(.forbidden, "bad host");
+        x.s = x.s.route(url, queryOf(head.target));
         const get = head.method == .GET or head.method == .HEAD;
         if (get and eql(url, "/__boink/events")) return x.events();
         if (head.method == .POST and eql(url, "/__boink/keep")) return x.keep();
@@ -437,6 +499,11 @@ const Exchange = struct {
         if (x.s.opts.testing and std.mem.startsWith(u8, url, test_dir)) {
             const name = url[test_dir.len..];
             for (test_scripts) |t| if (eql(name, t.file)) return x.serverFile(dir, name);
+            return x.notFound();
+        }
+        // A path of no app of a project.
+        if (x.isFront()) {
+            if (try x.wwwFile(x.s.opts.www, url)) return;
             return x.notFound();
         }
         const base = try x.siteBase();
@@ -477,9 +544,9 @@ const Exchange = struct {
         if (try wwwPath(x.a, rest, builtin.os.tag == .windows)) |sub| {
             // A stylesheet that names a file of an npm package: `boink site --dev` wrote it with its URLs.
             if (std.mem.endsWith(u8, sub, ".css") and try x.file(try x.join(&.{ x.s.opts.out, "site", sitem.dev_npm_dir, sub }), "text/css", false)) return;
-            const path = try x.join(&.{ x.s.opts.www, sub });
-            if (try x.file(path, mimeType(path), true)) return;
         }
+        if (try x.wwwFile(x.s.opts.www, rest)) return;
+        if (x.s.opts.root_www) |root| if (try x.wwwFile(root, rest)) return;
         // The boink logo, for an app with no icon of its own (`boink site --dev` wrote it).
         for (sitem.icon_names) |icon| {
             if (eql(rest[1..], icon)) return x.fileOr404(try x.join(&.{ x.s.opts.out, "site", icon }), mimeType(icon), false);
@@ -488,6 +555,20 @@ const Exchange = struct {
         // A path with no file extension is a route of the page.
         if (!hasExtension(rest)) return x.page();
         return x.notFound();
+    }
+
+    fn isFront(x: *Exchange) bool {
+        x.s.mutex.lockUncancelable(x.s.io);
+        defer x.s.mutex.unlock(x.s.io);
+        return x.s.mounts.items.len > 0;
+    }
+
+    /// Answer with the file of the URL path `rest` in the directory `www`; false, with no answer,
+    /// when there is none.
+    fn wwwFile(x: *Exchange, www: []const u8, rest: []const u8) !bool {
+        const sub = try wwwPath(x.a, rest, builtin.os.tag == .windows) orelse return false;
+        const path = try x.join(&.{ www, sub });
+        return x.file(path, mimeType(path), true);
     }
 
     fn join(x: *Exchange, parts: []const []const u8) ![]const u8 {
@@ -516,6 +597,7 @@ const Exchange = struct {
 
     /// The base path of the site: `/` or `/docs` (no trailing slash).
     fn siteBase(x: *Exchange) ![]const u8 {
+        if (x.s.opts.base) |base| return base;
         const file_text = try x.read(try x.join(&.{ x.s.opts.out, "site", "base" })) orelse return "/";
         const t = std.mem.trim(u8, file_text, " \t\r\n");
         for (t) |c| if (c < 0x20 or c == 0x7f) return "/";
@@ -552,7 +634,7 @@ const Exchange = struct {
     fn withClient(x: *Exchange, html: []const u8, at: ?usize, n: Numbers, status: std.http.Status) !void {
         if (x.s.opts.testing) return x.send(status, "text/html", try testPage(x.a, html, queryOf(x.req.head.target)), &.{});
         const pages = if (n.pages > 0) try std.fmt.allocPrint(x.a, "&pages={d}", .{n.pages}) else "";
-        const tag = try clientTag(x.a, n.build, pages);
+        const tag = try clientTag(x.a, n.build, x.s.opts.app_name, pages);
         const body = if (at) |k|
             try std.mem.concat(x.a, u8, &.{ html[0..k], tag, "\n", html[k..] })
         else
@@ -571,7 +653,9 @@ const Exchange = struct {
                 x.s.say("boink dev: runtime.js has no start line: update devserve.zig (the model is not kept)\n", .{});
             return x.send(.ok, "text/javascript", js, &.{});
         };
-        const body = try std.mem.concat(x.a, u8, &.{ js[0..at], keep_put, js[at..] });
+        // The apps of a project share the page's session storage: each keeps its model apart.
+        const put = if (x.s.opts.app_name.len == 0) keep_put else try std.mem.replaceOwned(u8, x.a, keep_put, "'boink-dev-keep'", try std.fmt.allocPrint(x.a, "'boink-dev-keep:{s}'", .{x.s.opts.app_name}));
+        const body = try std.mem.concat(x.a, u8, &.{ js[0..at], put, js[at..] });
         return x.send(.ok, "text/javascript", body, &.{});
     }
 
@@ -749,6 +833,16 @@ fn queryOf(target: []const u8) []const u8 {
 }
 
 /// Whether the query has the word `word`, alone or as the name of a `word=value` pair.
+/// The value of the pair `name=value` of the query, as it is written; null when it has none.
+fn queryValue(query: []const u8, name: []const u8) ?[]const u8 {
+    var it = std.mem.splitScalar(u8, query, '&');
+    while (it.next()) |pair| {
+        const at = std.mem.indexOfScalar(u8, pair, '=') orelse continue;
+        if (eql(pair[0..at], name)) return pair[at + 1 ..];
+    }
+    return null;
+}
+
 fn hasQueryWord(query: []const u8, word: []const u8) bool {
     var it = std.mem.splitScalar(u8, query, '&');
     while (it.next()) |pair| {
@@ -793,8 +887,9 @@ fn withoutStyles(a: std.mem.Allocator, html: []const u8) ![]const u8 {
 }
 
 /// The script element of the dev client; `query` is more of its URL (`&pages=2`).
-fn clientTag(a: std.mem.Allocator, build: u32, query: []const u8) ![]const u8 {
-    return std.fmt.allocPrint(a, "<script type=\"module\" src=\"/__boink/dev.js?build={d}{s}\"></script>", .{ build, query });
+fn clientTag(a: std.mem.Allocator, build: u32, app_name: []const u8, query: []const u8) ![]const u8 {
+    const app = if (app_name.len == 0) "" else try std.fmt.allocPrint(a, "&app={s}", .{app_name});
+    return std.fmt.allocPrint(a, "<script type=\"module\" src=\"/__boink/dev.js?build={d}{s}{s}\"></script>", .{ build, app, query });
 }
 
 fn headersOf(out: []std.http.Header, content_type: []const u8, extra: []const std.http.Header) []const std.http.Header {
@@ -1201,7 +1296,7 @@ fn injectClient(x: *Exchange, http_r: *std.http.Reader, head: UpstreamHead) !voi
         try out.writeAll(html.items);
         return pump(body, out);
     }
-    const tag = try clientTag(x.a, x.state().build, "&ssr=1");
+    const tag = try clientTag(x.a, x.state().build, x.s.opts.app_name, "&ssr=1");
     const at = devClientAt(html.items) orelse html.items.len;
     const extra = try std.fmt.allocPrint(x.a, passthrough_extra ++ "content-length: {d}\r\n", .{html.items.len + tag.len});
     try writeHead(out, head, &injected_drop, extra);
@@ -1227,7 +1322,7 @@ fn downPage(x: *Exchange) !void {
         defer x.s.mutex.unlock(x.s.io);
         break :blk .{ x.s.state.build, x.s.state.server };
     };
-    const tag = if (x.s.opts.testing) "" else try clientTag(x.a, build, try std.fmt.allocPrint(x.a, "&down={d}", .{server}));
+    const tag = if (x.s.opts.testing) "" else try clientTag(x.a, build, x.s.opts.app_name, try std.fmt.allocPrint(x.a, "&down={d}", .{server}));
     return x.send(.bad_gateway, "text/html", try std.mem.concat(x.a, u8, &.{ down_page_head, tag, down_page_end }), &.{});
 }
 
@@ -1408,10 +1503,14 @@ const Events = struct {
     taken: usize = 0,
 
     fn open(e: *Events, f: *Fixture) !void {
+        return e.openAt(f, "/__boink/events");
+    }
+
+    fn openAt(e: *Events, f: *Fixture, url: []const u8) !void {
         e.* = .{ .stream = try f.connect() };
         var wbuf: [256]u8 = undefined;
         var w = e.stream.writer(tio, &wbuf);
-        try w.interface.print("GET /__boink/events HTTP/1.1\r\nHost: localhost:{d}\r\n\r\n", .{f.s.port()});
+        try w.interface.print("GET {s} HTTP/1.1\r\nHost: localhost:{d}\r\n\r\n", .{ url, f.s.port() });
         try w.interface.flush();
         e.r = e.stream.reader(tio, &e.rbuf);
         var status = true;
@@ -2311,4 +2410,66 @@ test "devserve testing: a page of the app server goes as it comes" {
     p.f.s.opts.testing = true;
     const r = try p.f.get("/page");
     try testing.expectEqualStrings(FakeUpstream.page, r.body);
+}
+
+test "devserve mounts: a request goes to the app of its base, and events to the app of its name" {
+    var f: Fixture = undefined;
+    try f.init(15_000);
+    defer f.deinit();
+    try f.write("www/robots.txt", "project");
+    try f.write("www/both.txt", "project");
+    try f.write("shop/site/index.html", "<body>shop</body>");
+    try f.write("shop/www/both.txt", "shop");
+    try f.write("shop/www/shop.txt", "shop");
+    try f.write("admin/site/index.html", "<body>admin</body>");
+    try f.write("dir/dev-client.js", "client");
+    try f.write("dir/runtime.js", start_line);
+    const root_www = try f.path("www");
+    const shop = try f.s.mount(.{ .port = 0, .www = try f.path("shop/www"), .out = try f.path("shop"), .dir = try f.path("dir"), .app_name = "shop", .base = "/", .root_www = root_www, .log = f.log });
+    const admin = try f.s.mount(.{ .port = 0, .www = try f.path("admin/www"), .out = try f.path("admin"), .dir = try f.path("dir"), .app_name = "admin", .base = "/admin", .log = f.log });
+
+    try testing.expect(contains((try f.get("/")).body, "shop<script type=\"module\" src=\"/__boink/dev.js?build=0&app=shop\">"));
+    for ([_][]const u8{ "/admin", "/admin/", "/admin/users/1" }) |url|
+        try testing.expect(contains((try f.get(url)).body, "admin<script type=\"module\" src=\"/__boink/dev.js?build=0&app=admin\">"));
+    // `/administrator` is not below `/admin`: a route of the app at `/`.
+    try testing.expect(contains((try f.get("/administrator")).body, "app=shop"));
+    try testing.expectEqualStrings("project", (try f.get("/robots.txt")).body);
+    try testing.expectEqualStrings("shop", (try f.get("/both.txt")).body);
+    // The files of the root are not below the base of another app.
+    try testing.expectEqual(404, (try f.get("/admin/robots.txt")).status);
+    try testing.expectEqual(404, (try f.get("/admin/shop.txt")).status);
+    try testing.expectEqualStrings("client", (try f.get("/__boink/dev.js?build=1&app=admin")).body);
+    // Each app keeps its model under its own key.
+    try testing.expect(contains((try f.get("/admin/_boink/runtime.js")).body, "'boink-dev-keep:admin'"));
+    try testing.expect(contains((try f.get("/_boink/runtime.js")).body, "'boink-dev-keep:shop'"));
+
+    var a: Events = undefined;
+    var b: Events = undefined;
+    try a.openAt(&f, "/__boink/events?app=shop");
+    defer a.close();
+    try b.openAt(&f, "/__boink/events?app=admin");
+    defer b.close();
+    _ = try a.next();
+    _ = try b.next();
+    try shop.post(.{ .reload = .{ .build = 4, .nokeep = "" } });
+    try admin.post(.{ .fail = "no" });
+    // A message of the front server is one of each app.
+    try f.s.post(.{ .css = "x.css" });
+    try testing.expectEqualStrings("event: reload\ndata: {\"build\":4,\"nokeep\":\"\"}", try a.next());
+    try testing.expectEqualStrings("event: css\ndata: {\"path\":\"x.css\"}", try a.next());
+    try testing.expectEqualStrings("event: fail\ndata: {\"text\":\"no\"}", try b.next());
+    try testing.expectEqualStrings("event: css\ndata: {\"path\":\"x.css\"}", try b.next());
+}
+
+test "devserve mounts: with no app at /, a path of no app is a file of the project or 404" {
+    var f: Fixture = undefined;
+    try f.init(15_000);
+    defer f.deinit();
+    try f.write("www/robots.txt", "project");
+    try f.write("admin/site/index.html", "<body>admin</body>");
+    _ = try f.s.mount(.{ .port = 0, .www = try f.path("admin/www"), .out = try f.path("admin"), .app_name = "admin", .base = "/admin", .log = f.log });
+    try testing.expectEqualStrings("project", (try f.get("/robots.txt")).body);
+    try testing.expectEqual(404, (try f.get("/")).status);
+    try testing.expectEqual(404, (try f.get("/users")).status);
+    try testing.expect(contains((try f.get("/admin/users")).body, "admin"));
 }

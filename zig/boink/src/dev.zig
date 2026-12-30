@@ -30,6 +30,12 @@
 //! the dev server's upstream; the `reload` goes once it accepts connections. A failed server build
 //! keeps the last good server; a server that stops by itself gives `fail`. With `answers(All)` a
 //! change of `www/` starts it again (it reads the shell at its start).
+//! A project of many apps (web-tooling 3.4: a `Build.roc` with `apps`, in the arguments or the
+//! working directory) is one dev server on one port with each app mounted under its base
+//! (devserve.zig `mount`), one build directory each, and one `Session` each: a change builds the
+//! apps whose watch set has the file, one after the other. The project's server is a `Dev` of its
+//! own (`server` of the project's `Build.roc`, `Dev.serverRound`), built after each good build of
+//! an app and after a change of its sources.
 //! Blitz (`--host=blitz`, also the default for an app on `platforms/blitz/`): the exe
 //! is `<app dir>/.boink/<app>/blitz/<app>`. Each start gets
 //! `BOINK_DEV_STATE=<app dir>/.boink/<app>/dev-state` and `BOINK_DEV_BUILD=<good build>`;
@@ -189,6 +195,16 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
     }
     const cwd = Io.Dir.cwd();
     if (app == null and has_word) return usage(io);
+    if (try app_pathm.project(a, io, cwd, "dev", app)) |found| {
+        if (o.device != null or app_args.items.len > 0) return usage(io);
+        if (o.host != null and o.host != .web) {
+            try say(io, "boink dev: a project of many apps is a web project: --host={s} is for one app\n", .{@tagName(o.host.?)});
+            return 2;
+        }
+        try addWebOptions(a, &pass, has_opt);
+        try say(io, "{s}", .{found.line});
+        return projectDev(a, io, env, o, pass.items, has_dep, found.path);
+    }
     const found = try app_pathm.resolve(a, io, cwd, "dev", app);
     if (found.line.len > 0) try say(io, "{s}", .{found.line});
     const app_path = found.path orelse return usage(io);
@@ -216,25 +232,13 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
         if (!has_opt) try pass.append(a, "--opt=dev");
         try pass.append(a, try std.fmt.allocPrint(a, "--target={s}", .{rem.target()}));
     }
-    if (host == .web) {
-        // A dev build is fast (about 0.3 s for TodoMVC, against 1.5 to 2.2 s with --opt=speed).
-        if (!has_opt) try pass.append(a, "--opt=dev");
-        // The web host's wasm options, the same as scripts/roc-build-app.sh gives them: no
-        // --wasm-memory, so Roc sizes the initial memory from the data segments and the stack.
-        try pass.appendSlice(a, &.{ "--target=wasm32", "--wasm-stack-size=1048576" });
-    }
     // Level 3: the copy's `App.{ ... }` gets `keep` (main.zig `keepPlan`).
-    try pass.append(a, "--dev-keep");
+    if (host == .web) try addWebOptions(a, &pass, has_opt) else try pass.append(a, "--dev-keep");
 
     const app_dir = std.fs.path.dirname(app_path) orelse ".";
     const name = std.fs.path.stem(app_path);
     const top = try std.fs.path.join(a, &.{ app_dir, ".boink" });
-    const out_dir = try std.fs.path.join(a, &.{ top, name, @tagName(host) });
-    try cwd.createDirPath(io, out_dir);
-    // As `boink build`: the directory ignores itself.
-    if (cwd.statFile(io, try std.fs.path.join(a, &.{ top, ".gitignore" }), .{})) |_| {} else |_| {
-        try cwd.writeFile(io, .{ .sub_path = try std.fs.path.join(a, &.{ top, ".gitignore" }), .data = "*\n" });
-    }
+    const out_dir = try makeOutDir(a, io, app_dir, name, @tagName(host));
     const cwd_abs = try std.process.currentPathAlloc(io, a);
     const out_abs = try std.fs.path.resolveAlloc(a, &.{ cwd_abs, out_dir });
     const www = try std.fs.path.join(a, &.{ app_dir, "www" });
@@ -246,48 +250,21 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
     var server: ?*devserve.Server = null;
     defer if (server) |s| s.stop();
     if (host == .web) {
-        const port = if (o.port) |p| std.fmt.parseInt(u16, p, 10) catch return usage(io) else default_port;
-        // Only the default port moves to the next one: `--port` gets that port or an error.
-        const tries: u16 = if (o.port == null) default_port_tries else 1;
-        const s = devserve.Server.startRange(std.heap.smp_allocator, io, .{ .port = port, .www = www_abs, .out = out_abs }, tries) catch |e| switch (e) {
-            error.AddressInUse => {
-                if (tries == 1) {
-                    try say(io, "boink dev: port {d} is already in use\n", .{port});
-                } else {
-                    try say(io, "boink dev: ports {d} to {d} are all in use: give a free one with --port=N\n", .{ port, port + tries - 1 });
-                }
-                return 1;
-            },
-            error.ConcurrencyUnavailable => {
-                try say(io, "boink dev: this build of boink cannot serve (no concurrency)\n", .{});
-                return 2;
-            },
-            else => {
-                try say(io, "boink dev: the dev server did not start: {s}\n", .{@errorName(e)});
-                return 1;
-            },
-        };
-        server = s;
-        if (o.port == null and s.port() != port) try say(io, "boink dev: port {d} is in use: serving on {d}\n", .{ port, s.port() });
-        try say(io, "boink dev: http://127.0.0.1:{d}/ (watching {s})\n", .{ s.port(), app_dir });
+        switch (try listenWeb(io, o, www_abs, out_abs)) {
+            .server => |srv| server = srv,
+            .exit => |code| return code,
+        }
+        try say(io, "boink dev: http://127.0.0.1:{d}/ (watching {s})\n", .{ server.?.port(), app_dir });
     }
 
     // Level 2 needs the app's op list: a template app. On the web it builds on the platform's
     // dev stage (stage.zig: dev.roc beside a path platform, `dev/` of a URL bundle); on Blitz
     // the dev build (`dev: {}` in the copy's `App.{ ... }`) has it. Another platform, or the
     // user's own --replace-dep, stays at level 1.
-    var level2 = false;
-    const template = hasBoink(io, app_dir) or hasBuildFile(io, app_dir) or hasRoutes(io, app_dir);
-    if (host.desk() and template and !has_dep and keepm.appLiteral(app_src) != null) level2 = true;
-    // Each build (`boink build --dev-keep`, main.zig) picks the same stage; this pick decides
-    // level 2 and downloads a URL platform, whose `dev/www/` the server serves (`findWww`).
-    if (host == .web and !has_dep) {
-        switch (try stage.pick(a, io, env, rocOf(env, pass.items), app_path, app_src, if (template) .dev else .check)) {
-            .dep, .own => level2 = template,
-            .none => {},
-            .fail => |why| try say(io, "boink dev: {s}: level 1 only\n", .{why}),
-        }
-    }
+    const level2 = if (host == .web)
+        try webLevel2(a, io, env, pass.items, has_dep, app_path, app_src)
+    else
+        host.desk() and isTemplate(io, app_dir) and !has_dep and keepm.appLiteral(app_src) != null;
 
     var dev: Dev = .{ .io = io, .host = host, .link = env.get("BOINK_DEV_LINK"), .self = self, .pass = pass.items, .app = app_path, .next = next, .out = out_abs, .app_dir = app_dir, .stage = try std.fs.path.join(a, &.{ top, name }), .level2 = level2, .site = host == .web and sitem.isWeb(app_src), .server = server, .env = env };
     if (server) |s| {
@@ -364,64 +341,161 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
         return e;
     };
     if (dev.stopped) return 1;
-    var app_stamp = stamp(io, app_dir, &dev.watch);
-    // The other files of the last good build: after a failed build, templates alone do not decide.
-    var good_other = app_stamp.other;
-    var www_stamp = stampWww(io, www);
-    // The report on the page is of the shell, not of a build.
-    var www_failed = false;
+    var session: Session = .begin(&dev, www);
     const start = now(io);
     while (!interrupt.hit() and (o.max_seconds == 0 or now(io) - start < o.max_seconds * std.time.ms_per_s)) {
         try io.sleep(.fromMilliseconds(o.poll_ms), .awake);
         try dev.checkServer();
-        var s = stamp(io, app_dir, &dev.watch);
-        if (!std.meta.eql(s, app_stamp)) {
+        if (try session.poll(&o)) |code| return code;
+    }
+    return sessionEnd(io, o);
+}
+
+fn sessionEnd(io: Io, o: Opts) !u8 {
+    if (interrupt.hit()) {
+        try say(io, "boink dev: interrupted: the session ends\n", .{});
+    } else try say(io, "boink dev: stopped after {d} s (--max-seconds)\n", .{o.max_seconds});
+    return 0;
+}
+
+/// The options of a dev build of a web app.
+fn addWebOptions(a: std.mem.Allocator, pass: *std.ArrayList([]const u8), has_opt: bool) !void {
+    // A dev build is fast (about 0.3 s for TodoMVC, against 1.5 to 2.2 s with --opt=speed).
+    if (!has_opt) try pass.append(a, "--opt=dev");
+    // The web host's wasm options, the same as scripts/roc-build-app.sh gives them: no
+    // --wasm-memory, so Roc sizes the initial memory from the data segments and the stack.
+    try pass.appendSlice(a, &.{ "--target=wasm32", "--wasm-stack-size=1048576", "--dev-keep" });
+}
+
+/// The build directory `<app dir>/.boink/<name>/<host>`, made.
+fn makeOutDir(a: std.mem.Allocator, io: Io, app_dir: []const u8, name: []const u8, host: []const u8) ![]const u8 {
+    const cwd = Io.Dir.cwd();
+    const top = try std.fs.path.join(a, &.{ app_dir, ".boink" });
+    const out_dir = try std.fs.path.join(a, &.{ top, name, host });
+    try cwd.createDirPath(io, out_dir);
+    // As `boink build`: the directory ignores itself.
+    if (cwd.statFile(io, try std.fs.path.join(a, &.{ top, ".gitignore" }), .{})) |_| {} else |_| {
+        try cwd.writeFile(io, .{ .sub_path = try std.fs.path.join(a, &.{ top, ".gitignore" }), .data = "*\n" });
+    }
+    return out_dir;
+}
+
+/// The web server on `--port`, else on the first free port from `default_port`. `.exit`: the
+/// reason is told.
+fn listenWeb(io: Io, o: Opts, www_abs: []const u8, out_abs: []const u8) !union(enum) { server: *devserve.Server, exit: u8 } {
+    const port = if (o.port) |p| std.fmt.parseInt(u16, p, 10) catch return .{ .exit = try usage(io) } else default_port;
+    // Only the default port moves to the next one: `--port` gets that port or an error.
+    const tries: u16 = if (o.port == null) default_port_tries else 1;
+    const s = devserve.Server.startRange(std.heap.smp_allocator, io, .{ .port = port, .www = www_abs, .out = out_abs }, tries) catch |e| switch (e) {
+        error.AddressInUse => {
+            if (tries == 1) {
+                try say(io, "boink dev: port {d} is already in use\n", .{port});
+            } else {
+                try say(io, "boink dev: ports {d} to {d} are all in use: give a free one with --port=N\n", .{ port, port + tries - 1 });
+            }
+            return .{ .exit = 1 };
+        },
+        error.ConcurrencyUnavailable => {
+            try say(io, "boink dev: this build of boink cannot serve (no concurrency)\n", .{});
+            return .{ .exit = 2 };
+        },
+        else => {
+            try say(io, "boink dev: the dev server did not start: {s}\n", .{@errorName(e)});
+            return .{ .exit = 1 };
+        },
+    };
+    if (o.port == null and s.port() != port) try say(io, "boink dev: port {d} is in use: serving on {d}\n", .{ port, s.port() });
+    return .{ .server = s };
+}
+
+/// Whether the app has templates, a `Build.roc` or routes: it has an op list for level 2.
+fn isTemplate(io: Io, app_dir: []const u8) bool {
+    return hasBoink(io, app_dir) or hasBuildFile(io, app_dir) or hasRoutes(io, app_dir);
+}
+
+/// Whether a web app has level 2. Each build (`boink build --dev-keep`, main.zig) picks the same
+/// stage; this pick also downloads a URL platform, whose `dev/www/` the server serves (`findWww`).
+fn webLevel2(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, pass: []const []const u8, has_dep: bool, app_path: []const u8, app_src: []const u8) !bool {
+    if (has_dep) return false;
+    const template = isTemplate(io, std.fs.path.dirname(app_path) orelse ".");
+    switch (try stage.pick(a, io, env, rocOf(env, pass), app_path, app_src, if (template) .dev else .check)) {
+        .dep, .own => return template,
+        .none => {},
+        .fail => |why| try say(io, "boink dev: {s}: level 1 only\n", .{why}),
+    }
+    return false;
+}
+
+/// The watch of one app: what its files were at the last build.
+const Session = struct {
+    dev: *Dev,
+    /// The app's www/.
+    www: []const u8,
+    app_stamp: Stamp,
+    /// The other files of the last good build: after a failed build, templates alone do not decide.
+    good_other: u64,
+    www_stamp: u64,
+    /// The report on the page is of the shell, not of a build.
+    www_failed: bool = false,
+
+    /// Right after the first build of `dev`.
+    fn begin(dev: *Dev, www: []const u8) Session {
+        const app_stamp = stamp(dev.io, dev.app_dir, &dev.watch);
+        return .{ .dev = dev, .www = www, .app_stamp = app_stamp, .good_other = app_stamp.other, .www_stamp = stampWww(dev.io, www) };
+    }
+
+    /// Build again, or send new markup or sheets, after a change. The exit code when the session ends.
+    fn poll(n: *Session, o: *const Opts) !?u8 {
+        const dev = n.dev;
+        const io = dev.io;
+        var s = stamp(io, dev.app_dir, &dev.watch);
+        if (!std.meta.eql(s, n.app_stamp)) {
             // Wait until the files stay the same for one poll (an editor may write in steps).
             while (true) {
                 try io.sleep(.fromMilliseconds(o.poll_ms), .awake);
-                const s2 = stamp(io, app_dir, &dev.watch);
+                const s2 = stamp(io, dev.app_dir, &dev.watch);
                 if (std.meta.eql(s2, s)) break;
                 s = s2;
             }
             // Only templates changed (.boink files, files a plugin claims, their deps): level 2
             // when the code is the same, else a build. Build.roc or a plugin's code: a build,
             // which builds the plugin runner again (level 1).
-            const only_boink = s.other == good_other;
-            const css_changed = s.css != app_stamp.css;
+            const only_boink = s.other == n.good_other;
+            const css_changed = s.css != n.app_stamp.css;
             // Nothing but the text of a stylesheet: the pages take it with no build.
-            const build_nothing = css_changed and s.boink == app_stamp.boink and s.other == app_stamp.other;
-            app_stamp = s;
+            const build_nothing = css_changed and s.boink == n.app_stamp.boink and s.other == n.app_stamp.other;
+            n.app_stamp = s;
             if (!build_nothing and !(only_boink and try dev.markupOnly())) {
                 if (o.max_builds > 0 and dev.builds >= o.max_builds) {
                     try say(io, "boink dev: stopped at a change after {d} builds (--max-builds)\n", .{dev.builds});
                     return 0;
                 }
-                www_failed = false;
+                n.www_failed = false;
                 dev.build() catch |e| {
                     if (e == error.DevStop) return if (interrupt.hit()) 0 else dev.rem.?.code;
                     return e;
                 };
                 // The build may name other claims, deps or plugin code.
-                app_stamp = stamp(io, app_dir, &dev.watch);
-                if (!dev.failed) good_other = app_stamp.other;
+                n.app_stamp = stamp(io, dev.app_dir, &dev.watch);
+                if (!dev.failed) n.good_other = n.app_stamp.other;
             }
             if (css_changed) try dev.swapSheets();
         }
-        if (host == .web) {
-            var w = stampWww(io, www);
-            if (w != www_stamp) {
+        if (dev.host == .web) {
+            var w = stampWww(io, n.www);
+            if (w != n.www_stamp) {
                 // Wait until the files stay the same for one poll, as for the app.
                 while (true) {
                     try io.sleep(.fromMilliseconds(o.poll_ms), .awake);
-                    const w2 = stampWww(io, www);
+                    const w2 = stampWww(io, n.www);
                     if (w2 == w) break;
                     w = w2;
                 }
-                www_stamp = w;
+                n.www_stamp = w;
                 // The programs are of a build that failed: the next good one writes the pages.
-                if (dev.exported and dev.failed and !www_failed) {
+                if (dev.exported and dev.failed and !n.www_failed) {
                     dev.www_new = true;
-                    continue;
+                    return null;
                 }
                 if (dev.good > 0) {
                     // The shell is the app's `www/index.html` (or has its stylesheets).
@@ -430,9 +504,9 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
                     const why = if (dev.site) try dev.writeSite(wa.allocator(), try std.fs.path.join(wa.allocator(), &.{ dev.out, "app.wasm" })) else null;
                     if (why) |text| {
                         try say(io, "{s}\nboink dev: the page keeps the last good shell\n", .{text});
-                        www_failed = true;
+                        n.www_failed = true;
                         try dev.post(.{ .fail = text });
-                    } else if (dev.failed and !www_failed) {
+                    } else if (dev.failed and !n.www_failed) {
                         // The page keeps the report of the failed build; the next good one reloads it.
                     } else if (try dev.serverForWww(wa.allocator())) |server_why| {
                         try say(io, "{s}\n", .{server_why});
@@ -441,11 +515,147 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
                 }
             }
         }
+        return null;
     }
-    if (interrupt.hit()) {
-        try say(io, "boink dev: interrupted: the session ends\n", .{});
-    } else try say(io, "boink dev: stopped after {d} s (--max-seconds)\n", .{o.max_seconds});
-    return 0;
+};
+
+/// The name of an app of a project in `/__boink/*?app=`: its path without `.roc`, with `-` for
+/// each other byte than a letter, a digit, `.` or `_`, and a number when two paths give one name.
+fn appName(a: std.mem.Allocator, path: []const u8, earlier: []const []const u8) ![]const u8 {
+    const name = try a.dupe(u8, if (std.mem.endsWith(u8, path, ".roc")) path[0 .. path.len - 4] else path);
+    for (name) |*c| {
+        if (!std.ascii.isAlphanumeric(c.*) and c.* != '.' and c.* != '_') c.* = '-';
+    }
+    for (earlier) |other| if (std.mem.eql(u8, other, name))
+        return appName(a, try std.fmt.allocPrint(a, "{s}-{d}", .{ name, earlier.len }), earlier);
+    return name;
+}
+
+/// `boink dev` of the project of `build_path` (the file header). `pass`: the options of each
+/// app's build.
+fn projectDev(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, o: Opts, pass: []const []const u8, has_dep: bool, build_path: []const u8) !u8 {
+    const cwd = Io.Dir.cwd();
+    const plan = try mainm.loadProject(a, io, env, rocOf(env, pass), build_path) orelse return 1;
+    const project_dir = std.fs.path.dirname(build_path) orelse ".";
+    const cwd_abs = try std.process.currentPathAlloc(io, a);
+    const self = try std.process.executablePathAlloc(io, a);
+    const project_out = try std.fs.path.resolveAlloc(a, &.{ cwd_abs, try makeOutDir(a, io, project_dir, mainm.project_name, "web") });
+    const root_www = try std.fs.path.resolveAlloc(a, &.{ cwd_abs, project_dir, "www" });
+
+    const server = switch (try listenWeb(io, o, root_www, project_out)) {
+        .server => |s| s,
+        .exit => |code| return code,
+    };
+    defer server.stop();
+    try say(io, "boink dev: http://127.0.0.1:{d}/ (project {s}: {d} apps)\n", .{ server.port(), build_path, plan.apps.len });
+
+    var project: Dev = .{ .io = io, .host = .web, .self = self, .pass = pass, .app = build_path, .next = "", .out = project_out, .app_dir = project_dir, .stage = "", .level2 = false, .server = server, .env = env, .server_name = mainm.project_name };
+    defer project.end();
+
+    const Member = struct { dev: Dev, app_src: []const u8, www: []const u8 };
+    const members = try a.alloc(Member, plan.apps.len);
+    var names: std.ArrayList([]const u8) = .empty;
+    for (members, plan.apps) |*m, app| {
+        const app_path = try std.fs.path.join(a, &.{ project_dir, app.path });
+        const app_dir = std.fs.path.dirname(app_path) orelse ".";
+        const name = std.fs.path.stem(app_path);
+        const app_src = cwd.readFileAlloc(io, app_path, a, .limited(1 << 20)) catch "";
+        const out_abs = try std.fs.path.resolveAlloc(a, &.{ cwd_abs, try makeOutDir(a, io, app_dir, name, "web") });
+        const www = try std.fs.path.join(a, &.{ app_dir, "www" });
+        const is_root = std.mem.eql(u8, app.base, "/");
+        const app_name = try appName(a, app.path, names.items);
+        try names.append(a, app_name);
+        const mounted = try server.mount(.{
+            .port = 0,
+            .www = try std.fs.path.resolveAlloc(a, &.{ cwd_abs, www }),
+            .out = out_abs,
+            .app_name = app_name,
+            .base = app.base,
+            .root_www = if (is_root) root_www else null,
+        });
+        // The app server reads the site of the app at `/`, else of the first one.
+        if (is_root or project.server_www == null) project.server_www = try std.fs.path.join(a, &.{ out_abs, "site" });
+        m.* = .{
+            .app_src = app_src,
+            .www = www,
+            .dev = .{
+                .io = io,
+                .host = .web,
+                .link = env.get("BOINK_DEV_LINK"),
+                .self = self,
+                .pass = pass,
+                .app = app_path,
+                .next = try std.fs.path.join(a, &.{ out_abs, "next.wasm" }),
+                .out = out_abs,
+                .app_dir = app_dir,
+                .stage = try std.fs.path.join(a, &.{ app_dir, ".boink", name }),
+                .level2 = false,
+                .site = true,
+                .server = mounted,
+                .env = env,
+                .in_project = true,
+                .label = try std.fmt.allocPrint(a, "{s}: ", .{app.path}),
+            },
+        };
+        try say(io, "boink dev: {s} at http://127.0.0.1:{d}{s}{s} (watching {s})\n", .{ app.path, server.port(), app.base, if (is_root) "" else "/", app_dir });
+    }
+    defer for (members) |*m| m.dev.end();
+
+    interrupt.install();
+    // The paths of the app server, so a request of the first pages waits for it.
+    {
+        var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+        defer arena.deinit();
+        if (try project.loadServer(arena.allocator())) |why| try project.fail(why);
+    }
+    const sessions = try a.alloc(Session, members.len);
+    for (members, sessions, plan.apps) |*m, *session, app| {
+        const dev = &m.dev;
+        dev.level2 = try webLevel2(a, io, env, pass, has_dep, dev.app, m.app_src);
+        const www_dir = try findWww(a, io, env, self, m.app_src) orelse {
+            try say(io, "boink dev: cannot find platforms/web/www/dev-client.js (in the platform bundle or this checkout)\n", .{});
+            return 2;
+        };
+        dev.server.?.setDir(www_dir);
+        // The pages of no app (the app server's) get the dev client of this one.
+        if (std.mem.eql(u8, app.base, "/") or session == &sessions[0]) server.setDir(www_dir);
+        dev.exported = try dev.hasPages(a);
+        try dev.build();
+        if (dev.stopped) return 1;
+        session.* = .begin(dev, m.www);
+    }
+    for (members) |*m| m.dev.project_server = &project;
+    try project.serverRoundOfProject(sessions);
+
+    var build_src = cwd.readFileAlloc(io, build_path, a, .limited(16 << 20)) catch "";
+    var root_www_stamp = stampWww(io, root_www);
+    const start = now(io);
+    while (!interrupt.hit() and (o.max_seconds == 0 or now(io) - start < o.max_seconds * std.time.ms_per_s)) {
+        try io.sleep(.fromMilliseconds(o.poll_ms), .awake);
+        try project.checkServer();
+        for (sessions) |*session| if (try session.poll(&o)) |code| return code;
+        // The files of the project's www/ load the pages again, with no build.
+        const w = stampWww(io, root_www);
+        if (w != root_www_stamp) {
+            root_www_stamp = w;
+            for (sessions) |n| if (n.dev.good > 0 and !n.dev.failed) try n.dev.post(.{ .reload = .{ .build = n.dev.good, .nokeep = n.dev.nokeep() } });
+        }
+        var seen = project.serverStamp();
+        if (seen == project.server_stamp) continue;
+        while (true) {
+            try io.sleep(.fromMilliseconds(o.poll_ms), .awake);
+            const again = project.serverStamp();
+            if (again == seen) break;
+            seen = again;
+        }
+        const src = cwd.readFileAlloc(io, build_path, a, .limited(16 << 20)) catch "";
+        if (!std.mem.eql(u8, src, build_src)) {
+            build_src = src;
+            try say(io, "boink dev: {s} changed: its server is read again; a change of `apps` or of a base needs a restart of boink dev\n", .{build_path});
+        }
+        try project.serverRoundOfProject(sessions);
+    }
+    return sessionEnd(io, o);
 }
 
 /// SIGINT or SIGTERM arrived (devremote.zig's wait for a launch).
@@ -545,6 +755,19 @@ const Dev = struct {
     watch: Watch = .{},
     watch_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
     env: *std.process.Environ.Map,
+    /// An app of a project: its server is the project's, `project_server` (null during the first
+    /// builds).
+    in_project: bool = false,
+    project_server: ?*Dev = null,
+    /// An app of a project: `<its path>: `, before what a line says of its builds.
+    label: []const u8 = "",
+    /// The project's server: the name of `.boink/<name>/`, where the runner of its `Build.roc` is;
+    /// else the stem of the app.
+    server_name: ?[]const u8 = null,
+    /// The project's server: `BOINK_WWW`; else the site of `out`.
+    server_www: ?[]const u8 = null,
+    /// The project's server: `serverStamp` of the sources that the last round built.
+    server_stamp: u64 = 0,
     /// Web: the app's own server (`server` of `Build.roc`); null when it has none.
     app_server: ?*appserverm.AppServer = null,
     /// The server answers every path (`answers(All)`): it reads the shell at its start.
@@ -609,7 +832,7 @@ const Dev = struct {
         }
         const text = data orelse return false;
         d.markups += 1;
-        try say(io, "boink dev: markup {d} with no build (level 2) in {d} ms\n", .{ d.markups, now(io) - t0 });
+        try say(io, "boink dev: {s}markup {d} with no build (level 2) in {d} ms\n", .{ d.label, d.markups, now(io) - t0 });
         try d.post(.{ .specs = .{ .build = d.good, .seq = d.markups, .data = text } });
         // The source is the running build's code again, so the report goes.
         if (d.failed) try d.clearError();
@@ -648,7 +871,9 @@ const Dev = struct {
     /// After a good build of the client: read the `server` of `Build.roc` (after a change), build
     /// the server, and start it in place of the old one. Null when the app has no server or the new
     /// one accepts connections, else the text of `fail` (it starts with `server:`).
-    fn serverRound(d: *Dev, a: std.mem.Allocator) !?[]const u8 {
+    fn serverRound(d: *Dev, a: std.mem.Allocator) anyerror!?[]const u8 {
+        if (d.in_project) return if (d.project_server) |p| p.serverRound(a) else null;
+        defer if (d.server_name != null) d.watchServer();
         if (try d.loadServer(a)) |why| return why;
         const srv = d.app_server orelse return null;
         const t0 = now(d.io);
@@ -671,7 +896,8 @@ const Dev = struct {
 
     /// A file of `www/` changed: an app server that reads the shell at its start (`answers(All)`),
     /// or one that stopped, starts again. Null when there is none or it is ready.
-    fn serverForWww(d: *Dev, a: std.mem.Allocator) !?[]const u8 {
+    fn serverForWww(d: *Dev, a: std.mem.Allocator) anyerror!?[]const u8 {
+        if (d.in_project) return if (d.project_server) |p| p.serverForWww(a) else null;
         const srv = d.app_server orelse return null;
         if (!d.server_all and srv.pid() != null) return null;
         return d.startServer(a, false);
@@ -690,6 +916,50 @@ const Dev = struct {
         try d.post(.{ .fail = text });
     }
 
+    /// The project's server: what a change of its sources is judged by from now on. The files
+    /// of the server file's directory and of the local packages it names.
+    fn watchServer(d: *Dev) void {
+        _ = d.watch_arena.reset(.free_all);
+        d.watch = .{};
+        if (d.app_server) |srv| {
+            const a = d.watch_arena.allocator();
+            const file = std.fs.path.join(a, &.{ d.app_dir, srv.file }) catch return;
+            const dir = std.fs.path.dirname(file) orelse ".";
+            const stage_dir = std.fs.path.join(a, &.{ dir, ".boink", std.fs.path.stem(file) }) catch return;
+            d.watch = watchOf(a, d.io, dir, stage_dir) catch .{};
+        }
+        d.server_stamp = d.serverStamp();
+    }
+
+    /// One number for the sources of the project's server (`watchServer`) and its `Build.roc`.
+    fn serverStamp(d: *Dev) u64 {
+        var buf: [4096]u8 = undefined;
+        var fixed: std.heap.FixedBufferAllocator = .init(&buf);
+        const build_file = std.fs.path.join(fixed.allocator(), &.{ d.app_dir, runnerm.build_file }) catch return 0;
+        var sum = stampFile(d.io, Io.Dir.cwd(), build_file);
+        const srv = d.app_server orelse return sum;
+        const file = std.fs.path.join(fixed.allocator(), &.{ d.app_dir, srv.file }) catch return sum;
+        const s = stamp(d.io, std.fs.path.dirname(file) orelse ".", &d.watch);
+        sum +%= s.boink +% s.other +% s.css;
+        return sum;
+    }
+
+    /// Build and start the project's server, and tell the pages of each app: a failure, else a
+    /// reload. Nothing is told when there is no server.
+    fn serverRoundOfProject(d: *Dev, sessions: []const Session) !void {
+        var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+        defer arena.deinit();
+        const had_server = d.app_server != null;
+        if (try d.serverRound(arena.allocator())) |why| return d.fail(why);
+        if (!had_server and d.app_server == null) return;
+        for (sessions) |n| if (n.dev.good > 0) try n.dev.post(.{ .reload = .{ .build = n.dev.good, .nokeep = n.dev.nokeep() } });
+    }
+
+    fn fail(d: *Dev, why: []const u8) !void {
+        try say(d.io, "{s}\n", .{why});
+        try d.post(.{ .fail = why });
+    }
+
     /// The `server` of `Build.roc`, read again when the file changed: `app_server` and the paths
     /// of the dev server follow it. Null, else the text of `fail`.
     fn loadServer(d: *Dev, a: std.mem.Allocator) !?[]const u8 {
@@ -700,7 +970,7 @@ const Dev = struct {
         const s = d.session_arena.allocator();
         // The runner is the one that the build that just ran stored.
         var err: std.ArrayList(u8) = .empty;
-        const wanted = appserverm.readServer(a, io, &err, .{ .roc = rocOf(d.env, d.pass), .app_dir = d.app_dir, .name = std.fs.path.stem(d.app), .env = d.env }) catch |e| switch (e) {
+        const wanted = appserverm.readServer(a, io, &err, .{ .roc = rocOf(d.env, d.pass), .app_dir = d.app_dir, .name = d.server_name orelse std.fs.path.stem(d.app), .env = d.env }) catch |e| switch (e) {
             error.ServerUnread => return try std.mem.concat(a, u8, &.{ "server: cannot read the server of Build.roc\n", err.items }),
             else => return e,
         };
@@ -725,7 +995,7 @@ const Dev = struct {
                 .app_dir = d.app_dir,
                 .exe = try std.fs.path.join(s, &.{ d.out, "server" }),
                 .next = try std.fs.path.join(s, &.{ d.out, "server.next" }),
-                .www = try std.fs.path.join(s, &.{ d.out, "site" }),
+                .www = d.server_www orelse try std.fs.path.join(s, &.{ d.out, "site" }),
                 .env = d.env,
             };
             d.app_server = new;
@@ -848,7 +1118,7 @@ const Dev = struct {
                 const old = Io.Dir.cwd().readFileAlloc(io, wasm, a, .limited(1 << 30)) catch "";
                 if (d.good > 0 and !d.www_new and std.mem.eql(u8, new, old) and std.mem.eql(u8, boot, try d.bootText(a))) {
                     try d.warn(report);
-                    try say(io, "boink dev: build {d} ok in {d} ms: the pages are new, the app is the same\n", .{ d.builds, now(io) - t0 });
+                    try say(io, "boink dev: {s}build {d} ok in {d} ms: the pages are new, the app is the same\n", .{ d.label, d.builds, now(io) - t0 });
                     return d.post(.pages);
                 }
                 try writeFileAtomic(io, wasm, &.{new});
@@ -859,7 +1129,7 @@ const Dev = struct {
             d.watch = watchOf(d.watch_arena.allocator(), io, d.app_dir, d.stage) catch .{};
             try d.loadBase();
             try d.warn(report);
-            try say(io, "boink dev: build {d} ok in {d} ms\n", .{ d.builds, if (d.exported) now(io) - t0 else ms });
+            try say(io, "boink dev: {s}build {d} ok in {d} ms\n", .{ d.label, d.builds, if (d.exported) now(io) - t0 else ms });
             d.readNokeep();
             // The page loads again once the new server accepts connections.
             if (try d.serverRound(a)) |why| {
@@ -871,7 +1141,7 @@ const Dev = struct {
         var text = if (std.mem.trim(u8, report, " \n\r\t").len > 0) report else "the build made no output";
         // roc crashed (main.zig `rocCode`): the report of `boink check`, then the crash line.
         if (std.mem.indexOf(u8, report, crash_prefix)) |at| text = try d.checkReport(a, report[at..]) orelse text;
-        try say(io, "{s}\nboink dev: build {d} failed in {d} ms; the {s} keeps the last good build\n", .{ text, d.builds, ms, if (d.host == .web) "page" else "app" });
+        try say(io, "{s}\nboink dev: {s}build {d} failed in {d} ms; the {s} keeps the last good build\n", .{ text, d.label, d.builds, ms, if (d.host == .web) "page" else "app" });
         d.stopped = d.good == 0 and npmm.stops(text);
         return d.post(.{ .fail = text });
     }
@@ -1522,6 +1792,16 @@ fn isDvui(app_src: []const u8) bool {
     const dir = std.fs.path.dirnamePosix(spec) orelse return false;
     const top = std.fs.path.dirnamePosix(dir) orelse return false;
     return std.mem.eql(u8, std.fs.path.basenamePosix(top), "platforms") and std.mem.eql(u8, std.fs.path.basenamePosix(dir), "dvui");
+}
+
+test "dev of a project: the name of an app in a URL, its own for each path" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try std.testing.expectEqualStrings("shop-app", try appName(a, "shop/app.roc", &.{}));
+    try std.testing.expectEqualStrings("a.b-c_d-e", try appName(a, "a.b c_d&e.roc", &.{}));
+    // Two paths that give one name.
+    try std.testing.expectEqualStrings("shop-app-1", try appName(a, "shop-app.roc", &.{"shop-app"}));
 }
 
 test "isDvui reads the platform line" {
