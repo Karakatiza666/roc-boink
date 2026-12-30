@@ -251,7 +251,7 @@ build_app() {
 		fi
 		(cd "$dir" && "${cmd[@]}" "${deps[@]}" --output="$exe" "$src") >"$log" 2>&1
 	else
-		local cmd=("$roc" build $ROC_LOWER)
+		local cmd=("$root/scripts/roc-ok.sh" "$roc" build $ROC_LOWER)
 		[ $templates = 0 ] || cmd=("$boink" build --roc="$roc" --no-cache -j1)
 		(cd "$dir" && "${cmd[@]}" --opt="$opt" --target="${DVUI_ROC_TARGET:-x64glibc}" --output="$exe.a" "$src") >"$log" 2>&1 &&
 			"$zig" cc -o "$exe" "$host_obj" "$exe.a" -lm >>"$log" 2>&1
