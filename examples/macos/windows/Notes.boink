@@ -5,7 +5,9 @@ import macos.Mac
 # One window of the app's own (`<window>`): its title follows the note's name, the edited dot
 # shows unsaved text, and the window tells the app when it becomes the main window and when
 # the user minimizes, zooms or enters full screen. A close request is counted: the window stays
-# until the app unmounts it, and this app never does.
+# until the app unmounts it, and this app never does. A quit asks the window first while its text
+# is not saved (`Quit`): with "Save when quitting" the app saves it and the quit goes on, else the
+# quit stops. The Details button opens a popover: Escape asks it to close, and Done unmounts it.
 #
 # Its dialogs and sheets (`<dialog>`, `<sheet>`) are up while they are mounted.
 Model : {
@@ -15,6 +17,9 @@ Model : {
 	main : Bool,
 	state : Mac.WindowState,
 	asked : U64,
+	quits : U64,
+	save_on_quit : Bool,
+	details : Bool,
 	deleting : Bool,
 	about : Bool,
 	counted : U64,
@@ -33,6 +38,9 @@ init! = |_args, _ctx| {
 	main: Bool.False,
 	state: Normal,
 	asked: 0,
+	quits: 0,
+	save_on_quit: Bool.False,
+	details: Bool.False,
 	deleting: Bool.False,
 	about: Bool.False,
 	counted: 0,
@@ -42,6 +50,13 @@ init! = |_args, _ctx| {
 	contact: "",
 	news: 0,
 }
+
+is_quit : Mac.CloseReason -> Bool
+is_quit = |why|
+	match why {
+		Quit => Bool.True
+		Close => Bool.False
+	}
 
 state_text : Mac.WindowState -> Str
 state_text = |state|
@@ -56,7 +71,11 @@ state_text = |state|
 <window title={name} subtitle={if text == saved "Saved" else "Not saved"} size={{ width: 480, height: 320 }}
 	min-size={{ width: 360, height: 240 }} max-size={{ width: 1200, height: 900 }} position={Centered}
 	remember="notes" title-bar={Transparent} background={WindowBackground} state={Normal}
-	edited={text != saved} onclose={|_| asked = asked + 1} onactivate={|on| main = on} onstate={|s| state = s}>
+	edited={text != saved} onclose={|why| {
+		asked = if (is_quit(why)) asked else asked + 1
+		quits = if (is_quit(why)) quits + 1 else quits
+		saved = if (is_quit(why) and save_on_quit) text else saved
+	}} onactivate={|on| main = on} onstate={|s| state = s}>
 	<text-field bind:value={name} placeholder="Name" aria-label="Name" />
 	<text-area bind:value={text} aria-label="Note" height={Fill} />
 	<hstack>
@@ -64,7 +83,20 @@ state_text = |state|
 		<spacer />
 		<text color={SecondaryLabel}>{if main "Main window" else "Not the main window"}, {state_text(state)}</text>
 	</hstack>
-	<text color={SecondaryLabel}>Close requests: {asked.to_str()}</text>
+	<checkbox title="Save when quitting" bind:checked={save_on_quit} />
+	<text color={SecondaryLabel}>Close requests: {asked.to_str()}, quit requests: {quits.to_str()}</text>
+	<hstack>
+		<box>
+			<button onclick={|_| details = !details}>Details</button>
+			{#if details}
+				<popover edge={Bottom} aria-label="Note details" onclose={|_| details = Bool.False}>
+					<text>{text.count_utf8_bytes().to_str()} bytes of text</text>
+					<button onclick={|_| details = Bool.False}>Done</button>
+				</popover>
+			{/if}
+		</box>
+		<spacer />
+	</hstack>
 	<hstack>
 		<button onclick={|_| deleting = Bool.True}>Delete note</button>
 		<button onclick={|_| about = Bool.True}>About</button>

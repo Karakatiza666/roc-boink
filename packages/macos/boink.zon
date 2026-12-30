@@ -8,10 +8,10 @@
     // Target selection: an app whose platform file is in this directory (step T12). No
     // release yet.
     .platforms = .{"platforms/macos"},
-    // No `include` of core: its `<boink:port>`, `<boink:every>`, `<boink:effect>`, `<boink:title>`
-    // and `<boink:persist>` are copied into `subs` below (RT6: the macOS host runs
+    // No `include` of core: its `<boink:port>`, `<boink:every>`, `<boink:effect>`, `<boink:title>`,
+    // `<boink:leave>` and `<boink:persist>` are copied into `subs` below (RT6: the macOS host runs
     // the router's port `boink.nav`). Keep the entries equal to packages/core/boink.zon: a test in
-    // zig/boink/src/schema.zig compares them. `<boink:leave>` is refused (`refused_subs`).
+    // zig/boink/src/schema.zig compares them.
     // The animation engine (docs/TEMPLATE_TARGETS.md T18b, docs/ANIMATION_ENGINES.md 6.4): the
     // module of `transition:`, `in:`, `out:` and `animate:`, `packages/macos/MacAnim.roc`. The
     // macOS host plays its spec with Core Animation (T18c).
@@ -118,6 +118,7 @@
         .{ .name = "menu-item", .attrs = .{ "keys", "enabled", "checked", "icon", "standard", "aria-label" }, .doc = "an NSMenuItem titled by its text; sends click when it is chosen or its keys are pressed" },
         .{ .name = "context-menu", .doc = "the menu of a secondary click on its parent's view; no view" },
         .{ .name = "menu-button", .attrs = .{ "title", "icon", "enabled", "bezel", "size", "title-display", "aria-label" }, .doc = "a pull-down NSPopUpButton with a fixed title; its children are its menu" },
+        .{ .name = "popover", .attrs = .{ "edge", "aria-label" }, .doc = "an NSPopover at the element around it, while mounted; its children are its content (a vertical stack); sends close (Escape, a click outside)" },
     },
     // MS-W1: the top-level elements of an app (docs/BOINK_SCHEMA.md 31). A template with several
     // root nodes, each a window or a `<boink:...>` node, has them in the implicit `app`
@@ -184,6 +185,7 @@
         .{ .tag = "combo-box", .events = .{"click"}, .doc = "`onclick` on a `<combo-box>` is never sent (AppKit sends `click` only from a button): it sends `input`. Read the value with `bind:value` or `oninput={|v| ...}`; a click handler on the row around it runs after the change." },
         .{ .tag = "text-area", .events = .{"click"}, .doc = "`onclick` on a `<text-area>` is never sent (AppKit sends `click` only from a button): it sends `input`. Read the value with `bind:value` or `oninput={|v| ...}`; a click handler on the row around it runs after the change." },
         .{ .tag = "window", .events = .{"click"}, .doc = "`onclick` on a `<window>` is never sent: a window is not a control. Put the handler on a button in it; a window sends `onclose`, `onactivate` and `onstate`." },
+        .{ .tag = "popover", .events = .{"click"}, .doc = "`onclick` on a `<popover>` is never sent: a popover is not a control. Put the handler on a button in it; a popover sends `onclose`." },
         // MS-M2: the menu elements that hold items send nothing; the items do.
         .{ .tag = "dialog", .events = .{"click"}, .doc = "`onclick` on a `<dialog>` is never sent: it sends `close` (Escape, with no `Cancel` button). Give each `<button>` child its own `onclick`, and `onclose={...}` to the dialog." },
         .{ .tag = "sheet", .events = .{"click"}, .doc = "`onclick` on a `<sheet>` is never sent: it sends `close` (Escape, Mod+Period). Put `onclick` on a button in it, and `onclose={...}` on the sheet." },
@@ -692,6 +694,7 @@
         .{ .name = "slot", .tag = "menu", .value = "Mac.menu_slot_word({value})", .module = "macos.Mac", .words = .{ "app", "file", "edit", "view", "window", "help" }, .doc = "Mac.MenuSlot: App, File, Edit, View, Window, Help: the standard menu that takes the items" },
         .{ .name = "standard", .tag = "menu-item", .value = "Mac.standard_item_word({value})", .module = "macos.Mac", .words = .{ "about", "settings", "quit", "hide", "hide-others", "show-all", "close", "minimize", "zoom", "full-screen", "bring-all-to-front", "undo", "redo", "cut", "copy", "paste", "delete", "select-all" }, .doc = "Mac.StandardItem: About, Settings, Quit, Hide, HideOthers, ShowAll, Close, Minimize, Zoom, FullScreen, BringAllToFront, Undo, Redo, Cut, Copy, Paste, Delete, SelectAll" },
         .{ .name = "bezel", .tag = "menu-button", .value = "Mac.bezel_word({value})", .module = "macos.Mac", .words = .{ "push", "flexible-push", "toolbar", "accessory-bar", "badge", "circular", "small-square", "borderless" }, .doc = "Mac.Bezel: Push, FlexiblePush, Toolbar, AccessoryBar, Badge, Circular, SmallSquare, Borderless" },
+        .{ .name = "edge", .tag = "popover", .value = "Mac.edge_word({value})", .module = "macos.Mac", .words = .{ "top", "bottom", "leading", "trailing" }, .doc = "Mac.Edge: Top, Bottom, Leading, Trailing: the side of the element the popover prefers (Bottom)" },
         // C4: the shortcuts of a `shortcut` element (docs/BOINK_SCHEMA.md 21.2).
         .{ .name = "keys", .value = "Mac.keys_word({value})", .module = "macos.Mac", .doc = "List(Mac.Shortcut): Cmd(N), CmdShift(Z), Plain(Escape), With([Control, Option], K)" },
     },
@@ -702,12 +705,8 @@
         .only = true,
         .doc = "a lazy list: the table of its list has a row for each place and mounts only the rows in view; `onrange` gets the rows in view",
     },
-    // RT11: core's leave guard is not on macOS yet (0.0.5: windowShouldClose,
-    // applicationShouldTerminate, isDocumentEdited and the router's holding). A template that
-    // uses it is the SUBSCRIPTION error with this reason; the host ignores an L3 `View.leave`.
     .refused_subs = .{
         .{ .kind = "listen", .doc = "it runs JS effects, which only the web has." },
-        .{ .kind = "leave", .doc = "the leave guard is not on macOS yet (0.0.5); the web and Blitz have it." },
         // web-apis 3.1.4: the facts of the page and the media queries of a browser.
         .{ .kind = "status", .doc = "the macOS host does not send the state of the app or the network yet; the web, Blitz and DVUI have it." },
         .{ .kind = "match", .doc = "a media query needs the CSS engine of a browser. macOS reads `prefers-color-scheme` with `<boink:media>`." },
@@ -728,6 +727,9 @@
         // The formats of the user's region (core `Region`), at mount and on each change. The kind
         // is also the text that makes `boink build` put region.js in a site (site.zig).
         .{ .kind = "boink:core.Region", .tag = "region", .order = 14, .value = "Region.of_text({ev})", .value_type = "Region", .import = "import core.Region", .doc = "the formats of the user's region (numbers, sizes, dates), at mount and on each change: on" },
+        // The leave guard (RT11, MS-L1): it holds the router as on every platform, marks the main
+        // window edited, and makes its close and Quit ask first (engine/lifecycle.zig).
+        .{ .kind = "leave", .order = 9, .leave = true, .doc = "the leave guard: when={bool}, holds={Path|Query|Fragment}; leaving asks first while it is true" },
         // ST8: the stored model value (`View.persist`).
         .{ .kind = "persist", .order = 10, .persist = true, .value_type = "Stored.Problem", .doc = "keep a model value stored: stored={Stored key}, bind:value={path}, onproblem={|p| ...}; reads at mount, stores each change" },
         .{

@@ -332,6 +332,9 @@ extension Host {
         case "ui-window":
             // The window's root stack; its page and NSWindow come at the batch's end (Windows.swift).
             view = makeWindowStack()
+        case "ui-popover":
+            // Its content; the NSPopover comes at the batch's end (Popovers.swift).
+            view = makePopoverStack()
         default:
             fatal("<\(name)> is not a native element this host knows")
         }
@@ -393,6 +396,8 @@ extension Host {
             if let page = page(of: n) { applyWindowAttr(page, name, value) }
             return
         }
+        // A popover's edge is read when it shows (Popovers.swift).
+        if n.name == Host.popoverName, name == "edge" { return }
         // Switches, steppers and a slider's `step` (Choices.swift).
         if applyChoiceAttr(n, name, value) { return }
         // Date, time and color pickers (Pickers.swift).
@@ -1091,6 +1096,8 @@ extension Host {
             if isWindow && !page.opened { openWindow(page) }
         }
         presentModals()
+        // After the sheets are up: a popover in one needs its window on the screen.
+        syncPopovers(&unsettled)
         // The window now has room for each new scroll area's opening
         // height; from here on the window decides it.
         for box in unsettled {
@@ -1110,8 +1117,8 @@ extension Host {
             return true
         }
         var any = false
-        // A window's and a sheet's content are their own pages' (`sync`).
-        for child in n.children where child.name != nil && child.name != Host.windowName && !Host.isModal(child) {
+        // A window's and a sheet's content are their own pages', a popover's its own (`sync`).
+        for child in n.children where child.name != nil && child.name != Host.windowName && child.name != Host.popoverName && !Host.isModal(child) {
             if layoutPass(child, &unsettled) { any = true }
         }
         if let tabs = n.view as? TabsView { fitTabs(tabs, n) }

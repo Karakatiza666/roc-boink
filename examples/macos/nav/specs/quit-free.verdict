@@ -1,0 +1,7 @@
+test "Leave guard: an empty draft lets the app quit"
+ok 1 fill label "Draft" "x"
+ok 2 fill label "Draft" ""
+ok 3 quit
+ok 4 expect-quit done
+ok 5 expect-law
+passed 5 of 5

@@ -1792,8 +1792,8 @@ test "schema: the subscriptions, core and html, in their order" {
     try std.testing.expectEqual(@as(usize, 6), core.subs.len);
     // LD8: the query cache node is gone on every frontend; `<boink:query>` is the error QUERY.
     try std.testing.expect(core.sub("query") == null and html.sub("query") == null and dvui.sub("query") == null);
-    // RT11: core's leave guard; macOS refuses it with a reason, Blitz and DVUI keep it.
-    try std.testing.expect(core.sub("leave").?.leave and blitz.sub("leave") != null and dvui.sub("leave") != null and dvui.refusedSub("leave") == null and macos.sub("leave") == null and macos.refusedSub("leave") != null);
+    // RT11: core's leave guard; Blitz, DVUI and macOS (MS-L1) keep it.
+    try std.testing.expect(core.sub("leave").?.leave and blitz.sub("leave") != null and dvui.sub("leave") != null and dvui.refusedSub("leave") == null and macos.sub("leave").?.leave and macos.refusedSub("leave") == null);
     try std.testing.expect(core.sub("window") == null and core.sub("effect").?.task and core.sub("task") == null and eql(core.sub("effect").?.kind, "task"));
     try std.testing.expect(!core.isVoid("br") and core.directive("style") == null);
     const every = html.sub("every").?;

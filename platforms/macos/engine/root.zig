@@ -36,6 +36,7 @@ const svc_desktop = @import("svc_desktop.zig");
 const svc_folders = @import("svc_folders.zig");
 const spec_host = @import("spec_host.zig");
 const nav = @import("nav.zig");
+const lifecycle = @import("lifecycle.zig");
 const Store = @import("store");
 const storage_sync = @import("storage_sync.zig");
 const workers = @import("workers.zig");
@@ -483,6 +484,21 @@ export fn boink_engine_nav_url(len: *usize) callconv(.c) [*]const u8 {
     const u = nav.current();
     len.* = u.len;
     return u.ptr;
+}
+/// The close guard and the quit (mac-shell 3.9, `lifecycle.zig`): pure decisions on the flags
+/// of the windows (`BOINK_WIN_*`) and the count of mounted leave guards.
+export fn boink_engine_leave_guards() callconv(.c) u32 {
+    return nav.guards();
+}
+export fn boink_engine_close_action(window: u32, guards: u32) callconv(.c) u32 {
+    return @backingInt(lifecycle.closeAction(window, guards));
+}
+export fn boink_engine_quit_step(windows: ?[*]const u32, n: usize, guards: u32, index: *u32) callconv(.c) u32 {
+    const list: []const u32 = if (n == 0) &.{} else windows.?[0..n];
+    var at: usize = 0;
+    const step = lifecycle.quitStep(list, guards, &at);
+    index.* = @intCast(at);
+    return @backingInt(step);
 }
 export fn boink_engine_ask(from: *u32, to: *u32, text: *[*]const u8, len: *usize) callconv(.c) u32 {
     const a = nav.ask();

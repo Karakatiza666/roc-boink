@@ -61,7 +61,8 @@ A button sends `click`. The dialog or sheet stays until the app unmounts it.
 | A `<sheet>` in a `<sheet>` | The error NESTING. |
 | 0 or more than 3 buttons | The host stops with a message. For a number that boink can read, it also gives the warning CHILD COUNT. |
 | Controls behind it | They wait. So do their `<shortcut>` elements and menu items. The Edit commands continue. |
-| The window | It does not close while a dialog or sheet is up. |
+| The window | It does not close while a dialog or sheet is up. A quit that asked the window waits until it ends. |
+| A popover | Escape goes to what is in front: a popover in the sheet, else the dialog or sheet. A popover behind it does not hear Escape. |
 | Pointer events in a sheet | Buttons and fields work. An `onclick` or `onhover` on another element in a sheet is not sent. |
 
 In a spec, `(role dialog :name "Delete the note?")` finds a dialog by its title, and `(role sheet :name "New contact")` finds a sheet by its `aria-label`. `(press "Escape")` and `(press "Enter")` press the keys. A step on an element behind a dialog or sheet fails.
