@@ -4,14 +4,23 @@
 
 - Blitz runs `<boink:key event="shortcut">`, the `|outside` handlers, and `<boink:status of="focused|visible">`.
 - `Io.random_bytes!`, the digest of a part of a picked file, and `Http.file_body` and `file_part_body` (the Blitz host refused `file_body` before). The media kinds (160 to 179) answer "not on Blitz". [Blitz keyboard](site/content/blitz/keyboard.md), [Blitz system](site/content/blitz/system.md).
+### Web: shortcuts, clicks outside, window paths, status and media queries
+
+- The web runtime runs `<boink:key event="shortcut">`, `|outside` on `onpointerdown` and `onclick`, a path on `<boink:window>` (`on|data.text`), the document events of `<boink:window>`, `<boink:status>` and `<boink:match>`. [Web events](site/content/web/events.md).
+- A handler with `|outside` and a handler of the same event without it on one element are the error MODIFIER.
 
 ### Core API: grants
 
-- New core `Grant` and an optional `grants` field in `App`: the services that an app may use (`Grant.http`, `files`, `paths`, `clipboard`, `notifications`, `open_urls`, `open_files`, `processes`, `tcp`, `sqlite`, `env`, `print`, `microphone`, `camera`, `js`). `Grant.check` finds a list that is not valid, and `Grant.guard` limits a host call to the list: a call without its grant answers `not granted: Grant.NAME`. An app without `grants` can do everything, as before. The platforms use the check and the guard in a later step. [Grants](site/content/boink/grants.md).
+- New core `Grant` and an optional `grants` field in `App`: the services that an app may use (`Grant.http`, `files`, `paths`, `clipboard`, `notifications`, `open_urls`, `open_files`, `processes`, `tcp`, `sqlite`, `env`, `print`, `microphone`, `camera`, `js`). `Grant.check` finds a list that is not valid, and `Grant.guard` limits a host call to the list: a call without its grant answers `not granted: Grant.NAME`. An app without `grants` can do everything, as before. [Grants](site/content/boink/grants.md).
+- Every platform (web, Blitz, DVUI, macOS, iOS, Android) checks `grants` before `init!` and stops with the reason, and refuses a host call without its grant. Opening a picked file as an SQLite database needs `Grant.files` with `Grant.sqlite`.
+- macOS: `<file-button>` and `<drop-zone>` stop an app whose grants lack `Grant.files`, an HTTP redirect to an origin that is not granted fails, and a granted `http://` origin with no App Transport Security exception is logged at the start.
+- `Os.open!` and `Os.env!` (also `pf.Desktop`) have a new error, `NotGranted`. An exhaustive `match` on their errors needs a branch for it.
 - New `Io.kind_group` and `Io.Group`: the group of an operation kind, which `Io.restrict` and `Grant.guard` share.
 ### Core API: SQLite
 
 - New core `Sqlite`: `open!`, `exec!`, `query!` with typed rows, `each!` by pages, `transaction!`, `migrate!` and `close!` (kinds 220 to 226). Every host answers `NotHere` until its engine has SQLite (later steps). [SQLite](site/content/boink/sqlite.md).
+- `boink build` and `boink bundle` stop when an app with `grants` uses a service without its grant. A web build stops when the app uses `Sqlite`, `Tcp`, `Process` or `Files.remember!`, which the web does not have.
+- `boink bundle` checks `sandbox` of `MacBundle` against the grants: a needed entitlement that is not listed is an error, and a listed one that no grant needs is a warning. `Grant.processes` with `sandbox` is an error.
 
 ### Core API: Os and Process
 
@@ -20,6 +29,25 @@
 ### Host library: SQLite
 
 - New `hostlib/sqlite` for the native hosts: on Apple it loads the system `libsqlite3.dylib` at the first open; on Linux and Windows it links the SQLite amalgamation 3.55.0 (a lazy dependency with a pinned hash). Each database has its own thread, a transaction lock, a cache of 64 statements and pages of 1000 rows or 1 MiB. The engines use it in later steps (core `Sqlite`, kinds 220 to 226). Test: `zig build hostlib-sqlite-test`. [hostlib](hostlib/README.md).
+### Templates: specs
+
+- Every template of `boink new` has a spec in `specs/`: `counter.scm` (the counter templates) and `routes.scm` (the routed templates). `boink test` runs it on the native host. [Test an app](docs/GUIDE.md#test-an-app).
+
+### Added
+
+- A `.js` or `.ts` component file of a Boink package works, in a local package and in a URL package. The site has it as `_boink/<key>-<Name>.<hash>.js`, and `boink dev` serves it at `_boink/js/<key>/<Name>.js`. Two packages can each have a file of one name. The error JS PACKAGE is removed. [GUIDE](docs/GUIDE.md#share-components-in-a-package).
+- The error JS MISSING: a template of a package imports a module that is no file of the package, at the import line.
+- The error NPM DEP: a component file of a package imports an npm package that the app did not install.
+- A template can use a component template of a package by its tag: `import charts.Bars`, then `<Bars />`. Before, boink also imported a template `Bars` beside it and stopped with NAME TAKEN.
+### boink test on Blitz and DVUI
+
+- `boink test --host=blitz` and `--host=dvui` run the specs on the spec drivers of those platforms, with no window. A spec with no `(app ...)` of the host's kind tests the app under test. [Test an app](docs/GUIDE.md#test-an-app).
+- Fixed: `boink build` of a DVUI template app that uses core `GpuDevice` waited for ever for its own stage lock.
+### macOS: files off the main thread, processes, open, environment
+
+- The engine reads and hashes a picked file, and copies it for `save_copy!`, on a background thread, so a large file no longer stops the window.
+- The `Io` kinds of `pf.Process` (50 to 56), of open (45) and of an environment variable (47) now work on macOS, with the answers that Blitz and DVUI give. The core modules `Os` and `Process` come in a later change.
+- Specs of the macOS runner: `(host-answer "file-on-disk" "")` picks a real file, and `open` requests are recorded for `expect-host`. [BOINK_SPECS](docs/BOINK_SPECS.md#613-built-the-macos-runner).
 
 ### Core API: JS effects
 
@@ -34,6 +62,7 @@
 - `MacBundle.sandbox([...])` in `Build.roc`: `boink bundle` signs the `.app` with the entitlements of the list, and the app stops at its start when its signature lost the sandbox. [Bundle](site/content/macos/bundle.md#app-sandbox).
 ### Added
 
+- `boink build` of a web app whose `Build.roc` has `server` writes the server program at `.output` after the site, with `--opt=speed` or the `--server-opt=` options. `boink check` checks the server file too. [GUIDE](docs/GUIDE.md#the-site-of-a-web-build).
 - `boink dev` runs the app's own server: the `server` of `Build.roc`. boink builds it, starts it on a free port with `HOST`, `PORT`, `BOINK_WWW`, `BOINK_DEV` and the `.env` pairs, waits until it accepts connections and sends requests to it. A change builds the server again and starts it; its output comes with the prefix `server:`. Markup swap and model keep stay. [GUIDE](docs/GUIDE.md#run-a-full-stack-app-in-dev-mode).
 ### Specs: the test host of the macOS runner
 
@@ -41,6 +70,11 @@
 ### Keys attributes
 
 - boink: a schema can mark an attribute as a shortcut (`check = .keys`). boink checks the text at compile time (error `KEYS`) and writes it for the host; `apple_word` is the macOS form (`mod+shift+k` is `shift+cmd+k`). No shipped element uses it yet. [Key syntax](site/content/boink/keys.md).
+### Fixed
+
+- A handler with a `ctx` that reads a value in a lambda, such as `ctx.run!(|io| save!(name, io))`, no longer captures the whole model in the task or reply. boink reads the value into a local first.
+- A record pun of a model name in a statement of a handler (`{ file, name }`) compiles.
+- `Io(Model)` in a route page or layout is a boink error that says what to write, not a type mismatch in the generated router.
 
 ### Core API: clipboard, camera and microphone, random bytes, digests
 

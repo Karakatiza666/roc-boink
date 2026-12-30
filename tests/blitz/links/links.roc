@@ -25,12 +25,13 @@ init! = |_args, _ctx| { clicks: 0, dyn: "/start", guard: False, said: "nothing" 
 link : Str, Str -> View(Model)
 link = |id, href| el("div", [], [el("a", [attr("id", id), attr("href", href)], [text(id)])])
 
-opened! : Str, Try({}, [OpenFailed(Str), Canceled]), Io(Model) => Try({}, [Canceled])
+opened! : Str, Try({}, [OpenFailed(Str), NotGranted, Canceled]), Io(Model) => Try({}, [Canceled])
 opened! = |what, r, io| {
 	said =
 		match r {
 			Ok(_) => "ok"
 			Err(OpenFailed(why)) => "failed: ${why}"
+			Err(NotGranted) => "not granted"
 			Err(Canceled) => "canceled"
 		}
 	io.write!(|m| { ..m, said: "${what} ${said}" })

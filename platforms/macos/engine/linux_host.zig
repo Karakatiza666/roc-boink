@@ -387,6 +387,13 @@ export fn boink_host_fatal(ptr: [*]const u8, len: usize) noreturn {
     std.process.exit(3);
 }
 
+/// An element that takes files in an app whose grants do not allow them (the Mac applier's text).
+fn refuseElement(name: []const u8) noreturn {
+    var buf: [200]u8 = undefined;
+    const message = std.fmt.bufPrint(&buf, "<{s}> needs Grant.files in the grants of the app", .{name}) catch "an element needs Grant.files";
+    boink_host_fatal(message.ptr, message.len);
+}
+
 /// Spec mode: the transcript goes to stderr, stdout has the verdict lines only.
 var SPEC = false;
 var VIOLATIONS: u32 = 0;
@@ -894,6 +901,7 @@ const Sink = struct {
                 const t = s.tmpls.items[op.a] orelse std.debug.panic("sink: CLONE of template {d} before its TEMPLATE", .{op.a});
                 if (op.block == NONE) std.debug.panic("C5: CLONE at {d} has no block handle", .{op.b});
                 for (t.protos, 0..) |p, pi| {
+                    if (p.kind == ops.PROTO_ELEMENT and engine.grants.elementRefused(p.name)) refuseElement(p.name);
                     const attrs = gpa.dupe(PAttr, p.attrs) catch oom();
                     const set = gpa.alloc(bool, attrs.len) catch oom();
                     for (attrs, set) |a, *x| x.* = a.code == ops.ATTR_STATIC;

@@ -22,7 +22,8 @@
 // the nearest element first, then on its ancestors. An event that does not
 // bubble runs only the handlers of its target. A `|stop` handler is the last on
 // the path, and a `|prevent` one calls preventDefault (JF4; the flags of all the
-// handlers the event runs are ORed). Events that the ops fire while
+// handlers the event runs are ORed). A `|outside` handler is not on that path:
+// it has a capture listener on `document` (`runOutside`). Events that the ops fire while
 // they are applied (blur of a moved element) are dropped. The event data is the
 // key name (key events), "true"/"false" (checkbox, radio), or the value.
 //
@@ -237,6 +238,10 @@ function propertyOf(n, name) {
 const bindEvents = (n, name) => ['input', 'change', 'show', 'after-show', 'hide', 'after-hide', 'open', 'close', 'toggle'].flatMap((e) => [e, `${nameOf(n).split('-')[0]}-${e}`]).concat(name + '-changed');
 // The children of a `template` are in its `.content` (as the HTML parser has them): the node
 // whose child nodes the reader, a ref path and the law read.
+// The `flags` bit of a `|outside` handler (bit 26 of the handler word).
+const OUTSIDE = 32;
+// The events of `<boink:window>` that `document` gets.
+const DOCUMENT_EVENTS = /^(visibilitychange|selectionchange|readystatechange|pointerlockchange|fullscreenchange)$/;
 const contentOf = (n) => (n instanceof HTMLTemplateElement ? n.content : n);
 
 // Elements whose children are HTML again, as the HTML parser has it:
@@ -1033,7 +1038,7 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
       fire(block, index, '');
       naming = '';
     }
-    // Media subscriptions mounted by this update send their first value now. An entry
+    // Subscriptions to a value mounted by this update send their first value now. An entry
     // whose subscription went, or was replaced under the same id, in that update does not.
     while (mounted.length > 0) {
       const [id, stop, send] = mounted.shift();
@@ -1444,13 +1449,14 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
           let ev;
           [ev, i] = sref(w, i);
           // [block, handler index, flags]: flags (bits 27 to 31) 1 `|lock`, 2 a samples reader, 4
-          // `|capture`, 8 `|prevent`, 16 `|stop`. A pointer event, a menu or a pointer flag loads
-          // the pointer add-on, which marks the node.
+          // `|capture`, 8 `|prevent`, 16 `|stop`, and from bit 26 32 `|outside`. A pointer event, a
+          // menu or a pointer flag loads the pointer add-on, which marks the node.
           const block = w[i++] + w[i++] * 4294967296;
           const h = w[i++];
-          const f = h >>> 27;
-          (n[HANDLERS] ??= {})[ev] = [block, h & 0x7ffffff, f];
-          if (/^[.']/.test(ev)) for (const e of bindEvents(n, ev.slice(1))) listen(e, f);
+          const f = (h >>> 27) | ((h >>> 21) & OUTSIDE);
+          (n[HANDLERS] ??= {})[ev] = [block, h & 0x3ffffff, f];
+          if (f & OUTSIDE) watchOutside(n, ev);
+          else if (/^[.']/.test(ev)) for (const e of bindEvents(n, ev.slice(1))) listen(e, f);
           else listen(ev.split('|')[0], f);
           if (f & 7 || ev.startsWith('pointer') || ev === 'contextmenu') withPointer((p) => p.mark(n, ev, f));
           break;
@@ -2008,35 +2014,102 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
     return `${k}\t${e.code}\t${String.fromCharCode(64 + f)}`;
   }
 
+  // ---- shortcuts (`<boink:key event="shortcut">`) ----
+
+  // The bits of `keyData`'s flag byte that a modifier of shortcut.zig needs. `mod` is primary;
+  // `ctrl` is the Control key (primary off Apple, secondary on Apple), `cmd` the other one.
+  const MOD_BITS = { mod: 1, ctrl: apple ? 8 : 1, cmd: apple ? 1 : 8, alt: 4, shift: 2 };
+  // The keys of shortcut.zig that match the physical key (`code`), so on every keyboard layout.
+  const CODE_WORDS = { Space: 'space', Minus: 'minus', Equal: 'equal', Comma: 'comma', Period: 'period', Slash: 'slash', Semicolon: 'semicolon', Quote: 'quote', Backquote: 'backquote', Backslash: 'backslash', BracketLeft: 'bracket_left', BracketRight: 'bracket_right' };
+  // The key of a key event as shortcut.zig names it: a Latin letter by the key it types, a
+  // digit and punctuation by `code`.
+  function keyWord(e, key) {
+    if (/^[a-z]$/i.test(key)) return key.toLowerCase();
+    if (/^Digit[0-9]$/.test(e.code)) return e.code[5];
+    if (Object.hasOwn(CODE_WORDS, e.code)) return CODE_WORDS[e.code];
+    // Option on a Mac types another character: the letter is that of `code`.
+    if (e.altKey && /^Key[A-Z]$/.test(e.code)) return e.code[3].toLowerCase();
+    return key.replace(/^Arrow/, '').replace(/^Page(?=.)/, 'page_').toLowerCase();
+  }
+  // An element that takes text: a shortcut with no `mod`, `ctrl`, `cmd` or `alt` is typing there.
+  const takesText = (n) => n.isContentEditable || n.localName === 'textarea' || (n.localName === 'input' && !/^(button|checkbox|radio|range|color|file|image|reset|submit)$/.test(n.type));
+
+  // The keydown listener of `shortcuts` (canonical: `mod+shift+k`): `go` gets the one that
+  // matches, whose default action is prevented. `repeat`: '1' to also give the repeats.
+  function shortcutListener([repeat, ...shortcuts], go) {
+    const wanted = shortcuts.map((text) => {
+      const mods = text.split('+');
+      const word = mods.pop();
+      return { text, word, bits: mods.reduce((bits, m) => bits | MOD_BITS[m], 0) };
+    });
+    return (e) => {
+      if (composingKey(e)) return;
+      const data = keyData(e);
+      const bits = data.charCodeAt(data.length - 1) & 15;
+      const word = keyWord(e, data.slice(0, data.indexOf('\t')));
+      const hit = wanted.find((w) => w.bits === bits && w.word === word);
+      if (!hit || (!(bits & ~MOD_BITS.shift) && takesText(e.composedPath()[0]))) return;
+      e.preventDefault();
+      if (!e.repeat || repeat === '1') go(hit.text);
+    };
+  }
+
   const currentUrl = () => location.pathname + location.search + location.hash;
 
   // Start a source. Returns its stop function.
   function startSub(block, index, kind, arg) {
     const go = (data) => fire(block, index, data);
+    // A value with a change event on each of `sources` ([target, type]): sent after the update
+    // that mounts the node, then on each change, only when it differs from the last one sent.
+    const follow = (read, sources) => {
+      let sent;
+      const send = () => {
+        const value = String(read());
+        if (value !== sent) go((sent = value));
+      };
+      for (const [target, type] of sources) target.addEventListener(type, send);
+      const stop = () => {
+        for (const [target, type] of sources) target.removeEventListener(type, send);
+      };
+      mounted.push([`${block}:${index}`, stop, send]);
+      return stop;
+    };
     switch (kind) {
       case 'every': {
         const h = setInterval(() => go(String(Date.now())), Number(arg));
         return () => clearInterval(h);
       }
       case 'window': {
+        // `EVENT|PATH`: the handler reads that part of the event, as JSON.
+        const [type, path] = arg.split('|');
+        const target = DOCUMENT_EVENTS.test(type) ? document : window;
         // KE1: a key of a composition reaches no window subscription.
         const f = (e) => {
           if (e.type.startsWith('key') && composingKey(e)) return;
-          go(e.type.startsWith('key') ? e.key : '');
+          if (path) go(json(path.split('.').reduce((o, k) => o?.[k], e) ?? null) ?? 'null');
+          else go(e.type.startsWith('key') ? e.key : '');
         };
-        window.addEventListener(arg, f);
-        return () => window.removeEventListener(arg, f);
+        target.addEventListener(type, f);
+        return () => target.removeEventListener(type, f);
       }
       case 'key': {
-        // arg: event, prevent flag, keys (an empty list matches all keys), split by newlines.
-        const [event, prevent, ...keys] = arg.split('\n');
-        const f = (e) => {
-          if (composingKey(e)) return;
-          const data = keyData(e);
-          if (keys.length > 0 && !keys.includes(data.slice(0, data.indexOf('\t')))) return;
-          if (prevent === '1') e.preventDefault();
-          go(data);
-        };
+        // arg: `shortcut`, repeat flag and shortcuts; or event, prevent flag and keys (an empty
+        // list matches all keys), split by newlines.
+        let [event, ...rest] = arg.split('\n');
+        let f;
+        if (event === 'shortcut') {
+          event = 'keydown';
+          f = shortcutListener(rest, go);
+        } else {
+          const [prevent, ...keys] = rest;
+          f = (e) => {
+            if (composingKey(e)) return;
+            const data = keyData(e);
+            if (keys.length > 0 && !keys.includes(data.slice(0, data.indexOf('\t')))) return;
+            if (prevent === '1') e.preventDefault();
+            go(data);
+          };
+        }
         document.addEventListener(event, f);
         return () => document.removeEventListener(event, f);
       }
@@ -2065,21 +2138,22 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
         starts.push([block, index, arg.trim()]);
         return () => {};
       // A media preference (`Html.on_scheme`): arg is the feature, then its keywords, split by
-      // newlines; the last is the default. The matching keyword is sent after the update that
-      // mounts the node, then on each change, but only when it differs from the last one sent.
+      // newlines; the last is the default. The matching keyword is sent.
       case 'media': {
         const [feature, ...values] = arg.split('\n');
         const lists = values.map((v) => matchMedia(`(${feature}: ${v})`));
-        let sent;
-        const send = () => {
-          const v = values[lists.findIndex((l) => l.matches)] ?? values.at(-1);
-          if (v !== sent) go((sent = v));
-        };
-        lists.forEach((l) => l.addEventListener('change', send));
-        const stop = () => lists.forEach((l) => l.removeEventListener('change', send));
-        mounted.push([`${block}:${index}`, stop, send]);
-        return stop;
+        return follow(() => values[lists.findIndex((l) => l.matches)] ?? values.at(-1), lists.map((l) => [l, 'change']));
       }
+      // `<boink:match query>`: any media query, true while it holds.
+      case 'match': {
+        const list = matchMedia(arg);
+        return follow(() => list.matches, [[list, 'change']]);
+      }
+      // `<boink:status of>`: a fact of the page.
+      case 'status':
+        if (arg === 'online') return follow(() => navigator.onLine, [[window, 'online'], [window, 'offline']]);
+        if (arg === 'visible') return follow(() => document.visibilityState === 'visible', [[document, 'visibilitychange']]);
+        return follow(() => document.hasFocus(), [[window, 'focus'], [window, 'blur']]);
       // The frame clock (`Html.on_frame`, docs/ANIMATION_DESIGN.md 5.4, 8.7): on each animation
       // frame while the node is mounted, the frame time in ms (the rAF time stamp). After its
       // UNSUB (also one in the update that this frame's handler makes) no frame is asked for.
@@ -2404,7 +2478,8 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
   let parked = [];
   // Task nodes mounted by the update being applied: [block, index, label], started after it.
   const starts = [];
-  // Media subscriptions mounted by the update being applied: [id, stop, send] (`startSub`).
+  // Subscriptions to a value (media, match, status) mounted by the update being applied: [id,
+  // stop, send] (`follow` of `startSub`).
   const mounted = [];
   // The label of the task node whose starter runs now, for the task path (R12).
   let naming = '';
@@ -3015,7 +3090,7 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
     for (const n of path) {
       if (n[LEAVING]) return null;
       const hs = flags & 16 ? null : n[HANDLERS];
-      if (hs?.[type]) {
+      if (hs?.[type] && !(hs[type][2] & OUTSIDE)) {
         found.push([...hs[type], n]);
         flags |= hs[type][2];
       }
@@ -3125,6 +3200,42 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
       answering = null;
     }
     if (own) showModel(field);
+  }
+
+  // ---- clicks outside (`|outside`) ----
+
+  // Event type -> the elements that have an `|outside` handler of it.
+  const outsiders = new Map();
+  function watchOutside(n, type) {
+    let elements = outsiders.get(type);
+    if (!elements) {
+      outsiders.set(type, (elements = new Set()));
+      listenOn(document, type, (e) => runOutside(e, elements), { capture: true, signal: owned.signal });
+    }
+    elements.add(n);
+  }
+
+  // Run the handlers of the elements that the event's path does not have (a target in a shadow
+  // root counts by the path). A leaving block is inert: its elements get no event, and its events
+  // run no handler. An element that is gone is forgotten here.
+  function runOutside(e, elements) {
+    if (painting) return;
+    if (heldClick) runHeld();
+    const path = e.composedPath();
+    if (path.some((n) => n[LEAVING])) return;
+    const found = [];
+    for (const n of elements) {
+      if (!isIn(n)) elements.delete(n);
+      else if (!path.includes(n) && !inLeave(n)) {
+        const [block, handler, flags] = n[HANDLERS][e.type];
+        found.push([block, handler, flags, n, pointerData(e, e.target, n, flags, e.type)]);
+      }
+    }
+    for (const f of found) {
+      if (f[2] & 8) e.preventDefault();
+      if (f[2] & 16) e.stopPropagation();
+      dispatch(f);
+    }
   }
 
   // ---- custom elements (docs/BOINK_SCHEMA.md 11.2) ----

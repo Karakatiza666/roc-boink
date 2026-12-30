@@ -14,16 +14,13 @@ Os :: [].{
 	## Any scheme: the choice is the app's (a click on an `<a href>` opens only http, https and
 	## mailto). A target with a leading `-` is `OpenFailed` on every system, as `xdg-open` would
 	## read it as an option: write `./-name` for such a file.
-	open! : Io(s), Str => Try({}, [OpenFailed(Str), Canceled])
+	open! : Io(s), Str => Try({}, [OpenFailed(Str), NotGranted, Canceled])
 	open! = |io, target| open_result(io.op!(45, 0, target, []))
 
 	## The value of an environment variable. `NotSet` when it is not set, or the host has no
-	## environment (the web, iOS, Android).
-	env! : Io(s), Str => Try(Str, [NotSet])
-	env! = |io, name| {
-		r = io.op!(47, 0, name, [])
-		if (r.status == 200) Ok(r.text) else Err(NotSet)
-	}
+	## environment (the web, iOS, Android). `NotGranted` when the app's `grants` do not list it.
+	env! : Io(s), Str => Try(Str, [NotSet, NotGranted])
+	env! = |io, name| env_result(io.op!(47, 0, name, []))
 
 	## Say `text` with the screen reader: VoiceOver on macOS, a live region on the web.
 	## `Polite` waits for the speech in progress, `Assertive` interrupts it. Hosts that
@@ -35,14 +32,29 @@ Os :: [].{
 	}
 }
 
-# The answer of kind 45: 200 with exit code 0 is `Ok`; a non-zero code, a cancel and any
-# other status are errors with the reason.
-open_result : Io.Answer -> Try({}, [OpenFailed(Str), Canceled])
+# A refusal of `Grant.guard`: status 3 with this text. Status 3 is also "not on this host".
+not_granted : Io.Answer -> Bool
+not_granted = |r| r.status == 3 and r.text.starts_with("not granted:")
+
+env_result : Io.Answer -> Try(Str, [NotSet, NotGranted])
+env_result = |r|
+	if r.status == 200 {
+		Ok(r.text)
+	} else if not_granted(r) {
+		Err(NotGranted)
+	} else {
+		Err(NotSet)
+	}
+
+# The answer of kind 45: 200 with exit code 0 is `Ok`; a non-zero code, a cancel, a refusal of
+# the grants (`NotGranted`) and any other status are errors.
+open_result : Io.Answer -> Try({}, [OpenFailed(Str), NotGranted, Canceled])
 open_result = |r|
 	match r.status {
 		200 if r.num.to_u32_wrap() == 0 => Ok({})
 		200 => Err(OpenFailed("exit code ${r.num.to_u32_wrap().to_str()}"))
 		2 => Err(Canceled)
+		3 if not_granted(r) => Err(NotGranted)
 		_ => Err(OpenFailed(r.text))
 	}
 
@@ -62,3 +74,7 @@ expect open_result({ status: 200, num: 0, text: "", body: [] }) == Ok({})
 expect open_result({ status: 200, num: 3, text: "", body: [] }) == Err(OpenFailed("exit code 3"))
 expect open_result({ status: 2, num: 0, text: "", body: [] }) == Err(Canceled)
 expect open_result({ status: 3, num: 0, text: "open: not on this host", body: [] }) == Err(OpenFailed("open: not on this host"))
+expect open_result({ status: 3, num: 0, text: "not granted: Grant.open_urls", body: [] }) == Err(NotGranted)
+expect env_result({ status: 200, num: 0, text: "/root", body: [] }) == Ok("/root")
+expect env_result({ status: 3, num: 0, text: "not granted: Grant.env", body: [] }) == Err(NotGranted)
+expect env_result({ status: 3, num: 0, text: "env: not on this host", body: [] }) == Err(NotSet)

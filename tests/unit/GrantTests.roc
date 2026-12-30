@@ -86,7 +86,7 @@ websocket! = |{}| {
 env! : {} => Bool
 env! = |{}| {
 	io = granted([Grant.env({ names: ["HOME"] })])
-	Os.env!(io, "HOME") == Ok("host") and Os.env!(io, "PATH") == Err(NotSet)
+	Os.env!(io, "HOME") == Ok("host") and Os.env!(io, "PATH") == Err(NotGranted)
 }
 
 open! : {} => Bool
@@ -94,8 +94,8 @@ open! = |{}| {
 	urls = granted([Grant.open_urls({ schemes: ["https"] })])
 	both = granted([Grant.open_urls({ schemes: ["https"] }), Grant.open_files])
 	Os.open!(urls, "https://example.com") == Ok({})
-		and Os.open!(urls, "tel:123") == Err(OpenFailed("not granted: Grant.open_urls"))
-		and Os.open!(urls, "/tmp/notes.txt") == Err(OpenFailed("not granted: Grant.open_files"))
+		and Os.open!(urls, "tel:123") == Err(NotGranted)
+		and Os.open!(urls, "/tmp/notes.txt") == Err(NotGranted)
 		and Os.open!(both, "/tmp/notes.txt") == Ok({})
 }
 
