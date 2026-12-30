@@ -11,6 +11,9 @@
 ### macOS: App Sandbox
 
 - `MacBundle.sandbox([...])` in `Build.roc`: `boink bundle` signs the `.app` with the entitlements of the list, and the app stops at its start when its signature lost the sandbox. [Bundle](site/content/macos/bundle.md#app-sandbox).
+### Specs: the test host of the macOS runner
+
+- New spec steps `host-answer`, `host-event` and `expect-host`, and the setup form `folder`. The macOS runner reads them; the other runners refuse them. [BOINK_SPECS](docs/BOINK_SPECS.md#613-built-the-macos-runner), [Specs](site/content/macos/specs.md).
 
 ### Core API: clipboard, camera and microphone, random bytes, digests
 

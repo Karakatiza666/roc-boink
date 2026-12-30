@@ -82,6 +82,7 @@ const svc_folders = @import("svc_folders.zig");
 const svc_region = @import("svc_region.zig");
 const svc_sqlite = @import("svc_sqlite.zig");
 const svc_tcp = @import("svc_tcp.zig");
+const spec_host = @import("spec_host.zig");
 const jobs = @import("jobs");
 /// The GPU kinds have a path where the root says so (`boink_gpu`): the Android and macOS
 /// libraries and their recording sinks. Every other root (iOS) answers status 3.
@@ -699,6 +700,9 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
         else => {},
     }
     const i = current() orelse guard.fatal("Host.call!: this kind runs in a task");
+    if (@hasDecl(@import("root"), "boink_test_entries")) {
+        if (stagedAnswer(i, kind, text)) |a| return a;
+    }
     switch (kind) {
         2 => {
             note("t{d} sleep {d}", .{ i.serial, num });
@@ -776,6 +780,21 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
             return answer(0, 0, if (builtin.abi.isAndroid()) "not on the Android host yet" else "not on the macOS host yet");
         },
     }
+}
+
+// A test run: a spec's `(host-answer "io KIND" ...)` answers the call, and the host records
+// `io KIND "TEXT"`. A held answer waits until the task is canceled.
+fn stagedAnswer(i: *Info, kind: u32, text: []const u8) ?Answer {
+    var buf: [16]u8 = undefined;
+    const name = std.fmt.bufPrint(&buf, "io {d}", .{kind}) catch unreachable;
+    const staged = spec_host.take(name) orelse return null;
+    const line = std.fmt.allocPrint(gpa, "{s} \"{s}\"", .{ name, text }) catch oom();
+    defer gpa.free(line);
+    spec_host.record(line);
+    if (!staged.hold) return answer(staged.status, 0, staged.text);
+    note("t{d} {s}: held", .{ i.serial, name });
+    while (sched.sleepFor(std.time.ns_per_hour)) {}
+    return waitStatus(false);
 }
 
 // Kind 78 (`io.exclusive!` takes a lock, ST10): the file `<dir>/<name>.lock` under `flock`, tried

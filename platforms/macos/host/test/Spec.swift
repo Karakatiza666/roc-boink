@@ -45,7 +45,7 @@ extension StepRun {
         }
     }
 
-    static let setupVerbs: Set<String> = ["app", "args", "seed", "initial-location", "file", "local-storage", "session-storage"]
+    static let setupVerbs: Set<String> = ["app", "args", "seed", "initial-location", "file", "folder", "local-storage", "session-storage"]
 
     static func isSpec(_ text: String) -> Bool {
         for raw in text.split(separator: "\n", omittingEmptySubsequences: false) {
@@ -256,6 +256,49 @@ extension StepRun {
         return StepRun.unquoted(w[at])
     }
 
+    /// The events a host can send (`host-event`). A NAME may carry a channel after a space.
+    static let hostEvents: Set<String> = ["paste-text", "paste-files", "open-files", "notification-click", "region", "media", "quit"]
+
+    /// `host-event "NAME" "DATA"`: the outside world acts. The service of an event adds what
+    /// its subscriptions hear; with none, the event changes nothing.
+    func hostEvent(_ name: String, _ data: String) throws {
+        let head = String(name.prefix { $0 != " " })
+        guard StepRun.hostEvents.contains(head) else { throw fail("the test host has no event \"\(head)\"") }
+        if head == "media" { try mediaEvent(data) }
+    }
+
+    /// `host-event "media" "FEATURE VALUE"`: a change of a system setting.
+    func mediaEvent(_ data: String) throws {
+        probe.reset()
+        switch data {
+        case "prefers-color-scheme dark", "prefers-color-scheme light":
+            NSApp.appearance = NSAppearance(named: data.hasSuffix("dark") ? .darkAqua : .aqua)
+            host.drain()
+        case "prefers-reduced-motion reduce", "prefers-reduced-motion no-preference":
+            host.anim.reduceOverride = data.hasSuffix(" reduce")
+            host.anim.reduceChanged()
+        default:
+            throw fail("the test host has no media setting \"\(data)\"")
+        }
+    }
+
+    /// `folder "NAME" "PATH" "TEXT" ...`: the files of a setup folder (engine/spec_host.zig).
+    func addFolder(_ w: [String]) -> Bool {
+        guard w.count % 2 == 1, w.allSatisfy(StepRun.isQuoted) else { return false }
+        let words = w.map { Array(StepRun.unquoted($0).utf8) }
+        let pairs = words.count == 1 ? [([UInt8](), [UInt8]())] : stride(from: 1, to: words.count, by: 2).map { (words[$0], words[$0 + 1]) }
+        for (path, text) in pairs {
+            words[0].withUnsafeBufferPointer { f in
+                path.withUnsafeBufferPointer { p in
+                    text.withUnsafeBufferPointer { t in
+                        boink_engine_test_folder_file(f.baseAddress, f.count, p.baseAddress, p.count, t.baseAddress, t.count)
+                    }
+                }
+            }
+        }
+        return true
+    }
+
     /// One step of a spec: the verbs of `Step.macos_runs`. A failed expect is `Stop.failed`
     /// with its reason in `reason`; a verb the runner does not read is `Stop.bad`.
     func specStep(_ w: [String]) throws {
@@ -400,6 +443,48 @@ extension StepRun {
             let got = boink_engine_nav_url(&n).map { String(decoding: UnsafeBufferPointer(start: $0, count: n), as: UTF8.self) } ?? ""
             try expectStr(got, try text1(rest, 0))
             return
+        case "host-answer":
+            // `host-answer "NAME" "TEXT" [:status N] [:hold]` (engine/spec_host.zig).
+            guard rest.count >= 2 else { throw Stop.bad }
+            let name = Array(try text1(rest, 0).utf8), answer = Array(try text1(rest, 1).utf8)
+            var status: UInt16 = 200, hold: UInt32 = 0
+            var k = 2
+            while k < rest.count {
+                if rest[k] == ":hold" {
+                    hold = 1
+                } else if rest[k] == ":status", k + 1 < rest.count {
+                    k += 1
+                    guard let s = UInt16(exactly: try num(rest[k])) else { throw Stop.bad }
+                    status = s
+                } else {
+                    throw Stop.bad
+                }
+                k += 1
+            }
+            name.withUnsafeBufferPointer { n in
+                answer.withUnsafeBufferPointer { t in
+                    boink_engine_test_host_answer(n.baseAddress, n.count, status, t.baseAddress, t.count, hold)
+                }
+            }
+            return
+        case "host-event":
+            guard rest.count == 2 else { throw Stop.bad }
+            try hostEvent(try text1(rest, 0), try text1(rest, 1))
+            return
+        case "expect-host":
+            guard rest.count <= 1 else { throw Stop.bad }
+            var len = 0
+            if rest.isEmpty {
+                if let r = boink_engine_test_host_unexpected(&len) {
+                    throw fail("the host has the request \(String(decoding: UnsafeBufferPointer(start: r, count: len), as: UTF8.self))")
+                }
+                return
+            }
+            let want = try text1(rest, 0)
+            let line = Array(want.utf8)
+            if line.withUnsafeBufferPointer({ boink_engine_test_host_expect($0.baseAddress, $0.count) }) == 1 { return }
+            guard let r = boink_engine_test_host_unexpected(&len) else { throw fail("no request \"\(want)\": the log is empty") }
+            throw fail("no request \"\(want)\"; the oldest one is \(String(decoding: UnsafeBufferPointer(start: r, count: len), as: UTF8.self))")
         case "host":
             // `host "sim"`: no record mode here (tasks run from their start); `host "expect" "running" "N"`;
             // `host "expect" "fork-copies" "N"` and `"job-copies"`: lists the job glue copied (hostlib/jobs).
@@ -1072,6 +1157,10 @@ extension StepRun {
                 if w[0] == "initial-location", w.count == 2, StepRun.isQuoted(w[1]) { route = StepRun.unquoted(w[1]) }
                 if w[0] == "file", w.count == 4 {
                     setupFiles.append((StepRun.unquoted(w[1]), StepRun.unquoted(w[2]), StepRun.unquoted(w[3])))
+                }
+                if w[0] == "folder", !addFolder(Array(w.dropFirst())) {
+                    fputs("bad spec near line \(lineNo)\n", __stderrp)
+                    return 2
                 }
                 if w[0] == "local-storage" || w[0] == "session-storage", w.count == 3 {
                     // The spec's own store (Files.swift: a test build never reads the defaults).

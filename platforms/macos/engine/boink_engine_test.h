@@ -74,6 +74,20 @@ const uint8_t *boink_engine_test_storage_get(const uint8_t *key, size_t key_len,
 /* expect-saved: the bytes of the last save to `name`, or NULL. */
 const uint8_t *boink_engine_test_saved(const uint8_t *name, size_t name_len, size_t *len);
 
+/* The test host's answers and request log (spec_host.zig; the steps host-answer and
+ * expect-host). A held answer (`hold` 1) waits until its task is canceled. */
+void boink_engine_test_host_answer(const uint8_t *name, size_t name_len, uint16_t status,
+                                   const uint8_t *text, size_t text_len, uint32_t hold);
+/* A request that a service of the Swift host made. */
+void boink_engine_test_host_record(const uint8_t *line, size_t line_len);
+/* 1: a record equals `line`, and is taken off the log. */
+uint32_t boink_engine_test_host_expect(const uint8_t *line, size_t line_len);
+/* The oldest record that no expect-host took, or NULL. */
+const uint8_t *boink_engine_test_host_unexpected(size_t *len);
+/* One file of a setup folder; an empty path for a folder with no file. */
+void boink_engine_test_folder_file(const uint8_t *folder, size_t folder_len, const uint8_t *path, size_t path_len,
+                                   const uint8_t *text, size_t text_len);
+
 #ifdef __cplusplus
 }
 #endif
