@@ -324,6 +324,9 @@ extension Host {
         case "ui-window":
             // The window's root stack; its page and NSWindow come at the batch's end (Windows.swift).
             view = makeWindowStack()
+        case "ui-popover":
+            // Its content; the NSPopover comes at the batch's end (Popovers.swift).
+            view = makePopoverStack()
         default:
             fatal("<\(name)> is not a native element this host knows")
         }
@@ -383,6 +386,8 @@ extension Host {
             if let page = page(of: n) { applyWindowAttr(page, name, value) }
             return
         }
+        // A popover's edge is read when it shows (Popovers.swift).
+        if n.name == Host.popoverName, name == "edge" { return }
         // Switches, steppers and a slider's `step` (Choices.swift).
         if applyChoiceAttr(n, name, value) { return }
         // Date, time and color pickers (Pickers.swift).
@@ -1077,6 +1082,7 @@ extension Host {
             page.flexible = flexibleNow
             if page.node != nil && !page.opened { openWindow(page) }
         }
+        syncPopovers(&unsettled)
         // The window now has room for each new scroll area's opening
         // height; from here on the window decides it.
         for box in unsettled {
@@ -1096,8 +1102,8 @@ extension Host {
             return true
         }
         var any = false
-        // A window's content is its own page's (`sync`).
-        for child in n.children where child.name != nil && child.name != Host.windowName {
+        // A window's content is its own page's, a popover's its own (`sync`).
+        for child in n.children where child.name != nil && child.name != Host.windowName && child.name != Host.popoverName {
             if layoutPass(child, &unsettled) { any = true }
         }
         if let tabs = n.view as? TabsView { fitTabs(tabs, n) }

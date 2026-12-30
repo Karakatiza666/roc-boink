@@ -362,6 +362,7 @@ extension Host {
                 n = Node(.comment)
             }
             if n.name == Host.menuBarName { menusDirty = true }
+            if n.name == Host.popoverName { addPopover(n) }
             n.id = h
             n.block = op.block
             nodes[h] = n

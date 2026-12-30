@@ -2070,7 +2070,7 @@ const Sink = struct {
         // A menu's items are not text of the view around it (MS-M2).
         if (n.kind == ops.PROTO_ELEMENT and holdsMenu(n.name)) return;
         gap.* = true;
-        for (n.kids.items) |k| s.textWalk(k, out, gap);
+        for (n.kids.items) |k| if (!isPopover(s.node(k))) s.textWalk(k, out, gap);
         gap.* = true;
     }
 
@@ -2096,6 +2096,8 @@ const Sink = struct {
         if (ariaLabel(n)) |name| return name;
         // A window's name is its title (NSWindow's AXTitle), not the text of its content.
         if (std.mem.eql(u8, n.name, "window")) return attrOf(n, "title") orelse "";
+        // A popover has no name but its `aria-label`.
+        if (isPopover(n)) return "";
         // A menu's name is its title, a standard menu's the menu's (NSMenu `title`).
         if (holdsMenu(n.name)) return menuTitle(n);
         // An element with a title that holds others is named by the title, not by their text.
@@ -2358,6 +2360,7 @@ fn hearKey(s: *Sink, word: []const u8) Bad!void {
     if (liveComposition(s) != null) return;
     // Escape ends the pointer lock (the key monitor of Shortcuts.swift `hear`).
     if (s.locked[0] != NONE and std.mem.eql(u8, word, "escape")) return endLock(s);
+    if (std.mem.eql(u8, word, "escape") and try closePopoverAsked(s)) return;
     if (std.mem.indexOf(u8, word, "cmd+") == null and std.mem.indexOf(u8, word, "ctrl+") == null and
         alive(s, s.focus)) return;
     var found: std.ArrayList(u32) = .empty;
@@ -2376,6 +2379,31 @@ fn hearKey(s: *Sink, word: []const u8) Bad!void {
     }
     // AppKit gives the key to the menu bar after the key monitor (MS-M2).
     if (!taken and !s.mutant_menu_keys) try menuKey(s, word);
+}
+
+// ---------------------------------------------------------------------------
+// Popovers (MS-P1, design 0010 mac-shell 3.12). A `popover` is a node like any other: the
+// Swift host shows it in an NSPopover (Popovers.swift). Its content is no text of the element
+// around it, and Escape asks it to close.
+
+fn isPopover(n: *const Node) bool {
+    return n.kind == ops.PROTO_ELEMENT and std.mem.eql(u8, n.name, "popover");
+}
+
+/// Escape sends `close` to the last mounted popover that has `onclose`; true when one did.
+fn closePopoverAsked(s: *Sink) Bad!bool {
+    var found: std.ArrayList(u32) = .empty;
+    defer found.deinit(gpa);
+    s.findAll(0, "popover", null, &found);
+    var i = found.items.len;
+    while (i > 0) {
+        i -= 1;
+        const h = found.items[i];
+        if (s.route(h, "close") == null) continue;
+        try send(s, h, "close", "close");
+        return true;
+    }
+    return false;
 }
 
 // ---------------------------------------------------------------------------
@@ -3800,6 +3828,7 @@ fn roleTags(role: []const u8) ?[]const []const u8 {
     if (eq(u8, role, "list")) return &.{"list"};
     if (eq(u8, role, "listitem")) return &.{"row"};
     if (eq(u8, role, "window")) return &.{"window"};
+    if (eq(u8, role, "popover")) return &.{"popover"};
     if (eq(u8, role, "menubar")) return &.{"menu-bar"};
     if (eq(u8, role, "menu")) return &.{ "menu", "context-menu" };
     if (eq(u8, role, "menuitem")) return &.{"menu-item"};

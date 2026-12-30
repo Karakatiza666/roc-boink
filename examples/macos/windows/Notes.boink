@@ -5,11 +5,12 @@ import macos.Mac
 # One window of the app's own (`<window>`): its title follows the note's name, the edited dot
 # shows unsaved text, and the window tells the app when it becomes the main window and when
 # the user minimizes, zooms or enters full screen. A close request is counted: the window stays
-# until the app unmounts it, and this app never does.
-Model : { name : Str, text : Str, saved : Str, main : Bool, state : Mac.WindowState, asked : U64 }
+# until the app unmounts it, and this app never does. The Details button opens a popover:
+# Escape asks it to close, and Done unmounts it.
+Model : { name : Str, text : Str, saved : Str, main : Bool, state : Mac.WindowState, asked : U64, details : Bool }
 
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { name: "Untitled", text: "", saved: "", main: Bool.False, state: Normal, asked: 0 }
+init! = |_args, _ctx| { name: "Untitled", text: "", saved: "", main: Bool.False, state: Normal, asked: 0, details: Bool.False }
 
 state_text : Mac.WindowState -> Str
 state_text = |state|
@@ -33,4 +34,16 @@ state_text = |state|
 		<text color={SecondaryLabel}>{if main "Main window" else "Not the main window"}, {state_text(state)}</text>
 	</hstack>
 	<text color={SecondaryLabel}>Close requests: {asked.to_str()}</text>
+	<hstack>
+		<box>
+			<button onclick={|_| details = !details}>Details</button>
+			{#if details}
+				<popover edge={Bottom} aria-label="Note details" onclose={|_| details = Bool.False}>
+					<text>{text.count_utf8_bytes().to_str()} bytes of text</text>
+					<button onclick={|_| details = Bool.False}>Done</button>
+				</popover>
+			{/if}
+		</box>
+		<spacer />
+	</hstack>
 </window>

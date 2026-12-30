@@ -84,6 +84,7 @@ extension StepRun {
         case "list": return ["list"]
         case "listitem": return ["row"]
         case "window": return ["window"]
+        case "popover": return ["popover"]
         default: return nil
         }
     }
@@ -187,6 +188,8 @@ extension StepRun {
         if let name = Host.accessibleName(n.attrs["aria-label"]) { return name }
         // A window's name is its title (NSWindow's AXTitle), not the text of its content.
         if n.name == Host.windowName { return n.attrs["title"] ?? "" }
+        // A popover has no name but its `aria-label`.
+        if n.name == Host.popoverName { return "" }
         // A menu's name is its title, a standard menu's the menu's.
         if Host.holdsMenu(n) { return Host.menuTitle(n) }
         if StepRun.titledTags.contains(StepRun.tag(n)), let title = n.attrs["title"] { return title }
@@ -931,13 +934,13 @@ extension StepRun {
             // it where it was (the Linux host's `takesFocus`).
             guard args.isEmpty else { throw Stop.bad }
             guard let view = focusView(n), !hasFocus(n) else { return }
-            if !host.window.makeFirstResponder(view) { throw fail("\(StepRun.tag(n)) does not take the focus") }
+            if !(view.window ?? host.window).makeFirstResponder(view) { throw fail("\(StepRun.tag(n)) does not take the focus") }
             settleFocus()
         case "blur":
             // The element leaves the focus to the window when it has it.
             guard args.isEmpty else { throw Stop.bad }
             guard hasFocus(n) else { return }
-            _ = host.window.makeFirstResponder(nil)
+            _ = (n.control?.window ?? host.window).makeFirstResponder(nil)
             settleFocus()
         case "fill":
             guard args.count == 1 else { throw Stop.bad }
@@ -1173,7 +1176,7 @@ extension StepRun {
     /// Node `n` has the focus: the window's first responder is its text area's text view, or
     /// the field editor of its text field (mapped back to the field by its delegate).
     func hasFocus(_ n: Node) -> Bool {
-        var responder: NSResponder? = host.window.firstResponder
+        var responder: NSResponder? = (n.control?.window ?? host.window).firstResponder
         if let editor = responder as? NSTextView, editor.isFieldEditor, let field = editor.delegate as? NSTextField {
             responder = field
         }

@@ -79,8 +79,10 @@ extension Host {
         if halted || composingKeys() { return false }
         // Escape ends the pointer lock (Pointer.swift).
         if lockKey(word) { return true }
+        // Escape asks an open popover to close (Popovers.swift).
+        if word == "escape" && closePopoverAsked() { return true }
         let chorded = word.contains("cmd+") || word.contains("ctrl+")
-        if !chorded, let editor = window.firstResponder as? NSText, editor.isEditable { return false }
+        if !chorded, let editor = (NSApp.keyWindow ?? window).firstResponder as? NSText, editor.isEditable { return false }
         let name = Host.elementName("shortcut")
         var taken = false
         var events: [(UInt64, UInt32, [UInt8])] = []

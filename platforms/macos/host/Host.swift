@@ -208,8 +208,8 @@ final class Node {
         switch kind {
         case .text: return text
         case .comment: return ""
-        // The items of a menu are not text of the view around it.
-        case .element: return children.reduce(into: "") { if !Host.holdsMenu($1) { $0 += $1.textContent } }
+        // The items of a menu and the content of a popover are not text of the view around it.
+        case .element: return children.reduce(into: "") { if !Host.holdsMenu($1) && $1.name != Host.popoverName { $0 += $1.textContent } }
         }
     }
 
@@ -423,6 +423,8 @@ final class Host: NSObject, NSTextFieldDelegate {
     var relayout = false
     /// Whether a `menu-bar` changed since the bar was made (Menus.swift).
     var menusDirty = false
+    /// The mounted `popover` elements, in mount order (Popovers.swift).
+    var popovers: [Popover] = []
 
     // The applier's state (Applier.swift).
     /// The TEMPLATE records by template number.
@@ -758,6 +760,7 @@ final class Host: NSObject, NSTextFieldDelegate {
             if !hovered.isEmpty { hovered.removeAll { $0 === d } }
             forgetPointer(d)
             if d.name == Host.menuBarName { menusDirty = true }
+            if d.name == Host.popoverName { removePopover(d) }
         }
     }
 }
