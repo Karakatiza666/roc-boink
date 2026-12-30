@@ -249,6 +249,6 @@ jobs:
           path: |
             .tmp/ci-logs/*.log
             .tmp/npm-field/*.log
-            .tmp/npm-field/log*
-            .tmp/npm-field/requests
+            .tmp/npm-field/log*.txt
+            .tmp/npm-field/requests.txt
           retention-days: 7
