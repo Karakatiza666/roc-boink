@@ -1,5 +1,10 @@
 ## Unreleased
 
+### JS effects in packages
+
+- A package can hold effect modules (`Maps.roc` with `Maps.js`). boink copies it and puts its key before each name of the copy (`maps/Maps.geocode`). The site file is `_boink/fx/<key>-<Module>.<hash>.js`. [GUIDE](docs/GUIDE.md#share-components-in-a-package).
+- `boink dev` serves the effect files at `_boink/js/fx-modules/`, so a package with the key `fx` has no clash.
+
 ### Web: `ports.js` before `init!`, and warnings in dev and check builds
 
 - The runtime takes the handlers of `ports.js` (mount option `ports`) before `init!`, so a `port_send!` in `init!` arrives. The default export runs once, after the app has mounted. A function export also answers `Await.port_call!`.

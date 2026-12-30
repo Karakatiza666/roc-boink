@@ -223,13 +223,13 @@ fn checkPorts(m: *Maker) !void {
 /// The messages of the build check of the effect modules (jsfx.zig), and, for a wasm that calls
 /// them, their files (`Input.effects`).
 fn effectModules(m: *Maker) !void {
-    const said = try jsfxm.check(m.a, m.io, m.in.app_dir, m.in.web.path);
+    const said = try jsfxm.check(m.a, m.io, m.in.app_dir, m.in.web.path, m.in.name);
     try m.out.appendSlice(m.a, said.text);
     m.errors += said.errors;
     if (said.errors > 0 or said.modules.len == 0 or std.mem.indexOf(u8, m.in.wasm, effects_mark) == null) return;
     if (addonOf(m.in.platform, "effects") == null) try m.fail(said.modules[0].file, "JS PLATFORM", "The web platform of this app has no effects.js, which runs JS effects. Use a newer release of the platform.", .{});
     const effects = try m.a.alloc(Component, said.modules.len);
-    for (said.modules, effects) |x, *c| c.* = .{ .name = x.name, .mark = "", .file = x.file, .text = x.text };
+    for (said.modules, effects) |x, *c| c.* = .{ .name = x.name, .key = x.key, .mark = "", .file = x.file, .text = x.text };
     m.in.effects = effects;
 }
 
@@ -242,12 +242,12 @@ fn watchFiles(m: *Maker, modules: []const Component) !void {
 }
 
 /// Run esbuild on `modules` (bundle.zig), all of them, so that a file that two of them import is
-/// in the site one time. The last `effects` modules go to `fx/`. Null after an error, which `m` has.
+/// in the site one time. The last `effects` modules go to `jsfile.fxDir`. Null after an error, which `m` has.
 fn bundled(m: *Maker, modules: []const Component, effects: usize, mode: bundlem.Mode) !?bundlem.Made {
     const names = try m.a.alloc([]const u8, modules.len - effects);
     for (modules[0..names.len], names) |c, *n| n.* = c.file;
     const fx = try m.a.alloc(bundlem.Fx, effects);
-    for (modules[names.len..], fx) |c, *e| e.* = .{ .name = c.name, .file = c.file };
+    for (modules[names.len..], fx) |c, *e| e.* = .{ .place = .{ .key = c.key, .name = c.name }, .file = c.file };
     const b = try bundlem.run(m.a, m.io, .{ .app_dir = m.in.app_dir, .name = m.in.name, .files = names, .fx = fx, .mode = mode, .npm = m.in.build_npm });
     try m.out.appendSlice(m.a, b.messages);
     m.errors += b.errors;
@@ -266,7 +266,7 @@ fn licensesOf(m: *Maker) !?[]const u8 {
     return l.text;
 }
 
-/// Put the component files, the ports file and the effect modules (in `fx/`) into the site and
+/// Put the component files, the ports file and the effect modules (in `jsfile.fxDir`) into the site and
 /// set their URLs. A file that imports nothing goes in as it is, so an app with only such files
 /// needs no esbuild.
 fn placeComponents(m: *Maker) !void {
@@ -283,7 +283,7 @@ fn placeComponents(m: *Maker) !void {
         for (modules, 0..) |*c, k| {
             const place: jsfilem.Place = .{ .key = c.key, .name = c.name };
             const file = if (m.in.dev) try std.fmt.allocPrint(a, "{s}.js", .{try jsfilem.devStem(a, place)}) else try hashed(a, try jsfilem.siteStem(a, place), c.text, "js");
-            const name = if (k < app.len) file else try std.fmt.allocPrint(a, "fx/{s}", .{file});
+            const name = if (k < app.len) file else try std.fmt.allocPrint(a, "{s}/{s}", .{ jsfilem.fxDir(m.in.dev), file });
             c.js = try componentUrl(m, name, c.text);
             try m.put(try std.fmt.allocPrint(a, "{s}/{s}", .{ dir, name }), c.text, "");
         }
@@ -963,12 +963,13 @@ fn cssLink(a: Allocator, o: *std.ArrayList(u8), here: []const u8, css: []const u
 }
 
 /// The option `fx` of `mount`: the URL of each effect module, which the runtime imports at its
-/// first call. A module's CSS is in the page from the start.
+/// first call. The key is `Module`, or `key/Module` of a package (jsfx.zig). A module's CSS is in the page from the start.
 fn fxOption(a: Allocator, o: *std.ArrayList(u8), in: Input, here: []const u8, rel: bool) !void {
     if (in.effects.len == 0) return;
     try o.appendSlice(a, "  fx: {\n");
     for (in.effects) |c| {
-        if (rel) try o.print(a, "    '{s}': new URL('{s}{s}', import.meta.url).href,\n", .{ c.name, here, c.js }) else try o.print(a, "    '{s}': '{s}{s}',\n", .{ c.name, here, c.js });
+        const id = try jsfilem.devStem(a, .{ .key = c.key, .name = c.name });
+        if (rel) try o.print(a, "    '{s}': new URL('{s}{s}', import.meta.url).href,\n", .{ id, here, c.js }) else try o.print(a, "    '{s}': '{s}{s}',\n", .{ id, here, c.js });
     }
     try o.appendSlice(a, "  },\n");
 }
@@ -2110,8 +2111,8 @@ test "site: effects: the `fx` table and effects.js only with the mark of core Js
 
     in.dev = true;
     const dev = try make(a, io, in);
-    try std.testing.expectEqualStrings("export function text() {}\n", fileOf(dev.files, "_boink/js/fx/Pdf.js"));
-    try std.testing.expect(std.mem.indexOf(u8, fileOf(dev.files, "_boink/boot.js"), "'Pdf': new URL('./js/fx/Pdf.js?v=") != null);
+    try std.testing.expectEqualStrings("export function text() {}\n", fileOf(dev.files, "_boink/js/fx-modules/Pdf.js"));
+    try std.testing.expect(std.mem.indexOf(u8, fileOf(dev.files, "_boink/boot.js"), "'Pdf': new URL('./js/fx-modules/Pdf.js?v=") != null);
     in.dev = false;
 
     var single = in;
