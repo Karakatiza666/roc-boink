@@ -6,6 +6,9 @@
 ### macOS: system accessibility settings
 
 - `<boink:media>` has four new features on macOS: `prefers-reduced-motion`, `prefers-contrast`, `prefers-reduced-transparency` and `inverted-colors`. Each reports at once when the user changes it in System Settings. The web schema has `inverted-colors` too. Spec step `host-event "media" "prefers-contrast more"`. Example: `examples/macos/appearance`. [Media](site/content/boink/boink-media.md).
+### macOS: usage texts of the microphone and camera
+
+- `MacBundle.microphone_usage` and `camera_usage` of `Build.roc` write `NSMicrophoneUsageDescription` and `NSCameraUsageDescription` into `Info.plist`. `boink bundle` fails when a grant needs a text that is not given, and warns for an app without grants that uses `Media`. [Bundle](site/content/macos/bundle.md).
 
 ### macOS: drag a file out
 

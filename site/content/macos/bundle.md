@@ -58,6 +58,7 @@ build = Build.{
 		.category("public.app-category.productivity")
 		.language("en")
 		.url_scheme("notes")
+		.microphone_usage("Notes records voice memos.")
 		.document_types([{ name: "Plain text", types: ["public.plain-text"], extensions: ["txt"], role: Editor, rank: Alternate }])
 		.plain_http(["printer.local"])
 		.dock_icon(Bool.True)
@@ -75,6 +76,8 @@ build = Build.{
 | `minimum_macos` | `LSMinimumSystemVersion` | `15.0` or later |
 | `language` | `CFBundleDevelopmentRegion` | A BCP 47 tag, `en` by default |
 | `url_scheme` | `CFBundleURLTypes` | As `--url-scheme` |
+| `microphone_usage` | `NSMicrophoneUsageDescription` | Why the app records. macOS shows it when it asks the user. Not empty. See [Usage texts](#usage-texts) |
+| `camera_usage` | `NSCameraUsageDescription` | The same for the camera |
 | `document_types` | `CFBundleDocumentTypes` | At most 16. A type is a UTI, or `audio`, `image`, `video`. An extension is 1 to 31 of `a-z`, `0-9`, `_`, `-` |
 | `plain_http` | `NSAppTransportSecurity` | At most 64 hosts, with no scheme and no port |
 | `dock_icon(Bool.False)` | `LSUIElement` | No Dock icon and no menu bar |
@@ -85,6 +88,17 @@ A value that breaks a rule is the error `MACOS BUNDLE` at its line of `Build.roc
 Give your app its own `--id` before you give it to anybody. macOS keeps the app's storage under this name.
 
 A second run replaces `Notes.app`. If you made a `Notes.app` yourself, the command fails and leaves it as it is.
+
+## Usage texts
+
+macOS refuses to capture from the microphone or the camera when `Info.plist` has no usage text for it. Then [`Media.open!`](/docs/boink/media) answers `NotHere` with the name of the key.
+
+| App | `boink bundle` |
+|---|---|
+| With `Grant.microphone` or `Grant.camera` and no text for it | Fails and names the call |
+| Without `grants`, uses `Media`, and has no text | Warns. It cannot tell what the app captures |
+
+Notifications and the other services of boink need no usage text.
 
 ## App Sandbox
 

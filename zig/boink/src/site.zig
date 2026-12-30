@@ -91,7 +91,7 @@ const render_mark = "boink:core.Render";
 const controls_mark = "boink:core.Controls";
 
 /// The same for `media` (media.js): the text that core Media sends with its kinds.
-const media_mark = "boink:core.Media";
+pub const media_mark = "boink:core.Media";
 
 /// The same for `region` (region.js): the text of `Region.current!` and the SUB kind of
 /// `<boink:region>` (packages/core/Region.roc, packages/html/boink.zon).

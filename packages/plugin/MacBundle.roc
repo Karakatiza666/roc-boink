@@ -45,6 +45,15 @@ MacBundle :: {
 	category : MacBundle, Str -> MacBundle
 	category = |m, v| { ..m, texts: put(m.texts, "category", v) }
 
+	## Why the app records from the microphone, such as `"Notes records your voice memos."`.
+	## macOS shows it when it asks the user. An app with `Grant.microphone` must have it.
+	microphone_usage : MacBundle, Str -> MacBundle
+	microphone_usage = |m, v| { ..m, texts: put(m.texts, "microphone_usage", v) }
+
+	## The same for the camera, which `Grant.camera` needs.
+	camera_usage : MacBundle, Str -> MacBundle
+	camera_usage = |m, v| { ..m, texts: put(m.texts, "camera_usage", v) }
+
 	## The oldest macOS that opens the app. It is `15.0` by default, and cannot be lower.
 	minimum_macos : MacBundle, Str -> MacBundle
 	minimum_macos = |m, v| { ..m, texts: put(m.texts, "minimum_macos", v) }
@@ -122,6 +131,7 @@ expect MacBundle.none.parts() == { texts: [], documents: [], plain_http: [], doc
 expect MacBundle.none.name("A").id("b.c").name("B").parts().texts == [{ key: "id", value: "b.c" }, { key: "name", value: "B" }]
 expect MacBundle.none.version("1.2", "7").parts().texts == [{ key: "version", value: "1.2" }, { key: "build", value: "7" }]
 expect MacBundle.none.copyright("c").category("d").minimum_macos("16").language("de").url_scheme("n").parts().texts.len() == 5
+expect MacBundle.none.microphone_usage("m").camera_usage("c").parts().texts == [{ key: "microphone_usage", value: "m" }, { key: "camera_usage", value: "c" }]
 expect MacBundle.none.plain_http(["a.local"]).dock_icon(Bool.False).parts() == { texts: [], documents: [], plain_http: ["a.local"], dock_icon: Bool.False, sandboxed: Bool.False, entitlements: [] }
 expect MacBundle.none.document_types([{ name: "T", types: ["image"], extensions: [], role: Viewer, rank: Owner }]).parts().documents == [{ name: "T", types: ["image"], extensions: [], role: "Viewer", rank: "Owner" }]
 expect MacBundle.none.sandbox([]).parts().sandboxed
