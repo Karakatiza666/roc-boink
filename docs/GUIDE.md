@@ -3480,7 +3480,16 @@ build = Build.{
 
 `Build` has two optional fields: `plugins` (none by default) and `web`, what a web build writes (below).
 
-`Build.roc` can also name the plugin platform and the `BoinkPlugin` package by their release URLs, `roc-boink-plugin` and `roc-boink-plugin-api` in the release's `urls.txt`. A plugin package then names the same `roc-boink-plugin-api` URL.
+An app with no checkout of roc-boink names these packages by their release URLs. Copy `header-build.roc` of the release after 0.0.9 to `Build.roc`, remove the plugins that the app does not use, and write `build` below it:
+
+| Alias | Bundle | Plugin |
+|---|---|---|
+| `pf`, `plugin` | `roc-boink-plugin`, `roc-boink-plugin-api` | The plugin platform and the package `BoinkPlugin` |
+| `markdown` | `plugin-markdown` | `Markdown.plugin`: [`.md` files as pages](#the-markdown-plugin) |
+| `rocl` | `plugin-rocl` | `Rocl.plugin`: `.rocl` files, the levels of a game |
+| `packs` | `plugin-assets` | `Assets.plugin`: the models, pictures and sounds of a game, from [rocconstein](https://github.com/Karakatiza666/rocconstein/tree/main/plugins/assets) |
+
+A plugin works with the `roc-boink-plugin-api` that its header names. So the plugins, the plugin platform and `boink` are of one release. A plugin of another author names the same `roc-boink-plugin-api` URL.
 
 An app with a `Build.roc` builds on these systems. boink picks the target of the system that it runs on, and roc links the plugin runner from a host with no C library. No SDK and no C compiler is necessary.
 
@@ -3835,7 +3844,7 @@ In `boink dev`, a change in a source directory is a build. How to write such a p
 
 ### The markdown plugin
 
-The markdown plugin (`plugins/markdown`, a Roc plugin) makes each `.md` file beside `app.roc` a template, and those of a folder with the option `folder` (below), except `README.md`. Add it to `Build.roc`:
+The markdown plugin (`plugins/markdown`, a Roc plugin) makes each `.md` file beside `app.roc` a template, and those of a folder with the option `folder` (below), except `README.md`. Add it to `Build.roc` (or [by its URL](#plugins)):
 
 ```roc
 md: "../../plugins/markdown/main.roc",

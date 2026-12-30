@@ -10,7 +10,7 @@ The files of a release keep their names. The URLs in `manifest.json` are `base_u
 
 Every file goes into `dist/VERSION/`, and from there to the release page. A release page has no directories.
 
-**Bundles.** Each is `NAME-HASH.tar.zst`, a Roc URL bundle. There are nineteen: ten packages, eight platforms and one app.
+**Bundles.** Each is `NAME-HASH.tar.zst`, a Roc URL bundle. There are twenty-six: sixteen packages, eight platforms and two apps.
 
 | Bundle | Kind in `manifest.json` | Made by | Row in `urls.txt` |
 |---|---|---|---|
@@ -19,12 +19,18 @@ Every file goes into `dist/VERSION/`, and from there to the release page. A rele
 | `roc-boink-html-widgets` | package | `scripts/release.sh` | yes |
 | `roc-boink-valid` | package | `scripts/release.sh` | yes |
 | `roc-boink-markdown` | package | `scripts/release.sh` | yes |
+| `roc-boink-rocl` | package | `scripts/release.sh` | yes |
+| `rocl` (the app that `roc install rocl URL` builds) | app | `scripts/release.sh` | no: no app header names it |
 | `roc-boink-appkit` | package | `scripts/release.sh` | yes |
+| `roc-boink-devmode` | package | `scripts/release.sh` | yes: `rocco` names it |
+| `roc-boink-live` | package | `scripts/release.sh`, with `rocco` | yes |
 | `rocco` | package | `scripts/release.sh`, with `ROCCONSTEIN_URLS` (below) | yes |
 | `roc-boink-web` | platform | `scripts/release.sh` | yes |
 | `roc-boink-blitz` | platform | `scripts/release-platforms.sh VERSION` | yes |
 | `roc-boink-plugin-api` | package | `scripts/release-plugin.sh`, called by `scripts/release-platforms.sh VERSION` | yes |
 | `roc-boink-plugin` | platform | `scripts/release-plugin.sh`, called by `scripts/release-platforms.sh VERSION` | yes |
+| `plugin-markdown`, `plugin-rocl` | package | `scripts/release-plugin.sh`, called by `scripts/release-platforms.sh VERSION` | yes |
+| `plugin-assets` | package | the same, with `ROCCONSTEIN_URLS` | yes |
 | `roc-boink-dvui` | package | `scripts/release-dvui.sh`, called by `scripts/release-platforms.sh VERSION` | yes |
 | `roc-boink-dvui-platform` | platform | `scripts/release-dvui.sh`, called by `scripts/release-platforms.sh VERSION` | yes |
 | `roc-boink-mobile` | package | `scripts/release-android.sh`, called by `scripts/release-platforms.sh VERSION` | yes |
@@ -58,7 +64,7 @@ With them goes `boink-sound-VERSION-TARGET` (`.exe` on Windows), the encoder for
 | File | Made by |
 |---|---|
 | `roc-boink-runtime.js`, the browser runtime a page hosts | `scripts/release.sh` |
-| The 17 add-ons of the runtime (`roc-boink-router.js` to `roc-boink-tape.js`), for a hand-written page: its mount option `addons` names them. All are stripped of comments and indentation like the runtime; the bundle `roc-boink-web` holds them in `www/` too, and `boink build` takes them from there for each site. The table below says what loads each | `scripts/release.sh` |
+| The add-ons of the runtime (`roc-boink-router.js` to `roc-boink-tape.js`) and their other files, for a hand-written page: its mount option `addons` names the add-ons. The scripts are stripped of comments and indentation like the runtime; the bundle `roc-boink-web` holds them in `www/` too, and `boink build` takes them from there for each site. The table below says what loads each | `scripts/release.sh` |
 | `manifest.json`: version, commit, Roc version, base URL, and the name, hash, file, URL, sha256 and size of every bundle, the runtime and the archives | `scripts/release.sh`; the platform and tools steps add their rows |
 | `manifest-macos.json`: the same for the macOS half (core, appkit and the macOS platform) | `scripts/release-macos.sh bundle VERSION` on the Mac; it lands in `dist/macos-VERSION/` and is copied (section 3) |
 | `urls.txt`: one line for each bundle that an app header names, the name then the URL | `scripts/release.sh`; the platform steps add their rows |
@@ -66,13 +72,15 @@ With them goes `boink-sound-VERSION-TARGET` (`.exe` on Windows), the encoder for
 | `header.roc`: the header of a web app, hand-written or with templates (each header file ends with `roc: "<.roc-version>"`; `scripts/release.sh` fails when the compiler is another nightly) | `scripts/release.sh` |
 | `header-blitz.roc`: the header of a Blitz app | `scripts/release-platforms.sh VERSION` |
 | `header-dvui.roc`: the header of a DVUI app | `scripts/release-dvui.sh`, called by `scripts/release-platforms.sh VERSION` |
+| `header-build.roc`: the header of a `Build.roc`, with every plugin | `scripts/release-plugin.sh`, called by `scripts/release-platforms.sh VERSION` |
+| `header-game.roc`, `header-game-blitz.roc`, `header-game-dvui.roc`: the headers of a game, with `rocco` and the packages of rocconstein | `scripts/release-game.sh`, called by `scripts/release-platforms.sh VERSION` |
 | `header-android.roc`: the header of an Android app (platform `roc-boink-android`, with core and `roc-boink-mobile`) | `scripts/release-android.sh`, called by `scripts/release-platforms.sh VERSION` |
 | `manifest-ios.json`: the same for the iOS half (core, `roc-boink-mobile` and the iOS platform), and `header-ios.roc`, the header of an iOS app | `scripts/release-ios.sh bundle VERSION` on the Mac; they land in `dist/ios-VERSION/` and are copied (section 3) |
 | `LICENSE`, `THIRD_PARTY_NOTICES.md` and one file for each file of `licenses/` (`licenses/joy/LICENSE` is `licenses-joy-LICENSE`; `licenses-joy-README.md` and the four `licenses-android-ndk-*` files too) | `scripts/release.sh` |
 
 ### The browser files
 
-These ten files are uploaded beside `roc-boink-runtime.js`. Each add-on is loaded by the runtime (or by the add-on that names it) only when the app needs it, through the page's `addons` option. A site (`boink build`) takes an add-on only when the app's wasm has its mark (the text in `zig/boink/src/site.zig`, `addon_names` and `usedAddons`).
+These files are uploaded beside `roc-boink-runtime.js`: each add-on of `addon_names` and each file of `addon_parts` in `zig/boink/src/site.zig`. `scripts/release.sh` reads the two lists, and stops when a file is missing. Each add-on is loaded by the runtime (or by the add-on that names it) only when the app needs it, through the page's `addons` option. A site (`boink build`) takes an add-on only when the app's wasm has its mark (the text in `zig/boink/src/site.zig`, `addon_names` and `usedAddons`).
 
 | File | Loaded by | In a site when |
 |---|---|---|
@@ -91,9 +99,14 @@ These ten files are uploaded beside `roc-boink-runtime.js`. Each add-on is loade
 | `roc-boink-assets.js` | The runtime, at the first call of core `Asset` (kinds 143 to 147) | the wasm has `boink:core.Asset.open!` or `boink:core.TextRaster` |
 | `roc-boink-pictures.js` | `roc-boink-assets.js`, at the first picture (PNG, JPEG, WebP) or mip level of core `Asset` | as `roc-boink-assets.js` |
 | `roc-boink-packs.js` | `roc-boink-assets.js`, at the first packed slice of core `Asset` | the wasm has `boink:core.Asset.open!` |
+| `roc-boink-packs.decode.wasm` | `roc-boink-packs.js` | as `roc-boink-packs.js` |
+| `roc-boink-packs.heights.wasm` | `roc-boink-packs.js`, at the first slice of heights | as `roc-boink-packs.js` |
 | `roc-boink-blocks.js` | `roc-boink-assets.js`, at the first packed picture for a texture of GPU blocks | the wasm has `boink:core.Asset.open!` |
 | `roc-boink-text.js` | The runtime, at the first call of core `TextRaster` (kind 149) | the wasm has `boink:core.TextRaster` |
 | `roc-boink-audio.js` | The runtime, at the first call of core `Audio` (kinds 153 to 156) | the wasm has `boink:core.Audio.open!` |
+| `roc-boink-audio.mixer.wasm` | `roc-boink-audio.js` | as `roc-boink-audio.js` |
+| `roc-boink-audio.decode.js`, `roc-boink-audio.decode.wasm` | `roc-boink-audio.js`, which starts the first as a worker | as `roc-boink-audio.js` |
+| `roc-boink-audio.opus.js`, `roc-boink-audio.opus.wasm` | `roc-boink-audio.decode.js`, at the first Opus sound. The second only in a browser that cannot decode Opus | a file of its assets has an Opus sound |
 | `roc-boink-saves.js` | The runtime, at the first call of core `Saves` (kind 159) | the wasm has `boink:core.Saves` |
 | `roc-boink-tape.js` | The page, before `mount`: it records the frame loop for core `Tape`. A hand-written page needs `await addons.tape()` | the wasm has `boink:core.Tape.take!` |
 
@@ -101,9 +114,9 @@ These ten files are uploaded beside `roc-boink-runtime.js`. Each add-on is loade
 
 `dev-client.js` is in `roc-boink-web` under `dev/www/` only, and `boink dev` serves it. It is not a release file.
 
-`audio.js` starts the worker `audio.decode.js`, which loads `audio.opus.js` at the first Opus sound, and that loads `audio.opus.wasm` in a browser that cannot decode Opus. They are in `roc-boink-web` beside it. A site has the last two only when a file of its assets has an Opus sound.
+An add-on makes the URL of its other files from its own URL: `roc-boink-packs.js` loads `roc-boink-packs.decode.wasm` from the same folder. So a page that hosts an add-on hosts its other files beside it, with the names of the release.
 
-The plugin platform and the macOS platform have no header file: a plugin names `roc-boink-plugin` and `roc-boink-plugin-api` in its `Build.roc`, and a macOS app takes its URLs from `manifest-macos.json` (section 6). `scripts/release.sh` copies the license files from the repository (`LICENSE`, `THIRD_PARTY_NOTICES.md` and `licenses/`). A release page has no directories, so each `/` of a path under `licenses/` becomes `-`: `licenses/joy/LICENSE` becomes `licenses-joy-LICENSE`. Every bundle and every archive also holds its own license files, and the extension holds `LICENSE.txt` and `THIRD_PARTY_NOTICES.md` (only the sections of the npm packages that it bundles). Upload them all with the rest.
+The macOS platform has no header file: a macOS app takes its URLs from `manifest-macos.json` (section 6). `scripts/release.sh` copies the license files from the repository (`LICENSE`, `THIRD_PARTY_NOTICES.md` and `licenses/`). A release page has no directories, so each `/` of a path under `licenses/` becomes `-`: `licenses/joy/LICENSE` becomes `licenses-joy-LICENSE`. Every bundle and every archive also holds its own license files, and the extension holds `LICENSE.txt` and `THIRD_PARTY_NOTICES.md` (only the sections of the npm packages that it bundles). Upload them all with the rest.
 
 `roc-boink-web` is the one web platform URL. Its root is the release platform (the release host, the release law), so `roc build app.roc` is the production build. `check/` holds the check platform (the check host, the render law) and `dev/` the dev platform (the dev host, `dev_specs`, and in `dev/www/` the files of the `boink dev` server), each a whole platform directory with its own `main.roc`, `Host.roc`, `Law.roc`, `Task.roc`, `WebSocket.roc` and `targets/wasm32/host.wasm`; the license files are at the root only. `boink check`, `boink build --check` and `boink dev` build an app that names the URL on `check/` or `dev/` with `roc --replace-dep <URL> <roc cache>/<hash>/check/main.roc` (`zig/boink/src/stage.zig`).
 
@@ -156,11 +169,13 @@ The first command prints nothing. The second shows the release commit.
 Build the hosts and `boink`, then make the release:
 
 ```
-curl -sSfL -o .tmp/rocconstein-urls.txt https://github.com/Karakatiza666/rocconstein/releases/download/0.1.0/urls.txt
-ROCCONSTEIN_URLS=.tmp/rocconstein-urls.txt tools/zig/zig build release -Dversion=VERSION
+mkdir -p .tmp/rocconstein-release
+for f in urls.txt manifest.json; do curl -sSfL -o .tmp/rocconstein-release/$f https://github.com/Karakatiza666/rocconstein/releases/download/0.1.0/$f; done
+export ROCCONSTEIN_URLS=.tmp/rocconstein-release/urls.txt
+tools/zig/zig build release -Dversion=VERSION
 ```
 
-`ROCCONSTEIN_URLS` is required: the `urls.txt` of the rocconstein release that the bundle `rocco` names (a path from the root of the repository, or an absolute path). The script replaces the `core` path of `packages/rocco` by the core URL of this release, and each path into `.tmp/rocconstein` by the URL of that package. It stops when the variable is not set, or when the file has no row for a package that `rocco` names. When the bundle files lie beside `urls.txt`, the checks take them from there; else Roc downloads them.
+`ROCCONSTEIN_URLS` is required: the `urls.txt` of the rocconstein release that the bundle `rocco` names (a path from the root of the repository, or an absolute path). The script replaces the `core` path of `packages/rocco` by the core URL of this release, and each path into `.tmp/rocconstein` by the URL of that package. It stops when the variable is not set, or when the file has no row for a package that `rocco` names. When the bundle files lie beside `urls.txt`, the checks take them from there; else Roc downloads them. `scripts/release-platforms.sh VERSION` reads the variable too, for `plugin-assets` and the headers of a game. It takes the plugin from the checkout `.tmp/rocconstein`, and stops when that is not at the commit in `manifest.json`.
 
 For a dry run before rocconstein has a release, make the rocconstein release folder first, in a checkout of rocconstein: `scripts/release.sh 0.1.0 '' DIR`, then give `ROCCONSTEIN_URLS=DIR/urls.txt` here. `BOINK_DIR=dist/VERSION scripts/release-check.sh DIR` in that checkout then checks its examples on the two releases. The later steps of this page that fill a Roc cache from `dist/VERSION` download the rocconstein bundles, so they need the published rocconstein release.
 
@@ -237,6 +252,12 @@ Each bundle has `package.toml` at its root, next to `main.roc`. The Talon regist
 | `roc-boink-rocl` | `packages/rocl/package.toml` |
 | `rocl` | `programs/rocl/package.toml` |
 | `roc-boink-appkit` | `packages/macos/package.toml` |
+| `roc-boink-devmode` | `packages/devmode/package.toml` |
+| `rocco` | `packages/rocco/package.toml` |
+| `roc-boink-live` | `packages/live/package.toml` |
+| `plugin-markdown` | `plugins/markdown/package.toml` |
+| `plugin-rocl` | `plugins/rocl/package.toml` |
+| `plugin-assets` | `plugins/assets/package.toml` of rocconstein |
 | `roc-boink-plugin-api` | `packages/plugin/package.toml` |
 | `roc-boink-dvui` | `packages/dvui/package.toml` |
 | `roc-boink-mobile` | `packages/mobile/package.toml` |
@@ -249,7 +270,7 @@ Each bundle has `package.toml` at its root, next to `main.roc`. The Talon regist
 | `roc-boink-tool` | `platforms/boink-tool/package.toml` |
 | `boink` (the app) | `platforms/boink-tool/app/package.toml` |
 
-`SOURCES` in `scripts/package-toml.py` is this table. `bundle` of `scripts/release-lib.sh` copies the source file into the stage and checks it, so it is the same file in each job that makes the bundle (`roc-boink-core` on Linux and on the Mac has one hash). A bundle name with no row, a missing source file or a bad file stops the release.
+`SOURCES` and `ROCCONSTEIN` in `scripts/package-toml.py` are this table. `bundle` of `scripts/release-lib.sh` copies the source file into the stage and checks it, so it is the same file in each job that makes the bundle (`roc-boink-core` on Linux and on the Mac has one hash). A bundle name with no row, a missing source file or a bad file stops the release.
 
 | Key | Rule (`scripts/package-toml.py`) |
 |---|---|
@@ -315,6 +336,12 @@ dir=$(scripts/npm-tools.sh new .tmp/npm-tools)
 PATH="$dir:$PATH" scripts/npm-field.sh "$PWD/tools/roc/roc" 18340 Npm Pnpm Yarn Bun
 ```
 
+### The plugins
+
+A user gets a plugin by its URL in `Build.roc`, as they get a package. `release_plugins` of `scripts/release-plugin.sh` makes a bundle of each plugin and `header-build.roc`, which names them all. A plugin names `roc-boink-plugin-api` by its URL, so the plugins, the plugin platform and `boink` must be of one release.
+
+`ROCCONSTEIN_URLS=FILE scripts/release-platforms.sh games dist/VERSION` checks the release for games on x86_64 Linux. It follows the section "Your first game" in the README of rocconstein, block by block, and builds its examples `dots` and `cove`. Each game is built for the web, Blitz and DVUI with an empty home, and played from another folder (`tests/release/games/run.sh`).
+
 ### The export hosts of the web platform
 
 `roc-boink-web` holds the export platform of static export in `export/` (`platforms/web/export.roc`), with the inputs of each enabled row of `zig/boink/src/roc_target.zig` in `export/targets/TARGET/`: `libhost.a`, and for x64win also `kernel32.lib` (license: `licenses/boink/mingw-w64-COPYING`). `tools/zig/zig build export-host` builds all of them on Linux. `release.sh` normalizes them, so it needs rustup's llvm-tools.
@@ -339,6 +366,8 @@ The bundle has four targets, in the window platform and in `headless/`:
 | arm64glibc | `-Ddvui-target=aarch64-linux-gnu` | the same without AccessKit (no screen readers) |
 | x64mingw | `-Ddvui-target=x86_64-windows-gnu` | the hosts, SDL3, AccessKit, the MinGW runtime and import libraries |
 | arm64mac | the Mac job, `scripts/release-dvui.sh mac-targets` | the hosts, SDL3, AccessKit, `.tbd` stubs |
+
+`media/T/` holds the libraries of files, saves, asset packs and sounds of each target (`zig build media-libs`), as in the Blitz bundle, and `boink build` puts those that a program uses beside it.
 
 The bundle also holds wgpu-native for each target, and its size is accepted; see the design, [Bundle size](design/gpu-worker-design.md#bundle-size).
 

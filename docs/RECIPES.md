@@ -275,7 +275,7 @@ A hand-written page of your own (no `boink build`) mounts with `mount({ wasm, ro
 addons: { router: () => import('./router.js'), pointer: () => import('./pointer.js'), stream: () => import('./stream.js'), locks: () => import('./locks.js') }
 ```
 
-A page that gives no add-on that the app needs gets the error `boink: the page gave no add-on "router" (mount option addons)`. `roc-boink-router.js`, `roc-boink-pointer.js`, `roc-boink-stream.js` and `roc-boink-locks.js` are the add-ons of a release, beside `roc-boink-runtime.js` ([DEVELOPING.md](DEVELOPING.md#release-bundles-and-using-them)).
+A page that gives no add-on that the app needs gets the error `boink: the page gave no add-on "router" (mount option addons)`. `roc-boink-router.js`, `roc-boink-pointer.js`, `roc-boink-stream.js` and `roc-boink-locks.js` are the first add-ons of a release, beside `roc-boink-runtime.js`. Host the files that an add-on loads beside it, such as `roc-boink-packs.decode.wasm` for `roc-boink-packs.js`: [the browser files](RELEASING.md#the-browser-files) lists them ([DEVELOPING.md](DEVELOPING.md#release-bundles-and-using-them)).
 
 | Add-on | The app needs it when it uses |
 |---|---|
@@ -1428,7 +1428,7 @@ build : Build
 build = Build.{ web: Web.site("dist").base("/REPO").export({ origin: "https://USER.github.io" }) }
 ```
 
-The header of `app.roc` names the bundles of one roc-boink release (its `header.roc`), and the header of `Build.roc` names `roc-boink-plugin` and `roc-boink-plugin-api` of the same release (its `urls.txt`). Static export needs a release newer than 0.0.9. The markdown plugin is not in the releases: a site that uses it builds only with a checkout of roc-boink.
+The header of `app.roc` names the bundles of one roc-boink release (its `header.roc`), and the header of `Build.roc` is `header-build.roc` of the same release. Static export and the markdown plugin need a release newer than 0.0.9.
 
 Give each page with a parameter its [`pages`](GUIDE.md#which-pages-get-a-file). GitHub Pages has no rewrites: a URL with no file gets `404.html` with status 404.
 
