@@ -494,6 +494,7 @@ const NestWalk = struct {
         try w.place(el, tag);
         if (w.via != null) return; // a component's inner elements: in its own file
         try w.childCount(el, tag);
+        try w.childOrder(el, tag);
         try w.up.append(w.a, tag);
         defer _ = w.up.pop();
         try w.nodes(el.kids);
@@ -541,6 +542,31 @@ const NestWalk = struct {
         if (written <= c.max and (more or written >= c.min)) return;
         const msg = try std.fmt.allocPrint(w.a, "`<{s}>` with {d} `<{s}>` children: {s} It takes {d} to {d}, and the app stops when it shows another number.", .{ tag, written, c.tag, r.doc, c.min, c.max });
         try w.out.append(w.a, .{ .start = el.tag.start, .end = el.tag.end, .title = child_count_title, .message = msg });
+    }
+
+    /// The `first` rules of the children of `el`: a child whose rule has `first` after
+    /// another child (white space, `{@const}` and snippets aside) is NESTING.
+    fn childOrder(w: *NestWalk, el: *const parse.Element, tag: []const u8) !void {
+        var other = false;
+        for (el.kids) |kid| switch (kid) {
+            .element => |k| {
+                const name = k.tag.text(w.text);
+                const r = w.rule(name) orelse {
+                    other = true;
+                    continue;
+                };
+                if (!r.first) {
+                    other = true;
+                } else if (other) {
+                    try w.report(k.tag.start, k.tag.end, "`<{s}>` after another child of `<{s}>`: {s} It goes before the other children.", .{ name, tag, r.doc });
+                }
+            },
+            .text => |t| if (std.mem.trim(u8, t.text(w.text), " \t\r\n").len > 0) {
+                other = true;
+            },
+            .const_, .snippet => {},
+            else => other = true,
+        };
     }
 
     /// A component use: its root nodes in the place of the use, and the content of the
