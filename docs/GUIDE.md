@@ -3378,18 +3378,20 @@ The simulator app has the bundle id `dev.boink.host`.
 
 `boink test` runs the tests of an app in two parts:
 
-1. The `expect`s of the app, with `roc test`.
+1. The `expect`s of the app, with `roc test`. When `Build.roc` names a server, `boink check` of the server file follows.
 2. Each spec in the `specs/` directory of the app, on one host. A spec is a `.scm` file: the steps of a user and the checks after them ([BOINK_SPECS](BOINK_SPECS.md)).
 
 ```sh
-boink test                       # the expects, then the specs on the native host
+boink test                       # the expects, then the specs on the host of the app's platform
 boink test --spec='counter*'     # only the specs whose file name matches
 boink test --specs-only --bless  # write the golden NAME.verdict beside each spec
 ```
 
 | Option | Meaning |
 |---|---|
-| `--host=H` | The host of the specs: `native` (the default) runs the app on TestHost, with no browser; `blitz` and `dvui` run it on the spec driver of that platform, with no window; `macos` runs it on the test host of the macOS platform. The other values of `boink dev --host` come in a later version |
+| `--host=H` | The host of the specs. Without it, the host of the app's platform: `native` for a web app (TestHost, with no browser), `blitz`, `dvui` or `macos`. `web` runs a web app in headless Chromium; `blitz` and `dvui` run the app on the spec driver of that platform, with no window; `macos` runs it on the test host of the macOS platform. `android` and `ios` come in a later version |
+| `--flavor=F` | `web` only: the build that the specs run on. `check` (the default: `expect-law` and the other check steps work) or `release` |
+| `--install-browser` | `web` only: download the browser of the web specs into the cache of boink, then stop |
 | `--spec=GLOB` | Only the specs whose file name matches. `*` is any text, `?` is one character |
 | `--no-specs` | Only the `expect`s |
 | `--specs-only` | Only the specs |
@@ -3399,10 +3401,10 @@ boink test --specs-only --bless  # write the golden NAME.verdict beside each spe
 | Exit code | Meaning |
 |---|---|
 | 0 | All `expect`s and all specs pass. 2 when `roc test` only warned |
-| 1 | An `expect` or a spec fails. A failed `roc test` stops the command before the specs |
+| 1 | An `expect`, the server check or a spec fails. A failed `roc test` or server check stops the command before the specs |
 | 2 | A bad command line, a host that cannot run here, or no spec that matches `--spec` |
 
-Every template of `boink new` has a spec in `specs/`: the counter has `specs/counter.scm`, and the routed templates (`--routes`) have `specs/routes.scm`. `boink test` runs it on the native host, so a new web app passes at once; a new macOS app runs it with `boink test --host=macos`. Its spec names no app: the app is the one of the app directory.
+Every template of `boink new` has a spec in `specs/`: the counter has `specs/counter.scm`, and the routed templates (`--routes`) have `specs/routes.scm`. `boink test` runs it on the host of the app's platform (the native host for a web app), so a new web, Blitz, DVUI or macOS app passes at once. Android and iOS have no spec host yet: use `--no-specs`. Its spec names no app: the app is the one of the app directory.
 
 A spec, `specs/counter.scm`, for the counter of `boink new`:
 
@@ -3467,6 +3469,27 @@ specs (native): 1 of 1 passed
 On a Mac the test host replaces the host library of the checkout's macOS platform. Run `scripts/macos.sh host` before you build the app for use.
 
 A release bundle of a platform has no spec host yet: an app that names one can use only `--no-specs`.
+
+### The web host
+
+`boink test --host=web` builds the app for the web, serves it with the dev server of boink in test mode, and runs each spec in headless Chromium.
+
+```sh
+boink test --host=web --install-browser   # once: the browser into the cache of boink
+boink test --host=web                     # the expects, then the specs in the browser
+boink test --host=web --flavor=release    # the specs on the release build
+```
+
+| Item | Detail |
+|---|---|
+| Where it runs | Linux and macOS |
+| Which apps | Apps on the web platform of a Boink checkout |
+| What it needs | The Playwright driver of the checkout (`tools/playwright`, from `scripts/fetch-tools.sh`). The browser: `BOINK_SPEC_BROWSER_DIR` (a Playwright browsers directory, such as `tools/ms-playwright` of the checkout), else the cache of boink (`~/.cache/boink/spec/VERSION/ms-playwright`, or under `XDG_CACHE_HOME`), which `--install-browser` fills |
+| The page | The app is at the root of the test server (or at its base path). The page has no dev client, and it gets the test clock and the other test scripts that a spec needs. A spec needs no `(app ...)` |
+| The app server | When `Build.roc` names a server, boink builds it and starts it behind the test server, as in `boink dev` (`BOINK_DEV=1`, `BOINK_WWW` is the test site). A spec with `(setup (page "/PATH"))` opens the page of the server, from the base path of the app. The lines of the server go to `.boink/<app>/test/server.log` |
+| Its files | `.boink/test/web/` in the app directory: the runner (tests/spec/web.roc of the checkout, built once) and one build for each app |
+| Time limit | 180 s for each spec, the browser start included |
+| What it does not run | Allocation counts, `expect-tasks` |
 
 A handler that takes a `Ctx` cannot run in an `expect`: an `expect` is pure, and the handler is an effect. A spec on the native host runs it, with the effects recorded ([RECIPES 8](RECIPES.md#8-tests-testhost-and-specs)).
 

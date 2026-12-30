@@ -6,8 +6,9 @@
 # |--------|-----------------------------------------|-----------------------------------------------|
 # | build  | `boink build`                           | the site, the program at `.output`, its line  |
 # | check  | `boink check`                           | exit 0                                        |
+# | test   | `boink test --no-specs`                 | exit 0                                        |
 # | opt    | `build --server-opt=--opt=dev`          | the program                                   |
-# | broken | a type error in the server file         | `check` and `build` fail and name server.roc  |
+# | broken | a type error in the server file         | `check`, `build` and `test` fail and name server.roc |
 # | opts   | `--server-opt` with `check`, or no `-`  | exit 2                                        |
 # | www    | `.output("www/x")`                      | SERVER PATH, no program                       |
 #
@@ -72,11 +73,13 @@ if run build 0 build; then
 	[ "$("$work/app/build/out/server" 2>&1)" = "server ran" ] || bad "build: the program does not run"
 fi
 run check 0 check
+run test 0 test --no-specs
 if run opt_build 0 build --server-opt=--opt=dev; then has opt_build 'server: '; fi
 
 server_roc '1.U64'
 if run broken_check 1 check; then has broken_check 'server.roc'; fi
 if run broken_build 1 build; then has broken_build 'server.roc'; fi
+if run broken_test 1 test --no-specs; then has broken_test 'server.roc'; fi
 
 server_roc '"server ran"'
 if run opt_check 2 check --server-opt=--opt=size; then has opt_check 'an option of boink build'; fi

@@ -1,5 +1,5 @@
-; specs/counter.scm: the counter of `boink new`. `boink test` runs it on the native host, with
-; no browser. The app is the app directory's, so the spec names no app.
+; specs/counter.scm: the counter of `boink new`. `boink test` runs it on the Blitz spec driver,
+; with no window. The app is the app directory's, so the spec names no app.
 (test "counter goes up and down"
   (setup)
   (steps
