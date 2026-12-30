@@ -1,5 +1,9 @@
 ## Unreleased
 
+### macOS: form grid
+
+- New `<form-grid>` with `<form-row>` children: the rows of a form in an NSGridView, with the labels trailing and the fields leading. A `<form-row>` outside a `<form-grid>` is a boink error. [Templates](site/content/macos/templates.md).
+
 ### macOS: toolbar
 
 - New elements `<toolbar>`, `<toolbar-button>`, `<toolbar-menu>`, `<toolbar-search>` (with `bind:value`), `<toolbar-space>` and `<toolbar-toggle>`: the toolbar of a window. While an app has a toolbar, the View menu has Show Toolbar, and a search field adds Edit > Find.... Example: `examples/macos/panes`. [Toolbar](site/content/macos/toolbar.md).

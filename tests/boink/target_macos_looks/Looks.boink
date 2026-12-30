@@ -68,4 +68,20 @@ init! = |_args, _ctx| { lifted: Bool.False, name: "" }
 			<text>Three</text>
 		</hstack>
 	</scroll>
+	<!-- A `form-grid` lines up the cells of its rows: labels trailing, fields leading. -->
+	<form-grid id="signup" spacing={12} padding={All(8)}>
+		<form-row id="name-row">
+			<text>Name</text>
+			<text-field id="name" aria-label="Name" bind:value={name} />
+		</form-row>
+		{#if lifted}
+			<form-row id="nick-row">
+				<text>Nickname</text>
+				<text-field id="nick" aria-label="Nickname" width={Fill} />
+			</form-row>
+		{/if}
+		<form-row id="note-row">
+			<text>A row with one cell takes the whole line</text>
+		</form-row>
+	</form-grid>
 </vstack>
