@@ -1,5 +1,10 @@
 ## Unreleased
 
+### Core API: grants
+
+- New core `Grant` and an optional `grants` field in `App`: the services that an app may use (`Grant.http`, `files`, `paths`, `clipboard`, `notifications`, `open_urls`, `open_files`, `processes`, `tcp`, `sqlite`, `env`, `print`, `microphone`, `camera`, `js`). `Grant.check` finds a list that is not valid, and `Grant.guard` limits a host call to the list: a call without its grant answers `not granted: Grant.NAME`. An app without `grants` can do everything, as before. The platforms use the check and the guard in a later step. [Grants](site/content/boink/grants.md).
+- New `Io.kind_group` and `Io.Group`: the group of an operation kind, which `Io.restrict` and `Grant.guard` share.
+
 ### Core API: Os and Process
 
 - New core `Os`: `open!` opens a URL or a file in its default program, `env!` reads an environment variable, and `announce!` says a text with the screen reader (kinds 45, 47 and 188). [System calls](site/content/boink/system.md).

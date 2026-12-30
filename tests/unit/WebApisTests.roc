@@ -200,7 +200,7 @@ restrict_groups! = |{}| {
 	denied! = |allow, kind| answering(200, "").restrict(allow).op!(kind, 0, "", []).status == 3
 	desktop = { ..none, desktop: Bool.True }
 	files = { ..none, files: Bool.True }
-	denied!(none, 160) and denied!(none, 165) and denied!(none, 169) and denied!(none, 179) and !denied!(desktop, 160) and !denied!(none, 180) and !denied!(none, 168) and !denied!(none, 4) and denied!(desktop, 166) and !denied!(files, 166) and denied!(none, 40)
+	denied!(none, 160) and denied!(none, 165) and denied!(none, 169) and denied!(none, 179) and !denied!(desktop, 160) and denied!(none, 180) and !denied!(desktop, 180) and !denied!(none, 168) and !denied!(none, 4) and denied!(desktop, 166) and !denied!(files, 166) and denied!(none, 40)
 }
 
 expect {
