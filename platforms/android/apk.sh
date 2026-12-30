@@ -33,7 +33,8 @@
 # an app adds libboink_opus.a (or OPUS_A).
 #
 # WebSocket (`pf.WebSocket`): `release` and `bundle` compile host/sockets/on when a library in JNI_DIR has the mark of
-# `opens_socket`, and host/sockets/off when not. A debug APK always has it.
+# `opens_socket`, and host/sockets/off when not. A debug APK always has it. `link` keeps the connections of the engine
+# (boink_engine_sockets) only in such a library.
 #
 #   ASSETS            the folder of the files of core Asset, which go to assets/app/ (after `boink build` of an
 #                     app with plugins it is .boink/NAME/assets for the app file NAME.roc)
@@ -101,11 +102,13 @@ link() { # ABI ENGINE_A JNI_A APP_A OUT_DIR [GPU_A]
 			fi
 		fi
 	fi
+	socket=""
+	if opens_socket "$4"; then socket=-Wl,--defsym=boink_use_sockets=boink_jni_sockets; fi
 	# shellcheck disable=SC2086
 	"$BIN/$(triple "$1")$API-clang" -shared -o "$5/libboink_app.so" -Wl,-soname,libboink_app.so \
 		-Wl,-z,defs -Wl,-z,text -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384 \
 		-Wl,--gc-sections -Wl,--version-script="$HERE/engine/libboink_app.map" -Wl,-u,JNI_OnLoad \
-		-Wl,--start-group "$3" "$2" "$4" $gpu $media -Wl,--end-group -llog -lm -ldl
+		-Wl,--start-group "$3" "$2" "$4" $gpu $media $socket -Wl,--end-group -llog -lm -ldl
 	"$BIN/llvm-strip" --strip-all -o "$5/stripped/libboink_app.so" "$5/libboink_app.so"
 }
 

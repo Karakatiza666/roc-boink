@@ -1758,6 +1758,7 @@ fn addAndroidEngine(b: *std.Build, roc: []const u8) void {
             .{ .name = "anim", .module = animModule(b, b.graph.host, .debug) },
         },
     });
+    jni_mod.addCSourceFile(.{ .file = b.path("platforms/android/engine/jni_use.c") });
     const jni_run = b.addRunArtifact(b.addTest(.{ .name = "android-engine-jni", .root_module = jni_mod }));
     jni_run.has_side_effects = true;
     test_step.dependOn(&jni_run.step);
@@ -2051,6 +2052,7 @@ fn addAndroidBatchReplay(b: *std.Build, dir: std.Build.LazyPath) void {
         .link_libc = true,
         .imports = &.{ .{ .name = "jni_c", .module = host_c }, .{ .name = "jar", .module = jarModule(b, b.graph.host, .Debug) }, .{ .name = "anim", .module = animModule(b, b.graph.host, .Debug) } },
     }) });
+    lib.root_module.addCSourceFile(.{ .file = b.path("platforms/android/engine/jni_use.c") });
     const run = b.addSystemCommand(&.{ "scripts/android-host.sh", "test" });
     run.addFileArg(lib.getEmittedBin());
     run.has_side_effects = true;

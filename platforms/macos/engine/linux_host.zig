@@ -136,6 +136,7 @@ const MAX_FIRES = 10_000;
 // The C ABI (boink_engine.h)
 // ---------------------------------------------------------------------------
 
+extern fn boink_engine_sockets(ask: *const fn (id: u32, what: u32, num: u64, bytes: ?[*]const u8, len: usize) callconv(.c) void) void;
 extern fn boink_engine_socket(id: u32, what: u32, num: u64, bytes: ?[*]const u8, len: usize) void;
 
 // The entries that start a turn. With `BOINK_CORPUS` each call is an intent line (Corpus).
@@ -2919,9 +2920,9 @@ fn step(s: *Sink, w: []const []const u8) Bad!void {
             .audio_open = &partAudioOpen,
             .rumble = &partRumble,
             .focus = &partFocus,
-            .socket = &partSocket,
         };
         boink_engine_host(&p);
+        boink_engine_sockets(&partSocket);
         return;
     }
     if (eq(u8, verb, "tape")) {

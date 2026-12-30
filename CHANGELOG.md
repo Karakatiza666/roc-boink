@@ -8,7 +8,7 @@ Games of [rocconstein](https://github.com/Karakatiza666/rocconstein) on Boink.
 - `rocco`: `Kit.rebind` changes the keys of the player, and `Kit.keys`, `listening` and `heard` serve a form for it. `Kit.debug` is a panel with the allocations of each phase, probes and knobs. `Kit.run_without_gpu` steps a game with no GPU. `told` gets the texts of the page (`Frame.tell!`), so a tape starts from the menu. `Show.labels` draws names over heads.
 - `rocco`: a game starts with the small levels of its textures, its loads run side by side, and the large levels follow while it runs. A large level that fails is tried again. `RoccoWorker.close!` stops a physics service.
 - `rocco`: the field `net` of `Kit.Spec` and `Kit.online!` connect the players of a game over a relay of rocconstein. `core.Frame` has the answer `Wake`: a turn that a waiting task has to see at once.
-- `pf.WebSocket` on Android and iOS, with the API that it has on the web and DVUI. An app that opens no connection does not have the client.
+- `pf.WebSocket` on Android and iOS, with the API that it has on the web and DVUI. An app that opens no connection has neither the client nor the connections of the engine.
 - A web page of a game preloads the add-ons of its load and the index of its asset packs.
 - `rocco`: `RoccoAssets.To` has an optional `open!`, for a tool that loads the packs of another app.
 - `rocco`: the function `view` of `Kit.Spec` runs once in each frame, for what one player sees and does with no step, such as a camera and a selection.

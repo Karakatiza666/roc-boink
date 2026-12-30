@@ -373,9 +373,7 @@ typedef struct boink_text {
  * the saves of this app, made at the first write. audio_open: before the first sound, to set up the
  * audio session. rumble: `pad` 0 to 3 is a gamepad and `device` its boink_pad.device, `pad` 4 is the
  * motor of the phone (`device` 0). `low` and `high` are 0 to 1, and a new rumble replaces the last one
- * of its pad. focus: 0 next, 1 previous, 2 up, 3 down, 4 left, 5 right, 6 press (core Controls.port).
- * socket: a BOINK_SOCKET_* of a connection of pf.WebSocket, on the main thread, inside of an entry. NULL
- * in an app that opens none. */
+ * of its pad. focus: 0 next, 1 previous, 2 up, 3 down, 4 left, 5 right, 6 press (core Controls.port). */
 typedef struct boink_host_parts {
     uint32_t flags;
     const void *media_api;
@@ -389,10 +387,10 @@ typedef struct boink_host_parts {
     void (*audio_open)(void);
     void (*rumble)(uint32_t pad, uint64_t device, float low, float high, uint32_t ms);
     void (*focus)(uint32_t action);
-    void (*socket)(uint32_t id, uint32_t what, uint64_t num, const uint8_t *bytes, size_t len);
 } boink_host_parts;
 
-/* What boink_host_parts.socket asks. The bytes are valid during the call. */
+/* What `ask` of boink_engine_sockets gets for a connection of pf.WebSocket, on the main thread, inside of
+ * an entry. The bytes are valid during the call. */
 enum {
     /* `num` the longest message, `bytes` the URL, a newline, the protocols with commas, a newline, and
      * headers as `name\tvalue` lines. */
@@ -418,6 +416,9 @@ enum {
     /* `num` bytes that were asked to be sent are gone. */
     BOINK_SOCKET_SENT = 6,
 };
+/* Before boink_engine_start, by a host with a client for pf.WebSocket. Only the glue of an app that opens a
+ * WebSocket may name these two functions: the linker drops the connections from each other app. */
+void boink_engine_sockets(void (*ask)(uint32_t id, uint32_t what, uint64_t num, const uint8_t *bytes, size_t len));
 void boink_engine_socket(uint32_t id, uint32_t what, uint64_t num, const uint8_t *bytes, size_t len);
 
 /* Before boink_engine_start, at most once. The engine copies all of it. */

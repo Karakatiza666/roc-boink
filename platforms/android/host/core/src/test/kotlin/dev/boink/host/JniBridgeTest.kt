@@ -135,7 +135,7 @@ class JniBridgeTest {
         assertEquals(1, BoinkEngine.app(BoinkEngine.APP_FLUSH, 2000))
         assertEquals(
             listOf(
-                "host flags 1 saves /saves opener 0 text 1 socket 1", "socket 3 5 69537 bye", "input 7 3 1 2 0 0 77", "input 10 0 1 0 0 0 none", "place board 1 2 3 4",
+                "host flags 1 saves /saves opener 0 text 1", "sockets 1", "socket 3 5 69537 bye", "input 7 3 1 2 0 0 77", "input 10 0 1 0 0 0 none", "place board 1 2 3 4",
                 "pad 7 8 none f2 r1 b5 0.1 0.2 0.3 0.4 0.5 0.6", "labels 29\tA", "app 5 2000",
             ),
             logs.drop(gameLogs).map { it.substringBefore(" now=") },

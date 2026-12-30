@@ -144,11 +144,6 @@ static NSMutableDictionary<NSNumber *, BoinkSocket *> *sockets;
 }
 @end
 
-static void listen_(void (*event)(uint32_t, uint32_t, uint64_t, const uint8_t *, size_t)) {
-	tell = event;
-	sockets = [NSMutableDictionary new];
-}
-
 static void ask(uint32_t ident, uint32_t what, uint64_t num, const uint8_t *bytes, size_t len) {
 	NSData *data = [NSData dataWithBytes:bytes length:len];
 	NSString *(^text)(void) = ^{ return [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] ?: @""; };
@@ -176,5 +171,11 @@ static void ask(uint32_t ident, uint32_t what, uint64_t num, const uint8_t *byte
 	}
 }
 
-static const struct boink_web_sockets table = { listen_, ask };
+static void listen_(void (*event)(uint32_t, uint32_t, uint64_t, const uint8_t *, size_t)) {
+	tell = event;
+	sockets = [NSMutableDictionary new];
+	boink_engine_sockets(ask);
+}
+
+static const struct boink_web_sockets table = { listen_, boink_engine_socket };
 const struct boink_web_sockets *const boink_host_web_sockets = &table;
