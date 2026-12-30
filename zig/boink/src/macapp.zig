@@ -5,6 +5,10 @@
 //! The bundle is made in a new directory `.NAME.app.partial-N` of the working directory and
 //! renamed to `NAME.app` when it is signed, so a run that fails leaves no half bundle. An
 //! existing `NAME.app` is replaced only when its `Info.plist` has the key `mark`.
+//!
+//! The `macos` of the app's `Build.roc` (packages/plugin/MacBundle.roc) reaches this command
+//! through its `boink build`, which checks it and writes `.boink/<app>/macos.json`. The flags
+//! win over it.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -17,16 +21,102 @@ const urlscheme = @import("urlscheme.zig");
 const mark = "<key>BoinkBundle</key>";
 /// The name is a file name, and `.NAME.app.partial-N` must be one too.
 const max_name_bytes = 200;
+/// The oldest macOS of the host, and the default of `LSMinimumSystemVersion`.
+const min_macos_major = 15;
+const min_macos = "15.0";
+const max_document_types = 16;
+const max_plain_http_hosts = 64;
 
 const Options = struct {
     name: ?[]const u8 = null,
     id: ?[]const u8 = null,
     icon: ?[]const u8 = null,
-    version: []const u8 = "1.0",
-    build: []const u8 = "1",
+    version: ?[]const u8 = null,
+    build: ?[]const u8 = null,
     @"url-scheme": ?[]const u8 = null,
     sign: []const u8 = "-",
 };
+
+/// The `macos` of `Build.roc`, as `.boink/<app>/macos.json` holds it.
+pub const Bundle = struct {
+    name: ?[]const u8 = null,
+    id: ?[]const u8 = null,
+    version: ?[]const u8 = null,
+    build: ?[]const u8 = null,
+    copyright: ?[]const u8 = null,
+    category: ?[]const u8 = null,
+    minimum_macos: ?[]const u8 = null,
+    language: ?[]const u8 = null,
+    url_scheme: ?[]const u8 = null,
+    document_types: []const DocumentType = &.{},
+    plain_http: []const []const u8 = &.{},
+    dock_icon: bool = true,
+
+    /// The fields that hold a text.
+    pub const text_fields = [_][]const u8{ "name", "id", "version", "build", "copyright", "category", "minimum_macos", "language", "url_scheme" };
+};
+
+/// `role` and `rank` are the values of `CFBundleTypeRole` and `LSHandlerRank`.
+pub const DocumentType = struct {
+    name: []const u8,
+    types: []const []const u8 = &.{},
+    extensions: []const []const u8 = &.{},
+    role: []const u8,
+    rank: []const u8,
+};
+
+/// A value of `Build.roc` that cannot be used: the builder `call` that set it, and why.
+pub const Problem = struct { call: []const u8, text: []const u8 };
+
+/// The first value of `b` that a bundle cannot take, or null.
+pub fn bundleProblem(a: std.mem.Allocator, b: Bundle) !?Problem {
+    if (b.name) |v| if (nameError(v)) |why| return try problem(a, "name", &.{ "The name `", v, "` ", why, "." });
+    if (b.id) |v| if (!isBundleId(v))
+        return try problem(a, "id", &.{ "The identifier `", v, "` is not a reverse DNS name such as `com.example.notes` (ASCII letters, digits, `-` and `.`)." });
+    for ([_]?[]const u8{ b.version, b.build }) |given| if (given) |v| if (!isVersion(v))
+        return try problem(a, "version", &.{ "`", v, "` is not one to three numbers with dots, such as `1.2.3`." });
+    if (b.copyright) |v| if (!isText(v))
+        return try problem(a, "copyright", &.{"The copyright has a control character or is not UTF-8."});
+    if (b.category) |v| if (!isCategory(v))
+        return try problem(a, "category", &.{ "`", v, "` is not a category such as `public.app-category.productivity`." });
+    if (b.minimum_macos) |v| if (!isVersion(v) or (std.fmt.parseInt(u32, std.mem.sliceTo(v, '.'), 10) catch 0) < min_macos_major)
+        return try problem(a, "minimum_macos", &.{ "`", v, "` is not a macOS version of " ++ min_macos ++ " or later." });
+    if (b.language) |v| if (!isLanguageTag(v))
+        return try problem(a, "language", &.{ "`", v, "` is not a BCP 47 tag such as `en`, `de` or `pt-BR`." });
+    if (b.url_scheme) |v| if (urlscheme.nameError(v)) |why| return try problem(a, "url_scheme", &.{ "`", v, "`: ", why, "." });
+    if (b.document_types.len > max_document_types)
+        return try problem(a, "document_types", &.{"There are more than 16 document types."});
+    for (b.document_types) |d| {
+        if (d.name.len == 0 or d.name.len > 128 or !isText(d.name))
+            return try problem(a, "document_types", &.{ "The name `", d.name, "` of a document type is not 1 to 128 bytes of text." });
+        if (d.types.len == 0 and d.extensions.len == 0)
+            return try problem(a, "document_types", &.{ "The document type `", d.name, "` has no types and no extensions." });
+        for (d.types) |t| if (contentType(t) == null)
+            return try problem(a, "document_types", &.{ "`", t, "` is not a type: give a UTI such as `public.plain-text`, or `audio`, `image` or `video`." });
+        for (d.extensions) |e| if (!isExtension(e))
+            return try problem(a, "document_types", &.{ "`", e, "` is not an extension: 1 to 31 of `a-z`, `0-9`, `_` and `-`, with no dot." });
+    }
+    if (b.plain_http.len > max_plain_http_hosts)
+        return try problem(a, "plain_http", &.{"There are more than 64 hosts."});
+    for (b.plain_http) |h| if (!isHost(h))
+        return try problem(a, "plain_http", &.{ "`", h, "` is not a host: a DNS name or an IPv4 address, with no scheme, port or path." });
+    return null;
+}
+
+fn problem(a: std.mem.Allocator, call: []const u8, parts: []const []const u8) !Problem {
+    return .{ .call = call, .text = try std.mem.concat(a, u8, parts) };
+}
+
+/// Where `boink build` leaves the `Bundle` of the app file `app` for `boink bundle`.
+fn settingsPath(a: std.mem.Allocator, app: []const u8) ![]const u8 {
+    return std.fs.path.join(a, &.{ std.fs.path.dirname(app) orelse ".", ".boink", std.fs.path.stem(app), "macos.json" });
+}
+
+pub fn writeSettings(a: std.mem.Allocator, io: Io, app: []const u8, b: Bundle) !void {
+    const path = try settingsPath(a, app);
+    try Io.Dir.cwd().createDirPath(io, std.fs.path.dirname(path).?);
+    try Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = try std.json.Stringify.valueAlloc(a, b, .{}) });
+}
 
 const Ctx = struct {
     a: std.mem.Allocator,
@@ -96,16 +186,14 @@ fn bundle(c: Ctx, can_run: bool, app: []const u8, args: []const [:0]const u8) !u
     if (schema.forApp(app_src) != &schema.macos)
         return c.fail(&.{ app, " is not an app of the macOS platform (its platform line): only that platform makes a .app" });
 
-    const app_dir = std.fs.path.dirname(app) orelse ".";
-    const name = o.name orelse try defaultName(c, app);
-    if (nameError(name)) |why| return c.fail(&.{ "the name `", name, "` ", why, "; give --name=NAME" });
-    const id = o.id orelse try defaultId(c.a, name);
-    if (!isBundleId(id)) return c.fail(&.{ "--id=", id, ": a reverse DNS name such as com.example.notes (ASCII letters, digits, `-` and `.`)" });
-    if (!isVersion(o.version)) return c.fail(&.{ "--version=", o.version, ": one to three numbers with dots, such as 1.2.3" });
-    if (!isVersion(o.build)) return c.fail(&.{ "--build=", o.build, ": one to three numbers with dots, such as 42" });
+    if (o.name) |n| if (nameError(n)) |why| return badName(c, n, why);
+    if (o.id) |id| if (!isBundleId(id)) return c.fail(&.{ "--id=", id, ": a reverse DNS name such as com.example.notes (ASCII letters, digits, `-` and `.`)" });
+    if (o.version) |v| if (!isVersion(v)) return c.fail(&.{ "--version=", v, ": one to three numbers with dots, such as 1.2.3" });
+    if (o.build) |v| if (!isVersion(v)) return c.fail(&.{ "--build=", v, ": one to three numbers with dots, such as 42" });
     if (o.@"url-scheme") |s| if (urlscheme.nameError(s)) |why| return c.fail(&.{ "--url-scheme=", s, ": ", why });
     if (o.sign.len == 0) return c.fail(&.{"--sign= names no identity"});
 
+    const app_dir = std.fs.path.dirname(app) orelse ".";
     var icon = o.icon;
     if (icon == null) {
         const beside = try c.join(&.{ app_dir, "assets", "icon.png" });
@@ -116,20 +204,28 @@ fn bundle(c: Ctx, can_run: bool, app: []const u8, args: []const [:0]const u8) !u
         if (!std.mem.startsWith(u8, head, "\x89PNG")) return c.fail(&.{ "the icon ", png, " is not a PNG file" });
     }
 
-    const dest = try std.mem.concat(c.a, u8, &.{ name, ".app" });
-    try checkReplaceable(c, dest);
+    // A `Build.roc` can name the app: then the name is known after the build only. Without one,
+    // a name or a `.app` that cannot be used is refused before the build.
+    const default_name = try defaultName(c, app);
+    const name_known = o.name != null or !c.exists(try c.join(&.{ app_dir, "Build.roc" }));
+    var first_name = o.name orelse default_name;
+    if (name_known) {
+        if (nameError(first_name)) |why| return badName(c, first_name, why);
+        try checkReplaceable(c, try std.mem.concat(c.a, u8, &.{ first_name, ".app" }));
+    } else if (nameError(first_name) != null) first_name = "App";
 
     const cwd = Io.Dir.cwd();
-    const work = try makeWorkDir(c, dest);
+    const first_dest = try std.mem.concat(c.a, u8, &.{ first_name, ".app" });
+    const work = try makeWorkDir(c, first_dest);
     defer cwd.deleteTree(c.io, work) catch {};
-    const top = try c.join(&.{ work, dest });
-    const contents = try c.join(&.{ top, "Contents" });
-    const macos_dir = try c.join(&.{ contents, "MacOS" });
-    const resources = try c.join(&.{ contents, "Resources" });
+    var top = try c.join(&.{ work, first_dest });
+    var macos_dir = try c.join(&.{ top, "Contents", "MacOS" });
     try cwd.createDirPath(c.io, macos_dir);
-    try cwd.createDirPath(c.io, resources);
 
-    const program = try c.join(&.{ macos_dir, name });
+    // The settings of an earlier build are not this build's.
+    const settings_path = try settingsPath(c.a, app);
+    cwd.deleteFile(c.io, settings_path) catch {};
+    var program = try c.join(&.{ macos_dir, first_name });
     try build_argv.append(c.a, try std.mem.concat(c.a, u8, &.{ "--output=", program }));
     var child = try std.process.spawn(c.io, .{ .argv = build_argv.items });
     const term = try child.wait(c.io);
@@ -137,6 +233,31 @@ fn bundle(c: Ctx, can_run: bool, app: []const u8, args: []const [:0]const u8) !u
     // 2 is a build with warnings.
     if (code != 0 and code != 2) return code;
     const bytes = c.read(program, 512 << 20) orelse return c.fail(&.{"boink build made no program"});
+    var settings: Bundle = .{};
+    if (c.read(settings_path, 1 << 20)) |json| settings = std.json.parseFromSliceLeaky(Bundle, c.a, json, .{ .ignore_unknown_fields = true }) catch
+        return c.fail(&.{ "cannot read ", settings_path });
+
+    const name = o.name orelse settings.name orelse default_name;
+    const dest = try std.mem.concat(c.a, u8, &.{ name, ".app" });
+    if (!name_known) {
+        if (nameError(name)) |why| return badName(c, name, why);
+        try checkReplaceable(c, dest);
+    }
+    if (!std.mem.eql(u8, name, first_name)) {
+        try cwd.rename(program, cwd, try c.join(&.{ macos_dir, name }), c.io);
+        const renamed = try c.join(&.{ work, dest });
+        try cwd.rename(top, cwd, renamed, c.io);
+        top = renamed;
+        macos_dir = try c.join(&.{ top, "Contents", "MacOS" });
+        program = try c.join(&.{ macos_dir, name });
+    }
+    const contents = try c.join(&.{ top, "Contents" });
+    const resources = try c.join(&.{ contents, "Resources" });
+    try cwd.createDirPath(c.io, resources);
+
+    const id = o.id orelse settings.id orelse try defaultId(c.a, name);
+    const version = o.version orelse settings.version orelse "1.0";
+    const build_number = o.build orelse settings.build orelse "1";
 
     const assets = try c.join(&.{ app_dir, "assets" });
     if (c.exists(assets)) try copyTree(c, assets, try c.join(&.{ resources, "assets" }), 0);
@@ -145,17 +266,22 @@ fn bundle(c: Ctx, can_run: bool, app: []const u8, args: []const [:0]const u8) !u
     try cwd.writeFile(c.io, .{ .sub_path = try c.join(&.{ contents, "Info.plist" }), .data = try infoPlist(c.a, .{
         .name = name,
         .id = id,
-        .version = o.version,
-        .build = o.build,
+        .version = version,
+        .build = build_number,
         .has_icon = icon != null,
-        .scheme = o.@"url-scheme",
+        .scheme = o.@"url-scheme" orelse settings.url_scheme,
+        .settings = settings,
     }) });
     try sign(c, o.sign, top);
     try replace(c, top, dest, try c.join(&.{ work, "old.app" }));
 
     const signature = if (std.mem.eql(u8, o.sign, "-")) "ad-hoc signature" else o.sign;
-    try Io.File.stdout().writeStreamingAll(c.io, try std.mem.concat(c.a, u8, &.{ "boink: ", dest, " (", id, ", version ", o.version, ", build ", o.build, "; ", signature, ")\n" }));
+    try Io.File.stdout().writeStreamingAll(c.io, try std.mem.concat(c.a, u8, &.{ "boink: ", dest, " (", id, ", version ", version, ", build ", build_number, "; ", signature, ")\n" }));
     return code;
+}
+
+fn badName(c: Ctx, name: []const u8, why: []const u8) error{Reported} {
+    return c.fail(&.{ "the name `", name, "` ", why, "; give --name=NAME" });
 }
 
 /// Whether `x` is an option of `boink bundle` itself, which is then in `o`.
@@ -228,6 +354,60 @@ fn isVersion(text: []const u8) bool {
     return count <= 3;
 }
 
+/// UTF-8 with no control character.
+fn isText(text: []const u8) bool {
+    for (text) |ch| if (ch < 0x20 or ch == 0x7f) return false;
+    return std.unicode.utf8ValidateSlice(text);
+}
+
+fn isCategory(text: []const u8) bool {
+    const prefix = "public.app-category.";
+    if (!std.mem.startsWith(u8, text, prefix) or text.len == prefix.len) return false;
+    for (text[prefix.len..]) |ch| if (!std.ascii.isAlphanumeric(ch) and ch != '-') return false;
+    return true;
+}
+
+/// A language of 2 or 3 letters, then parts of 1 to 8 letters and digits after `-`.
+fn isLanguageTag(tag: []const u8) bool {
+    var parts = std.mem.splitScalar(u8, tag, '-');
+    const language = parts.first();
+    if (language.len < 2 or language.len > 3) return false;
+    for (language) |ch| if (!std.ascii.isAlphabetic(ch)) return false;
+    while (parts.next()) |part| {
+        if (part.len == 0 or part.len > 8) return false;
+        for (part) |ch| if (!std.ascii.isAlphanumeric(ch)) return false;
+    }
+    return true;
+}
+
+/// The UTI of a type of a document type: `audio`, `image`, `video`, or a UTI itself, which has
+/// two or more parts. Null when it is neither.
+fn contentType(text: []const u8) ?[]const u8 {
+    for ([_][2][]const u8{ .{ "audio", "public.audio" }, .{ "image", "public.image" }, .{ "video", "public.movie" } }) |kind| {
+        if (std.mem.eql(u8, text, kind[0])) return kind[1];
+    }
+    // The characters of a UTI are those of a bundle identifier.
+    return if (isBundleId(text)) text else null;
+}
+
+fn isExtension(text: []const u8) bool {
+    if (text.len == 0 or text.len > 31) return false;
+    for (text) |ch| if (!std.ascii.isLower(ch) and !std.ascii.isDigit(ch) and ch != '_' and ch != '-') return false;
+    return true;
+}
+
+/// A DNS name or an IPv4 address: labels of letters, digits and `-`.
+fn isHost(host: []const u8) bool {
+    if (host.len > 253) return false;
+    var labels = std.mem.splitScalar(u8, host, '.');
+    while (labels.next()) |label| {
+        if (label.len == 0 or label.len > 63) return false;
+        if (label[0] == '-' or label[label.len - 1] == '-') return false;
+        for (label) |ch| if (!std.ascii.isAlphanumeric(ch) and ch != '-') return false;
+    }
+    return true;
+}
+
 const Info = struct {
     name: []const u8,
     id: []const u8,
@@ -235,10 +415,12 @@ const Info = struct {
     build: []const u8,
     has_icon: bool,
     scheme: ?[]const u8,
+    /// What `Build.roc` alone sets.
+    settings: Bundle = .{},
 };
 
-/// The keys of `info_plist` of scripts/macos.sh, and `mark`. `id` and `scheme` are checked
-/// by the caller: they need no XML escape.
+/// The keys of `info_plist` of scripts/macos.sh, `mark`, and those of `info.settings`. `id`
+/// and `scheme` are checked by the caller, as are the settings.
 fn infoPlist(a: std.mem.Allocator, info: Info) ![]const u8 {
     var o: std.ArrayList(u8) = .empty;
     try o.appendSlice(a,
@@ -257,22 +439,76 @@ fn infoPlist(a: std.mem.Allocator, info: Info) ![]const u8 {
         .{ "CFBundlePackageType", "APPL" },
         .{ "CFBundleShortVersionString", info.version },
         .{ "CFBundleVersion", info.build },
-        .{ "LSMinimumSystemVersion", "15.0" },
+        .{ "LSMinimumSystemVersion", info.settings.minimum_macos orelse min_macos },
+        .{ "CFBundleDevelopmentRegion", info.settings.language orelse "en" },
+        .{ "CFBundleDisplayName", if (info.settings.name != null) info.name else null },
+        .{ "NSHumanReadableCopyright", info.settings.copyright },
+        .{ "LSApplicationCategoryType", info.settings.category },
     }) |entry| {
         const value = entry[1] orelse continue;
-        for ([_][]const u8{ "\t<key>", entry[0], "</key><string>" }) |part| try o.appendSlice(a, part);
-        for (value) |ch| switch (ch) {
-            '&' => try o.appendSlice(a, "&amp;"),
-            '<' => try o.appendSlice(a, "&lt;"),
-            '>' => try o.appendSlice(a, "&gt;"),
-            else => try o.append(a, ch),
-        };
-        try o.appendSlice(a, "</string>\n");
+        for ([_][]const u8{ "\t<key>", entry[0], "</key>" }) |part| try o.appendSlice(a, part);
+        try appendString(a, &o, value);
+        try o.append(a, '\n');
     }
     try o.appendSlice(a, "\t<key>NSHighResolutionCapable</key><true/>\n\t" ++ mark ++ "<true/>\n");
     if (info.scheme) |s| try o.appendSlice(a, try urlscheme.plist(a, info.id, s));
+    if (!info.settings.dock_icon) try o.appendSlice(a, "\t<key>LSUIElement</key><true/>\n");
+    try appendDocumentTypes(a, &o, info.settings.document_types);
+    try appendPlainHttp(a, &o, info.settings.plain_http);
     try o.appendSlice(a, "</dict>\n</plist>\n");
     return o.items;
+}
+
+/// `<string>` of `value`, with what XML cannot hold escaped.
+fn appendString(a: std.mem.Allocator, o: *std.ArrayList(u8), value: []const u8) !void {
+    try o.appendSlice(a, "<string>");
+    for (value) |ch| switch (ch) {
+        '&' => try o.appendSlice(a, "&amp;"),
+        '<' => try o.appendSlice(a, "&lt;"),
+        '>' => try o.appendSlice(a, "&gt;"),
+        else => try o.append(a, ch),
+    };
+    try o.appendSlice(a, "</string>");
+}
+
+/// `CFBundleDocumentTypes`: a type with UTIs and extensions gives one entry for each.
+fn appendDocumentTypes(a: std.mem.Allocator, o: *std.ArrayList(u8), types: []const DocumentType) !void {
+    if (types.len == 0) return;
+    try o.appendSlice(a, "\t<key>CFBundleDocumentTypes</key>\n\t<array>\n");
+    for (types) |d| {
+        for ([_]struct { []const u8, []const []const u8 }{
+            .{ "LSItemContentTypes", d.types },
+            .{ "CFBundleTypeExtensions", d.extensions },
+        }) |list| {
+            if (list[1].len == 0) continue;
+            try o.appendSlice(a, "\t\t<dict>\n\t\t\t<key>CFBundleTypeName</key>");
+            try appendString(a, o, d.name);
+            for ([_][]const u8{ "\n\t\t\t<key>", list[0], "</key><array>" }) |part| try o.appendSlice(a, part);
+            for (list[1]) |item| try appendString(a, o, contentType(item) orelse item);
+            try o.appendSlice(a, "</array>\n\t\t\t<key>CFBundleTypeRole</key>");
+            try appendString(a, o, d.role);
+            try o.appendSlice(a, "\n\t\t\t<key>LSHandlerRank</key>");
+            try appendString(a, o, d.rank);
+            try o.appendSlice(a, "\n\t\t</dict>\n");
+        }
+    }
+    try o.appendSlice(a, "\t</array>\n");
+}
+
+/// The App Transport Security exceptions that let the app load `http://` from `hosts`.
+fn appendPlainHttp(a: std.mem.Allocator, o: *std.ArrayList(u8), hosts: []const []const u8) !void {
+    if (hosts.len == 0) return;
+    try o.appendSlice(a, "\t<key>NSAppTransportSecurity</key>\n\t<dict>\n\t\t<key>NSExceptionDomains</key>\n\t\t<dict>\n");
+    for (hosts, 0..) |host, k| {
+        // A plist cannot hold a key twice.
+        for (hosts[0..k]) |earlier| {
+            if (std.mem.eql(u8, earlier, host)) break;
+        } else {
+            for ([_][]const u8{ "\t\t\t<key>", host, "</key><dict><key>NSExceptionAllowsInsecureHTTPLoads</key><true/></dict>\n" }) |part|
+                try o.appendSlice(a, part);
+        }
+    }
+    try o.appendSlice(a, "\t\t</dict>\n\t</dict>\n");
 }
 
 /// Fails unless `dest` is free, or a directory that `boink bundle` made.
@@ -423,6 +659,7 @@ test "bundle: Info.plist, plain and with an icon, a scheme and characters that X
         "\t<key>CFBundleShortVersionString</key><string>1.0</string>\n" ++
         "\t<key>CFBundleVersion</key><string>1</string>\n" ++
         "\t<key>LSMinimumSystemVersion</key><string>15.0</string>\n" ++
+        "\t<key>CFBundleDevelopmentRegion</key><string>en</string>\n" ++
         "\t<key>NSHighResolutionCapable</key><true/>\n" ++
         "\t<key>BoinkBundle</key><true/>\n" ++
         "</dict>\n</plist>\n", try infoPlist(a, info));
@@ -433,4 +670,77 @@ test "bundle: Info.plist, plain and with an icon, a scheme and characters that X
     try std.testing.expect(std.mem.indexOf(u8, full, "<key>CFBundleExecutable</key><string>A&amp;&lt;B&gt;</string>") != null);
     try std.testing.expect(std.mem.indexOf(u8, full, "<key>CFBundleIconFile</key><string>AppIcon</string>") != null);
     try std.testing.expect(std.mem.indexOf(u8, full, "<array><string>notes</string></array>") != null);
+}
+
+test "bundle: the values of Build.roc" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const t = std.testing;
+    try t.expect(try bundleProblem(a, .{}) == null);
+    const doc: DocumentType = .{ .name = "T", .types = &.{ "public.plain-text", "video" }, .extensions = &.{"txt"}, .role = "Editor", .rank = "Alternate" };
+    try t.expect(try bundleProblem(a, .{
+        .name = "A & B",
+        .id = "com.example.a",
+        .version = "1.2.3",
+        .build = "7",
+        .copyright = "(c) 2026",
+        .category = "public.app-category.developer-tools",
+        .minimum_macos = "15.4",
+        .language = "zh-Hant-TW",
+        .url_scheme = "notes",
+        .document_types = &.{doc},
+        .plain_http = &.{ "printer.local", "10.0.0.2", "a-b" },
+    }) == null);
+    const many_docs: [17]DocumentType = @splat(doc);
+    const many_hosts: [65][]const u8 = @splat("a.local");
+    for ([_]struct { []const u8, Bundle }{
+        .{ "name", .{ .name = "" } },
+        .{ "id", .{ .id = "notes" } },
+        .{ "version", .{ .version = "v1" } },
+        .{ "version", .{ .build = "" } },
+        .{ "copyright", .{ .copyright = "a\nb" } },
+        .{ "category", .{ .category = "public.app-category." } },
+        .{ "category", .{ .category = "productivity" } },
+        .{ "minimum_macos", .{ .minimum_macos = "14.9" } },
+        .{ "minimum_macos", .{ .minimum_macos = "x" } },
+        .{ "language", .{ .language = "english" } },
+        .{ "language", .{ .language = "pt_BR" } },
+        .{ "url_scheme", .{ .url_scheme = "https" } },
+        .{ "document_types", .{ .document_types = &many_docs } },
+        .{ "document_types", .{ .document_types = &.{.{ .name = "", .extensions = &.{"a"}, .role = "Viewer", .rank = "Owner" }} } },
+        .{ "document_types", .{ .document_types = &.{.{ .name = "E", .role = "Viewer", .rank = "Owner" }} } },
+        .{ "document_types", .{ .document_types = &.{.{ .name = "E", .types = &.{"text"}, .role = "Viewer", .rank = "Owner" }} } },
+        .{ "document_types", .{ .document_types = &.{.{ .name = "E", .extensions = &.{".txt"}, .role = "Viewer", .rank = "Owner" }} } },
+        .{ "plain_http", .{ .plain_http = &many_hosts } },
+        .{ "plain_http", .{ .plain_http = &.{"http://a.local"} } },
+        .{ "plain_http", .{ .plain_http = &.{"a.local:8080"} } },
+        .{ "plain_http", .{ .plain_http = &.{""} } },
+    }) |case| {
+        const p = try bundleProblem(a, case[1]) orelse return error.TestExpectedEqual;
+        try t.expectEqualStrings(case[0], p.call);
+    }
+}
+
+test "bundle: Info.plist of the settings" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const t = std.testing;
+    const plist = try infoPlist(a, .{ .name = "N", .id = "a.b", .version = "1", .build = "1", .has_icon = false, .scheme = null, .settings = .{
+        .copyright = "A <b>",
+        .minimum_macos = "16.0",
+        .dock_icon = false,
+        .document_types = &.{.{ .name = "R&D", .types = &.{"image"}, .role = "Viewer", .rank = "Default" }},
+        .plain_http = &.{ "a.local", "a.local" },
+    } });
+    for ([_][]const u8{
+        "<key>NSHumanReadableCopyright</key><string>A &lt;b&gt;</string>",
+        "<key>LSMinimumSystemVersion</key><string>16.0</string>",
+        "<key>LSUIElement</key><true/>",
+        "<key>CFBundleTypeName</key><string>R&amp;D</string>",
+        "<key>LSItemContentTypes</key><array><string>public.image</string></array>",
+    }) |part| try t.expect(std.mem.indexOf(u8, plist, part) != null);
+    try t.expect(std.mem.indexOf(u8, plist, "CFBundleTypeExtensions") == null);
+    try t.expectEqual(1, std.mem.count(u8, plist, "<key>a.local</key>"));
 }

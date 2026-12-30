@@ -15,7 +15,7 @@ open Notes.app
 | In the bundle | What it is |
 |---|---|
 | `Contents/MacOS/Notes` | The program |
-| `Contents/Info.plist` | The name, the identifier, the versions and the minimum system |
+| `Contents/Info.plist` | The name, the identifier, the versions, the minimum system and the data of [Build.roc](#bundle-data-in-buildroc) |
 | `Contents/Resources/assets/` | A copy of the app's `assets/`, such as images for `<asset-image>` |
 | `Contents/Resources/AppIcon.icns` | The icon, from `assets/icon.png` or `--icon` |
 | `Contents/Frameworks/` | The GPU libraries, only for an app that uses the GPU |
@@ -24,7 +24,7 @@ A program finds its assets in `Contents/Resources/assets`, else in `assets/` bes
 
 ## Options
 
-| Option | Sets | Without it |
+| Option | Sets | Without it and [Build.roc](#bundle-data-in-buildroc) |
 |---|---|---|
 | `--name=NAME` | The name of the `.app` and in the menu bar | The name of the app file, or of its directory for `app.roc` |
 | `--id=ID` | The bundle identifier | `dev.boink.NAME` |
@@ -34,6 +34,51 @@ A program finds its assets in `Contents/Resources/assets`, else in `assets/` bes
 | `--sign=IDENTITY` | The identity of `codesign` | An ad-hoc signature |
 
 The options of `boink build` work too, such as `--opt=size`. `--output` does not.
+
+## Bundle data in Build.roc
+
+The `macos` field of `Build` holds the data of the `.app`, so you do not give it on each command line. A flag of `boink bundle` wins over the value. The lists and `dock_icon` have no flag. The other platforms ignore the field.
+
+```roc Build.roc
+app [build] {
+	pf: platform "../../platforms/plugin/main.roc",
+	plugin: "../../packages/plugin/main.roc",
+}
+
+import plugin.Build
+import plugin.MacBundle
+
+build : Build
+build = Build.{
+	macos: MacBundle.none
+		.name("Notes")
+		.id("com.example.notes")
+		.version("1.2.0", "7")
+		.copyright("(c) 2026 Jane Doe")
+		.category("public.app-category.productivity")
+		.language("en")
+		.url_scheme("notes")
+		.document_types([{ name: "Plain text", types: ["public.plain-text"], extensions: ["txt"], role: Editor, rank: Alternate }])
+		.plain_http(["printer.local"])
+		.dock_icon(Bool.True),
+}
+```
+
+| Call | `Info.plist` key | Rule |
+|---|---|---|
+| `name` | `CFBundleName`, `CFBundleDisplayName`, `CFBundleExecutable` | As `--name` |
+| `id` | `CFBundleIdentifier` | A reverse DNS name |
+| `version(version, build)` | `CFBundleShortVersionString`, `CFBundleVersion` | One to three numbers each |
+| `copyright` | `NSHumanReadableCopyright` | No control characters |
+| `category` | `LSApplicationCategoryType` | `public.app-category.` and a name |
+| `minimum_macos` | `LSMinimumSystemVersion` | `15.0` or later |
+| `language` | `CFBundleDevelopmentRegion` | A BCP 47 tag, `en` by default |
+| `url_scheme` | `CFBundleURLTypes` | As `--url-scheme` |
+| `document_types` | `CFBundleDocumentTypes` | At most 16. A type is a UTI, or `audio`, `image`, `video`. An extension is 1 to 31 of `a-z`, `0-9`, `_`, `-` |
+| `plain_http` | `NSAppTransportSecurity` | At most 64 hosts, with no scheme and no port |
+| `dock_icon(Bool.False)` | `LSUIElement` | No Dock icon and no menu bar |
+
+A value that breaks a rule is the error `MACOS BUNDLE` at its line of `Build.roc`, and no `.app` is made. A document type only declares the type: the app does not yet open a file that Finder gives it. With `--no-plugins` the `Build.roc` is not read.
 
 Give your app its own `--id` before you give it to anybody. macOS keeps the app's storage under this name.
 

@@ -22,6 +22,7 @@
 //!   boink to plugin  {"op":"finish"}
 
 const std = @import("std");
+const macappm = @import("macapp.zig");
 const foldersm = @import("folders.zig");
 const plugin_pathm = @import("plugin_path.zig");
 
@@ -234,6 +235,19 @@ pub const EnvVar = struct { name: []const u8, value: []const u8 };
 pub const apps_op = "apps";
 
 pub const AppsReply = struct { ok: bool, apps: []const []const u8 = &.{} };
+
+/// `macos`: the data of the `.app` of a macOS app (the `macos` of `Build.roc`).
+pub const macos_op = "macos";
+
+/// The reply to `macos` (packages/plugin/MacBundle.roc `parts`): `texts` has the text values that
+/// `Build.roc` sets.
+pub const MacosReply = struct {
+    ok: bool,
+    texts: []const struct { key: []const u8, value: []const u8 } = &.{},
+    documents: []const macappm.DocumentType = &.{},
+    plain_http: []const []const u8 = &.{},
+    dock_icon: bool = true,
+};
 
 /// The directories of an app that a web build must not write into.
 const web_reserved = [_][]const u8{ ".boink", "www", "routes" };

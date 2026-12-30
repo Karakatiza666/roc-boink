@@ -2,10 +2,13 @@
 # `boink bundle` (zig/boink/src/macapp.zig) with stand-ins: a `roc` that writes a fake program
 # to --output, and `sips`, `iconutil` and `codesign` on PATH that log their words.
 # BOINK_BUNDLE_TEST lets the command run off a Mac. What the real tools make of the bundle is
-# checked on a Mac only (scripts/macos-release.sh bundle-cli).
+# checked on a Mac only (scripts/macos-release.sh bundle-cli). The cases of `macos` in Build.roc
+# build the plugin runner with <roc>.
 # Usage: run.sh <boink> <roc> <work dir> (scripts/boink-test.sh runs it from the repo root).
 set -u
 boink=$1 work=$3
+repo=$(cd "$(dirname "$0")/../../.." && pwd)
+export REAL_ROC=$(realpath "$2")
 rm -rf "$work"
 mkdir -p "$work/bin" "$work/proj/assets/icons" "$work/gpu"
 work=$(cd "$work" && pwd)
@@ -14,8 +17,11 @@ fail=0
 bad() { printf 'FAIL %s\n' "$*"; fail=1; }
 
 # FAKE_EXIT: roc's exit. FAKE_PROGRAM: what the program holds; `none`: roc writes no program.
+# A call that builds no app.roc (the plugin runner of a Build.roc) is the real roc's.
 cat > "$work/bin/roc" <<'SH'
 #!/bin/sh
+app=; for a in "$@"; do case $a in app.roc|*/app.roc) app=1 ;; esac; done
+[ "$app" ] || exec "$REAL_ROC" "$@"
 echo "roc $*" >> "$LOG"
 for a in "$@"; do case $a in --output=*) out=${a#--output=} ;; esac; done
 [ "${FAKE_PROGRAM-}" = none ] || { printf '\317\372\355\376 %s' "${FAKE_PROGRAM-}" > "$out"; chmod +x "$out"; }
@@ -52,7 +58,7 @@ ln -s "$work/outside.txt" assets/linked.txt
 # run ARGS...: `boink bundle` with the stand-ins; $got and $status.
 run() {
 	: > "$LOG"
-	got=$(PATH=$work/bin:$PATH BOINK_BUNDLE_TEST=1 timeout 60 "$boink" bundle --roc="$work/bin/roc" "$@" 2>&1)
+	got=$(PATH=$work/bin:$PATH BOINK_BUNDLE_TEST=1 timeout "${RUN_TIMEOUT:-60}" "$boink" bundle --roc="$work/bin/roc" "$@" 2>&1)
 	status=$?
 }
 expect() { # status text what
@@ -86,7 +92,7 @@ same "./Contents
 ./Contents/Resources/assets/linked.txt" "$(tree "$app_dir")" "full: the files of the bundle"
 [ -x "$app_dir/Contents/MacOS/Field & Notes" ] || bad "full: the program is not executable"
 [ ! -L "$app_dir/Contents/Resources/assets/linked.txt" ] && [ "$(cat "$app_dir/Contents/Resources/assets/linked.txt")" = outside ] || bad "full: a linked asset is not a copy"
-want="{'CFBundleExecutable': 'Field & Notes', 'CFBundleIdentifier': 'dev.boink.Field---Notes', 'CFBundleName': 'Field & Notes', 'CFBundleIconFile': 'AppIcon', 'CFBundlePackageType': 'APPL', 'CFBundleShortVersionString': '2.1.0', 'CFBundleVersion': '42', 'LSMinimumSystemVersion': '15.0', 'NSHighResolutionCapable': True, 'BoinkBundle': True, 'CFBundleURLTypes': [{'CFBundleURLName': 'dev.boink.Field---Notes', 'CFBundleURLSchemes': ['notes']}]}"
+want="{'CFBundleExecutable': 'Field & Notes', 'CFBundleIdentifier': 'dev.boink.Field---Notes', 'CFBundleName': 'Field & Notes', 'CFBundleIconFile': 'AppIcon', 'CFBundlePackageType': 'APPL', 'CFBundleShortVersionString': '2.1.0', 'CFBundleVersion': '42', 'LSMinimumSystemVersion': '15.0', 'CFBundleDevelopmentRegion': 'en', 'NSHighResolutionCapable': True, 'BoinkBundle': True, 'CFBundleURLTypes': [{'CFBundleURLName': 'dev.boink.Field---Notes', 'CFBundleURLSchemes': ['notes']}]}"
 same "$want" "$(plist "$app_dir" p)" "full: Info.plist"
 same "icns
 icon_128x128.png
@@ -216,4 +222,78 @@ printf '<script lang="roc">\nModel : {}\n</script>\n<vstack><text>x</text></vsta
 run --name=Tpl --target=macos "$work/tpl/app.roc"
 expect 0 "boink: Tpl.app" templates
 grep -q '^roc build .*/tpl/\.boink/app/app\.roc --output=' "$LOG" || bad "templates: roc's words: $(cat "$LOG")"
+
+# 9. The `macos` of Build.roc, with the real roc for its runner.
+mkdir -p "$work/mac"
+cd "$work/mac" || exit 1
+app "$url" > app.roc
+pf=$(realpath --relative-to="$work/mac" "$repo/platforms/plugin/main.roc")
+api=$(realpath --relative-to="$work/mac" "$repo/packages/plugin/main.roc")
+# build_roc CALLS: a Build.roc whose `macos` is `MacBundle.none` and the CALLS.
+build_roc() {
+	cat > Build.roc <<ROC
+app [build] {
+	pf: platform "$pf",
+	plugin: "$api",
+}
+
+import plugin.Build
+import plugin.MacBundle
+
+build : Build
+build = Build.{
+	macos: MacBundle.none
+		$1,
+}
+ROC
+}
+export RUN_TIMEOUT=580
+
+build_roc '.name("Notes & Co")
+		.id("com.example.notes")
+		.version("1.2.0", "7")
+		.copyright("(c) 2026 <J>")
+		.category("public.app-category.productivity")
+		.minimum_macos("15.2")
+		.language("de")
+		.url_scheme("notes")
+		.document_types([{ name: "Plain text", types: ["public.plain-text"], extensions: ["txt"], role: Editor, rank: Alternate }])
+		.plain_http(["printer.local"])
+		.dock_icon(Bool.False)'
+run
+expect 0 "boink: Notes & Co.app (com.example.notes, version 1.2.0, build 7; ad-hoc signature)" "Build.roc"
+[ -x "Notes & Co.app/Contents/MacOS/Notes & Co" ] || bad "Build.roc: the program has not the name of Build.roc"
+[ "$(tree 'Notes & Co.app' | grep -c MacOS/)" = 1 ] || bad "Build.roc: more than the program in MacOS"
+want="{'CFBundleExecutable': 'Notes & Co', 'CFBundleIdentifier': 'com.example.notes', 'CFBundleName': 'Notes & Co', 'CFBundlePackageType': 'APPL', 'CFBundleShortVersionString': '1.2.0', 'CFBundleVersion': '7', 'LSMinimumSystemVersion': '15.2', 'CFBundleDevelopmentRegion': 'de', 'CFBundleDisplayName': 'Notes & Co', 'NSHumanReadableCopyright': '(c) 2026 <J>', 'LSApplicationCategoryType': 'public.app-category.productivity', 'NSHighResolutionCapable': True, 'BoinkBundle': True, 'CFBundleURLTypes': [{'CFBundleURLName': 'com.example.notes', 'CFBundleURLSchemes': ['notes']}], 'LSUIElement': True, 'CFBundleDocumentTypes': [{'CFBundleTypeName': 'Plain text', 'LSItemContentTypes': ['public.plain-text'], 'CFBundleTypeRole': 'Editor', 'LSHandlerRank': 'Alternate'}, {'CFBundleTypeName': 'Plain text', 'CFBundleTypeExtensions': ['txt'], 'CFBundleTypeRole': 'Editor', 'LSHandlerRank': 'Alternate'}], 'NSAppTransportSecurity': {'NSExceptionDomains': {'printer.local': {'NSExceptionAllowsInsecureHTTPLoads': True}}}}"
+same "$want" "$(plist 'Notes & Co.app' p)" "Build.roc: Info.plist"
+no_partial "Build.roc"
+
+# The flags win, and the lists stay.
+run --name=Flags --id=com.example.flags --version=3 --build=4 --url-scheme=flags
+expect 0 "boink: Flags.app (com.example.flags, version 3, build 4;" "the flags win"
+[ -x Flags.app/Contents/MacOS/Flags ] || bad "the flags win: the program"
+same "Flags com.example.flags 3 4 ['flags'] True" "$(plist Flags.app '" ".join(str(x) for x in (p["CFBundleName"], p["CFBundleIdentifier"], p["CFBundleShortVersionString"], p["CFBundleVersion"], p["CFBundleURLTypes"][0]["CFBundleURLSchemes"], p["LSUIElement"]))')" "the flags win: Info.plist"
+
+# What boink bundle did not make stays, also when Build.roc names it.
+mv "Notes & Co.app" made.app && mkdir -p "Notes & Co.app" && echo keep > "Notes & Co.app/file"
+run
+expect 2 "Notes & Co.app exists and boink bundle did not make it" "an existing Build.roc name"
+[ "$(cat 'Notes & Co.app/file')" = keep ] || bad "an existing Build.roc name changed"
+no_partial "an existing Build.roc name"
+rm -rf "Notes & Co.app" made.app
+
+# A value that cannot be used stops the build, at its line.
+build_roc '.name("Notes")
+		.id("notes")'
+run
+expect 1 "MACOS BUNDLE" "a bad id"
+expect 1 "The identifier \`notes\` is not a reverse DNS name" "a bad id"
+expect 1 "Build.roc:13:" "a bad id"
+[ ! -e Notes.app ] || bad "a bad id: Notes.app was written"
+
+# The values of an earlier build do not stay.
+rm Build.roc
+run
+expect 0 "boink: Mac.app (dev.boink.Mac, version 1.0, build 1;" "Build.roc is gone"
+unset RUN_TIMEOUT
 exit $fail

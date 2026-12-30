@@ -48,6 +48,7 @@ platform ""
 
 import plugin.BoinkPlugin exposing [Diag, Env, Input, Opt, Output, Started, Use]
 import plugin.Build
+import plugin.MacBundle
 import plugin.Npm
 import plugin.Server
 import plugin.Web
@@ -73,7 +74,7 @@ UpdateRequest : { plugin : Str, paths : List(Str) }
 ## The requests that not every version of this platform knows. The reply to `configure` lists
 ## them, and boink sends no such request that is not in the list.
 ops : List(Str)
-ops = ["npm", "server", "apps"]
+ops = ["npm", "server", "apps", "macos"]
 
 ## A plugin as the reply to `configure` lists it. An `Exe` entry also has its file, its
 ## pinned `sha256` and its options as a JSON object (text); boink runs it itself.
@@ -105,6 +106,7 @@ main_for_host! = |_version| {
 				Ok({ op: "npm" }) => Host.write_line!(npm_reply(build.npm))
 				Ok({ op: "server" }) => Host.write_line!(server_reply(build.server))
 				Ok({ op: "apps" }) => Host.write_line!(apps_reply(build.apps))
+				Ok({ op: "macos" }) => Host.write_line!(macos_reply(build.macos))
 				Ok({ op: "finish" }) => {
 					Host.write_line!(Encoding.Json.to_str({ ok: Bool.True }))
 					$done = Bool.True
@@ -154,6 +156,15 @@ apps_reply : List(Str) -> Str
 apps_reply = |apps| Encoding.Json.to_str({ ok: Bool.True, apps })
 
 expect apps_reply(["a/app.roc"]) == "{\"apps\":[\"a/app.roc\"],\"ok\":true}"
+
+## The reply line of `macos`: the `.app` data of the app's `Build.roc` (`MacBundle`).
+macos_reply : MacBundle -> Str
+macos_reply = |m| {
+	p = m.parts()
+	Encoding.Json.to_str({ ok: Bool.True, texts: p.texts, documents: p.documents, plain_http: p.plain_http, dock_icon: p.dock_icon })
+}
+
+expect macos_reply(MacBundle.none.name("A")) == "{\"dock_icon\":true,\"documents\":[],\"ok\":true,\"plain_http\":[],\"texts\":[{\"key\":\"name\",\"value\":\"A\"}]}"
 
 ## `configure` of every plugin of the list, in order: the reply, and the started plugins.
 ## The first plugin whose `configure` fails stops it.

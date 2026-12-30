@@ -3500,6 +3500,7 @@ Each field of `Build` is optional:
 | `web` | What a web build writes ([below](#what-a-web-build-writes)) | `Web.site("dist")` |
 | `server` | The server program of the app ([below](#the-server-and-the-apps-of-a-project)) | none |
 | `apps` | The app files of a project ([below](#the-server-and-the-apps-of-a-project)) | none |
+| `macos` | The data of the `.app` of a macOS app (`plugin.MacBundle`, [Bundle data](/docs/macos/bundle)) | `MacBundle.none` |
 
 `Build.roc` can also name the plugin platform and the `BoinkPlugin` package by their release URLs, `roc-boink-plugin` and `roc-boink-plugin-api` in the release's `urls.txt`. A plugin package then names the same `roc-boink-plugin-api` URL.
 

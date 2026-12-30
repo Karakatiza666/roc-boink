@@ -16,6 +16,7 @@
 - The warning PACKAGE BOINK: a package's `package.toml` asks for a later boink (`boink = "<version>"`).
 ### Added
 
+- `Build.roc` has the field `macos` (the module `plugin.MacBundle`): name, identifier, versions, copyright, category, minimum macOS, language, URL scheme, document types, plain HTTP hosts and no Dock icon for the `.app` of `boink bundle`, with the error MACOS BUNDLE. The flags of `boink bundle` win. `Info.plist` now also has `CFBundleDevelopmentRegion`. [Bundle](site/content/macos/bundle.md#bundle-data-in-buildroc).
 - `Build.roc` has the fields `server` (the module `plugin.Server`: `Server.roc`, `.answers`, `.env`, `.output`) and `apps`, with the errors SERVER FILE, SERVER PATH and PROJECT APP. boink reads and checks them; no command uses them in this change. [GUIDE](docs/GUIDE.md#the-server-and-the-apps-of-a-project).
 ### macOS
 

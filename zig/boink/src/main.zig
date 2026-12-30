@@ -2242,6 +2242,8 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     defer loaded.finish();
     ctx.plugins = loaded.plugins;
     setBuild(ctx, loaded);
+    // What `boink bundle` reads after its build.
+    if (loaded.macos) |m| if (std.mem.eql(u8, sub, "build")) try macappm.writeSettings(ctx.a, ctx.io, app, m);
     if (!no_plugins and !try npmm.prepare(ctx.a, ctx.io, &ctx.err, .{ .app_dir = app_dir, .wanted = loaded.npm, .env = ctx.env, .locked = locked, .remind = ctx.site != null and !dev_keep })) return 1;
     const site = ctx.site != null;
     if (ctx.site) |plan| if (ctx.web.exports) {

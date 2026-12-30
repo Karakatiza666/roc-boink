@@ -1,7 +1,7 @@
 //! The plugin runner (PL1 P8, P9): an app's `Build.roc` is a Roc app on the boink plugin
 //! platform (platforms/plugin) whose one export is `build : Build` (`plugins` and `web`). boink builds it
 //! with roc into the runner, starts the runner once per run, and speaks the protocol of
-//! plugin.zig with it: `configure` once, `web`, `npm`, `server` and `apps` once, then
+//! plugin.zig with it: `configure` once, `web`, `npm`, `server`, `apps` and `macos` once, then
 //! `transform` per claimed file, then `finish`.
 //!
 //! The runner is cached by a key (`key`): the bytes of `Build.roc`, the roc version, the
@@ -31,6 +31,7 @@
 //! | a reply that is not a reply                | `PLUGIN RUNNER` at the input file               |
 //! | a `Web` with an unusable path or base      | `WEB PATH`, `WEB BASE` at the `web` of Build.roc |
 //! | an unusable `server` or `apps` (project.zig) | `SERVER FILE`, `SERVER PATH`, `PROJECT APP` at that field |
+//! | an unusable `macos` (macapp.zig)           | `MACOS BUNDLE` at its builder call             |
 //! | `.export` with `Web.single` or `urls(Hash)` | `EXPORT SITE` there                           |
 //! | an `origin` of `.export` that is not one    | `WEB ORIGIN` there                              |
 
@@ -47,6 +48,7 @@ const plugin_pathm = @import("plugin_path.zig");
 const stagem = @import("stage.zig");
 const npmm = @import("npm.zig");
 const projectm = @import("project.zig");
+const macappm = @import("macapp.zig");
 
 /// The limits of one request (design 3.6): the time until the reply line, and its size.
 /// `BOINK_PLUGIN_TIMEOUT_MS` sets the time (the tests use a short one).
@@ -644,6 +646,8 @@ pub const Loaded = struct {
     server: ?projectm.Server = null,
     /// The app files of a project (`Build.roc`'s `apps`), from the app directory.
     apps: []const []const u8 = &.{},
+    /// The `.app` data (`Build.roc`'s `macos`), for an app of the macOS platform only.
+    macos: ?macappm.Bundle = null,
 
     /// `finish` to the runner and to each Exe plugin.
     pub fn finish(l: Loaded) void {
@@ -704,8 +708,8 @@ pub fn load(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options) !
         r.finish();
         return null;
     };
-    // A platform of an older release has no field `npm`, `server` or `apps`, and does not
-    // list the request.
+    // A platform of an older release has no field `npm`, `server`, `apps` or `macos`, and
+    // does not list the request.
     const npm = if (lists(c.ops, npmm.op)) try loadNpm(a, r, what) orelse {
         r.finish();
         return null;
@@ -718,9 +722,13 @@ pub fn load(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options) !
         r.finish();
         return null;
     } else &.{};
+    const macos = if (std.mem.eql(u8, o.schema, "macos") and lists(c.ops, pluginm.macos_op)) try loadMacos(a, r, what) orelse {
+        r.finish();
+        return null;
+    } else null;
     var list: std.ArrayList(pluginm.Transformer) = .empty;
     var exes: std.ArrayList(*Runner) = .empty;
-    var loaded: Loaded = .{ .runner = r, .plugins = &.{}, .web = web, .npm = npm, .server = server, .apps = apps };
+    var loaded: Loaded = .{ .runner = r, .plugins = &.{}, .web = web, .npm = npm, .server = server, .apps = apps, .macos = macos };
     for (c.plugins) |info| {
         if (std.mem.eql(u8, info.kind, "builtin")) {
             var d: diagm.Diag = .{ .gpa = a, .file = build_path, .src = build_src };
@@ -865,6 +873,30 @@ fn loadApps(a: std.mem.Allocator, io: Io, r: *Runner, app_dir: []const u8, asked
         return null;
     };
     return got.apps;
+}
+
+/// The `macos` of `Build.roc`, checked (`MACOS BUNDLE`). Null after a message.
+fn loadMacos(a: std.mem.Allocator, r: *Runner, asked: What) !?macappm.Bundle {
+    const what: What = .{ .hook = pluginm.macos_op, .file = asked.file, .src = asked.src };
+    const got = try askValue(pluginm.MacosReply, a, r, what) orelse return null;
+    var bundle: macappm.Bundle = .{ .document_types = got.documents, .plain_http = got.plain_http, .dock_icon = got.dock_icon };
+    for (got.texts) |t| inline for (macappm.Bundle.text_fields) |field| {
+        if (std.mem.eql(u8, t.key, field)) @field(bundle, field) = t.value;
+    };
+    if (try macappm.bundleProblem(a, bundle)) |p| {
+        try tellAt(a, r.err, what, callAt(what.src, p.call), "MACOS BUNDLE", p.text);
+        return null;
+    }
+    return bundle;
+}
+
+/// The place of the builder call `.name(` of `macos` for a message: the first after the field
+/// `macos:`, else the first of the file, else the field.
+fn callAt(src: []const u8, name: []const u8) usize {
+    var buf: [32]u8 = undefined;
+    const call = std.fmt.bufPrint(&buf, ".{s}(", .{name}) catch unreachable;
+    const field = fieldAt(src, "macos:");
+    return std.mem.indexOfPos(u8, src, field, call) orelse std.mem.indexOf(u8, src, call) orelse field;
 }
 
 /// Add the message `text` at `at` of the file of `what`.
@@ -1324,6 +1356,14 @@ test "fieldAt: the line of the field, else build =" {
     const one = "app [build] {}\nbuild = Build.{ apps: [] }\n";
     try std.testing.expectEqual(std.mem.indexOf(u8, one, "apps:").?, fieldAt(one, "apps:"));
     try std.testing.expectEqual(std.mem.indexOf(u8, one, "build =").?, fieldAt(one, "server:"));
+}
+
+test "loadMacos: callAt is the builder call of macos, else the field" {
+    const src = "app [build] {}\nother = Server.none.id(\"x\")\nbuild = Build.{\n\tmacos: MacBundle.none\n\t\t.id(\"notes\"),\n}\n";
+    try std.testing.expectEqual(std.mem.lastIndexOf(u8, src, ".id(").?, callAt(src, "id"));
+    try std.testing.expectEqual(std.mem.indexOf(u8, src, "macos:").?, callAt(src, "name"));
+    const apart = "bundle = MacBundle.none.name(\"\")\nbuild = Build.{ macos: bundle }\n";
+    try std.testing.expectEqual(std.mem.indexOf(u8, apart, ".name(").?, callAt(apart, "name"));
 }
 
 test "webAt: the line of the web field, else build =" {

@@ -1,4 +1,5 @@
 import BoinkPlugin
+import MacBundle
 import Npm
 import Server
 import Web
@@ -15,6 +16,8 @@ import Web
 ## `server`: the server program of the app (`Server`), and `apps`: the app files of a project of many
 ## apps. Both need boink 0.0.10 or later.
 ##
+## `macos`: the data of the `.app` of a macOS app (`MacBundle`).
+##
 ## ```roc
 ## build : Build
 ## build = Build.{
@@ -28,4 +31,5 @@ Build := {
 	web : Web ?? Web.site("dist"),
 	server : Server ?? Server.none,
 	apps : List(Str) ?? [],
+	macos : MacBundle ?? MacBundle.none,
 }
