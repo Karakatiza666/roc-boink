@@ -319,8 +319,8 @@ extension Host {
     static func paintOnly(_ name: String) -> Bool {
         switch name {
         case "fill", "border", "radius", "color": return true
-        // A name is not drawn at all.
-        case "aria-label": return true
+        // A name or a tooltip is not drawn at all.
+        case "aria-label", "tooltip": return true
         // The invalid look is a border and a flag (FM11).
         case "invalid": return true
         // A drawing surface's scene and look redraw it alone (Drawing.swift).
@@ -347,6 +347,9 @@ extension Host {
         // `invalid` is the error state of a field after a failed check.
         case (let view?, "id"):
             view.setAccessibilityIdentifier(value)
+        // MS-T1: the hover tip of any element; an empty one is none.
+        case (let view?, "tooltip"):
+            view.toolTip = value.flatMap { $0.isEmpty ? nil : $0 }
         case (let view?, "invalid"):
             setInvalid(view, value == "true")
         case (let view?, "squeeze"):

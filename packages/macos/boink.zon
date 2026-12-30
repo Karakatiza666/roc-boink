@@ -88,7 +88,7 @@
         .{ .name = "drop-zone", .attrs = .{ "padding", "types" }, .doc = "a dashed outline around one child that takes dropped files; sends files" },
     },
     // The frame: every element (upstream `frame_attrs`).
-    .attributes = .{ "width", "height", "squeeze", "id" },
+    .attributes = .{ "width", "height", "squeeze", "id", "tooltip" },
     // Hole kinds of a plain attribute with an expression: any attribute 11, a live value 12.
     // No flag: `checked` and `enabled` are the words `true` and `false` (typed below).
     .holes = .{ .attr = 11, .live = 12, .flag = 13 },

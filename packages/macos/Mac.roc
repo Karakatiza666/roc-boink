@@ -679,6 +679,10 @@ Mac :: [].{
 	squeeze : Mac.Squeeze -> Mac.Prop(s, w)
 	squeeze = |q| Mac.Prop.static("squeeze", Mac.squeeze_word(q))
 
+	## The hover tip of the element (`toolTip`); `""` is none.
+	tooltip : Str -> Mac.Prop(s, w)
+	tooltip = |t| Mac.Prop.static("tooltip", t)
+
 	# --- Props: stacks and surfaces ---
 
 	spacing : U32 -> Mac.Prop(s, w) where [w.accepts_spacing : w -> {}]
