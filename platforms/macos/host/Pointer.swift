@@ -503,8 +503,11 @@ extension Host {
             guard let self else { return event }
             return self.pointerEvent(event)
         }
-        resignObserver = NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: nil) { [weak self] _ in
-            self?.windowResigned()
+        // The main window's resign: the main window is the implicit one until a `<window>` mounts
+        // (Windows.swift), so the observer takes every window's and keeps the main window's.
+        resignObserver = NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: nil, queue: nil) { [weak self] note in
+            guard let self, (note.object as? NSWindow) === self.window else { return }
+            self.windowResigned()
         }
     }
 

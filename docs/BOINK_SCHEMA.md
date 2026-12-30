@@ -1255,6 +1255,7 @@ The check is in the pre-pass of gen (`checkMods`), before other checks of the it
 | `typed` | 37 entries: every look attribute with its `Mac.*_word` encoder (module `macos.Mac`) and the words of its grammar; `spacing`, `radius`, `opening-height` are `U32`, `min` and `max` `I64`; `choices` a `List(Str)`; `submit` and `indeterminate` take no value (word `""`) |
 | Tag entries | `align` on `vstack` and `form`: `Mac.HorizontalAlign`; on `hstack` and `row`: `Mac.VerticalAlign`. `bezel` on `button`: `Mac.Bezel`; on `text-field`: `Mac.FieldBezel`. M19: `horizontal` and `vertical` on `overlay`: `Mac.HorizontalAlign`, `Mac.OverlayVertical` |
 | `secure`, `autofill` | on `text-field`: `secure` with no value is an `NSSecureTextField`; `secure={Bool}` is a word `true` or `false`, and the host swaps the field's kind (`platforms/macos/host/Fields.swift`). `autofill` is `Mac.autofill_word` of a `Mac.Autofill` and sets the field's `contentType`. Golden `tests/boink/target_macos_controls` |
+| `window` (MS-W1) | `size`, `min-size`, `max-size`: `Mac.size_word` of a `Mac.Size`; `position`: `Mac.window_position_word`; `title-bar`: `Mac.title_bar_word`; `state`: `Mac.window_state_word`; `resizable`, `visible`, `edited`: `Bool`. `title`, `subtitle` and `remember` are text. Events `close` (`Mac.close_reason`, `Mac.CloseReason`), `activate` (`Bool`), `state` (`Mac.window_state`, `Mac.WindowState`). `width`, `height` and `squeeze` on it are REFUSED ATTRIBUTE in any form (`any_value`). It goes only at the root (`nest`); several windows at the root go in the implicit `app` element (`roots`, 31) |
 | Drawing (M19) | `scene` is `Mac.scene_word` of a `List(Mac.Mark)` (upstream's marks, one a line), `space` `Mac.space_word`, `pacing` `Mac.pacing_word`, `trail` `Mac.trail_word`, `background` `Mac.color_word`, `reset` `U64`, `shader-params` `Mac.params_word` of `List((Str, Mac.Number))`; `shader-warp` and `shader-composite` are text (upstream's one `shader` prop is three attributes here). Golden `tests/boink/target_macos_surface` |
 
 Not typed: `value` (a live value, or the text of a `progress` value), `title`, `placeholder`, `symbol`, `asset`, `aria-label`: text.
@@ -1700,3 +1701,27 @@ The check reads the template as follows.
 
 A parent that is not known breaks no `parents` or `kids` rule. Only the root nodes of a component are checked at its use: a `not_within` rule does not see an element deeper in a component.
 
+## 31. Several root nodes: schema field `roots`
+
+A template has one root node, or one block (version 1). A frontend whose app holds several top-level elements says which ones in `roots`. Then a template can have several root nodes, when each element among them, seen through blocks, is one of `tags` or a `<boink:...>` node. boink lowers them as the children of one element `tag`, which has no view. A template cannot write `tag`: it is not an element of the schema.
+
+```zig
+.roots = .{ .tag = "app", .tags = .{"window"}, .doc = "Only top-level elements (windows) can be root nodes beside each other." },
+```
+
+| Field | Meaning |
+|---|---|
+| `tag` | The implicit element that holds the root nodes. It must not be an element of the schema |
+| `tags` | The top-level elements. In a closed schema, each must be an element |
+| `doc` | One sentence with its period, for the message |
+
+| Template | Result |
+|---|---|
+| One root node | As before: no implicit element |
+| Several root nodes, each a top-level element, a block of them or a `<boink:...>` node | One `tag` element with the root nodes as its children |
+| Several root nodes and another element, text or a text hole among them | ONE ROOT at that node, with `doc` and the top-level elements |
+| A component or a route file with several root nodes | ONE ROOT, as before |
+
+The macOS schema has `roots` with `tag` `app` and `tags` `window` (design 0010 mac-shell 3.7). A later step adds `menu-bar`, `status-item` and `dock-tile` to `tags`.
+
+A `refused_attrs` entry with `any_value = true` refuses the attribute also with a hole value (`<window width={...}>`).

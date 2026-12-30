@@ -86,6 +86,17 @@
         // `Ctx.read_file!` and the rest). `types` is a comma-separated list of extensions.
         .{ .name = "file-button", .attrs = .{ "enabled", "icon", "size", "multiple", "types", "aria-label" }, .doc = "an NSButton titled by its text that opens an NSOpenPanel; sends files" },
         .{ .name = "drop-zone", .attrs = .{ "padding", "types" }, .doc = "a dashed outline around one child that takes dropped files; sends files" },
+        // MS-W1 (design 0010 mac-shell 3.7): a window while it is mounted. Its children are its
+        // content, a vertical stack. An app with no `window` has the one implicit window.
+        .{ .name = "window", .attrs = .{ "title", "subtitle", "size", "min-size", "max-size", "position", "remember", "resizable", "title-bar", "background", "state", "visible", "edited" }, .doc = "an NSWindow while it is mounted; its children are its content (a vertical stack); sends close, activate and state" },
+    },
+    // MS-W1: the top-level elements of an app (docs/BOINK_SCHEMA.md 31). A template with several
+    // root nodes, each a window or a `<boink:...>` node, has them in the implicit `app`
+    // element, which has no view.
+    .roots = .{ .tag = "app", .tags = .{"window"}, .doc = "Only top-level elements (windows) can be root nodes beside each other." },
+    // MS-N1: where the elements go (docs/BOINK_SCHEMA.md 30).
+    .nest = .{
+        .{ .tag = "window", .parents = .{}, .doc = "A window is a top-level element of the app, not a view in a window." },
     },
     // The frame: every element (upstream `frame_attrs`).
     .attributes = .{ "width", "height", "squeeze", "id", "tooltip" },
@@ -103,7 +114,7 @@
     },
     // `on<event>`: the events that the host sends (upstream docs/architecture.adoc, "the
     // host"); `key` is the shortcut event of C4.
-    .events = .{ "click", "input", "change", "blur", "submit", "select", "hover", "key", "shader", "files", "pointerdown", "pointerup", "pointermove", "pointercancel", "auxclick", "contextmenu", "wheel", "lock" },
+    .events = .{ "click", "input", "change", "blur", "submit", "select", "hover", "key", "shader", "files", "pointerdown", "pointerup", "pointermove", "pointercancel", "auxclick", "contextmenu", "wheel", "lock", "close", "activate", "state" },
     // EV5 (G1): on a value control the event that is its value change has no handler: the
     // error VALUE EVENT. AppKit sends `click` only from a button's action; the other controls
     // send `input` or `change`, so an `onclick` on them compiles and never runs.
@@ -114,6 +125,7 @@
         .{ .tag = "segmented", .events = .{"click"}, .doc = "`onclick` on a `<segmented>` is never sent (AppKit sends `click` only from a button): it sends `change`. Read the value with `bind:value` or `onchange={|v| ...}`; a click handler on the row around it runs after the change." },
         .{ .tag = "text-field", .events = .{"click"}, .doc = "`onclick` on a `<text-field>` is never sent (AppKit sends `click` only from a button): it sends `input`. Read the value with `bind:value` or `oninput={|v| ...}`; a click handler on the row around it runs after the change." },
         .{ .tag = "text-area", .events = .{"click"}, .doc = "`onclick` on a `<text-area>` is never sent (AppKit sends `click` only from a button): it sends `input`. Read the value with `bind:value` or `oninput={|v| ...}`; a click handler on the row around it runs after the change." },
+        .{ .tag = "window", .events = .{"click"}, .doc = "`onclick` on a `<window>` is never sent: a window is not a control. Put the handler on a button in it; a window sends `onclose`, `onactivate` and `onstate`." },
     },
     // EV5: the typed events, as html's (`import core.Input`): the pointer events and clicks are an
     // `Input.PointerEvent`, the wheel an `Input.WheelEvent`, `hover` and `lock` a `Bool`. An
@@ -238,6 +250,30 @@
             .value = "{ev} == \"enter\"",
             .value_type = "Bool",
             .doc = "true when the mouse or a pen enters the element, false when it leaves (the host sends `enter` and `leave`)",
+        },
+        // MS-W1: the events of a `window`.
+        .{
+            .events = .{"close"},
+            .tag = "window",
+            .value = "Mac.close_reason({ev})",
+            .value_type = "Mac.CloseReason",
+            .import = "import macos.Mac",
+            .doc = "the user asks to close the window: `Close` (the close button, Mod+W, File > Close Window) or `Quit`; the window stays until the app unmounts it",
+        },
+        .{
+            .events = .{"activate"},
+            .tag = "window",
+            .value = "{ev} == \"true\"",
+            .value_type = "Bool",
+            .doc = "true when the window becomes the main window, false when it stops being it",
+        },
+        .{
+            .events = .{"state"},
+            .tag = "window",
+            .value = "Mac.window_state({ev})",
+            .value_type = "Mac.WindowState",
+            .import = "import macos.Mac",
+            .doc = "the window's state at its mount, then each change by the user: `Normal`, `Minimized`, `Zoomed`, `FullScreen`",
         },
         .{
             .events = .{"lock"},
@@ -408,6 +444,10 @@
     // `pose` is the mobile attribute for the drawn state (docs/MOBILE_ANIMATION_DESIGN.md 5.1): `*` is every element.
     .refused_attrs = .{
         .{ .tag = "*", .attr = "pose", .doc = "the macOS target has no state animation. Use `in:` and `out:` on an `{#if}`." },
+        // MS-W1: a window has its own size attributes, in any form.
+        .{ .tag = "window", .attr = "width", .any_value = true, .doc = "a window is sized by `size`, `min-size` and `max-size` (a `Mac.Size`), not by the frame of a view. Use `size={{ width: 520, height: 640 }}`." },
+        .{ .tag = "window", .attr = "height", .any_value = true, .doc = "a window is sized by `size`, `min-size` and `max-size` (a `Mac.Size`), not by the frame of a view. Use `size={{ width: 520, height: 640 }}`." },
+        .{ .tag = "window", .attr = "squeeze", .any_value = true, .doc = "a window is not in a stack, so nothing squeezes it. Give it `min-size` instead." },
     },
     .refused = .{
         // `.effectGap` opens a gap for a row that comes: a removal has no gap.
@@ -488,6 +528,17 @@
         .{ .name = "shader-params", .value = "Mac.params_word({value})", .module = "macos.Mac", .doc = "List((Str, Mac.Number)): the numbers the shader stages read as p.NAME" },
         .{ .name = "horizontal", .tag = "overlay", .value = "Mac.horizontal_align_word({value})", .module = "macos.Mac", .words = .{ "leading", "center", "trailing", "fill" }, .doc = "Mac.HorizontalAlign: Leading, Center, Trailing, Fill" },
         .{ .name = "vertical", .tag = "overlay", .value = "Mac.overlay_vertical_word({value})", .module = "macos.Mac", .words = .{ "top", "center", "bottom", "fill" }, .doc = "Mac.OverlayVertical: Top, Center, Bottom, Fill" },
+        // MS-W1: a window's attributes (`title` and `subtitle` are text, `remember` is the frame's
+        // autosave name, read at the mount).
+        .{ .name = "size", .tag = "window", .value = "Mac.size_word({value})", .module = "macos.Mac", .doc = "Mac.Size: { width, height }, points: the content size the window opens at" },
+        .{ .name = "min-size", .tag = "window", .value = "Mac.size_word({value})", .module = "macos.Mac", .doc = "Mac.Size: { width, height }, points: the smallest content size the user can give the window" },
+        .{ .name = "max-size", .tag = "window", .value = "Mac.size_word({value})", .module = "macos.Mac", .doc = "Mac.Size: { width, height }, points: the largest content size the user can give the window" },
+        .{ .name = "position", .tag = "window", .value = "Mac.window_position_word({value})", .module = "macos.Mac", .words = .{ "system", "centered" }, .doc = "Mac.WindowPosition: System, Centered, At({ x, y }) (points from the main screen's top-left, y down)" },
+        .{ .name = "resizable", .tag = "window", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool: the user can resize and zoom the window (true)" },
+        .{ .name = "title-bar", .tag = "window", .value = "Mac.title_bar_word({value})", .module = "macos.Mac", .words = .{ "standard", "transparent", "over-content" }, .doc = "Mac.TitleBar: Standard, Transparent, OverContent (the content runs under the title bar)" },
+        .{ .name = "state", .tag = "window", .value = "Mac.window_state_word({value})", .module = "macos.Mac", .words = .{ "normal", "minimized", "zoomed", "full-screen" }, .doc = "Mac.WindowState: Normal, Minimized, Zoomed, FullScreen: the state the window opens in, read at the mount" },
+        .{ .name = "visible", .tag = "window", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool: false hides the window, which stays mounted (true)" },
+        .{ .name = "edited", .tag = "window", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool: the edited dot in the close button" },
         // C4: the shortcuts of a `shortcut` element (docs/BOINK_SCHEMA.md 21.2).
         .{ .name = "keys", .value = "Mac.keys_word({value})", .module = "macos.Mac", .doc = "List(Mac.Shortcut): Cmd(N), CmdShift(Z), Plain(Escape), With([Control, Option], K)" },
     },

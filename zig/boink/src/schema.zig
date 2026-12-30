@@ -365,8 +365,9 @@ pub const RefusedSub = struct { kind: []const u8, doc: []const u8 };
 
 /// NV1b: a literal attribute that the target's host cannot show. `over` null: the attribute
 /// as a flag or with any literal value (`multiple`); else a literal whole number over `over`
-/// (`size` over 1). A hole value is the runtime's, not checked. `doc` is the reason.
-pub const RefusedAttr = struct { tag: []const u8, attr: []const u8, over: ?u32 = null, doc: []const u8 };
+/// (`size` over 1). A hole value is the runtime's, not checked, unless `any_value` (an
+/// attribute the element never takes, as `width` on a macOS `window`). `doc` is the reason.
+pub const RefusedAttr = struct { tag: []const u8, attr: []const u8, over: ?u32 = null, any_value: bool = false, doc: []const u8 };
 
 /// A directive prefix that another target has and this one refuses on purpose: the error
 /// REFUSED DIRECTIVE at the attribute's name, with `doc` as its reason. Not offered in completion.
@@ -510,6 +511,17 @@ pub const Lowering = enum { ops, view };
 /// attributes as markup (`style="display: contents"`), which lays out its children as if it
 /// were not there.
 pub const Group = struct { tag: []const u8 = "", attrs: []const u8 = "" };
+
+/// The top-level elements of a frontend whose app holds several of them (macOS: windows;
+/// docs/BOINK_SCHEMA.md 31). A template may have several root nodes when each element among
+/// them, seen through blocks, is one of `tags` or a `<boink:...>` node; boink puts them in
+/// one element `tag`, which is not an element of the schema (a template cannot write it).
+pub const Roots = struct {
+    tag: []const u8,
+    tags: []const []const u8,
+    /// What the several roots are, for the ONE ROOT message: a sentence with its period.
+    doc: []const u8,
+};
 
 /// FM3: the wiring of a form's binds (docs/BOINK_SCHEMA.md 27): for a `bind:` into
 /// `F.draft.<rest>` of a field declared `Form(...)`, boink writes the key `<rest>` and, in the
@@ -798,6 +810,9 @@ pub const Schema = struct {
     /// of the generated router template (`Routes.boink`), which holds the port, the guard
     /// effect and the root layout. The frontend's own.
     group: Group = .{},
+    /// The several root nodes of an app template (`Roots`); null: one root node only. The
+    /// frontend's own.
+    roots: ?Roots = null,
     /// NV4: the route scan makes the stack form of the router (docs/MOBILE_NAVIGATION_DESIGN.md 3.1):
     /// the open pages are the `screen` children of a `stack` element, each with its own state. The
     /// frontend's own.
@@ -1369,6 +1384,10 @@ pub fn resolve(comptime s: Schema) Schema {
         for (r.void_elements ++ r.raw_text ++ r.raw_content) |t| if (r.element(t) == null) @compileError("boink schema `" ++ s.name ++ "`: `" ++ t ++ "` is not an element");
     }
     if (lazyError(r)) |why| @compileError("boink schema `" ++ s.name ++ "`: " ++ why);
+    if (r.roots) |x| {
+        if (r.element(x.tag) != null) @compileError("boink schema `" ++ s.name ++ "`: the `roots` element `" ++ x.tag ++ "` is implicit, not an element");
+        for (x.tags) |t| if (r.closed and r.element(t) == null) @compileError("boink schema `" ++ s.name ++ "`: the `roots` tag `" ++ t ++ "` is not an element");
+    }
     if (r.group.tag.len > 0 and r.closed and r.element(r.group.tag) == null) @compileError("boink schema `" ++ s.name ++ "`: the `group` `" ++ r.group.tag ++ "` is not an element");
     return r;
 }

@@ -442,21 +442,23 @@ extension Host {
         if titleGone != nil || titles.contains(where: { !$0.alive }) {
             titleGone = nil
             titles.removeAll { !$0.alive }
-            window.title = titles.last?.text ?? titleBase
+            showTitle(titles.last?.text ?? titleBase)
         }
         let tops = fresh
         fresh = []
         for top in tops {
             guard let id = top.id, nodes[id] === top, let parent = top.parent else { continue }
-            // A `hover` has no view: its child's stands in its place (Hover.swift).
+            // A `hover` has no view: its child's stands in its place (Hover.swift). The implicit
+            // `app` element holds windows as the root does (Windows.swift).
             var owner = parent
             while owner.name == Host.hoverName, let up = owner.parent { owner = up }
-            if owner !== root {
+            if owner !== root && owner.name != Host.appName {
                 guard let view = owner.view, !(view is ListBox) else { continue }
             }
             build(top)
             markChildren(parent)
         }
+        syncWindows()
     }
 
     /// Make the views of `n` and the nodes under it that have none, each with its
@@ -541,7 +543,7 @@ extension Host {
             let entry = (key: Host.sourceKey(block, index), text: arg, alive: true)
             if let i = titleGone { titles[i] = entry } else { titles.append(entry) }
             titleGone = nil
-            window.title = titles.last { $0.alive }?.text ?? titleBase
+            showTitle(titles.last { $0.alive }?.text ?? titleBase)
             #if BOINK_TEST
             fakeClock?.subs += 1
             #endif
