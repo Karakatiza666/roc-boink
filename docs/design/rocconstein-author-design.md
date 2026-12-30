@@ -1,6 +1,6 @@
 # Authoring for rocconstein: the `.rocl` format and the IDE
 
-Status: the format (`packages/rocl`) and its plugin (`plugins/rocl`) are built. The IDE and the command line tool are not. The packages of rocconstein that hold the declared content are built, except `Rig` and `Part` (3). Rocconstein is a game engine made of pure Roc packages that import no host. This document describes how its declared content is written, built and edited.
+Status: the format (`packages/rocl`) and its plugin (`plugins/rocl`) are built. The IDE and the command line tool are not. The packages of rocconstein that hold the declared content are built. Rocconstein is a game engine made of pure Roc packages that import no host. This document describes how its declared content is written, built and edited.
 
 `tests/author_doc` checks the examples: `check.py` runs `roc check` and `roc test` on each `roc` block with a file name against the packages, and compares each `.rocl` example with the Roc that it stands for.
 
@@ -438,7 +438,7 @@ Section 11 has the Roc of both files.
 | Input maps | `.rocl` with `Context` and `Binding` |
 | Sound buses | `.rocl` with items of `Mix.Bus`. Each item feeds its owner, and `Mix.of` takes the master bus |
 | Collision layers, touch areas, images and texts | One plain definition, at column 0 of a `.rocl` file or in Roc: `Phys.Layers.new(["ground", "player"])`, `List(Touch.Area)`, `Book.Spec`. They are lists with no tree |
-| Rigs | `.rocl` (3), when `Rig` and `Part` are built |
+| Rigs | `.rocl` (3) |
 | Materials, animation tracks | Later. Clips come from glTF files |
 | Models, clips, images, sounds, fonts | Files in `art/`. The asset plugin of rocconstein bakes each folder into a pack and writes a Roc module with a handle for each asset, so a `.rocl` file has `Look.model(Props.crate)` |
 | Balance tables, waves | `.rocl` when edited by hand. CSV import when a spreadsheet is the source |
@@ -466,7 +466,7 @@ Authoring does not run in the frame. The result is constant data and pure functi
 
 ## 3. Joints by indentation
 
-A part has one owner, so it has exactly one connection to it. The indentation is that connection, and the line of the owned part describes it. `Rig`, `Part` and `Rope` are not built. The checks of this document use stand-ins with these signatures.
+A part has one owner, so it has exactly one connection to it. The indentation is that connection, and the line of the owned part describes it. `scene` has `Rig`, `Part` and `Rope`.
 
 ```rocl Crane.rocl
 import scene.Part
@@ -502,15 +502,25 @@ Section 11 has its Roc.
 | Which joint connects a part to its owner? | The one on the part's own line: `.hinge(axis, value)` or `.slide(axis, value)`. With neither, the part is fixed to its owner, as `cab` |
 | Where is the joint? | `.on(x, y, z)`, measured from the middle of the owner. `.centre(x, y, z)` is the middle of the part, measured from the joint |
 | Limits | `.limits(lo, hi)` after the joint |
+| Speed | `.speed(v)` after the joint, in radians or metres a second. The value of the state is then a target, and the joint moves to it. Without `speed` the joint has the value at once |
+| A fixed turn, such as that of each sail of a windmill | `.turn(axis, angle)`, in the order of the joints |
 | The value of the joint | A lens on the rig's state, as `&slew` (4) |
 | Which types | `Rig(s)` and `Part(s)`, where `s` is the state of the rig |
 | A part with several owned parts | Several lines at one deeper level. Each has its own joint |
 | Two degrees of freedom at one place | A chain, `.hinge(X, &pitch).hinge(Y, &yaw)`. A part holds a list of joints, applied in order |
-| A loop, a rope, a closed linkage | An item of the rig that names both ends: `Rope.between(&trolley, &mast, 9)`. A tree cannot express it, and the forward pass below does not solve it. The first version draws the rope as a line |
+| A loop, a rope, a closed linkage | An item of the rig that names both ends: `Rope.between(&trolley, &mast, 9)`. A tree cannot express it, and the pose pass below does not solve it. The rope is drawn only: a straight line when it is taut, and a line that hangs when its ends are nearer than its length |
 
-The pose of a part is `owner * on * joint(value) * centre`.
+The pose of a part is `owner * on * joints * centre`.
 
-A rig of the first version is a pose pass. The game owns the joint values, and the rig can drive kinematic bodies with `Place`.
+`crane.build()` in a constant gives a `Rig.Built(State)`. The world of the game holds a `State`, which the game changes by the names of its fields, and a `Rig.Moving`, which the phase `Rig.phase` changes in each step. A rig is a pose pass: owners come before the parts that they own. It drives a kinematic body for each part with `Place`. `crane.reached(moving, state)` writes the values that the joints have now into the state, by the same lenses.
+
+| Question | Answer |
+|---|---|
+| A body between a part and a wall | A joint with a `speed` goes back a little, waits half a second and tries again. So a door does not crush a player. `.crushes()` makes a press that goes through |
+| A body that can move | The part pushes it, whatever its mass |
+| A player on a part | The physics world carries it. The picture takes the poses of the parts and of the player from the same step |
+| Many copies of one rig, such as doors | A list of `State` and a list of `Rig.Moving`, with one `Rig.phase_all` |
+| A rig that changed, with a save from before or a reload of its data | Each joint keeps the value of the joint with the same name. A new one starts at the value of the state |
 
 `phys` has joints between bodies (`Phys.JointSpec`): `Ball`, `Hinge`, `Slide`, `Fixed` and `Rope`, with motors and springs. The CPU backend refuses `Slide` and `Fixed`, and the GPU backend has no joints. Later the same file can give joint records in place of poses. Then the physics world owns the joint value and not the game. A joint with a motor or a spring of its own can then own a leaf for it: `Motor.speed(2)`.
 
@@ -528,7 +538,7 @@ The template compiler makes lenses from paths. `bind:value={filter.text}` gives 
 
 | Kind of file | State behind `&` | What the lens does | State |
 |---|---|---|---|
-| Rig | The joint values: `{ slew, arm: { luff, reach } }` | The solver reads each joint. The game, an animation, inverse kinematics or a slider in the IDE writes it | With `Rig` |
+| Rig | The joint values: `{ slew, arm: { luff, reach } }` | The solver reads each joint. The game, an animation, inverse kinematics or a slider in the IDE writes it | Exists |
 | Settings and tuning | A settings record or the world | `Debug.knob(Setting.new("gravity", 0, 20), &gravity)` is a row of the debug panel | `Setting` and `knob` exist |
 | Level | What a save keeps: doors, switches, picked items | `Door.new(...).open(&doors.north)` shows and changes one field | Later. A door is a kind of the game: `.is(Kind.Door(..))` |
 | Animation | The state of a rig or a scene | A track names its target: `Track.on(&arm.luff)` owns its keys | Later |
@@ -700,7 +710,7 @@ P2 is a new host widget `code_editor` around the same DVUI widget, so that `text
 | The same, as a texture | `Asset.of_bytes!` and `Asset.upload!` decode the bytes into a texture, for the world panel or a material | |
 | Fonts | A sample text, the same way | |
 | Materials and WGSL | Drawn on a sphere or a cube in a second GPU canvas. A `Gfx.Shape` is data with WGSL text, so the IDE can make the pipeline at run time. Errors of the WGSL compiler show as text | An item type for materials |
-| Prefabs and rigs in `.rocl` | Drawn as in edit mode, alone. A rig gets a slider for each joint | `Rig` |
+| Prefabs and rigs in `.rocl` | Drawn as in edit mode, alone. A rig gets a slider for each joint | |
 | `.glb` models | Drawn with `Models`. The package `gltf` is pure Roc, so the IDE bakes the file without a build (`Bake.pack`) and gives the pack to `Library`. A slider plays a clip | Not probed in a DVUI app |
 | Sound | Name, size and length, and `Audio.load!` and `Audio.play!` play it | A waveform |
 
@@ -771,11 +781,9 @@ A Roc plugin in the roc-boink repository claims `.rocl`. It holds the package `r
 | M3 | Platform: P1, then P2 | A file of 50 KB is edited with colors and error marks |
 | M4 | IDE version 1: code editor, world panel in edit mode with selection and a move handle, asset preview, outline, problems, one undo history. The game plays in its own window | An edit in the text moves the item in the world panel. A drag of the item changes its numbers in the file and no other byte. A broken file keeps the outline and the last good world. An image, a model, a material and a prefab show in the preview |
 | M5 | After version 1: play mode in the world panel. First a spike that sends frames of a headless game to a canvas, then P5 | The spike gives the delay and the copy time per frame. `prophunt3d` is played inside the IDE. A crash of the game leaves the IDE open |
-| M6 | Rig types and the pose pass with no allocation in the frame | A crane drives kinematic bodies in an example. The allocation count per frame does not change |
+| M6 | Rig types and the pose pass with no allocation in the frame | Done: `examples/crane` of rocconstein |
 | M7 | Inspector, more handles. Hot reload step 2 | A slider changes one number in the file and no other byte. A moved wall shows in the running game with no build |
 | M8 | Sound buses, materials, tracks. Then importers | One example uses each |
-
-M6 depends only on M2 and can run beside the IDE work.
 
 ## 10. Risks and open measurements
 
@@ -788,7 +796,7 @@ M6 depends only on M2 and can run beside the IDE work.
 | Evaluation in the compiler gets slow for large levels | `roc check` of a level with 1,000 things takes 0.37 s, with 4,000 things 0.89 s (nightly 12-16). Split larger levels into files |
 | Play mode is slow or late, because each frame goes through memory | The spike in M5. The game keeps its own window |
 | The code editor grows into a project of its own | P2 is the whole list for version 1. No completion, folding or several carets |
-| Lens closures cost time or allocate in the frame | Not measured. If they do, the lowering can write a direct function for each path |
+| Lens closures cost time or allocate in the frame | They do not allocate. For 1,000 moving parts the rig takes 0.2 ms of a step, and a whole step with their bodies takes 1.2 ms on x64 and 1.6 ms on wasm32 |
 | `Do` has no parallel steps | The cursor has room for 4 lanes. Design them when a game needs them |
 | Models write the format badly | M2 tests it with scripted edits |
 | `boink dev` loses the model on a restart, because `Kit` has no codec | Hot reload step 2 avoids the restart |

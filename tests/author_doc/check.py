@@ -10,7 +10,6 @@
 # | ```roc in PACKAGE/FILE.roc | these lines are in that file |
 # | ```roc | the lines are part of a block with a name |
 #
-# `scene.Rig`, `scene.Part` and `scene.Rope` do not exist. Their imports go to the folder planned/.
 # --faults also puts faults into the examples. Each one must give the message that the document
 # describes, or make the comparison fail.
 import os, re, shutil, subprocess, sys, tempfile
@@ -109,23 +108,15 @@ def compare(name, rocl, roc):
 def package(folder, files, engine):
     for file, text in files.items():
         with open(os.path.join(folder, file), "w", encoding="utf-8") as f:
-            f.write(re.sub(r"^import scene\.(Part|Rig|Rope)$", r"import planned.\1", text, flags=re.M))
+            f.write(text)
     shutil.copy(os.path.join(HERE, "Checks.roc"), folder)
     pin = re.search(r'roc: "(nightly-[^"]+)"', read(os.path.join(BOINK, "packages/core/main.roc"))).group(1)
     paths = {k: os.path.join(engine, "packages", v, "main.roc") for k, v in PACKAGES.items()}
     paths["core"] = os.path.join(BOINK, "packages/core/main.roc")
-    stand = os.path.join(folder, "planned")
-    shutil.copytree(os.path.join(HERE, "planned"), stand)
-
-    def header(modules, names):
-        deps = "".join(f'\t{n}: "{paths[n]}",\n' for n in sorted(names))
-        return f'package [{", ".join(modules)}] {{\n{deps}\troc: "{pin}",\n}}\n'
-
-    with open(os.path.join(stand, "main.roc"), "w") as f:
-        f.write(header(["Part", "Rig", "Rope"], ["scene", "rb"]))
-    paths["planned"] = os.path.join(stand, "main.roc")
+    deps = "".join(f'\t{n}: "{paths[n]}",\n' for n in sorted(paths))
+    modules = ", ".join(["Checks"] + [n[:-4] for n in files])
     with open(os.path.join(folder, "main.roc"), "w") as f:
-        f.write(header(["Checks"] + [n[:-4] for n in files], paths))
+        f.write(f'package [{modules}] {{\n{deps}\troc: "{pin}",\n}}\n')
 
 
 def run(roc, command, files, engine):
@@ -152,6 +143,8 @@ FAULTS = [
     ("Patrol.roc", "Do.wait(2)", "Do.wait(2).own(13, Do.wait(1))", ["line 13: the item above is a wait, which has no steps"]),
     ("Patrol.roc", "Do.wait(2)", "Do.wait(2).named(Yard.names.post)", ["missing method", "named"]),
     ("Crane.roc", "s1.luff, b", "s1.lufff, b", ["does not have a field named lufff"]),
+    ("Crane.roc", ".own(24, Rope.between(names.trolley", ".own(24, Rope.between(names.lamp", ["the rope from lamp to mast (line 24): no part of the rig has the name lamp"]),
+    ("Crane.roc", ".hinge(X, at_arm_luff)\n", "\n", ["(0, 3, 0): `limits` comes after a `hinge` or a `slide`"]),
 ]
 
 TAMPERED = [

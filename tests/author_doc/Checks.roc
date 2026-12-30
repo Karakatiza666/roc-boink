@@ -10,6 +10,7 @@ import rb.Game
 import rb.Store
 import scene.Do
 import scene.Ref
+import scene.Rig
 
 # What the examples of the author document mean, beside that they compile.
 Checks :: [].{}
@@ -46,18 +47,34 @@ expect {
 # The input map.
 expect Keys.play.bindings.len() == 3 and Keys.menu.modal
 
-# The rig: owners, lines, and a joint value from each lens.
-expect Crane.crane.told({ slew: 1, arm: { luff: 2, reach: 3 } }) == [
-	("/base", 11, []),
-	("base/mast", 13, [1]),
-	("mast/boom", 14, [2]),
-	("boom/trolley", 19, [3]),
-	("boom/lamp#0", 21, []),
-	("boom/lamp#1", 21, []),
-	("mast/cab", 22, []),
+# The rig as rows: owners, lines and keys. The two lamps of the loop have names of their own.
+crane : Rig.Built(Crane.State)
+crane = Crane.crane.build()
+
+expect crane.rows().map(|row| (row.key, row.owner, row.line)) == [
+	("base", Rig, 11),
+	("mast", Row(0), 13),
+	("boom", Row(1), 14),
+	("trolley", Row(2), 19),
+	("lamp#0", Row(2), 21),
+	("lamp#1", Row(2), 21),
+	("cab", Row(1), 22),
 ]
 
-expect Crane.crane.ropes() == ["trolley-mast"]
+# Each lens moves its part: the mast turns +z to +x, and the trolley is 3 m from the mast.
+# Then the state with the values of the joints comes back.
+expect {
+	state = { slew: 1.5707964, arm: { luff: 0, reach: 3 } }
+	m = crane.start(Phys.identity, state)
+	at = crane.pose(m, Crane.names.trolley)
+	(at.x - 3).abs() < 0.001 and (at.y - 6).abs() < 0.001 and at.z.abs() < 0.001 and crane.reached(m, { slew: 0, arm: { luff: 0, reach: 0 } }) == state
+}
+
+# 7 parts, and a rope of 8 pieces that hangs, because its ends are nearer than 9 m.
+expect {
+	m = crane.start(Phys.identity, { slew: 0, arm: { luff: 0, reach: 3 } })
+	crane.scenery(m, 1, 0, |n, _, _| n + 1) == 15
+}
 
 # The form that `RoccoFrame.lens` takes: a value to the lens, and one back.
 expect {
