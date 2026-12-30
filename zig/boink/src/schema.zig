@@ -1856,11 +1856,14 @@ test "schema: media bind contract (web-apis 3.1.3): every schema with playback b
 test "schema: status, match, the media words and the observers per target (web-apis 3.1.4)" {
     try std.testing.expectEqual(@as(usize, 3), html.sub("status").?.words.len);
     try std.testing.expect(html.sub("match").?.check == .media_query and html.sub("window").?.read.len > 0);
-    try std.testing.expectEqual(@as(usize, 9), html.sub("media").?.words.len);
+    try std.testing.expectEqual(@as(usize, 10), html.sub("media").?.words.len);
+    // MV-SV20: the accessibility features of the macOS host, the default keyword last.
+    try std.testing.expectEqual(@as(usize, 5), macos.sub("media").?.words.len);
+    try std.testing.expectEqualStrings("inverted-colors", macos.sub("media").?.words[4].name);
     // Blitz: two facts, two features, no match, no path reads, no observers.
     try std.testing.expectEqual(@as(usize, 2), blitz.sub("status").?.words.len);
     try std.testing.expectEqual(@as(usize, 2), blitz.sub("media").?.words.len);
-    try std.testing.expectEqual(@as(usize, 7), blitz.sub("media").?.refused_words.len);
+    try std.testing.expectEqual(@as(usize, 8), blitz.sub("media").?.refused_words.len);
     try std.testing.expect(blitz.sub("match") == null and blitz.refusedSub("match") != null);
     try std.testing.expect(blitz.sub("window").?.read.len == 0 and blitz.sub("window").?.no_read.len > 0);
     try std.testing.expect(!blitz.isEvent("size") and blitz.retired("size") != null and html.isEvent("size") and html.isEvent("visible"));

@@ -844,6 +844,9 @@
     // The system appearance (step M20a, D10): `<boink:media feature="prefers-color-scheme">`, the
     // web schema's entry with one feature. The handler gets `dark` or `light`: once when the
     // subscription starts, then on each change of `NSApp.effectiveAppearance` (Host.swift).
+    // MV-SV20 (design 0010 3.8): the accessibility settings of the system, with the CSS keywords.
+    // The default keyword is last. Each changes when the accessibility display options do
+    // (`accessibilityDisplayOptionsDidChangeNotification`).
     .subs = .{
         // Core's port, timer and task node (packages/core/boink.zon). RT6: the one port the
         // macOS host runs is the router's `boink.nav` (`engine/nav.zig`); any other name is
@@ -891,8 +894,12 @@
             .check = .words,
             .words = .{
                 .{ .name = "prefers-color-scheme", .values = .{ "dark", "light" } },
+                .{ .name = "prefers-reduced-motion", .values = .{ "reduce", "no-preference" } },
+                .{ .name = "prefers-contrast", .values = .{ "more", "no-preference" } },
+                .{ .name = "prefers-reduced-transparency", .values = .{ "reduce", "no-preference" } },
+                .{ .name = "inverted-colors", .values = .{ "inverted", "none" } },
             },
-            .doc = "a media feature (prefers-color-scheme): feature, on",
+            .doc = "a media feature (prefers-color-scheme, prefers-reduced-motion, prefers-contrast, prefers-reduced-transparency, inverted-colors): feature, on",
         },
         // The click on a notification of core `Notify` (design 0010 3.4). A click that came
         // before the first one mounted is kept by the host and delivered then.
