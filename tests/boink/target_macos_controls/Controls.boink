@@ -4,14 +4,30 @@ import macos.Mac
 
 # The controls of the macOS schema. A static value is written into the markup, a value in
 # braces is a hole typed by its `Mac.*_word` encoder.
-Model : { user : Str, password : Str, hidden : Bool, hint : Mac.Autofill }
+Model : { user : Str, password : Str, hidden : Bool, hint : Mac.Autofill, on : Bool, copies : I64, level : I64, size : [Small, Large], topics : List(Str), query : Str, city : Str, cities : List(Str) }
 
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { user: "", password: "", hidden: Bool.True, hint: Password }
+init! = |_args, _ctx| { user: "", password: "", hidden: Bool.True, hint: Password, on: Bool.False, copies: 1, level: 0, size: Small, topics: [], query: "", city: "", cities: ["Oslo"] }
 </script>
 
 <vstack>
 	<text-field autofill="username" bind:value={user} />
 	<text-field secure autofill={Password} bind:value={password} />
 	<text-field secure={hidden} autofill={hint} maxlength={20} bind:value={password} />
+	<switch title="Wi-Fi" bind:checked={on} />
+	<switch title="Slow" checked={hidden} enabled={on} size={Small} aria-label="Slow mode" />
+	<stepper min={0} max={10} step={2} wraps value={copies} />
+	<stepper aria-label="Copies" bind:value={copies} />
+	<slider min={0} max={100} step={5} bind:value={level} />
+	<vstack aria-label="Size">
+		<radio value={Small} bind:group={size}>Small</radio>
+		<radio value={Large} bind:group={size} enabled={on}>Large</radio>
+	</vstack>
+	<hstack aria-label="Topics">
+		<checkbox title="News" value="news" bind:group={topics} />
+		<checkbox title="Mail" value="mail" bind:group={topics} />
+	</hstack>
+	<search-field placeholder="Search" maxlength={40} enabled={on} size={Small} bind:value={query} onsubmit={|_| on = Bool.True} />
+	<combo-box choices={cities} placeholder="City" aria-label="City" bind:value={city} onchange={|v| city = v} />
+	<combo-box choices={["a", "b"]} value="a" />
 </vstack>

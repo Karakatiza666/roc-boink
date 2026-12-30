@@ -1856,7 +1856,8 @@ test "schema: dvui is closed; its live values, flags, binds and builder" {
     try std.testing.expect(s.bindOf("label", "value", &.{}) == null);
     // `bind:group` is a refuse row on every element, naming the controls that the target has.
     try std.testing.expect(std.mem.indexOf(u8, s.bindOf("checkbox", "group", &.{}).?.refuse, "<radio_group bind:selected={p}>") != null);
-    try std.testing.expect(std.mem.indexOf(u8, macos.bindOf("checkbox", "group", &.{}).?.refuse, "<segmented bind:value={p}>") != null);
+    try std.testing.expect(macos.bindOf("checkbox", "group", &.{}).?.peers and macos.bindOf("radio", "group", &.{}).?.refuse.len == 0);
+    try std.testing.expect(std.mem.indexOf(u8, macos.bindOf("slider", "group", &.{}).?.refuse, "only `<radio>` and `<checkbox>`") != null);
     // The window subscription: its events; port, every and task from core; no HTML kinds.
     const w = s.sub("window").?;
     try std.testing.expect(w.check == .words and w.event == .arg and eql(w.words[0].name, "files"));

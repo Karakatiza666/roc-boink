@@ -52,6 +52,9 @@
 ### Added
 
 - Web and Blitz templates have `<boink:key>`: `event="keydown"` and `event="keyup"` give an `Html.KeyEvent`, and `event="shortcut" keys="mod+k, mod+shift+p"` takes a list of shortcuts, with the attribute `repeat`. One grammar of shortcuts for every target: `mod` is Command on Apple and Control elsewhere, and names are case-insensitive. On DVUI, `keys` takes `mod` too. [web events](site/content/web/events.md).
+- macOS: `<switch>` (`bind:checked`), `<stepper>` (`bind:value`, `wraps`) and `step` on `<slider>`.
+- macOS: `<radio>`, `bind:group` on `<radio>` and `<checkbox>`, and `aria-label` on `<vstack>` and `<hstack>`.
+- macOS: `<search-field>` and `<combo-box>`.
 
 ### Fixed
 

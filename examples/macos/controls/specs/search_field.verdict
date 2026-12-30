@@ -1,0 +1,11 @@
+test "Controls: search field"
+ok 1 expect-attr role searchbox "Search" "placeholder" "Search"
+ok 2 fill role searchbox "Search" "roc"
+ok 3 expect-value role searchbox "Search" "roc"
+ok 4 expect-visible text "Query is roc, searched 0 times"
+ok 5 submit role searchbox "Search"
+ok 6 expect-visible text "Query is roc, searched 1 times"
+ok 7 fill role searchbox "Search" ""
+ok 8 expect-visible text "Query is , searched 1 times"
+ok 9 expect-law
+passed 9 of 9

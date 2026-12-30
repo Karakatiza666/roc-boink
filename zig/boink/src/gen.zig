@@ -4322,11 +4322,12 @@ pub const Gen = struct {
         return p;
     }
 
-    fn isPeer(g: *Gen, x: *const parse.Element, at: *const parse.Attr, path: []const u8, ty: []const u8) bool {
-        if (!std.mem.eql(u8, x.tag.text(g.src), "input")) return false;
+    /// `x` is a peer of the element with tag `tag` and static `type` `ty` ("": none).
+    fn isPeer(g: *Gen, x: *const parse.Element, at: *const parse.Attr, path: []const u8, tag: []const u8, ty: []const u8) bool {
+        if (!std.mem.eql(u8, x.tag.text(g.src), tag)) return false;
         var bound = false;
         var has_value = false;
-        var same_type = false;
+        var same_type = ty.len == 0;
         for (x.attrs) |*a| {
             if (a.form == .plain) {
                 const name = a.name.text(g.src);
@@ -4345,7 +4346,7 @@ pub const Gen = struct {
         } else "";
         for (nodes) |*n| switch (n.*) {
             .element => |*x| {
-                if (g.isPeer(x, at, path, ty)) {
+                if (g.isPeer(x, at, path, own.tag.text(g.src), ty)) {
                     if (x.open == own.open) found.* = true;
                     try parts.append(g.a, .{ .b = try g.peerValue(x, subs), .item = true });
                 } else try g.peerParts(x.kids, at, own, path, subs, parts, found);
@@ -21388,7 +21389,7 @@ test "bind:group (16.9): the general fields `when`, `prop`, `attr`, `refuse`; `{
         .{ .body = "<input type=\"text\" value=\"s\" bind:group={size} />", .text = "`bind:group` is on `<input type=\"radio\">` and `<input type=\"checkbox\">`, not on `type=\"text\"`.", .at = "bind:group" },
         .{ .body = "<select bind:group={size}></select>", .text = "`bind:group`: version 1 has `bind:value`. `bind:group` is on `<input type=\"radio\">` and `<input type=\"checkbox\">`.", .at = "bind:group" },
         .{ .body = "<window><checkbox bind:group={size}>s</checkbox></window>", .text = "`bind:group`: the dvui target has no radio or checkbox inputs with a `value`. For one choice of several, use `<radio_group bind:selected={p}>` or `<select bind:selected={p}>`; for each flag, `<checkbox bind:checked={p}>`.", .at = "bind:group", .schema = &schemam.dvui },
-        .{ .body = "<vstack><checkbox bind:group={size} /></vstack>", .text = "`bind:group`: the macos target has no radio inputs. For one choice of several, use `<segmented bind:value={p}>` or `<dropdown bind:value={p}>`; for each flag, `<checkbox bind:checked={p}>`.", .at = "bind:group", .schema = &schemam.macos },
+        .{ .body = "<vstack><slider bind:group={size} /></vstack>", .text = "`bind:group`: only `<radio>` and `<checkbox>` take `bind:group`.", .at = "bind:group", .schema = &schemam.macos },
     };
     for (cases) |c| {
         const s3 = if (c.schema == &schemam.html) try std.mem.concat(a, u8, &.{ head, "<main>", c.body, "</main>" }) else try std.mem.concat(a, u8, &.{ head, c.body });

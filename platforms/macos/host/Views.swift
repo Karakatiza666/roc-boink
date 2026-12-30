@@ -221,6 +221,10 @@ extension Host {
             view = NSButton(title: "", target: self, action: #selector(pressed(_:)))
         case "ui-text-field":
             view = makeTextField(n)  // Fields.swift
+        case "ui-search-field":
+            view = makeSearchField(n)
+        case "ui-combo-box":
+            view = makeComboBox(n)
         case "ui-text-area":
             let scroll = NSTextView.scrollableTextView()
             scroll.borderType = .bezelBorder
@@ -235,10 +239,16 @@ extension Host {
             view = scroll
         case "ui-checkbox":
             view = NSButton(checkboxWithTitle: "", target: self, action: #selector(toggled(_:)))
+        case "ui-radio":
+            view = NSButton(radioButtonWithTitle: "", target: self, action: #selector(radioPicked(_:)))
         case "ui-slider":
             let slider = NSSlider(value: 0, minValue: 0, maxValue: 100, target: self, action: #selector(slid(_:)))
             slider.isContinuous = true
             view = slider
+        case "ui-switch":
+            view = makeSwitch(n)  // Choices.swift
+        case "ui-stepper":
+            view = makeStepper()
         case "ui-dropdown":
             let popup = NSPopUpButton(frame: .zero, pullsDown: false)
             popup.target = self
@@ -335,6 +345,8 @@ extension Host {
     func applyAttr(_ n: Node, _ name: String, _ value: String?) {
         // Drawing surfaces and overlays (Drawing.swift).
         if applyDrawingAttr(n, name, value) { return }
+        // Switches, steppers and a slider's `step` (Choices.swift).
+        if applyChoiceAttr(n, name, value) { return }
         // A `secure={Bool}` field is a container (Fields.swift): the frame is the container's,
         // every other attribute is the field's in it.
         let view = ["width", "height", "squeeze"].contains(name) ? n.view : n.control
@@ -417,6 +429,9 @@ extension Host {
         case (let picture as Picture, "aria-label"):
             picture.label(value ?? "")
         // Choices
+        case (let combo as NSComboBox, "choices"):
+            combo.removeAllItems()
+            combo.addItems(withObjectValues: Host.choices(value))
         case (let popup as NSPopUpButton, "choices"):
             popup.removeAllItems()
             popup.addItems(withTitles: Host.choices(value))
@@ -467,6 +482,12 @@ extension Host {
             scroll.documentView?.setAccessibilityLabel(Host.accessibleName(value))
         case (let list as ListBox, "aria-label"):
             list.table.setAccessibilityLabel(Host.accessibleName(value))
+        // A named stack is a group to VoiceOver ("Size, group"), as the radios of a choice.
+        case (let stack as Stack, "aria-label"):
+            let label = Host.accessibleName(value)
+            stack.setAccessibilityElement(label != nil)
+            stack.setAccessibilityRole(.group)
+            stack.setAccessibilityLabel(label)
         case (let bar as NSProgressIndicator, "aria-label"):
             bar.setAccessibilityLabel(Host.accessibleName(value))
         case (let image as NSImageView, "aria-label"):
@@ -530,9 +551,11 @@ extension Host {
         // pop-up's choices select its value again.
         case (let slider as NSSlider, "min"):
             slider.minValue = Double(value ?? "") ?? 0
+            setTicks(slider, n)
             applyAttr(n, "value", n.attrs["value"])
         case (let slider as NSSlider, "max"):
             slider.maxValue = Double(value ?? "") ?? 100
+            setTicks(slider, n)
             applyAttr(n, "value", n.attrs["value"])
         case (let slider as NSSlider, "value"):
             let v = Double(value ?? "") ?? 0
@@ -814,11 +837,11 @@ extension Host {
     }
 
     /// A hidden title still names the control to VoiceOver; only its symbol
-    /// (or a checkbox's box) is drawn.
+    /// (or a checkbox's box, a radio's dot) is drawn.
     func setTitleDisplay(_ button: NSButton, _ word: String) {
-        let checkbox = byView[ObjectIdentifier(button)]?.name == "ui-checkbox"
+        let marked = ["ui-checkbox", "ui-radio"].contains(byView[ObjectIdentifier(button)]?.name)
         switch word {
-        case "visible": button.imagePosition = checkbox || button.image != nil ? .imageLeading : .noImage
+        case "visible": button.imagePosition = marked || button.image != nil ? .imageLeading : .noImage
         case "hidden": button.imagePosition = .imageOnly
         default: fatal("title display \(word) is not visible or hidden")
         }
@@ -1040,7 +1063,7 @@ extension Host {
         case let overlay as Overlay:
             let kids = owner.children.filter { $0.name != nil }
             overlay.hold(kids.first.flatMap(shownView), kids.dropFirst().first.flatMap(shownView))
-        case let button as NSButton where owner.name == "ui-button" || owner.name == "ui-file-button":
+        case let button as NSButton where owner.name == "ui-button" || owner.name == "ui-file-button" || owner.name == "ui-radio":
             button.title = owner.textContent
             setTitleDisplay(button, owner.attrs["title-display"] ?? "visible")
         case let label as NSTextField where !label.isEditable:
@@ -1131,7 +1154,7 @@ extension Host {
 
     @objc func slid(_ sender: NSSlider) {
         guard let n = byView[ObjectIdentifier(sender)] else { return }
-        dispatch("input", at: n, text: String(Int(sender.doubleValue.rounded())))
+        dispatch("input", at: n, text: String(Int(onScale(sender.doubleValue, sender, n).rounded())))
     }
 
     @objc func chose(_ sender: NSPopUpButton) {
@@ -1156,11 +1179,17 @@ extension Host {
 
     func controlTextDidChange(_ note: Notification) {
         guard let field = note.object as? NSTextField, let n = byView[ObjectIdentifier(field)] else { return }
+        (field as? SearchField)?.reported = field.stringValue
         dispatch("input", at: n, text: field.stringValue)
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         guard selector == #selector(NSResponder.insertNewline(_:)), let n = byView[ObjectIdentifier(control)] else { return false }
+        // A search field's Return is its own `submit`, not its form's.
+        if n.name == Host.elementName("search-field") {
+            if n.listeners["submit"] != nil { dispatch("submit", at: n) }
+            return true
+        }
         submit(from: n)
         return true
     }

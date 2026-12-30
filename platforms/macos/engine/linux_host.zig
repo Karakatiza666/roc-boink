@@ -2499,11 +2499,17 @@ fn scrollTo(s: *Sink, text: []const u8) void {
     s.rangeLazy(l, start, start + size);
 }
 
+/// A one-line text field, which `type`, `fill` and the caret steps edit.
+fn isTextField(name: []const u8) bool {
+    for ([_][]const u8{ "text-field", "search-field", "combo-box" }) |f| if (std.mem.eql(u8, name, f)) return true;
+    return false;
+}
+
 /// An element a focus request may reach: the controls that take the first responder.
 fn focusTarget(n: *const Node) bool {
     if (n.kind != ops.PROTO_ELEMENT) return false;
     const eq = std.mem.eql;
-    if (!(eq(u8, n.name, "text-field") or eq(u8, n.name, "text-area") or eq(u8, n.name, "checkbox") or eq(u8, n.name, "dropdown") or eq(u8, n.name, "segmented") or eq(u8, n.name, "picker") or eq(u8, n.name, "slider"))) return false;
+    if (!(isTextField(n.name) or eq(u8, n.name, "text-area") or eq(u8, n.name, "checkbox") or eq(u8, n.name, "dropdown") or eq(u8, n.name, "segmented") or eq(u8, n.name, "picker") or eq(u8, n.name, "slider") or eq(u8, n.name, "switch") or eq(u8, n.name, "stepper") or eq(u8, n.name, "radio"))) return false;
     return !eq(u8, Sink.attrOf(n, "enabled") orelse "true", "false");
 }
 
@@ -2585,7 +2591,7 @@ fn ptrDown(s: *Sink, h: u32, o: Ptr) Bad!u32 {
 }
 
 fn isControl(name: []const u8) bool {
-    for ([_][]const u8{ "button", "checkbox", "slider", "dropdown", "segmented", "picker", "file-button" }) |c| if (std.mem.eql(u8, name, c)) return true;
+    for ([_][]const u8{ "button", "checkbox", "switch", "radio", "stepper", "slider", "dropdown", "segmented", "picker", "file-button" }) |c| if (std.mem.eql(u8, name, c)) return true;
     return false;
 }
 
@@ -2601,7 +2607,7 @@ fn commonAncestor(s: *Sink, a: [2]u32, b: u32) ?[2]u32 {
 }
 
 /// A control's own action at the release: a button's `click` (a form's `submit` for a submit
-/// button), a checkbox's `change` to the opposite of its state.
+/// button), a checkbox's or switch's `change` to the opposite of its state, a radio's `change`.
 fn controlActs(s: *Sink, h: u32, o: Ptr) Bad!u32 {
     const n = s.node(h);
     if (std.mem.eql(u8, n.name, "button")) {
@@ -2615,7 +2621,8 @@ fn controlActs(s: *Sink, h: u32, o: Ptr) Bad!u32 {
         defer gpa.free(w);
         return @intFromBool(try fire(s, h, "click", w));
     }
-    if (std.mem.eql(u8, n.name, "checkbox")) return @intFromBool(try fire(s, h, "change", if (checked(n)) "false" else "true"));
+    if (std.mem.eql(u8, n.name, "radio")) return @intFromBool(try fire(s, h, "change", "true"));
+    if (std.mem.eql(u8, n.name, "checkbox") or std.mem.eql(u8, n.name, "switch")) return @intFromBool(try fire(s, h, "change", if (checked(n)) "false" else "true"));
     return 0;
 }
 
@@ -2746,7 +2753,7 @@ fn advance(s: *Sink, ms: i64) Bad!void {
 /// The field `h` gets the focus, with the caret at the end of its value, unless it has it.
 fn focusField(s: *Sink, h: u32) Bad![]const u8 {
     const n = s.node(h);
-    if (!std.mem.eql(u8, n.name, "text-field")) {
+    if (!isTextField(n.name)) {
         print("FAIL: {s} (node {d}) is not a text-field\n", .{ n.name, h });
         return error.Failed;
     }
@@ -2767,7 +2774,7 @@ fn hasFocus(s: *Sink, h: u32) bool {
 /// a window's key view loop reaches without Full Keyboard Access).
 fn takesFocus(n: *const Node) bool {
     if (n.kind != ops.PROTO_ELEMENT) return false;
-    if (!std.mem.eql(u8, n.name, "text-field") and !std.mem.eql(u8, n.name, "text-area")) return false;
+    if (!isTextField(n.name) and !std.mem.eql(u8, n.name, "text-area")) return false;
     const enabled = Sink.attrOf(n, "enabled") orelse "true";
     return !std.mem.eql(u8, enabled, "false");
 }
@@ -2799,7 +2806,7 @@ fn moveFocus(s: *Sink, to: u32) Bad!void {
     // (`controlTextDidEndEditing`, `textDidEndEditing`; Views.swift).
     if (!s.mutant_blur and old[0] != NONE and old[0] != to and alive(s, old) and s.route(old[0], "blur") != null) {
         const name = s.node(old[0]).name;
-        if (std.mem.eql(u8, name, "text-field") or std.mem.eql(u8, name, "text-area")) try send(s, old[0], "blur", "");
+        if (isTextField(name) or std.mem.eql(u8, name, "text-area")) try send(s, old[0], "blur", "");
     }
 }
 
@@ -3202,7 +3209,13 @@ fn roleTags(role: []const u8) ?[]const []const u8 {
     if (eq(u8, role, "checkbox")) return &.{"checkbox"};
     if (eq(u8, role, "textbox")) return &.{ "text-field", "text-area" };
     if (eq(u8, role, "slider")) return &.{"slider"};
-    if (eq(u8, role, "combobox") or eq(u8, role, "listbox")) return &.{"dropdown"};
+    if (eq(u8, role, "switch")) return &.{"switch"};
+    if (eq(u8, role, "radio")) return &.{"radio"};
+    if (eq(u8, role, "group")) return &.{ "vstack", "hstack" };
+    if (eq(u8, role, "spinbutton")) return &.{"stepper"};
+    if (eq(u8, role, "combobox")) return &.{ "dropdown", "combo-box" };
+    if (eq(u8, role, "listbox")) return &.{"dropdown"};
+    if (eq(u8, role, "searchbox")) return &.{"search-field"};
     if (eq(u8, role, "radiogroup") or eq(u8, role, "tablist")) return &.{"segmented"};
     if (eq(u8, role, "progressbar")) return &.{"progress"};
     if (eq(u8, role, "img")) return &.{ "image", "asset-image" };
@@ -3797,13 +3810,22 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         return send(s, h, "input", try text1(args, 0));
     } else if (eq(u8, verb, "select-option")) {
         if (args.len != 1) return error.BadStep;
-        return send(s, h, "change", try text1(args, 0));
+        const picked = try text1(args, 0);
+        // A combo box's pick is its text too (the Swift host's `comboBoxSelectionDidChange`).
+        if (eq(u8, n.name, "combo-box")) {
+            if (s.route(h, "input") != null) try send(s, h, "input", picked);
+            if (s.route(h, "change") == null) return;
+        }
+        return send(s, h, "change", picked);
     } else if (eq(u8, verb, "slide")) {
-        // The slider takes the value inside its range, as an NSSlider does, and sends `input`.
+        // The slider takes the value inside its range and on its `step`, as the Swift host's
+        // `onScale` does, and sends `input`.
         if (args.len != 1) return error.BadStep;
         const lo = std.fmt.parseFloat(f64, Sink.attrOf(n, "min") orelse "0") catch 0;
         const hi = std.fmt.parseFloat(f64, Sink.attrOf(n, "max") orelse "100") catch 100;
-        const v = std.fmt.parseFloat(f64, args[0]) catch return error.BadStep;
+        var v = std.fmt.parseFloat(f64, args[0]) catch return error.BadStep;
+        const by = std.fmt.parseFloat(f64, Sink.attrOf(n, "step") orelse "0") catch 0;
+        if (by > 0) v = lo + @round((v - lo) / by) * by;
         var buf: [32]u8 = undefined;
         const text = std.fmt.bufPrint(&buf, "{d}", .{@as(i64, @intFromFloat(@round(@min(@max(v, lo), hi))))}) catch return error.BadStep;
         return send(s, h, "input", text);
