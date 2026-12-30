@@ -145,6 +145,8 @@ const Win = struct {
     /// Null: an offscreen window (tests and specs).
     surface: c.WGPUSurface = null,
     offscreen: c.WGPUTexture = null,
+    /// The last submission that drew `offscreen`. The next frame waits for it.
+    drawn: ?c.WGPUSubmissionIndex = null,
     format: c.WGPUTextureFormat = c.WGPUTextureFormat_BGRA8Unorm,
     w: u32 = 0,
     h: u32 = 0,
@@ -1071,8 +1073,12 @@ pub const Present = struct {
         return kind;
     }
 
-    /// The texture of an offscreen window, made again at the record's size.
+    /// The texture of an offscreen window, made again at the record's size. It is free when the
+    /// GPU has drawn the frame before: without this wait a frame loop fills the queue faster than
+    /// a slow GPU empties it, and a read then waits behind all those frames.
     fn offscreenTexture(p: *Present, w: *Win, r: *const uiframe.Record) c.WGPUTexture {
+        if (w.drawn) |idx| gpu.waitPoll(p.dev.device, &idx);
+        w.drawn = null;
         if (w.w != r.w or w.h != r.h) {
             p.hold();
             _ = p.sizeOffscreen(w, r.w, r.h);
@@ -1424,7 +1430,8 @@ pub const Present = struct {
         if (e.frame_view != null and !e.window_started and p.beginPass(r, &e, targets, 0, true)) endPass(&e);
         const cmd = lib.wgpuCommandEncoderFinish(e.enc, null);
         lib.wgpuCommandEncoderRelease(e.enc);
-        lib.wgpuQueueSubmit(p.dev.queue, 1, &cmd);
+        const idx = lib.wgpuQueueSubmitForIndex(p.dev.queue, 1, &cmd);
+        if (frame_tex != null and w.offscreen == frame_tex) w.drawn = idx;
         lib.wgpuCommandBufferRelease(cmd);
         for (e.canvases[0..e.n_canvas]) |x| {
             if (x.group != null) lib.wgpuBindGroupRelease(x.group);

@@ -5737,7 +5737,7 @@ fn printLine(comptime fmt: []const u8, args: anytype) void {
 }
 
 /// A monotonic clock in nanoseconds (`busy_ns`).
-fn monoNs() u64 {
+pub fn monoNs() u64 {
     if (windows) {
         var n: i64 = 0;
         var f: i64 = 1;
