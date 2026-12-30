@@ -452,7 +452,7 @@ pub fn build(b: *std.Build) void {
     // under --specialize=yes, so in one run with the rest of tests/unit it went past the 16G
     // cap of a heavy job when cold. A step of its own, in a slot of its own.
     const test_roc_host = b.step("test-roc-host", "Part of test: roc test of tests/unit/TestHostTests.roc (TestHost's expects)");
-    const roc_test_host = b.addSystemCommand(&.{ roc, "test", roc_lower, "tests/unit/TestHostTests.roc" });
+    const roc_test_host = b.addSystemCommand(&.{ "scripts/roc-ok.sh", roc, "test", roc_lower, "tests/unit/TestHostTests.roc" });
     roc_test_host.has_side_effects = true;
     test_roc_host.dependOn(&roc_test_host.step);
     const test_native = b.step("test-native", "Part of test: spec-native, the scripted task tests, the Zig unit tests of hostlib, the allocator's wasm driver");
@@ -460,7 +460,7 @@ pub fn build(b: *std.Build) void {
     for ([_]*std.Build.Step{ test_roc, test_roc_host, test_native, test_node }) |s| test_step.dependOn(s);
     // The core (layer 2) and html (layer 3) packages: tests/unit/main.roc imports both,
     // so `roc test` runs their expects too.
-    const roc_test_layers = b.addSystemCommand(&.{ roc, "test", roc_lower, "tests/unit/main.roc" });
+    const roc_test_layers = b.addSystemCommand(&.{ "scripts/roc-ok.sh", roc, "test", roc_lower, "tests/unit/main.roc" });
     roc_test_layers.has_side_effects = true;
     test_roc.dependOn(&roc_test_layers.step);
     // The mutants of packages/valid (VA2): each edit must fail `roc test` of tests/unit; it runs roc
@@ -469,11 +469,11 @@ pub fn build(b: *std.Build) void {
     valid_mutants.has_side_effects = true;
     valid_mutants.step.dependOn(&roc_test_layers.step);
     test_roc.dependOn(&valid_mutants.step);
-    const roc_test_boink = b.addSystemCommand(&.{ roc, "test", roc_lower, "platforms/web/main.roc" });
+    const roc_test_boink = b.addSystemCommand(&.{ "scripts/roc-ok.sh", roc, "test", roc_lower, "platforms/web/main.roc" });
     roc_test_boink.has_side_effects = true;
     test_roc.dependOn(&roc_test_boink.step);
     // All core expects (the ones above run only through the modules each imports).
-    const roc_test_core = b.addSystemCommand(&.{ roc, "test", roc_lower, "packages/core/main.roc" });
+    const roc_test_core = b.addSystemCommand(&.{ "scripts/roc-ok.sh", roc, "test", roc_lower, "packages/core/main.roc" });
     roc_test_core.has_side_effects = true;
     test_roc.dependOn(&roc_test_core.step);
     // The mutants of the command list, the frame loop and the GPU limits (core Encoder, Frame,
@@ -497,7 +497,7 @@ pub fn build(b: *std.Build) void {
     const md_spec = b.addSystemCommand(&.{ "sh", "tests/plugin/markdown/spec.sh" });
     md_spec.has_side_effects = true;
     for ([_][]const u8{ "platforms/plugin/main.roc", "examples/plugin/plugins/upper/main.roc", "tests/plugin/bad/main.roc", "tests/plugin/virt/main.roc", "tests/plugin/art/main.roc", "plugins/markdown/main.roc", "tests/plugin/markdown/main.roc", "packages/rocl/main.roc", "tests/rocl/main.roc", "plugins/rocl/main.roc" }) |f| {
-        const t = b.addSystemCommand(&.{ roc, "test", roc_lower, f });
+        const t = b.addSystemCommand(&.{ "scripts/roc-ok.sh", roc, "test", roc_lower, f });
         t.has_side_effects = true;
         if (std.mem.eql(u8, f, "tests/plugin/markdown/main.roc")) t.step.dependOn(&md_spec.step);
         test_roc.dependOn(&t.step);
@@ -505,7 +505,7 @@ pub fn build(b: *std.Build) void {
     // The markdown package (packages/markdown): the rules of Tree and the CommonMark examples
     // through Md.parse (tests/markdown, with the data of spec.sh), the GFM table and autolink examples, and the bounded pathological
     // inputs of tests/markdown/patho.sh (each case with a 10 s limit).
-    const md_pkg_test = b.addSystemCommand(&.{ roc, "test", roc_lower, "tests/markdown/main.roc" });
+    const md_pkg_test = b.addSystemCommand(&.{ "scripts/roc-ok.sh", roc, "test", roc_lower, "tests/markdown/main.roc" });
     md_pkg_test.has_side_effects = true;
     md_pkg_test.step.dependOn(&md_spec.step);
     // The GFM examples (tables, autolinks): gfm.sh downloads the pinned spec once (into .tmp/gfm,
@@ -518,7 +518,7 @@ pub fn build(b: *std.Build) void {
     md_patho.has_side_effects = true;
     test_roc.dependOn(&md_patho.step);
     // The components package (packages/ui, the Blitz platform's milestone M5; web too).
-    const roc_test_ui = b.addSystemCommand(&.{ roc, "test", roc_lower, "packages/ui/main.roc" });
+    const roc_test_ui = b.addSystemCommand(&.{ "scripts/roc-ok.sh", roc, "test", roc_lower, "packages/ui/main.roc" });
     roc_test_ui.has_side_effects = true;
     test_roc.dependOn(&roc_test_ui.step);
     // The Mandelbrot package (packages/mandelbrot, on the released bigfloat and floatexp): its
@@ -526,7 +526,7 @@ pub fn build(b: *std.Build) void {
     // 10000-digit product (tests/numeric) and the render loop and the `where` fixture on CPU
     // fakes (tests/mandelbrot/run.sh).
     const gpu_packages = b.step("gpu-packages-test", "roc test of packages/mandelbrot, its mutants, its render! on a CPU fake, and the time of a 10000-digit BigFloat product at --opt=speed");
-    const mandelbrot_test = b.addSystemCommand(&.{ roc, "test", roc_lower, "packages/mandelbrot/main.roc" });
+    const mandelbrot_test = b.addSystemCommand(&.{ "scripts/roc-ok.sh", roc, "test", roc_lower, "packages/mandelbrot/main.roc" });
     mandelbrot_test.has_side_effects = true;
     test_roc.dependOn(&mandelbrot_test.step);
     gpu_packages.dependOn(&mandelbrot_test.step);
@@ -574,7 +574,7 @@ pub fn build(b: *std.Build) void {
     // The counter spec (examples/counter_l3/specs/counter.scm) runs on the app itself in
     // spec-native below (examples/counter_l3/app.roc has no spec import: it builds from the release URLs).
     // The test page of the spec runners (tests/spec/spec_page.roc): its specs on the native runner.
-    const roc_test_spec_page = b.addSystemCommand(&.{ roc, "test", roc_lower, "tests/spec/spec_page.roc" });
+    const roc_test_spec_page = b.addSystemCommand(&.{ "scripts/roc-ok.sh", roc, "test", roc_lower, "tests/spec/spec_page.roc" });
     roc_test_spec_page.has_side_effects = true;
     test_roc.dependOn(&roc_test_spec_page.step);
     // The specs (examples/*/specs, tests/spec/specs) natively with effects: each app built on
