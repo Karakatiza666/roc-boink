@@ -46,12 +46,16 @@ Every file goes into `dist/VERSION/`, and from there to the release page. A rele
 | `boink-VERSION-x86_64-windows.tar.gz` | x86_64 Windows |
 | `boink-VERSION-aarch64-macos.tar.gz` | Apple silicon |
 
-**Spec archives.** The web spec runner of `boink test --host=web`, one archive for each system that runs web specs, made by `scripts/release-spec.sh`, which `scripts/release.sh` calls. Each has a row in `manifest.json` (`"kind": "spec"`) and a line in `SHA256SUMS`, and none in `urls.txt`: Roc does not download it, boink does (section "The spec stages").
+**Spec archives.** The web spec runner of `boink test --host=web`, one archive for each system that runs web specs, and the spec host of each other platform, made by `scripts/release-spec.sh`, which `scripts/release.sh` calls. Each has a row in `manifest.json` (`"kind": "spec"`) and a line in `SHA256SUMS`, and none in `urls.txt`: Roc does not download it, boink does (section "The spec stages").
 
-| Archive | System |
-|---|---|
-| `boink-spec-web-x86_64-linux.tar.gz` | x86_64 Linux |
-| `boink-spec-web-aarch64-macos.tar.gz` | Apple silicon |
+| Archive | For | System |
+|---|---|---|
+| `boink-spec-web-x86_64-linux.tar.gz` | `--host=web`, and the emit tool of the hosts below | x86_64 Linux |
+| `boink-spec-web-aarch64-macos.tar.gz` | `--host=web` | Apple silicon |
+| `boink-spec-blitz-x86_64-linux.tar.gz` | `--host=blitz` | x86_64 Linux |
+| `boink-spec-dvui-x86_64-linux.tar.gz` | `--host=dvui` | x86_64 Linux |
+| `boink-spec-macos-x86_64-linux.tar.gz` | `--host=macos` on Linux (the Linux test host) | x86_64 Linux |
+| `boink-spec-android-x86_64-linux.tar.gz` | `--host=android` | x86_64 Linux |
 
 **Editor.** The VS Code extension, one file made by `scripts/release-vscode.sh`, which `scripts/release-platforms.sh VERSION` calls. It has a row in `manifest.json` and a line in `SHA256SUMS`, and none in `urls.txt`, because Roc does not fetch an editor extension.
 
@@ -103,17 +107,19 @@ The plugin platform and the macOS platform have no header file: a plugin names `
 
 ### The spec stages
 
-`boink test` of an app on the release URL of `roc-boink-web` takes the test-only parts from the same release, beside the web bundle (`zig/boink/src/specrelease.zig`). `scripts/release-spec.sh VERSION OUT_DIR` makes them; `scripts/release.sh` runs it after `SHA256SUMS`, and it makes `SHA256SUMS` again.
+`boink test` of an app on a release URL takes the test-only parts from the same release, beside the app's platform bundle (`zig/boink/src/specrelease.zig`). `scripts/release-spec.sh VERSION OUT_DIR` makes them; `scripts/release.sh` runs it after `SHA256SUMS`, and it makes `SHA256SUMS` again.
 
 | Host | What the release holds | How boink finds it |
 |---|---|---|
 | `native` (the default of a web app) | `roc-boink-spec-platform`: `platforms/spec` with the modules of `packages/spec`, core by its release URL, and the built host `targets/x64glibc/host.o` (`zig build-obj` of `platforms/spec/host/main.zig`) | The row of `urls.txt` beside the web bundle. Roc downloads the bundle; boink links the app with the host (zig) |
 | `web` | `boink-spec-web-SYSTEM.tar.gz`: `bin/web` (`tests/spec/web.roc`), `bin/emit` (`tests/spec/emit.roc`), `www/` (the `test-*.js` scripts of `platforms/web/www`, which the web bundle leaves out), `tests/spec/cdp.mjs`, the license files of basic-cli | The line of `SHA256SUMS` beside the web bundle. boink checks the download against it and unpacks it |
-| `blitz`, `dvui`, `macos`, `android` | Nothing yet | The app must be on a platform of a checkout |
+| `blitz`, `dvui`, `macos`, `android` | `boink-spec-HOST-x86_64-linux.tar.gz`: `platform/`, the platform to build the app on (the tracked modules and license files of `platforms/HOST`, core by its release URL, only the target x64glibc), and the host. `dvui`: `host.o` (`zig build spec-dvui-host`). `macos`: `libhost.a` (`zig build macos-linux`, the Linux test host). `android`: `libhost.a` (`zig build android-linux`). `blitz`: no host file; `platform/targets/x64glibc/` has the spec host of `scripts/blitz.sh spec-host` (cargo feature `spec`) and its C runtime. The link inputs have no debug info (`scripts/release-normalize.py`) | The line of `SHA256SUMS` beside the platform bundle. boink checks the download and unpacks it, builds the app with `--replace-dep URL <archive>/platform/main.roc`, and links the archive of the app with the host (zig). The emit tool is `bin/emit` of the web archive of the same release |
+
+The host archives are for x86_64 Linux only: boink runs these hosts on x86_64 Linux only. On a Mac, `boink test --host=macos` uses the Swift test host, which only a checkout has (`scripts/macos.sh host test`). An app on a release URL refuses there with a message.
 
 The browser and the Playwright driver are not in the release. `boink test --host=web --install-browser` downloads them from their own sites and checks each file against the SHA-256 pins in boink (`browser_pins` in `zig/boink/src/specrelease.zig`). After a change of `PLAYWRIGHT_VERSION` in `scripts/fetch-tools.sh` or of the Node of `tools/node`, change the pins: the URL and the SHA-256 of the Node archive (`SHASUMS256.txt` of nodejs.org), of the playwright-core tarball of npm, and of the chromium-headless-shell zip of each system (`browsers.json` of playwright-core gives the revision and the Chrome version).
 
-A local stage build of these assets only: make a release directory with `urls.txt` (a `roc-boink-core` row) and `manifest.json` in `.tmp`, then run `SPEC_SYSTEMS=x86_64-linux scripts/release-spec.sh VERSION DIR`. `tests/boink/test_release_spec/run.sh` does this, and runs `boink test` of the web template on it from a local server.
+A local stage build of these assets only: make a release directory with `urls.txt` (a `roc-boink-core` row) and `manifest.json` in `.tmp`, then run `SPEC_SYSTEMS=x86_64-linux scripts/release-spec.sh VERSION DIR`. `SPEC_HOSTS` limits the host archives (default `dvui macos android blitz`; empty for none). The blitz host needs cargo and takes long. `tests/boink/test_release_spec/run.sh` does this with `SPEC_HOSTS=dvui`, and runs `boink test` of the web and DVUI templates on it from a local server.
 
 ## rocconstein and roc-boink
 

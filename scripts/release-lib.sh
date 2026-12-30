@@ -387,6 +387,38 @@ strip_runtime() {
   "${boink:-${BOINK:-zig-out/bin/boink}}" strip-js "$src" "$1" || die "the comments of $src were not stripped"
 }
 
+# keep_targets MAIN TARGET...: the `targets` section of MAIN with only these targets (each
+# `\t\tNAME: {` ... `\t\t},` block of another target goes, with the comment lines just above it).
+keep_targets() {
+  python3 -I - "$@" <<'PY'
+import re, sys
+path, keep = sys.argv[1], sys.argv[2:]
+lines = open(path).read().split("\n")
+out, i, section, seen = [], 0, False, []
+while i < len(lines):
+    l = lines[i]
+    if l.startswith("\ttargets: {"):
+        section = True
+    elif section and l == "\t}":
+        section = False
+    m = re.match(r"^\t\t([a-z0-9]+): \{$", l) if section else None
+    if m:
+        if m.group(1) not in keep:
+            while out and out[-1].startswith("\t\t#"):
+                out.pop()
+            while not lines[i].startswith("\t\t},"):
+                i += 1
+            i += 1
+            continue
+        seen.append(m.group(1))
+    out.append(l)
+    i += 1
+if sorted(seen) != sorted(keep):
+    sys.exit(f"{path}: the targets section has {seen}, not all of {keep}")
+open(path, "w").write("\n".join(out))
+PY
+}
+
 # notices DIR: the license files into DIR (a bundle or the release itself): LICENSE,
 # THIRD_PARTY_NOTICES.md and licenses/.
 # notices DIR --only [HEADING...]: LICENSE, and only when HEADING is given, a
