@@ -696,6 +696,12 @@ function loop(x, guarded, apply, env, s) {
     resume();
     arrive();
   };
+  // gpu.js: a surface has a new size. An idle loop drew its last frame in the old one.
+  hub.sized = (name) => {
+    if (name !== surface) return;
+    L.idle = false;
+    resume();
+  };
   const ports = (hub.ports ??= new Map());
   if (devices && controls) ports.set(DEVICES_PORT, devices(canvas, env.root, controls));
   // One Post to its service: the answer is mail. With no open port, it is refused. A host service
