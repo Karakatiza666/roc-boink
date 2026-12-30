@@ -586,6 +586,7 @@
     // applicationShouldTerminate, isDocumentEdited and the router's holding). A template that
     // uses it is the SUBSCRIPTION error with this reason; the host ignores an L3 `View.leave`.
     .refused_subs = .{
+        .{ .kind = "listen", .doc = "it runs JS effects, which only the web has." },
         .{ .kind = "leave", .doc = "the leave guard is not on macOS yet (0.0.5); the web and Blitz have it." },
         // web-apis 3.1.4: the facts of the page and the media queries of a browser.
         .{ .kind = "status", .doc = "the macOS host does not send the state of the app or the network yet; the web, Blitz and DVUI have it." },

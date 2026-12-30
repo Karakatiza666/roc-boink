@@ -69,6 +69,24 @@ An endpoint with no error of its own has the error type `[Never]`.
 
 `Js.free!(io, handle)` frees a handle before its scope ends. A later use gives `Gone`.
 
+## Listen from a template
+
+`<boink:listen>` starts a `Js.Events` stream when its block mounts, and stops it when the block goes. The tag draws nothing and has no children. A server render does not start the stream.
+
+```roc
+<boink:listen to={Maps.moves} args={{ map: h }} on={|view| center = view.center} onfail={|err, ctx| ctx.log!(Js.message(err))} />
+```
+
+| Attribute | Meaning |
+|---|---|
+| `to={events}` | A `Js.Events(i, v, e)` value of a module. Required. It cannot read the model: put what changes in `args` |
+| `args={value}` | The arguments, of type `i`. The default is `{}`. A change starts the stream again |
+| `on={\|v\| ...}` or `on={\|v, ctx\| ...}` | Runs for each value. Required |
+| `onfail={\|err\| ...}` | Runs once when the stream fails: `Failed(e)` or `JsErr(problem)`. Without it, the console says why |
+| `onend={\|_\| ...}` | Runs once when the JavaScript calls `fx.end()` |
+
+The tag is for the web only. Blitz, DVUI, macOS, Android and iOS refuse it.
+
 ## Types and errors
 
 Values cross as JSON by the rules of [JavaScript components](/docs/web/javascript-components). The Roc types are the truth. Extra fields in an answer are ignored, so add a field on the JavaScript side first. Send a large integer as a `Str`.

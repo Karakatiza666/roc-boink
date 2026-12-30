@@ -862,6 +862,16 @@ fn pathBefore(a: Allocator, src: []const u8, start: usize, off: usize) Before {
     return .{ .path = segs.items, .partial_start = partial_start };
 }
 
+// ---- `<boink:listen>` ----
+
+const listen_attrs = [_][2][]const u8{
+    .{ "to", "to={events}: the `Js.Events` endpoint to listen to" },
+    .{ "args", "args={value}: its arguments; a change starts the stream again (default `{}`)" },
+    .{ "on", "on={|v| ...}: runs for each value of the stream" },
+    .{ "onfail", "onfail={|err| ...}: runs once when the stream fails (`Failed(e)` or `JsErr(problem)`); without it the console says why" },
+    .{ "onend", "onend={|_| ...}: runs once when the JavaScript ends the stream" },
+};
+
 // ---- `<boink:effect>` ----
 
 const effect_attrs = [_][2][]const u8{
@@ -1274,6 +1284,9 @@ const ctx_detail = "the handler's Ctx (effects, tasks, replies); in an {#each} i
 fn eventDetail(a: Allocator, sc: *const schemam.Schema, tag: []const u8, ty: []const u8, attr: []const u8) ![]const u8 {
     // A path read first: `on|data.text` of `<boink:window>` is the type of its use (web-apis 3.7).
     if (gen.selectorIn(sc, tag, attr)) |v| return std.fmt.allocPrint(a, "`{s}` of <{s}>, with the type of its use", .{ v, tag });
+    if (subOf(sc, tag)) |x| if (x.stream) {
+        for (listen_attrs) |w| if (std.mem.eql(u8, w[0], attr)) return w[1];
+    };
     if (subOf(sc, tag)) |x| if (x.value.len > 0 or x.persist) return std.fmt.allocPrint(a, "{s}, the event of <{s}>: {s}", .{ x.value_type, tag, x.doc });
     if (typedEvent(sc, tag, ty, attr)) |t| return std.fmt.allocPrint(a, "{s}, {s}", .{ t.value_type, t.doc });
     return "Str, the event data";
@@ -1355,6 +1368,11 @@ fn attrItems(an: *Analyzer, out: *std.ArrayList(Item), tag: []const u8, typed: [
                 try out.append(a, .{ .label = "stored", .kind = K.property, .detail = "Stored(a): the key that keeps the value (`Stored.local(name, codec)`)" });
                 try out.append(a, .{ .label = "bind:value", .kind = K.keyword, .detail = "a model path of type a: read at mount, stored after each change" });
                 try out.append(a, .{ .label = "onproblem", .kind = K.event, .detail = "handler: `|p|` (a `Stored.Problem`), then statements; `Stored.describe(p)` words it" });
+                return;
+            }
+            // `<boink:listen>`: a JS stream.
+            if (x.stream) {
+                for (listen_attrs) |w| try out.append(a, .{ .label = w[0], .kind = if (std.mem.startsWith(u8, w[0], "on")) K.event else K.property, .detail = w[1] });
                 return;
             }
             // `<boink:effect>` (docs/EFFECT_DESIGN.md 4): its attributes, and no `on`.
@@ -2772,6 +2790,22 @@ test "lsp_analyze: web-apis forms: a window path read has the type of its use; s
     try testing.expect(std.mem.indexOf(u8, status.contents.value, "o : Bool") != null);
     const size = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/W.boink", .text = src, .position = pointAfter(src, "w = z") })).?;
     try testing.expect(std.mem.indexOf(u8, size.contents.value, "z : Input.Size") != null);
+}
+
+test "lsp_analyze: `<boink:listen>`: the tag, its five attributes, what each handler gets" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src = "<script lang=\"roc\">\nimport Maps\nModel : { zoom : F64, why : Str }\n</script>\n<main><boink:listen to={Maps.moves} on={|v| zoom = v} onfail={|err| why = Str.inspect(err)} /></main>";
+    const tags = try complete(a, testing.io, .{ .op = "complete", .path = "/x/L.boink", .text = src, .position = pointAfter(src, "<boink:l") });
+    try testing.expect(hasLabel(tags, "boink:listen"));
+    const attrs = try complete(a, testing.io, .{ .op = "complete", .path = "/x/L.boink", .text = src, .position = pointAfter(src, "<boink:listen ") });
+    try testing.expectEqual(@as(usize, 5), attrs.len);
+    for ([_][]const u8{ "to", "args", "on", "onfail", "onend" }) |w| try testing.expect(hasLabel(attrs, w));
+    const v = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/L.boink", .text = src, .position = pointAfter(src, "zoom = v") })).?;
+    try testing.expect(std.mem.indexOf(u8, v.contents.value, "v : _\n```\non={|v| ...}: runs for each value of the stream") != null);
+    const err = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/L.boink", .text = src, .position = pointAfter(src, "Str.inspect(e") })).?;
+    try testing.expect(std.mem.indexOf(u8, err.contents.value, "onfail={|err| ...}: runs once when the stream fails") != null);
 }
 
 test "lsp_analyze: a key handler's parameter is an Html.KeyEvent (KE1); its fields come from the schema" {

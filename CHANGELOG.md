@@ -1,5 +1,9 @@
 ## Unreleased
 
+### JS effects: `<boink:listen>`
+
+- A template can listen to a `Js.Events` stream: `<boink:listen to={Maps.moves} args={{ map }} on={|v| ...} onfail={...} onend={...} />`. It stops with its block and starts again when `args` change. The web only; the other targets refuse the tag. The web runtime runs it in a later step. [JavaScript effects](site/content/web/javascript-effects.md#listen-from-a-template).
+
 ### Web: shortcuts, clicks outside, window paths, status and media queries
 
 - The web runtime runs `<boink:key event="shortcut">`, `|outside` on `onpointerdown` and `onclick`, a path on `<boink:window>` (`on|data.text`), the document events of `<boink:window>`, `<boink:status>` and `<boink:match>`. [Web events](site/content/web/events.md).

@@ -910,6 +910,18 @@
             .value_type = "Bool",
             .doc = "a media query (query=\"(min-width: 40rem)\"), true while it holds: query, on",
         },
+        // JS effects (site/content/web/javascript-effects.md): a stream of values from JS,
+        // while the node is mounted.
+        .{
+            .kind = "js",
+            .tag = "listen",
+            .order = 13,
+            .stream = true,
+            .read = "Js.Events.read_event({to}, {ev})",
+            .read_import = "import core.Js",
+            .value_type = "_",
+            .doc = "a JS stream (a `Js.Events` endpoint): to, args, on, onfail, onend",
+        },
         // The keys of the page (`Html.keyboard`) and shortcuts (zig/boink/src/shortcut.zig).
         .{
             .kind = "key",

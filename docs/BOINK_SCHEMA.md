@@ -1790,3 +1790,25 @@ The compile side of `.tmp/design-0010/web-apis.md` 3.4, 3.6, 3.7 and 3.9. The we
 ### 30.3 The playback contract
 
 `schema.zig` `media_binds` lists the five names. The test "media bind contract" checks each target: a schema with playback binds has each name once, with hole 15, the event of its name, and the decoder of its type (`{ev} == "true"` or `Bind.value({ev}, {value})`). A field of another type is the error BIND TYPE (`bind:time` of a `Str` field).
+
+## 34. JS streams: `<boink:listen>`, schema field `stream` of a sub (JE-T1)
+
+The compile side of `<boink:listen>` (`.tmp/design-0010/js-effects.md` 3.7). The web runtime runs the `js` subscription in its step JE-R2.
+
+| Field | Of | Meaning |
+|---|---|---|
+| `stream` | sub | The tag takes `to={events}` (required), `args={value}` (default `{}`), `on` (required), `onfail` and `onend`. It has no children |
+| `read` | sub with `stream` | The decode of an event text. `{to}` is the endpoint of `to`: `Js.Events.read_event({to}, {ev})` |
+| `read_import` | sub with `stream` | The import that `read` needs |
+
+| Part | Lowers to |
+|---|---|
+| The node | `Sub("js", Js.Events.sub_arg(to, args), On)`, keyed by that text: other `args` start the stream again |
+| `on`, `onfail`, `onend` | One act: a `match` on `read`, with the arms `Value(v)`, `Stopped(Err(err))` and `Stopped(Ok(_))` |
+| No `onfail` | The act has a `Ctx` and logs `Js.message(err)` with the file and line |
+
+| Error | When |
+|---|---|
+| SUBSCRIPTION | No `to` or `on`, an attribute that the tag does not take, a `to` or `args` that is not in braces, children, a `to` that reads a value of the template |
+| PLACE | `ctx.at` in `onfail` or `onend` |
+| SUBSCRIPTION (refusal) | Blitz, DVUI, macOS, Android, iOS: `refused_subs`, "it runs JS effects, which only the web has" |
