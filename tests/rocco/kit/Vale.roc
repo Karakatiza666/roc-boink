@@ -56,7 +56,7 @@ Vale :: [].{
 			Err(Refused(_)) => crash "the cells of the vale"
 		}
 		gpu = { pipelines: [101, 102], buffers: [201, 202, 203], textures: [], samplers: [], groups: [301, 302] }
-		{ ..k, grounds: [Terrain.new(ground).install(gpu, k.installed())], parts: k.parts.edit(|p| { ..p, cells }) }
+		{ ..k, extra: k.extra.edit(|e| { ..e, grounds: [Terrain.new(ground).install(gpu, k.installed())] }), parts: k.parts.edit(|p| { ..p, cells }) }
 	}
 }
 

@@ -16,6 +16,7 @@ S = "RoccoSound.roc"
 K = "Kit.roc"
 H = "Show.roc"
 P = "Held.roc"
+X = "Extra.roc"
 L = "RoccoLand.roc"
 N = "RoccoNet.roc"
 muts = [
@@ -50,10 +51,13 @@ muts = [
     ("kit: a flat game with models starts", K, "Ok(part) => part.on\n", "Ok(part) => part.on and !part.on\n"),
     ("kit: a game with `library` and no `packs` starts", K, "spec.?library.is_ok() and !spec.?packs.is_ok()", "spec.?library.is_ok() and spec.?packs.is_ok()"),
     ("kit: a pack that no code loads is wanted in silence", K, "if (k.loads) {", "if (k.loads or !k.loads) {"),
-    ("kit: the lines of the panel are not drawn", K, "if (Debug.is_open(panel)) (part.paint)", "if !Debug.is_open(panel) (part.paint)"),
-    ("kit: the groups of the panel do not reach show", K, "groups: Debug.drawn_groups(panel_of(panels))", "groups: 0"),
-    ("kit: a game with no panel is changed by it", K, "if (k.panels.is_empty()) k else", "if (k.panels.is_empty() and k.paused) k else"),
-    ("kit: a turn closes the panel", K, "(room.append(panel), game1)", "(room.append(if (Debug.is_open(panel)) Debug.none else panel), game1)"),
+    ("kit: the lines of the panel are not drawn", K, "if (Debug.is_open(panel)) Draw.paint", "if !Debug.is_open(panel) Draw.paint"),
+    ("kit: the groups of the panel do not reach show", K, "groups: panel_groups(spec, extra)", "groups: 0"),
+    ("kit: a game with no panel is changed by it", K, "if (k.extra.get().panels.is_empty()) k else", "if (k.extra.get().panels.is_empty() and k.paused) k else"),
+    ("kit: a turn closes the panel", K, "panels: room.append(panel) }), game1)", "panels: room.append(if (Debug.is_open(panel)) Debug.none else panel) }), game1)"),
+    ("extra: a part for an empty place is lost", X, "if (place.is_empty()) Extra.new(parts) else", "if (place.is_empty()) Extra.none else"),
+    ("extra: a game with no part has a place", X, "parts.crowds.is_empty() and parts.panels.is_empty()) Extra.none else", "parts.crowds.is_empty() and !parts.panels.is_empty()) Extra.none else"),
+    ("extra: a taken part is still in its place", X, "(prev, { place: list })", "(prev, { place: if (list.is_empty()) list else [prev] })"),
     ("kit: a rebind is lost", K, "bindings: f(p.bindings)", "bindings: p.bindings"),
     ("kit: the turn reads the keys of the spec", K, "contexts(spec, mapper, i), bindings, i)", "contexts(spec, mapper, i), spec.keys, i)"),
     ("kit: a step does not put the parts back", K, "parts: place.put({ bindings, mapper, speakers, rumble, stage: stage1, models, cells: x.cache.cells, land_files: land1 })", "parts: place"),

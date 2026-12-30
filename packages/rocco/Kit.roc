@@ -32,6 +32,7 @@ import stream.Zone
 import terrain.Terrain
 import text.Book
 import troops.Troops
+import Extra
 import Held
 import RoccoAssets
 import RoccoFrame
@@ -98,14 +99,8 @@ Kit(w, a, ev, c) := {
 	# Whether the spec has `packs`.
 	loads : Bool,
 
-	# The debug panel, or no item for a game with no `debug`: an empty list is the smallest state.
-	panels : List(Debug.State),
-
-	# The tiles of a streamed world, or no item for a game with no `ground`.
-	grounds : List(Terrain),
-
-	# The figures of a crowd, or no item for a game with no `troops`.
-	crowds : List(Troops),
+	# Engine: the state of `debug`, `ground` and `troops`.
+	extra : Extra,
 
 	# Engine: what a turn takes out of its place, changes and puts back. As fields of the kit these are
 	# 1.4 KB on wasm32 that each turn copies into the new model, also in a game that uses few of them.
@@ -212,8 +207,14 @@ Kit(w, a, ev, c) := {
 	## A frame that is about to be drawn, for `view` and `passes`.
 	Eye : { frame : Frame.Input, alpha : F32 }
 
-	# The compiler leaves code out only when the functions of a missing field are all that call it.
-	# It keeps both branches of a `match` on a field, so the field holds the code itself.
+	# A part that the spec leaves out costs a game nothing under these rules (tests/rocco/parts.py):
+	# - The field holds the code itself, and the branch of its `match` starts with a call of it. The
+	#   compiler knows that there is no such function and drops the branch. Work before the call stays.
+	# - Its state is in `Extra.Parts`, not in a field of `Kit` or `Show`. A field there makes every game
+	#   about 3 KB larger.
+	# - No function of a part gets `io` of the load. The type of that `io` becomes another one, and the
+	#   compiler makes the text code twice, 15 to 26 KB. `screen.device.host()` gives the same `io`.
+	# - No function of a part goes into a `Box`: the compiler does not see that nothing makes it.
 
 	## The code that makes the GPU objects of `Models` and draws them: `draw_models` or `no_models`.
 	ModelsPart(s) : {
@@ -264,7 +265,7 @@ Kit(w, a, ev, c) := {
 		# The ports of the lanes, the cells that have content, and the task that loads cells.
 		open! : Io({}), Cells.Config => Try(Kit.Opened(s), Str),
 		# The answers of the load task go into the cache and the tiles.
-		take : RoccoLand.State, Cells, List(Terrain), Stage -> (RoccoLand.State, Cells, Stage),
+		take : RoccoLand.State, Cells, Extra, Stage -> (RoccoLand.State, Cells, Stage),
 	}
 
 	Opened(s) : { cells : Cells.Config, load! : Io(s), RoccoLand.Desk(s) => {} }
@@ -291,18 +292,18 @@ Kit(w, a, ev, c) := {
 		conf : Terrain.Config,
 		# With no GPU objects it draws nothing: the ground before the load, and with no GPU.
 		new : Terrain.Config -> Terrain,
-		make! : RoccoGpu.Screen(s), Stage.Config, Stage.Parts, Terrain.Config => Try(Terrain, Str),
-		take : Terrain, Cells, Frame.Arrivals, Stage -> (Cells, Stage),
+		make! : RoccoGpu.Screen(s), Stage.Config, Stage.Parts, Terrain.Config => Try({}, Str),
+		take : Extra, Cells, Frame.Arrivals, Stage -> (Cells, Stage),
 	}
 
 	## The tiles of `terrain` in the cells of `stream`. `slots` of the config is at least the
 	## `capacity` of the cells.
-	ground : Terrain.Config -> Kit.GroundPart(s)
+	ground : Terrain.Config -> Kit.GroundPart(Kit(w, a, ev, c))
 	ground = |conf| {
 		conf,
 		new: Terrain.new,
 		make!: make_ground!,
-		take: |terrain, cells, mail, stage| cells.take(mail, stage, |s, piece, m| terrain.upload(s, piece, m)),
+		take: take_ground,
 	}
 
 	## The crowds of the package `troops`. Make it with `troops`.
@@ -310,32 +311,30 @@ Kit(w, a, ev, c) := {
 		figures : U64,
 		conf : Troops.Config,
 		new : U64 -> Troops,
-		make! : RoccoGpu.Screen(s), Stage.Config, Troops.Config, Models.Handles => Try(Gfx.Made, Str),
-		install : Troops, Gfx.Made -> Troops,
-		begin : Troops, F32 -> Troops,
-		draw : Troops, Stage, Library, Models.Handles -> (Troops, Stage),
+		make! : RoccoGpu.Screen(s), Stage.Config, Troops.Config => Try({}, Str),
+		begin : Extra, F32 -> Extra,
+		draw : Extra, Stage, Library, Show.Art -> (Extra, Stage),
 	}
 
 	## `figures`: the figures of a picture before the lists grow. `fallen`: the bodies that the field holds,
 	## the number that `Fallen.new` gets. The packs are those of `packs`, and the spec needs `models: Kit.draw_models`.
-	troops : { figures : U64, fallen : U32 } -> Kit.TroopsPart(s)
-	troops = |{ figures, fallen }| { figures, conf: { fallen }, new: Troops.new, make!: make_troops!, install: Troops.install, begin: Troops.begin, draw: Troops.draw }
+	troops : { figures : U64, fallen : U32 } -> Kit.TroopsPart(Kit(w, a, ev, c))
+	troops = |{ figures, fallen }| { figures, conf: { fallen }, new: Troops.new, make!: make_troops!, begin: begin_troops, draw: draw_troops }
 
 	## The debug panel of the package `debug`. Make it with `debug`.
 	DebugPart(w, a, ev, c) : {
 		tools : Debug.Spec(w),
 		ink : Book.InkId,
 		new : Game.Spec(w, Actions(a), ev, c, RoccoFrame.Lent) -> Debug.State,
-		turn : Debug.State, Game.State(w, Actions(a), ev, c), Frame.Input -> (Debug.State, Game.State(w, Actions(a), ev, c)),
-		lines : Debug.State, Debug.Spec(w), Game.State(w, Actions(a), ev, c) -> List(Str),
-		paint : Stage, Draw.Handles, Stage.Phase, { lines : List(Str), ink : Book.InkId }, (Pen, { lines : List(Str), ink : Book.InkId } -> Pen) -> Stage,
-		text : Pen, { lines : List(Str), ink : Book.InkId } -> Pen,
+		turn : Extra, Game.State(w, Actions(a), ev, c), Frame.Input -> (Extra, Game.State(w, Actions(a), ev, c)),
+		paint : Extra, Debug.Spec(w), Book.InkId, Stage, Show.Art, Game.State(w, Actions(a), ev, c) -> Stage,
+		groups : Extra -> U64,
 	}
 
 	## What the panel can see and change (`tools`), and an ink of the book in which every ASCII
 	## character has a picture, such as the ink "tiny" of `Book.tiny`.
 	debug : Debug.Spec(w), Book.InkId -> Kit.DebugPart(w, a, ev, c)
-	debug = |tools, ink| { tools, ink, new: Debug.new, turn: debug_turn, lines: Debug.lines, paint: Draw.paint, text: Debug.paint }
+	debug = |tools, ink| { tools, ink, new: Debug.new, turn: debug_turn, paint: debug_paint, groups: |extra| Debug.drawn_groups(panel_of(extra)) }
 
 	## How a game goes on after a change while `boink dev` runs. Make it with `Live.level` or
 	## `Live.tables` of the package `live`. `save` and `load` take the game over a new build
@@ -457,12 +456,12 @@ Kit(w, a, ev, c) := {
 	with_panel : Kit(w, a, ev, c), (Debug.State, Game.State(w, Actions(a), ev, c) -> (Debug.State, Game.State(w, Actions(a), ev, c))) -> Kit(w, a, ev, c)
 	with_panel = |k, f| {
 		(changed, game) = f(Kit.panel(k), k.game)
-		if (k.panels.is_empty()) k else { ..k, panels: [changed], game }
+		if (k.extra.get().panels.is_empty()) k else { ..k, extra: k.extra.edit(|p| { ..p, panels: [changed] }), game }
 	}
 
 	## The debug panel, for a test or a button of the page. A closed one in a game with no `debug`.
 	panel : Kit(w, a, ev, c) -> Debug.State
-	panel = |k| panel_of(k.panels)
+	panel = |k| panel_of(k.extra)
 
 	## Load a pack while the game runs. The load task sees a write of a handler or a task, so do
 	## not call it in a frame. The spec needs the field `packs`. `Library.release` with the same
@@ -519,22 +518,24 @@ Kit(w, a, ev, c) := {
 			kept: False,
 			loads: spec.?packs.is_ok(),
 			rules: Box.box(spec.game),
-			panels: match spec.?debug {
-				Ok(part) => [(part.new)(spec.game)]
-				Err(MissingField) => []
-			},
-			grounds: match spec.?stream {
-				Ok(s) =>
-					match s.?ground {
-						Ok(part) => [(part.new)(part.conf)]
-						Err(MissingField) => []
-					}
-				Err(MissingField) => []
-			},
-			crowds: match spec.?troops {
-				Ok(part) => [(part.new)(part.figures)]
-				Err(MissingField) => []
-			},
+			extra: Extra.new({
+				panels: match spec.?debug {
+					Ok(part) => [(part.new)(spec.game)]
+					Err(MissingField) => []
+				},
+				grounds: match spec.?stream {
+					Ok(s) =>
+						match s.?ground {
+							Ok(part) => [(part.new)(part.conf)]
+							Err(MissingField) => []
+						}
+					Err(MissingField) => []
+				},
+				crowds: match spec.?troops {
+					Ok(part) => [(part.new)(part.figures)]
+					Err(MissingField) => []
+				},
+			}),
 		}
 	}
 
@@ -593,8 +594,8 @@ Kit(w, a, ev, c) := {
 	## A turn with no step and no picture.
 	idle : Kit(w, a, ev, c), Frame.Input -> Kit(w, a, ev, c)
 	idle = |k, i| {
-		{ game, parts, library, art, enc, devices, events, status, fault, paused, told: _, branches, kept, loads, panels, grounds, crowds, rules } = k
-		{ game, parts: parts.edit(|p| { ..p, stage: p.stage.turn().finish() }), library, art, enc, devices, events, status, fault: fault_of(fault, i.reports), paused, told: if (i.reports.is_empty()) Nothing else View, branches, kept, loads, panels, grounds, crowds, rules }
+		{ game, parts, library, art, enc, devices, events, status, fault, paused, told: _, branches, kept, loads, extra, rules } = k
+		{ game, parts: parts.edit(|p| { ..p, stage: p.stage.turn().finish() }), library, art, enc, devices, events, status, fault: fault_of(fault, i.reports), paused, told: if (i.reports.is_empty()) Nothing else View, branches, kept, loads, extra, rules }
 	}
 
 	## The input, the arrivals and the fixed steps. What they post is in `enc`.
@@ -603,10 +604,10 @@ Kit(w, a, ev, c) := {
 		before = k0.paused
 		(online, asks) = netted(spec, k0, i)
 		(k, acts) = acted(spec, page_told(spec, online, i), i)
-		{ game: game0, parts, library, art, enc, devices, events, status, fault, paused, told: _, branches, kept, loads, panels: panels0, grounds, crowds, rules } = controlled(spec, k, acts.first)
+		{ game: game0, parts, library, art, enc, devices, events, status, fault, paused, told: _, branches, kept, loads, extra: extra0, rules } = controlled(spec, k, acts.first)
 		({ bindings, mapper, speakers, rumble, stage, models, cells, land_files }, place) = parts.take()
-		(panels, game) = debugged(spec, panels0, game0, i)
-		(land1, cells1, enc1, stage1) = streamed(spec, land_files, cells, enc.reset(), game.user, stage, grounds, i)
+		(extra, game) = debugged(spec, extra0, game0, i)
+		(land1, cells1, enc1, stage1) = streamed(spec, land_files, cells, enc.reset(), game.user, stage, extra, i)
 		(game1, x) = Game.step(Box.unbox(rules), game, { now_ns: i.now_ns, first: acts.first, later: acts.later }, RoccoFrame.lend(enc1, i, cells1, events))
 		(game2, enc2) = passed(spec, viewed(spec, game1, acts.first, i), x.post, i)
 		{
@@ -625,23 +626,21 @@ Kit(w, a, ev, c) := {
 			branches,
 			kept,
 			loads,
-			panels,
+			extra,
 			rules,
-			grounds,
-			crowds,
 		}
 	}
 
 	## The picture, the sound and the rumble of the frame.
 	show : Kit.Spec(w, a, ev, c), Kit(w, a, ev, c), Frame.Input -> Kit(w, a, ev, c)
 	show = |spec, k, i| {
-		{ game, parts, library, art, enc, devices, events, status, fault, paused, told, branches, kept, loads, panels, grounds, crowds, rules } = k
+		{ game, parts, library, art, enc, devices, events, status, fault, paused, told, branches, kept, loads, extra, rules } = k
 		({ bindings, mapper, speakers, rumble, stage, models, cells, land_files }, place) = parts.take()
 		alpha = Game.alpha(game)
 		sounding = cued(spec, speakers.begin(RoccoSound.clock(i, game, Box.unbox(rules).step_ns)), library, game.cues)
-		seen = (spec.show)(game.user, Show.make({ stage, models, speakers: sounding, library, art, cells, alpha, size: RoccoFrame.size(i), device: mapper.device(), groups: Debug.drawn_groups(panel_of(panels)), grounds, crowds: timed(spec, crowds, game, alpha, Box.unbox(rules).step_ns) })).parts()
-		(crowds1, stage0) = trooped(spec, seen.crowds, seen.stage, seen.library, art.models())
-		(models1, stage1) = modelled(spec, seen.models, panelled(spec, panels, stage0, art.sprites(), game), art.models())
+		seen = (spec.show)(game.user, Show.make({ stage, models, speakers: sounding, library, art, cells, alpha, size: RoccoFrame.size(i), device: mapper.device(), groups: panel_groups(spec, extra), extra: timed(spec, extra, game, alpha, Box.unbox(rules).step_ns) })).parts()
+		(extra1, stage0) = trooped(spec, seen.extra, seen.stage, seen.library, art)
+		(models1, stage1) = modelled(spec, seen.models, panelled(spec, extra1, stage0, art, game), art.models())
 		(speakers1, enc1) = seen.speakers.finish(enc)
 		(rumble1, devices1) = shaken(spec, rumble, devices, game.cues, i.gap_ns)
 		enc2 = posted(enc1, devices1, Game.tick(game))
@@ -660,19 +659,17 @@ Kit(w, a, ev, c) := {
 			branches,
 			kept,
 			loads,
-			panels,
+			extra: extra1,
 			rules,
-			grounds: seen.grounds,
-			crowds: crowds1,
 		}
 	}
 
 	## An arrival turn: the posts, and no picture.
 	quiet : Kit(w, a, ev, c) -> Kit(w, a, ev, c)
 	quiet = |k| {
-		{ game, parts, library, art, enc, devices, events, status, fault, paused, told, branches, kept, loads, panels, grounds, crowds, rules } = k
+		{ game, parts, library, art, enc, devices, events, status, fault, paused, told, branches, kept, loads, extra, rules } = k
 		({ bindings, mapper, speakers, rumble, stage, models, cells, land_files }, place) = parts.take()
-		{ game, parts: place.put({ bindings, mapper, speakers, rumble, stage: stage.records(enc.bytes()).finish(), models, cells, land_files }), library, art, enc, devices, events, status, fault, paused, told, branches, kept, loads, panels, grounds, crowds, rules }
+		{ game, parts: place.put({ bindings, mapper, speakers, rumble, stage: stage.records(enc.bytes()).finish(), models, cells, land_files }), library, art, enc, devices, events, status, fault, paused, told, branches, kept, loads, extra, rules }
 	}
 
 	## The output of a turn, for `Frame.loop`. When the room of `net` has something to send, the task of
@@ -723,17 +720,17 @@ seed_of = |spec, world|
 
 # The arrivals and the jobs of the cells. `stage` starts its turn here, because the vertices of the
 # tiles that arrived go into it.
-streamed : Kit.Spec(w, a, ev, c), RoccoLand.State, Cells, Encoder, w, Stage, List(Terrain), Frame.Input -> (RoccoLand.State, Cells, Encoder, Stage)
-streamed = |spec, land, cells, enc, world, stage, grounds, i|
+streamed : Kit.Spec(w, a, ev, c), RoccoLand.State, Cells, Encoder, w, Stage, Extra, Frame.Input -> (RoccoLand.State, Cells, Encoder, Stage)
+streamed = |spec, land, cells, enc, world, stage, extra, i|
 	match spec.?stream {
 		Ok(s) => {
 			eye = stage.eye_of().eye
 			looked = without_lost(cells, i.reports).look(eye, (s.zone)(world), i.now_ns)
-			(taken, stage1) = match (s.?ground, grounds.first()) {
-				(Ok(part), Ok(terrain)) => (part.take)(terrain, looked, i.mail, stage.turn())
-				_ => looked.take(i.mail, stage.turn(), |same, _, _| same)
+			(taken, stage1) = match s.?ground {
+				Ok(part) => (part.take)(extra, looked, i.mail, stage.turn())
+				Err(MissingField) => looked.take(i.mail, stage.turn(), |same, _, _| same)
 			}
-			(land1, filled, stage2) = (s.from.take)(land, taken, grounds, stage1)
+			(land1, filled, stage2) = (s.from.take)(land, taken, extra, stage1)
 			(asked, enc1) = filled.ask(enc, seed_of(spec, world))
 			(land1, asked, enc1, stage2)
 		}
@@ -842,27 +839,19 @@ controlled = |spec, k, acts|
 		Err(MissingField) => k
 	}
 
-Panels : List(Debug.State)
+panel_of : Extra -> Debug.State
+panel_of = |extra| extra.get().panels.first() ?? Debug.none
 
-panel_of : Panels -> Debug.State
-panel_of = |panels| panels.first() ?? Debug.none
-
-debugged : Kit.Spec(w, a, ev, c), Panels, Game.State(w, Actions(a), ev, c), Frame.Input -> (Panels, Game.State(w, Actions(a), ev, c))
-debugged = |spec, panels, game, i|
+debugged : Kit.Spec(w, a, ev, c), Extra, Game.State(w, Actions(a), ev, c), Frame.Input -> (Extra, Game.State(w, Actions(a), ev, c))
+debugged = |spec, extra, game, i|
 	match spec.?debug {
-		Ok(part) => {
-			before = panel_of(panels)
-			# Cleared first, so that the state has one owner and the list keeps its room.
-			room = panels.clear()
-			(panel, game1) = (part.turn)(before, game, i)
-			(room.append(panel), game1)
-		}
-		Err(MissingField) => (panels, game)
+		Ok(part) => (part.turn)(extra, game, i)
+		Err(MissingField) => (extra, game)
 	}
 
 # The counters of the turn before come in a report of a check host.
-debug_turn : Debug.State, Game.State(w, i, ev, c), Frame.Input -> (Debug.State, Game.State(w, i, ev, c))
-debug_turn = |panel, game, i| {
+debug_turn : Extra, Game.State(w, i, ev, c), Frame.Input -> (Extra, Game.State(w, i, ev, c))
+debug_turn = |extra, game, i| {
 	stats = i.reports.fold(
 		NoStats,
 		|old, r|
@@ -871,19 +860,34 @@ debug_turn = |panel, game, i| {
 				_ => old
 			},
 	)
-	Debug.turn(panel, game, { gap_ns: i.gap_ns, stats })
+	({ grounds, crowds, panels }, place) = extra.take()
+	before = panels.first() ?? Debug.none
+	# Cleared first, so that the state has one owner and the list keeps its room.
+	room = panels.clear()
+	(panel, game1) = Debug.turn(before, game, { gap_ns: i.gap_ns, stats })
+	(place.put({ grounds, crowds, panels: room.append(panel) }), game1)
 }
 
 # The panel lies over all that the game draws. No use of `spec.game` here: the compiler would make
 # its lists again for `show`.
-panelled : Kit.Spec(w, a, ev, c), Panels, Stage, Draw.Handles, Game.State(w, Actions(a), ev, c) -> Stage
-panelled = |spec, panels, stage, sprites, game|
+panelled : Kit.Spec(w, a, ev, c), Extra, Stage, Show.Art, Game.State(w, Actions(a), ev, c) -> Stage
+panelled = |spec, extra, stage, art, game|
 	match spec.?debug {
-		Ok(part) => {
-			panel = panel_of(panels)
-			if (Debug.is_open(panel)) (part.paint)(stage, sprites, Screen, { lines: (part.lines)(panel, part.tools, game), ink: part.ink }, part.text) else stage
-		}
+		Ok(part) => (part.paint)(extra, part.tools, part.ink, stage, art, game)
 		Err(MissingField) => stage
+	}
+
+debug_paint : Extra, Debug.Spec(w), Book.InkId, Stage, Show.Art, Game.State(w, i, ev, c) -> Stage
+debug_paint = |extra, tools, ink, stage, art, game| {
+	panel = panel_of(extra)
+	if (Debug.is_open(panel)) Draw.paint(stage, art.sprites(), Screen, { lines: Debug.lines(panel, tools, game), ink }, Debug.paint) else stage
+}
+
+panel_groups : Kit.Spec(w, a, ev, c), Extra -> U64
+panel_groups = |spec, extra|
+	match spec.?debug {
+		Ok(part) => (part.groups)(extra)
+		Err(MissingField) => 0
 	}
 
 menu : Kit.Spec(w, a, ev, c), List(U8), Actions(a) -> List(U8)
@@ -955,9 +959,9 @@ change_box! = |io, f|
 	io.write!(
 		|k| {
 			# The record takes the lists out of the kit, so a change does not copy them.
-			{ game, parts, library, art, enc, devices, events, status, fault, paused, told, branches, kept, loads, panels, grounds, crowds, rules } = k
+			{ game, parts, library, art, enc, devices, events, status, fault, paused, told, branches, kept, loads, extra, rules } = k
 			new = Box.unbox(f)({ library, art, status, fault, branches, parts })
-			{ game, parts: new.parts, library: new.library, art: new.art, enc, devices, events, status: new.status, fault: new.fault, paused, told, branches: new.branches, kept, loads, panels, grounds, crowds, rules }
+			{ game, parts: new.parts, library: new.library, art: new.art, enc, devices, events, status: new.status, fault: new.fault, paused, told, branches: new.branches, kept, loads, extra, rules }
 		},
 	)
 
@@ -1058,7 +1062,7 @@ picture! = |io, spec, (screen, config, parts)| {
 	}
 	change!(io, |l| { ..l, parts: l.parts.edit(|p| { ..p, speakers: p.speakers.on_port(port) }) })
 	RoccoAssets.join!(io, branches_of, models_key)?
-	made_troops!(io, screen, config, spec)?
+	made_troops!(screen, config, spec)?
 	match spec.?packs {
 		Ok(part) => {
 			RoccoAssets.join!(io, branches_of, index_key)?
@@ -1067,7 +1071,7 @@ picture! = |io, spec, (screen, config, parts)| {
 		Err(MissingField) => {}
 	}
 	RoccoAssets.join!(io, branches_of, book_key)?
-	made_ground!(io, screen, config, parts, spec)
+	made_ground!(screen, config, parts, spec)
 }
 
 branches_of : Lens(Kit(w, a, ev, c), List(RoccoAssets.Branch))
@@ -1147,67 +1151,82 @@ land_desk = |{}| {
 
 # The time of a picture, for the clips of the figures: the steps are at whole multiples of `step_ns`, and the
 # picture is `alpha` steps behind the step before the last one.
-timed : Kit.Spec(w, a, ev, c), List(Troops), Game.State(w, Actions(a), ev, c), F32, U64 -> List(Troops)
-timed = |spec, crowds, game, alpha, step_ns|
+timed : Kit.Spec(w, a, ev, c), Extra, Game.State(w, Actions(a), ev, c), F32, U64 -> Extra
+timed = |spec, extra, game, alpha, step_ns|
 	match spec.?troops {
 		Ok(part) => {
 			steps = Game.tick(game).to_f64() - 1 + alpha.to_f64()
 			now = (steps * step_ns.to_f64() / 1000000000).to_f32_wrap()
-			crowds.map(|c| (part.begin)(c, now))
+			(part.begin)(extra, now)
 		}
-		Err(MissingField) => crowds
+		Err(MissingField) => extra
 	}
 
-trooped : Kit.Spec(w, a, ev, c), List(Troops), Stage, Library, Models.Handles -> (List(Troops), Stage)
-trooped = |spec, crowds, stage, library, set|
+begin_troops : Extra, F32 -> Extra
+begin_troops = |extra, now| extra.edit(|p| { ..p, crowds: p.crowds.map(|c| c.begin(now)) })
+
+trooped : Kit.Spec(w, a, ev, c), Extra, Stage, Library, Show.Art -> (Extra, Stage)
+trooped = |spec, extra, stage, library, art|
 	match spec.?troops {
-		Ok(part) =>
-			match crowds.replace(0, Troops.none) {
-				Ok({ list, prev }) => {
-					(drawn, s1) = (part.draw)(prev, stage, library, set)
-					(list.set(0, drawn) ?? [], s1)
-				}
-				Err(_) => ([], stage)
-			}
-		Err(MissingField) => (crowds, stage)
+		Ok(part) => (part.draw)(extra, stage, library, art)
+		Err(MissingField) => (extra, stage)
 	}
 
-# The pipelines of the crowds, for a game that has them. They read the keys of the models.
-made_troops! : Io(Kit(w, a, ev, c)), RoccoGpu.Screen(Kit(w, a, ev, c)), Stage.Config, Kit.Spec(w, a, ev, c) => Try({}, Str)
-made_troops! = |io, screen, config, spec|
-	match spec.?troops {
-		Ok(part) => {
-			made = (part.make!)(screen, config, part.conf, loaded!(io).art.models())?
-			io.write!(|k| { ..k, crowds: k.crowds.map(|c| (part.install)(c, made)) })
-			Ok({})
+draw_troops : Extra, Stage, Library, Show.Art -> (Extra, Stage)
+draw_troops = |extra, stage, library, art| {
+	({ grounds, crowds, panels }, place) = extra.take()
+	match crowds.replace(0, Troops.none) {
+		Ok({ list, prev }) => {
+			(drawn, s1) = prev.draw(stage, library, art.models())
+			(place.put({ grounds, crowds: list.set(0, drawn) ?? [], panels }), s1)
 		}
+		Err(_) => (place.put({ grounds, crowds: [], panels }), stage)
+	}
+}
+
+made_troops! : RoccoGpu.Screen(Kit(w, a, ev, c)), Stage.Config, Kit.Spec(w, a, ev, c) => Try({}, Str)
+made_troops! = |screen, config, spec|
+	match spec.?troops {
+		Ok(part) => (part.make!)(screen, config, part.conf)
 		Err(MissingField) => Ok({})
 	}
 
-make_troops! : RoccoGpu.Screen(s), Stage.Config, Troops.Config, Models.Handles => Try(Gfx.Made, Str)
-make_troops! = |screen, config, conf, set| Ok(RoccoGpu.make!(screen, Troops.kit(config, conf, set)) ? GpuDevice.message)
+# The pipelines of the crowds. They read the keys of the models.
+make_troops! : RoccoGpu.Screen(Kit(w, a, ev, c)), Stage.Config, Troops.Config => Try({}, Str)
+make_troops! = |screen, config, conf| {
+	io = screen.device.host()
+	made = RoccoGpu.make!(screen, Troops.kit(config, conf, loaded!(io).art.models())) ? GpuDevice.message
+	io.write!(|k| { ..k, extra: k.extra.edit(|p| { ..p, crowds: p.crowds.map(|c| c.install(made)) }) })
+	Ok({})
+}
 
 # The buffers of the ground, for a game that has one.
-made_ground! : Io(Kit(w, a, ev, c)), RoccoGpu.Screen(Kit(w, a, ev, c)), Stage.Config, Stage.Parts, Kit.Spec(w, a, ev, c) => Try({}, Str)
-made_ground! = |io, screen, config, parts, spec|
+made_ground! : RoccoGpu.Screen(Kit(w, a, ev, c)), Stage.Config, Stage.Parts, Kit.Spec(w, a, ev, c) => Try({}, Str)
+made_ground! = |screen, config, parts, spec|
 	match spec.?stream {
 		Ok(s) =>
 			match s.?ground {
-				Ok(part) => {
-					ground = (part.make!)(screen, config, parts, part.conf)?
-					io.write!(|k| { ..k, grounds: [ground] })
-					Ok({})
-				}
+				Ok(part) => (part.make!)(screen, config, parts, part.conf)
 				Err(MissingField) => Ok({})
 			}
 		Err(MissingField) => Ok({})
 	}
 
-make_ground! : RoccoGpu.Screen(s), Stage.Config, Stage.Parts, Terrain.Config => Try(Terrain, Str)
+make_ground! : RoccoGpu.Screen(Kit(w, a, ev, c)), Stage.Config, Stage.Parts, Terrain.Config => Try({}, Str)
 make_ground! = |screen, config, parts, conf| {
+	io = screen.device.host()
 	made = RoccoGpu.make!(screen, Terrain.kit(config, conf)) ? GpuDevice.message
-	Ok(Terrain.new(conf).install(made, parts))
+	ground = Terrain.new(conf).install(made, parts)
+	io.write!(|k| { ..k, extra: k.extra.edit(|p| { ..p, grounds: [ground] }) })
+	Ok({})
 }
+
+take_ground : Extra, Cells, Frame.Arrivals, Stage -> (Cells, Stage)
+take_ground = |extra, cells, mail, stage|
+	match extra.get().grounds.first() {
+		Ok(terrain) => cells.take(mail, stage, |s, piece, m| terrain.upload(s, piece, m))
+		Err(_) => cells.take(mail, stage, |same, _, _| same)
+	}
 
 book! : Io(Kit(w, a, ev, c)), RoccoGpu.Screen(Kit(w, a, ev, c)), Stage.Config, Stage.Parts, Kit.Spec(w, a, ev, c), (Str -> Str) => Try(Draw.Handles, Str)
 book! = |io, screen, config, parts, spec, text_of| {

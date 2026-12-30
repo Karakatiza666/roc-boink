@@ -180,6 +180,7 @@ The `ci.sh` step `rocco` runs the checks of this package and those of `tests/roc
 | `kit` | the games on `Kit` with no host, and in a browser with packs. `SUITE=kit tests/copies/run.sh` counts the allocations |
 | `encoder` | the commands of `stage` are those of `core.Encoder` |
 | `particles` | the compute words of `gpu` in `core.Encoder` give on WebGPU the buffers of the CPU executor |
+| `parts.py` | what each optional part of `Kit` costs a game that does not have it |
 | `types` | the Boink values fit the `where` clauses of `gpu`, `input` and `phys-worker` |
 | `rocks` | 10,000 rocks in a browser |
 | `phys` | the physics service in a browser and on DVUI |

@@ -13,6 +13,7 @@ Games of [rocconstein](https://github.com/Karakatiza666/rocconstein) on Boink.
 - `rocco`: `RoccoAssets.To` has an optional `open!`, for a tool that loads the packs of another app.
 - `Frame.tell!` takes a `Cmd` too, so a component sends a text to the game with `<boink:effect do>`.
 - `rocco`: the function `view` of `Kit.Spec` runs once in each frame, for what one player sees and does with no step, such as a camera and a selection.
+- `rocco`: the state of the optional parts of `Kit` is in one place (`Extra`), and their code is in the part itself. A game is about 17 KB smaller, also one that uses no such part. `Show.make` takes `extra` in place of `grounds` and `crowds`.
 - `core.Controls.pointer_over` says whether the pointer of a mouse is over the window. On the web, the secondary button on the canvas of a game opens no menu of the browser.
 - Level files: the package `rocl` reads a `.rocl` file, with an edit that reads only the items that it changes, and makes its Roc module. The plugin `plugins/rocl` does this in a build.
 - `boink dev` on the web: a game with `live` in its `Kit.Spec` goes on when you change its `.rocl` level. A changed value goes to the running game with no build, and only the things whose rows changed start again. With `keep = Kit.keep(spec, kit)` the game also goes on after a build. The package `live` compares the rows. A release build has no code of it.
