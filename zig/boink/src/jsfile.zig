@@ -106,7 +106,7 @@ fn isTag(tag: []const u8) bool {
 }
 
 /// The tokens of `text` without its comments.
-fn code(a: Allocator, text: []const u8, why: *[]const u8) jsstrip.Error![]const jsstrip.Token {
+pub fn code(a: Allocator, text: []const u8, why: *[]const u8) jsstrip.Error![]const jsstrip.Token {
     if (!std.unicode.utf8ValidateSlice(text)) {
         why.* = "the file is not UTF-8";
         return error.Strip;
@@ -130,7 +130,7 @@ fn lineKind(text: []const u8) Kind {
 }
 
 /// How many brackets token `t` opens (1), closes (-1), or both or none (0).
-fn step(t: jsstrip.Token) i8 {
+pub fn step(t: jsstrip.Token) i8 {
     if (t.type == .template) {
         const closes: i8 = if (t.value[0] == '}') -1 else 0;
         return closes + @as(i8, if (std.mem.endsWith(u8, t.value, "${")) 1 else 0);
@@ -143,7 +143,7 @@ fn step(t: jsstrip.Token) i8 {
     };
 }
 
-fn is(toks: []const jsstrip.Token, k: usize, text: []const u8) bool {
+pub fn is(toks: []const jsstrip.Token, k: usize, text: []const u8) bool {
     return k < toks.len and toks[k].type != .str and eql(u8, toks[k].value, text);
 }
 
@@ -199,6 +199,12 @@ fn importsFile(toks: []const jsstrip.Token) bool {
 /// The component file as the body of a function that returns `{ default }`, for the one script of
 /// `Web.single`. Null: `why` tells what the file has that a function body cannot hold.
 pub fn asBody(a: Allocator, text: []const u8, why: *[]const u8) !?[]const u8 {
+    return moduleBody(a, text, &.{}, why);
+}
+
+/// `asBody` whose function returns the exports `named` too, and `default` only when the module has
+/// one or `named` is empty.
+pub fn moduleBody(a: Allocator, text: []const u8, named: []const []const u8, why: *[]const u8) !?[]const u8 {
     const toks = code(a, text, why) catch |e| switch (e) {
         error.OutOfMemory => return error.OutOfMemory,
         error.Strip => return null,
@@ -207,6 +213,7 @@ pub fn asBody(a: Allocator, text: []const u8, why: *[]const u8) !?[]const u8 {
     var from: usize = 0;
     var depth: i32 = 0;
     var result: []const u8 = "boink_default";
+    var has_default = false;
     for (toks, 0..) |t, k| {
         defer depth += step(t);
         if (depth != 0 or !is(toks, k, "export")) continue;
@@ -217,6 +224,7 @@ pub fn asBody(a: Allocator, text: []const u8, why: *[]const u8) !?[]const u8 {
         try out.appendSlice(a, text[from..t.start]);
         from = toks[k + 1].start;
         if (!is(toks, k + 1, "default")) continue;
+        has_default = true;
         // A declaration keeps its place (it is hoisted), and gets a name when it has none.
         var j = k + 2;
         if (is(toks, j, "async") and is(toks, j + 1, "function")) j += 1;
@@ -236,7 +244,10 @@ pub fn asBody(a: Allocator, text: []const u8, why: *[]const u8) !?[]const u8 {
         }
     }
     try out.appendSlice(a, text[from..]);
-    try out.print(a, "\nreturn {{ default: {s} }};\n", .{result});
+    try out.appendSlice(a, "\nreturn { ");
+    for (named) |n| try out.print(a, "{s}, ", .{n});
+    if (has_default or named.len == 0) try out.print(a, "default: {s} ", .{result});
+    try out.appendSlice(a, "};\n");
     return out.items;
 }
 
