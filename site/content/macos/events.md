@@ -18,6 +18,20 @@ The attribute of a handler is `on` followed by the name of the event. [on events
 
 AppKit sends `click` from a button's action only. So `onclick` on a checkbox, a slider or a text field is the error `VALUE EVENT`. Use `bind:` or `onchange`.
 
+## Input methods
+
+An input method (for example Japanese or Chinese) composes text in a field before the person commits it. The text controls (`text-field`, `secure` fields, `search-field`, `combo-box`, `text-area`) follow the rule of all platforms ([recipes](/docs/boink/recipes), "Form fields"):
+
+| Case | What happens |
+|---|---|
+| The input method composes | No `oninput`. The model keeps its text. |
+| The person commits | One `oninput` with the whole text. A cleared composition and a commit together are one commit. |
+| The person cancels | No `oninput`. |
+| The app writes the value during a composition | The field keeps the composition. After a commit it shows the committed text or a newer value of the app, never parts of both. After a cancel it shows the value of the app. |
+| The field goes disabled, or `secure` changes | The composition is committed first. |
+| Return, Escape, Tab during a composition | They go to the input method. Return does not submit. |
+| A `shortcut` key during a composition | It does not match. |
+
 ## Shortcuts
 
 `<shortcut>` takes keys for the whole window. It has no view, and it works while its block is mounted.
@@ -50,7 +64,7 @@ init! = |_args, _ctx| { count: 0, over: False, last: "" }
 | `Plain(Escape)` | The key alone |
 | `With([Control, Option], K)` | Any other set |
 
-`onkey` gets the word of the shortcut, such as `"cmd+n"`. A shortcut without Command or Control does not match while a text field or text area has the focus, so the field keeps its keys. A misspelled key is a compile error. `<boink:key>` does not exist on macOS.
+`onkey` gets the word of the shortcut, such as `"cmd+n"`. A shortcut without Command or Control does not match while a text field or text area has the focus, so the field keeps its keys. A misspelled key is a compile error. While an input method composes in a field, no shortcut matches. `<boink:key>` does not exist on macOS.
 
 ## Modifiers
 

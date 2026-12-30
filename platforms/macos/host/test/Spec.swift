@@ -600,6 +600,40 @@ extension StepRun {
             guard let word = StepRun.chordWord(chord) else { throw fail("\"\(chord)\" is not a shortcut of Mac.Key") }
             try pressKey(word)
             return
+        case "ime":
+            // `ime preedit "TEXT" [CURSOR]`, `ime commit "TEXT"`, `ime clear-commit "TEXT"`
+            // (MC-S9): the calls of an input method (NSTextInputClient) on the editor of the
+            // focused field, then a pass of the run loop, in which a cancel ends
+            // (TextEditing.swift). CURSOR counts the bytes of TEXT (UTF-8), as on every runner.
+            guard rest.count >= 2, StepRun.isQuoted(rest[1]) else { throw Stop.bad }
+            guard let editor = host.window.firstResponder as? NSTextView, editor.isEditable else {
+                throw fail("no text field or text area has the focus")
+            }
+            probe.reset()
+            let text = StepRun.unquoted(rest[1])
+            let atMarks = NSRange(location: NSNotFound, length: 0)
+            switch (rest[0], rest.count) {
+            case ("preedit", 2), ("preedit", 3):
+                let bytes = Array(text.utf8)
+                let cursor = rest.count == 3 ? Int(try num(rest[2])) : bytes.count
+                guard cursor <= bytes.count, let head = String(bytes: bytes[..<cursor], encoding: .utf8) else {
+                    throw fail("the cursor \(cursor) is not between two characters of the preedit")
+                }
+                // A composition begins at the caret (the end of a selection), as on the Linux
+                // test host, which has no selection.
+                let replacing = editor.hasMarkedText() ? atMarks : NSRange(location: NSMaxRange(editor.selectedRange()), length: 0)
+                editor.setMarkedText(text, selectedRange: NSRange(location: head.utf16.count, length: 0), replacementRange: replacing)
+                if text.isEmpty { editor.unmarkText() }
+            case ("commit", 2):
+                editor.insertText(text, replacementRange: atMarks)
+            case ("clear-commit", 2):
+                editor.setMarkedText("", selectedRange: NSRange(location: 0, length: 0), replacementRange: atMarks)
+                editor.insertText(text, replacementRange: atMarks)
+            default:
+                throw Stop.bad
+            }
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+            return
         case "expect-appkit":
             // `expect-appkit COUNTER MIN MAX` (step M17): the AppKit work since the last action,
             // and its engine, apply and layout time on stderr (reported, not judged).
