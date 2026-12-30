@@ -1103,6 +1103,20 @@ test "a handler prevents (stops) when one op of its event has n 4 (8); the wire 
 const CP = Compiler(TOp, TS, u32, tstr, .{ .output = .html, .gates = false, .sets = true, .pointer = true });
 const OutP = OutOf(CP);
 
+test "|outside of an op (n 128) is bit 26 of the handler word and mode bit 1024 (web-apis 3.9)" {
+    var out = OutP{};
+    defer out.deinit();
+    defer CP.freePaths(tt.allocator);
+    var outside = op(ON, "click", "", 5);
+    outside.n = compile.OUTSIDE_N;
+    const r = try CP.compile(tt.allocator, &.{ el("b", 0), outside, op(ON, "pointerdown", "", 6) }, &TGATES, &out, OutP.add);
+    const t = out.list.items[r];
+    try tt.expect(t.handlers[0].outside and !t.handlers[1].outside);
+    try tt.expectEqual(@as(u32, 0x0400_0005), t.handlers[0].wire(5));
+    try tt.expectEqual(@as(u32, 6), t.handlers[1].wire(6));
+    try tt.expectEqual(@as(u32, 1024), t.handlers[0].modeWord() & ~@as(u32, 7));
+}
+
 test "a pointer handler keeps |capture, a samples reader and |lock of its ops (n 16, 32, 64); modeWord gives the Attr.On mode bits (EV1, EV7)" {
     var out = OutP{};
     defer out.deinit();

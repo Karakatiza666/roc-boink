@@ -1775,7 +1775,7 @@ The compile side of `.tmp/design-0010/web-apis.md` 3.4, 3.6, 3.7 and 3.9. The we
 
 | Form | Lowers to | Targets |
 |---|---|---|
-| `onpointerdown\|outside={...}`, `onclick\|outside={...}` | The handler with mode bit 1024 in the view, `n` bit 128 in the op | html, Blitz. DVUI, macOS and mobile: MODIFIER with the reason of `handler_mods_doc` |
+| `onpointerdown\|outside={...}`, `onclick\|outside={...}` | The handler with mode bit 1024 in the view, `n` bit 128 in the op, bit 26 of the handler word (`Handler.wire`). With a handler of the same event without it on one element: MODIFIER | html, Blitz. DVUI, macOS and mobile: MODIFIER with the reason of `handler_mods_doc` |
 | `onsize={\|s\| ...}` | `Html.size_data({ev})`, an `Input.Size` (CSS px, wire `WIDTH HEIGHT`) | html. Blitz, DVUI and mobile: UNKNOWN EVENT with the reason of `retired_events` |
 | `onvisible={\|on\| ...}` | `{ev} == "true"`, a `Bool` | html. Blitz, DVUI and mobile: UNKNOWN EVENT with a reason |
 | `onloadedmetadata={\|i\| ...}` | `Media.info({ev})`, a `Media.Info` (wire `DURATION\tWIDTH\tHEIGHT`) | html |
