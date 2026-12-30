@@ -23,6 +23,7 @@
 - New core `Sqlite`: `open!`, `exec!`, `query!` with typed rows, `each!` by pages, `transaction!`, `migrate!` and `close!` (kinds 220 to 226). Every host answers `NotHere` until its engine has SQLite (later steps). [SQLite](site/content/boink/sqlite.md).
 - `boink build` and `boink bundle` stop when an app with `grants` uses a service without its grant. A web build stops when the app uses `Sqlite`, `Tcp`, `Process` or `Files.remember!`, which the web does not have.
 - `boink bundle` checks `sandbox` of `MacBundle` against the grants: a needed entitlement that is not listed is an error, and a listed one that no grant needs is a warning. `Grant.processes` with `sandbox` is an error.
+- DVUI has `Sqlite`: the SQLite amalgamation is compiled into the desktop hosts (on macOS the system library is used). `AppData` files are in the data folder of the app. The simulation of specs answers `NotHere`.
 
 ### Core API: Os and Process
 
