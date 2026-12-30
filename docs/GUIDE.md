@@ -3327,7 +3327,7 @@ boink test --specs-only --bless  # write the golden NAME.verdict beside each spe
 
 | Option | Meaning |
 |---|---|
-| `--host=H` | The host of the specs. `native` (the default) runs the app on TestHost, with no browser. The other values of `boink dev --host` come in a later version |
+| `--host=H` | The host of the specs: `native` (the default) runs the app on TestHost, with no browser; `blitz` and `dvui` run it on the spec driver of that platform, with no window. The other values of `boink dev --host` come in a later version |
 | `--spec=GLOB` | Only the specs whose file name matches. `*` is any text, `?` is one character |
 | `--no-specs` | Only the `expect`s |
 | `--specs-only` | Only the specs |
@@ -3365,7 +3365,7 @@ specs (native): 1 of 1 passed
 
 | Rule | Detail |
 |---|---|
-| The app | A spec with no `(app ...)` tests the app under test. `(app "PATH")` is a path from the app directory. `(app "dvui.roc" dvui)` and `(app "x.roc" macos)` are apps of other hosts, and the native host does not use them |
+| The app | A spec with no `(app ...)` tests the app under test. `(app "PATH")` is a path from the app directory. `(app "dvui.roc" dvui)` and `(app "x.roc" macos)` name the app of the DVUI and macOS hosts. Each host takes the `(app ...)` of its own kind, else the app under test |
 | Goldens | Optional. When `NAME.verdict` is beside `NAME.scm`, the lines of the run must be equal to it (the reason after ` # ` and the `react` lines are not compared). Without a golden, the spec passes when all its steps pass |
 | A host golden | A host that refuses a step, or that has other steps in an `(only ...)` block, has its golden in `NAME.<host>.verdict`. `--bless` writes it there |
 | No silent skip | A host that cannot run a step of the spec gives one `error` line for the whole spec, and the spec fails (unless its golden holds that line). A spec whose `(hosts ...)` does not name the host gives one `skip` line and passes |
@@ -3380,6 +3380,18 @@ specs (native): 1 of 1 passed
 | Its files | `.boink/test/native/` in the app directory: the host object and one program for each app |
 | Time limit | 60 s for each spec |
 | What it does not run | Real time (`wait`, `until`), layout and style checks, allocation counts, checks of a served page. Use `role`, `label` and `text` locators for specs that must run on all hosts |
+
+### The Blitz and DVUI hosts
+
+| Item | `--host=blitz` | `--host=dvui` |
+|---|---|---|
+| Where it runs | x86_64 Linux | x86_64 Linux |
+| Which apps | Apps on the web or Blitz platform of a Boink checkout | Apps on the DVUI platform of a Boink checkout |
+| What it needs | `cargo` (`scripts/blitz.sh spec-host` builds the host; the first build takes long) | zig (`zig build spec-dvui-host` builds the host) |
+| Its files | `.boink/test/blitz/` in the app directory | `.boink/test/dvui/` in the app directory |
+| Time limit | 60 s for each spec | 60 s for each spec |
+
+A release bundle of a platform has no spec host yet: an app that names one can use only `--no-specs`.
 
 A handler that takes a `Ctx` cannot run in an `expect`: an `expect` is pure, and the handler is an effect. A spec on the native host runs it, with the effects recorded ([RECIPES 8](RECIPES.md#8-tests-testhost-and-specs)).
 
