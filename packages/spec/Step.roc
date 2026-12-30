@@ -165,6 +165,18 @@ Step := [
 	## The app's handler for `event` on the element runs with `data`, with no input
 	## simulated (the task scripts' `type` and `fire`; docs/BOINK_SPECS.md 6.10).
 	Dispatch({ target : Loc, event : Str, data : Str }),
+
+	## The test host's next request of the service `name` gets this answer: a status
+	## (200: done) and a text. `hold`: it waits until its task is canceled. The name
+	## `io KIND` answers any system kind (docs/BOINK_SPECS.md 6.13).
+	HostAnswer({ name : Str, status : U64, text : Str, hold : Bool }),
+
+	## The host sends the outside event `name` with `data`, such as `paste-text`.
+	HostEvent({ name : Str, data : Str }),
+
+	## The test host made the request `Line`, which this step takes off its log.
+	## `Nothing`: no request is left in the log.
+	ExpectHost([Line(Str), Nothing]),
 	ExpectStatus({ url : Str, status : U64 }),
 	ExpectHeader({ url : Str, name : Str, value : Str }),
 	ExpectBodyHas({ url : Str, text : Str }),
@@ -215,7 +227,7 @@ Step := [
 	## and ignore it.
 	## `Storage` seeds the spec-local store before the app starts (`local-storage`,
 	## `session-storage`); `File` is a file the `files` and `drop` steps pick by name.
-	Setup : [App({ path : Str, view : [Html, Dvui, Macos] }), Args(Str), Seed(U64), InitialLocation(Str), File({ name : Str, mime : Str, text : Str }), Storage({ area : [Local, Session], key : Str, value : Str }), Page(Str), Hosts(List(Host)), Bare]
+	Setup : [App({ path : Str, view : [Html, Dvui, Macos] }), Args(Str), Seed(U64), InitialLocation(Str), File({ name : Str, mime : Str, text : Str }), Storage({ area : [Local, Session], key : Str, value : Str }), Page(Str), Hosts(List(Host)), Bare, Folder({ name : Str, files : List({ path : Str, text : Str }) })]
 
 	## A step, the hosts of its `only` block (empty: a core step) and where
 	## it was written.
@@ -301,6 +313,20 @@ Step := [
 						return Err({ pos: s.pos, message: "file \"${f.name}\" is given more than once" })
 					}
 					$files = $files.append(f.name)
+				}
+				Folder(f) => {
+					n = "folder \"${f.name}\""
+					if $seen.contains(n) {
+						return Err({ pos: s.pos, message: "${n} is given more than once" })
+					}
+					$seen = $seen.append(n)
+					var $paths = []
+					for file in f.files {
+						if $paths.contains(file.path) {
+							return Err({ pos: s.pos, message: "${n} has \"${file.path}\" twice" })
+						}
+						$paths = $paths.append(file.path)
+					}
 				}
 				Storage({ area, key, .. }) => {
 					n = "${if (area == Local) "local-storage" else "session-storage"} \"${key}\""
@@ -582,6 +608,7 @@ Step := [
 	refusal : Step, Host -> Try(Str, [Runs])
 	refusal = |step, host|
 		match (host, step) {
+			(Native, s) | (Web, s) | (Blitz, s) | (Dvui, s) | (DvuiWalk, s) if Step.test_host_step(s) => Ok("the recording test host of the macOS runner reads it")
 			# SP5, F10: the web runner answers a request from its stub in the page (test-http.js); a stub of
 			# chunks answers a transfer's reads (Io kinds 105 to 109, stream.js) chunk by chunk.
 			(Web, ExpectAllocs(_)) => Ok("allocation limits come with SP5")
@@ -631,6 +658,15 @@ Step := [
 			(Macos, s) if !Step.macos_runs(s) => Ok("the macOS runner does not read it")
 			(DvuiWalk, s) if !Step.dvui_walk_runs(s) => Ok(Step.not_yet(s, "DVUI walk"))
 			_ => Err(Runs)
+		}
+
+	## A step of the recording test host, which only the macOS runner has.
+	test_host_step : Step -> Bool
+	test_host_step = |step|
+		match step {
+			HostAnswer(_) | HostEvent(_) | ExpectHost(_) => Bool.True
+			Until({ check, .. }) => Step.test_host_step(check)
+			_ => Bool.False
 		}
 
 	## A pointer step with `:kind touch` (`refusal` for the macOS runner).
@@ -726,6 +762,7 @@ Step := [
 			# The router's history (RT6): the host keeps its stack (`engine/nav.zig`).
 			Navigate(_) | Back | Forward | ExpectLocation(_) => Bool.True
 			Host({ words, .. }) => Step.macos_host(words)
+			HostAnswer(_) | HostEvent(_) | ExpectHost(_) => Bool.True
 			_ => Bool.False
 		}
 
@@ -906,6 +943,9 @@ Step := [
 			ExpectScroll(_) => "expect-scroll"
 			ExpectEntry(_, _) => "expect-entry"
 			Dispatch(_) => "dispatch"
+			HostAnswer(_) => "host-answer"
+			HostEvent(_) => "host-event"
+			ExpectHost(_) => "expect-host"
 			ExpectStatus(_) => "expect-status"
 			ExpectHeader(_) => "expect-header"
 			ExpectBodyHas(_) => "expect-body-has"
@@ -929,7 +969,7 @@ Step := [
 	## `expect-react` (docs/BOINK_SPECS.md 17). Every step but a check (`is_check`, `until`'s
 	## included), a mark (`mark-node`, `mark`, `delta`), a report of the host (`labels`,
 	## `screenshot`, `dump`) and a staged answer (`stub-http`, `stub-http-reject`,
-	## `answer-port`). The Blitz and DVUI drivers apply the same rule to their step words
+	## `answer-port`, `host-answer`). The Blitz and DVUI drivers apply the same rule to their step words
 	## (`specsteps.rs`, `specsteps.zig`: `acts`).
 	is_action : Step -> Bool
 	is_action = |step|
@@ -937,7 +977,7 @@ Step := [
 			Bool.False
 		} else {
 			match step {
-				Until(_) | MarkNode(_, _) | Mark(_) | Delta(_) | Labels | Screenshot(_) | Dump | StubHttp(_) | StubHttpReject(_) | AnswerPort(_) => Bool.False
+				Until(_) | MarkNode(_, _) | Mark(_) | Delta(_) | Labels | Screenshot(_) | Dump | StubHttp(_) | StubHttpReject(_) | AnswerPort(_) | HostAnswer(_) => Bool.False
 				_ => Bool.True
 			}
 		}
@@ -1129,6 +1169,7 @@ Step := [
 			Page(_) => "page"
 			Hosts(_) => "hosts"
 			Bare => "bare"
+			Folder(_) => "folder"
 		}
 
 	# ------------------------------------------------------------ the cursor
@@ -2761,6 +2802,30 @@ Step := [
 				Ok((Dispatch({ target, event, data }), c3))
 			},
 		},
+		{ name: "host-answer", arity: Between(2, 5), parse: Step.host_answer },
+		{
+			name: "host-event",
+			arity: Exactly(2),
+			parse: |c| {
+				(n, c1) = Step.text(c, "the event's name")?
+				(data, c2) = Step.text(c1, "the event's data")?
+				if n == "" {
+					return Err({ pos: c.pos, message: "host-event needs an event name" })
+				}
+				Ok((HostEvent({ name: n, data }), c2))
+			},
+		},
+		{
+			name: "expect-host",
+			arity: Between(0, 1),
+			parse: |c|
+				if Step.has_more(c) {
+					(request, c1) = Step.text(c, "the request")?
+					Ok((ExpectHost(Line(request)), c1))
+				} else {
+					Ok((ExpectHost(Nothing), c))
+				},
+		},
 		{
 			name: "expect-status",
 			arity: Exactly(2),
@@ -2790,6 +2855,83 @@ Step := [
 		{ name: "expect-adopted", arity: Exactly(0), parse: Step.bare(ExpectAdopted) },
 		{ name: "host", arity: Between(1, 64), parse: Step.host_line },
 	]
+
+	## `(host-answer "NAME" "TEXT" [:status N] [:hold])`: the status is 200 unless given;
+	## a held answer has the text "".
+	host_answer : Cur -> Try((Step, Cur), Scm.Problem)
+	host_answer = |c| {
+		(n, c1) = Step.text(c, "the service's name")?
+		(answer_text, c2) = Step.text(c1, "the answer's text")?
+		if n == "" {
+			return Err({ pos: c.pos, message: "host-answer needs a service name" })
+		}
+		var $c = c2
+		var $status = 200.U64
+		var $hold = Bool.False
+		var $seen = []
+		while Step.has_more($c) {
+			(o, co) = Step.item($c, "an option")?
+			at = Step.sx_of(o)
+			opt = match o {
+				F(sx) => Scm.symbol(sx, "an option")?
+				T(t) => t.text
+			}
+			if $seen.contains(opt) {
+				return Err(Scm.bad(at, "${opt} is given twice"))
+			}
+			$seen = $seen.append(opt)
+			$c = co
+			match opt {
+				":status" => {
+					(status, cs) = Step.uint($c, "the status")?
+					if status > 65535 {
+						return Err(Scm.bad(at, "a status is 0 to 65535"))
+					}
+					$status = status
+					$c = cs
+				}
+				":hold" => {
+					$hold = Bool.True
+				}
+				_ => return Err(Scm.bad(at, "host-answer takes :status N and :hold, got ${opt}"))
+			}
+		}
+		if $hold and (answer_text != "" or $status != 200) {
+			return Err({ pos: c.pos, message: "a held answer has no status and the text \"\"" })
+		}
+		Ok((HostAnswer({ name: n, status: $status, text: answer_text, hold: $hold }), $c))
+	}
+
+	## `(folder NAME (PATH TEXT)...)`; on a step line `folder "NAME" "PATH" "TEXT" ...`.
+	folder_form : Cur -> Try((Setup, Cur), Scm.Problem)
+	folder_form = |c| {
+		(n, c1) = Step.name_text(c, "the folder's name")?
+		if n == "" or n.contains("/") or n == "." or n == ".." {
+			return Err({ pos: c.pos, message: "a folder name must be a non-empty name without a directory" })
+		}
+		var $files = []
+		var $c = c1
+		while Step.has_more($c) {
+			(path, contents, cn) = match $c.src {
+				Forms(xs) =>
+					match Scm.arg(xs, $c.at) {
+						List([Str(p, _), Str(t, _)], _) => (p, t, { ..$c, at: $c.at + 1 })
+						other => return Err(Scm.bad(other, "a file of a folder is (\"PATH\" \"TEXT\"), got ${Scm.show(other)}"))
+					}
+				Toks(_) => {
+					(p, ca) = Step.text($c, "a path")?
+					(t, cb) = Step.text(ca, "the contents of ${p}")?
+					(p, t, cb)
+				}
+			}
+			if path.split_on("/").any(|part| part == "" or part == "." or part == "..") {
+				return Err({ pos: c.pos, message: "a path in a folder is relative, with no \".\" or \"..\" part: \"${path}\"" })
+			}
+			$files = $files.append({ path, text: contents })
+			$c = cn
+		}
+		Ok((Folder({ name: n, files: $files }), $c))
+	}
 
 	## `(files LOC NAME...)`, `(drop LOC NAME...)`: a locator and at least one file name.
 	picks : (Loc, List(Str) -> Step) -> (Cur -> Try((Step, Cur), Scm.Problem))
@@ -2971,6 +3113,7 @@ Step := [
 				Ok((File({ name: n, mime, text: t }), c3))
 			},
 		},
+		{ name: "folder", arity: Between(1, 129), parse: Step.folder_form },
 		{ name: "local-storage", arity: Exactly(2), parse: Step.storage_item(Local) },
 		{ name: "session-storage", arity: Exactly(2), parse: Step.storage_item(Session) },
 		{
@@ -3538,4 +3681,26 @@ expect {
 		and Step.for_host(long, DvuiWalk).is_ok()
 		and Step.for_host(opted, Dvui).is_err()
 		and Step.for_host(long, Dvui).is_err()
+}
+
+## The steps of the recording test host: the answer's default status, the held answer, a
+## log check and an empty log; `folder` is a setup form; only the macOS runner reads them.
+expect {
+	steps = steps_of("(test \"h\" (steps (host-answer \"clipboard\" \"hello\") (host-answer \"io 181\" \"no\" :status 5) (host-answer \"clipboard\" \"\" :hold) (host-event \"quit\" \"\") (expect-host \"print page\") (expect-host)))")
+	steps == [HostAnswer({ name: "clipboard", status: 200, text: "hello", hold: Bool.False }), HostAnswer({ name: "io 181", status: 5, text: "no", hold: Bool.False }), HostAnswer({ name: "clipboard", status: 200, text: "", hold: Bool.True }), HostEvent({ name: "quit", data: "" }), ExpectHost(Line("print page")), ExpectHost(Nothing)]
+}
+
+expect problem_of("(test \"t\" (steps (host-answer \"c\" \"x\" :hold)))") == "1:18: a held answer has no status and the text \"\""
+expect problem_of("(test \"t\" (steps (host-answer \"c\" \"x\" :later)))") == "1:39: host-answer takes :status N and :hold, got :later"
+
+expect {
+	spec = Step.parse("(test \"f\" (setup (folder \"photos\" (\"a.png\" \"x\")) (folder \"none\")) (steps (expect-law)))") ?? { name: "", setup: [], steps: [] }
+	spec.setup == [Folder({ name: "photos", files: [{ path: "a.png", text: "x" }] }), Folder({ name: "none", files: [] })]
+}
+
+expect problem_of("(test \"t\" (setup (folder \"p\" (\"../a\" \"x\"))) (steps (expect-law)))") == "1:18: a path in a folder is relative, with no \".\" or \"..\" part: \"../a\""
+
+expect {
+	spec = Step.parse("(test \"t\" (steps (host-event \"quit\" \"\")))") ?? { name: "", setup: [], steps: [] }
+	Step.for_host(spec, Native).map_err(Scm.describe) == Err("1:18: host-event does not run on native: the recording test host of the macOS runner reads it; put it in (only ...) for the other hosts")
 }

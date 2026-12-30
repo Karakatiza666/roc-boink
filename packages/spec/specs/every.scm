@@ -9,7 +9,8 @@
     (page "/items/3?name=a%3Cb")
     (hosts web native)
     (local-storage "laps" "50\n30")
-    (session-storage "tab" "2"))
+    (session-storage "tab" "2")
+    (folder "photos" ("a.png" "x") ("sub/b.png" "y")))
   (steps
     (click (role button :name "+"))
     (dblclick (text "Hi" :nth 1))
@@ -128,4 +129,11 @@
     (only blitz dvui
       (host route GET "http://a.test/x" 200 "a\rb" 40)
       (host toggle "#agree" @1)
-      (until 1000 (host expect running 0)))))
+      (until 1000 (host expect running 0)))
+    (only macos
+      (host-answer "notify-permission" "denied")
+      (host-answer "io 181" "no" :status 5)
+      (host-answer "clipboard" "" :hold)
+      (host-event "paste-text" "hi")
+      (expect-host "open https://x")
+      (expect-host))))

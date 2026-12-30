@@ -1,5 +1,9 @@
 ## Unreleased
 
+### Specs: the test host of the macOS runner
+
+- New spec steps `host-answer`, `host-event` and `expect-host`, and the setup form `folder`. The macOS runner reads them; the other runners refuse them. [BOINK_SPECS](docs/BOINK_SPECS.md#613-built-the-macos-runner), [Specs](site/content/macos/specs.md).
+
 ### Core API: clipboard, camera and microphone, random bytes, digests
 
 - New core modules `Clipboard` (`text!`, `set_text!`, `copy!`, `paste!`), `Media` (streams, recordings, photos, waveforms, sounds, permissions, devices) and `Hmac` (`sign!`, `same`), one API for all platforms. A host that cannot do a call answers with a reason. [Clipboard](site/content/boink/clipboard.md), [Media](site/content/boink/media.md).

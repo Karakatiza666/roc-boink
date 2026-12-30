@@ -37,5 +37,19 @@ Each spec has a golden file `NAME.verdict` beside it, which contains the expecte
 | Checks | `expect-text`, `expect-value`, `expect-visible`, `expect-absent`, `expect-count`, `expect-checked` |
 | Model and engine | `expect-law`, `expect-calls`, `expect-writes` |
 | Effects | `stub-http`, `run-effect` |
+| Test host | `host-answer`, `host-event`, `expect-host`, and `folder` in the setup |
+
+## The test host
+
+A spec has no real system services. These steps say what the system answers, what happens outside the app and what the app asked for.
+
+| Step | Meaning |
+|---|---|
+| `(host-answer "KIND" "TEXT")` | The next request of the service KIND gets TEXT. `:status 5` gives a failure status, `:hold` waits until the task is canceled |
+| `(host-event "NAME" "DATA")` | An event from outside, such as `(host-event "media" "prefers-color-scheme dark")` |
+| `(expect-host "LINE")` | The app made this request. Each step takes one request off the log |
+| `(expect-host)` | No request is left in the log |
+
+`(folder "photos" ("a.png" "x"))` in the setup makes a folder for the services that pick or list folders.
 
 `css` names an element of the template, such as `text` or `vstack`. A macOS tree has no `div`. A spec does not check what the user sees, such as colors or smoothness.

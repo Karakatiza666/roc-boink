@@ -94,6 +94,7 @@ const engine = @import("root.zig");
 const ops = @import("ops.zig");
 const anim = @import("anim_eval.zig");
 const scene = @import("scene_eval.zig");
+const spec_host = @import("spec_host.zig");
 
 /// `root.zig` exports the test entries.
 pub const boink_test_entries = true;
@@ -3507,6 +3508,37 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         if (!std.mem.eql(u8, g[0..n], try text1(rest, 1))) return failf("\"{s}\" has \"{s}\"", .{ name, g[0..n] });
         return;
     }
+    if (eq(u8, verb, "host-answer")) {
+        // `host-answer "NAME" "TEXT" [:status N] [:hold]` (spec_host.zig).
+        if (rest.len < 2) return error.BadStep;
+        var answer = spec_host.Answer{ .status = 200, .text = try text1(rest, 1), .hold = false };
+        var k: usize = 2;
+        while (k < rest.len) : (k += 1) {
+            if (eq(u8, rest[k], ":hold")) {
+                answer.hold = true;
+            } else if (eq(u8, rest[k], ":status") and k + 1 < rest.len) {
+                k += 1;
+                answer.status = std.math.cast(u16, try num(rest[k])) orelse return error.BadStep;
+            } else return error.BadStep;
+        }
+        spec_host.stage(try text1(rest, 0), answer);
+        return;
+    }
+    if (eq(u8, verb, "host-event")) {
+        if (rest.len != 2) return error.BadStep;
+        return hostEvent(s, try text1(rest, 0), try text1(rest, 1));
+    }
+    if (eq(u8, verb, "expect-host")) {
+        if (rest.len > 1) return error.BadStep;
+        if (rest.len == 0) {
+            if (spec_host.unexpected()) |r| return failf("the host has the request {s}", .{r});
+            return;
+        }
+        const want = try text1(rest, 0);
+        if (spec_host.expect(want)) return;
+        const got = spec_host.unexpected() orelse return failf("no request \"{s}\": the log is empty", .{want});
+        return failf("no request \"{s}\"; the oldest one is {s}", .{ want, got });
+    }
     if (eq(u8, verb, "host")) {
         // `host "sim"`: no record mode here (tasks run from their start); `host "expect" "running" "N"`.
         if (rest.len == 1 and eq(u8, try text1(rest, 0), "sim")) return;
@@ -3830,7 +3862,34 @@ fn pick(s: *Sink, h: u32, dropped: bool, names: []const []const u8) Bad!void {
     return send(s, h, "files", payload.items);
 }
 
-const SetupVerbs = [_][]const u8{ "app", "args", "seed", "initial-location", "file", "local-storage", "session-storage" };
+/// The events a host can send (`host-event`). A NAME may carry a channel after a space.
+const HOST_EVENTS = [_][]const u8{ "paste-text", "paste-files", "open-files", "notification-click", "region", "media", "quit" };
+
+/// `host-event "NAME" "DATA"`: the outside world acts. The service of an event adds what
+/// its subscriptions hear; with none, the event changes nothing.
+fn hostEvent(s: *Sink, name: []const u8, data: []const u8) Bad!void {
+    var parts = std.mem.splitScalar(u8, name, ' ');
+    const head = parts.first();
+    for (HOST_EVENTS) |known| {
+        if (std.mem.eql(u8, head, known)) break;
+    } else return failf("the test host has no event \"{s}\"", .{head});
+    if (std.mem.eql(u8, head, "media")) return mediaEvent(s, data);
+}
+
+/// `host-event "media" "FEATURE VALUE"`: a change of a system setting.
+fn mediaEvent(s: *Sink, data: []const u8) Bad!void {
+    const eq = std.mem.eql;
+    s.resetCounts();
+    if (eq(u8, data, "prefers-color-scheme dark") or eq(u8, data, "prefers-color-scheme light")) {
+        s.dark = std.mem.endsWith(u8, data, "dark");
+        s.reportMedia();
+    } else if (eq(u8, data, "prefers-reduced-motion reduce") or eq(u8, data, "prefers-reduced-motion no-preference")) {
+        s.reduced = std.mem.endsWith(u8, data, " reduce");
+        s.loopsReduced();
+    } else return failf("the test host has no media setting \"{s}\"", .{data});
+}
+
+const SetupVerbs = [_][]const u8{ "app", "args", "seed", "initial-location", "file", "folder", "local-storage", "session-storage" };
 
 const SpecStep = struct { text: []const u8, place: []const u8, w: []const []const u8 };
 
@@ -3879,6 +3938,7 @@ fn runSpec(text: []const u8) u8 {
             // Swift host does the same).
             if (std.mem.eql(u8, w[0], "initial-location") and w.len == 2 and isQuoted(w[1])) route = w[1][1..];
             if (std.mem.eql(u8, w[0], "file") and w.len == 4) SETUP_FILES.append(gpa, .{ .name = w[1][1..], .mime = w[2][1..], .text = w[3][1..] }) catch oom();
+            if (std.mem.eql(u8, w[0], "folder") and !addFolder(w[1..])) return badLine(line_no);
             if ((std.mem.eql(u8, w[0], "local-storage") or std.mem.eql(u8, w[0], "session-storage")) and w.len == 3) {
                 const k, const v = .{ w[1][1..], w[2][1..] };
                 boink_engine_storage_put(@intFromBool(std.mem.eql(u8, w[0], "session-storage")), k.ptr, k.len, v.ptr, v.len);
@@ -3927,6 +3987,17 @@ fn runSpec(text: []const u8) u8 {
     }
     print("passed {d} of {d}\n", .{ list.items.len, list.items.len });
     return 0;
+}
+
+/// `folder "NAME" "PATH" "TEXT" ...`: the files of a setup folder (`spec_host.zig`).
+fn addFolder(w: []const []const u8) bool {
+    if (w.len % 2 != 1) return false;
+    for (w) |x| if (!isQuoted(x)) return false;
+    const name = w[0][1..];
+    if (w.len == 1) spec_host.addFolderFile(name, "", "");
+    var k: usize = 1;
+    while (k < w.len) : (k += 2) spec_host.addFolderFile(name, w[k][1..], w[k + 1][1..]);
+    return true;
 }
 
 fn badLine(line_no: usize) u8 {
