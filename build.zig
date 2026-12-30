@@ -1129,6 +1129,7 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
         // The devices, files, sounds, saves and text of the engine, without and with libboink_media.
         .{ .name = "devices-nolib", .module = "Devices", .dir = "tests/macos/devices" },
         .{ .name = "devices", .module = "Devices", .dir = "tests/macos/devices", .media = true },
+        .{ .name = "saves_only", .module = "Saver", .dir = "tests/macos/saves_only", .media = true },
         // An L3 app with no `.boink` (MP1: the misplaced item action's report line).
         .{ .name = "misplaced", .module = "", .dir = "tests/macos/misplaced" },
         .{ .name = "do_quiet", .module = "DoQuiet", .dir = "tests/macos/do_quiet" },
