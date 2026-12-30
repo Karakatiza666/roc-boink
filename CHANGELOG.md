@@ -17,6 +17,10 @@
 ### macOS: paste and open from Finder
 
 - New `<boink:paste on={|p| ...} />`: a paste that no text field takes, of files, a picture (as `Pasted picture.png`) or a text (`Files.Pasted`). New `<boink:open on={|got| ...} />`: the files that Finder or the Dock opens with the app, also those opened before it mounts. Both need `Grant.files` when the app has `grants`. Blitz, DVUI and mobile refuse both; the web refuses `<boink:open>`. Example: `examples/macos/paste_board`. [Files](site/content/boink/files.md).
+### Worker streams and file folds
+
+- `core.Worker` has `unfold` and `stream!`: a service that gives items one ask at a time, with progress, on the web, macOS, iOS, Android, DVUI and Blitz. `fold_file!` gives a picked file to a service in pieces of 1 MiB. [Workers](site/content/macos/workers.md#streams-and-file-folds).
+- Web: a canceled task can close its service. Before, the close was dropped and the worker stayed.
 
 ### macOS: dialogs and sheets
 

@@ -1,0 +1,13 @@
+test "worker streams: items, progress, a cancel closes the service, a file fold"
+ok 1 click css "#words"
+ok 2 until 20000 expect-text css "#log" "3, 1/5, 5, 4, 5, 6, end"
+ok 3 host "expect" "service-stats" "services" "0"
+ok 4 click css "#forever"
+ok 5 until 20000 expect-text css "#log" "3, 1/5, 5, 4, 5, 6, end, item 0"
+ok 6 host "expect" "service-stats" "services" "1"
+ok 7 click css "#stop"
+ok 8 until 20000 host "expect" "service-stats" "services" "0"
+ok 9 files css "#file" "notes.txt"
+ok 10 until 20000 expect-text css "#log" "3, 1/5, 5, 4, 5, 6, end, item 0, 14 bytes, 3 lines, 1 pieces"
+ok 11 expect-law
+passed 11 of 11
