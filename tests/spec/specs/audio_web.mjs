@@ -435,12 +435,13 @@ await t.page.close();
 const opusFiles = () => asked.filter((p) => p.includes('audio.opus')).map((p) => p.slice(8)).join(' ');
 check(opusFiles() === '', `no file for Opus before the first such sound (${opusFiles()})`);
 const noDecoder = 'delete globalThis.AudioDecoder;';
-// Its first 20 ms are missing, as in a decoder that takes them for the delay of the codec.
+// Its first packet is missing, as in a decoder that takes it for the delay of the codec, and silence comes at the end.
 const lateDecoder = `{
   const Real = AudioDecoder;
   globalThis.AudioDecoder = class {
     constructor({ output, error }) {
       let first = true;
+      this.output = output;
       this.real = new Real({ error, output: (d) => (first ? ((first = false), d.close()) : output(d)) });
     }
     get state() { return this.real.state; }
@@ -448,7 +449,10 @@ const lateDecoder = `{
     addEventListener(...a) { this.real.addEventListener(...a); }
     configure(c) { this.real.configure(c); }
     decode(c) { this.real.decode(c); }
-    flush() { return this.real.flush(); }
+    flush() {
+      const format = { format: 'f32-planar', sampleRate: 48000, numberOfFrames: 5760, numberOfChannels: 2, timestamp: 0 };
+      return this.real.flush().then(() => this.output(new AudioData({ ...format, data: new Float32Array(2 * 5760) })));
+    }
     close() { this.real.close(); }
   };
 }`;
