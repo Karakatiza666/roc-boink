@@ -6,9 +6,8 @@
 # | standard input closes after a build | boink ends with 0 |
 # | it closes while roc runs | boink and roc end, long before roc is done |
 # | the program that started boink is killed | the same |
-# | a file is saved while roc runs | one more build, and no build after it, also when each build writes a log in the folder |
 # | no --stdio, standard input is closed | boink goes on, and its messages are on standard error |
-import os, signal, subprocess, sys, threading, time
+import os, signal, subprocess, sys, time
 
 boink, work = sys.argv[1:]
 fails = []
@@ -74,18 +73,6 @@ editor.wait()
 check(runs and until(lambda: not group(pid), 10), "a crash of the program that started boink", f"{group(pid)}")
 if group(pid):
     os.killpg(pid, signal.SIGKILL)
-
-p = start("slow", "--stdio")
-threading.Timer(6, p.stdin.close).start()
-lines = []
-for line in p.stdout:
-    lines.append(line)
-    if "watching" in line:
-        time.sleep(0.5)
-        with open(f"{work}/app/B.roc", "w") as f:
-            f.write("two\n")
-p.wait()
-check([line for line in lines if line.startswith("roc sees")] == ["roc sees one\n", "roc sees two\n"], "a save during a build", f"{lines}")
 
 p = subprocess.Popen([boink, "dev", f"--roc={work}/fails", "--port=0", "--max-seconds=1", f"{work}/app/app.roc"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 out, err = p.communicate(timeout=60)

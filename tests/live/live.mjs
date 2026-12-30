@@ -5,6 +5,7 @@
 //
 // | Change | Expected |
 // | --- | --- |
+// | the start of a crate, while the first or a later build runs | one more build, and the page has it |
 // | the table under a crate goes down, in Yard.rocl | no build. The same page goes on, and the crate falls to the table |
 // | the start of the other crate | no build. This crate falls from its new start, and the first one stays |
 // | one more crate, and one goes | no build. The new one falls, the other one is gone |
@@ -18,7 +19,7 @@
 //
 // The times from the save to the new state in the page go to stdout.
 import { spawn } from 'node:child_process';
-import { cpSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { loadavg } from 'node:os';
 import path from 'node:path';
 
@@ -60,7 +61,11 @@ for (const out of [dev.stdout, dev.stderr]) out.on('data', (d) => (log += d));
 const builds = () => [...log.matchAll(/build (\d+) (ok|failed) in (\d+) ms/g)].length;
 const browser = await chromium.launch({ env: browserEnv() });
 try {
-  check(await until(() => builds() === 1, 600000), 'the first build');
+  // The plugin has read the level: its module is there.
+  const read = await until(() => existsSync(path.join(app, '.boink/app/Yard.roc')), 600000);
+  level('at(3, 4, 0)', 'at(2, 4, 0)');
+  check(read && builds() === 0, 'a level is saved in the first build');
+  check(await until(() => builds() === 2, 600000), 'and there is a second build');
   const page = await browser.newPage();
   page.on('console', (m) => (log += `page: ${m.text()}\n`));
   await page.goto(`http://localhost:${port}/`);
@@ -78,7 +83,16 @@ try {
   const mark = () => page.evaluate(() => (window.same = true));
   const same = () => page.evaluate(() => window.same === true).catch(() => false);
 
-  await rests([[-30, 19], [30, 4]], 120000, 'the crates lie on the table and on the floor');
+  await rests([[-30, 19], [20, 4]], 120000, 'the crates lie on the table and on the floor');
+  level('at(2, 4, 0)', 'at(3, 4, 0)');
+  await rests([[-30, 19], [30, 4]], 60000, 'a crate has a new start');
+  const first = builds();
+  place('Place.W', 'Place.W');
+  await new Promise((r) => setTimeout(r, 1000));
+  level('at(3, 4, 0)', 'at(2, 4, 0)');
+  check(builds() === first && (await until(() => builds() === first + 2, 300000)), 'a level is saved in a later build, and there is one more build');
+  level('at(2, 4, 0)', 'at(3, 4, 0)');
+  await rests([[-30, 19], [30, 4]], 60000, 'the crate is back');
   await mark();
   const before = await seen();
 
