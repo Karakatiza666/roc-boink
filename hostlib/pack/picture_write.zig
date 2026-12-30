@@ -364,7 +364,7 @@ fn writeTile(gpa: Allocator, out: *std.ArrayList(u8), t: *const TileSymbols, tab
             at += f;
         }
     }
-    var states: [pic.lanes]u32 = @splat(1 << 16);
+    var states: [pic.lanes]u32 = @splat(pic.first_state);
     var words: std.ArrayList(u16) = .empty;
     defer words.deinit(gpa);
     var i = t.symbols.len;
