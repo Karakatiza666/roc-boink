@@ -846,7 +846,7 @@ Nothing outlives its owner, and every running task is reachable from a mounted b
 | 35 | file chooser | `num` 0 open, 1 save, 2 directory; `text` `title\0default\0label\0exts...` | 200 path, 7 dismissed | yes |
 | 36, 37, 38 | data directory; delete; make a directory | `text` path | 200 (36: `text` the directory) | 37, 38 |
 | 40, 41 | clipboard text; set it (core `Clipboard`) | 41: `text` | 40: 200 `text`, 7 empty; 41: 200. Both: 2 canceled, 3 not on this host (`text` the reason), 5 denied | web yes; others no |
-| 45, 46 | open in the default app; notify | `text` URL or path; `title\0body` | 200, `num` the program's exit code | yes |
+| 45, 46 | open in the default app; notify | `text` URL or path; `title\0body` | 200, `num` the program's exit code (macOS: 45 only, by NSWorkspace, `num` 0; 6 failed) | yes |
 | 47 | environment variable | `text` name | 200 `text`, 7 not set | no |
 | 50 | run a child to its end (`pf.Process`) | `text` `cwd\0program\0args...`, `body` stdin, `num` max output | 200, `num` exit code \| stdout length << 32, `body` stdout ++ stderr; 8 too large | yes |
 | 51 | spawn a child | as 50 (no stdin) | 200, `num` id (owned by the innermost scope) | no |
@@ -864,7 +864,7 @@ Nothing outlives its owner, and every running task is reachable from a mounted b
 | 77 | durable storage (`durable_storage!`): ask the host not to evict the app's storage | | 200, `num` 1 granted, 0 refused; 6 failed | yes (web: `navigator.storage.persist()`) |
 | 78 | exclusive take (`io.exclusive!`): wait for the lock `text` (web: Web Locks named under `storagePrefix`, add-on locks.js; native: a `flock` of `<data dir>/boink-locks/<name>.lock`, polled every 10 ms) | `text` name | 200, `num` the hold; 2 canceled; 6 failed (this task holds the name, no lock file, no add-on) | yes |
 | 79 | exclusive release: end hold `num` (the host ends a hold with its task too) | `num` hold | 200; 4 no such hold | no |
-| 80 | read a picked file (`Ctx.read_file!`, `read_file_range!`) | `num` the file id; `text` `""` the whole file, or `START\tLEN` | 200 `body`; 4 no such file (released, or a reload), 6 unreadable (`text`), 8 a whole read over 256 MiB (`num` the size) | yes (web); no (macOS: the engine reads on the main thread) |
+| 80 | read a picked file (`Ctx.read_file!`, `read_file_range!`) | `num` the file id; `text` `""` the whole file, or `START\tLEN` | 200 `body`; 4 no such file (released, or a reload), 6 unreadable (`text`), 8 a whole read over 256 MiB (`num` the size) | yes (web; macOS: a file on disk is read on the IO pool) |
 | 81 | digest of a picked file (`Ctx.digest_file!`, `digest_file_range!`) | `num` the file id; `text` `ALG` as 16, or `ALG\tSTART\tLEN` for at most `LEN` bytes from byte `START` | 200 `body` the hash; 4, 6 as 80; no size bound (a file is hashed in chunks) | as 80 |
 | 82 | save (`Ctx.save_file!`, `save_copy!`) | `num` 0 saves `body`, a file id saves a copy of it; `text` the suggested name | 200 `text` where it went (web: always 200 and the name, a download), 7 dismissed, 4 no such file, 6 failed | yes (macOS: the save panel) |
 | 83 | release a picked file (`Ctx.release_file!`) | `num` the file id | 200; 4 no such file | no |

@@ -80,6 +80,9 @@ pub const Job = struct {
     at: u64 = 0,
     /// `copy`: the file to copy (owned).
     src: [:0]u8 = @constCast(""),
+    /// `copy`: when no file can be made beside `path` (a sandboxed app and the file of a save
+    /// panel), write into `path` itself. `path` must not be `src`.
+    or_in_place: bool = false,
 };
 
 pub const Pool = struct {
@@ -293,7 +296,11 @@ pub const Pool = struct {
     }
 
     fn doWrite(p: *Pool, j: *Job) void {
-        switch (writeAtomic(j.path, j.id, j.body, j.src, &j.cancel)) {
+        var result = writeAtomic(j.path, j.id, j.body, j.src, &j.cancel);
+        if (j.or_in_place and result == .failed and (result.failed == .ACCES or result.failed == .PERM)) {
+            result = writeInPlace(j.path, j.src, &j.cancel);
+        }
+        switch (result) {
             .ok => |n| p.finish(j, status.ok, n, "", &.{}),
             .canceled => p.finish(j, status.canceled, 0, "", &.{}),
             .failed => |e| p.errnoFinish(j, e),
@@ -555,6 +562,36 @@ pub fn writeAtomic(path: [:0]const u8, tag: u64, body: []const u8, src: [:0]cons
         _ = sys.fsync(@intCast(drc));
         _ = sys.close(@intCast(drc));
     }
+    return .{ .ok = total };
+}
+
+/// Copy the file `src` over the contents of `path` (no temp file: a cancel or an error
+/// leaves part of it).
+fn writeInPlace(path: [:0]const u8, src: [:0]const u8, cancel: *const std.atomic.Value(bool)) WriteResult {
+    const irc = sys.openat(sys.AT.FDCWD, src.ptr, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
+    if (sys.errno(irc) != .SUCCESS) return .{ .failed = sys.errno(irc) };
+    const in_fd: i32 = @intCast(irc);
+    defer _ = sys.close(in_fd);
+    const orc = sys.openat(sys.AT.FDCWD, path.ptr, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, 0o644);
+    if (sys.errno(orc) != .SUCCESS) return .{ .failed = sys.errno(orc) };
+    const out_fd: i32 = @intCast(orc);
+    defer _ = sys.close(out_fd);
+    var total: u64 = 0;
+    var chunk: [64 * 1024]u8 = undefined;
+    while (true) {
+        if (cancel.load(.acquire)) return .canceled;
+        const n = sys.read(in_fd, &chunk, chunk.len);
+        if (sys.errno(n) != .SUCCESS) return .{ .failed = sys.errno(n) };
+        if (n == 0) break;
+        var off: usize = 0;
+        while (off < n) {
+            const w = sys.write(out_fd, chunk[off..].ptr, n - off);
+            if (sys.errno(w) != .SUCCESS) return .{ .failed = sys.errno(w) };
+            off += w;
+        }
+        total += n;
+    }
+    if (sys.errno(sys.fsync(out_fd)) != .SUCCESS) return .{ .failed = .IO };
     return .{ .ok = total };
 }
 
@@ -1031,4 +1068,46 @@ test "the pool writes, reads and digests a file off the calling thread" {
     defer queue.destroy(digest);
     try testing.expectEqual(status.ok, digest.status);
     try testing.expectEqualSlices(u8, &.{42}, digest.body);
+}
+
+test "a copy into a directory that takes no new file writes into the old file when asked" {
+    // Root ignores the directory's mode, and the atomic write would succeed.
+    if (os.is_windows or std.c.getuid() == 0) return error.SkipZigTest;
+    const gpa = testing.allocator;
+    var dir = testing.tmpDir(.{});
+    defer dir.cleanup();
+    try dir.dir.writeFile(testing.io, .{ .sub_path = "src.txt", .data = "new" });
+    try dir.dir.createDirPath(testing.io, "locked");
+    try dir.dir.writeFile(testing.io, .{ .sub_path = "locked/out.txt", .data = "older text" });
+    const base = try dir.dir.realPathFileAlloc(testing.io, ".", gpa);
+    defer gpa.free(base);
+    const locked = try std.fmt.allocPrintSentinel(gpa, "{s}/locked", .{base}, 0);
+    defer gpa.free(locked);
+    const out = try std.fmt.allocPrint(gpa, "{s}/out.txt", .{locked});
+    defer gpa.free(out);
+    try testing.expectEqual(@as(c_int, 0), std.c.chmod(locked, 0o555));
+    defer _ = std.c.chmod(locked, 0o755);
+
+    var efd = try os.EventFd.init();
+    defer efd.deinit();
+    var queue = completion.Queue.init(gpa, completion.eventWaker(&efd));
+    defer queue.deinit();
+    var pool: Pool = undefined;
+    pool.init(gpa, &queue, null);
+    defer pool.deinit();
+
+    for ([_]struct { or_in_place: bool, want: u16, text: []const u8 }{
+        .{ .or_in_place = false, .want = status.failed, .text = "older text" },
+        .{ .or_in_place = true, .want = status.ok, .text = "new" },
+    }) |case| {
+        const j = try testJob(.copy, out, "");
+        j.src = try std.fmt.allocPrintSentinel(gpa, "{s}/src.txt", .{base}, 0);
+        j.or_in_place = case.or_in_place;
+        _ = try pool.submit(j);
+        const done = try nextCompletion(&queue, &efd);
+        defer queue.destroy(done);
+        try testing.expectEqual(case.want, done.status);
+        var buf: [32]u8 = undefined;
+        try testing.expectEqualStrings(case.text, try dir.dir.readFile(testing.io, "locked/out.txt", &buf));
+    }
 }

@@ -773,13 +773,16 @@ fn testWorkers(out: [*]u64) callconv(.c) void {
 /// `await-work`: 1 a reply is waiting (then call `boink_engine_work_done`), 0 no job in
 /// flight, 2 none came within `ms` of real time.
 fn testWorkWait(ms: u64) callconv(.c) u32 {
-    // GPU answers (GPU14), then `core.Worker` jobs (hostlib/jobs), then the closures of `pf.Worker`.
+    // GPU answers (GPU14), then `core.Worker` jobs (hostlib/jobs), the closures of `pf.Worker`,
+    // then the IO pool.
     const g = tasks.gpuWaitReply(ms);
     if (g != 0) return g;
     const j = jobs.waitReply(ms);
     if (j == 1) return 1;
     const w = workers.waitReply(ms);
-    return if (w != 0) w else j;
+    if (w == 1) return 1;
+    const p = tasks.ioWaitReply(ms);
+    return if (p != 0) p else if (w != 0) w else j;
 }
 
 /// `await-frame`: 1 the GPU thread woke the host (then call `boink_engine_work_done`), 2 it
@@ -800,7 +803,15 @@ fn testFilesSim(on: u32) callconv(.c) void {
 }
 /// `files`, `drop`: a file of the spec's setup gets a handle (0: refused, 64 live).
 fn testFileAdd(n: ?[*]const u8, nn: usize, m: ?[*]const u8, mn: usize, b: ?[*]const u8, bn: usize) callconv(.c) u32 {
-    return store.addBytes(bytes(n, nn), bytes(m, mn), bytes(b, bn));
+    const name = bytes(n, nn);
+    const content = bytes(b, bn);
+    // `host-answer "file-on-disk"`: a real file, whose reads go through the IO pool.
+    if (spec_host.take("file-on-disk") != null) {
+        var buf: [1024]u8 = undefined;
+        const path = tasks.diskFile(&buf, name, content) orelse return 0;
+        return store.addPath(path, name, bytes(m, mn), content.len);
+    }
+    return store.addBytes(name, bytes(m, mn), content);
 }
 /// `expect-storage`: the value of `key` in the local store; null when there is none.
 fn testStorageGet(k: ?[*]const u8, kn: usize, len: *usize) callconv(.c) ?[*]const u8 {
