@@ -89,6 +89,11 @@
 - The web spec runner takes `--at-base`: the app is at the base URL, not at `/NAME/`.
 - Fixed: a `role` locator on a page with a `<section>` crashed the native spec runner (the region role asked for the name, which asked for the role). `boink test` reported it as a runner that did not end in time; a crash now gives its exit code (128 and the signal).
 
+### boink test on Android
+
+- `boink test --host=android` runs the specs of an Android app on x86_64 Linux, on the Linux test host of the Android platform (`zig build android-linux`). It runs apps on the Android platform of a Boink checkout. Without `--host`, `boink test` of an Android app takes this host, so a new Android project passes `boink test`. iOS still has no spec host. [Test an app](docs/GUIDE.md#test-an-app).
+- Specs: the host `android` for `(only android ...)` and `(hosts android)`, and the app view `(app "PATH" android)`. The Android host refuses what the macOS host refuses, and also `:kind touch`, `long-press` and `expect-appkit`.
+
 ### boink test on macOS
 
 - `boink test --host=macos` runs the specs of a macOS app: on x86_64 Linux on the Linux test host, on an arm64 Mac on the Swift test host. It runs apps on the macOS platform of a Boink checkout. [Test an app](docs/GUIDE.md#test-an-app).

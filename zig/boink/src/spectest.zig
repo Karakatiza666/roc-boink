@@ -14,13 +14,13 @@
 //! lines (or the verdict lines when the runner runs nothing), and the app, built on the spec
 //! host, runs the lines (`--boink-spec`). `macos` is the same with the test hosts of
 //! scripts/spec-macos.sh (Linux: the Linux test host, engine and recording sink) and of
-//! scripts/macos.sh (a Mac: the Swift test host, on AppKit). `web` serves the app's web build
+//! scripts/macos.sh (a Mac: the Swift test host, on AppKit). `android` is the same Linux test
+//! host with the Android engine root (`zig build android-linux`). `web` serves the app's web build
 //! with boink's dev server in test mode (and the app server of `Build.roc`) and runs
-//! tests/spec/web.roc on each spec, in headless Chromium (`Web`). The other hosts refuse with
-//! exit 2 until their steps add a variant.
+//! tests/spec/web.roc on each spec, in headless Chromium (`Web`). `ios` refuses with exit 2.
 //!
 //! The author path rule: `(app "PATH")` is a path from the app directory, and a spec with no
-//! `(app ...)` of the host's vocabulary (`dvui`, `macos`, else html) tests the app under test. (The repo runners read the same
+//! `(app ...)` of the host's vocabulary (`dvui`, `macos`, `android`, else html) tests the app under test. (The repo runners read the same
 //! form as a path from the repo root; they do not use this module.)
 
 const std = @import("std");
@@ -120,14 +120,13 @@ pub fn defaultHost(app_src: []const u8) Host {
 /// so a host that cannot run stops `boink test` at once.
 pub fn refusal(a: std.mem.Allocator, host: Host) !?[]const u8 {
     return switch (host) {
-        .native, .blitz, .dvui => if (builtin.os.tag != .linux or builtin.cpu.arch != .x86_64)
+        .native, .blitz, .dvui, .android => if (builtin.os.tag != .linux or builtin.cpu.arch != .x86_64)
             try std.fmt.allocPrint(a, "the {s} spec host runs on x86_64 Linux in this boink", .{@tagName(host)})
         else
             null,
         .web => if (builtin.os.tag != .linux and builtin.os.tag != .macos) "the web spec host runs on Linux and macOS in this boink" else null,
         .macos => if (macosHostRunsOn(builtin.os.tag, builtin.cpu.arch)) null else "the macos spec host runs on x86_64 Linux and on an arm64 Mac",
         .ios => "there is no spec host for ios yet; run --host=native for the core steps, or --host=macos for the shared engine",
-        else => try std.fmt.allocPrint(a, "--host={s} is not in this boink yet; run --host=native", .{@tagName(host)}),
     };
 }
 
@@ -248,7 +247,8 @@ fn viewOf(host: Host) []const u8 {
     return switch (host) {
         .dvui => "dvui",
         .macos => "macos",
-        .native, .web, .blitz, .android, .ios => "html",
+        .android => "android",
+        .native, .web, .blitz, .ios => "html",
     };
 }
 
@@ -301,12 +301,13 @@ const Ran = struct {
     code: ?u8,
 };
 
-/// Each host: how it builds an app and runs one spec. Later steps add the other hosts.
+/// Each host: how it builds an app and runs one spec.
 const Runner = union(enum) {
     native: Native,
     blitz: Driver,
     dvui: Driver,
     macos: Driver,
+    android: Driver,
     web: Web,
 
     /// The runner of `host`; `error.HostRefused` after the reason, when it cannot run here.
@@ -320,7 +321,7 @@ const Runner = union(enum) {
         const work = try std.fs.path.join(a, &.{ app_dir, ".boink", "test", @tagName(host) });
         return switch (host) {
             .native => .{ .native = .{ .a = a, .io = io, .env = env, .roc = roc, .work = work } },
-            .blitz, .dvui, .macos => {
+            .blitz, .dvui, .macos, .android => {
                 const root = switch (try checkoutRoot(a, io, app)) {
                     .dir => |d| d,
                     .fail => |why| {
@@ -332,11 +333,12 @@ const Runner = union(enum) {
                 return switch (host) {
                     .blitz => .{ .blitz = driver },
                     .dvui => .{ .dvui = driver },
-                    else => .{ .macos = driver },
+                    .macos => .{ .macos = driver },
+                    else => .{ .android = driver },
                 };
             },
             .web => .{ .web = try Web.open(a, io, env, roc, app, work) },
-            else => unreachable,
+            .ios => unreachable,
         };
     }
 
@@ -344,7 +346,7 @@ const Runner = union(enum) {
     fn refused(r: *Runner, spec: Spec) !?Ran {
         return switch (r.*) {
             .native, .web => null,
-            .blitz, .dvui, .macos => |*d| d.refused(spec),
+            .blitz, .dvui, .macos, .android => |*d| d.refused(spec),
         };
     }
 
@@ -352,7 +354,7 @@ const Runner = union(enum) {
     fn close(r: *Runner) void {
         switch (r.*) {
             .web => |*w| w.close(),
-            .native, .blitz, .dvui, .macos => {},
+            .native, .blitz, .dvui, .macos, .android => {},
         }
     }
 
@@ -394,8 +396,9 @@ fn platformPath(a: std.mem.Allocator, io: Io, app: []const u8, pf: []const u8) !
     return std.fs.path.resolveAlloc(a, &.{ cwd, std.fs.path.dirname(app) orelse ".", pf });
 }
 
-/// The blitz and dvui hosts (scripts/spec-driver.sh) and the macos host (scripts/spec-macos.sh,
-/// scripts/macos.sh): the spec driver of each, and its step lines from tests/spec/emit.roc.
+/// The blitz and dvui hosts (scripts/spec-driver.sh), the macos host (scripts/spec-macos.sh,
+/// scripts/macos.sh) and the android host (the Linux test host of `zig build android-linux`):
+/// the spec driver of each, and its step lines from tests/spec/emit.roc.
 const Driver = struct {
     a: std.mem.Allocator,
     io: Io,
@@ -408,8 +411,8 @@ const Driver = struct {
     root: []const u8,
     /// The built emit tool; `failed` after the reason, so it is not built again.
     emit: Made = .unmade,
-    /// What the builds link with: blitz, the spec platform; dvui, the spec host object; macos,
-    /// the test host library. Made at the first build.
+    /// What the builds link with: blitz, the spec platform; dvui, the spec host object; macos
+    /// and android, the test host library. Made at the first build.
     spec_host: Made = .unmade,
 
     const Made = union(enum) { unmade, failed, path: []const u8 };
@@ -481,12 +484,14 @@ const Driver = struct {
         const argv: []const []const u8 = switch (d.host) {
             .blitz => &.{ try std.fs.path.join(a, &.{ d.root, "scripts", "blitz.sh" }), "spec-host" },
             .macos => try d.macosHostCommand(),
+            .android => &.{ zigFor(a, d.io, d.env, d.root), "build", "--build-file", try std.fs.path.join(a, &.{ d.root, "build.zig" }), "android-linux" },
             else => &.{ zigFor(a, d.io, d.env, d.root), "build", "--build-file", try std.fs.path.join(a, &.{ d.root, "build.zig" }), "spec-dvui-host" },
         };
         const made = try runTool(a, d.io, argv, host_seconds);
         const path = switch (d.host) {
             .blitz => std.mem.trim(u8, made.stdout, " \r\n"),
             .macos => try std.fs.path.join(a, &.{ d.root, macos_host_library }),
+            .android => try std.fs.path.join(a, &.{ d.root, android_host_library }),
             else => try std.fs.path.join(a, &.{ d.root, "zig-out", "spec-dvui", "host.o" }),
         };
         if (made.code != 0 or !exists(d.io, path)) {
@@ -504,6 +509,9 @@ const Driver = struct {
     /// The library of the macOS test host, from the checkout: the Linux test host, or on a Mac
     /// the Swift host with the spec mode, where the macOS platform's own link inputs are.
     const macos_host_library = if (builtin.os.tag == .macos) "platforms/macos/targets/arm64mac/libhost.a" else "zig-out/macos-linux/libhost.a";
+
+    /// The library of the Android test host, from the checkout (`zig build android-linux`).
+    const android_host_library = "zig-out/android-linux/libhost.a";
 
     /// The command that makes `macos_host_library`.
     fn macosHostCommand(d: *Driver) ![]const []const u8 {
@@ -528,6 +536,7 @@ const Driver = struct {
                 switch (d.host) {
                     .blitz => "the web or Blitz platform",
                     .macos => "the macOS platform",
+                    .android => "the Android platform",
                     else => "the DVUI platform",
                 },
                 @tagName(d.host),
@@ -537,9 +546,10 @@ const Driver = struct {
         const host = try d.specHost() orelse return null;
         try Io.Dir.cwd().createDirPath(d.io, d.work);
         const exe = try std.fs.path.join(a, &.{ d.work, try std.fmt.allocPrint(a, "{d}-{s}", .{ index, std.fs.path.stem(app) }) });
-        // dvui, and macos on Linux: the platform makes the app's archive, which zig links with the
-        // spec host.
-        const links_archive = d.host == .dvui or (d.host == .macos and builtin.os.tag == .linux);
+        // dvui, android, and macos on Linux: the platform makes the app's archive, which zig links
+        // with the spec host.
+        const on_linux_host = d.host == .android or (d.host == .macos and builtin.os.tag == .linux);
+        const links_archive = d.host == .dvui or on_linux_host;
         const output = if (links_archive) try std.mem.concat(a, u8, &.{ exe, ".a" }) else exe;
         Io.Dir.cwd().deleteFile(d.io, output) catch {};
         Io.Dir.cwd().deleteFile(d.io, exe) catch {};
@@ -548,8 +558,9 @@ const Driver = struct {
             try std.process.executablePathAlloc(d.io, a),
             "build",
             try std.fmt.allocPrint(a, "--roc={s}", .{d.roc}),
-            // The macOS platform is built as scripts/spec-macos.sh builds it.
-            if (d.host == .macos) "--opt=speed" else "--opt=dev",
+            // The macOS and Android platforms are built as scripts/spec-macos.sh and
+            // `zig build android-linux-test` build them.
+            if (d.host == .macos or d.host == .android) "--opt=speed" else "--opt=dev",
             try std.fmt.allocPrint(a, "--output={s}", .{output}),
         });
         if (links_archive) try argv.append(a, "--target=x64glibc");
@@ -577,11 +588,12 @@ const Driver = struct {
     }
 
     /// Blitz runs apps of the web and Blitz platforms (both take the same `App`), DVUI those
-    /// of the DVUI platform, macos those of the macOS platform.
+    /// of the DVUI platform, macos and android those of their own platform.
     fn runsApp(d: *const Driver, src: []const u8) bool {
         if (d.host == .dvui) return schemam.forApp(src) == &schemam.dvui;
         const row = flavor.appPlatform(src) orelse return false;
         if (d.host == .macos) return row.platform == .macos;
+        if (d.host == .android) return row.platform == .android;
         return row.platform == .web or row.platform == .blitz;
     }
 
@@ -589,7 +601,7 @@ const Driver = struct {
         const lines = try d.linesPath(spec, ".txt");
         if (d.host == .macos and builtin.os.tag == .macos) return d.runOnAppKit(program, lines, spec);
         // The Linux test host takes the lines as its argument.
-        if (d.host == .macos) return d.runProgram(&.{ program, lines }, spec_seconds);
+        if (d.host == .macos or d.host == .android) return d.runProgram(&.{ program, lines }, spec_seconds);
         // `--boink-check`: the Blitz host checks the render law, as spec-driver.sh runs it.
         const argv: []const []const u8 = if (d.host == .blitz)
             &.{ program, "--boink-spec", lines, "--boink-check" }
@@ -662,7 +674,11 @@ const Native = struct {
             },
             .none, .own => {
                 const row = flavor.appPlatform(src);
-                const other_host = if (row != null and row.?.platform == .macos) "run --host=macos" else "its own host's specs: a later boink";
+                const other_host = if (row == null) "its own host's specs: a later boink" else switch (row.?.platform) {
+                    .macos => "run --host=macos",
+                    .android => "run --host=android",
+                    else => "its own host's specs: a later boink",
+                };
                 try out.say("boink test: {s} is not on the web platform; the native host runs web apps ({s})\n", .{ app, other_host });
                 return null;
             },
@@ -1242,6 +1258,19 @@ test "spectest specApp: the author's app path of the host's vocabulary, not in a
     try std.testing.expect(specApp("(test \"x\" (setup (args \"--x\")) (steps (click (role button :name \"+\"))))", "html") == null);
     try std.testing.expect(specApp("(test \"x\" (setup (app \"m.roc\" macos)))", "html") == null);
     try std.testing.expect(specApp("(test \"x\" (setup (application \"m.roc\")))", "html") == null);
+    const mobile = "(test \"x\" (setup (app \"m.roc\" macos) (app \"a.roc\" android)))";
+    try std.testing.expectEqualStrings("a.roc", specApp(mobile, viewOf(.android)).?);
+    try std.testing.expectEqualStrings("m.roc", specApp(mobile, viewOf(.macos)).?);
+    try std.testing.expect(specApp(mobile, viewOf(.native)) == null);
+}
+
+test "spectest refusal: android runs where the Linux test host runs; ios is refused" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const on_x64_linux = builtin.os.tag == .linux and builtin.cpu.arch == .x86_64;
+    try std.testing.expectEqual(on_x64_linux, try refusal(a, .android) == null);
+    try std.testing.expect(std.mem.indexOf(u8, (try refusal(a, .ios)).?, "no spec host for ios") != null);
 }
 
 test "spectest checkoutRoot: the checkout of a path platform; a URL or another platform is refused" {
