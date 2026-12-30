@@ -17,6 +17,7 @@ K = "Kit.roc"
 H = "Show.roc"
 P = "Held.roc"
 L = "RoccoLand.roc"
+N = "RoccoNet.roc"
 muts = [
     ("spec: the labels have no path", F, '"game.${l}"', 'l'),
     ("out: the loop goes idle", F, "run: Continue, on_arrival", "run: Idle, on_arrival"),
@@ -32,8 +33,8 @@ muts = [
     ("sound: the step before", S, "tick: Game.tick(game)", "tick: Game.tick(game) + 1"),
     ("kit: a game that is not ready runs", K, "_ => Kit.idle(k, i)", "_ => Kit.show(spec, Kit.step(spec, k, i), i)"),
     ("kit: an arrival turn draws", K, "(Ready, Arrival(_)) => Kit.quiet(Kit.step(spec, k, i))", "(Ready, Arrival(_)) => Kit.show(spec, Kit.step(spec, k, i), i)"),
-    ("kit: a report is not told", K, "if (k.told or ", "if ("),
-    ("kit: a problem is told again", K, "status, fault: fault_of(fault, i.reports), paused, told: !i.reports.is_empty()", "status, fault: fault_of(fault, i.reports), paused, told: True"),
+    ("kit: a report is not told", K, "if (k.told != Nothing or ", "if ("),
+    ("kit: a problem is told again", K, "told: if (i.reports.is_empty()) Nothing else View", "told: View"),
     ("kit: a pause by control is not told", K, " or paused != before", ""),
     ("kit: a lost device is no fault", K, 'DeviceLost(text) => "the GPU device was lost: ${text}"', "DeviceLost(_) => old"),
     ("kit: play keeps the clock", K, "game: Game.start(Box.unbox(k.rules), w1)", "game: { ..k.game, user: w1 }"),
@@ -63,6 +64,16 @@ muts = [
     ("land: a file in use is closed", L, "unused = open.keep_if(|f| f.users == 0)", "unused = open"),
     ("held: a change is lost", P, "place.put(f(value))", "place.put(value)"),
     ("held: `put` keeps the place empty", P, "item.set(0, In(value))", "item.set(1, In(value))"),
+    ("net: a frame with outgoing messages does not wake the task", K, "any or (part.asks)(part.line, world)", "any"),
+    ("net: the end of a line does not wake the task", K, "any or (part.asks)(part.line, world)", "(part.asks)(part.line, world)"),
+    ("net: the turn does not wake a task", K, "run: if (k.told == Net) Wake else o.run", "run: o.run"),
+    ("net: the clock of the game does not follow the match", K, "if (k.paused) game else Game.set_mode(game, mode_of(drive))", "game"),
+    ("net: the match overrides a pause of this machine", K, "if (k.paused) game else Game.set_mode", "Game.set_mode"),
+    ("net: the game gets the texts of the relay", K, "if ((part.is_own)(text)) k1 else f(k1, text)", "f(k1, text)"),
+    ("net: a text of the relay refreshes the view", K, "any or !(part.is_own)(text)", "True"),
+    ("net: the end of a line is no news", N, "|r| r.line_lost()), any: True", "|r| r.line_lost()), any: s.any"),
+    ("net: a room that did not join yet sends", N, "room.is_joined() and room.has_outgoing()\n\t\t},", "room.has_outgoing()\n\t\t},"),
+    ("net: the two halves of a byte swapped", N, "?? '0') * 16 + value", "?? '0') + 16 * value"),
 ]
 work = os.path.join(".tmp", "rocco-mutants")
 killed = 0
