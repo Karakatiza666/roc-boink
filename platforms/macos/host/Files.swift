@@ -13,6 +13,7 @@
 //   holds strings only and `loadStorage` needs no case for it; kind 76 arrives as one
 //   write per removed key.
 // - Picking: `ui-file-button` opens an NSOpenPanel, `ui-drop-zone` takes dropped file URLs.
+//   A button with `folder` picks one folder, added as a folder handle (mime `inode/directory`).
 //   Each file is added to the engine by its path (`boink_engine_file_add`), and the element
 //   gets one `files` event: the refused count, then `ID\tSIZE\tMIME\tNAME` lines (core
 //   `Ctx.picked`). The host keeps access to each security-scoped URL it was given.
@@ -189,36 +190,40 @@ extension Host {
         }
     }
 
-    /// Ask for files in an open panel, as a sheet on the window.
+    /// Ask for files (with `folder`, one folder) in an open panel, as a sheet on the window.
     @objc func pickFiles(_ sender: NSButton) {
         guard let n = byView[ObjectIdentifier(sender)] else { return }
         let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = n.attrs["multiple"] == "true"
+        let folder = n.attrs["folder"] == "true"
+        panel.canChooseFiles = !folder
+        panel.canChooseDirectories = folder
+        panel.canCreateDirectories = folder
+        panel.allowsMultipleSelection = !folder && n.attrs["multiple"] == "true"
         let types = Host.fileTypes(n.attrs["types"])
-        if !types.isEmpty { panel.allowedFileTypes = types }
+        if !folder && !types.isEmpty { panel.allowedFileTypes = types }
         panel.beginSheetModal(for: window) { response in
             guard response == .OK else { return }
             self.deliverFiles(panel.urls, at: n)
         }
     }
 
-    /// Add the regular files among `urls` to the engine and send the `files` event at `n`.
+    /// Add the regular files among `urls` (at a `folder` button, the folders) to the engine
+    /// and send the `files` event at `n`.
     func deliverFiles(_ urls: [URL], at n: Node) {
         if applying {
             DispatchQueue.main.async { self.deliverFiles(urls, at: n) }
             return
         }
+        let folder = n.attrs["folder"] == "true"
         var refused = 0
         var lines = ""
         for url in urls where url.isFileURL {
             if url.startAccessingSecurityScopedResource() { scopedURLs.append(url) }
-            guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
-                  values.isRegularFile == true else { continue }
+            guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey, .fileSizeKey]),
+                  (folder ? values.isDirectory : values.isRegularFile) == true else { continue }
             let name = url.lastPathComponent
-            let mime = mimeType(url.pathExtension)
-            let size = UInt64(values.fileSize ?? 0)
+            let mime = folder ? "inode/directory" : mimeType(url.pathExtension)
+            let size = folder ? 0 : UInt64(values.fileSize ?? 0)
             let p = Array(url.path.utf8), nm = Array(name.utf8), m = Array(mime.utf8)
             let id = p.withUnsafeBufferPointer { pp in
                 nm.withUnsafeBufferPointer { np in

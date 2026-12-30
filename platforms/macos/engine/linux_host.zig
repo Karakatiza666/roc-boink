@@ -4428,17 +4428,19 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
 /// `files LOC NAME...` (a file button) and `drop LOC NAME...` (a drop zone): the setup's files
 /// get handles in the engine (`boink_engine_test_file_add`; past 64 live they are refused)
 /// and the element gets its `files` event: the refused count, then `ID\tSIZE\tMIME\tNAME`
-/// lines (as the Swift host's open panel and drop give it).
+/// lines (as the Swift host's open panel and drop give it). On a button with `folder` the
+/// NAME is a setup folder.
 fn pick(s: *Sink, h: u32, dropped: bool, names: []const []const u8) Bad!void {
     if (names.len == 0) return error.BadStep;
     const want = if (dropped) "drop-zone" else "file-button";
     if (!std.mem.eql(u8, s.node(h).name, want)) return failf("{s} needs a {s}, got {s}", .{ if (dropped) "drop" else "files", want, s.node(h).name });
     var lines: std.ArrayList(u8) = .empty;
     defer lines.deinit(gpa);
+    const folder = std.mem.eql(u8, Sink.attrOf(s.node(h), "folder") orelse "", "true");
     var refused: usize = 0;
     for (names) |w| {
         if (!isQuoted(w)) return error.BadStep;
-        const f = for (SETUP_FILES.items) |x| {
+        const f: SetupFile = if (folder) .{ .name = w[1..], .mime = "inode/directory", .text = "" } else for (SETUP_FILES.items) |x| {
             if (std.mem.eql(u8, x.name, w[1..])) break x;
         } else return failf("no file \"{s}\" in the setup", .{w[1..]});
         const id = boink_engine_test_file_add(f.name.ptr, f.name.len, f.mime.ptr, f.mime.len, f.text.ptr, f.text.len);

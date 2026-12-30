@@ -58,6 +58,8 @@ ROOTS = [
     ("QuartzCore.tbd", "System/Library/Frameworks/QuartzCore.framework/QuartzCore.tbd"),
     ("AppKit.tbd", "System/Library/Frameworks/AppKit.framework/AppKit.tbd"),
     ("UserNotifications.tbd", "System/Library/Frameworks/UserNotifications.framework/UserNotifications.tbd"),
+    # Quick Look: QLPreviewPanel is of QuickLookUI, which Quartz re-exports.
+    ("Quartz.tbd", "System/Library/Frameworks/Quartz.framework/Quartz.tbd"),
 ]
 TARGETS = {"arm64-macos", "arm64e-macos"}
 # Names a generated libSystem.tbd always has: the link needs them though no object references them

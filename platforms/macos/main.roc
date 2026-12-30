@@ -76,12 +76,12 @@ platform ""
 		inputs_dir: "targets/",
 		# The host (`libhost.a`: the Swift host with the Zig engine adapter, made by
 		# `scripts/macos.sh host` on the Mac), then libobjc, the Swift runtime libraries (Core, Dispatch, ObjectiveC; the Foundation overlay is in Foundation.tbd)
-		# and the frameworks of AppKit, as .tbd stubs. In a checkout `scripts/macos.sh host`
+		# and the frameworks of AppKit, UserNotifications and Quartz (Quick Look), as .tbd stubs. In a checkout `scripts/macos.sh host`
 		# copies them from the Mac's own SDK. The release bundle has stubs generated from the
 		# names libhost.a references (`scripts/release-macos.sh`, `scripts/macos-stub-gen.py`),
 		# so a user's link needs no SDK; roc's own libSystem.tbd covers libSystem.
 		arm64mac: {
-			inputs: ["libhost.a", app, "libobjc.tbd", "libswiftCore.tbd", "libswiftDispatch.tbd", "libswiftObjectiveC.tbd", "AppKit.tbd", "CoreFoundation.tbd", "CoreGraphics.tbd", "Foundation.tbd", "QuartzCore.tbd", "UserNotifications.tbd"],
+			inputs: ["libhost.a", app, "libobjc.tbd", "libswiftCore.tbd", "libswiftDispatch.tbd", "libswiftObjectiveC.tbd", "AppKit.tbd", "CoreFoundation.tbd", "CoreGraphics.tbd", "Foundation.tbd", "QuartzCore.tbd", "UserNotifications.tbd", "Quartz.tbd"],
 			output: Exe,
 		},
 		# The Linux test target (decision O1, step M0): the app alone as an archive. `zig

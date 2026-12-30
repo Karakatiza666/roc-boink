@@ -35,6 +35,19 @@ A `path` is relative to the folder, with `/` between the names. A path with `..`
 
 `Files.folder(id)` gives the folder of a handle, and `Files.id(dir)` gives the handle of a folder.
 
+## Pick a folder with a button
+
+On MacOS, `<file-button folder="true">` opens a panel that picks one folder. The `files` event has one file with the mime type `inode/directory`. `Files.folder(file.id)` gives its folder.
+
+```html
+<file-button folder="true" onfiles={|ev, ctx| {
+	for file in Ctx.picked(ev).files {
+		dir = Files.folder(file.id)
+		ctx.run!(|io, w| export!(io, w, dir))
+	}
+}}>Choose Folder…</file-button>
+```
+
 ## Keep access over launches
 
 A handle ends when the app quits. `Files.remember!(io, id)` gives a token that you can [store](/docs/boink/storage). At the next launch, `Files.recall!(io, token)` gives a new handle: `{ id, name, moved }`. `moved` is true when the file was moved or renamed. A token that the host does not know is `Forgotten`. `Files.forget!(io, token)` drops the access.
@@ -72,7 +85,7 @@ With [`grants`](/docs/boink/grants), every call needs `Grant.files`.
 
 | Platform | `core.Files` |
 |---|---|
-| MacOS | folders (`pick_folder!` to `make_folder_in!`), `remember!`, `recall!`, `forget!` and `make!`. `reveal!`, `preview!` and `open!` give `NotHere` |
+| MacOS | folders (`pick_folder!` to `make_folder_in!`), `<file-button folder>`, `remember!`, `recall!`, `forget!` and `make!`. `reveal!` (in Finder), `preview!` (Quick Look) and `open!` |
 | Web | not yet: the calls give `NotHere` |
 | Blitz and DVUI | no. Use the paths of `pf.File` |
 | iOS and Android | no |

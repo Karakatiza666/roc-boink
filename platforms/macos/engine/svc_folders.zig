@@ -286,6 +286,14 @@ fn tempDir() []const u8 {
 var spec_root: []const u8 = "";
 var written: std.ArrayList([]const u8) = .empty;
 
+/// Test runs: a handle of the setup folder `name` (`files` on a folder `file-button`); 0 when
+/// the setup has no such folder or the store is full.
+pub fn addSetupFolder(name: []const u8) u32 {
+    const path = setupFolder(name) orelse return 0;
+    defer gpa.free(path);
+    return store.addFolder(path, name);
+}
+
 /// Test runs: the path of the setup folder `name`, written at its first use; owned (`gpa`).
 fn setupFolder(name: []const u8) ?[]u8 {
     var found = false;
