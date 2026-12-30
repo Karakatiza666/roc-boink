@@ -29,6 +29,7 @@ calls = [json.loads(l) for l in open(log)]
 link = next(c for c in calls if "swiftc" in c)
 clang = next(c for c in calls if "clang" in c)
 session = ["session"] if any("clang" in c and any(a.endswith("AudioSession.m") for a in c) for c in calls) else []
+session += ["sockets"] if any("clang" in c and any(a.endswith("WebSockets.m") for a in c) for c in calls) else []
 audio = [a for a in link if a == "AVFAudio"]
 libs = [os.path.basename(a)[:-2] for a in link if a.startswith(work) and a.endswith(".a")]
 notices = sorted(os.listdir(app + "/licenses")) if os.path.isdir(app + "/licenses") else []
@@ -54,6 +55,10 @@ app game $'boink:core.Asset.open!.media\nboink:core.GpuDevice.open!' 'host engin
 app sound $'boink:core.Asset.open!.media\nboink:core.Audio.open!.media' 'host engine anim opus audio packs media AVFAudio -DBOINK_AUDIO -DBOINK_MEDIA session boink-audio.md boink-opus.md boink-packs.md boink.md' --assets "$W/sounds"
 app silent 'boink:core.Audio.open!.media' 'host engine anim audio media AVFAudio -DBOINK_AUDIO -DBOINK_MEDIA session boink-audio.md boink.md' --assets "$W/files"
 app deaf 'boink:core.Host.log!' 'host engine anim boink.md' --assets "$W/sounds"
+app talk 'boink:pf.WebSocket.connect!' 'host engine anim -DBOINK_SOCKETS sockets boink.md'
+key plain NSAppTransportSecurity None
+key plain NSLocalNetworkUsageDescription None
+key talk NSAppTransportSecurity "{'NSAllowsLocalNetworking': True}"
 key plain BoinkFullscreen None
 key plain UISupportedInterfaceOrientations "['UIInterfaceOrientationPortrait', 'UIInterfaceOrientationLandscapeLeft', 'UIInterfaceOrientationLandscapeRight']"
 key game BoinkFullscreen True

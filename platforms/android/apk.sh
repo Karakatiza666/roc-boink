@@ -32,6 +32,9 @@
 # of Audio adds libboink_audio.a (or AUDIO_A) with boink-audio.md in the same way, and an Opus sound in the ASSETS of such
 # an app adds libboink_opus.a (or OPUS_A).
 #
+# WebSocket (`pf.WebSocket`): `release` and `bundle` compile host/sockets/on when a library in JNI_DIR has the mark of
+# `opens_socket`, and host/sockets/off when not. A debug APK always has it.
+#
 #   ASSETS            the folder of the files of core Asset, which go to assets/app/ (after `boink build` of an
 #                     app with plugins it is .boink/NAME/assets for the app file NAME.roc)
 #   ORIENTATION       landscape, portrait or another value of android:screenOrientation, for `apk`, `release`,
@@ -111,6 +114,9 @@ media_marks='boink:core.Asset.open!.media
 boink:core.TextRaster.media
 boink:core.Audio.open!.media
 boink:core.Saves.libmedia'
+
+# The text that `WebSocket.connect!` sends with its question for the network (platforms/android/WebSocket.roc).
+opens_socket() { grep -aqrF 'boink:pf.WebSocket.connect!' "$1"; }
 
 uses_media() { grep -aqF "$media_marks" "$1"; }
 opens_assets() { grep -aqF 'boink:core.Asset.open!.media' "$1"; }
@@ -270,6 +276,9 @@ assemble() { # JNI_DIR ABIS BUILD_DIR [release|bundle] [identity]
 	fi
 	case ${4:-} in release) task=:app:assembleRelease id=identity ;; bundle) task=:app:bundleRelease id=identity ;; esac
 	if [ -n "${4:-}" ] && [ "${BOINK_RELEASE_DEBUG_SIGN:-0}" = 1 ]; then sign=-PreleaseDebugSign=1; fi
+	sockets=""
+	# `boink dev` puts later builds of the app into the same host, so a debug host always has it.
+	if [ -z "${4:-}" ] || opens_socket "$1"; then sockets=-Psockets=1; fi
 	case ${ORIENTATION:-} in *[!A-Za-z]*) die "ORIENTATION=$ORIENTATION: a value of android:screenOrientation" ;; esac
 	screen="${ORIENTATION:+-Porientation=$ORIENTATION} ${FULLSCREEN:+-PfullScreen=$FULLSCREEN}"
 	if [ -n "$id" ]; then
@@ -278,7 +287,7 @@ assemble() { # JNI_DIR ABIS BUILD_DIR [release|bundle] [identity]
 	fi
 	# shellcheck disable=SC2086
 	"$GRADLE" --no-daemon -q -p "$HERE" --project-cache-dir "$3/gradle" \
-		-PjniLibs="$1" -PlicenseAssets="$lic" -Pabis="$2" -PbuildDir="$3" -Pkotlin.project.persistent.dir="$3/kotlin" $sign $links $res $screen $id $task
+		-PjniLibs="$1" -PlicenseAssets="$lic" -Pabis="$2" -PbuildDir="$3" -Pkotlin.project.persistent.dir="$3/kotlin" $sign $links $res $screen $sockets $id $task
 }
 
 case ${1:-} in

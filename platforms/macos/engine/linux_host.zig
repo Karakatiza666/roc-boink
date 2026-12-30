@@ -46,6 +46,7 @@
 //!     expect-current-location "URL"  the router's current entry
 //!     scroll LOC FIRST COUNT     a lazy list: the places [FIRST, FIRST + COUNT) are mounted (the
 //!                                host's range; this host has no layout)
+//!     socket ID WHAT NUM "BYTES"  what the host tells of a WebSocket (`boink_engine_socket`)
 //!     reply ID STATUS "BODY"     the host's answer of HTTP request ID (`boink_engine_http_done`);
 //!                                an answer of a request not waited for any more is dropped
 //!     left                       the outro of every leaving block ended (LEAVE order):
@@ -134,6 +135,8 @@ const MAX_FIRES = 10_000;
 // ---------------------------------------------------------------------------
 // The C ABI (boink_engine.h)
 // ---------------------------------------------------------------------------
+
+extern fn boink_engine_socket(id: u32, what: u32, num: u64, bytes: ?[*]const u8, len: usize) void;
 
 // The entries that start a turn. With `BOINK_CORPUS` each call is an intent line (Corpus).
 const entry = struct {
@@ -2916,6 +2919,7 @@ fn step(s: *Sink, w: []const []const u8) Bad!void {
             .audio_open = &partAudioOpen,
             .rumble = &partRumble,
             .focus = &partFocus,
+            .socket = &partSocket,
         };
         boink_engine_host(&p);
         return;
@@ -3189,6 +3193,16 @@ fn step(s: *Sink, w: []const []const u8) Bad!void {
         const status = std.fmt.parseInt(u16, w[2], 10) catch return error.BadStep;
         const body = w[3][1..];
         boink_engine_http_done(id, status, null, 0, body.ptr, body.len);
+        s.calls += boink_engine_test_calls();
+        s.sync();
+    } else if (eq(u8, verb, "socket")) {
+        // `socket ID WHAT NUM "BYTES"`: what the host tells of a connection (BOINK_SOCKET_OPENED and the rest).
+        if (w.len != 5 or !isQuoted(w[4])) return error.BadStep;
+        const id = std.fmt.parseInt(u32, w[1], 10) catch return error.BadStep;
+        const what = std.fmt.parseInt(u32, w[2], 10) catch return error.BadStep;
+        const value = std.fmt.parseInt(u64, w[3], 10) catch return error.BadStep;
+        const body = w[4][1..];
+        boink_engine_socket(id, what, value, body.ptr, body.len);
         s.calls += boink_engine_test_calls();
         s.sync();
     } else if (eq(u8, verb, "scroll")) {
@@ -3486,6 +3500,13 @@ fn partAudioOpen() callconv(.c) void {
 }
 fn partRumble(pad: u32, device: u64, low: f32, high: f32, ms: u32) callconv(.c) void {
     print("host: rumble pad {d} device {d} {d} {d} {d} ms\n", .{ pad, device, low, high, ms });
+}
+fn partSocket(id: u32, what: u32, value: u64, ptr: ?[*]const u8, len: usize) callconv(.c) void {
+    const names = [_][]const u8{ "", "open", "text", "binary", "close", "drop" };
+    const body = if (ptr) |p| p[0..len] else "";
+    print("host: socket {d} {s} {d} ", .{ id, names[what], value });
+    if (len > 200) print("({d} bytes)", .{len}) else quoted(body);
+    put("\n");
 }
 fn partFocus(action: u32) callconv(.c) void {
     print("host: focus {d}\n", .{action});

@@ -3,6 +3,7 @@
 //! motors, the focus and the sound.
 const std = @import("std");
 const media_api = @import("media_api");
+const sockets = @import("sockets.zig");
 const text = @import("text.zig");
 
 pub const Parts = extern struct {
@@ -19,6 +20,8 @@ pub const Parts = extern struct {
     audio_open: ?*const fn () callconv(.c) void = null,
     rumble: ?*const fn (pad: u32, device: u64, low: f32, high: f32, ms: u32) callconv(.c) void = null,
     focus: ?*const fn (action: u32) callconv(.c) void = null,
+    /// `pf.WebSocket` (sockets.zig). Null in an app that opens none.
+    socket: ?sockets.HostFn = null,
 
     pub fn hasFiles(p: Parts) bool {
         return p.assets != null or p.opener != null;

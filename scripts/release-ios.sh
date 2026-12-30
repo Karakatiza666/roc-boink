@@ -11,13 +11,13 @@
 #         roc-boink-core-HASH.tar.zst, roc-boink-mobile-HASH.tar.zst   made as scripts/release.sh and release-android.sh make them
 #         roc-boink-ios-HASH.tar.zst   the platform:
 #           main.roc            core named by its release URL; only the target arm64mac (the Linux test target removed)
-#           Host.roc, Worker.roc, LICENSE-UPL (Live/Http.swift), THIRD_PARTY_LICENSES.md, UPSTREAM.md
+#           Host.roc, WebSocket.roc, Worker.roc, LICENSE-UPL (Live/Http.swift), THIRD_PARTY_LICENSES.md, UPSTREAM.md
 #           ios/ios.sh          scripts/ios.sh, which in a bundle has only `link` (it needs Xcode and boink)
 #           ios/lib/ios-arm64-simulator/, ios/lib/ios-arm64/   libboink_host.a (the prebuilt Swift host), libboink_engine.a,
 #                               libboink_anim.a, and for the apps that use them libboink_media.a, libboink_packs.a, libboink_audio.a, libboink_opus.a and libboink_gpu.a (ios.sh downloads libwgpu_native.a);
 #                               no debug info
 #           ios/include/        boink_engine.h, boink_mobile.h, module.modulemap
-#           ios/app/            Info.plist, Assets.xcassets, Libraries.c and AudioSession.{h,m} of the app, licenses/ of the libraries that only some apps have
+#           ios/app/            Info.plist, Assets.xcassets, Libraries.c, AudioSession.{h,m} and WebSockets.{h,m} of the app, licenses/ of the libraries that only some apps have
 #           ios/swift-version   MAJOR.MINOR of the swiftc that built the host
 #           template/           templates/new/ios (boink new --platform=ios)
 #           LICENSE, THIRD_PARTY_NOTICES.md, licenses/ (licenses/boink/: the texts for the Zig code in the libraries)
@@ -81,7 +81,7 @@ stage_platform() {
 	[ ! -e "$top" ] || die "the stage $top is there already"
 	# roc bundle needs targets/ (an Archive target has no input file but the app).
 	mkdir -p "$top/targets" "$top/ios/include" "$top/ios/app/licenses"
-	cp $PF/main.roc $PF/Host.roc $PF/Worker.roc $PF/LICENSE-UPL $PF/THIRD_PARTY_LICENSES.md $PF/UPSTREAM.md "$top/"
+	cp $PF/main.roc $PF/Host.roc $PF/WebSocket.roc $PF/Worker.roc $PF/LICENSE-UPL $PF/THIRD_PARTY_LICENSES.md $PF/UPSTREAM.md "$top/"
 	replace "$top/main.roc" 'core: "../../packages/core/main.roc",' "core: \"$core_url\","
 	replace "$top/main.roc" '		# The app alone as an archive. arm64mac is the iOS archive (`boink ios-retag` marks it);
 		# x64glibc is the Linux test target (`zig build ios-archive`).
@@ -94,7 +94,7 @@ stage_platform() {
 ' ''
 	cp scripts/ios.sh "$top/ios/"
 	cp platforms/macos/engine/boink_engine.h platforms/macos/engine/module.modulemap packages/mobile/boink_mobile.h "$top/ios/include/"
-	cp $HOST_SRC/Live/Info.plist $HOST_SRC/Live/Libraries.c $HOST_SRC/Live/AudioSession.h $HOST_SRC/Live/AudioSession.m "$top/ios/app/"
+	cp $HOST_SRC/Live/Info.plist $HOST_SRC/Live/Libraries.c $HOST_SRC/Live/AudioSession.h $HOST_SRC/Live/AudioSession.m $HOST_SRC/Live/WebSockets.h $HOST_SRC/Live/WebSockets.m "$top/ios/app/"
 	cp platforms/ios/NOTICES.md "$top/ios/app/licenses/boink.md"
 	cp hostlib/media/PACKS-LICENSES.md "$top/ios/app/licenses/boink-packs.md"
 	cp hostlib/media/AUDIO-LICENSES.md "$top/ios/app/licenses/boink-audio.md"
@@ -130,9 +130,9 @@ stage_platform() {
 check_stage() {
 	local top=$1 core_url=$2 bad=0 f s want got src dest texts
 	no() { echo "release-ios: $*" >&2; bad=1; }
-	want=$(printf '%s\n' Host.roc Worker.roc main.roc)
+	want=$(printf '%s\n' Host.roc WebSocket.roc Worker.roc main.roc)
 	got=$(cd "$top" && find . -name '*.roc' ! -path './template/*' | sed 's#^\./##' | LC_ALL=C sort)
-	[ "$got" = "$want" ] || no "the stage has other .roc files than main.roc, Host.roc and Worker.roc: $got"
+	[ "$got" = "$want" ] || no "the stage has other .roc files than main.roc, Host.roc, WebSocket.roc and Worker.roc: $got"
 	grep -qF "core: \"$core_url\"," "$top/main.roc" || no "the stage's main.roc does not name core by $core_url"
 	! grep -qE '^[^#]*: "\.{1,2}/' "$top/main.roc" || no "the stage's main.roc names a package by a path (a second core)"
 	! grep -qE '^[[:space:]]*(x64glibc|arm64glibc|x64mac|x64mingw|wasm32)[[:space:]]*:' "$top/main.roc" || no "the stage's main.roc keeps a target other than arm64mac"
@@ -140,7 +140,7 @@ check_stage() {
 	diff -r templates/new/ios "$top/template" > /dev/null 2>&1 || no "the stage's template/ is not templates/new/ios (boink new)"
 	cmp -s scripts/ios.sh "$top/ios/ios.sh" || no "the stage has no ios/ios.sh, or another one"
 	cmp -s $HOST_SRC/Live/Info.plist "$top/ios/app/Info.plist" || no "the stage has no ios/app/Info.plist, or another one"
-	for f in Libraries.c AudioSession.h AudioSession.m; do
+	for f in Libraries.c AudioSession.h AudioSession.m WebSockets.h WebSockets.m; do
 		cmp -s $HOST_SRC/Live/$f "$top/ios/app/$f" || no "the stage has no ios/app/$f, or another one"
 	done
 	cmp -s platforms/ios/NOTICES.md "$top/ios/app/licenses/boink.md" || no "the stage has no ios/app/licenses/boink.md, or another text"

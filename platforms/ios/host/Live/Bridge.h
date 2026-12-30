@@ -3,6 +3,7 @@
 #include "boink_engine.h"
 #include "boink_anim.h"
 #include "AudioSession.h"
+#include "WebSockets.h"
 
 /* Libraries.c: the tables of libboink_media.a and libboink_gpu.a, NULL without the library. */
 extern const void *const boink_host_media_api;

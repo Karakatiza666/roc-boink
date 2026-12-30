@@ -5,7 +5,7 @@
 # | Bundle            | Kind     | From              | Holds |
 # |-------------------|----------|-------------------|-------|
 # | roc-boink-mobile  | package  | packages/mobile   | the .roc modules (Mobile, MobileAnim), LICENSE |
-# | roc-boink-android | platform | platforms/android | main.roc (core by its release URL; x64glibc and arm64glibc: the app as an archive), Host.roc, Worker.roc; android/: apk.sh, engine/libboink_app.map, lib/<abi>/libboink_engine.a, libboink_jni.a, libboink_gpu.a and the libraries of hostlib/media and hostlib/opus (arm64-v8a, x86_64; no debug info), media/ with their licenses, wgpu/ (<abi>/libwgpu_native.so of wgpu-native, THIRD_PARTY_LICENSES.md with every license text in full; apk.sh puts the .so and the list into a GPU app only), include/boink_engine.h and boink_mobile.h, the Gradle host (settings.gradle.kts, gradle.properties, host/app/, host/core/src/main/); template/; LICENSE, THIRD_PARTY_NOTICES.md, licenses/, LICENSE-APACHE, THIRD_PARTY_LICENSES.md, UPSTREAM.md |
+# | roc-boink-android | platform | platforms/android | main.roc (core by its release URL; x64glibc and arm64glibc: the app as an archive), Host.roc, WebSocket.roc, Worker.roc; android/: apk.sh, engine/libboink_app.map, lib/<abi>/libboink_engine.a, libboink_jni.a, libboink_gpu.a and the libraries of hostlib/media and hostlib/opus (arm64-v8a, x86_64; no debug info), media/ with their licenses, wgpu/ (<abi>/libwgpu_native.so of wgpu-native, THIRD_PARTY_LICENSES.md with every license text in full; apk.sh puts the .so and the list into a GPU app only), include/boink_engine.h and boink_mobile.h, the Gradle host (settings.gradle.kts, gradle.properties, host/app/, host/core/src/main/, host/sockets/); template/; LICENSE, THIRD_PARTY_NOTICES.md, licenses/, LICENSE-APACHE, THIRD_PARTY_LICENSES.md, UPSTREAM.md |
 #
 # An app names `pf: platform "<roc-boink-android URL>"`, core and `mobile: "<roc-boink-mobile URL>"`
 # (`boink new --platform=android`). `boink build --target=arm64glibc` (and x64glibc) makes the app
@@ -51,7 +51,7 @@ android_stage_platform() {
 	rm -rf "$st"
 	# roc bundle needs targets/ (an Archive target has no input file but the app).
 	mkdir -p "$st/android/engine" "$st/android/include" "$st/targets"
-	cp $pf/main.roc $pf/Host.roc $pf/Worker.roc $pf/LICENSE-APACHE $pf/THIRD_PARTY_LICENSES.md $pf/NOTICES.md $pf/UPSTREAM.md "$st/"
+	cp $pf/main.roc $pf/Host.roc $pf/WebSocket.roc $pf/Worker.roc $pf/LICENSE-APACHE $pf/THIRD_PARTY_LICENSES.md $pf/NOTICES.md $pf/UPSTREAM.md "$st/"
 	replace "$st/main.roc" 'core: "../../packages/core/main.roc",' "core: \"$core_url\","
 	cp $pf/apk.sh $pf/settings.gradle.kts $pf/gradle.properties "$st/android/"
 	cp $pf/engine/libboink_app.map "$st/android/engine/"
@@ -59,7 +59,7 @@ android_stage_platform() {
 	while IFS= read -r f; do
 		mkdir -p "$st/android/$(dirname "${f#"$pf/"}")"
 		cp "$f" "$st/android/${f#"$pf/"}"
-	done < <(git ls-files --others --cached --exclude-standard -- "$pf/host/app" "$pf/host/core/src/main" | LC_ALL=C sort)
+	done < <(git ls-files --others --cached --exclude-standard -- "$pf/host/app" "$pf/host/core/src/main" "$pf/host/sockets" | LC_ALL=C sort)
 	mkdir -p "$st/android/media"
 	cp hostlib/media/PACKS-LICENSES.md hostlib/media/AUDIO-LICENSES.md "$st/android/media/"
 	cp hostlib/opus/LICENSE.md "$st/android/media/OPUS-LICENSE.md"

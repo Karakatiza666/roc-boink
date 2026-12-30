@@ -373,7 +373,9 @@ typedef struct boink_text {
  * the saves of this app, made at the first write. audio_open: before the first sound, to set up the
  * audio session. rumble: `pad` 0 to 3 is a gamepad and `device` its boink_pad.device, `pad` 4 is the
  * motor of the phone (`device` 0). `low` and `high` are 0 to 1, and a new rumble replaces the last one
- * of its pad. focus: 0 next, 1 previous, 2 up, 3 down, 4 left, 5 right, 6 press (core Controls.port). */
+ * of its pad. focus: 0 next, 1 previous, 2 up, 3 down, 4 left, 5 right, 6 press (core Controls.port).
+ * socket: a BOINK_SOCKET_* of a connection of pf.WebSocket, on the main thread, inside of an entry. NULL
+ * in an app that opens none. */
 typedef struct boink_host_parts {
     uint32_t flags;
     const void *media_api;
@@ -387,7 +389,36 @@ typedef struct boink_host_parts {
     void (*audio_open)(void);
     void (*rumble)(uint32_t pad, uint64_t device, float low, float high, uint32_t ms);
     void (*focus)(uint32_t action);
+    void (*socket)(uint32_t id, uint32_t what, uint64_t num, const uint8_t *bytes, size_t len);
 } boink_host_parts;
+
+/* What boink_host_parts.socket asks. The bytes are valid during the call. */
+enum {
+    /* `num` the longest message, `bytes` the URL, a newline, the protocols with commas, a newline, and
+     * headers as `name\tvalue` lines. */
+    BOINK_SOCKET_OPEN = 1,
+    BOINK_SOCKET_TEXT = 2,
+    BOINK_SOCKET_BINARY = 3,
+    /* `num` the code, `bytes` the reason. The host tells BOINK_SOCKET_CLOSED when it is done. */
+    BOINK_SOCKET_CLOSE = 4,
+    /* The same, but the engine knows the connection no more. */
+    BOINK_SOCKET_DROP = 5,
+};
+
+/* What happened to connection `id`: an entry, on the main thread, never inside of another one. */
+enum {
+    /* `bytes` the protocol that the server chose. */
+    BOINK_SOCKET_OPENED = 1,
+    /* It did not open. `bytes` says why. */
+    BOINK_SOCKET_FAILED = 2,
+    BOINK_SOCKET_GOT_TEXT = 3,
+    BOINK_SOCKET_GOT_BINARY = 4,
+    /* `num` the code, and 65536 more after a whole closing handshake. `bytes` the reason. */
+    BOINK_SOCKET_CLOSED = 5,
+    /* `num` bytes that were asked to be sent are gone. */
+    BOINK_SOCKET_SENT = 6,
+};
+void boink_engine_socket(uint32_t id, uint32_t what, uint64_t num, const uint8_t *bytes, size_t len);
 
 /* Before boink_engine_start, at most once. The engine copies all of it. */
 void boink_engine_host(const boink_host_parts *parts);
