@@ -2,6 +2,7 @@
 
 ### Fixed
 
+- DVUI: a `<canvas gpu>` that left the page read freed memory, so the app could crash, or show the old picture when the canvas came back.
 - Plugins: with an absolute path of the plugin platform in `Build.roc`, boink looked for its host at a wrong path and told you to build it. roc's message is now shown: a platform needs a relative path or a URL.
 - DVUI: a label with `padding` and wrapped text could lose its last line, because its height was that of the text in the whole box and not in the box without the padding.
 - DVUI: a BMP with its top row first, or any picture with a side below 0 in its header, stopped the app, and a file of 76 bytes that claimed 480 million pixels took over a minute and 5 GB. On a GPU host, a picture larger than a texture of the GPU, often 8192 or 16384 pixels, made the whole window blank. A BMP with its top row first is now drawn. A picture that cannot be drawn leaves its place empty, with one line on standard error.

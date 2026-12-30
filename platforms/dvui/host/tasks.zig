@@ -2782,9 +2782,12 @@ fn gpuWaitReply(wait_ms: u64) u32 {
 /// The surface `name` is laid out at `w` x `h` device pixels (`what` 0, or 1 a new size), or it
 /// went (2). The walk calls it for a canvas with a `gpu` name; the spec host by `gpu-surface`.
 pub fn gpuSurface(name: []const u8, w: u32, h: u32, what: u32) void {
+    // `name` can be this one (`gpuFrameEnd`), so it stays until the end.
+    var known: ?[]const u8 = null;
+    defer if (known) |k| gpa.free(k);
     if (what == 2) {
         for (gpu_known.items, 0..) |k, n| if (std.mem.eql(u8, k.name, name)) {
-            gpa.free(k.name);
+            known = k.name;
             _ = gpu_known.swapRemove(n);
             break;
         };
