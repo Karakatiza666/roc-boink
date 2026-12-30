@@ -44,6 +44,7 @@
 
 ### New
 
+- DVUI: `<code_editor>` (`Dvui.code_editor`), an editor for source text with line numbers, colours for parts of the text, marks with a message, a selection that the app reads and sets, indentation with Tab, and undo in the app. Core `Editor` has the types and `Editor.History`, which also serve a `<textarea>` on the web. An app without the element does not contain its code. [TEMPLATES](docs/dvui/TEMPLATES.md#a-code-editor)
 - DVUI: `wrap` on a `text_area`. `wrap="clip"` (`Dvui.wrap(Clip)`) keeps each line whole, and the area scrolls sideways. The CSS `white-space: nowrap` does the same.
 - DVUI: a `text_input` or `text_area` of more than 4096 bytes keeps its layout between frames, so a key costs the lines on the screen and not the whole text.
 - Roc pin: nightly-2026-12-28-23ebd0a (was nightly-2026-12-16-0107675). Programs are smaller (a 3D game by 3 to 14 %) and build faster. Two forms of Roc that 12-16 took are errors now. A lambda cannot read a `var` of the function around it: write `n = $n` before the lambda and read `n` in it. `x->f()` only updates a `var`: call a function on a value with `x |> f()`.

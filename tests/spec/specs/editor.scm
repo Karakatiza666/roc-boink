@@ -1,0 +1,42 @@
+; A code editor (packages/core/Editor.roc) with one document model: `<code_editor>` on DVUI, a
+; `<textarea>` on the web. The keys of `<code_editor>` alone are in tests/dvui/specs/editor.scm.
+(test "a code editor: edits, undo and redo, marks, a text that the app writes"
+  (setup
+    (app "tests/spec/editor/web/app.roc")
+    (app "tests/spec/editor/dvui/app.roc" dvui)
+    (hosts web dvui dvui-walk))
+  (steps
+    (fill (css "#src") "if x")
+    (expect-text (css "#text") "if x")
+    (only web (expect-value (css "#src") "if x"))
+    (only dvui dvui-walk (expect-attr (css "#src") "value" "if x"))
+    (expect-text (css "#marks") "0 marks")
+    ; Text at the end of the word before it is the same step of undo, a new line starts one.
+    (fill (css "#src") "if x TODO")
+    (fill (css "#src") "if x TODO\n😀é")
+    (expect-text (css "#text") "if x TODO\\n😀é")
+    (expect-text (css "#size") "16 bytes")
+    (expect-text (css "#marks") "1 marks")
+    (click (css "#undo"))
+    (expect-text (css "#text") "if x TODO")
+    (only web (expect-value (css "#src") "if x TODO"))
+    (only dvui dvui-walk (expect-attr (css "#src") "value" "if x TODO"))
+    (click (css "#undo"))
+    (expect-text (css "#text") "")
+    (only web (expect-value (css "#src") ""))
+    (only dvui dvui-walk (expect-attr (css "#src") "value" ""))
+    (click (css "#undo"))
+    (click (css "#redo"))
+    (click (css "#redo"))
+    (only web (expect-value (css "#src") "if x TODO\n😀é"))
+    (only dvui dvui-walk (expect-attr (css "#src") "value" "if x TODO\n😀é"))
+    ; A character in place of one that shares its first bytes.
+    (fill (css "#src") "if x TODO\n😁é")
+    (expect-text (css "#text") "if x TODO\\n😁é")
+    (click (css "#undo"))
+    (expect-text (css "#text") "if x TODO\\n😀é")
+    (click (css "#big"))
+    (expect-text (css "#size") "51000 bytes")
+    (click (css "#upper"))
+    (expect-text (css "#size") "51000 bytes")
+    (expect-law)))

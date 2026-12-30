@@ -219,7 +219,7 @@ fn textSize(ctx: *anyopaque, h: u32, width: ?f32, min_content: bool) [2]f32 {
 fn frame(_: *anyopaque, k: Kind) layout.Frame {
     const d: dvui.Options = switch (k) {
         .button => dvui.ButtonWidget.defaults,
-        .text_input, .text_area => dvui.TextEntryWidget.defaults,
+        .text_input, .text_area, .code_editor => dvui.TextEntryWidget.defaults,
         .slider => dvui.slider_defaults,
         .checkbox => dvui.checkbox_defaults,
         .progress => dvui.progress_defaults,

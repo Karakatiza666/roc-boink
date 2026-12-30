@@ -47,6 +47,7 @@ platform ""
 		"roc_cancel_key": Host.cancel_key!,
 		"roc_dev": Host.dev!,
 		"roc_edit": Host.edit!,
+		"roc_editor": Host.editor!,
 		"roc_env": Host.env!,
 		"roc_first": Host.first!,
 		"roc_join": Host.join!,
@@ -119,6 +120,11 @@ init_for_host! = |flags| {
 	# Only an app with services refers to `roc_services`, so only it links the host's service code.
 	match main.?services {
 		Ok(_) => Host.services!({})
+		Err(MissingField) => {}
+	}
+	# As for `services`: only an app with a `code_editor` links its host code.
+	match main.?editor {
+		Ok(_) => Host.editor!({})
 		Err(MissingField) => {}
 	}
 	Box.box(app_init!(flags, ctx_for(0)))

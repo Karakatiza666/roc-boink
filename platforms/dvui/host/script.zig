@@ -80,6 +80,8 @@
 //!                                  expanders, overlays)
 //!     drag SEL X0 Y0 X1 Y1         a left drag between two points of the tag rect (split)
 //!     compose "text"               IME preedit text into the focused entry (not sent)
+//!     burst WORD...                keys that come in one frame, as after a slow update of the app: a
+//!                                  WORD is a key name, or `=TEXT` for text
 //!     scroll SEL PX / wheel SEL N  a scroll's offset set / N wheel ticks over it
 //!     mark_top SEL                 remember a scroll's first visible item and its place
 //!     bench N                      N frames, the average, fastest and worst walk + dispatch time
@@ -165,6 +167,7 @@ const tasks = @import("tasks.zig");
 /// Text selectors, the exactly-one rule, `expect model|requests|counters` (shared with loop.zig).
 const checks = @import("checks.zig");
 const tree_mod = @import("tree.zig");
+const editwire = @import("editwire.zig");
 const engine_mod = @import("engine/engine.zig");
 const navhost = @import("nav.zig");
 
@@ -413,7 +416,7 @@ pub const Run = struct {
             if (r.tree.handlerOf(at, "submit") != null) return r.fire(at, "submit", "");
         }
         const typed = !modded and !std.mem.eql(u8, combo.name, "escape") and focus != NONE and
-            (r.tree.node(focus).kind == .text_input or r.tree.node(focus).kind == .text_area);
+            tree_mod.isEntry(r.tree.node(focus).kind);
         if (!typed and r.keyFires(combo) > 0) {
             r.events += 1;
             return r.afterStep();
@@ -484,6 +487,19 @@ pub const Run = struct {
         return text[0..@min(i, text.len)];
     }
 
+    /// `text` typed over the whole `code_editor` `h`, on the engine: its handlers get the edit, as
+    /// from editor.zig.
+    pub fn typeEditor(r: *Run, h: u32, text: []const u8) void {
+        const n = r.tree.node(h);
+        const data = editwire.editText(gpa, editwire.diff(n.edit.items, text, text.len)) catch roc.guard.fatal("out of memory");
+        defer gpa.free(data);
+        n.edit.clearRetainingCapacity();
+        n.edit.appendSlice(gpa, text) catch roc.guard.fatal("out of memory");
+        for ([_][]const u8{ "input", "edit" }) |event| {
+            if (!r.failed and r.tree.node(h).live and r.tree.handlerOf(h, event) != null) r.fire(h, event, data);
+        }
+    }
+
     /// The focus moves to `h` on the engine (a focus step, a focus request): `focus` "false" and,
     /// on a text field, `blur` at the old node, then `focus` "true" at `h` (handlers only).
     pub fn moveFocus(r: *Run, h: u32) void {
@@ -508,7 +524,7 @@ pub const Run = struct {
     pub fn blurEvent(r: *Run, h: u32) void {
         const t = r.tree;
         if (h == NONE or !t.node(h).live or t.isLeaving(h) or t.handlerOf(h, "blur") == null) return;
-        if (t.node(h).kind != .text_input and t.node(h).kind != .text_area) return;
+        if (!tree_mod.isEntry(t.node(h).kind)) return;
         if (specMutant("dvui-blur-unsent")) return;
         r.fire(h, "blur", "");
     }
@@ -2837,6 +2853,14 @@ pub const Dv = if (!use_dvui) struct {
                 if (w.len != 2) return usage(r, "compose \"text\"");
                 begin(r);
                 _ = dvui.currentWindow().addEventText(.{ .text = w[1], .selected = true }) catch {};
+                settle(r);
+                finish(r);
+                return true;
+            }
+            if (eq(u8, cmd, "burst")) {
+                if (w.len < 2) return usage(r, "burst KEY|=TEXT ...");
+                begin(r);
+                for (w[1..]) |x| if (x[0] == '=') dvui.testing.writeText(x[1..]) catch r.fail("DVUI text failed", .{}) else key(r, x);
                 settle(r);
                 finish(r);
                 return true;
