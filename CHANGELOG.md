@@ -1,5 +1,9 @@
 ## Unreleased
 
+### Core API: Files
+
+- New core `Files`: folders (`pick_folder!`, `list!`, `file_in!`, `folder_in!`, `write_in!`, `delete_in!`, `make_folder_in!`), access over launches (`remember!`, `recall!`, `forget!`), app files (`make!`), `reveal!`, `preview!` and `open!` (kinds 183 to 185 and 190 to 198), and the data of a paste (`Files.pasted`). A path that could leave its folder is `Denied`. Every host answers `NotHere` until its engine has these calls (later steps). [Folders and files](site/content/boink/files.md).
+
 ### Core API: grants
 
 - New core `Grant` and an optional `grants` field in `App`: the services that an app may use (`Grant.http`, `files`, `paths`, `clipboard`, `notifications`, `open_urls`, `open_files`, `processes`, `tcp`, `sqlite`, `env`, `print`, `microphone`, `camera`, `js`). `Grant.check` finds a list that is not valid, and `Grant.guard` limits a host call to the list: a call without its grant answers `not granted: Grant.NAME`. An app without `grants` can do everything, as before. [Grants](site/content/boink/grants.md).
