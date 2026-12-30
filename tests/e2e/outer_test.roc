@@ -4,7 +4,8 @@
 # A template app is built the ops way (W7): typing in `note` calls the two
 # holes that read it, the input's value and the echo (OUTER_NOTE_CALLS, 2). A write
 # of `marks` refreshes the rows: the list's set in its op names `marks` (W4,
-# OUTER_MARK_CALLS, 100). The render law holds.
+# OUTER_MARK_CALLS, 100). A task of an item of a computed list refreshes the other items (EL1).
+# The render law holds.
 app [main!] {
 	pf: platform "https://github.com/niclas-ahden/basic-cli/releases/download/0.33.0/Fq5bDZLSFweKhmVmrg3pQQykCJmvqZsmijkN9fLwARv2.tar.zst",
 	playwright: "https://github.com/niclas-ahden/roc-playwright/releases/download/0.15.1/3tP6sNB4zffazkHJkdzQTxcme4m7x2Fk6fzL7zFKj4C6.tar.zst",
@@ -37,6 +38,12 @@ main! = |_args| {
 	}?
 	page.find("#unmark").click!()?
 	mark_is!(page, "", Unmarked)?
+
+	# A task of an item of a computed list: the item that was picked before refreshes too.
+	page.find("#tabs button:nth-child(1)").click!()?
+	assert!(page.find("#tabs").has_text("0*12"))?
+	page.find("#tabs button:nth-child(2)").click!()?
+	assert!(page.find("#tabs").has_text("01*2"))?
 
 	law = Browser.law!(page)?
 	if !(law.starts_with("ok ")) {

@@ -4888,6 +4888,26 @@ pub const Gen = struct {
             if (body.mapped) try g.checkUnbound(u.name, u.start, body.buf, body.toks, true);
             try g.noteUse(c, body.uses, u, usePos(c, u, pos), g.scope.items.len, 0);
         }
+        for (body.uses) |u| if (g.resolve(u.name)) |b| if (b == .ctx and b.ctx == null) return g.watchCtx(body, usePos(c, u, pos));
+    }
+
+    /// EL1: `body` is a handler in the items of the eaches entered so far and uses the root's
+    /// `Ctx`: a task that it starts has its item as the origin and can write outside of it. The
+    /// items of a read-only each (IT1) are made from its source, so the each watches the source.
+    /// A route file (RT2) has the root's `Ctx` also in an item of a List path, where only
+    /// `ctx.at(rows)` writes the list: the each watches a list that the body names.
+    fn watchCtx(g: *Gen, body: *const Body, pos: u32) E!void {
+        for (g.each_stack.items) |id| {
+            const info = &g.eaches.items[id];
+            if (info.iter != null) {
+                try g.watchBound(info.iter_b, pos);
+            } else if (info.pat != null) {
+                try g.addWatch(id, info.src, pos);
+            } else for (body.uses) |u| {
+                const p = try g.place(u.name, u.path) orelse continue;
+                if (!g.throughItem(p, id) and try g.overlapsList(p, id)) try g.addWatch(id, p, pos);
+            }
+        }
     }
 
     fn templateName(g: *Gen, name: []const u8, pos: u32, what: []const u8) E!void {
