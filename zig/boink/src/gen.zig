@@ -4944,6 +4944,17 @@ pub const Gen = struct {
         for (body.uses) |u| {
             if (body.mapped) try g.checkUnbound(u.name, u.start, body.buf, body.toks, true);
             try g.noteUse(c, body.uses, u, usePos(c, u, pos), g.scope.items.len, 0);
+            if (g.resolve(u.name)) |b| if (b == .ctx) try g.watchCtx(usePos(c, u, pos));
+        }
+    }
+
+    /// EL1: a handler in the items of the eaches entered so far uses its `Ctx`: a task that it
+    /// starts can write every place. The items of a read-only each (IT1) are made from its
+    /// source, so such a write can change all of them: the each watches its source.
+    fn watchCtx(g: *Gen, pos: u32) E!void {
+        for (g.each_stack.items) |id| {
+            const info = &g.eaches.items[id];
+            if (info.iter != null) try g.watchBound(info.iter_b, pos) else if (info.pat != null) try g.addWatch(id, info.src, pos);
         }
     }
 
