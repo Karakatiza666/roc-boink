@@ -8,7 +8,10 @@
 | Step | T10 of docs/TEMPLATE_TARGETS.md 5.2; the rules are in its section 3.6. Rows are kept up to date with each later step (M2 to M20b); `main` is still `1b4142f` (checked 2026-11-28), so there is no re-import |
 | Check | `scripts/macos-upstream-check.sh` (CI step `macos-upstream`) |
 
-Commit: `1b4142f6f5ceea9915662bfb3568bdb12b0230c9`
+Commits (a taken file's header names either one):
+
+- Commit: `1b4142f6f5ceea9915662bfb3568bdb12b0230c9` (the first import, the latest `main` of 2026-11-26)
+- Commit: `0039172ee21a3c4ba0ce8ea326a69dbc15502186` (release 0.1.0, 2026-12-28)
 
 ## Status words
 

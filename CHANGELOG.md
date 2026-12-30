@@ -1,5 +1,9 @@
 ## Unreleased
 
+### macOS
+
+- `platforms/macos/UPSTREAM.md` names a second upstream commit, roc-native-macos `0039172` (release 0.1.0, 2026-12-28) beside `1b4142f`; a taken file's header may name either, and `scripts/macos-upstream-check.sh` fails on any other commit.
+
 ### Fixed
 
 - Web: on a busy page, a vsync turn of `App.game` could have an earlier time than the arrival turn before it. Its `gap_ns` then was a huge number, and an app that added it to a clock stopped with "Integer addition overflowed". The time of a turn now never goes back.
