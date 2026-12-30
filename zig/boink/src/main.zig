@@ -1278,6 +1278,24 @@ fn dvuiOps(a: std.mem.Allocator, src: []const u8, st: *const Stage, pkgs: []cons
     return std.fmt.allocPrint(a, "ops: {s}.ops", .{mod});
 }
 
+/// A module that draws a code editor: a template with `<code_editor>`, or Roc that calls `Dvui.code_editor`.
+fn drawsEditor(text: []const u8) bool {
+    return std.mem.indexOf(u8, text, "\"code_editor\"") != null or std.mem.indexOf(u8, text, "Dvui.code_editor(") != null;
+}
+
+/// A module of the copy `st` of a package, or of a package in it, draws a code editor.
+fn packageDrawsEditor(ctx: *Ctx, st: *const Stage) !bool {
+    var dir = try Io.Dir.cwd().openDir(ctx.io, st.abs, .{ .iterate = true });
+    defer dir.close(ctx.io);
+    var it = dir.iterate();
+    while (try it.next(ctx.io)) |e| {
+        if (e.kind != .file or !std.mem.endsWith(u8, e.name, ".roc")) continue;
+        if (drawsEditor(try dir.readFileAlloc(ctx.io, e.name, ctx.a, .limited(64 << 20)))) return true;
+    }
+    for (st.pkgs) |*p| if (try packageDrawsEditor(ctx, p)) return true;
+    return false;
+}
+
 /// The platforms whose dev build is `dev: {}` in the app copy; the web's is the dev flavor.
 fn devField(base: ?flavorm.Platform) bool {
     return switch (base orelse return false) {
@@ -1793,6 +1811,41 @@ test "stage: a DVUI build's app copy gets `ops` of the template that `view` name
         const copy = try tmp.dir.readFileAlloc(io, ".boink/app/app.roc", a, .limited(1 << 20));
         try std.testing.expect(std.mem.indexOf(u8, copy, try std.fmt.allocPrint(a, "main = {s}\n", .{c.want})) != null);
         _ = &st;
+    }
+}
+
+test "stage: the app copy of a DVUI build with a code editor gets `editor: {}`" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const app_dir = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const head = "app [Model, main] {\n\tpf: platform \"p/platforms/dvui/main.roc\",\n}\n\n";
+    const page = "<script lang=\"roc\">\nModel : { t : Str }\n</script>\n<window>{s}</window>\n";
+    const editor = "<code_editor bind:value={t} />";
+    // `want` "": the build ends with a message.
+    const cases = [_]struct { body: []const u8, main: []const u8, want: []const u8 }{
+        .{ .body = editor, .main = "App.{ init!, view }", .want = "App.{ init!, view, ops: Page.ops, editor: {} }" },
+        .{ .body = editor, .main = "App.{ init!, view, editor: {} }", .want = "App.{ init!, view, editor: {}, ops: Page.ops }" },
+        .{ .body = "<text_area bind:value={t} />", .main = "App.{ init!, view }", .want = "App.{ init!, view, ops: Page.ops }" },
+        .{ .body = editor, .main = "made(view)", .want = "" },
+    };
+    const boink_file = try std.fs.path.join(a, &.{ app_dir, "Page.boink" });
+    for (cases) |c| {
+        const at = std.mem.indexOf(u8, page, "{s}").?;
+        try tmp.dir.writeFile(io, .{ .sub_path = "Page.boink", .data = try std.mem.concat(a, u8, &.{ page[0..at], c.body, page[at + 3 ..] }) });
+        try tmp.dir.writeFile(io, .{ .sub_path = "app.roc", .data = try std.fmt.allocPrint(a, "{s}main = {s}\n\nview = Page.view\n", .{ head, c.main }) });
+        var ctx: Ctx = .{ .a = a, .io = io, .env = undefined, .target = &schemam.dvui };
+        const st = try stage(&ctx, app_dir, "app", &.{boink_file}, &.{}, null);
+        if (c.want.len == 0) {
+            try std.testing.expect(st == null);
+            try std.testing.expect(std.mem.indexOf(u8, ctx.err.items, "add the field `editor: {}`") != null);
+            continue;
+        }
+        const copy = try tmp.dir.readFileAlloc(io, ".boink/app/app.roc", a, .limited(1 << 20));
+        try std.testing.expect(std.mem.indexOf(u8, copy, try std.fmt.allocPrint(a, "main = {s}\n", .{c.want})) != null);
     }
 }
 
@@ -3322,11 +3375,27 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
             p.off = std.mem.trimEnd(u8, old[want.len..], "\n");
         }
     };
+    // The DVUI platform links the code of its editor only for an app with the field `editor`.
+    const draws_editor = at == null and ctx.target == &schemam.dvui and editor: {
+        for (copies.items) |c| if (drawsEditor(c.text)) break :editor true;
+        var made = st.boink.keyIterator();
+        while (made.next()) |f| if (drawsEditor(try cwd.readFileAlloc(io, try std.fs.path.join(ctx.a, &.{ dir, f.* }), ctx.a, .limited(64 << 20)))) break :editor true;
+        for (pkg_stages.items) |*pk| if (try packageDrawsEditor(ctx, pk)) break :editor true;
+        break :editor false;
+    };
     for (copies.items) |c| {
         var text = c.text;
         // Every DVUI build draws from the op list: the app's copy gets `ops` (`dvuiOps`).
         const is_app = at == null and std.mem.eql(u8, std.fs.path.stem(c.name), name);
-        const ops = if (is_app and ctx.target == &schemam.dvui) try dvuiOps(ctx.a, text, &st, pkg_stages.items) else "";
+        var ops = if (is_app and ctx.target == &schemam.dvui) try dvuiOps(ctx.a, text, &st, pkg_stages.items) else "";
+        if (is_app and draws_editor and !keepm.literalHas(text, "editor")) {
+            if (keepm.appLiteral(text) != null) {
+                ops = if (ops.len > 0) try std.fmt.allocPrint(ctx.a, "{s}, editor: {{}}", .{ops}) else "editor: {}";
+            } else if (std.mem.indexOf(u8, text, "editor: {}") == null) {
+                try ctx.err.print(ctx.a, "boink: {s} has a code editor, and `main` is not an `App.{{ ... }}` literal: add the field `editor: {{}}` to its `App`\n", .{c.name});
+                return null;
+            }
+        }
         if (kp == null and ops.len > 0) {
             var unused: u32 = 0;
             text = try keepm.addDev(ctx.a, text, ops, false, &unused);

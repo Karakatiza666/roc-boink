@@ -3834,6 +3834,9 @@ fn addSpecDvuiWalk(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.
         .link_libc = true,
         .imports = &.{.{ .name = "dvui", .module = dvui_dep.module("dvui_testing") }},
     }) });
+    // As the release hosts: the driver checks what a link with --gc-sections keeps of them.
+    host_lib.link_function_sections = true;
+    host_lib.link_data_sections = true;
     addTls(b, host_lib.root_module);
     const run = b.addSystemCommand(&.{ "scripts/spec-driver.sh", "dvui-walk", roc, b.graph.zig_exe });
     run.addFileArg(host_lib.getEmittedBin());
@@ -4554,8 +4557,17 @@ fn addDvuiWindow(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.Bu
         pads.stdio = .inherit;
         walk_step.dependOn(&pads.step);
 
+        // The colours, marks and line numbers of a code editor in pictures.
+        const editor = link.app(b, roc, "offscreen", .{ .name = "editor_look", .src = "tests/dvui/apps/editor_look.roc" }, host_lib, sdl, ft_lib, ak_lib, devices.build);
+        const pictures = b.addSystemCommand(&.{ "sh", "tests/dvui/window/editor.sh" });
+        pictures.addFileArg(editor.exe);
+        pictures.addFileInput(b.path("tests/dvui/window/editor.sh"));
+        pictures.has_side_effects = true;
+        pictures.stdio = .inherit;
+        walk_step.dependOn(&pictures.step);
+
         // A frame loop's changes of the mixer are heard: a sound device of ALSA that a meter reads.
-        const mixer = link.app(b, roc, "offscreen", .{ .name = "mixer", .src = "tests/dvui/apps/mixer.roc" }, host_lib, sdl, ft_lib, ak_lib, devices.build);
+        const mixer = link.app(b, roc, "offscreen", .{ .name = "mixer", .src = "tests/dvui/apps/mixer.roc" }, host_lib, sdl, ft_lib, ak_lib, editor.build);
         if (mediaLib(b, target, .dynamic, null)) |media| {
             const heard = b.addSystemCommand(&.{"env"});
             heard.addPrefixedFileArg("BOINK_MEDIA_LIB=", media.getEmittedBin());
