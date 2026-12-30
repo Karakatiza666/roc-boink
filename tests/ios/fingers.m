@@ -114,12 +114,16 @@ static AURenderCallbackStruct player;
 static _Atomic(float) loudest;
 // -1: no callback of the app came here.
 static _Atomic(int) played = -1;
+// The callbacks with no memory for the samples, and the size of the last buffer.
+static _Atomic(int) empty, bytes;
 
 static OSStatus heard(void *ctx, AudioUnitRenderActionFlags *flags, const AudioTimeStamp *time, UInt32 bus, UInt32 count, AudioBufferList *out) {
 	OSStatus status = player.inputProc(player.inputProcRefCon, flags, time, bus, count, out);
 	float most = atomic_load(&loudest);
 	for (UInt32 b = 0; out && b < out->mNumberBuffers; b++) {
 		const float *sample = out->mBuffers[b].mData;
+		if (!sample) atomic_fetch_add(&empty, 1);
+		atomic_store(&bytes, (int)out->mBuffers[b].mDataByteSize);
 		for (UInt32 i = 0; sample && i < out->mBuffers[b].mDataByteSize / 4; i++) most = fmaxf(most, fabsf(sample[i]));
 	}
 	atomic_store(&loudest, most);
@@ -138,9 +142,12 @@ static OSStatus setProperty(AudioUnit unit, AudioUnitPropertyID what, AudioUnitS
 // The loader gives `setProperty` to each other library that asks for AudioUnitSetProperty.
 __attribute__((used, section("__DATA,__interpose"))) static const struct { const void *mine, *old; } swap[] = { { (const void *)setProperty, (const void *)AudioUnitSetProperty } };
 
-/// Since the last call with the same `what`: 0 the loudest sample, 1 the count of frames (-1: the app opened no device).
+/// Since the last call with the same `what`: 0 the loudest sample, 1 the count of frames (-1: the app opened no device),
+/// 2 the buffers with no memory. 3: the bytes of the last buffer.
 __attribute__((visibility("default"))) double boink_test_sound(int what) {
 	if (what == 0) return atomic_exchange(&loudest, 0);
+	if (what == 2) return atomic_exchange(&empty, 0);
+	if (what == 3) return atomic_load(&bytes);
 	int n = atomic_load(&played);
 	if (n > 0) atomic_fetch_sub(&played, n);
 	return n;
