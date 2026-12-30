@@ -355,6 +355,7 @@ link() {
 	# The host has `main` (@main): force_load takes all of it; the engine and the parser give what the app and the host use.
 	xcrun --sdk "$SDK" swiftc -target "$TARGET" -Xlinker -force_load -Xlinker "$host" "$tmp/libraries.o" "$tmp/app.a" "$engine" "$anim" \
 		${extra[@]+"${extra[@]}"} -Xlinker -dead_strip -o "$out/$name"
+	notice "$out" boink.md platforms/ios/NOTICES.md
 	[ -z "$packs" ] || notice "$out" boink-packs.md hostlib/media/PACKS-LICENSES.md
 	[ -z "$audio" ] || notice "$out" boink-audio.md hostlib/media/AUDIO-LICENSES.md
 	[ -z "$opus" ] || notice "$out" boink-opus.md hostlib/opus/LICENSE.md

@@ -43,17 +43,17 @@ key() { # APP KEY WANT
 	[ "$got" = "$3" ] || { echo "FAIL: ios link: $1: $2 is $got, not $3"; fail=1; }
 }
 
-app plain 'boink:core.Host.log!' 'host engine anim'
+app plain 'boink:core.Host.log!' 'host engine anim boink.md'
 for m in 'boink:core.TextRaster.media' 'boink:core.Saves.libmedia'; do
-	app media "$m" 'host engine anim media -DBOINK_MEDIA' --assets "$W/sounds"
+	app media "$m" 'host engine anim media -DBOINK_MEDIA boink.md' --assets "$W/sounds"
 done
-app files 'boink:core.Asset.open!.media' 'host engine anim packs media -DBOINK_MEDIA boink-packs.md' --assets "$W/sounds"
-app gpu 'boink:core.GpuDevice.open!' 'host engine anim gpu wgpu -DBOINK_GPU wgpu-native.md'
-app game $'boink:core.Asset.open!.media\nboink:core.GpuDevice.open!' 'host engine anim packs media gpu wgpu -DBOINK_MEDIA -DBOINK_GPU boink-packs.md wgpu-native.md' \
+app files 'boink:core.Asset.open!.media' 'host engine anim packs media -DBOINK_MEDIA boink-packs.md boink.md' --assets "$W/sounds"
+app gpu 'boink:core.GpuDevice.open!' 'host engine anim gpu wgpu -DBOINK_GPU boink.md wgpu-native.md'
+app game $'boink:core.Asset.open!.media\nboink:core.GpuDevice.open!' 'host engine anim packs media gpu wgpu -DBOINK_MEDIA -DBOINK_GPU boink-packs.md boink.md wgpu-native.md' \
 	--assets "$W/files" --orientation landscape --fullscreen
-app sound $'boink:core.Asset.open!.media\nboink:core.Audio.open!.media' 'host engine anim opus audio packs media AVFAudio -DBOINK_AUDIO -DBOINK_MEDIA session boink-audio.md boink-opus.md boink-packs.md' --assets "$W/sounds"
-app silent 'boink:core.Audio.open!.media' 'host engine anim audio media AVFAudio -DBOINK_AUDIO -DBOINK_MEDIA session boink-audio.md' --assets "$W/files"
-app deaf 'boink:core.Host.log!' 'host engine anim' --assets "$W/sounds"
+app sound $'boink:core.Asset.open!.media\nboink:core.Audio.open!.media' 'host engine anim opus audio packs media AVFAudio -DBOINK_AUDIO -DBOINK_MEDIA session boink-audio.md boink-opus.md boink-packs.md boink.md' --assets "$W/sounds"
+app silent 'boink:core.Audio.open!.media' 'host engine anim audio media AVFAudio -DBOINK_AUDIO -DBOINK_MEDIA session boink-audio.md boink.md' --assets "$W/files"
+app deaf 'boink:core.Host.log!' 'host engine anim boink.md' --assets "$W/sounds"
 key plain BoinkFullscreen None
 key plain UISupportedInterfaceOrientations "['UIInterfaceOrientationPortrait', 'UIInterfaceOrientationLandscapeLeft', 'UIInterfaceOrientationLandscapeRight']"
 key game BoinkFullscreen True
@@ -80,7 +80,7 @@ cp scripts/ios.sh "$kit/"
 cp platforms/ios/host/Live/{Info.plist,Libraries.c} "$kit/app/"
 cp -R platforms/ios/host/Assets.xcassets "$kit/app/"
 echo 6.2 > "$kit/swift-version"
-echo text > "$kit/app/licenses/wgpu-native.md"
+for f in boink wgpu-native; do echo text > "$kit/app/licenses/$f.md"; done
 echo fetched > "$W/zip/lib/libwgpu_native.a"
 python3 -I -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1], "w").write(sys.argv[2], "lib/libwgpu_native.a")' "$W/fake.zip" "$W/zip/lib/libwgpu_native.a"
 cat > "$W/bin/curl" <<'SH'
