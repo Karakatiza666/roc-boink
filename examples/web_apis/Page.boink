@@ -4,6 +4,7 @@ import core.Clipboard
 import core.Ctx
 import core.Hmac
 import core.Http
+import core.Input
 import core.Io
 import core.Js
 import html.Html
@@ -49,6 +50,14 @@ Model : {
 	js_listen : Str,
 	js_endless : Str,
 	js_file : Str,
+	box_width : U64,
+	box_padding : U64,
+	size : Str,
+	tall_size : Str,
+	seen : Str,
+	watched : Bool,
+	watched_width : U64,
+	watched_log : Str,
 }
 
 init! : Str, Ctx(Model) => Model
@@ -93,6 +102,14 @@ init! = |_flags, ctx| {
 	js_listen: "",
 	js_endless: "",
 	js_file: "",
+	box_width: 100,
+	box_padding: 5,
+	size: "",
+	tall_size: "",
+	seen: "",
+	watched: Bool.True,
+	watched_width: 100,
+	watched_log: "",
 	}
 }
 
@@ -298,6 +315,11 @@ described = |e| {
 	"${e.key} ${e.code}${held(e.mods.primary, "primary")}${held(e.mods.shift, "shift")}${held(e.repeat, "repeat")}"
 }
 
+# ---- observers ----
+
+sized : Input.Size -> Str
+sized = |s| "${s.width.to_str()} ${s.height.to_str()}"
+
 # ---- upload ----
 
 part : U32, U64, U64 -> Http
@@ -457,6 +479,33 @@ stream! = |req, io| {
 		<p id="js-listen-out">{js_listen}</p>
 		<p id="js-endless-out">{js_endless}</p>
 		<p id="js-file-out">{js_file}</p>
+	</section>
+	<section id="size">
+		<div id="size-box" style={"width: ${box_width.to_str()}px; height: 50px; padding: ${box_padding.to_str()}px; border: 1px solid"} onsize={|s| size = sized(s)}></div>
+		<!-- Of a vertical writing mode: the box sizes of the browser are logical. -->
+		<div id="tall" style="writing-mode: vertical-rl; width: 30px; height: 70px" onsize={|s| tall_size = sized(s)}></div>
+		<button id="widen" onclick={|_| box_width = 200}>Widen</button>
+		<button id="pad" onclick={|_| box_padding = 10}>Pad</button>
+		<p id="box-size">{size}</p>
+		<p id="tall-size">{tall_size}</p>
+	</section>
+	<section id="visible-box">
+		<div id="scroller" style="height: 50px; overflow: auto">
+			<div style="height: 500px"></div>
+			<div id="seen" style="height: 20px" onvisible={|on| seen = "${seen}${if on "in" else "out"} "}>Seen</div>
+		</div>
+		<p id="seen-log">{seen}</p>
+	</section>
+	<section id="unobserve">
+		{#if watched}
+			<!-- The observed element is inside the node that leaves. -->
+			<div out:fade={{ duration: 3000 }}>
+				<div id="watched" style={"width: ${watched_width.to_str()}px; height: 20px"} onsize={|s| watched_log = "${watched_log}${s.width.to_str()} "} onvisible={|on| watched_log = "${watched_log}${if on "seen " else ""}"}></div>
+			</div>
+		{/if}
+		<button id="unwatch" onclick={|_| watched = Bool.False}>Remove</button>
+		<button id="rewatch" onclick={|_| watched = Bool.True}>Add</button>
+		<p id="watched-log">{watched_log}</p>
 	</section>
 	<section id="warn">
 		<input id="target" />
