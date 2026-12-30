@@ -1211,6 +1211,8 @@ The choice: a `shortcut` element with a typed attribute `keys` and an event `key
 | Text entry (host, M7) | a shortcut with no Command and no Control key does not match while a text field or text area edits text, so the field keeps its keys (`Plain(Escape)` still matches outside a field; spec `examples/macos/focus/specs/text-entry.scm`) |
 | Place | window-level: the `shortcut` element has no view; each mounted `shortcut` adds its list. The L3 form is `Mac.shortcut(keys, handler)` |
 
+`<boink:key event="shortcut">` (web-apis 3.8) lowers to this element (`Sub.element`): the shortcuts of `keys` in the words above, `no-repeat` unless it has `repeat` (the host then takes a key repeat and sends nothing), and a `key` handler that turns the word back into the canonical form. It takes no `keydown` or `keyup` (`Sub.events_refusal`), and no `shift` with a digit or punctuation key, whose character Shift changes.
+
 The typed key event of the html schema (section 25) does not apply here: the `key` event of `<shortcut onkey>` is the word of the declared shortcut that fired, which the macOS host matches before AppKit. It is not an `Html.KeyEvent`, and the host key rule of the web and Blitz hosts does not change it. `packages/macos` has no `.event_values`.
 
 Why not `onkeydown` with a prevent rule:

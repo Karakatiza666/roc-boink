@@ -826,6 +826,25 @@
         // MS-H1 (design 0010 mac-shell 3.10): the app's own events. `reopen`: a click on the Dock
         // icon or a second open of the running app.
         .{ .kind = "window", .order = 3, .arg = "event", .check = .words, .words = .{.{ .name = "reopen", .values = .{} }}, .event = .arg, .doc = "an app event (reopen: a click on the Dock icon, or a second open): event, on" },
+        // Shortcuts (zig/boink/src/shortcut.zig): the shortcut form of the web's `key`, lowered
+        // to the `shortcut` element. The keys are those of `Mac.Key`.
+        .{
+            .kind = "key",
+            .order = 4,
+            .arg = "event",
+            .element = "shortcut",
+            .key_events = .{"shortcut"},
+            .events_refusal = "The macOS host sends a template no other key events: a control handles its own keys.",
+            .key_list = true,
+            .key_names = .{
+                "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u",
+                "v", "w", "x", "y", "z", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "f1", "f2", "f3", "f4", "f5",
+                "f6", "f7", "f8", "f9", "f10", "f11", "f12", "enter", "escape", "space", "tab", "backspace", "delete",
+                "home", "end", "page_up", "page_down", "up", "down", "left", "right", "minus", "equal", "comma",
+                "period", "slash",
+            },
+            .doc = "shortcuts of the window: event=shortcut with keys=\"mod+k, mod+shift+p\" and repeat",
+        },
         // The formats of the user's region (core `Region`), at mount and on each change. The kind
         // is also the text that makes `boink build` put region.js in a site (site.zig).
         .{ .kind = "boink:core.Region", .tag = "region", .order = 14, .value = "Region.of_text({ev})", .value_type = "Region", .import = "import core.Region", .doc = "the formats of the user's region (numbers, sizes, dates), at mount and on each change: on" },

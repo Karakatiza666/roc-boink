@@ -5,7 +5,7 @@ import macos.Mac
 # Menus (site/content/macos/menus.md): New Note and Delete All in the standard File menu, a
 # Note menu with a check mark and a submenu from `{#each}`, a context menu on each row and a
 # menu button. Mod+K belongs to the `<shortcut>`, which hears a key before the menu bar does:
-# the Clear Log item runs only when it is chosen.
+# the Clear Log item runs only when it is chosen. `<boink:key>` takes shortcuts too.
 Model : { notes : List(Str), pinned : Bool, sort : Str, layers : List(Str), log : Str }
 
 init! : Str, Ctx(Model) => Model
@@ -34,6 +34,7 @@ log_keys = [Cmd(K)]
 		</menu>
 	</menu-bar>
 	<shortcut keys={log_keys} onkey={|_| log = "shortcut"} />
+	<boink:key event="shortcut" keys="mod+j, mod+shift+l" on={|k| log = k} />
 	<list>
 		{#each notes as note (note)}
 			<row>

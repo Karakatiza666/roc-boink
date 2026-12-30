@@ -962,10 +962,15 @@ fn checkReservedKeys(sc: *const Schema, a: Allocator, src: []const u8, nodes: []
         }
         if (t.shadowed_by.len == 0) continue;
         for (els.items) |other| {
-            if (!std.mem.eql(u8, other.tag.text(src), t.shadowed_by)) continue;
-            const words = try shadowWords(a, src, other, t.name) orelse continue;
+            const other_tag = other.tag.text(src);
+            const words = if (std.mem.eql(u8, other_tag, t.shadowed_by))
+                try shadowWords(a, src, other, t.name) orelse continue
+            else if (lowersTo(sc, other_tag, t.shadowed_by))
+                try subWords(a, src, other, t.name) orelse continue
+            else
+                continue;
             if (!has(words, word)) continue;
-            try diag.warn(at.name.start, "MENU KEY SHADOWED", "`{s}=\"{s}\"` of `<{s}>`: a `<{s}>` of this template has the same shortcut, and it hears the key first. The key runs the `<{s}>`; this item runs only when it is chosen in its menu.", .{ at.name.text(src), text, tag, t.shadowed_by, t.shadowed_by });
+            try diag.warn(at.name.start, "MENU KEY SHADOWED", "`{s}=\"{s}\"` of `<{s}>`: a `<{s}>` of this template has the same shortcut, and it hears the key first. The key runs the `<{s}>`; this item runs only when it is chosen in its menu.", .{ at.name.text(src), text, tag, other_tag, other_tag });
             break;
         }
     };
@@ -1013,6 +1018,28 @@ fn shadowWords(a: Allocator, src: []const u8, el: *const parse.Element, name: []
             else => return null,
         };
         return macShortcutWords(a, e.span.text(src));
+    }
+    return null;
+}
+
+/// Whether `tag` is a subscription that lowers to the element `element` (`Sub.element`).
+fn lowersTo(sc: *const Schema, tag: []const u8, element: []const u8) bool {
+    if (!std.mem.startsWith(u8, tag, "boink:")) return false;
+    const sub = sc.sub(tag["boink:".len..]) orelse return false;
+    return std.mem.eql(u8, sub.element, element);
+}
+
+/// The host's words of the static `name` of such a subscription; null: it is not a shortcut list.
+fn subWords(a: Allocator, src: []const u8, el: *const parse.Element, name: []const u8) E!?[]const []const u8 {
+    for (el.attrs) |at| {
+        if (at.form != .plain or at.value != .text or !std.mem.eql(u8, at.name.text(src), name)) continue;
+        const list = switch (try shortcutm.parseList(a, try decode(a, at.value.text.text(src)))) {
+            .ok => |list| list,
+            .problem => return null,
+        };
+        var words: std.ArrayList([]const u8) = .empty;
+        for (list) |x| if (try x.appleWord(a)) |word| try words.append(a, word);
+        return words.items;
     }
     return null;
 }
@@ -1936,8 +1963,9 @@ const syn_ctx = "boink_c";
 /// FM3: what boink adds to a handler (`Gen.handler`): leaves that run first in the act of
 /// an attribute's handler (`pre`: a field's touch merged into its own `onblur`), or, with no
 /// attribute, the act's own body (`body`) with its place, its word for `boink explain` and
-/// whether it has the `Ctx` (`ctx`, named `syn_ctx`).
-const Syn = struct { pre: ?Body = null, body: ?Body = null, pos: u32 = 0, what: []const u8 = "", ctx: bool = false, listen: ?Listen = null };
+/// whether it has the `Ctx` (`ctx`, named `syn_ctx`). `event_value`: the value of the
+/// handler's `event`, a pattern of `{ev}`, in place of the schema's (`<boink:key>` on macOS).
+const Syn = struct { pre: ?Body = null, body: ?Body = null, pos: u32 = 0, what: []const u8 = "", ctx: bool = false, listen: ?Listen = null, event_value: []const u8 = "" };
 
 /// The parts of a `<boink:listen>` beside its `on` handler: the decode of the event (the
 /// schema's `read`, with `to` in it) and the `onfail` and `onend` handlers.
@@ -10074,13 +10102,14 @@ pub const Gen = struct {
             } else return g.fail(at.name.start, "SUBSCRIPTION", "`{s}` on `<{s}>`: it takes `event=\"{s}\"`, `keys=\"...\"`{s} and `on={{|e| ...}}`.", .{ name, tag, events, if (sub.key_list) ", `repeat`" else "" });
         }
         const at = on orelse return g.fail(el.open, "SUBSCRIPTION", "`<{s}>` needs a handler: `on={{|e| ...}}`.", .{tag});
-        const word = event orelse return g.fail(el.open, "SUBSCRIPTION", "`<{s}>` needs `event=\"keydown\"` or `event=\"shortcut\"`.", .{tag});
+        const word = event orelse return g.fail(el.open, "SUBSCRIPTION", "`<{s}>` needs {s}`event=\"shortcut\"`.", .{ tag, if (inList(sub.key_events, "keydown")) "`event=\"keydown\"` or " else "" });
         if (!inList(sub.key_events, word))
-            return g.fail(el.open, "SUBSCRIPTION", "`event` of `<{s}>` is {s}, not `{s}`.", .{ tag, try g.orList(sub.key_events), word });
+            return g.fail(el.open, "SUBSCRIPTION", "`event` of `<{s}>` is {s}, not `{s}`.{s}{s}", .{ tag, try g.orList(sub.key_events), word, if (sub.events_refusal.len > 0) " " else "", sub.events_refusal });
         const shortcut = std.mem.eql(u8, word, "shortcut");
         var arg: []const u8 = undefined;
         if (shortcut) {
             const ka = keys orelse return g.fail(el.open, "SUBSCRIPTION", "`<{s} event=\"shortcut\">` needs `keys=\"ctrl+s\"`.", .{tag});
+            if (sub.element.len > 0) return g.lowerKeyElement(el, tag, sub, at, ka, repeat != null);
             arg = try g.shortcutArg(ka, tag, sub, repeat != null);
         } else {
             if (keys) |ka| return g.fail(ka.name.start, "SUBSCRIPTION", "`keys` goes with `event=\"shortcut\"` only: a `{s}` handler gets each key.", .{word});
@@ -10103,10 +10132,7 @@ pub const Gen = struct {
     /// order and the key words of `Dvui.shortcut`.
     fn shortcutArg(g: *Gen, ka: *const parse.Attr, tag: []const u8, sub: *const schemam.Sub, repeat: bool) E![]const u8 {
         const text = ka.value.text.text(g.src);
-        const list = switch (try shortcutm.parseList(g.a, text)) {
-            .ok => |list| list,
-            .problem => |p| return g.failKeys(ka, tag, sub, text, p.why),
-        };
+        const list = try g.shortcutList(ka, tag, sub);
         if (!sub.key_list and list.len > 1)
             return g.fail(ka.name.start, "SUBSCRIPTION", "`keys=\"{s}\"` of `<{s}>` is a list: this target takes one shortcut, so write one `<{s}>` for each.", .{ text, tag, tag });
         var arg: std.ArrayList(u8) = .empty;
@@ -10122,6 +10148,56 @@ pub const Gen = struct {
                 try x.write(g.a, &.{ .mod, .ctrl, .shift, .alt, .cmd }, key_word));
         }
         return arg.items;
+    }
+
+    /// The shortcuts of `keys`, each with a key that the target has.
+    fn shortcutList(g: *Gen, ka: *const parse.Attr, tag: []const u8, sub: *const schemam.Sub) E![]const shortcutm.Shortcut {
+        const text = ka.value.text.text(g.src);
+        const list = switch (try shortcutm.parseList(g.a, text)) {
+            .ok => |list| list,
+            .problem => |p| return g.failKeys(ka, tag, sub, text, p.why),
+        };
+        for (list) |x| if (keyWordOf(sub.key_names, x) == null)
+            return g.failKeys(ka, tag, sub, text, .{ .unknown_key = x.key_word });
+        return list;
+    }
+
+    /// A shortcut of a target with `Sub.element`: that element with the shortcuts in `keys`
+    /// and a `key` handler, so it counts while its window is the key one (outside every window:
+    /// in each). The host gives the handler its own word (`cmd+k`); `on` gets the canonical
+    /// form (`mod+k`), as on the other targets. The host runs a key repeat unless the element
+    /// has `no-repeat`.
+    fn lowerKeyElement(g: *Gen, el: *const parse.Element, tag: []const u8, sub: *const schemam.Sub, on: *const parse.Attr, ka: *const parse.Attr, repeat: bool) E!VNode {
+        const list = try g.shortcutList(ka, tag, sub);
+        var words: std.ArrayList([]const u8) = .empty;
+        var value: std.ArrayList(u8) = .empty;
+        for (list, 0..) |x, i| {
+            // The host reads the character that Shift makes (`?` for `/`), which is no key of its words.
+            if (x.mods.contains(.shift) and !shiftKeeps(x.key))
+                return g.fail(ka.name.start, "SUBSCRIPTION", "`keys=\"{s}\"` of `<{s}>`: `shift` with `{s}` never fires on macOS, where Shift changes the character of a digit or punctuation key. Use a letter or a named key.", .{ ka.value.text.text(g.src), tag, x.key_word });
+            const word = (try x.appleWord(g.a)).?;
+            try words.append(g.a, word);
+            const canonical = try g.strLit(try x.canonical(g.a));
+            if (i + 1 == list.len)
+                try value.appendSlice(g.a, canonical)
+            else
+                try value.print(g.a, "if ({{ev}} == {s}) {s} else ", .{ try g.strLit(word), canonical });
+        }
+        try g.checkHandlerValue(on, el);
+        const h = try g.handler(on, el, "key", null, null, .{ .event_value = value.items });
+        var attrs: std.ArrayList(AttrIR) = .empty;
+        try attrs.append(g.a, .{ .static = .{ .name = "keys", .lit = try g.strLit(try std.mem.join(g.a, " ", words.items)) } });
+        if (!repeat) try attrs.append(g.a, .{ .static = .{ .name = "no-repeat", .lit = "\"\"" } });
+        try attrs.append(g.a, .{ .on = h });
+        return .{ .el = .{ .tag = sub.element, .attrs = attrs.items, .kids = &.{}, .pos = el.open } };
+    }
+
+    /// Whether the macOS host reads the same key with Shift down: letters and named keys.
+    fn shiftKeeps(key: shortcutm.Key) bool {
+        return switch (key) {
+            .@"0", .@"1", .@"2", .@"3", .@"4", .@"5", .@"6", .@"7", .@"8", .@"9", .minus, .equal, .comma, .period, .slash => false,
+            else => true,
+        };
     }
 
     /// The schema's word for the key of `x`: the word of the text if it is one (DVUI has
@@ -14596,7 +14672,7 @@ pub const Gen = struct {
         }
         if (pre) |pa| try g.pushParam(pa, "", false);
         // A subscription's path read (`on|data.text`) has a `value` (the event text) and a `read`: the read wins.
-        if (at_) |at| try g.pushParam(at, if (read.len > 0) js_value else value orelse if (typed) |t| t.value else "", false);
+        if (at_) |at| try g.pushParam(at, if (read.len > 0) js_value else value orelse if (syn.event_value.len > 0) syn.event_value else if (typed) |t| t.value else "", false);
         // A body boink made with the `Ctx` (the focus effect of a form) names it `boink_c`.
         if (at_ == null and syn.ctx) try g.scope.append(g.a, .{ .name = syn_ctx, .kind = .{ .ctx = if (g.component or g.at_top) null else g.innermostEach() } });
         defer g.scope.shrinkRetainingCapacity(before);
@@ -22711,6 +22787,61 @@ test "boink:key on html: the key events, and a list of shortcuts in canonical fo
     var d3: Diag = .{ .gpa = a, .file = "M.boink", .src = old };
     const dv = try compile(a, old, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui }, &d3);
     try std.testing.expect(std.mem.indexOf(u8, dv.roc, "Sub(\"key\", \"shortcut\\nmod+shift+one\", ") != null);
+}
+
+test "boink:key on macOS lowers to the shortcut element of the host" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nModel : { s : Str }\n</script>\n";
+    const ok = head ++ "<window><boink:key event=\"shortcut\" keys=\"Mod+K, shift+mod+PageUp, ctrl+alt+delete\" on={|k| s = k} /><boink:key event=\"shortcut\" keys=\"escape\" repeat on={|k| s = k} /></window>";
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = ok };
+    const out = try compile(a, ok, .{ .file = "M.boink", .module = "M", .schema = &schemam.macos }, &d);
+    for ([_][]const u8{
+        "View.node(\"shortcut\", [Static(\"keys\", \"cmd+k shift+cmd+page-up ctrl+option+forward-delete\"), Static(\"no-repeat\", \"\"), ",
+        "k = if (boink_ev == \"cmd+k\") \"mod+k\" else if (boink_ev == \"shift+cmd+page-up\") \"mod+shift+page_up\" else \"ctrl+alt+delete\"",
+        // `repeat`: no `no-repeat`; one shortcut needs no test of the word.
+        "View.node(\"shortcut\", [Static(\"keys\", \"escape\"), boink_on(\"key\", ",
+        "k = \"escape\"",
+    }) |w| {
+        if (std.mem.indexOf(u8, out.roc, w) == null) {
+            std.debug.print("missing: {s} in\n{s}\n", .{ w, out.roc });
+            return error.TestUnexpectedResult;
+        }
+    }
+    try std.testing.expect(std.mem.indexOf(u8, out.roc, "Sub(\"key\"") == null);
+
+    const cases = [_]struct { body: []const u8, text: []const u8 }{
+        .{ .body = "<boink:key event=\"keydown\" on={|e| s = e} />", .text = "`event` of `<boink:key>` is `shortcut`, not `keydown`. The macOS host sends a template no other key events" },
+        .{ .body = "<boink:key event=\"keyup\" on={|e| s = e} />", .text = "`event` of `<boink:key>` is `shortcut`, not `keyup`." },
+        .{ .body = "<boink:key on={|e| s = e} />", .text = "`<boink:key>` needs `event=\"shortcut\"`." },
+        .{ .body = "<boink:key event=\"shortcut\" on={|k| s = k} />", .text = "`<boink:key event=\"shortcut\">` needs `keys=" },
+        .{ .body = "<boink:key event=\"shortcut\" keys=\"mod+insert\" on={|k| s = k} />", .text = "`keys=\"mod+insert\"` of `<boink:key>` is not a shortcut: `insert` is no key." },
+        .{ .body = "<boink:key event=\"shortcut\" keys=\"mod+k, mod+quote\" on={|k| s = k} />", .text = "`keys=\"mod+k, mod+quote\"` of `<boink:key>` is not a shortcut: `quote` is no key." },
+        .{ .body = "<boink:key event=\"shortcut\" keys=\"mod+shift+slash\" on={|k| s = k} />", .text = "`keys=\"mod+shift+slash\"` of `<boink:key>`: `shift` with `slash` never fires on macOS" },
+        .{ .body = "<boink:key event=\"shortcut\" keys=\"mod+k, shift+1\" on={|k| s = k} />", .text = "`keys=\"mod+k, shift+1\"` of `<boink:key>`: `shift` with `1` never fires on macOS" },
+    };
+    for (cases) |c| {
+        const src = try std.mem.concat(a, u8, &.{ head, "<window>", c.body, "</window>" });
+        var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        try std.testing.expectError(error.Reported, compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &schemam.macos }, &d2));
+        const m = d2.items.items[0];
+        try std.testing.expectEqualStrings("SUBSCRIPTION", m.title);
+        if (!std.mem.startsWith(u8, m.body, c.text)) {
+            std.debug.print("got: {s}\n", .{m.body});
+            return error.TestUnexpectedResult;
+        }
+    }
+
+    // Beside the windows, in each of them; it hears a key before the menu bar does, as
+    // `<shortcut>`: the warning of the menu item.
+    const beside_src = head ++ "<boink:key event=\"shortcut\" keys=\"mod+p, mod+k\" on={|k| s = k} /><window><vstack /></window><menu-bar><menu title=\"N\"><menu-item keys=\"mod+k\" onclick={|_| s = s}>C</menu-item></menu></menu-bar>";
+    var d3: Diag = .{ .gpa = a, .file = "M.boink", .src = beside_src };
+    const beside = try compile(a, beside_src, .{ .file = "M.boink", .module = "M", .schema = &schemam.macos }, &d3);
+    try std.testing.expect(std.mem.indexOf(u8, beside.roc, "View.node(\"shortcut\", ") != null);
+    try std.testing.expectEqual(1, d3.items.items.len);
+    try std.testing.expectEqualStrings("MENU KEY SHADOWED", d3.items.items[0].title);
+    try std.testing.expect(std.mem.indexOf(u8, d3.items.items[0].body, "a `<boink:key>` of this template") != null);
 }
 
 /// Test helper of the web-apis forms: `body` compiles on `sc` and its Roc has each of `has`.

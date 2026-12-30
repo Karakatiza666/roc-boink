@@ -1,5 +1,9 @@
 ## Unreleased
 
+### macOS: `<boink:key>` shortcuts
+
+- macOS has `<boink:key event="shortcut" keys="mod+k">`, with the key syntax and the event value of the other platforms, and `repeat`. It listens in the window that holds it, as `<shortcut>`. `keydown` and `keyup` are not available. [Events](site/content/macos/events.md).
+
 ### macOS: form grid
 
 - New `<form-grid>` with `<form-row>` children: the rows of a form in an NSGridView, with the labels trailing and the fields leading. A `<form-row>` outside a `<form-grid>` is a boink error. [Templates](site/content/macos/templates.md).

@@ -37,7 +37,7 @@ Nav :: {}.{
 		{ slug: "web", name: "Web", covers: "WASM apps, server rendering and static hosting.", without: ["boink/notifications", "boink/sqlite", "boink/tcp"] },
 		{ slug: "blitz", name: "Blitz", covers: "HTML and CSS views in native windows.", without: ["boink/sqlite", "boink/files", "boink/tcp", "boink/region"] },
 		{ slug: "dvui", name: "DVUI", covers: "GPU-drawn desktop apps with native widgets.", without: ["boink/style", "boink/files", "boink/tcp", "boink/region"] },
-		{ slug: "macos", name: "MacOS", covers: "Native AppKit apps written as templates.", without: ["boink/class", "boink/style", "boink/boink-frame", "boink/games", "boink/keys"] },
+		{ slug: "macos", name: "MacOS", covers: "Native AppKit apps written as templates.", without: ["boink/class", "boink/style", "boink/boink-frame", "boink/games"] },
 		{ slug: "mobile", name: "Mobile", covers: "Android and iOS apps with native elements.", without: ["boink/notifications", "boink/class", "boink/style", "boink/boink-window", "boink/boink-frame", "boink/games", "boink/keys", "boink/sqlite", "boink/files", "boink/tcp", "boink/region"] },
 	]
 
