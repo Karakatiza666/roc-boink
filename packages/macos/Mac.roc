@@ -339,21 +339,26 @@ Mac :: [].{
 	## A prop of an element of kind `w`: zero or more core attributes. `w` is a
 	## phantom type that the builder fixes; a prop that only some elements take
 	## requires a capability method of it. Erased when the view is built.
-	Prop(s, w) := List(Attr(s)).{
+	Prop(s, w) := { items : List(Attr(s)), of : [Any, One(w)] }.{
+		# `of` holds no value. It is here because a type parameter that its type does not use can
+		# crash `--opt=speed` (roc-lang/roc#14731).
+
+		wrap : List(Attr(s)) -> Mac.Prop(s, w)
+		wrap = |items| Mac.Prop.({ items, of: Any })
 
 		## The core attributes (what the builder puts in its node).
 		attrs : Mac.Prop(s, w) -> List(Attr(s))
-		attrs = |Mac.Prop.(l)| l
+		attrs = |Mac.Prop.(p)| p.items
 
 		one : Attr(s) -> Mac.Prop(s, w)
-		one = |a| Mac.Prop.([a])
+		one = |a| Mac.Prop.wrap([a])
 
 		static : Str, Str -> Mac.Prop(s, w)
-		static = |n, v| Mac.Prop.([Static(n, v)])
+		static = |n, v| Mac.Prop.wrap([Static(n, v)])
 
 		## Several props as one (a reusable group).
 		all : List(Mac.Prop(s, w)) -> Mac.Prop(s, w)
-		all = |ps| Mac.Prop.(ps.join_map(|p| p.attrs()))
+		all = |ps| Mac.Prop.wrap(ps.join_map(|p| p.attrs()))
 	}
 
 	# --- Element kinds (phantom markers; their methods are never called) ---

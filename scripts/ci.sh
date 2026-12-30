@@ -30,6 +30,8 @@
 #                      and scripts/check-mutants.py: the search text of every mutant is in its file,
 #                      as its harness needs it, so a stale mutant fails here (0.1 s)
 #                      and scripts/no-node-check.sh: no literal of boink's sources names a Node program
+#                      and scripts/roc-hazards.py (self-test, then the .roc files): no nominal type has a
+#                      type parameter that it does not use (roc-lang/roc#14731)
 #   tutorial           scripts/tutorial-check.sh: boink check, boink test (with an expect) and boink
 #                      build of every lesson app of tutorial/basics, web, routes, assets, data,
 #                      templates and motion (the wasm files go to .tmp/tutorial/), and their READMEs
@@ -910,7 +912,7 @@ Z=("$ZIG" build -Droc="$ROC")
 [ -n "$JOBS" ] && Z+=(-j"$JOBS")
 
 capped boink-build bash -c 'bash tests/ci/boink_build_test.sh && bash tests/ci/gate_fixes_test.sh && bash tests/ci/roc_cache_test.sh'
-capped_jobs package-toml "python3 -I scripts/package-toml.py --self-test" "python3 -I scripts/package-toml.py" "python3 -I scripts/check-mutants.py" "bash scripts/no-node-check.sh"
+capped_jobs package-toml "python3 -I scripts/package-toml.py --self-test" "python3 -I scripts/package-toml.py" "python3 -I scripts/check-mutants.py" "python3 -I scripts/roc-hazards.py --self-test" "python3 -I scripts/roc-hazards.py" "bash scripts/no-node-check.sh"
 capped tutorial env ROC="$ROC" scripts/tutorial-check.sh web
 capped tutorial-desktop env ROC="$ROC" scripts/tutorial-check.sh blitz
 capped tutorial-dvui env ROC="$ROC" scripts/tutorial-check.sh dvui
