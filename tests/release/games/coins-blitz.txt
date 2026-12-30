@@ -1,0 +1,18 @@
+# The harness draws no picture of the GPU canvas, so the text of the page is the check.
+# A frame of the game comes with each `advance`.
+size 640 480
+until 60000 expect text "p" "coins: 0"
+focus canvas
+keydown ArrowUp
+advance 100
+advance 100
+advance 100
+advance 100
+advance 100
+advance 100
+advance 100
+advance 100
+advance 100
+advance 100
+keyup ArrowUp
+until 5000 expect text "p" "coins: 1"
