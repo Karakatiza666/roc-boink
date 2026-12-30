@@ -1,0 +1,30 @@
+<script lang="roc">
+import core.Ctx
+import macos.Mac
+
+# The table of the macOS schema: a `list` with `column` children. A static value is written
+# into the markup, a value in braces is a hole typed by its `Mac.*_word` encoder.
+Model : { names : List(Str), sort : Mac.SortState, wide : Bool }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { names: ["a", "b"], sort: Sorted({ column: 0, direction: Asc }), wide: Bool.True }
+</script>
+
+<vstack>
+	<!-- MC-S18: columns before the rows of a lazy list, the sort arrow and its event. -->
+	<list aria-label="Files" sort={sort} onsort={|e| sort = Sorted(e)} autosave="files">
+		<column title="Name" width={AtLeast(160)} id="name" />
+		<column title="Size" width={Fixed(80)} text-align={Trailing} resizable={wide} tooltip="In KB" />
+		<column title="Kind" sortable={Bool.False} />
+		{#each names as n (n) lazy}
+			<row><text>{n}</text><text>1</text><text>Text</text></row>
+		{/each}
+	</list>
+	<!-- A table that is not lazy, with no sort. -->
+	<list sort={NoSort}>
+		<column title="One" />
+		{#each names as n (n)}
+			<row><text>{n}</text></row>
+		{/each}
+	</list>
+</vstack>

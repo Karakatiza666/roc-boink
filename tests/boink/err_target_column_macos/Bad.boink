@@ -1,0 +1,13 @@
+<script lang="roc">
+Model : { names : List(Str) }
+</script>
+
+<!-- `<column>` is a column of a `<list>`, and the columns come before the rows. -->
+<vstack>
+	<column title="Lost" />
+	<list>
+		<column title="Name" />
+		<row><text>a</text></row>
+		<column title="Late" />
+	</list>
+</vstack>

@@ -28,13 +28,21 @@ import BoinkEngine
 /// sight where it is when rows come in above it (scroll anchoring), and tells the app's
 /// range handler the rows in sight. It asks once the run loop is idle after the visible
 /// rows or the row count changed (A5).
+///
+/// A list with `column` children is a table (MC-S18, Tables.swift): `columns` holds its
+/// NSTableColumns, and the table asks for one cell per column of a row, which holds the row's
+/// child at the column's place. The row's own view (a stack) is then not shown: its children's
+/// views are in the cells.
 final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
     static let bulkLimit = 64
-    let table = NSTableView()
+    let table = ListTable()
     unowned let host: Host
     /// The rows the list holds: every row, or a lazy list's mounted rows.
     private(set) var rows: [Node] = []
-    private var cells: [ObjectIdentifier: (row: Node, cell: NSTableCellView)] = [:]
+    /// The columns of a table; nil for a list of one column, which has no header.
+    private(set) var columns: TableColumns?
+    /// The cells the table has of each row, by row.
+    private var cells: [ObjectIdentifier: HeldCells] = [:]
 
     /// Keep only the cells of rows `owner` still holds. A loop, not
     /// `cells.filter`: Swift 6.3 specializes Dictionary's rethrowing
@@ -112,12 +120,9 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
     init(host: Host) {
         self.host = host
         super.init(frame: .zero)
-        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("row"))
-        column.resizingMask = .autoresizingMask
-        table.addTableColumn(column)
-        table.headerView = nil
+        addRowColumn()
+        table.list = self
         table.usesAutomaticRowHeights = true
-        table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         table.style = .inset
         table.dataSource = self
         table.delegate = self
@@ -128,6 +133,15 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
     }
 
     required init?(coder: NSCoder) { fatal("ListBox is not archived") }
+
+    /// The one column of a list without `column` children: no header, as wide as the table.
+    private func addRowColumn() {
+        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("row"))
+        column.resizingMask = .autoresizingMask
+        table.addTableColumn(column)
+        table.headerView = nil
+        table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+    }
 
     // MARK: The window
 
@@ -158,7 +172,7 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
             return
         }
         var at = 0
-        for child in owner.children where child.name != nil && !Host.isMenuElement(child) {
+        for child in owner.children where ListBox.isRow(child) {
             runs.append(Run(first: at, count: 1, node: child))
             at += 1
         }
@@ -173,7 +187,7 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
     private func walkLazyRuns(_ owner: Node, _ lz: LazyList, _ before: [Run]) {
         var leavers: [(row: Int, node: Node)] = []
         var mounted: [Node] = []
-        for n in owner.children where n.name != nil && !Host.isMenuElement(n) {
+        for n in owner.children where ListBox.isRow(n) {
             if !n.leaving { mounted.append(n); continue }
             if let row = before.first(where: { $0.node === n })?.first { leavers.append((row, n)) }
         }
@@ -261,6 +275,7 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
 
     override func layout() {
         super.layout()
+        columns?.widths.shareUnlessDragged(in: table)
         queueReport()
     }
 
@@ -299,7 +314,7 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
     private func row(holding responder: NSResponder?) -> Node? {
         var view = (responder as? NSTextView)?.delegate as? NSView ?? responder as? NSView
         while let v = view {
-            if v is NSTableCellView { return cells.values.first(where: { $0.cell === v })?.row }
+            if v is NSTableCellView { return cells.values.first(where: { $0.holds(v) })?.row }
             view = v.superview
         }
         return nil
@@ -337,17 +352,21 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
         var i = 0
         for child in parent.children {
             if child === n { return i }
-            if child.name != nil { i += 1 }
+            if child.name != nil && !Host.isColumn(child) { i += 1 }
         }
         return i
     }
+
+    /// A child of the list that is one table row: an element, not a menu or a column.
+    static func isRow(_ n: Node) -> Bool { n.name != nil && !Host.isMenuElement(n) && !Host.isColumn(n) }
 
     func inserted(_ n: Node, in parent: Node) {
         if parent.lazyEach != nil {
             windowed = true
             owner = parent
         }
-        guard n.name != nil, begin() else { return }
+        // A column is no row: `finish` makes the header again.
+        guard n.name != nil, !Host.isColumn(n), begin() else { return }
         let at = index(of: n, in: parent)
         // The batch's model is copied from `rows` once and then changed in place (a copy
         // per change was O(n) each).
@@ -362,7 +381,7 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
             fadedOut.append(at)
             outEffect = e
         }
-        guard n.name != nil, begin() else { return }
+        guard n.name != nil, !Host.isColumn(n), begin() else { return }
         if next == nil { next = rows }
         guard let at = next?.firstIndex(where: { $0 === n }) else { return }
         next?.remove(at: at)
@@ -371,7 +390,7 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
     }
 
     func moved(_ n: Node, in parent: Node) {
-        guard n.name != nil, begin() else { return }
+        guard n.name != nil, !Host.isColumn(n), begin() else { return }
         if next == nil { next = rows }
         guard let from = next?.firstIndex(where: { $0 === n }) else { return }
         next?.remove(at: from)
@@ -427,8 +446,10 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
 
     func cleared() { bulk = true }
 
-    /// End the batch: make its row changes, or reload from the node tree.
+    /// End the batch: the columns of a table, then its row changes, or a reload from the node
+    /// tree.
     func finish(_ owner: Node) {
+        syncColumns(owner)
         // A list made in this batch had no `inserted` calls: its mount is a reload, which
         // finds the LAZY record of a lazy list.
         if bulk, !windowed, owner.lazyEach != nil { windowed = true }
@@ -444,7 +465,7 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
         }
         if bulk {
             quiet = true
-            rows = owner.children.filter { $0.name != nil && !Host.isMenuElement($0) }
+            rows = owner.children.filter(ListBox.isRow)
             // Only the rows that were shown have cells: keep those still here.
             keepCells(of: owner)
             appkitCount("reload")
@@ -538,13 +559,15 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
         let visible = table.rows(in: table.visibleRect)
         let from = max(visible.location - visible.length - 4, 0)
         let to = min(visible.location + 2 * visible.length + 4, shownTotal)
+        let place = columnPlace(table.tableColumns.first)
+        let all = IndexSet(integersIn: 0..<max(table.numberOfColumns, 1))
         for i in from..<max(to, from) {
             guard let shown = table.view(atColumn: 0, row: i, makeIfNecessary: false) else { continue }
             let stale: Bool
-            if let n = node(at: i) { stale = shown !== cells[ObjectIdentifier(n)]?.cell } else { stale = shown.identifier != ListBox.placeholderID }
+            if let n = node(at: i) { stale = shown !== cells[ObjectIdentifier(n)]?.byPlace[place] } else { stale = shown.identifier != ListBox.placeholderID }
             if stale {
                 appkitCount("reload")
-                table.reloadData(forRowIndexes: IndexSet(integer: i), columnIndexes: IndexSet(integer: 0))
+                table.reloadData(forRowIndexes: IndexSet(integer: i), columnIndexes: columns == nil ? IndexSet(integer: 0) : all)
             }
         }
     }
@@ -555,20 +578,12 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         guard let n = node(at: row) else { return placeholder() }
-        if let held = cells[ObjectIdentifier(n)] { return held.cell }
+        let place = columnPlace(tableColumn)
+        if let held = cells[ObjectIdentifier(n)]?.byPlace[place] { return held }
         if n.view == nil { host.realize(n) }
         let cell = NSTableCellView()
-        if let view = n.view {
-            view.translatesAutoresizingMaskIntoConstraints = false
-            cell.addSubview(view)
-            appkitCount("constraints", 4)
-            NSLayoutConstraint.activate([
-                view.topAnchor.constraint(equalTo: cell.topAnchor, constant: 4),
-                view.bottomAnchor.constraint(equalTo: cell.bottomAnchor, constant: -4),
-                view.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 4),
-                view.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -4),
-            ])
-        }
+        hold(cellView(of: n, place), in: cell, place: place)
+        if columns != nil { cell.menu = n.view?.menu }
         if windowed, estimate == 0 {
             // Placeholders and rows not yet measured take the first drawn
             // row's height, so the scroller is sized for rows like it.
@@ -576,8 +591,96 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
             estimate = fitting > 16 ? fitting : 16
             table.rowHeight = CGFloat(estimate)
         }
-        cells[ObjectIdentifier(n)] = (n, cell)
+        cells[ObjectIdentifier(n), default: HeldCells(row: n)].byPlace[place] = cell
         return cell
+    }
+
+    // MARK: Columns (Tables.swift)
+
+    /// The table's columns from the list's `column` children: a list that has some becomes a
+    /// table with a header, and loads its rows again when its columns change.
+    private func syncColumns(_ owner: Node) {
+        let hasColumns = owner.children.contains(where: Host.isColumn)
+        if columns != nil, !hasColumns {
+            // The last column went: one column again.
+            for column in table.tableColumns { table.removeTableColumn(column) }
+            addRowColumn()
+            hasHorizontalScroller = false
+            columns = nil
+            cells.removeAll()
+            bulk = true
+            return
+        }
+        if columns == nil {
+            guard hasColumns else { return }
+            columns = TableColumns(table: table, host: host)
+            table.headerView = ColumnHeader()
+            table.columnAutoresizingStyle = .noColumnAutoresizing
+            table.allowsColumnReordering = true
+            hasHorizontalScroller = true
+        }
+        guard let columns, columns.sync(owner) else { return }
+        cells.removeAll()
+        bulk = true
+    }
+
+    /// The place of a table column among the list's columns (0 for a list without columns).
+    private func columnPlace(_ column: NSTableColumn?) -> Int { columns?.place(of: column) ?? 0 }
+
+    /// What the cell of row `n` at column `place` shows: the row's view, or in a table the
+    /// row's child at that place (nil past its last child: an empty cell).
+    private func cellView(of n: Node, _ place: Int) -> NSView? {
+        guard columns != nil else { return n.view }
+        let views = host.childViews(n)
+        return place < views.count ? views[place] : nil
+    }
+
+    /// Put `view` in `cell`, 4 points in from its edges; a table's column's `text-align` puts it
+    /// at that edge (or the middle) when it is narrower than the column.
+    private func hold(_ view: NSView?, in cell: NSTableCellView, place: Int) {
+        for old in cell.subviews where old !== view { old.removeFromSuperview() }
+        guard let view, view.superview !== cell else { return }
+        view.removeFromSuperview()
+        view.translatesAutoresizingMaskIntoConstraints = false
+        cell.addSubview(view)
+        appkitCount("constraints", 4)
+        let leading = view.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 4)
+        let trailing = view.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -4)
+        var across = [leading, trailing]
+        switch columns.flatMap({ place < $0.nodes.count ? $0.nodes[place].attrs["text-align"] : nil }) {
+        case "center"?:
+            across = [view.centerXAnchor.constraint(equalTo: cell.centerXAnchor), view.leadingAnchor.constraint(greaterThanOrEqualTo: cell.leadingAnchor, constant: 4)]
+        case "trailing"?:
+            across = [trailing, view.leadingAnchor.constraint(greaterThanOrEqualTo: cell.leadingAnchor, constant: 4)]
+        default: break
+        }
+        NSLayoutConstraint.activate([
+            view.topAnchor.constraint(equalTo: cell.topAnchor, constant: 4),
+            view.bottomAnchor.constraint(equalTo: cell.bottomAnchor, constant: -4),
+        ] + across)
+    }
+
+    /// A row of a table changed (its children, or its context menu): each cell the table has
+    /// of it holds the child at its place again (`refresh` of the row, Views.swift).
+    func placeCells(_ row: Node) {
+        guard let held = cells[ObjectIdentifier(row)] else { return }
+        for (place, cell) in held.byPlace {
+            hold(cellView(of: row, place), in: cell, place: place)
+            cell.menu = row.view?.menu
+        }
+    }
+
+    /// A click on the header of `column` (the spec's `click`): the table's sort changes as
+    /// AppKit changes it.
+    func pressColumn(_ column: Node) { columns?.pressColumn(column) }
+
+    func tableView(_ tableView: NSTableView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor]) {
+        columns?.sortChanged()
+    }
+
+    func tableViewColumnDidResize(_ note: Notification) {
+        guard !quiet, let columns else { return }
+        _ = columns.widths.resized(note, in: table)
     }
 
     func tableViewSelectionDidChange(_ note: Notification) {
@@ -662,6 +765,15 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
         guard let at = index(of: n) else { return }
         select(row: at)
     }
+}
+
+/// The cell views the table has of one row, by the place of their column (0 alone for a list
+/// without columns).
+private struct HeldCells {
+    let row: Node
+    var byPlace: [Int: NSTableCellView] = [:]
+
+    func holds(_ view: NSView) -> Bool { byPlace.values.contains { $0 === view } }
 }
 
 /// The rows in sight of a lazy list, as the range handler last heard them.

@@ -3,6 +3,9 @@
 ### macOS: drag a file out
 
 - New `<drag-source file={handle}>`: the user drags the file of a handle (picked, or made by `Files.make!`) to Finder or another app. `ondragged` runs when the drop ended in another place. It needs `Grant.files`. Spec step `host-event "drag-out"`. Example: `examples/macos/file_inspector`. [Files](site/content/boink/files.md).
+### macOS: tables with columns
+
+- A `<list>` with `<column>` children is a table with a header. The children of each `<row>` are its cells, one for each column. A click on a sortable header sends `onsort` with an `Input.SortEvent` (`{ column, direction }`), and `sort={Mac.SortState}` shows the arrow. A column has `title`, `width`, `text-align`, `sortable`, `resizable` and `tooltip`; `autosave` on the list keeps the widths and the order that the user gives the columns. A lazy `{#each}` can have the columns beside it. Spec roles `table`, `row` and `columnheader`, and a `click` on a header. Example: `examples/macos/table`. [Lazy lists](site/content/macos/lazy-lists.md#tables-with-columns).
 
 ### macOS: pictures from user files
 

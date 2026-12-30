@@ -37,7 +37,7 @@ init! = |_args, _ctx| {
 
 ## The rules on macOS
 
-- A lazy `{#each}` must be the only child of a `list`. In another place it is the error `LAZY PLACE`.
+- A lazy `{#each}` must be the only child of a `list`, but for the `column` children of a table. In another place it is the error `LAZY PLACE`.
 - A `list` scrolls by itself. Give it `opening-height`. Do not put it in a `scroll`, because it gets no height there.
 - A row with the focus stays mounted while it is scrolled out of sight.
 - `onrange` gets `start`, `end` (not included) and `len`.
@@ -47,5 +47,52 @@ init! = |_args, _ctx| {
 `lazy={{ initial: 100, overscan: 8 }}` sets how many rows exist before the layout is known (50 by default) and past each edge (4).
 
 Without `lazy`, the app mounts a block for each item at the start, and the table makes the views of a row when it first shows the row. Use `lazy` from about a thousand rows.
+
+## Tables with columns
+
+A `list` with `column` children is a table with a header. The columns come first. The children of each `row` are its cells, one for each column in order. A row with fewer children has empty cells.
+
+```boink Files.boink
+<script lang="roc">
+import macos.Mac
+
+File : { name : Str, size : U64 }
+
+Model : { files : List(File), sort : Mac.SortState }
+
+by_size : List(File), Mac.SortState -> List(File)
+by_size = |files, sort|
+	match sort {
+		Sorted({ column: 1, direction }) => {
+			up = files.sort_with(|a, b| if (a.size < b.size) Before else if (a.size > b.size) After else Same)
+			if (direction == Desc) up.rev() else up
+		}
+		_ => files
+	}
+</script>
+
+<list aria-label="Files" sort={sort} onsort={|e| sort = Sorted(e)} autosave="files" opening-height={320}>
+	<column title="Name" width={AtLeast(160)} sortable={Bool.False} />
+	<column title="Size" width={Fixed(80)} text-align={Trailing} />
+	{#each by_size(files, sort) as f (f.name) lazy}
+		<row><text>{f.name}</text><text>{f.size} KB</text></row>
+	{/each}
+</list>
+```
+
+| Attribute | On | Values |
+|---|---|---|
+| `title` | `column` | The text of the header |
+| `width` | `column` | `Fixed(n)`: the opening width. `AtLeast(n)`, `AtMost(n)`, `Between({ min, max })`, `Fill`: the column takes a share of the room that the fixed columns leave, within its limits |
+| `text-align` | `column` | `Leading`, `Center` or `Trailing`: the header and where a narrow cell goes |
+| `sortable` | `column` | `Bool`. A click on the header sends `sort` (true) |
+| `resizable` | `column` | `Bool`. The user can drag the edge of the header (true) |
+| `tooltip` | `column` | The hover tip of the header |
+| `id` | `column` | The key of the column for `autosave`. The default is the title |
+| `sort` | `list` | `Mac.SortState`: `NoSort`, or `Sorted({ column, direction })`. The header that shows the arrow |
+| `onsort` | `list` | Gets an `Input.SortEvent`, `{ column, direction }`. `column` is the place of the column in the template, from 0. `direction` is `Asc`, or `Desc` after a second click on the sorted column |
+| `autosave` | `list` | A name. The system keeps the widths and the order that the user gives the columns under this name. A spec run does not keep them |
+
+The app sorts its rows. The arrow moves when the app sets `sort`. The user can drag a header to put its column in another place; `column` in `onsort` stays the place in the template.
 
 To practice this in a small app, do the lesson [Lists](/tutorial/macos/lists).
