@@ -9,6 +9,7 @@
 //!   `unknown_time`, and the event has the age 0.
 //! - A text field that has the focus takes the keys: the host gives `typing`.
 const std = @import("std");
+const builtin = @import("builtin");
 const fixed = @import("fixed.zig");
 
 pub const unknown_time = std.math.maxInt(u64);
@@ -178,6 +179,8 @@ pub const Devices = struct {
     rotation: [2]f32 = .{ 0, 0 },
 
     focused: bool = true,
+    /// The main pointer of the machine is a finger. It says what a game shows before any input.
+    touch_first: bool = builtin.abi.isAndroid() or builtin.os.tag == .ios,
     keys_down: [4]u32 = @splat(0),
     keys_pressed: [4]u32 = @splat(0),
     keys_released: [4]u32 = @splat(0),
@@ -466,7 +469,7 @@ pub const Devices = struct {
         b[at_word.keys_down..][0..4].* = d.keys_down;
         if (d.at) |at| putFloats(b, at_word.pointer, &map.place(at));
         b[at_word.buttons_down] = d.buttons_down;
-        b[at_word.flags] = @as(u32, @intFromBool(d.locked)) | @as(u32, @intFromBool(d.focused)) << 1 | @as(u32, d.labels) << 8;
+        b[at_word.flags] = @as(u32, @intFromBool(d.locked)) | @as(u32, @intFromBool(d.focused)) << 1 | @as(u32, @intFromBool(d.touch_first)) << 2 | @as(u32, d.labels) << 8;
         b[at_word.surface] = view.width;
         b[at_word.surface + 1] = view.height;
         b[at_word.surface + 2] = @bitCast(view.scale);
