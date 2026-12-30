@@ -1,6 +1,7 @@
 // Keyboard, mouse, touch, a virtual button and a gamepad through to the game of game_input_app.roc:
 // the numbers on the page and the pixels of the square. Also the release of all of them on a lost
-// focus, in a hidden tab and when the gamepad goes away. Run by game_run.sh:
+// focus, in a hidden tab and when the gamepad goes away, and the device that a page on a phone and
+// on a desktop shows before any input. Run by game_run.sh:
 //   node game_input_web.mjs <www dir> <app.wasm>
 import path from 'node:path';
 import { check, clock, done, gamepads, open, sleep, tabs, until } from './game_page.mjs';
@@ -195,4 +196,35 @@ check((await state()).fires === now.fires + 1, 'the gamepad that comes back work
 
 check(t.errors.length === 0 && t.missing.size === 0, `no error (${[...t.errors, ...t.missing].join('; ')})`);
 await t.close();
+
+// ---- the device before any input
+
+// The mark of the touch controls at (30, 30), after some frames.
+const touchMark = async (g) => (await g.frames(8), (await g.page.evaluate(() => window.boinkPresented([[30 / 640, 30 / 360]])))[0][0] === 255);
+const start = async (context, args) => {
+  const g = await open(files, { init: [clock, gamepads, tabs], context, args });
+  check(await until(async () => (await g.frames(1), (await g.text('status')) === 'ready')), 'the game loads');
+  check(await until(async () => (await g.frames(1), await g.page.evaluate(() => (window.boinkFrames?.length ?? 0) > 3))), 'the game draws');
+  return g;
+};
+const desktop = await start({});
+check(!(await touchMark(desktop)), 'a desktop starts with the keyboard');
+await desktop.close();
+// Chromium's touch emulation makes the finger the main pointer, so the laptop is set up in Blink:
+// a fine main pointer (4) and a coarse one (2) beside it.
+const laptop = await start({}, ['--blink-settings=primaryPointerType=4,availablePointerTypes=6']);
+const has = (q) => laptop.page.evaluate((q) => matchMedia(q).matches, q);
+check((await has('(pointer: fine)')) && (await has('(any-pointer: coarse)')), 'the laptop of the test has both pointers');
+check(!(await touchMark(laptop)), 'a laptop with a touch screen and a mouse starts with the keyboard');
+await laptop.close();
+const phone = await start({ hasTouch: true, isMobile: true });
+check(await touchMark(phone), 'a phone starts with touch, before any input');
+await phone.page.evaluate(() => padConnect());
+check(await touchMark(phone), 'a connected gamepad does not take over before its first press');
+await phone.page.evaluate(() => padButton(0, true));
+await phone.frames(3);
+await phone.page.evaluate(() => padButton(0, false));
+check(!(await touchMark(phone)), 'its first press takes over');
+check(phone.errors.length === 0, `no error on the phone (${phone.errors.join('; ')})`);
+await phone.close();
 done();
