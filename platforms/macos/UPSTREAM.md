@@ -119,7 +119,7 @@ counts of `expect-workers`.
 
 | # | Deviation | Why |
 |---|---|---|
-| W1 | No heap per worker: what a stopped or crashed job allocated leaks (upstream frees the instance's whole heap) | the job shares the process heap with the page; its allocations cannot be told apart without a header on every allocation of the app |
+| W1 | No heap per worker: what a stopped or crashed job allocated leaks (upstream frees the instance's whole heap). Only `pf.Worker`: the byte jobs and services of `core.Worker` (hostlib/jobs) each have a heap of their own since design 0010 step SV28 (`hostlib/jobs/heap.zig`), freed whole at a stop, a crash or the drop of the answer, with the limit `memory_mib` | the job shares the process heap with the page; its allocations cannot be told apart without a header on every allocation of the app |
 | W2 | The input and the answer are shared Roc values, not bytes through the `Wire` codec: no `TooDeep`, `NanKeys` | there is no codec on this platform, and sharing is safe with atomic counts |
 | W3 | No preparations (`Worker.preparation`, kind 8), no file jobs (`Files.build!`, `File.read!`), no `TooManyFiles`; the example has no file panel | a job is pure (W5): picked files (M13) are read by the page's tasks, not by a job |
 | W4 | A job that overflows its stack without an allocation ends the app (a canary in `roc_alloc` catches one that allocates). So does a release by the worker thread (the thunk of a lost or unstarted job, an answer nobody takes) that needs more than the job's 16 MiB fiber stack: the thread releases on that fiber, not on its own 512 KiB stack | the guard's signal handler knows only the main thread's fibers |

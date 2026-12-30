@@ -88,8 +88,11 @@ Worker :: [].{
 	## A job that was asked for: wait for it with `await!`.
 	Pending(a) :: { id : U64, output : Codec(a) }
 
-	## `timeout_ms` 0 or left out: none.
-	Spec : { timeout_ms ?: U64, on_cancel ?: [Stop, Finish] }
+	## `timeout_ms` 0 or left out: none. `memory_mib` limits the memory of a job or a service in
+	## MiB (0 or left out: none): past it the job or the service is lost with `Lost("memory
+	## limit")`. Only the hosts with a heap for each job (macOS, iOS, Android, DVUI) read it. On
+	## the web and Blitz it has no effect.
+	Spec : { timeout_ms ?: U64, on_cancel ?: [Stop, Finish], memory_mib ?: U64 }
 
 	## A service as the host holds it: one step gives an answer and the next `Run`, or a fork.
 	Run :: { next : Box(Worker.Next) }
@@ -214,13 +217,7 @@ Worker :: [].{
 	submit! : Io(s), Worker.Spec, Worker.Job(i, a), i => Try(Worker.Pending(a), Worker.Error)
 	submit! = |io, spec, j, input| {
 		bytes = Codec.encode(j.input, input) ? |Unencodable(why)| Encode(why)
-		timeout = spec.?timeout_ms ?? 0
-		cancel = match spec.?on_cancel {
-			Ok(Finish) => "1"
-			_ => "0"
-		}
-		# The last field is the mark that `boink build` finds in the wasm: then the site gets jobs.js.
-		a = io.op!(140, 0, "${j.name}\t${timeout.to_str()}\t${cancel}\t${submit_mark}", bytes)
+		a = io.op!(140, 0, spec_text(j.name, spec), bytes)
 		if (a.status == 200) Ok({ id: a.num, output: j.output }) else Err(error_of(a))
 	}
 
@@ -303,9 +300,13 @@ Worker :: [].{
 	## Start the service `s` on its own thread with the start bytes `bytes`. `Err(Lost(why))`
 	## when its start fails or crashes; `Err(Unsupported(why))` on a host with no services.
 	open! : Io(t), Worker.Service, List(U8) => Try(Worker.Port, Worker.Error)
-	open! = |io, s, bytes| {
-		# The mark of kind 140 too: `boink build` puts jobs.js in the site.
-		a = io.op!(150, 0, "${s.name}\t${submit_mark}", bytes)
+	open! = |io, s, bytes| Worker.open_with!(io, {}, s, bytes)
+
+	## `open!` with a spec: its `memory_mib` limits the service's memory. `timeout_ms` and
+	## `on_cancel` have no effect on a service.
+	open_with! : Io(t), Worker.Spec, Worker.Service, List(U8) => Try(Worker.Port, Worker.Error)
+	open_with! = |io, spec, s, bytes| {
+		a = io.op!(150, 0, spec_text(s.name, spec), bytes)
 		if (a.status == 200) Ok({ id: a.num.to_u32_wrap() }) else Err(error_of(a))
 	}
 
@@ -347,7 +348,7 @@ Worker :: [].{
 	stream! = |io, spec, s, input, on_item!| {
 		bytes = Codec.encode(s.input, input) ? |Unencodable(why)| Encode(why)
 		deadline = deadline_of!(io, spec)
-		port = Worker.open!(io, s.service, bytes)?
+		port = Worker.open_with!(io, spec, s.service, bytes)?
 		result = read_stream!(io, deadline, port, s.output, on_item!)
 		Worker.close!(io, port)
 		result
@@ -361,7 +362,7 @@ Worker :: [].{
 	fold_file! = |io, spec, s, file, start| {
 		deadline = deadline_of!(io, spec)
 		port =
-			match Worker.open!(io, s, start) {
+			match Worker.open_with!(io, spec, s, start) {
 				Ok(p) => p
 				Err(e) => return Err(fold_error(e))
 			}
@@ -764,6 +765,23 @@ run_of = |st, on, kernels| { next: Box.box(|msg| step_of(on(st, msg), on, kernel
 # web site only when the wasm holds it. Longer than 11 bytes, so that it is not a small string.
 submit_mark : Str
 submit_mark = "boink:core.Worker.submit!"
+
+# The text of kinds 140 and 150: `NAME\tTIMEOUT_MS\tON_CANCEL\tMEMORY_MIB\tMARK`. The last field is
+# the mark that `boink build` finds in the wasm: then the site gets jobs.js.
+spec_text : Str, Worker.Spec -> Str
+spec_text = |name, spec| {
+	timeout = spec.?timeout_ms ?? 0
+	cancel = match spec.?on_cancel {
+		Ok(Finish) => "1"
+		_ => "0"
+	}
+	memory = spec.?memory_mib ?? 0
+	"${name}\t${timeout.to_str()}\t${cancel}\t${memory.to_str()}\t${submit_mark}"
+}
+
+expect spec_text("sum", {}) == "sum\t0\t0\t0\t${submit_mark}"
+
+expect spec_text("sum", { timeout_ms: 50, on_cancel: Finish, memory_mib: 64 }) == "sum\t50\t1\t64\t${submit_mark}"
 
 # An answer as an error (the statuses of kinds 140 to 142, 150 and 152).
 error_of : Io.Answer -> Worker.Error

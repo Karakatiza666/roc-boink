@@ -95,11 +95,34 @@ size = Worker.service("size", |_| Ok(0), |n, piece|
 bytes = Worker.fold_file!(io, {}, size, file.id, [])?
 ```
 
+## Memory of a job
+
+Each `core.Worker` job and each service has a heap of its own. All of its memory goes back when the job ends, also when it is stopped or crashes. A job's answer keeps its memory until the answer is freed.
+
+`memory_mib` in the spec limits that memory, in MiB. Past the limit the job or the service is lost with `Lost("memory limit")`. Give a spec to a service with `Worker.open_with!`. `Worker.stream!` and `Worker.fold_file!` give their spec to the service they open.
+
+```roc
+match Worker.ask!(io, { memory_mib: 64 }, render, scene) {
+	Err(Lost(why)) => io.write!(|m| { ..m, status: why })
+	_ => {}
+}
+
+port = Worker.open_with!(io, { memory_mib: 256 }, cache, [])?
+```
+
+| Platform | `memory_mib` | Memory of a stopped or crashed job |
+|---|---|---|
+| macOS, iOS, Android, DVUI | the limit | goes back at once |
+| Web | no effect | goes with its Web Worker |
+| Blitz | no effect | stays until the app ends |
+
+The heap takes memory in parts of 64 KiB, so a small limit counts at least 64 KiB for each kind of block that the job uses. Fork lanes use the shared heap, so the chunks of a fork do not count toward the limit of their service.
+
 ## Limits of `pf.Worker`
 
 - The function is pure, so it cannot call effects or read the model. Give it what it needs as the input.
 - Do not give a job a value with a recursive type or a `Box`, such as a view or a template. This also applies to captured values.
-- A stopped or crashed job keeps its memory.
+- A stopped or crashed job keeps its memory, and it has no memory limit. `core.Worker` jobs do not have these limits.
 - In speed and size builds the Roc compiler can count the references of values that go to a worker without atomic operations. No crash from this has been seen.
 
 The number of threads is the number of cores minus one, from 1 to 16. The variable `BOINK_WORKERS` sets it.

@@ -1,5 +1,9 @@
 ## Unreleased
 
+### Workers: a heap for each job, and a memory limit
+
+- Each `core.Worker` job and service on macOS, iOS, Android and DVUI has a heap of its own (`hostlib/jobs/heap.zig`). A stopped or crashed job no longer leaks: its memory goes back at once, and a job's answer keeps its heap only until the answer is freed. New `memory_mib` in `Worker.Spec`: past it the job or the service is lost with `Lost("memory limit")`. New `Worker.open_with!(io, spec, service, start)`; `stream!` and `fold_file!` give their spec to the service. The text of kinds 140 and 150 is now `NAME\tTIMEOUT_MS\tON_CANCEL\tMEMORY_MIB\tMARK`. The web and Blitz do not read `memory_mib`. Spec lines `host expect job-heaps N` and `host expect job-heap-bytes N` (macOS). [Workers](site/content/macos/workers.md).
+
 ### macOS: drag a file out
 
 - New `<drag-source file={handle}>`: the user drags the file of a handle (picked, or made by `Files.make!`) to Finder or another app. `ondragged` runs when the drop ended in another place. It needs `Grant.files`. Spec step `host-event "drag-out"`. Example: `examples/macos/file_inspector`. [Files](site/content/boink/files.md).

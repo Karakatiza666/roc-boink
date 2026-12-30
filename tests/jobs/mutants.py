@@ -37,6 +37,7 @@ def main():
         os.makedirs(work, exist_ok=True)
         path = os.path.join(work, "jobs.zig")
         open(path, "w", encoding="utf-8").write(text.replace(old, new))
+        shutil.copy("hostlib/jobs/heap.zig", os.path.join(work, "heap.zig"))
         cmd = [zig, "test", "-OReleaseSafe", "--cache-dir", cache, "-lc", "--dep", "sched", "-Mroot=" + path, "--dep", "hostio", "-Msched=platforms/dvui/host/sched.zig", "-Mhostio=hostlib/io/root.zig"]
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=240)
         # A failed or aborted test run; a compile error has no test command.
