@@ -1,0 +1,29 @@
+test "Announce: live texts and Os.announce!"
+ok 1 expect-visible text "Ready"
+ok 2 expect-host
+ok 3 click role button "Send"
+ok 4 expect-host "announce polite \"Sent\""
+ok 5 click role button "Send"
+ok 6 expect-host
+ok 7 click role button "Clear"
+ok 8 expect-host
+ok 9 click role button "Send"
+ok 10 expect-host "announce polite \"Sent\""
+ok 11 click role button "Fail"
+ok 12 expect-host "announce assertive \"Offline\""
+ok 13 click role button "Quiet"
+ok 14 click role button "Recover"
+ok 15 expect-visible text "Online"
+ok 16 expect-host
+ok 17 click role button "Extra"
+ok 18 expect-visible text "More"
+ok 19 expect-host
+ok 20 click role button "Say"
+ok 21 expect-visible text "saves 1"
+ok 22 expect-host "announce polite \"Saved\""
+ok 23 click role button "Shout"
+ok 24 expect-visible text "saves 2"
+ok 25 expect-host "announce assertive \"Not saved\""
+ok 26 expect-host
+ok 27 expect-law
+passed 27 of 27

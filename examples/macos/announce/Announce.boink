@@ -1,0 +1,46 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+import core.Os
+import core.Writer
+
+Model : { status : Str, alert : Str, quiet : Bool, extra : Bool, saves : I64 }
+
+# `status` and `alert` are live texts: VoiceOver says their new text. `Say` and `Shout`
+# announce a text that no view shows.
+say! : Io({}), Writer(I64) => Try({}, [Canceled])
+say! = |io, saves| {
+	Os.announce!(io, "Saved", Polite)
+	saves.write!(|n| n + 1)
+	Ok({})
+}
+
+shout! : Io({}), Writer(I64) => Try({}, [Canceled])
+shout! = |io, saves| {
+	Os.announce!(io, "Not saved", Assertive)
+	saves.write!(|n| n + 1)
+	Ok({})
+}
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { status: "Ready", alert: "", quiet: Bool.False, extra: Bool.False, saves: 0 }
+</script>
+
+<vstack spacing={12} padding={All(20)}>
+	<text aria-live="polite">{status}</text>
+	<text aria-live={if quiet { Off } else { Assertive }}>{alert}</text>
+	<text>saves {saves.to_str()}</text>
+	<hstack spacing={8}>
+		<button onclick={|_, _| status = "Sent"}>Send</button>
+		<button onclick={|_, _| status = ""}>Clear</button>
+		<button onclick={|_, _| alert = "Offline"}>Fail</button>
+		<button onclick={|_, _| alert = "Online"}>Recover</button>
+		<button onclick={|_, _| quiet = !quiet}>Quiet</button>
+		<button onclick={|_, _| extra = !extra}>Extra</button>
+		<button onclick={|_, ctx| ctx.at(saves).run!(say!)}>Say</button>
+		<button onclick={|_, ctx| ctx.at(saves).run!(shout!)}>Shout</button>
+	</hstack>
+	{#if extra}
+		<text aria-live="polite">More</text>
+	{/if}
+</vstack>

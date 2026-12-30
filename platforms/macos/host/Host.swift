@@ -470,9 +470,17 @@ final class Host: NSObject, NSTextFieldDelegate {
     /// One-shot timers by TIMER id, and subscription sources by SUB block and index.
     var timers: [UInt32: Timer] = [:]
     var sources: [SourceKey: Timer] = [:]
-    /// The `media` subscriptions by SUB block and index (`prefers-color-scheme`, step M20a): the
-    /// appearance each was told last (empty: not yet), and the observer of the app's appearance.
-    var media: [SourceKey: String] = [:]
+    /// The `media` subscriptions by SUB block and index (`prefers-color-scheme`, step M20a, and the
+    /// accessibility features of MV-SV20): the feature, and the keyword each was told last (empty:
+    /// not yet).
+    var media: [SourceKey: MediaSub] = [:]
+    /// The observer of the accessibility display options (`reportMedia` on a change).
+    var accessibilityObserver: NSObjectProtocol?
+    #if BOINK_TEST
+    /// The spec mode's `host-event "media"` values of the accessibility features, which win over
+    /// the system's (the feature's keyword, by its name).
+    var mediaOverride: [String: String] = [:]
+    #endif
     /// The `<boink:region>` subscriptions, each with the region it was told last (Region.swift).
     var regions: [SourceKey: String] = [:]
     /// The `storage` subscriptions by SUB block and index (`View.persist`: `AREA\tKEY`). Another
@@ -547,6 +555,9 @@ final class Host: NSObject, NSTextFieldDelegate {
         appearanceObserver = NSApp?.observe(\.effectiveAppearance) { [weak self] _, _ in
             DispatchQueue.main.async { self?.drain() }
         }
+        accessibilityObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in self?.drain() }
         watchRegion()
         // ST9: the local store is the defaults' dictionary, and another process may write it.
         // KVO of the key, not `UserDefaults.didChangeNotification`: that notification is posted
@@ -583,12 +594,41 @@ final class Host: NSObject, NSTextFieldDelegate {
         NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? "dark" : "light"
     }
 
-    /// Tell each `media` subscription the appearance when it differs from what it was told last
-    /// (the first time always), one turn each. A subscription whose block is gone is dropped.
+    /// The `media` subscription of one feature: the keyword of the setting now, `dark` or `light`
+    /// for the appearance, `reduce` or `no-preference` for reduced motion (`Anim.reduced`), and
+    /// the accessibility display options of NSWorkspace for the rest.
+    struct MediaSub {
+        let feature: String
+        var told: String
+    }
+
+    func mediaWord(_ feature: String) -> String {
+        #if BOINK_TEST
+        if let word = mediaOverride[feature] { return word }
+        #endif
+        let workspace = NSWorkspace.shared
+        switch feature {
+        case "prefers-reduced-motion":
+            return anim.reduced ? "reduce" : "no-preference"
+        case "prefers-contrast":
+            return workspace.accessibilityDisplayShouldIncreaseContrast ? "more" : "no-preference"
+        case "prefers-reduced-transparency":
+            return workspace.accessibilityDisplayShouldReduceTransparency ? "reduce" : "no-preference"
+        case "inverted-colors":
+            return workspace.accessibilityDisplayShouldInvertColors ? "inverted" : "none"
+        default:
+            return Host.scheme()
+        }
+    }
+
+    /// Tell each `media` subscription its feature's keyword when it differs from what it was told
+    /// last (the first time always), one turn each. A subscription whose block is gone is dropped.
     func reportMedia() {
-        let now = Host.scheme()
-        for key in media.keys.sorted() where !halted && media[key] != nil && media[key] != now {
-            media[key] = now
+        for key in media.keys.sorted() where !halted {
+            guard let sub = media[key] else { continue }
+            let now = mediaWord(sub.feature)
+            if now == sub.told { continue }
+            media[key]?.told = now
             let block = key.block, index = key.index
             let data = Array(now.utf8)
             let ran = turn(.timer) { data.withUnsafeBufferPointer { boink_engine_fire(block, index, $0.baseAddress, $0.count) } }
@@ -635,6 +675,8 @@ final class Host: NSObject, NSTextFieldDelegate {
         halted = true
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = nil
+        if let accessibilityObserver { NSWorkspace.shared.notificationCenter.removeObserver(accessibilityObserver) }
+        accessibilityObserver = nil
         if let pointerMonitor { NSEvent.removeMonitor(pointerMonitor) }
         pointerMonitor = nil
         if let swipeMonitor { NSEvent.removeMonitor(swipeMonitor) }

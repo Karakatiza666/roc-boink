@@ -221,7 +221,8 @@ extension Host {
         // implicit `app` element, which holds the windows (Windows.swift), or a `ui-form-row`,
         // whose cells its grid holds (Layouts.swift).
         guard n.view == nil, let name = n.name, name != "ui-hover", name != Host.appName, !Host.isMenuElement(n),
-              !Host.isDialogPart(n), name != Host.formRowName, name != Host.dockTileName else { return }
+              !Host.isDialogPart(n), name != Host.formRowName, name != Host.dockTileName,
+              !Host.isColumn(n) else { return }
         let view: NSView
         switch name {
         case "ui-hstack", "ui-vstack", "ui-form", "ui-row":
@@ -406,6 +407,8 @@ extension Host {
         case "fill", "border", "radius", "color", "tint", "shadow", "material", "gradient": return true
         // A name or a tooltip is not drawn at all.
         case "aria-label", "tooltip": return true
+        // Read when the text changes (`announceIfLive`).
+        case "aria-live": return true
         // The invalid look is a border and a flag (FM11).
         case "invalid": return true
         // A drawing surface's scene and look redraw it alone (Drawing.swift).
@@ -458,6 +461,8 @@ extension Host {
         if applyLooksAttr(n, name, value) { return }
         // Flow and grid layouts (Layouts.swift).
         if applyLayoutAttr(n, name, value) { return }
+        // The sort arrow and autosave name of a table (Tables.swift).
+        if applyTableAttr(n, name, value) { return }
         // A `secure={Bool}` field is a container (Fields.swift): the frame is the container's,
         // every other attribute is the field's in it.
         let view = ["width", "height", "squeeze"].contains(name) ? n.view : n.control
@@ -1224,6 +1229,8 @@ extension Host {
 
     func refresh(_ owner: Node) {
         attachContextMenus(owner)
+        // A row of a table shows its children in the cells of its columns (Tables.swift).
+        if let table = tableOf(row: owner) { table.placeCells(owner); return }
         switch owner.view {
         case let stack as NSStackView:
             // A window's or sheet's root stack stretches its children across it, as the
@@ -1266,10 +1273,19 @@ extension Host {
             setTitleDisplay(button, owner.attrs["title-display"] ?? "visible")
         case let label as NSTextField where !label.isEditable:
             appkitCount("stringValue")
+            announceIfLive(label, owner)
             label.stringValue = owner.textContent
         default:
             break
         }
+    }
+
+    /// Announce the new text of a `<text aria-live>` before the label takes it. A label that is
+    /// not in a window yet is new: its first text is not a change, as for a web live region.
+    private func announceIfLive(_ label: NSTextField, _ n: Node) {
+        guard let mode = n.attrs["aria-live"], mode != "off", label.window != nil else { return }
+        let text = n.textContent
+        if !text.isEmpty && text != label.stringValue { announce(text, mode: mode) }
     }
 
     /// Make `stack`'s arranged views exactly its node's children's views,

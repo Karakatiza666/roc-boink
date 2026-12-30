@@ -30,7 +30,7 @@ The root is one element, usually a stack. Then the app has one window, which tak
 | Group | Elements |
 |---|---|
 | Layout | `vstack`, `hstack`, `form`, `box`, `group-box`, `disclosure`, `tabs`, `tab`, `scroll`, `flow`, `grid`, `form-grid`, `form-row`, `divider`, `spacer`, `overlay` |
-| Lists | `list`, `row` |
+| Lists | `list`, `row`, `column` (a table: see [Lazy lists](/docs/macos/lazy-lists#tables-with-columns)) |
 | Text and pictures | `text`, `image` (an SF Symbol), `asset-image` |
 | Controls | `button`, `link`, `text-field`, `text-area`, `search-field`, `combo-box`, `token-field`, `editable-text`, `checkbox`, `radio`, `switch`, `stepper`, `slider`, `dropdown`, `segmented`, `date-picker`, `time-picker`, `color-picker`, `meter`, `progress` |
 | Files | `file-button`, `drop-zone`, `drag-source` |
@@ -169,6 +169,15 @@ A `stepper` has no text of its own, so put a `text` beside it and give it an `ar
 
 Each radio has a `value`, and `bind:group` writes the picked one, so `size` can be a tag union. Checkboxes with `bind:group` share a `List`: each box adds or drops its `value`, in the order of the boxes. An `aria-label` on a `vstack` or `hstack` names the group for VoiceOver.
 
+### Live text
+
+```boink
+<text aria-live="polite">{status}</text>
+<text aria-live="assertive">{problem}</text>
+```
+
+VoiceOver says the new text of a `text` with `aria-live` when the text changes. `polite` waits for the speech in progress, `assertive` interrupts it, and `off` (or no attribute) says nothing. As on the web, the first text of a new element is not a change, and an empty text says nothing. To say a text that no view shows, use [`Os.announce!`](/docs/boink/system).
+
 ### Search field and combo box
 
 ```boink
@@ -305,6 +314,10 @@ A `form-grid` puts its rows in shared columns. Each `form-row` is one row, and i
 | A short row | If a row has fewer cells than the grid has columns, its last cell takes the rest of the row |
 | A text field | With `width` `Auto` or a fill, it is 200 points wide if the column gives no other width. A fill makes it as wide as the column |
 | `form-row` | It has no view, so it has no `width`, `height`, `squeeze` or `tooltip`. It goes only in a `form-grid` |
+
+### Tables
+
+A `list` with `column` children is a table with a header. The children of each `row` are its cells, one for each column in order. A click on a sortable header sends `sort` with an `Input.SortEvent`, and `sort={Mac.SortState}` shows the arrow. See [Tables with columns](/docs/macos/lazy-lists#tables-with-columns).
 
 ## Binds
 

@@ -64,6 +64,10 @@
 //!     answer "TITLE"             Discard or Cancel on the sheet "Discard unsaved changes?"
 //!     scroll LOC FIRST COUNT     a lazy list: the places [FIRST, FIRST + COUNT) are mounted (the
 //!                                host's range; this host has no layout)
+//!
+//! A `list` with `column` children is a table (MC-S18): its rows are its other element
+//! children, and a spec's `click` on a column (`role columnheader "TITLE"`) is a click on its
+//! header: `sort` at the list (`sortClick`).
 //!     reply ID STATUS "BODY"     the host's answer of HTTP request ID (`boink_engine_http_done`);
 //!                                an answer of a request not waited for any more is dropped
 //!     left                       the outro of every leaving block ended (LEAVE order):
@@ -283,6 +287,13 @@ export fn boink_host_desktop(id: u32, kind: u32, _: [*]const u8, _: usize) u32 {
     if (kind != 180 and kind != 182) return 3;
     HELD_QUESTIONS.append(gpa, id) catch oom();
     return 0;
+}
+
+/// Media (kinds 160 to 169): a test run's engine answers from its stub (`svc_media.zig`: the
+/// captures, levels, recordings and their files, the permission), the same on both spec runners,
+/// so this entry is never reached.
+export fn boink_host_media(_: u32, _: u32, _: u64, _: [*]const u8, _: usize, _: *?[*]const u8, _: *usize) u32 {
+    std.process.exit(3);
 }
 
 /// Folder panels and bookmarks (kinds 190 and 195 to 197): no panel here, and a folder's
@@ -643,9 +654,23 @@ const Timer = struct { id: u32, due: i64 };
 /// An `every` subscription on the fake clock: fires `boink_engine_fire(block, index)` each `period` ms.
 const Every = struct { block: u64, index: u32, period: i64, due: i64 };
 
-/// A `media` subscription: of `prefers-color-scheme` (step M20a) or of `app-state` (mobile). `last` is the value it was told
-/// last (dark, or in the background), null before its first report.
-const Media = struct { block: u64, index: u32, app_state: bool, last: ?bool = null };
+/// The accessibility settings a `media` subscription can name (MV-SV20, design 0010 3.8): the feature,
+/// its keyword when the setting is on, and the default keyword. Index 0 is reduced motion, whose
+/// state is `Sink.reduced` (the motion steps set it).
+const AccessFeature = struct { name: []const u8, on: []const u8, off: []const u8 };
+const ACCESS_FEATURES = [_]AccessFeature{
+    .{ .name = "prefers-reduced-motion", .on = "reduce", .off = "no-preference" },
+    .{ .name = "prefers-contrast", .on = "more", .off = "no-preference" },
+    .{ .name = "prefers-reduced-transparency", .on = "reduce", .off = "no-preference" },
+    .{ .name = "inverted-colors", .on = "inverted", .off = "none" },
+};
+
+/// What a `media` subscription reports: the system appearance, the app's state (mobile), or an
+/// index into ACCESS_FEATURES.
+const MediaFeature = union(enum) { scheme, app_state, access: usize };
+
+/// A `media` subscription. `last` is the keyword it was told last, null before its first report.
+const Media = struct { block: u64, index: u32, feature: MediaFeature, last: ?[]const u8 = null };
 
 /// A `<boink:region>` subscription (kind `boink:core.Region`). `told` is the wire it was told last
 /// (engine/svc_region.zig), null before its first report.
@@ -660,6 +685,10 @@ const ReopenSub = struct { block: u64, index: u32 };
 
 /// A `paste` or `open` subscription (`<boink:paste>`, `<boink:open>`).
 const FileSub = struct { block: u64, index: u32 };
+
+/// A `<text>` with an `aria-live` attribute; `said` is its text after the last batch (owned),
+/// null until the batch that made it ends (Views.swift `announceIfLive`: a new label says nothing).
+const LiveText = struct { node: u32, gen: u32, said: ?[]const u8 = null };
 
 /// The names of the files that an `open-files` event keeps while no `open` subscription is
 /// mounted; more are refused.
@@ -713,12 +742,15 @@ const Sink = struct {
     /// The `media` subscriptions, and whether the system appearance is dark (`BOINK_APPEARANCE`,
     /// the `scheme` step).
     medias: std.ArrayList(Media) = .empty,
+    /// The accessibility settings of ACCESS_FEATURES that are on, by index (index 0 is `reduced`).
+    access: [ACCESS_FEATURES.len]bool = @splat(false),
     regions: std.ArrayList(RegionSub) = .empty,
     /// The `notification` subscriptions, and the data (`ID\x00ACTION`) of the clicks not
     /// yet delivered.
     click_subs: std.ArrayList(ClickSub) = .empty,
     /// The `<boink:window event="reopen">` subscriptions, which the step `reopen` fires.
     reopen_subs: std.ArrayList(ReopenSub) = .empty,
+    live_texts: std.ArrayList(LiveText) = .empty,
     clicks: std.ArrayList([]u8) = .empty,
     /// The `paste` subscriptions in SUB order (the newest gets a paste), the `open`
     /// subscriptions, and the setup files opened while none is mounted.
@@ -823,6 +855,9 @@ const Sink = struct {
     /// `BOINK_LINUX_MUTANT=menu-keys` (MS-M2, scripts/spec-macos.sh): a key that no `shortcut`
     /// takes runs no menu item; keys.scm of examples/macos/menus must fail.
     mutant_menu_keys: bool = false,
+    /// `BOINK_LINUX_MUTANT=sort-column` (MC-S18, scripts/spec-macos.sh): a header click reports
+    /// the column after the one clicked; sort.scm of examples/macos/table must fail.
+    mutant_sort_column: bool = false,
     /// The texts of the recovery sheets that are up, in order (MC-S10, `dropLostText`).
     lost_texts: std.ArrayList([]u8) = .empty,
     /// The text that the focused `token-field` or `editable-text` holds and the app has not
@@ -867,6 +902,7 @@ const Sink = struct {
             s.mutant_lost_silent = std.mem.eql(u8, m, "lost-silent");
             s.mutant_play_reduce = std.mem.eql(u8, m, "play-reduce");
             s.mutant_menu_keys = std.mem.eql(u8, m, "menu-keys");
+            s.mutant_sort_column = std.mem.eql(u8, m, "sort-column");
         }
         s.place(0, .{ .kind = ops.PROTO_ELEMENT, .name = "window", .attrs = &.{}, .set = &.{}, .parent = NONE, .tmpl = NONE, .base = 0, .block = NONE, .gen = 0 });
         return s;
@@ -957,6 +993,7 @@ const Sink = struct {
         syncPanes(s);
         syncToolbars(s);
         syncStatusItems(s);
+        s.announceLiveTexts();
         // Last: the `media` reports of the batch's new subscriptions and of a changed appearance
         // (each is a turn of its own, with its own sync).
         defer s.reportMedia();
@@ -979,20 +1016,49 @@ const Sink = struct {
         }
     }
 
-    /// Tell each `media` subscription its feature's value when it differs from what it was told
-    /// last (the first time always): `dark` or `light`, `background` or `active`. A subscription whose block is gone is dropped.
+    /// Record `announce MODE "TEXT"` for each live text that the batch changed.
+    fn announceLiveTexts(s: *Sink) void {
+        var i: usize = 0;
+        while (i < s.live_texts.items.len) {
+            const live = &s.live_texts.items[i];
+            const gone = s.nodes.items[live.node] == null or s.node(live.node).gen != live.gen;
+            if (gone) {
+                if (live.said) |said| gpa.free(said);
+                _ = s.live_texts.swapRemove(i);
+                continue;
+            }
+            i += 1;
+            var text: std.ArrayList(u8) = .empty;
+            defer text.deinit(gpa);
+            s.textInto(live.node, &text);
+            const said = live.said orelse {
+                live.said = gpa.dupe(u8, text.items) catch oom();
+                continue;
+            };
+            if (std.mem.eql(u8, said, text.items)) continue;
+            gpa.free(said);
+            live.said = gpa.dupe(u8, text.items) catch oom();
+            const mode = attrOf(s.node(live.node), "aria-live") orelse continue;
+            if (text.items.len == 0 or std.mem.eql(u8, mode, "off")) continue;
+            const line = std.fmt.allocPrint(gpa, "announce {s} \"{s}\"", .{ mode, text.items }) catch oom();
+            defer gpa.free(line);
+            spec_host.record(line);
+        }
+    }
+
+    /// Tell each `media` subscription its feature's keyword when it differs from what it was told
+    /// last (the first time always). A subscription whose block is gone is dropped.
     fn reportMedia(s: *Sink) void {
         var i: usize = 0;
         while (i < s.medias.items.len) {
             const m = s.medias.items[i];
-            const now = if (m.app_state) s.background else s.dark;
-            if (m.last != null and m.last.? == now) {
+            const now = mediaWord(s, m.feature);
+            if (m.last != null and std.mem.eql(u8, m.last.?, now)) {
                 i += 1;
                 continue;
             }
             s.medias.items[i].last = now;
-            const data: []const u8 = if (m.app_state) (if (now) "background" else "active") else if (now) "dark" else "light";
-            if (boink_engine_fire(m.block, m.index, data.ptr, data.len) != 0) {
+            if (boink_engine_fire(m.block, m.index, now.ptr, now.len) != 0) {
                 s.calls += boink_engine_test_calls();
                 // The turn's sync may have changed the list: start again (reports are idempotent).
                 s.sync();
@@ -1132,6 +1198,9 @@ const Sink = struct {
                     if (s.anim_on and p.kind == ops.PROTO_ELEMENT and attrOf(s.node(h), "data-boink-play") != null)
                         s.made_loops.append(gpa, .{ h, s.node(h).gen }) catch oom();
                     if (p.kind == ops.PROTO_ELEMENT and std.mem.eql(u8, p.name, "surface")) s.surf_dirty.append(gpa, h) catch oom();
+                    if (p.kind == ops.PROTO_ELEMENT and std.mem.eql(u8, p.name, "text")) for (attrs) |a| {
+                        if (std.mem.eql(u8, a.name, "aria-live")) s.live_texts.append(gpa, .{ .node = h, .gen = s.node(h).gen }) catch oom();
+                    };
                     if (p.kind == ops.PROTO_ELEMENT and std.mem.eql(u8, p.name, "list")) s.tables.put(gpa, h, .{ .bulk = true }) catch oom();
                     if (p.parent == NONE) {
                         s.insertBefore(h, op.c);
@@ -1166,7 +1235,7 @@ const Sink = struct {
                 if (std.mem.eql(u8, kind, "boink:core.Region")) {
                     s.regions.append(gpa, .{ .block = op.block, .index = op.c }) catch oom();
                 } else if (std.mem.eql(u8, kind, "media")) {
-                    s.medias.append(gpa, .{ .block = op.block, .index = op.c, .app_state = std.mem.startsWith(u8, S.s2(arena, op), "app-state\n") }) catch oom();
+                    s.medias.append(gpa, .{ .block = op.block, .index = op.c, .feature = mediaFeature(S.s2(arena, op)) }) catch oom();
                 } else if (std.mem.eql(u8, kind, "notification")) {
                     s.click_subs.append(gpa, .{ .block = op.block, .index = op.c }) catch oom();
                 } else if (std.mem.eql(u8, kind, "window")) {
@@ -1520,7 +1589,7 @@ const Sink = struct {
         for (s.node(list).kids.items) |k| {
             if (k == first) on = true;
             if (on) out.append(gpa, at) catch oom();
-            at += 1;
+            if (!isColumn(s.node(k))) at += 1;
             if (k == last) break;
         }
         return out.toOwnedSlice(gpa) catch oom();
@@ -1535,6 +1604,8 @@ const Sink = struct {
 
     /// `ListBox.inserted`: row `h` went into its parent.
     fn tableInserted(s: *Sink, h: u32) void {
+        // A column is no row: the table's header changes (Tables.swift `syncColumns`).
+        if (isColumn(s.node(h))) return;
         const t = s.tables.getPtr(s.node(h).parent) orelse return;
         if (!t.realized) return;
         t.dirty = true;
@@ -1545,6 +1616,7 @@ const Sink = struct {
 
     /// `ListBox.removed`: row `h`, which was table row `row` of `list`, went.
     fn tableRemoved(s: *Sink, list: u32, h: u32, row: u64) void {
+        if (isColumn(s.node(h))) return;
         const t = s.tables.getPtr(list) orelse return;
         if (!t.realized) return;
         t.dirty = true;
@@ -1736,7 +1808,7 @@ const Sink = struct {
         defer mounted.deinit(gpa);
         for (s.node(l).kids.items) |h| {
             const n = s.node(h);
-            if (n.kind != ops.PROTO_ELEMENT) continue;
+            if (!isTableRow(n)) continue;
             if (!n.leaving) {
                 mounted.append(gpa, h) catch oom();
                 continue;
@@ -5131,6 +5203,10 @@ fn roleTags(role: []const u8) ?[]const []const u8 {
     if (eq(u8, role, "separator")) return &.{"divider"};
     if (eq(u8, role, "list")) return &.{"list"};
     if (eq(u8, role, "listitem")) return &.{"row"};
+    // MC-S18: a `list` with columns is a table; a column is its header.
+    if (eq(u8, role, "table") or eq(u8, role, "grid")) return &.{"list"};
+    if (eq(u8, role, "row")) return &.{"row"};
+    if (eq(u8, role, "columnheader")) return &.{"column"};
     if (eq(u8, role, "window")) return &.{"window"};
     if (eq(u8, role, "dialog")) return &.{"dialog"};
     if (eq(u8, role, "sheet")) return &.{"sheet"};
@@ -5286,18 +5362,48 @@ fn listRows(s: *Sink, h: u32) u64 {
         // A lazy list (WN): the table has one row for each place (the mutant: one for each mounted row).
         if (!s.mutant_lazy_rows) return lz.len + t.leavers;
         var mounted: u64 = 0;
-        for (s.node(h).kids.items) |k| if (s.node(k).kind == ops.PROTO_ELEMENT) {
+        for (s.node(h).kids.items) |k| if (isTableRow(s.node(k))) {
             mounted += 1;
         };
         return mounted;
     };
     var total: u64 = 0;
-    for (s.node(h).kids.items) |k| {
-        const c = s.node(k);
-        if (c.kind != ops.PROTO_ELEMENT) continue;
+    for (s.node(h).kids.items) |k| if (isTableRow(s.node(k))) {
         total += 1;
-    }
+    };
     return total;
+}
+
+/// A child of a `list` that is one table row: an element, but not a `column` (MC-S18).
+fn isTableRow(n: *const Node) bool {
+    return n.kind == ops.PROTO_ELEMENT and !isColumn(n);
+}
+
+/// A `column` of a table (MC-S18): a header of its `list`, no row.
+fn isColumn(n: *const Node) bool {
+    return n.kind == ops.PROTO_ELEMENT and std.mem.eql(u8, n.name, "column");
+}
+
+/// A click on the header of `column` (Tables.swift `pressColumn`): `sort` at its list with the
+/// column's place among the list's columns, ascending unless the list's `sort` is ascending
+/// on this column already. A column with `sortable` false, or a list without `onsort`, sends
+/// nothing.
+fn sortClick(s: *Sink, column: u32) Bad!void {
+    const list = s.node(column).parent;
+    if (list == NONE or !std.mem.eql(u8, s.node(list).name, "list")) return failf("the column is not in a list", .{});
+    if (std.mem.eql(u8, Sink.attrOf(s.node(column), "sortable") orelse "true", "false")) return failf("the column is not sortable", .{});
+    var place: u32 = 0;
+    for (s.node(list).kids.items) |k| {
+        if (k == column) break;
+        if (std.mem.eql(u8, s.node(k).name, "column")) place += 1;
+    }
+    if (s.mutant_sort_column) place += 1;
+    var buf: [32]u8 = undefined;
+    const ascending = std.fmt.bufPrint(&buf, "asc:{d}", .{place}) catch unreachable;
+    const flipped = std.mem.eql(u8, Sink.attrOf(s.node(list), "sort") orelse "none", ascending);
+    var word: [32]u8 = undefined;
+    const data = std.fmt.bufPrint(&word, "{s}:{d}", .{ if (flipped) "desc" else "asc", place }) catch unreachable;
+    return send(s, list, "sort", data);
 }
 
 /// One step of a spec: the verbs of `Step.macos_runs`. A failed expect is `error.Failed`
@@ -5775,6 +5881,7 @@ fn specAct(s: *Sink, w: []const []const u8) Bad!void {
     if (eq(u8, verb, "click")) {
         // A click on a table row selects it; any other element gets the pointer's click (EV7).
         if (eq(u8, n.name, "row")) return send(s, h, "select", "");
+        if (eq(u8, n.name, "column")) return sortClick(s, h);
         if (isEditableText(s, h)) {
             _ = try beginEdit(s, h);
             return;
@@ -6060,6 +6167,34 @@ fn permissionEvent(s: *Sink, data: []const u8) Bad!void {
     s.sync();
 }
 
+/// The `media` feature that a subscription's argument names (its first line).
+fn mediaFeature(text: []const u8) MediaFeature {
+    const name = text[0 .. std.mem.indexOfScalar(u8, text, '\n') orelse text.len];
+    if (std.mem.eql(u8, name, "prefers-color-scheme")) return .scheme;
+    if (std.mem.eql(u8, name, "app-state")) return .app_state;
+    return .{ .access = accessFeature(name) orelse std.debug.panic("sink: media feature {s} is not one the test host has", .{name}) };
+}
+
+/// The index of an accessibility setting of ACCESS_FEATURES by its name.
+fn accessFeature(name: []const u8) ?usize {
+    for (ACCESS_FEATURES, 0..) |f, i| {
+        if (std.mem.eql(u8, f.name, name)) return i;
+    }
+    return null;
+}
+
+/// The keyword of a `media` feature now.
+fn mediaWord(s: *const Sink, feature: MediaFeature) []const u8 {
+    return switch (feature) {
+        .scheme => if (s.dark) "dark" else "light",
+        .app_state => if (s.background) "background" else "active",
+        .access => |i| {
+            const on = if (i == 0) s.reduced else s.access[i];
+            return if (on) ACCESS_FEATURES[i].on else ACCESS_FEATURES[i].off;
+        },
+    };
+}
+
 /// `host-event "media" "FEATURE VALUE"`: a change of a system setting.
 fn mediaEvent(s: *Sink, data: []const u8) Bad!void {
     const eq = std.mem.eql;
@@ -6067,10 +6202,24 @@ fn mediaEvent(s: *Sink, data: []const u8) Bad!void {
     if (eq(u8, data, "prefers-color-scheme dark") or eq(u8, data, "prefers-color-scheme light")) {
         s.dark = std.mem.endsWith(u8, data, "dark");
         s.reportMedia();
-    } else if (eq(u8, data, "prefers-reduced-motion reduce") or eq(u8, data, "prefers-reduced-motion no-preference")) {
-        s.reduced = std.mem.endsWith(u8, data, " reduce");
+        return;
+    }
+    const space = std.mem.indexOfScalar(u8, data, ' ') orelse return failf("the test host has no media setting \"{s}\"", .{data});
+    const feature = accessFeature(data[0..space]) orelse return failf("the test host has no media setting \"{s}\"", .{data});
+    const value = data[space + 1 ..];
+    const on = if (eq(u8, value, ACCESS_FEATURES[feature].on))
+        true
+    else if (eq(u8, value, ACCESS_FEATURES[feature].off))
+        false
+    else
+        return failf("the test host has no media setting \"{s}\"", .{data});
+    if (feature == 0) {
+        s.reduced = on;
         s.loopsReduced();
-    } else return failf("the test host has no media setting \"{s}\"", .{data});
+    } else {
+        s.access[feature] = on;
+    }
+    s.reportMedia();
 }
 
 const SetupVerbs = [_][]const u8{ "app", "args", "seed", "initial-location", "file", "folder", "local-storage", "session-storage" };

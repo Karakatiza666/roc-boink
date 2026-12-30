@@ -84,7 +84,7 @@ Each one works while its block is mounted. Only `<boink:title>` and `<boink:head
 | [`<boink:every ms="1000" on={...}>`](/docs/boink/boink-every) | A timer |
 | [`<boink:frame on={...}>`](/docs/boink/boink-frame) | Each animation frame |
 | [`<boink:media feature="..." on={...}>`](/docs/boink/boink-media) | Color scheme, reduced motion |
-| `<boink:key event="..." on={...}>` | Keys and shortcuts of the page ([web](/docs/web/events)) or of a window ([DVUI](/docs/dvui/keys)) |
+| `<boink:key event="..." on={...}>` | Keys and shortcuts of the page ([web](/docs/web/events)) or of a window ([DVUI](/docs/dvui/keys), [macOS](/docs/macos/events): shortcuts only) |
 | [`<boink:port name="..." on={...}>`](/docs/web/boink-port) | Messages from JavaScript |
 | [`<boink:persist>`](/docs/boink/boink-persist) | Keeps a model value in storage |
 | [`<boink:title>`](/docs/boink/boink-title) | The title of the page or window |

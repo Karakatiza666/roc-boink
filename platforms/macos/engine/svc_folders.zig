@@ -265,7 +265,7 @@ var app_dir: ?[]const u8 = null;
 
 /// `$HOME/Library/Caches/<$BOINK_APP_NAME or boink-app>/boink-files`; a test run's own temp
 /// directory.
-fn appFilesDir() ?[]const u8 {
+pub fn appFilesDir() ?[]const u8 {
     if (app_dir) |d| return d;
     if (TRACE) {
         app_dir = std.fmt.bufPrint(&app_dir_buf, "{s}/boink-spec-app-{d}", .{ tempDir(), hostio.os.monoNs() }) catch null;

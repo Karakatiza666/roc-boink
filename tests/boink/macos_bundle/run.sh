@@ -379,6 +379,21 @@ expect 2 "a grant of the app needs Microphone: add it to \`sandbox\`" "a missing
 FAKE_PROGRAM="boink:core.Grant.processes.mark" run
 expect 2 "which a sandboxed app cannot have" "processes in the sandbox"
 [ ! -e Granted.app ] || bad "processes in the sandbox: Granted.app was written"
+# The usage texts, which a capture grant needs, with or without a sandbox.
+build_roc '.name("Granted")'
+FAKE_PROGRAM="boink:core.Grant.camera.mark" run
+expect 2 "a grant of the app needs a usage text: set \`camera_usage\`" "a missing usage text"
+[ ! -e Granted.app ] || bad "a missing usage text: Granted.app was written"
+FAKE_PROGRAM="boink:core.Media" run
+expect 0 "warning: the app uses Media" "Media without grants"
+rm -rf Granted.app
+build_roc '.name("Granted")
+		.microphone_usage("Records memos.")
+		.camera_usage("Takes photos.")'
+FAKE_PROGRAM="boink:core.Grant.microphone.mark boink:core.Grant.camera.mark" run
+expect 0 "boink: Granted.app" "usage texts"
+same "Records memos.|Takes photos." "$(plist Granted.app '"|".join([p["NSMicrophoneUsageDescription"], p["NSCameraUsageDescription"]])')" "usage texts: Info.plist"
+rm -rf Granted.app
 build_roc '.name("Granted")'
 FAKE_PROGRAM="$sealed boink:core.Sqlite.open.mark" run
 expect 1 "the app uses Sqlite, but its grants have no Grant.sqlite" "a service without its grant"

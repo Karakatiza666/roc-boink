@@ -8,6 +8,7 @@ import core.Input
 import core.Io
 import core.Js
 import core.Media
+import core.Os
 import core.Region
 import core.Writer
 import html.Html
@@ -218,6 +219,15 @@ fill! = |io| {
 	# The bound of one call, then one over it: no bytes.
 	over = "${io.random_bytes!(65536).len().to_str()} ${io.random_bytes!(65537).len().to_str()}"
 	io.write!(|m| { ..m, first: first, second: second, uuid: uuid, over: over })
+	Ok({})
+}
+
+# ---- announce ----
+
+announce! : Io(Model) => Try({}, [Canceled])
+announce! = |io| {
+	Os.announce!(io, "Saved", Polite)
+	Os.announce!(io, "Failed", Assertive)
 	Ok({})
 }
 
@@ -589,6 +599,9 @@ ask_region! = |io, w| {
 		<p id="second">{second}</p>
 		<p id="uuid">{uuid}</p>
 		<p id="over">{over}</p>
+	</section>
+	<section id="announce">
+		<button id="announce-task" onclick={|_, ctx| ctx.run!(announce!)}>Announce</button>
 	</section>
 	<section id="digest">
 		<input id="file" type="file" onchange={|e| file = Ctx.picked(e).files.first().map_ok(|f| f.id) ?? 0} />

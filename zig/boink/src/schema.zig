@@ -357,6 +357,12 @@ pub const Sub = struct {
     /// A key subscription whose `keys` is a list and which takes `repeat`: the wire is
     /// `shortcut\nREPEAT\nKEYS...`, not `shortcut\nKEYS`.
     key_list: bool = false,
+    /// A key subscription that lowers to this element of the host, not to a `Sub` (macOS:
+    /// `shortcut`, whose host hears the keys of its window). The element gets the shortcuts in
+    /// the words of `shortcut.Shortcut.appleWord` and its `key` handler gets the canonical form.
+    element: []const u8 = "",
+    /// Why the target has no other value of `event` of a key subscription, a sentence.
+    events_refusal: []const u8 = "",
     /// The handler's `event`: a Roc expression of the event text `{ev}` (A9, `<boink:frame>`:
     /// `F64.from_str({ev}) ?? 0`, the time in ms); empty: the text itself.
     value: []const u8 = "",
@@ -618,6 +624,9 @@ pub const Lazy = struct {
     parents: []const []const u8 = &.{},
     /// The each is the only child of its parent (white space and `{@const}` aside).
     only: bool = false,
+    /// With `only`: the element tags that can be children of the parent beside the each
+    /// (macOS `column`, the columns of a table).
+    beside: []const []const u8 = &.{},
     /// A parent in `parents` other than this tag must be the only child of an element with this
     /// tag (DVUI: a `column` or `row` in a `scroll`); empty: no such rule.
     within: []const u8 = "",
@@ -646,6 +655,9 @@ pub const Nest = struct {
     /// The elements that `tag` can be a child of; empty: only the root of the template;
     /// null: any place.
     parents: ?[]const []const u8 = null,
+    /// The `tag` children of an element come before its other children (macOS `column` before
+    /// the rows of a `list`); a `tag` child after another child is the error NESTING.
+    first: bool = false,
     /// The elements that `tag` cannot be inside of, at any depth.
     not_within: []const []const u8 = &.{},
     /// The elements that can be children of `tag`, which then takes no text; null: any.
@@ -1523,6 +1535,7 @@ fn nestError(comptime r: Schema) ?[]const u8 {
         if (x.doc.len == 0) return "the nesting rule of `" ++ x.tag ++ "` needs `doc`";
         if (x.parents == null and x.kids == null and x.not_within.len == 0) return "the nesting rule of `" ++ x.tag ++ "` needs `parents`, `not_within` or `kids`";
         if (!r.closed) continue;
+        if (x.first and x.parents == null) return "the nesting rule of `" ++ x.tag ++ "` has `first`, which needs `parents`";
         if (x.count) |c| if (c.min > c.max) return "the `count` of `" ++ x.tag ++ "` has `min` over `max`";
         const counted: []const []const u8 = if (x.count) |c| &.{c.tag} else &.{};
         const lists = [_][]const []const u8{ &.{x.tag}, x.parents orelse &.{}, x.not_within, x.kids orelse &.{}, counted };
@@ -1571,7 +1584,9 @@ fn lazyError(comptime r: Schema) ?[]const u8 {
     if (l.doc.len == 0) return "a `lazy` needs `doc` (the hover of `lazy`)";
     for (l.parents) |t| if (t.len == 0) return "an empty name in the `parents` of `lazy`";
     if (l.within.len > 0 and l.parents.len == 0) return "the `within` of `lazy` needs `parents`";
+    if (l.beside.len > 0 and !l.only) return "the `beside` of `lazy` needs `only`";
     if (r.closed) {
+        for (l.beside) |t| if (r.element(t) == null) return "the `beside` element `" ++ t ++ "` of `lazy` is not an element";
         for (l.parents) |t| if (r.element(t) == null) return "the lazy parent `" ++ t ++ "` is not an element";
         if (l.within.len > 0 and r.element(l.within) == null) return "the `within` element `" ++ l.within ++ "` of `lazy` is not an element";
     }
@@ -1668,6 +1683,7 @@ test "schema: the nest rules are checked; an included schema gives its rules" {
         .{ .rule = .{ .tag = "menu", .doc = "", .parents = &.{} }, .why = "the nesting rule of `menu` needs `doc`" },
         .{ .rule = .{ .tag = "menu", .doc = "d." }, .why = "the nesting rule of `menu` needs `parents`, `not_within` or `kids`" },
         .{ .rule = .{ .tag = "text", .doc = "d.", .kids = &.{"menu-itm"} }, .why = "the nesting rule of `text` names `menu-itm`, not an element" },
+        .{ .rule = .{ .tag = "column", .doc = "d.", .first = true, .not_within = &.{"menu"} }, .why = "the nesting rule of `column` has `first`, which needs `parents`" },
     };
     inline for (bad) |c| {
         comptime var s = macos;
@@ -1840,11 +1856,14 @@ test "schema: media bind contract (web-apis 3.1.3): every schema with playback b
 test "schema: status, match, the media words and the observers per target (web-apis 3.1.4)" {
     try std.testing.expectEqual(@as(usize, 3), html.sub("status").?.words.len);
     try std.testing.expect(html.sub("match").?.check == .media_query and html.sub("window").?.read.len > 0);
-    try std.testing.expectEqual(@as(usize, 9), html.sub("media").?.words.len);
+    try std.testing.expectEqual(@as(usize, 10), html.sub("media").?.words.len);
+    // MV-SV20: the accessibility features of the macOS host, the default keyword last.
+    try std.testing.expectEqual(@as(usize, 5), macos.sub("media").?.words.len);
+    try std.testing.expectEqualStrings("inverted-colors", macos.sub("media").?.words[4].name);
     // Blitz: two facts, two features, no match, no path reads, no observers.
     try std.testing.expectEqual(@as(usize, 2), blitz.sub("status").?.words.len);
     try std.testing.expectEqual(@as(usize, 2), blitz.sub("media").?.words.len);
-    try std.testing.expectEqual(@as(usize, 7), blitz.sub("media").?.refused_words.len);
+    try std.testing.expectEqual(@as(usize, 8), blitz.sub("media").?.refused_words.len);
     try std.testing.expect(blitz.sub("match") == null and blitz.refusedSub("match") != null);
     try std.testing.expect(blitz.sub("window").?.read.len == 0 and blitz.sub("window").?.no_read.len > 0);
     try std.testing.expect(!blitz.isEvent("size") and blitz.retired("size") != null and html.isEvent("size") and html.isEvent("visible"));
@@ -2232,4 +2251,9 @@ test "schema: the lazy checks (WN2), one bad entry each" {
     try std.testing.expectEqualStrings("the `within` of `lazy` needs `parents`", (comptime lazyError(.{ .name = "t", .lazy = .{ .within = "scroll", .doc = "d" } })).?);
     const els = [_]Element{.{ .name = "list" }};
     try std.testing.expectEqualStrings("the lazy parent `scroll` is not an element", (comptime lazyError(.{ .name = "t", .closed = true, .elements = &els, .lazy = ok })).?);
+    // MC-S18: `beside` goes with `only`, and its tags are elements.
+    try std.testing.expectEqualStrings("the `beside` of `lazy` needs `only`", (comptime lazyError(.{ .name = "t", .lazy = .{ .parents = &.{"list"}, .beside = &.{"column"}, .doc = "d" } })).?);
+    try std.testing.expectEqualStrings("the `beside` element `column` of `lazy` is not an element", (comptime lazyError(.{ .name = "t", .closed = true, .elements = &els, .lazy = .{ .parents = &.{"list"}, .only = true, .beside = &.{"column"}, .doc = "d" } })).?);
+    // The macOS entry: the columns of a table go beside a lazy each.
+    try std.testing.expect(macos.lazy.?.beside.len == 1 and eql(macos.lazy.?.beside[0], "column"));
 }

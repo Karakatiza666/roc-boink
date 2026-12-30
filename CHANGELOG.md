@@ -3,17 +3,37 @@
 ### Workers: a heap for each job, and a memory limit
 
 - Each `core.Worker` job and service on macOS, iOS, Android and DVUI has a heap of its own (`hostlib/jobs/heap.zig`). A stopped or crashed job no longer leaks: its memory goes back at once, and a job's answer keeps its heap only until the answer is freed. New `memory_mib` in `Worker.Spec`: past it the job or the service is lost with `Lost("memory limit")`. New `Worker.open_with!(io, spec, service, start)`; `stream!` and `fold_file!` give their spec to the service. The text of kinds 140 and 150 is now `NAME\tTIMEOUT_MS\tON_CANCEL\tMEMORY_MIB\tMARK`. The web and Blitz do not read `memory_mib`. Spec lines `host expect job-heaps N` and `host expect job-heap-bytes N` (macOS). [Workers](site/content/macos/workers.md).
+### macOS: `<boink:key>` shortcuts
+
+- macOS has `<boink:key event="shortcut" keys="mod+k">`, with the key syntax and the event value of the other platforms, and `repeat`. It listens in the window that holds it, as `<shortcut>`. `keydown` and `keyup` are not available. [Events](site/content/macos/events.md).
+### macOS: system accessibility settings
+
+- `<boink:media>` has four new features on macOS: `prefers-reduced-motion`, `prefers-contrast`, `prefers-reduced-transparency` and `inverted-colors`. Each reports at once when the user changes it in System Settings. The web schema has `inverted-colors` too. Spec step `host-event "media" "prefers-contrast more"`. Example: `examples/macos/appearance`. [Media](site/content/boink/boink-media.md).
+### macOS: usage texts of the microphone and camera
+
+- `MacBundle.microphone_usage` and `camera_usage` of `Build.roc` write `NSMicrophoneUsageDescription` and `NSCameraUsageDescription` into `Info.plist`. `boink bundle` fails when a grant needs a text that is not given, and warns for an app without grants that uses `Media`. [Bundle](site/content/macos/bundle.md).
 
 ### macOS: drag a file out
 
 - New `<drag-source file={handle}>`: the user drags the file of a handle (picked, or made by `Files.make!`) to Finder or another app. `ondragged` runs when the drop ended in another place. It needs `Grant.files`. Spec step `host-event "drag-out"`. Example: `examples/macos/file_inspector`. [Files](site/content/boink/files.md).
+### macOS: tables with columns
 
+- A `<list>` with `<column>` children is a table with a header. The children of each `<row>` are its cells, one for each column. A click on a sortable header sends `onsort` with an `Input.SortEvent` (`{ column, direction }`), and `sort={Mac.SortState}` shows the arrow. A column has `title`, `width`, `text-align`, `sortable`, `resizable` and `tooltip`; `autosave` on the list keeps the widths and the order that the user gives the columns. A lazy `{#each}` can have the columns beside it. Spec roles `table`, `row` and `columnheader`, and a `click` on a header. Example: `examples/macos/table`. [Lazy lists](site/content/macos/lazy-lists.md#tables-with-columns).
+
+### Announce to the screen reader on macOS and the web
+
+- `Os.announce!(io, text, Polite)` now says `text`: with VoiceOver on macOS, with a hidden live region on the web. Other platforms: no effect yet. [System calls](site/content/boink/system.md).
+- The macOS `<text>` element takes `aria-live` (`polite`, `assertive`, `off`), and `Mac.text` takes `Mac.aria_live`: VoiceOver says the new text when it changes. [Templates](site/content/macos/templates.md). Spec step `expect-host "announce polite \"TEXT\""`.
 ### macOS: pictures from user files
 
 - `<asset-image src={url}>` shows a picked, pasted or opened picture file. `url` is the `file://` URL of `Io.file_url!` or `Ctx.file_url!`. In a view: `Mac.src` and `Mac.src_of`. The file inspector example shows image files. [Templates](site/content/macos/templates.md).
 ### macOS: status items and the Dock tile
 
 - New `<status-item>`: an item in the menu bar with a menu or a click, which keeps the app running with no window in sight. New `<dock-tile>`: the badge and progress bar of the Dock icon (`Mac.DockProgress`). Spec step `status-item`. A `<toolbar>` outside every window is now on the main window, not a host stop. Example: `examples/macos/stopwatch`. [Menu bar apps](site/content/macos/menu-bar-apps.md).
+
+### macOS: microphone, camera and sounds
+
+- Core `Media` works on macOS with AVFoundation: `open!`, `level!`, `record!`, `finish!` (a picked file in the app's caches), `photo!`, `waveform!`, `play_sound!`, `permission!` and `devices!`. A capture and an unfinished recording end with the scope of their task. The platform links AVFoundation and CoreMedia. No `<audio>` or `<video>` element yet. The test hosts record each request (`expect-host "media open audio"`) and answer from a stub; `host-answer "media-permission" "denied"`. Example: `examples/macos/voice_memo`. [Media](site/content/boink/media.md).
 
 ### macOS: form grid
 
