@@ -223,6 +223,9 @@ export function service(canvas, root, controls) {
   // Gamepad slots, kept when the gamepad is gone: the same `id` gets its slot again.
   const pads = Array.from({ length: SLOTS }, () => ({ id: null, index: null, gen: 0, connected: false, info: 0, down: 0, pressed: 0, released: 0, left: 0, right: 0, triggers: 0, resync: false }));
   let hasFocus = document.hasFocus();
+  // A phone or a tablet (`Controls.touch_first`): read once, and part of each input block, so a
+  // tape keeps it. A touch screen beside a mouse or a touchpad does not count.
+  const touchFirst = globalThis.matchMedia?.('(pointer: coarse)').matches ? 4 : 0;
 
   const change = (code, isDown, time, pad = 0) => changes.push({ code, down: isDown, pad, time });
   const padChanges = (slot, bits, isDown, time) => {
@@ -449,7 +452,7 @@ export function service(canvas, root, controls) {
     const now = (f[4] + f[5] * 2 ** 32) / 1e6;
     if (vsync) poll(now);
     const real = new Float32Array(f.buffer);
-    f[FLAGS] |= (hasFocus ? 2 : 0) | ((labelCount & 255) << 8);
+    f[FLAGS] |= (hasFocus ? 2 : 0) | touchFirst | ((labelCount & 255) << 8);
     f[SURFACE] = width;
     f[SURFACE + 1] = height;
     real[SURFACE + 2] = devicePixelRatio;

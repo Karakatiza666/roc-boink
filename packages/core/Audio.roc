@@ -77,7 +77,7 @@ Audio(s) :: { io : Io(s), port : U32 }.{
 		if (a.status == 200) Ok({ io, port: a.num.to_u32_wrap() }) else Err(Asset.error_of(a))
 	}
 
-	## A clip from an Ogg Vorbis, MP3 or WAV file. The clip keeps its own bytes, so the file can
+	## A clip from an Ogg Vorbis, MP3 or WAV file, or from an Opus sound of an asset pack. The clip keeps its own bytes, so the file can
 	## be closed after it.
 	load! : Audio(s), Asset.Slice, Audio.Mode => Try(Audio.Clip, Asset.Error)
 	load! = |au, s, mode| clip_of(au.io.op!(154, s.file.id, load_text(s, mode), []))

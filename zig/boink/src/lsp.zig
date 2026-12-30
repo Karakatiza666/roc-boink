@@ -137,7 +137,6 @@ fn runChildEnv(a: Allocator, io: Io, argv: []const []const u8, cwd: ?[]const u8,
         .stdout = .pipe,
         .stderr = .pipe,
     });
-    defer child.kill(io);
     if (input) |bytes| {
         child.stdin.?.writeStreamingAll(io, bytes) catch {};
         child.stdin.?.close(io);
@@ -147,7 +146,11 @@ fn runChildEnv(a: Allocator, io: Io, argv: []const []const u8, cwd: ?[]const u8,
     var mr_buf: Io.File.MultiReader.Buffer(2) = undefined;
     var mr: Io.File.MultiReader = undefined;
     mr.init(a, io, mr_buf.toStreams(), &.{ child.stdout.?, child.stderr.? });
-    defer mr.deinit();
+    // The kill first: on Windows `deinit` waits for the reads of a live program (after the time limit).
+    defer {
+        child.kill(io);
+        mr.deinit();
+    }
     var timed_out = false;
     while (mr.fill(4096, deadline)) |_| {
         if (mr.reader(0).buffered().len > message_bytes_max) break;

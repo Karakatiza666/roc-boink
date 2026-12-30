@@ -731,11 +731,11 @@ function loop(x, guarded, apply, env, s) {
     copies[3] += out.length;
     return [out.byteOffset, out.length];
   };
-  // One turn at `at`: arrival `n` (0 a vsync turn). False once the instance ended.
-  const turn = (at, n) => {
-    // On a busy page the time of a frame can be before the arrival turn that ran last. The time
-    // of the game stands still then: a gap below 0 would be a huge U64.
-    const ns = Math.max(at, L.last);
+  // One turn at `ns`: arrival `n` (0 a vsync turn). False once the instance ended.
+  const turn = (ns, n) => {
+    // On a busy page a frame can have an earlier time than the arrival turn before it. The time
+    // stands still then: a gap below 0 would come to the app as a huge U64.
+    ns = Math.max(ns, L.last);
     const gap = L.last ? ns - L.last : 0;
     L.last = ns;
     if (!n) L.gap = gap || L.gap;

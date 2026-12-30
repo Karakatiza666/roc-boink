@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const srcmap = @import("srcmap.zig");
+const textm = @import("text.zig");
 
 pub const LineCol = struct { line: u32, col: u32 };
 
@@ -94,10 +95,9 @@ pub const Diag = struct {
         return .{ .file = d.file, .lc = lineCol(d.src, d.origin(pos)) };
     }
 
-    fn write(d: *Diag, kind: @FieldType(Message, "kind"), pos_: usize, title: []const u8, comptime fmt: []const u8, args: anytype) !void {
+    fn write(d: *Diag, kind: @FieldType(Message, "kind"), pos_: usize, title: []const u8, body: []const u8) !void {
         const pos: usize = d.origin(pos_);
         const here = lineCol(d.src, pos);
-        const body = try std.fmt.allocPrint(d.gpa, fmt, args);
         // The place told: in the plugin's source when its map has one, else in `src`.
         var file = d.file;
         var src = d.src;
@@ -146,13 +146,13 @@ pub const Diag = struct {
 
     pub fn report(d: *Diag, pos: usize, title: []const u8, comptime fmt: []const u8, args: anytype) error{ Reported, OutOfMemory } {
         d.errors += 1;
-        try d.write(.err, pos, title, fmt, args);
+        try d.write(.err, pos, title, try textm.print(d.gpa, fmt, args));
         return error.Reported;
     }
 
     pub fn warn(d: *Diag, pos: usize, title: []const u8, comptime fmt: []const u8, args: anytype) !void {
         d.warnings += 1;
-        try d.write(.warning, pos, title, fmt, args);
+        try d.write(.warning, pos, title, try textm.print(d.gpa, fmt, args));
     }
 };
 

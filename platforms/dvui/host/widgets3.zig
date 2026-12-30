@@ -588,7 +588,7 @@ fn treeRow(w: *Walker, h: u32, ctx: Ctx) void {
     var row: dvui.BoxWidget = undefined;
     row.init(@src(), .{ .dir = .horizontal }, o);
     row.drawBackground();
-    const indent = tn.style.indent * @as(f32, @floatFromInt(n.style.depth));
+    const indent = (tn.style.indent orelse 16) * @as(f32, @floatFromInt(n.style.depth));
     if (indent > 0) _ = dvui.spacer(@src(), .{ .id_extra = h, .min_size_content = .{ .w = indent }, .margin = .{} });
     const fg = o.color(.text).toColor();
     if (n.style.branch) {

@@ -45,7 +45,7 @@ With a `class:` on the element, `class` is fixed text or one expression in brace
 
 ## Tailwind
 
-Tailwind finds classes by reading the text of your files, and it reads `class:bg-sky-500` as one word. So write Tailwind classes as whole names in `class`, and keep `class:` for classes of your own CSS. A name with `/`, such as `w-1/2`, cannot be in `class:` at all. It is the error `ATTRIBUTE NAME`. See [Tailwind classes](/docs/boink/tailwind).
+Tailwind finds classes by reading the text of your files, and it reads `class:bg-sky-500` as one word. So write Tailwind classes as whole names in `class`, and keep `class:` for classes of your own CSS. A name with `/`, such as `w-1/2`, cannot be in `class:` at all. It is the error `ATTRIBUTE NAME`. See [Tailwind classes](/docs/web/tailwind).
 
 ## Errors
 

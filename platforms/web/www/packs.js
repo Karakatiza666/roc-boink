@@ -33,6 +33,15 @@ export function unpack(bytes, size, signal) {
 
 export const tiles = (bytes, first, count, signal) => ask({ bytes, first, count }, signal);
 
+// Makes the decoders ready for a load that comes soon.
+export function warm() {
+  const here = import.meta.url;
+  if (!/^https?:.*\.js$/.test(here)) return;
+  modules.decode ??= compile(here.replace(/js$/, 'decode.wasm'), 'decode');
+  modules.decode.catch(() => {});
+  while (workers.size < MOST_WORKERS) rest(start());
+}
+
 function ask(what, signal) {
   const here = import.meta.url;
   if (!/^https?:.*\.js$/.test(here)) return Promise.reject([3, 'packed: not in a single web file']);

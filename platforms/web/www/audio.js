@@ -7,18 +7,18 @@
 // `send!` (156) do not wait: they have no `ac`, and nobody reads their answer. `ac.signal` aborts
 // with the task, `signal` when the app ends.
 //
-// This one file has three roles, and the scope tells which one:
+// This one file has two roles, and the scope tells which one:
 // - The page: opens the audio context, gives numbers to clips, and is the host service of port
 //   0x80000001 for game.js ("Host services" there): `post` takes commands, `fill` writes words 192
 //   to 196 of the fixed block (packages/core/Frame.roc `decode`).
 // - The worklet, on the audio thread: runs the mixer (audio.mixer.wasm). It allocates only for a
 //   new clip.
-// - The worker: runs the decoders (audio.decode.wasm). It sends samples to the worklet through a
-//   port of their own, so a busy page does not stop the music.
+// The decoders run in a worker, audio.decode.js. It sends samples to the worklet through a port of
+// their own, so a busy page does not stop the music.
 //
-// The wasm files are beside this file: `audio.H.js` has `audio.H.mixer.wasm` and
-// `audio.H.decode.wasm`. `zig build host` makes them from platforms/web/audio/. A single web
-// file has none, and `open!` is 3 there.
+// The other files are beside this one: `audio.H.js` has `audio.H.mixer.wasm` and `audio.H.decode.js`.
+// `zig build host` makes the wasm files from platforms/web/audio/. A single web file has none, and
+// `open!` is 3 there.
 //
 // The page does not wait for the worklet: a browser can hold its messages until the first press.
 // `load!` answers when the file is decoded. The samples go to the worklet after that, and a voice
@@ -32,18 +32,12 @@ const PORT = 0x80000001;
 // The mixer has 288 MB with its own tables, see `addAudioWasm` in build.zig.
 const CLIP_BYTES = 240 * 2 ** 20;
 const CLIP_SLOTS = 4096;
-// A clip that is longer is a stream in the mode `Auto`.
-const LONG_SECONDS = 10;
-// The frames of one part of a stream or a clip.
+// The frames that the worklet asks for at once, as in audio.decode.js.
 const PART = 4096;
-// The bytes of clips that go to the worklet in 16 ms. More of them could delay its next block.
-const PACE = 2 ** 20;
 // A press can come some time before the context runs. `Audio.play!` of that press still sounds.
 const HOLD_MS = 250;
-const WORKER = 'boink-audio';
 
 if (typeof registerProcessor === 'function') registerProcessor('boink-mixer', mixerProcessor());
-if (typeof WorkerGlobalScope === 'function' && globalThis.name === WORKER) decoderWorker();
 
 // ---------------------------------------------------------------- the page
 
@@ -240,10 +234,10 @@ function clipTable(here, node, signal, streams) {
 
   const start = () => {
     if (worker) return;
-    worker = new Worker(here, { type: 'module', name: WORKER });
+    worker = new Worker(here.replace(/js$/, 'decode.js'), { type: 'module' });
     const { port1, port2 } = new MessageChannel();
     node.port.postMessage({ port: port1 }, [port1]);
-    worker.postMessage({ port: port2, wasm: here.replace(/js$/, 'decode.wasm') }, [port2]);
+    worker.postMessage({ port: port2 }, [port2]);
     worker.onmessage = ({ data }) => waiting.get(data.id)?.(data);
     const broken = (e) => {
       worker?.terminate();
@@ -283,7 +277,7 @@ function clipTable(here, node, signal, streams) {
     worker.postMessage({ load: id, file: copy, mode: +mode, room: CLIP_BYTES - used }, [copy]);
     const got = await answer;
     waiting.delete(id);
-    const { frames, channels, rate, streamed, size } = got;
+    const { frames, channels, rate, loop, streamed, size } = got;
     // Another load may have taken the room in the meantime.
     const full = got.status === 200 && used + size > CLIP_BYTES;
     if (got.status !== 200 || full) {
@@ -293,7 +287,7 @@ function clipTable(here, node, signal, streams) {
     }
     slots.get(at).bytes = size;
     used += size;
-    node.port.postMessage({ clip: id, frames, channels, rate, streamed });
+    node.port.postMessage({ clip: id, frames, channels, rate, loop, streamed });
     worker.postMessage({ go: id });
     return [200, `${Math.round((frames / rate) * 1e9)}\t${channels}`, undefined, id];
   };
@@ -362,10 +356,10 @@ function mixerProcessor() {
     }
 
     // `early`: parts of a clip that came before the page told of it. The two ports have no common order.
-    makeClip({ clip, frames, channels, rate, streamed }) {
+    makeClip({ clip, frames, channels, rate, loop, streamed }) {
       const early = this.clips.get(clip)?.early ?? [];
       const count = streamed ? 0 : frames * channels;
-      const at = streamed ? (this.x.stream_new(clip, frames, channels, rate), 0) : this.x.clip_new(clip, frames, channels, rate);
+      const at = streamed ? (this.x.stream_new(clip, frames, channels, rate, ...loop), 0) : this.x.clip_new(clip, frames, channels, rate, ...loop);
       this.clips.set(clip, { at, count, left: count, dead: false, lost: !streamed && !at });
       if (!streamed && !at) this.port.postMessage({ lost: clip });
       for (const part of early) this.clipPart(part);
@@ -460,170 +454,4 @@ function mixerProcessor() {
       return true;
     }
   };
-}
-
-// ---------------------------------------------------------------- the worker
-
-function decoderWorker() {
-  let x;
-  let out;
-  // Clip to { place, length, decoder, streamed, parts }: the bytes of its file in the wasm memory, or its
-  // decoded parts.
-  const clips = new Map();
-  const rings = new Map();
-  const queue = [];
-  const ready = new Promise((done) => {
-    onmessage = ({ data }) => {
-      if (data.port) {
-        out = data.port;
-        out.onmessage = ({ data: m }) => ring(m);
-        return done(boot(data.wasm));
-      }
-      queue.push(data);
-      ready.then(work);
-    };
-  });
-  // An uncaught error reaches `onerror` of the page, which answers the loads that wait.
-  ready.catch((e) => setTimeout(() => { throw e; }));
-
-  async function boot(url) {
-    const got = await fetch(url);
-    if (!got.ok) throw new Error(`audio.decode.wasm: status ${got.status}`);
-    x = (await WebAssembly.instantiate(await got.arrayBuffer())).instance.exports;
-  }
-
-  // Between two parts of a clip the worker reads its messages, so the streams go on.
-  const breath = new MessageChannel();
-  const pause = () => new Promise((done) => {
-    breath.port1.onmessage = done;
-    breath.port2.postMessage(0);
-  });
-
-  let busy = false;
-  async function work() {
-    if (busy) return;
-    busy = true;
-    while (queue.length) {
-      const m = queue.shift();
-      if (m.load) await load(m);
-      else if (m.go) await deliver(m.go);
-      else if (m.drop) drop(m.drop);
-    }
-    busy = false;
-  }
-
-  const dropped = (id) => queue.some((m) => m.drop === id);
-  const samplesOf = (count) => new Int16Array(x.memory.buffer, x.samples(), count).slice().buffer;
-
-  function failure() {
-    const bytes = new Uint8Array(x.memory.buffer, x.error_text(), 128);
-    return { status: x.error_status(), text: new TextDecoder().decode(bytes.slice(0, bytes.indexOf(0))) };
-  }
-
-  async function load({ load: id, file, mode, room }) {
-    const tell = (r) => postMessage({ id, ...r });
-    const length = file.byteLength;
-    const place = x.bytes_new(length);
-    if (!place) return tell({ status: 8 });
-    new Uint8Array(x.memory.buffer).set(new Uint8Array(file), place);
-    const decoder = x.start(place, length);
-    if (!decoder) {
-      const why = failure();
-      x.bytes_free(place, length);
-      return tell(why);
-    }
-    const channels = x.channels(decoder);
-    const rate = x.rate(decoder);
-    let frames = x.frames(decoder);
-    const streamed = mode === 2 || (mode === 0 && frames > LONG_SECONDS * rate);
-    const clip = { place, length, decoder, streamed, parts: [], channels };
-    let answer = { status: 200, frames, channels, rate, streamed, size: length };
-    if (!streamed) {
-      if (2 * frames * channels > room) answer = { status: 8 };
-      else {
-        frames = 0;
-        for (let n; (n = x.decode_next(decoder, PART)) !== 0; ) {
-          if (n < 0) {
-            answer = failure();
-            break;
-          }
-          clip.parts.push(samplesOf(n * channels));
-          frames += n;
-          if (clip.parts.length % 8 === 0) await pause();
-          if (dropped(id)) break;
-        }
-        if (answer.status === 200) answer = { ...answer, frames, size: 2 * frames * channels };
-        if (answer.status === 200 && !frames) answer = { status: 9, text: 'the sound file has no samples' };
-      }
-      x.finish(decoder);
-      x.bytes_free(place, length);
-    }
-    if (answer.status === 200) clips.set(id, clip);
-    tell(answer);
-  }
-
-  // Send the samples of a clip to the worklet, at most PACE bytes in 16 ms.
-  async function deliver(id) {
-    const clip = clips.get(id);
-    if (!clip || clip.streamed) return;
-    let from = 0;
-    let sent = 0;
-    for (const samples of clip.parts) {
-      const size = samples.byteLength;
-      if (sent + size > PACE) {
-        await new Promise((done) => setTimeout(done, 16));
-        sent = 0;
-      }
-      out.postMessage({ part: id, from, samples }, [samples]);
-      from += size / 2;
-      sent += size;
-    }
-    clips.delete(id);
-  }
-
-  function drop(id) {
-    const clip = clips.get(id);
-    if (clip?.streamed) {
-      for (const [i, r] of rings) if (r.clip === clip) stop(i);
-      x.finish(clip.decoder);
-      x.bytes_free(clip.place, clip.length);
-    }
-    clips.delete(id);
-  }
-
-  function stop(i) {
-    const r = rings.get(i);
-    if (r?.decoder) x.finish(r.decoder);
-    rings.delete(i);
-  }
-
-  // The worklet starts a stream, asks for PART more frames, or ends it.
-  function ring(m) {
-    if ('stop' in m) return stop(m.stop);
-    if ('ring' in m) {
-      stop(m.ring);
-      const clip = clips.get(m.clip);
-      const decoder = clip ? x.start_again(clip.decoder, clip.place, clip.length) : 0;
-      const seeks = decoder && (!m.from || x.seek_to(decoder, m.from));
-      return rings.set(m.ring, { serial: m.serial, clip, decoder, looped: m.looped, ended: !seeks });
-    }
-    const r = rings.get(m.more);
-    if (r?.serial !== m.serial) return;
-    let got = 0;
-    const samples = new Int16Array(r.decoder ? PART * r.clip.channels : 0);
-    let turns = 0;
-    while (!r.ended && got < PART) {
-      const n = x.decode_next(r.decoder, PART - got);
-      if (n > 0) {
-        samples.set(new Int16Array(x.memory.buffer, x.samples(), n * r.clip.channels), got * r.clip.channels);
-        got += n;
-        turns = 0;
-      } else if (n === 0 && r.looped && !turns++) {
-        // The next frame after the last one of a loop is the first one.
-        r.ended = !x.seek_to(r.decoder, 0);
-      } else r.ended = true;
-    }
-    const part = samples.slice(0, got * (r.clip?.channels ?? 1)).buffer;
-    out.postMessage({ ring: m.more, serial: m.serial, asked: PART, channels: r.clip?.channels ?? 1, samples: part, end: r.ended }, [part]);
-  }
 }

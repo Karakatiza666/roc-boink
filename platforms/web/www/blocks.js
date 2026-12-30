@@ -324,6 +324,12 @@ function gpuTimer(device) {
 // The pipelines by device, then by format.
 const encoders = new WeakMap();
 
+// Compiles the shaders of a colour picture for a load that comes soon.
+export function warm(env, device) {
+  const format = device.features.has('texture-compression-bc') ? 'bc7' : device.features.has('texture-compression-astc') ? 'astc-4x4' : null;
+  if (format) encoderOf(env, device, format).catch(() => {});
+}
+
 function encoderOf(env, device, format) {
   if (!encoders.has(device)) encoders.set(device, new Map());
   const kept = encoders.get(device);

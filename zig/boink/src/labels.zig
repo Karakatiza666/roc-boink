@@ -822,7 +822,7 @@ const Check = struct {
 
     fn report(c: *Check) !Result {
         const a = c.a;
-        std.mem.sort(Mark, c.marks.items, {}, struct {
+        std.sort.heap(Mark, c.marks.items, {}, struct {
             fn lt(_: void, x: Mark, y: Mark) bool {
                 return x.file < y.file or (x.file == y.file and x.pos < y.pos);
             }

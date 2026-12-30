@@ -51,7 +51,7 @@ An attribute has a name and a value. There is no spread (`{...props}`), no short
 
 A link to a `javascript:` URL is refused. If you write it in the template, it is the error `SCRIPT URL`. If it comes from the model, the attribute is left out of the page.
 
-Some attributes have a meaning of their own: [`bind:`](/docs/boink/bind), [`class:`](/docs/boink/class), [`style:`](/docs/boink/style), the [`on` events](/docs/boink/events) and the [animations](/docs/boink/transition).
+Some attributes have a meaning of their own: [`bind:`](/docs/boink/bind), [`class:`](/docs/boink/class), [`style:`](/docs/boink/style), the [`on` events](/docs/boink/events) and the [animations](/docs/boink/transition). `class:` is for the web, Blitz and DVUI, and `style:` for the web and Blitz.
 
 ## Elements and white space
 

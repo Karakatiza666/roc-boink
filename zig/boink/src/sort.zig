@@ -1,5 +1,6 @@
-//! One sort of texts for all of boink. The code of `std.mem.sort` is about 15 KB for each `lessThan`. This sort is
-//! not stable, and nobody can see that: equal texts are the same.
+//! The sorts of boink. `std.mem.sort` adds 15 to 30 KB of code for each `lessThan`, so boink does not call it.
+//! For another order call `std.sort.heap`, or `std.sort.insertion` for a short list whose equal entries must keep
+//! their order. `texts` is not stable, and nobody can see that: equal texts are the same.
 
 const std = @import("std");
 

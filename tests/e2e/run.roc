@@ -45,10 +45,7 @@ shown = |only, name|
 	}
 
 config = {
-	# WORKAROUND: roc-lang/roc#11442. With a warm module cache, `--opt=speed`
-	# builds fail to link with `undefined symbol: roc__static_const_N`. Drop
-	# `--no-cache` when fixed.
-	test_command: ["roc", "--opt=speed", "--no-cache"],
+	test_command: ["roc", "--opt=speed"],
 	# Each test runs its own browser; two in flight keeps memory sane.
 	max_workers: 2,
 	worker_envs: |_index| [],

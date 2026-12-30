@@ -64,6 +64,8 @@ pub fn read(arena: Allocator, bytes: []const u8) Error!Source {
         .wav => .wav,
         .mp3 => .mp3,
         .ogg => .vorbis,
+        // The tool has no decoder for a slice here.
+        .opus => unreachable,
     }, samples[0 .. got * d.channels], d.channels, d.rate, if (d.kind == .wav) wavLoop(bytes) else tagLoop(bytes));
 }
 

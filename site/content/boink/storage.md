@@ -69,7 +69,7 @@ To add an optional field or to remove a field, you need no extra code. For a ren
 
 | Platform | `local` | Changes from outside |
 |---|---|---|
-| Web | `localStorage`, see [Storage on the web](/docs/web/storage) | Other tabs |
+| Web | `localStorage`, see [localStorage and tabs](/docs/web/storage) | Other tabs |
 | Blitz, DVUI | One file, `boink-storage.json`, in the data directory | Other windows and processes |
 | macOS | UserDefaults | Other processes |
 | iOS | UserDefaults | Not seen |

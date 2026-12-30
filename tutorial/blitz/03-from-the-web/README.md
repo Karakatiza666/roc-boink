@@ -44,7 +44,7 @@ These CSS properties showed no effect in a Blitz window:
 | `text-overflow: ellipsis` | The text is cut with no dots |
 | `-webkit-line-clamp` | All lines show |
 
-See [HTML and CSS in a window](../../../site/content/blitz/html-css.md) and [Form fields](../../../site/content/blitz/form-fields.md).
+See [HTML elements](../../../site/content/blitz/html-css.md) and [Form fields](../../../site/content/blitz/form-fields.md).
 
 ## Try it
 

@@ -63,6 +63,7 @@
         .{ .name = "button" },
         .{ .name = "text_input", .attrs = .{"value"} },
         .{ .name = "text_area", .attrs = .{"value"} },
+        .{ .name = "code_editor", .attrs = .{"value"} },
         .{ .name = "checkbox", .attrs = .{"checked"} },
         .{ .name = "slider", .attrs = .{"value"} },
         .{ .name = "select", .attrs = .{"selected"} },
@@ -116,7 +117,7 @@
         "depth",       "branch",     "expanded",   "indent",     "alpha",      "col_align",
         "resizable",   "col_widths", "open",       "placement",  "accel",      "fraction",
         "layout",      "disabled",   "style",      "invalid",    "maxlength",  "submit",
-        "gpu",
+        "gpu",         "spans",      "marks",      "selection",
     },
     // `title` on another element draws nothing (widgets.zig).
     .attrs_on = .{
@@ -130,6 +131,7 @@
     .live_value = .{
         .{ .tag = "text_input", .attr = "value" },
         .{ .tag = "text_area", .attr = "value" },
+        .{ .tag = "code_editor", .attr = "value" },
         .{ .tag = "slider", .attr = "value" },
         .{ .tag = "split", .attr = "value" },
         .{ .tag = "color_picker", .attr = "value" },
@@ -139,7 +141,7 @@
         .{ .tag = "tabs", .attr = "selected" },
     },
     // `on<event>`: the events that the host sends to an element (`Dvui.on_*`).
-    .events = .{ "click", "input", "change", "submit", "focus", "blur", "hover", "close", "dismiss", "open", "files", "picked", "suggest", "reorder", "pointerdown", "pointerup", "pointermove", "pointercancel", "auxclick", "contextmenu", "wheel", "lock", "sort" },
+    .events = .{ "click", "input", "change", "submit", "focus", "blur", "hover", "close", "dismiss", "open", "files", "picked", "suggest", "reorder", "pointerdown", "pointerup", "pointermove", "pointercancel", "auxclick", "contextmenu", "wheel", "lock", "sort", "edit", "select" },
     // EV5 (G1): on a value control the event that is its value change has no handler: the
     // error VALUE EVENT. AppKit sends `click` only from a button's action; the other controls
     // send `input` or `change`, so an `onclick` on them compiles and never runs.
@@ -152,6 +154,7 @@
         .{ .tag = "tabs", .events = .{"click"}, .doc = "`onclick` on a `<tabs>` is never sent (DVUI sends `click` only from a button or a clickable container): it sends `change`. Read the value with `bind:selected` or `onchange={|v| ...}`; a click handler on the row around it runs after the change." },
         .{ .tag = "text_input", .events = .{"click"}, .doc = "`onclick` on a `<text_input>` is never sent (DVUI sends `click` only from a button or a clickable container): it sends `input`. Read the value with `bind:value` or `oninput={|v| ...}`; a click handler on the row around it runs after the change." },
         .{ .tag = "text_area", .events = .{"click"}, .doc = "`onclick` on a `<text_area>` is never sent (DVUI sends `click` only from a button or a clickable container): it sends `input`. Read the value with `bind:value` or `oninput={|v| ...}`; a click handler on the row around it runs after the change." },
+        .{ .tag = "code_editor", .events = .{ "click", "input" }, .doc = "a `<code_editor>` sends its edits, not its text or clicks. Read the text with `bind:value`, and each edit with `onedit={|e| ...}`" },
         // EV8: a range (two knobs) and a color picker send `change` only, as a slider.
         .{ .tag = "range", .events = .{"click"}, .doc = "`onclick` on a `<range>` is never sent (DVUI sends `click` only from a button or a clickable container): it sends `change`. Read the value with `bind:value` or `onchange={|v| ...}`; a click handler on the row around it runs after the change." },
         .{ .tag = "color_picker", .events = .{"click"}, .doc = "`onclick` on a `<color_picker>` is never sent (DVUI sends `click` only from a button or a clickable container): it sends `change`. Read the value with `bind:value` or `onchange={|v| ...}`; a click handler on the row around it runs after the change." },
@@ -297,6 +300,30 @@
                 .{ .name = "direction", .ty = "Dvui.SortDir", .doc = "`Asc`, or `Desc` on the second click of the same header" },
             },
         },
+        // `onedit` and `onselect` of a `<code_editor>` (core `Editor`; offsets in UTF-8 bytes).
+        .{
+            .events = .{"edit"},
+            .value = "Dvui.edit_data({ev})",
+            .value_type = "Editor.Edit",
+            .import = "import dvui.Dvui",
+            .doc = "an edit of the user: `added` in place of `removed`, which starts at byte `at`",
+            .fields = .{
+                .{ .name = "at", .ty = "U64", .doc = "where the edit starts, in bytes" },
+                .{ .name = "removed", .ty = "Str", .doc = "the text that is gone" },
+                .{ .name = "added", .ty = "Str", .doc = "the text in its place" },
+            },
+        },
+        .{
+            .events = .{"select"},
+            .value = "Dvui.selection_data({ev})",
+            .value_type = "Editor.Selection",
+            .import = "import dvui.Dvui",
+            .doc = "the new selection of the `<code_editor>`, in bytes",
+            .fields = .{
+                .{ .name = "anchor", .ty = "U64", .doc = "where the selection began" },
+                .{ .name = "caret", .ty = "U64", .doc = "where the caret is; equal to `anchor` when nothing is selected" },
+            },
+        },
     },
     // `bind:<name>={path}` (docs/BOINK_SCHEMA.md 16): one entry per element, so a bind on an
     // element that does not send the event is an error. The handler writes `decode` of the
@@ -304,6 +331,9 @@
     .bind = .{
         .{ .name = "value", .tag = "text_input", .hole = 12, .event = "input", .doc = "two-way: the text and an input handler" },
         .{ .name = "value", .tag = "text_area", .hole = 12, .event = "input", .doc = "two-way: the text and an input handler" },
+        // The host sends the edit, not the text: a key in a large file costs one new text.
+        .{ .name = "value", .tag = "code_editor", .hole = 12, .event = "input", .import = "import dvui.Dvui", .decode = "Dvui.edited({value}, {ev})", .doc = "two-way: the text and a handler that applies the edit" },
+        .{ .name = "selection", .tag = "code_editor", .hole = 11, .import = "import dvui.Dvui", .value = "Dvui.selection_wire({value})", .event = "select", .decode = "Dvui.selection_data({ev})", .doc = "two-way: the selection, an `Editor.Selection` (byte offsets)" },
         .{ .name = "value", .tag = "slider", .hole = 12, .event = "change", .decode = "F64.from_str({ev}) ?? 0", .doc = "two-way: the value (F64) and a change handler" },
         .{ .name = "checked", .tag = "checkbox", .hole = 13, .value = "boink_flag({value})", .event = "change", .decode = "{ev} == \"true\"", .doc = "two-way: checked and a change handler" },
         .{ .name = "checked", .tag = "toggle", .hole = 13, .value = "boink_flag({value})", .event = "change", .decode = "{ev} == \"true\"", .doc = "two-way: checked and a change handler" },
@@ -472,6 +502,9 @@
         .{ .name = "tab_index", .value = "U16.to_str({value})", .doc = "U16" },
         .{ .name = "transition", .value = "U32.to_str({value})", .doc = "U32, milliseconds" },
         .{ .name = "indent", .value = "U32.to_str({value})", .doc = "U32, pixels" },
+        .{ .name = "indent", .tag = "code_editor", .value = "Dvui.indent_wire({value})", .module = "dvui.Dvui", .static = false, .doc = "Editor.Indent: Tabs, Spaces(4): what the Tab key inserts" },
+        .{ .name = "spans", .tag = "code_editor", .value = "Dvui.spans_wire({value})", .module = "dvui.Dvui", .static = false, .doc = "List(Editor.Span): the colours of the text, in its order" },
+        .{ .name = "marks", .tag = "code_editor", .value = "Dvui.marks_wire({value})", .module = "dvui.Dvui", .static = false, .doc = "List(Editor.Mark): messages at places of the text" },
         .{ .name = "wrap", .value = "Style.wrap_wire({value})", .module = "dvui.Style", .words = .{ "clip", "ellipsis", "words" }, .doc = "Style.Wrap: Clip, Ellipsis, Words" },
         .{ .name = "axis", .value = "Style.axis_wire({value})", .module = "dvui.Style", .words = .{ "y", "x", "xy" }, .doc = "Style.Axis: Vertical, Horizontal, Both" },
         .{ .name = "text_align", .value = "Style.text_align_wire({value})", .module = "dvui.Style", .words = .{ "left", "center", "right" }, .doc = "Style.TextAlign: Left, Center, Right" },

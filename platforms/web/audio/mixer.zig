@@ -56,14 +56,15 @@ export fn voices() u32 {
 }
 
 /// The memory for the samples of a new clip, null when there is none. The clip is silent until `clip_ready`.
-export fn clip_new(id: u32, n: u32, channels: u32, rate: u32) ?[*]i16 {
+/// A loop of 0 and 0 is the whole clip.
+export fn clip_new(id: u32, n: u32, channels: u32, rate: u32, loop_start: u32, loop_end: u32) ?[*]i16 {
     const samples = gpa.alloc(i16, @as(usize, n) * channels) catch return null;
-    mixer.setClip(id, .{ .frames = n, .channels = channels, .rate = rate, .samples = samples.ptr });
+    mixer.setClip(id, .{ .frames = n, .channels = channels, .rate = rate, .samples = samples.ptr, .loop = .{ .start = loop_start, .end = loop_end } });
     return samples.ptr;
 }
 
-export fn stream_new(id: u32, n: u32, channels: u32, rate: u32) void {
-    mixer.setClip(id, .{ .frames = n, .channels = channels, .rate = rate, .samples = null });
+export fn stream_new(id: u32, n: u32, channels: u32, rate: u32, loop_start: u32, loop_end: u32) void {
+    mixer.setClip(id, .{ .frames = n, .channels = channels, .rate = rate, .samples = null, .loop = .{ .start = loop_start, .end = loop_end } });
 }
 
 export fn clip_ready(id: u32) void {

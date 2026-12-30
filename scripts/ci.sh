@@ -258,6 +258,8 @@
 #                      roc check and roc test of tests/rocco/types (the Boink values fit the
 #                      `where` clauses); tests/author_doc/check.py (the examples of
 #                      docs/design/rocconstein-author-design.md against the engine packages);
+#                      tests/rocl/run.sh (the reader, the program and the plugin of .rocl files, and a level
+#                      of one in the browser and on DVUI);
 #                      mutants.py also runs the tests of the games on `Kit`
 #                      (tests/rocco/kit), and SUITE=kit tests/copies/run.sh counts the
 #                      allocations of their turns at 1,000 and 10,000 entities; zig build host
@@ -879,7 +881,7 @@ if [ $prefetch_plain -eq 1 ] && [ -z "${CI_NO_PREFETCH:-}" ]; then
 	fi
 fi
 
-# ---------------------------------------------------------------- fmt (zig/boink, build.zig, packages/macos, packages/mobile, packages, platforms, examples and plugins all gated)
+# ---------------------------------------------------------------- fmt (zig/boink, build.zig, packages/macos, packages/mobile, packages, programs, platforms, examples and plugins all gated)
 FMT_GATED=(packages/macos packages/mobile)
 if wanted fmt; then
 	t0=$(now)
@@ -888,7 +890,7 @@ if wanted fmt; then
 	scope 300 "$ROC" fmt --check "${FMT_GATED[@]}" > "$OUT/fmt-gated.log" 2>&1
 	gated=$?
 	# The header of packages/wgsl/main.roc names the reify compiler, and the pinned roc cannot read that version.
-	mapfile -t fmt_files < <(roc_files packages platforms examples plugins | grep -vxF packages/wgsl/main.roc)
+	mapfile -t fmt_files < <(roc_files packages programs platforms examples plugins | grep -vxF packages/wgsl/main.roc)
 	scope 300 "$ROC" fmt --check "${fmt_files[@]}" > "$OUT/fmt.log" 2>&1
 	code=$?
 	if [ $zig_gated -ne 0 ]; then
@@ -1114,7 +1116,7 @@ fi
 capped_jobs release "${Z[*]} release -Drelease-out=.tmp/ci/release" "bash tests/release/version_test.sh .tmp/ci/release" "bash tests/release/release_dirty_test.sh" "bash tests/release/release_guard_entry_test.sh" "python3 -I tests/release/release_notes_test.py" "${Z[*]} plugin-host boink" "bash tests/release/url_scheme_test.sh" "bash tests/release/platform_check_test.sh" "bash tests/release/talon_lib_test.sh"
 capped_jobs release-tools "bash scripts/release-tools.sh build-one x86_64-linux" "bash scripts/release-tools.sh build-one aarch64-linux" \
 	"bash scripts/release-tools.sh build-one x86_64-windows" "bash scripts/release-tools.sh build-one aarch64-macos" \
-	"bash tests/release/tools_test.sh" "bash tests/release/path_scan_test.sh"
+	"${Z[*]} sound-tools" "bash tests/release/tools_test.sh" "bash tests/release/path_scan_test.sh"
 if command -v tln >/dev/null || [ -n "${TLN:-}" ]; then
 	capped_jobs release-boink-tool "${Z[*]} boink-tool-host" "bash scripts/boink-tool-mac.sh self-test" "bash tests/release/boink_tool_test.sh"
 else
@@ -1195,7 +1197,7 @@ else
 	skip gpu-present-x11 "no Xvfb on Linux x64"
 fi
 capped gpu-packages-test "${Z[@]}" gpu-packages-test
-capped_jobs rocco "bash scripts/fetch-rocconstein.sh" "bash scripts/roc-ok.sh $ROC check packages/rocco/main.roc" "bash scripts/roc-ok.sh $ROC test packages/rocco/main.roc" "python3 -I tests/rocco/mutants.py $ROC" "bash scripts/roc-ok.sh $ROC test tests/rocco/encoder/main.roc" "bash scripts/roc-ok.sh $ROC check tests/rocco/types/main.roc" "bash scripts/roc-ok.sh $ROC test tests/rocco/types/main.roc" "python3 -I tests/author_doc/check.py $ROC .tmp/rocconstein --faults" "env SUITE=kit bash tests/copies/run.sh $ROC x64" "env SUITE=kit bash tests/copies/run.sh $ROC wasm32" "env SUITE=handlers bash tests/copies/run.sh $ROC" "${Z[*]} host" "bash tests/rocco/web.sh $ROC" "bash tests/rocco/dvui.sh ${Z[*]}"
+capped_jobs rocco "bash scripts/fetch-rocconstein.sh" "bash scripts/roc-ok.sh $ROC check packages/rocco/main.roc" "bash scripts/roc-ok.sh $ROC test packages/rocco/main.roc" "python3 -I tests/rocco/mutants.py $ROC" "bash scripts/roc-ok.sh $ROC test tests/rocco/encoder/main.roc" "bash scripts/roc-ok.sh $ROC check tests/rocco/types/main.roc" "bash scripts/roc-ok.sh $ROC test tests/rocco/types/main.roc" "python3 -I tests/author_doc/check.py $ROC .tmp/rocconstein --faults" "bash tests/rocl/run.sh read $ROC" "bash tests/rocl/run.sh tool $ROC" "env SUITE=kit bash tests/copies/run.sh $ROC x64" "env SUITE=kit bash tests/copies/run.sh $ROC wasm32" "env SUITE=handlers bash tests/copies/run.sh $ROC" "${Z[*]} host boink plugin-host" "bash tests/rocl/run.sh plugin $ROC" "bash tests/rocl/run.sh web $ROC" "bash tests/rocl/run.sh dvui $ROC ${Z[*]}" "bash tests/rocco/web.sh $ROC" "bash tests/rocco/dvui.sh ${Z[*]}"
 if [ -n "${ROC_REIFY:-}" ]; then
 	capped mandelbrot-kernels "${Z[@]}" -Dreify-roc="$ROC_REIFY" mandelbrot-kernels
 else

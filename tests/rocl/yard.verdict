@@ -1,0 +1,11 @@
+test "Yard.rocl on DVUI: the floor of the level is drawn"
+ok 1 host "sim"
+ok 2 host "gpu-surface" "yard" "640" "360"
+ok 3 until 60000 expect-text css "#status" "ready"
+ok 4 advance 16
+ok 5 await-work
+ok 6 advance 16
+ok 7 await-work
+ok 8 host "picture-save" "yard" ".tmp/rocl-yard.ppm"
+ok 9 host "expect" "picture" "yard" "640" "360" "f3f2edff"
+passed 9 of 9

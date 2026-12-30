@@ -14,7 +14,7 @@ The default export of the file selects the kind.
 |---|---|
 | Code or a library that draws into an element | A [function component](#a-function-component): `export default` with a function |
 | A web component that you use as a component | A [web component file](#a-web-component): `export default 'sl-switch';` |
-| A web component that a script of the page defines | No file is necessary. Write its tag, such as `<sl-input>`. See [Custom elements](/docs/boink/custom-elements) |
+| A web component that a script of the page defines | No file is necessary. Write its tag, such as `<sl-input>`. See [Custom elements](/docs/web/custom-elements) |
 
 In the template, the two kinds differ here:
 
@@ -23,7 +23,7 @@ In the template, the two kinds differ here:
 | `name={expr}`, `name="text"` | A field of `props` | A property or an attribute of the element |
 | `bind:name={path}` | A field of `props`, and `send` writes it | The property `name` of the element |
 | `id`, `class`, `style`, `data-*`, `aria-*` | On the element around `node` | On the element |
-| `on<event>={...}` | An error | A [handler for the element's event](/docs/boink/custom-elements#events) |
+| `on<event>={...}` | An error | A [handler for the element's event](/docs/web/custom-elements#events) |
 | Content between the tags | Shown until the function has started | The content of the element |
 
 ## A function component
@@ -125,7 +125,7 @@ Model : { dark : Bool }
 
 boink does not run the file when it compiles. It reads the line `export default 'my-switch';`, so write the name as a text, not as a variable.
 
-A web component needs no `update` and no `destroy`. Boink sets the properties of the element and listens to its events. [Custom elements](/docs/boink/custom-elements) has the rules for both, and they are the same for `<Switch>`.
+A web component needs no `update` and no `destroy`. Boink sets the properties of the element and listens to its events. [Custom elements](/docs/web/custom-elements) has the rules for both, and they are the same for `<Switch>`.
 
 ## Values and bind
 

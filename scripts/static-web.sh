@@ -5,7 +5,7 @@
 # tests/static_flags, for the flags after a restart. Part of e2e-web-1 (scripts/e2e-web.sh),
 # which has the web hosts, boink and Playwright. Then the site that `.export` writes, as it is:
 # tests/boink/site_export/app in tests/e2e/site_export.mjs, and the recursion of tests/static_rec in
-# tests/e2e/static_rec.mjs (both x86_64 Linux only, as the export).
+# tests/e2e/static_rec.mjs (both run on x86_64 Linux only).
 # Usage: static-web.sh <roc>. Work files: .tmp/static-web/ (two levels below the repo root, as the app,
 # so its platform paths hold).
 . "$(dirname "$0")/roc-env.sh"
@@ -45,7 +45,7 @@ fi
 PW="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" \
 	timeout 200 node tests/e2e/static_site.mjs "$app/dist" "$flags/dist" || exit 1
 
-[ "$(uname -sm)" = "Linux x86_64" ] || { echo "static-web: no export on this system, tests/e2e/site_export.mjs is left out"; exit 0; }
+[ "$(uname -sm)" = "Linux x86_64" ] || { echo "static-web: not x86_64 Linux, tests/e2e/site_export.mjs is left out"; exit 0; }
 # Four levels below the root, as the app.
 app=.tmp/static-web/site_export/app
 mkdir -p "$app"

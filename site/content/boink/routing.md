@@ -94,10 +94,16 @@ guard : {}, { root : RoutesLayout.Model } -> [Show, Redirect(Route)]
 guard = |_params, layouts| if layouts.root.user == "" Redirect(Login) else Show
 ```
 
-The first argument is `params`, and the second contains the layouts above. To hold a route change until the user agrees, for example when there is unsaved text, use [`<boink:leave>`](/docs/boink/boink-leave).
+The first argument is `params`, and the second contains the layouts above. To hold a route change until the user agrees, for example when there is unsaved text, use [`<boink:leave>`](/docs/boink/boink-leave). macOS does not have it.
 
 ## Per platform
 
 Routes work on the web, Blitz, DVUI, macOS, Android and iOS. Three groups of platforms have different elements: web and Blitz, Android and iOS, and DVUI and macOS. So an app for more than one of these groups has one directory per group, each with its own `routes/`, and shares Roc modules.
 
-See [Routing on the web](/docs/web/routing), [deploying routes](/docs/web/deploy) and [static export](/docs/web/static-export), and [routes in a DVUI window](/docs/dvui/routes).
+| Platform | What it adds |
+|---|---|
+| Web | [URLs and history](/docs/web/routing) of the browser, [deploying routes](/docs/web/deploy) and [static export](/docs/web/static-export) |
+| Blitz | No address bar. The app draws its own Back button |
+| DVUI | [Routes in a window](/docs/dvui/routes) |
+| macOS | Cmd+[ and Cmd+] go back and forward. `boink new --routes` does not write a macOS app |
+| Android, iOS | [Native stack and Back](/docs/mobile/stack) |

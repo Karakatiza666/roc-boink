@@ -65,13 +65,14 @@ def items(rocl):
     return found
 
 
-def expected(item, names):
+def expected(item, names, turns):
+    # `names`: the items with a name. `turns`: those in a `for`, which have a number for each turn.
     line, name, expr, looped = item
 
     def reference(m):
         head, *rest = m.group(1).split(".")
         if head in names:
-            return "names." + head + "".join(f'.inner(Ref.of("{r}"))' for r in rest)
+            return "names." + head + (".nth(n1)" if head in turns else "") + "".join(f'.inner(Ref.of("{r}"))' for r in rest)
         return "at_" + "_".join([head, *rest])
 
     expr = re.sub(r"&([a-z_][\w.]*\w|[a-z])", reference, expr)
@@ -84,11 +85,12 @@ def compare(name, rocl, roc):
     own = re.split(r"\.own\((?=\d+, )", roc)[1:]
     wanted = items(rocl)
     names = {n for _, n, _, _ in wanted if n}
+    turns = {n for _, n, _, looped in wanted if n and looped}
     bad = []
     if len(own) != len(wanted):
         bad.append(f"{name}: {len(wanted)} items, and {len(own)} calls of `own`")
     for item, call in zip(wanted, own):
-        line, text = expected(item, names)
+        line, text = expected(item, names, turns)
         number, rest = call.split(", ", 1)
         rest = re.sub(r"^\{var\$p\d+=", "", squash(rest))
         if int(number) != line or not rest.startswith(text):
@@ -157,6 +159,7 @@ TAMPERED = [
     ("Yard", ".named(names.post.nth(n1))", ".named(names.post)"),
     ("Yard", "$p1 = $p1.own(17, Thing.spawn(Kind.Start).at(0, 1, -8))\n", ""),
     ("Yard", "ref(from)", "from"),
+    ("Street", "around: names.lamp.nth(n1)", "around: names.lamp"),
     ("Crane", "Z, at_arm_reach", "Z, at_arm_luff"),
 ]
 

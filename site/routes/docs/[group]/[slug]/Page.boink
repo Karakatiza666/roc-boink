@@ -12,4 +12,4 @@ pages : List({ group : Str, slug : Str })
 pages = Nav.params
 </script>
 
-<DocsPage page={"${params.group}/${params.slug}"} bind:discs={root.discs} bind:demo={demo} bind:side={side} />
+<DocsPage page={"${params.group}/${params.slug}"} bind:discs={root.discs} bind:demo={demo} bind:side={side} bind:menus={root.menus} bind:search={root.search} />

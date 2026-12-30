@@ -45,17 +45,11 @@ Task :: [].{
 	## Start `child!` now, beside this task. Await it later.
 	spawn! : Io(s), (Io(s) => Try(a, [Canceled, ..e])) => Task.Fut(Try(a, [Canceled, ..e]))
 	spawn! = |io, child!| {
-		# Erase `child!` first (a boxed function has one erased lambda set):
-		# without it, a list of different closures given to `all!`/`race!`
-		# inside another combinator's child, or in a closure made by
-		# `List.map`, crashes the compiler at `--opt=speed` (SIGSEGV in
-		# `lir_gen`, nightly-2026-11-18; docs/gpu/roc-compiler-bugs.md, bug 1).
-		erased = Box.box(child!)
 		if io.is_scripted!() {
-			Done(Box.unbox(erased)(io))
+			Done(child!(io))
 		} else {
 			run! = |{}| {
-				r = Box.unbox(erased)(io)
+				r = child!(io)
 				Box.box(|{}| r)
 			}
 			Running(Host.spawn!(Box.box(run!)))

@@ -68,7 +68,7 @@ Inside an item of an `{#each}`, each item has its own keys: the key `"save"` in 
 
 Every task has an owner, and ends when its owner is removed. A handler's task is owned by the [block](/docs/boink/effects) of the handler: an `{#if}` branch, an item, a page. When the branch or the item is removed, or the route changes, the task is canceled and its request is aborted.
 
-A canceled task cannot change anything. Its next wait gives `Err(Canceled)`, so `?` leaves the function, and its later writes are dropped. An old answer therefore never replaces a newer one.
+A canceled task cannot change anything. Its next wait gives `Err(Canceled)`, so `?` leaves the function, and its later writes are dropped. An old answer therefore never replaces a newer one, and you need no request ids. A write of a task can cancel the task itself, when it hides the block that owns it. That write takes effect, so it is safe as the last line of the task.
 
 | Need | Do this |
 |---|---|
@@ -79,7 +79,7 @@ A canceled task cannot change anything. Its next wait gives `Err(Canceled)`, so 
 
 ## Errors
 
-Put an error that the user must see into the model, as in the sample above. A task that ends with an `Err` other than `Canceled` is only reported: on the web in the console and in `app.taskErrors`, on a desktop on standard error.
+Put an error that the user must see into the model, as in the sample above. A task that ends with an `Err` other than `Canceled` is only reported: on the web in the console and in `app.taskErrors`, on a desktop on standard error. The app continues to run.
 
 ## Several at once
 

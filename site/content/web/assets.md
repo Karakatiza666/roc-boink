@@ -10,7 +10,7 @@ A file's address is its path below `www/`: `www/img/dots.svg` is `img/dots.svg`.
 
 Every `.css` file directly in `www/` is linked from the page, in name order. A file in a subdirectory is copied but not linked. `url()` in CSS starts from the directory of the CSS file.
 
-For styles that belong to one component, see [`<style>` and CSS files](/docs/boink/css).
+For styles that belong to one component, see [`<style>` and CSS files](/docs/web/css).
 
 ## Your own shell
 

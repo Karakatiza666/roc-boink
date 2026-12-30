@@ -8,6 +8,8 @@
 #                                  the client
 #   roc-boink-markdown             the Markdown package: packages/markdown (alias `md`); it
 #                                  depends on nothing
+#   roc-boink-rocl, rocl           the reader of .rocl files and its program: packages/rocl and
+#                                  programs/rocl (scripts/release-rocl.sh)
 #   roc-boink-appkit               the macOS controls package: packages/macos (alias `macos`;
 #                                  the macOS platform bundle names it, scripts/release-macos.sh)
 #   roc-boink-web                  the web platform (layer 1), one bundle for every stage of an
@@ -90,6 +92,7 @@ export TMPDIR=${TMPDIR:-$root/.tmp/tmp}
 mkdir -p "$TMPDIR" .tmp/release
 die() { echo "release.sh: $*" >&2; exit 1; }
 . scripts/release-lib.sh
+. scripts/release-rocl.sh
 # Early: a dirty tree fails in seconds (checked again before the manifest).
 [ "$(git rev-parse HEAD 2>/dev/null || echo unknown)" = unknown ] || release_guard >/dev/null || die "the tree is dirty"
 
@@ -98,7 +101,12 @@ die() { echo "release.sh: $*" >&2; exit 1; }
 for h in "" release/ dev/; do
   [ -f "platforms/web/targets/${h}wasm32/host.wasm" ] || die "hosts not built: run tools/zig/zig build"
 done
-[ -f platforms/web/targets/export/x64musl/libhost.a ] || die "the export host is not built: run tools/zig/zig build export-host"
+export_targets=$(plugin_targets) && [ -n "$export_targets" ] || die "zig/boink/src/roc_target.zig names no target"
+while read -r t inputs; do
+  for f in $inputs; do
+    [ -s "platforms/web/targets/export/$t/$f" ] || die "platforms/web/targets/export/$t/$f is missing: run tools/zig/zig build export-host"
+  done
+done <<<"$export_targets"
 # boink makes the platform flavors (`boink flavor`) and strips the comments of the release
 # runtime.js (`boink strip-js`); `zig build release` builds it and sets BOINK.
 boink=${BOINK:-zig-out/bin/boink}
@@ -202,6 +210,9 @@ notices "$stage/roc-boink-markdown"
 markdown_file=$(bundle roc-boink-markdown)
 markdown_url="$base/$markdown_file"
 
+# The program `rocl` and its package.
+release_rocl "$base"
+
 # The macOS controls on layer 3: packages/macos. The Mac job makes the same bundle itself
 # (scripts/release-macos.sh); scripts/release-check-macos.sh compares the two manifests.
 mkdir "$stage/roc-boink-appkit"
@@ -270,13 +281,21 @@ platform "$web_dir" release
 platform "$web_dir/check" ""
 platform "$web_dir/dev" dev
 # export/: the native platform that renders an app's pages (platforms/web/export.roc, `boink
-# build --export`), a whole directory too, with its host for x86_64 Linux.
-mkdir -p "$web_dir/export/targets/x64musl"
+# build --export`), a whole directory too, with the inputs of each target of roc_target.zig.
+mkdir -p "$web_dir/export"
 cp platforms/web/{Host,ExportHost,Task,WebSocket}.roc "$web_dir/export/"
 cp platforms/web/export.roc "$web_dir/export/main.roc"
 replace "$web_dir/export/main.roc" 'inputs_dir: "targets/export/"' 'inputs_dir: "targets/"'
 replace "$web_dir/export/main.roc" 'core: "../../packages/core/main.roc"' "core: \"$core_url\""
-cp platforms/web/targets/export/x64musl/libhost.a "$web_dir/export/targets/x64musl/"
+while read -r t inputs; do
+  mkdir -p "$web_dir/export/targets/$t"
+  for f in $inputs; do
+    cp "platforms/web/targets/export/$t/$f" "$web_dir/export/targets/$t/"
+  done
+  # No debug info, no build path in a member name, a deterministic archive (RB1).
+  chmod -R u+w "$web_dir/export/targets/$t"
+  python3 -I scripts/release-normalize.py "$web_dir/export/targets/$t" </dev/null || die "the export host of $t was not normalized"
+done <<<"$export_targets"
 # runtime.js: without its comments at the root (SJ1); as it is in dev/www/, with the files of
 # `boink dev` (boink serves that runtime.js).
 mkdir "$web_dir/www" "$web_dir/dev/www"
@@ -298,20 +317,26 @@ strip_runtime "$web_dir/www/packs.js" platforms/web/www/packs.js
 strip_runtime "$web_dir/www/blocks.js" platforms/web/www/blocks.js
 strip_runtime "$web_dir/www/text.js" platforms/web/www/text.js
 strip_runtime "$web_dir/www/audio.js" platforms/web/www/audio.js
+strip_runtime "$web_dir/www/audio.decode.js" platforms/web/www/audio.decode.js
+strip_runtime "$web_dir/www/audio.opus.js" platforms/web/www/audio.opus.js
 strip_runtime "$web_dir/www/saves.js" platforms/web/www/saves.js
 strip_runtime "$web_dir/www/tape.js" platforms/web/www/tape.js
 # Only `boink build` uses these two, for an exported site and for components of `.js` files, so they are in the bundle and no assets of their own.
 strip_runtime "$web_dir/www/pages.js" platforms/web/www/pages.js
 strip_runtime "$web_dir/www/js.js" platforms/web/www/js.js
-cp platforms/web/www/{runtime.js,router.js,pointer.js,stream.js,locks.js,gpu.js,jobs.js,game.js,send.js,render.js,controls.js,devices.js,assets.js,pictures.js,packs.js,blocks.js,text.js,audio.js,saves.js,tape.js,pages.js,js.js,dev-client.js} "$web_dir/dev/www/"
+cp platforms/web/www/{runtime.js,router.js,pointer.js,stream.js,locks.js,gpu.js,jobs.js,game.js,send.js,render.js,controls.js,devices.js,assets.js,pictures.js,packs.js,blocks.js,text.js,audio.js,audio.decode.js,audio.opus.js,saves.js,tape.js,pages.js,js.js,dev-client.js} "$web_dir/dev/www/"
 # The wasm files of audio.js and packs.js (site.zig `addon_parts`).
 for part in platforms/web/www/{audio,packs}.*.wasm; do
   if [ -f "$part" ]; then cp "$part" "$web_dir/www/" && cp "$part" "$web_dir/dev/www/"; fi
 done
 # A file for the bundle's root joins here: bundle() takes every file of the directory.
 notices "$web_dir"
+# kernel32.lib (export/targets/x64win) is made from mingw-w64's .def files.
+mkdir -p "$web_dir/licenses/boink"
+cp zig/boink/licenses/mingw-w64-COPYING "$web_dir/licenses/boink/"
 stage_template web "$web_dir"
 web=$(bundle roc-boink-web)
+export_bundle_check "$new/$web" || die "the bundle $web does not hold the export host of each target"
 
 # The runtime a page hosts, the release's: without comments, also for a check build's page.
 strip_runtime "$new/roc-boink-runtime.js"
@@ -346,6 +371,7 @@ roc-boink-html $html_url
 roc-boink-html-widgets $ui_url
 roc-boink-valid $valid_url
 roc-boink-markdown $markdown_url
+roc-boink-rocl $rocl_url
 roc-boink-appkit $base/$appkit_file
 roc-boink-web $base/$web
 TXT
@@ -379,16 +405,16 @@ header_msgpack "$new/header.roc" || die "header.roc"
 for f in "$stage"/{roc-boink-*,rocco}/main.roc "$web_dir"/{check,dev,export}/main.roc "$new"/header.roc; do
   [ -f "$f" ] || [ "$f" != "$stage/rocco/main.roc" ] || continue # ROCCONSTEIN_URLS=none
   ! grep -nE '^[^#]*: (platform )?"\.{1,2}/' "$f" >&2 || die "$f has a path dependency"
-  [ "$f" = "$stage/roc-boink-core/main.roc" ] || [ "$f" = "$stage/roc-boink-valid/main.roc" ] || [ "$f" = "$stage/roc-boink-markdown/main.roc" ] || grep -qF "core: \"$core_url\"" "$f" || die "$f does not name $core_url"
+  [ "$f" = "$stage/roc-boink-core/main.roc" ] || [ "$f" = "$stage/roc-boink-valid/main.roc" ] || [ "$f" = "$stage/roc-boink-markdown/main.roc" ] || [ "$f" = "$stage/roc-boink-rocl/main.roc" ] || grep -qF "core: \"$core_url\"" "$f" || die "$f does not name $core_url"
 done
 
 commit=$(git rev-parse HEAD 2>/dev/null) || commit=unknown
 if [ "$commit" != unknown ]; then
   commit+=$(release_guard) || die "the tree is dirty"
 fi
-python3 -I - "$new" "$version" "$commit" "${GITHUB_RUN_ID:-}" "$nightly" "$base" "$stage" <<'PY'
+python3 -I - "$new" "$version" "$commit" "${GITHUB_RUN_ID:-}" "$nightly" "$base" "$stage" "$rocl_file" <<'PY'
 import hashlib, json, os, re, sys
-new, version, commit, run, roc, base, stage = sys.argv[1:]
+new, version, commit, run, roc, base, stage, rocl = sys.argv[1:]
 files = []
 def add(name, file, url, **more):
     data = open(os.path.join(new, file), "rb").read()
@@ -401,6 +427,8 @@ for line in open(os.path.join(new, "urls.txt")):
     if head not in ("platform", "package"):
         sys.exit(f"{name}: main.roc starts with {head!r}, not platform or package")
     add(name, file, url, kind=head, hash=file[len(name) + 1:-len(".tar.zst")])
+# No header names the app `rocl`, so it is not in urls.txt.
+add("rocl", rocl, f"{base}/{rocl}", kind="app", hash=rocl[len("rocl-"):-len(".tar.zst")])
 add("roc-boink-runtime.js", "roc-boink-runtime.js", base + "/roc-boink-runtime.js")
 add("roc-boink-router.js", "roc-boink-router.js", base + "/roc-boink-router.js")
 add("roc-boink-pointer.js", "roc-boink-pointer.js", base + "/roc-boink-pointer.js")

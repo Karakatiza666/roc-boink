@@ -194,7 +194,7 @@ test "the same source gives these bytes on each machine" {
     // The lossy source decoders belong to it.
     inline for (.{ "tone.ogg", "long.ogg", "tone.mp3", "low.mp3" }) |name| hash.update(std.mem.sliceAsBytes((try source.read(a, @embedFile(name))).samples));
     // A new version of libopus or of the search changes the number. Then see that the sizes of B14-S are not worse.
-    try testing.expectEqual(401428382, hash.final());
+    try testing.expectEqual(2671037208, hash.final());
 }
 
 test "a damaged slice gives an error or the right length" {
@@ -251,7 +251,7 @@ const Reply = struct { form: sound.Form, ns: u64, note: []const u8, bytes: []con
 fn convert(a: std.mem.Allocator, bytes: []const u8, quality: sound.Quality) !Reply {
     const r = try sound.convert(a, bytes, quality, .quick);
     const note = std.mem.readInt(u32, r[12..16], .little);
-    return .{ .form = @enumFromInt(std.mem.readInt(u32, r[0..4], .little)), .ns = std.mem.readInt(u64, r[4..12], .little), .note = r[16..][0..note], .bytes = r[16 + note ..] };
+    return .{ .form = @fromBackingInt(@intCast(std.mem.readInt(u32, r[0..4], .little))), .ns = std.mem.readInt(u64, r[4..12], .little), .note = r[16..][0..note], .bytes = r[16 + note ..] };
 }
 
 /// A WAV file with 16-bit samples, and a `smpl` chunk for a loop. `last` is the last frame of the loop.
@@ -316,14 +316,14 @@ test "a sound that is smaller without Opus stays" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    // 7 ms of noise.
+    // A click of 1.5 ms.
     var prng: std.Random.DefaultPrng = .init(1);
-    var noise: [60]i16 = undefined;
+    var noise: [12]i16 = undefined;
     for (&noise) |*x| x.* = prng.random().int(i16);
     const file = try wavFile(a, &noise, 1, 8000, null);
     const r = try convert(a, file, .normal);
     try testing.expectEqual(.file, r.form);
-    try testing.expectEqual(7_500_000, r.ns);
+    try testing.expectEqual(1_500_000, r.ns);
     try testing.expectEqualSlices(u8, file, r.bytes);
 }
 
@@ -487,5 +487,50 @@ test "other files are refused with a reason" {
         errdefer std.debug.print("{s}: {s}\n", .{ c[1], r.note });
         try testing.expectEqual(.refused, r.form);
         try expect(std.mem.indexOf(u8, r.note, c[1]) != null);
+    }
+}
+
+/// A click at one frame of each channel. It is the loudest sample also after the coder.
+fn clickSlice(arena: std.mem.Allocator, channels: u32, setting: encode.Setting, clicks: []const u32) ![]const u8 {
+    const samples = try arena.alloc(i16, 720 * channels);
+    @memset(samples, 0);
+    for (clicks, 0..) |frame, c| for ([_]i16{ 6000, 14000, 24000, 14000, 6000 }, 0..) |x, i| {
+        samples[(frame - 2 + i) * channels + c] = x;
+    };
+    return encode.sliceOf(arena, .{ .samples = samples, .channels = channels }, setting.rate, null, setting);
+}
+
+test "the probes of audio.opus.js are clicks at the frames that it names" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var want: std.ArrayList(u8) = .empty;
+    const rows = [_]struct { channels: u32, setting: encode.Setting, clicks: []const u32 }{
+        .{ .channels = 2, .setting = .{ .rate = 48000, .coder_rate = 48000, .coder = .music, .bitrate = 24000 }, .clicks = &.{ 300, 433 } },
+        .{ .channels = 1, .setting = .{ .rate = 16000, .coder_rate = 16000, .coder = .voice, .bitrate = 12000 }, .clicks = &.{601} },
+    };
+    try want.appendSlice(arena, "const PROBES = [\n");
+    for (rows) |row| {
+        const bytes = try clickSlice(arena, row.channels, row.setting, row.clicks);
+        const d = try slice.Decoder.create(testing.allocator, bytes);
+        defer d.destroy(testing.allocator);
+        const out = try arena.alloc(i16, 720 * row.channels);
+        try testing.expectEqual(720, try d.read(out));
+        for (row.clicks, 0..) |frame, c| {
+            var top: usize = 0;
+            for (0..720) |i| if (@abs(@as(i32, out[i * row.channels + c])) > @abs(@as(i32, out[top * row.channels + c]))) {
+                top = i;
+            };
+            try testing.expectEqual(frame, top);
+        }
+        const text = try arena.alloc(u8, std.base64.standard.Encoder.calcSize(bytes.len));
+        try want.print(arena, "  ['{s}'", .{std.base64.standard.Encoder.encode(text, bytes)});
+        for (row.clicks) |frame| try want.print(arena, ", {d}", .{frame});
+        try want.appendSlice(arena, "],\n");
+    }
+    try want.appendSlice(arena, "];\n");
+    if (std.mem.indexOf(u8, @embedFile("audio.opus.js"), want.items) == null) {
+        std.debug.print("audio.opus.js needs these lines:\n{s}", .{want.items});
+        return error.TestOldProbes;
     }
 }
