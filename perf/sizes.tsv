@@ -35,6 +35,8 @@
 # note: tool/boink.x86_64-linux 6480320 (by hand on the rebased plugin-release, no systemd-run, 2026-12-28; record 6416104, before 6403432 with npm support): the runner and static export on five targets, the export file name check (case folding with the NTFS uppercase table), the Windows fixes; measured + 1 %, rounded up to 64 B, approved by the user on 2026-12-28. The other rows were not recorded again.
 # note: bundle/roc-boink-plugin.tar.zst 490383 (by hand on 91ccc2d0, 2026-12-28): the compressed roc-boink-plugin bundle of scripts/release-plugin.sh (normalized hosts, roc bundle --compression 19) with the runner hosts of five targets and kernel32.lib (P9); 2517768 B expanded. A record with no budget, user decision (docs/design/plugin-hosts-design.md Q7). perf-record.sh does not measure bundle/* rows and keeps them.
 # note: bundle/roc-boink-web.tar.zst 904547 (by hand on b43bf2ece, 2026-12-28): the compressed roc-boink-web bundle of scripts/release.sh (ROCCONSTEIN_URLS=none, roc bundle --compression 19) with the export hosts of five targets and kernel32.lib (P11); 6413517 B expanded. The four new targets add about 361000 B compressed (the same files with and without them, tar and zstd -19: 903543 / 542202) and 2055618 B expanded. A record with no budget, user decision (docs/design/plugin-hosts-design.md section 11). perf-record.sh does not measure bundle/* rows and keeps them.
+# note: web/packs.js, web/blocks.js, web/packs.decode.wasm and web/packs.heights.wasm (raw and .br, by hand on 522494480, no systemd-run, 2026-12-30): new rows for the files that load asset packs, measured + 1 %, rounded up to 64 B. The budgets wait for the user's acceptance.
+# note: tool/boink.x86_64-linux 5033224 (by hand on 522494480, no systemd-run, 2026-12-30; before 6748680): no std.mem.sort (-266752) and one function for the holes of messages and generated lines (-1448704). The budget is kept.
 # commit: 1fb3279d3 with the budgets of this commit
 # date: 2026-12-29T00:05:32Z
 # machine: AMD Ryzen AI 9 HX 370 w/ Radeon 890M, 24 threads, 91 GiB, kernel 7.0.0-48-generic, governor performance, load 47.25 67.29 75.48
@@ -89,6 +91,10 @@ web/assets.js.raw	11440	-
 web/assets.js.br	3749	-
 web/pictures.js.raw	5027	-
 web/pictures.js.br	1836	-
+web/packs.js.raw	3380	3456
+web/packs.js.br	1290	1344
+web/blocks.js.raw	35814	36224
+web/blocks.js.br	10664	10816
 web/text.js.raw	7469	7552
 web/text.js.br	2617	2688
 web/audio.js.raw	16709	16896
@@ -101,7 +107,11 @@ web/audio.mixer.wasm.raw	58630	59264
 web/audio.mixer.wasm.br	21944	22208
 web/audio.decode.wasm.raw	134491	135872
 web/audio.decode.wasm.br	57139	57728
-tool/boink.x86_64-linux	6692616	6734464
+web/packs.decode.wasm.raw	151534	153088
+web/packs.decode.wasm.br	39318	39744
+web/packs.heights.wasm.raw	12057	12224
+web/packs.heights.wasm.br	4485	4544
+tool/boink.x86_64-linux	5033224	6734464
 bundle/roc-boink-plugin.tar.zst	490383	-
 bundle/roc-boink-web.tar.zst	904547	-
 dvui/headless/libhost.a	4315504	-
