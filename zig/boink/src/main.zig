@@ -1794,6 +1794,7 @@ const DvuiBuilds = struct {
         var argv: std.ArrayList([]const u8) = .empty;
         try argv.appendSlice(ctx.a, &.{ try std.process.executablePathAlloc(ctx.io, ctx.a), "build", "--replace-dep", d.old, d.new });
         for (b.args) |x| try argv.append(ctx.a, x);
+        try stageUnlock(ctx.io);
         return spawnInherit(ctx, argv.items);
     }
 };
@@ -2490,7 +2491,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     if (std.mem.eql(u8, sub, "build") and dev_keep) {
         var replaced: std.ArrayList([]const u8) = .empty;
         for (pass.items, 0..) |x, at| if (std.mem.eql(u8, x, "--replace-dep") and at + 2 < pass.items.len) try replaced.appendSlice(ctx.a, pass.items[at..][0..3]);
-        const words = try stagem.devMode(ctx.a, ctx.io, app, replaced.items);
+        const words = try stagem.devMode(ctx.a, ctx.io, ctx.env, roc, app, replaced.items);
         try pass.insertSlice(ctx.a, app_at.?, words);
         app_at = app_at.? + words.len;
     }
@@ -3313,10 +3314,10 @@ fn transformClaimed(ctx: *Ctx, dir: []const u8, app_dir: []const u8, c: Claimed,
     return made;
 }
 
-/// The stage locks this process holds, by path (a lock file of the process stays open
-/// until it ends). An flock of a second open file conflicts with the first even in one
+/// The stage locks this process holds, by path. A lock file of the process stays open
+/// until it ends or runs another boink (`stageUnlock`). An flock of a second open file conflicts with the first even in one
 /// process, so a second stage of one app waits for no one here.
-var stage_locks: std.StringHashMapUnmanaged(void) = .empty;
+var stage_locks: std.StringHashMapUnmanaged(Io.File) = .empty;
 var stage_locks_mutex: std.Io.Mutex = .init;
 
 fn stageLock(io: Io, path: []const u8) !void {
@@ -3324,8 +3325,18 @@ fn stageLock(io: Io, path: []const u8) !void {
     try stage_locks_mutex.lock(io);
     defer stage_locks_mutex.unlock(io);
     if (stage_locks.contains(abs)) return;
-    _ = try Io.Dir.cwd().createFile(io, abs, .{ .lock = .exclusive, .truncate = false });
-    try stage_locks.put(std.heap.page_allocator, abs, {});
+    const file = try Io.Dir.cwd().createFile(io, abs, .{ .lock = .exclusive, .truncate = false });
+    try stage_locks.put(std.heap.page_allocator, abs, file);
+}
+
+/// Releases every stage lock of this process, so that a boink that it runs and waits for can
+/// stage the same app.
+fn stageUnlock(io: Io) !void {
+    try stage_locks_mutex.lock(io);
+    defer stage_locks_mutex.unlock(io);
+    var files = stage_locks.valueIterator();
+    while (files.next()) |file| file.close(io);
+    stage_locks.clearRetainingCapacity();
 }
 
 fn stage(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []const u8, claimed: []const Claimed, kp: ?*KeepPlan) !?Stage {
@@ -4182,7 +4193,7 @@ fn dedupe(a: std.mem.Allocator, raw: []const u8) ![]u8 {
     // JF5: of two reports of one `{#match}` pattern (`sameSpot`), the one on the key hole stays;
     // the accessor's (its excerpt has the case guard `boink_c ==`) goes.
     const gone = try a.alloc(bool, blocks.items.len);
-    for (blocks.items, gone) |b, *g| g.* = moduleAlias(b);
+    for (blocks.items, gone) |b, *g| g.* = try moduleAlias(a, b);
     try unresolvedToo(a, blocks.items, gone);
     try loadUses(a, blocks.items, gone);
     made_report.sameCrash(blocks.items, gone);
@@ -4288,7 +4299,7 @@ fn unresolvedToo(a: std.mem.Allocator, blocks: []const []const u8, gone: []bool)
 /// have it, so it would show at each build of an app that uses them. The same for an alias
 /// `Sheet : Sheet.Data` after `import Sheet`, and for the alias `Row : Rows.Row` that boink writes
 /// above the module `Rows` for a type of its script.
-fn moduleAlias(block: []const u8) bool {
+fn moduleAlias(a: std.mem.Allocator, block: []const u8) !bool {
     const lead = dash ++ dash ++ " \u{25cf} type shadowed ";
     const first = block[0 .. std.mem.indexOfScalar(u8, block, '\n') orelse block.len];
     if (!std.mem.startsWith(u8, first, lead)) return false;
@@ -4305,7 +4316,8 @@ fn moduleAlias(block: []const u8) bool {
     const from = "\nThe outer type was declared in";
     if (std.mem.indexOf(u8, block, from)) |o| {
         const outer = std.mem.trimStart(u8, block[o + from.len ..], " \n");
-        const stem = std.fs.path.basenamePosix(outer[0 .. std.mem.indexOf(u8, outer, ".roc:") orelse 0]);
+        const joined = try unbroken(a, outer);
+        const stem = std.fs.path.basenamePosix(joined[0 .. std.mem.indexOf(u8, joined, ".roc:") orelse 0]);
         var it = std.mem.splitScalar(u8, outer, '\n');
         if (stem.len > 0) while (it.next()) |l| {
             // `<name> : <stem>.<name>`
@@ -4318,7 +4330,13 @@ fn moduleAlias(block: []const u8) bool {
     const dot = std.mem.indexOf(u8, file, ".roc:") orelse return false;
     // The report names the file a second time for the outer type: it is the one of the module.
     const same = path[0 .. path.len - (file.len - dot - ".roc:".len)];
-    return std.mem.eql(u8, file[0..dot], name) and std.mem.count(u8, block, same) == 2;
+    return std.mem.eql(u8, file[0..dot], name) and std.mem.count(u8, try unbroken(a, block), same) == 2;
+}
+
+/// `text` without its line ends: roc breaks a path that is longer than a line, as each path of its
+/// package cache.
+fn unbroken(a: std.mem.Allocator, text: []const u8) ![]u8 {
+    return std.mem.replaceOwned(u8, a, text, "\n", "");
 }
 
 /// Every warning of roc's output `raw` was a `moduleAlias`: `left` is the output without them.
@@ -5161,6 +5179,36 @@ test "dedupe: no warning for a type with the name of its module" {
     }
     const failed = "── ✗ type mismatch ──── app.roc:5:4\n\nNo.\n\n";
     try std.testing.expect(!aliasesOnly(try std.mem.concat(a, u8, &.{ vec, failed }), try dedupe(a, try std.mem.concat(a, u8, &.{ vec, failed }))));
+}
+
+test "dedupe: no warning for such a type when roc breaks the path of its file" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const dir = "../../../home/.cache/roc/packages/CoNQzJ3KgW4UGHGdB2iMSsT7DqTJ4SzrfGjZCCFH4ZP6/";
+    const says = "── ● type shadowed ─ " ++ dir ++ "Camera.roc:21:2\n\nThe type Camera shadows a type from an outer scope.\n\nThis may make the outer type inaccessible in this scope.\n\nThe outer type was declared in\n";
+    const end = "amera.roc:18:1.\n\nCamera := [].{\n\n";
+    try std.testing.expectEqualStrings("", try dedupe(arena.allocator(), says ++ dir ++ "C\n" ++ end));
+    // The outer type of another file.
+    const other = says ++ dir ++ "Other/C\n" ++ end;
+    try std.testing.expectEqualStrings(other, try dedupe(arena.allocator(), other));
+}
+
+test "stageLock: another boink can stage the app after stageUnlock" {
+    const io = std.testing.io;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try std.fmt.allocPrint(arena.allocator(), ".zig-cache/tmp/{s}/app.lock", .{tmp.sub_path});
+    // A lock of a second open file, as another process has it.
+    const other: Io.Dir.CreateFileOptions = .{ .lock = .exclusive, .lock_nonblocking = true, .truncate = false };
+    try stageLock(io, path);
+    try stageLock(io, path);
+    try std.testing.expectError(error.WouldBlock, Io.Dir.cwd().createFile(io, path, other));
+    try stageUnlock(io);
+    (try Io.Dir.cwd().createFile(io, path, other)).close(io);
+    try stageLock(io, path);
+    try std.testing.expectError(error.WouldBlock, Io.Dir.cwd().createFile(io, path, other));
 }
 
 test "dedupe: the alias of boink, follow-up errors and the first line of a generated module" {
