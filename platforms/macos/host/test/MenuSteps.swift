@@ -93,7 +93,7 @@ extension StepRun {
     /// The item at `path` (submenu titles, then the item's) in `menu`, with its menu, validated
     /// as AppKit validates it when the menu opens. `App` is the app menu, whose title is the
     /// app's name. `skipping` items of the first menu are not searched.
-    private func appMenuItem(_ menu: NSMenu, _ path: [String], skipping: Int = 0) throws -> (NSMenu, NSMenuItem) {
+    func appMenuItem(_ menu: NSMenu, _ path: [String], skipping: Int = 0) throws -> (NSMenu, NSMenuItem) {
         var menu = menu
         for (k, title) in path.enumerated() {
             menu.update()
@@ -112,7 +112,7 @@ extension StepRun {
         throw Stop.bad
     }
 
-    private func choose(_ found: (menu: NSMenu, item: NSMenuItem)) throws {
+    func choose(_ found: (menu: NSMenu, item: NSMenuItem)) throws {
         if !found.item.isEnabled { throw fail("the menu item \"\(found.item.title)\" is disabled") }
         found.menu.performActionForItem(at: found.menu.index(of: found.item))
         host.drain()

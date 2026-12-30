@@ -221,7 +221,7 @@ extension Host {
         // implicit `app` element, which holds the windows (Windows.swift), or a `ui-form-row`,
         // whose cells its grid holds (Layouts.swift).
         guard n.view == nil, let name = n.name, name != "ui-hover", name != Host.appName, !Host.isMenuElement(n),
-              !Host.isDialogPart(n), name != Host.formRowName else { return }
+              !Host.isDialogPart(n), name != Host.formRowName, name != Host.dockTileName else { return }
         let view: NSView
         switch name {
         case "ui-hstack", "ui-vstack", "ui-form", "ui-row":

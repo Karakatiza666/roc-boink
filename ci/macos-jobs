@@ -128,6 +128,7 @@ app loads_box
 app fade
 app menus
 app panes
+app stopwatch
 spec contacts search-select
 spec contacts scroll
 spec bulk bulk
@@ -169,6 +170,7 @@ spec stopwatch initial
 spec stopwatch start-stop-reset
 spec stopwatch reload
 spec stopwatch hide
+spec stopwatch status
 spec host_calls host_calls
 spec file_inspector inspect
 spec effects effects

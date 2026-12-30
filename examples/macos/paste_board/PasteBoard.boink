@@ -5,8 +5,10 @@ import core.Files
 # What a paste that no text field takes gave (`<boink:paste>`), and the files that Finder or
 # the Dock opened with the app (`<boink:open>`). `Listen` mounts the `open` subscription: files
 # that came before are delivered then. `Second Listener` mounts a newer `paste` subscription,
-# which takes the paste while it is there.
-Model : { pasted : Str, second : Str, opened : Str, listening : Bool, stacked : Bool }
+# which takes the paste while it is there. A close of the window hides it. Files that the app
+# then gets with no `open` subscription mounted bring the window back (`reopen`), and the app
+# mounts one, which gets the files.
+Model : { pasted : Str, second : Str, opened : Str, listening : Bool, stacked : Bool, shown : Bool }
 
 file_list : { files : List(Ctx.FileInfo), refused : U64 } -> Str
 file_list = |got| {
@@ -23,22 +25,30 @@ describe = |pasted|
 	}
 
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { pasted: "nothing", second: "nothing", opened: "none", listening: Bool.False, stacked: Bool.False }
+init! = |_args, _ctx| { pasted: "nothing", second: "nothing", opened: "none", listening: Bool.False, stacked: Bool.False, shown: Bool.True }
 </script>
 
-<vstack spacing={12} padding={All(20)}>
-	<text>pasted: {pasted}</text>
-	<text>second: {second}</text>
-	<text>opened: {opened}</text>
-	<hstack spacing={8}>
-		<button onclick={|_, _| listening = !listening}>Listen</button>
-		<button onclick={|_, _| stacked = !stacked}>Second Listener</button>
-	</hstack>
-	<boink:paste on={|p| pasted = describe(p)} />
-	{#if stacked}
-		<boink:paste on={|p| second = describe(p)} />
-	{/if}
-	{#if listening}
-		<boink:open on={|got| opened = file_list(got)} />
-	{/if}
-</vstack>
+<window title="Paste Board" visible={shown} onclose={|_| shown = Bool.False}>
+	<vstack spacing={12} padding={All(20)}>
+		<text>pasted: {pasted}</text>
+		<text>second: {second}</text>
+		<text>opened: {opened}</text>
+		<hstack spacing={8}>
+			<button onclick={|_, _| listening = !listening}>Listen</button>
+			<button onclick={|_, _| stacked = !stacked}>Second Listener</button>
+		</hstack>
+		<boink:paste on={|p| pasted = describe(p)} />
+		{#if !shown}
+			<boink:window event="reopen" on={|_| {
+				shown = Bool.True
+				listening = Bool.True
+			}} />
+		{/if}
+		{#if stacked}
+			<boink:paste on={|p| second = describe(p)} />
+		{/if}
+		{#if listening}
+			<boink:open on={|got| opened = file_list(got)} />
+		{/if}
+	</vstack>
+</window>

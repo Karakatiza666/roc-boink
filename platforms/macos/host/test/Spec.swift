@@ -734,6 +734,9 @@ extension StepRun {
         case "menu", "expect-menu-item":
             try menuStep(w)
             return
+        case "status-item":
+            _ = try statusStep(w)
+            return
         case "context-menu", "menu-button":
             // `context-menu LOC "ITEM"...`, `menu-button LOC "ITEM"...`.
             let (l, used) = try specLoc(rest)

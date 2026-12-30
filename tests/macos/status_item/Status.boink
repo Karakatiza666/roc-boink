@@ -1,0 +1,37 @@
+<script lang="roc">
+import core.Ctx
+
+# MS-SI1 on the Linux test host (tests/macos/status_item.steps): a status item with a click and
+# one with a menu, two Dock tiles (the last wins), a toolbar outside every window (it goes on
+# the main window), a close of the only window that a status item outlives, and two status
+# items with one key (a host stop).
+Model : { open : Bool, clicks : U64, twin : Bool }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { open: Bool.True, clicks: 0, twin: Bool.False }
+</script>
+
+{#if open}
+	<window title="Main">
+		<text>Clicks: {clicks}</text>
+		<button onclick={|_| open = Bool.False}>Remove Window</button>
+	</window>
+{/if}
+<toolbar>
+	<toolbar-button key="add" onclick={|_| clicks = clicks + 1}>Add</toolbar-button>
+</toolbar>
+<status-item key="bare" icon={Symbol("bolt")} aria-label="Bare" onclick={|_| clicks = clicks + 1} />
+<status-item title={clicks.to_str()}>
+	<menu-item checked={clicks > 1} onclick={|_| clicks = clicks + 1}>Add</menu-item>
+	<divider />
+	<menu title="More">
+		<menu-item onclick={|_| twin = Bool.True}>Twin</menu-item>
+	</menu>
+</status-item>
+{#if twin}
+	<status-item key="bare" />
+{/if}
+<dock-tile badge={clicks.to_str()} progress={Indeterminate} />
+{#if clicks > 0}
+	<dock-tile progress={Determinate({ completed: clicks, total: 2 })} />
+{/if}

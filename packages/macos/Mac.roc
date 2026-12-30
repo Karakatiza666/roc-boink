@@ -240,6 +240,10 @@ Mac :: [].{
 	## A `<toolbar-space>`: a gap, or the edge of a sidebar or inspector.
 	ToolbarSpace : [Fixed, Flexible, SidebarEdge, InspectorEdge]
 
+	## The progress bar of a `<dock-tile>`. A `total` of 0 counts as 1, and `completed` above
+	## `total` as `total`.
+	DockProgress : [Idle, Indeterminate, Determinate({ completed : U64, total : U64 })]
+
 	## A side pane of a window, for a `<toolbar-toggle>`.
 	Pane : [Sidebar, Inspector]
 
@@ -1397,6 +1401,19 @@ Mac :: [].{
 			InspectorEdge => "inspector-edge"
 		}
 
+	## The wire word of the Dock tile's progress.
+	dock_progress_word : Mac.DockProgress -> Str
+	dock_progress_word = |dock|
+		match dock {
+			Idle => "idle"
+			Indeterminate => "indeterminate"
+			Determinate({ completed, total }) => {
+				most = if (total == 0) 1 else total
+				done = if (completed > most) most else completed
+				"determinate ${done.to_str()} ${most.to_str()}"
+			}
+		}
+
 	## The wire word of a side pane.
 	pane_word : Mac.Pane -> Str
 	pane_word = |pane|
@@ -1912,6 +1929,11 @@ expect {
 ## A popover's edge in its grammar.
 expect [Automatic, Unified, UnifiedCompact, Expanded].map(Mac.toolbar_style_word) == ["automatic", "unified", "unified-compact", "expanded"]
 expect [Standard, IconOnly, IconAndLabel, LabelOnly].map(Mac.toolbar_display_word) == ["standard", "icon-only", "icon-and-label", "label-only"]
+expect [Idle, Indeterminate, Determinate({ completed: 3, total: 8 })].map(Mac.dock_progress_word) == ["idle", "indeterminate", "determinate 3 8"]
+
+# A bar never has a total of 0 or more done than its total.
+expect [Determinate({ completed: 50, total: 0 }), Determinate({ completed: 50, total: 40 })].map(Mac.dock_progress_word) == ["determinate 1 1", "determinate 40 40"]
+
 expect [Fixed, Flexible, SidebarEdge, InspectorEdge].map(Mac.toolbar_space_word) == ["fixed", "flexible", "sidebar-edge", "inspector-edge"]
 expect [Sidebar, Inspector].map(Mac.pane_word) == ["sidebar", "inspector"]
 expect [SideBySide, Stacked].map(Mac.split_axis_word) == ["side-by-side", "stacked"]

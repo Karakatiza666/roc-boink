@@ -141,12 +141,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// itself made. A window that moves to another screen is its page's (Host.swift).
     func applicationDidChangeScreenParameters(_ note: Notification) { DispatchQueue.main.async { self.host?.refit() } }
 
-    /// The app stays with a hidden `<window>` or with no Dock icon (`Host.keepsRunning`).
+    /// The app stays with a hidden `<window>`, a status item or no Dock icon (`Host.keepsRunning`).
     func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool { host?.keepsRunning() != true }
 
     /// A click on the Dock icon, or a second open from Finder. True: AppKit still brings back
     /// a minimized window.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        // The implicit window that the user closed while a status item kept the app.
+        if !flag, let host, host.pages.isEmpty { host.window.makeKeyAndOrderFront(nil) }
         host?.reopen()
         return true
     }

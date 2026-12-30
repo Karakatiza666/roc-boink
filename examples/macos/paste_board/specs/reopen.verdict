@@ -1,0 +1,8 @@
+test "Paste board: files opened with the window closed"
+ok 1 close-window
+ok 2 expect-attr role window "Paste Board" "visible" "false"
+ok 3 host-event "open-files" "notes.txt"
+ok 4 expect-attr role window "Paste Board" "visible" "true"
+ok 5 expect-text css "text" @2 "opened: notes.txt 5 text/plain (0 refused)"
+ok 6 expect-law
+passed 6 of 6

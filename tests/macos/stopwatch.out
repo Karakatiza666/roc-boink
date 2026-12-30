@@ -1,0 +1,29 @@
+> start
+= TEMPLATE 2 PROTO 37 ATTRDEF 31 HANDLER 7 SLOT 3 CLONE 2 TEXT 3 ATTR 26 | views 23 calls 45 blocks 2
+  @0 t1 start
+  @0 t1 write (calls 13)
+  @0 t1 end
+> status
+status-item "watch" icon "symbol:stopwatch" title "0:00" menu
+  item "Start" enabled
+  item "Stop" disabled
+  divider
+  item "Show Window" enabled
+  item "Quit Stopwatch" enabled
+> dock
+dock badge "" progress idle
+> status-item "watch" "Start"
+= TEMPLATE 1 PROTO 1 CLONE 1 TEXT 1 ATTR 4 SUB 1 | views 0 calls 6 blocks 3
+> status
+status-item "watch" icon "symbol:stopwatch" title "0:00" menu
+  item "Start" disabled
+  item "Stop" enabled
+  divider
+  item "Show Window" enabled
+  item "Quit Stopwatch" enabled
+> dock
+dock badge "" progress determinate 0 60
+> status-item "watch" "Stop"
+= TEXT 1 ATTR 4 UNSUB 1 REMOVE 1 | views 0 calls 6 blocks 2
+> dock
+dock badge "" progress idle
