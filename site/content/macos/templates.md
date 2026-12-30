@@ -42,17 +42,37 @@ Attributes with braces take Roc values, and the compiler checks their types. Eve
 
 | Attribute | Values |
 |---|---|
-| `width`, `height` | `Auto`, `Fill`, `Fixed(n)`, `AtLeast(n)`, `AtMost(n)`, `FillAtLeast(n)` |
+| `width`, `height` | `Auto`, `Fill`, `Fixed(n)`, `AtLeast(n)`, `AtMost(n)`, `FillAtLeast(n)`, `FillAtMost(n)` |
 | `tooltip` | A string: the hover tip of the element (`toolTip`). `""` is none |
 | `padding` | `All(n)`, `Axes({ horizontal, vertical })` |
 | `spacing`, `radius` | A number of points |
 | `align` | In a `vstack`: `Leading`, `Center`, `Trailing`, `Fill`. In an `hstack`: `Top`, `Center`, `Bottom`, `FirstBaseline`, `Fill` |
 | `text-style` | `LargeTitle`, `Title1`, `Headline`, `Body`, `Caption1` and the other macOS text styles |
 | `color`, `fill` | System colors such as `Label`, `SecondaryLabel`, `Accent`, or `Adaptive({ light, dark })` |
+| `border` | On a `box`: `Line({ color, width })`, `Dashed({ color, width })`, `Sides({ color, width, top, leading, bottom, trailing })` or `NoBorder` |
+| `shadow`, `material`, `gradient` | On a `box`: see [Box looks](#box-looks) |
 | `secure` | On a `text-field`: no value, or a `Bool` in braces. The text is hidden |
 | `autofill` | On a `text-field`: `Username`, `Password`, `NewPassword`, `OneTimeCode`, `Email`, `Name`, `Phone` |
 | `min`, `max`, `step` | On a `slider` and a `stepper`: whole numbers. A `slider` with a `step` takes only the values `min`, `min` + `step`, ... |
 | `wraps` | On a `stepper`, no value: past `max` comes `min` |
+
+### Box looks
+
+```html
+<vstack width={FillAtMost(640)}>
+	<box fill={WindowBackground} radius={12} shadow={Soft} gradient={Linear({ from: Blue, to: Purple, angle: 90 })} border={Sides({ color: Separator, width: 1, top: Bool.True })}>
+		<text>Hello</text>
+	</box>
+</vstack>
+```
+
+`FillAtMost(n)` fills the room that the stack gives, but it is never more than `n` points. The `align` of the stack places the room that is left.
+
+| Attribute of `box` | Values |
+|---|---|
+| `shadow` | `Soft`, `Raised`, `NoShadow`, or `Custom({ color, radius, x, y, opacity })`. `y` goes down. A shadow takes no room |
+| `material` | `Sidebar`, `Menu`, `Popover`, `HudWindow`, `HeaderView`, `ContentBackground`, `UnderWindowBackground` or `NoMaterial`. The system material is behind the content |
+| `gradient` | `Linear({ from, to, angle })` or `NoGradient`. It draws over `fill`. `angle` is in degrees: `0` goes up, `90` goes to the trailing side |
 
 ### Passwords
 

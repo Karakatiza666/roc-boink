@@ -67,13 +67,6 @@ final class Label: NSTextField {
     }
 }
 
-/// A line drawn around a surface.
-enum Stroke {
-    case none
-    case solid(NSColor, Double)
-    case dashed(NSColor, Double)
-}
-
 /// `ui-box`: one child inside `insets`, over a rounded fill with a border.
 /// It draws with `NSColor`s in `draw(_:)`, where AppKit has set the view's
 /// appearance, so a semantic or adaptive colour follows light and dark mode.
@@ -87,10 +80,20 @@ class Surface: NSView {
                 layer.borderWidth = 0
                 layer.cornerRadius = 0
             }
+            updateBackdrop()
             needsDisplay = true
         }
     }
-    var radius: Double = 8 { didSet { needsDisplay = true } }
+    var radius: Double = 8 {
+        didSet {
+            updateBackdrop()
+            needsDisplay = true
+        }
+    }
+    /// A material, a gradient or a shadow (Looks.swift).
+    var looks = BoxLooks() { didSet { updateBackdrop() } }
+    /// The view of those looks and of single sides, behind the child.
+    var backdrop: BoxBackdrop?
     private(set) var child: NSView?
     private var pins: [NSLayoutConstraint] = []
     /// Top, leading, bottom, trailing (Doubles: a stored NSEdgeInsets would
@@ -140,6 +143,11 @@ class Surface: NSView {
         return true
     }
 
+    override func setFrameSize(_ size: NSSize) {
+        super.setFrameSize(size)
+        backdrop?.frame = bounds
+    }
+
     override func updateLayer() {
         guard let layer else { return }
         var lineWidth: Double = 0
@@ -164,7 +172,7 @@ class Surface: NSView {
     override func draw(_ dirtyRect: NSRect) {
         var lineWidth: Double = 0
         switch border {
-        case .none: break
+        case .none, .sides: break
         case let .solid(_, width), let .dashed(_, width): lineWidth = width
         }
         let rect = bounds.insetBy(dx: lineWidth / 2, dy: lineWidth / 2)
@@ -172,7 +180,7 @@ class Surface: NSView {
         fill.setFill()
         path.fill()
         switch border {
-        case .none:
+        case .none, .sides:
             break
         case let .solid(color, width):
             path.lineWidth = width
@@ -351,7 +359,7 @@ extension Host {
     /// a batch that only sets these needs a display, not a layout pass.
     static func paintOnly(_ name: String) -> Bool {
         switch name {
-        case "fill", "border", "radius", "color": return true
+        case "fill", "border", "radius", "color", "shadow", "material", "gradient": return true
         // A name or a tooltip is not drawn at all.
         case "aria-label", "tooltip": return true
         // The invalid look is a border and a flag (FM11).
@@ -394,6 +402,8 @@ extension Host {
         if applyPickerAttr(n, name, value) { return }
         // Links, meters and spinners (Groups.swift).
         if applyGroupAttr(n, name, value) { return }
+        // The shadow, material and gradient of a box (Looks.swift).
+        if applyLooksAttr(n, name, value) { return }
         // A `secure={Bool}` field is a container (Fields.swift): the frame is the container's,
         // every other attribute is the field's in it.
         let view = ["width", "height", "squeeze"].contains(name) ? n.view : n.control
@@ -847,19 +857,6 @@ extension Host {
         return NSColor(srgbRed: red, green: green, blue: blue, alpha: 1)
     }
 
-    /// `none`, `line:WIDTH:COLOUR` or `dashed:WIDTH:COLOUR`.
-    static func stroke(_ word: String) -> Stroke {
-        if word == "none" { return .none }
-        let parts = word.split(separator: ":", maxSplits: 2).map(String.init)
-        guard parts.count == 3 else { fatal("border \(word) is not none, line:W:COLOUR or dashed:W:COLOUR") }
-        let width = points(parts[1], "border width")
-        switch parts[0] {
-        case "line": return .solid(color(parts[2]), width)
-        case "dashed": return .dashed(color(parts[2]), width)
-        default: fatal("border \(word) is not none, line:W:COLOUR or dashed:W:COLOUR")
-        }
-    }
-
     func setBezel(_ button: NSButton, _ word: String) {
         button.isBordered = word != "borderless"
         switch word {
@@ -910,12 +907,19 @@ extension Host {
         var exact: CGFloat?
         var least: CGFloat?
         var most: CGFloat?
+        var wanted: CGFloat?
         var fills = false
         let parts = word.split(separator: ":").map(String.init)
         switch parts.first ?? "" {
         case "auto" where parts.count == 1: break
         case "fill" where parts.count == 1: fills = true
         case "fill-at-least" where parts.count == 2: fills = true; least = Host.points(parts[1], side)
+        case "fill-at-most" where parts.count == 2:
+            // Not stretched by a required constraint (`stretches`): it takes `n` points where
+            // there is room, a preference that the stack and the window override.
+            fills = true
+            most = Host.points(parts[1], side)
+            wanted = most
         case "fixed" where parts.count == 2: exact = Host.points(parts[1], side)
         case "at-least" where parts.count == 2: least = Host.points(parts[1], side)
         case "at-most" where parts.count == 2: most = Host.points(parts[1], side)
@@ -927,6 +931,8 @@ extension Host {
         setSize(view, "\(side)-exact", exact)
         setSize(view, "\(side)-least", least)
         setSize(view, "\(side)-most", most)
+        // Below NSLayoutConstraint.Priority.windowSizeStayPut (500), so the window does not grow for it.
+        setSize(view, "\(side)-wanted", wanted, priority: .init(499))
         let natural = axis == .horizontal ? n.natural?.hugWidth : n.natural?.hugHeight
         view.setContentHuggingPriority(fills ? .init(1) : natural ?? .init(250), for: axis)
         if let parent = n.parent { markChildren(parent) }
@@ -935,8 +941,9 @@ extension Host {
     }
 
     /// Set (or, for nil, drop) one of a view's size constraints, by purpose:
-    /// `KEY-exact`, `KEY-least` and `KEY-most` bound a side; `opening` is a
-    /// scroll area's starting height, a preference.
+    /// `KEY-exact`, `KEY-least` and `KEY-most` bound a side; `KEY-wanted` is
+    /// the size of a `fill-at-most` side and `opening` a scroll area's starting
+    /// height, both preferences.
     func setSize(_ view: NSView, _ key: String, _ value: CGFloat?, priority: NSLayoutConstraint.Priority = .required) {
         let id = ObjectIdentifier(view)
         constraints[id]?[key]?.isActive = false
@@ -958,6 +965,10 @@ extension Host {
         if c.isActive { appkitCount("constraints") }
         constraints[id, default: [:]][key] = c
     }
+
+    /// Whether a length word takes all the room its stack offers: `fill` or
+    /// `fill-at-least`. A `fill-at-most` side asks for its limit instead.
+    static func stretches(_ word: String) -> Bool { word == "fill" || word.hasPrefix("fill-at-least:") }
 
     /// Stretch `view` across `stack` (its width in a vertical stack, its
     /// height in a horizontal one), inside the stack's padding, or stop.
@@ -1113,7 +1124,7 @@ extension Host {
             // the stack's spare room: the stack fills (`.fill`) and the
             // child, which hugs least, grows.
             let along = stack.orientation == .vertical ? "height" : "width"
-            let grows = n.children.compactMap(shownNode).contains { $0.name == "ui-spacer" || ($0.attrs[along] ?? "auto").hasPrefix("fill") }
+            let grows = n.children.compactMap(shownNode).contains { $0.name == "ui-spacer" || Host.stretches($0.attrs[along] ?? "auto") }
             let distribution: NSStackView.Distribution = grows || (any && stack.orientation == .vertical) ? .fill : .gravityAreas
             if stack.distribution != distribution { stack.distribution = distribution }
         }
@@ -1180,7 +1191,9 @@ extension Host {
             switch child.kind {
             case .element:
                 guard let shown = shownNode(child), let v = shown.view else { return nil }
-                fills[ObjectIdentifier(v)] = all || (shown.attrs[across] ?? "auto").hasPrefix("fill")
+                let length = shown.attrs[across] ?? "auto"
+                // A stretched `fill-at-most` view would break its own limit.
+                fills[ObjectIdentifier(v)] = Host.stretches(length) || (all && !length.hasPrefix("fill-at-most:"))
                 return v
             case .comment: return nil
             case .text:

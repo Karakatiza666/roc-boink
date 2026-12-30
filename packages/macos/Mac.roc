@@ -46,8 +46,9 @@ Mac :: [].{
 
 	## A side of an element's frame. `Auto` is its natural size; `Fill` takes
 	## the room its stack offers on that side (`FillAtLeast(n)` too, but never
-	## less than `n` points); the others bound it, in points.
-	Length : [Auto, Fill, FillAtLeast(U32), Fixed(U32), AtLeast(U32), AtMost(U32), Between({ min : U32, max : U32 })]
+	## less than `n` points; `FillAtMost(n)` never more, and the stack's
+	## alignment places what is left over); the others bound it, in points.
+	Length : [Auto, Fill, FillAtLeast(U32), FillAtMost(U32), Fixed(U32), AtLeast(U32), AtMost(U32), Between({ min : U32, max : U32 })]
 
 	## Which element gives way first when its row is too narrow: `Yield`
 	## truncates or shrinks before its neighbours, `Resist` after them.
@@ -146,8 +147,23 @@ Mac :: [].{
 	## control to VoiceOver, so an icon-only button keeps one.
 	TitleDisplay : [Visible, Hidden]
 
-	## The line around a box: none, solid or dashed, in points.
-	Border : [NoBorder, Line({ color : Color, width : U32 }), Dashed({ color : Color, width : U32 })]
+	## The line around a box: none, solid or dashed, in points. `Sides` draws
+	## a straight line along each side that is named.
+	Border : [NoBorder, Line({ color : Color, width : U32 }), Dashed({ color : Color, width : U32 }), Sides(BorderSides)]
+
+	## The lines of `Sides`: one colour and width, on the sides that are on.
+	BorderSides := { color : Color, width : U32, top : Bool ?? Bool.False, leading : Bool ?? Bool.False, bottom : Bool ?? Bool.False, trailing : Bool ?? Bool.False }
+
+	## A soft shadow around a box, or none. It takes no room. `x` and `y` are
+	## the offset in points (`y` goes down), `opacity` is from 0 to 1.
+	Shadow : [NoShadow, Soft, Raised, Custom({ color : Color, radius : U32, x : I32, y : I32, opacity : F64 })]
+
+	## A system material behind a box's child (NSVisualEffectView.Material).
+	Material : [NoMaterial, Sidebar, Menu, Popover, HudWindow, HeaderView, ContentBackground, UnderWindowBackground]
+
+	## A gradient over a box's `fill`. `angle` is in degrees, as in CSS: 0
+	## goes up, 90 goes toward the trailing side.
+	Gradient : [NoGradient, Linear({ from : Color, to : Color, angle : U32 })]
 
 	## An SF Symbol's scale relative to its text style.
 	SymbolScale : [Small, Medium, Large]
@@ -753,6 +769,15 @@ Mac :: [].{
 	radius : U32 -> Mac.Prop(s, w) where [w.accepts_surface : w -> {}]
 	radius = |n| Mac.Prop.static("radius", n.to_str())
 
+	shadow : Mac.Shadow -> Mac.Prop(s, w) where [w.accepts_surface : w -> {}]
+	shadow = |look| Mac.Prop.static("shadow", Mac.shadow_word(look))
+
+	material : Mac.Material -> Mac.Prop(s, w) where [w.accepts_surface : w -> {}]
+	material = |look| Mac.Prop.static("material", Mac.material_word(look))
+
+	gradient : Mac.Gradient -> Mac.Prop(s, w) where [w.accepts_surface : w -> {}]
+	gradient = |look| Mac.Prop.static("gradient", Mac.gradient_word(look))
+
 	## The height a scroll area or list asks for until the window has been sized.
 	opening_height : U32 -> Mac.Prop(s, w) where [w.accepts_opening : w -> {}]
 	opening_height = |n| Mac.Prop.static("opening-height", n.to_str())
@@ -884,6 +909,7 @@ Mac :: [].{
 			Auto => "auto"
 			Fill => "fill"
 			FillAtLeast(points) => "fill-at-least:${points.to_str()}"
+			FillAtMost(points) => "fill-at-most:${points.to_str()}"
 			Fixed(points) => "fixed:${points.to_str()}"
 			AtLeast(points) => "at-least:${points.to_str()}"
 			AtMost(points) => "at-most:${points.to_str()}"
@@ -1097,6 +1123,46 @@ Mac :: [].{
 			NoBorder => "none"
 			Line({ color: c, width: w }) => "line:${w.to_str()}:${Mac.color_word(c)}"
 			Dashed({ color: c, width: w }) => "dashed:${w.to_str()}:${Mac.color_word(c)}"
+			Sides({ color: c, width: w, top, leading, bottom, trailing }) => {
+				on = |side| if (side) w else 0
+				widths = Mac.insets_word(Each({ top: on(top), leading: on(leading), bottom: on(bottom), trailing: on(trailing) }))
+				"sides:${widths}:${Mac.color_word(c)}"
+			}
+		}
+
+	## `none`, or `drop:RADIUS X Y OPACITY:COLOUR`.
+	shadow_word : Mac.Shadow -> Str
+	shadow_word = |look| {
+		black = Adaptive({ light: 0x000000, dark: 0x000000 })
+		drop = |d|
+			"drop:${d.radius.to_str()} ${d.x.to_str()} ${d.y.to_str()} ${d.opacity.to_str()}:${Mac.color_word(d.color)}"
+		match look {
+			NoShadow => "none"
+			Soft => drop({ color: black, radius: 8.U32, x: 0.I32, y: 2.I32, opacity: 0.15.F64 })
+			Raised => drop({ color: black, radius: 16.U32, x: 0.I32, y: 6.I32, opacity: 0.25.F64 })
+			Custom(custom) => drop(custom)
+		}
+	}
+
+	material_word : Mac.Material -> Str
+	material_word = |look|
+		match look {
+			NoMaterial => "none"
+			Sidebar => "sidebar"
+			Menu => "menu"
+			Popover => "popover"
+			HudWindow => "hud-window"
+			HeaderView => "header-view"
+			ContentBackground => "content-background"
+			UnderWindowBackground => "under-window-background"
+		}
+
+	## `none`, or `linear:ANGLE:FROM,TO`.
+	gradient_word : Mac.Gradient -> Str
+	gradient_word = |look|
+		match look {
+			NoGradient => "none"
+			Linear({ from, to, angle }) => "linear:${angle.to_str()}:${Mac.color_word(from)},${Mac.color_word(to)}"
 		}
 
 	symbol_scale_word : Mac.SymbolScale -> Str
@@ -1758,4 +1824,29 @@ expect {
 		and h1.range("list") == Ok({ start: 20, end: 23, len: 100, pinned: Err(None) })
 		and h1.lawful()
 		and !(TestHost.html(h1).contains("list-gap"))
+}
+
+# The words of the box looks and of `FillAtMost`: the grammar that host/Looks.swift reads.
+expect {
+	Mac.length_word(FillAtMost(640)) == "fill-at-most:640"
+}
+
+expect {
+	actual = [
+		Mac.border_word(Sides({ color: Separator, width: 2, top: Bool.True, trailing: Bool.True })),
+		Mac.shadow_word(NoShadow),
+		Mac.shadow_word(Soft),
+		Mac.shadow_word(Custom({ color: Blue, radius: 4, x: -1, y: 3, opacity: 0.5 })),
+		Mac.material_word(HudWindow),
+		Mac.gradient_word(Linear({ from: Blue, to: Adaptive({ light: 0x24404b, dark: 0xf0f0f0 }), angle: 90 })),
+	]
+	expected = [
+		"sides:2 0 0 2:separator",
+		"none",
+		"drop:8 0 2 0.15:adaptive:000000:000000",
+		"drop:4 -1 3 0.5:blue",
+		"hud-window",
+		"linear:90:blue,adaptive:24404b:f0f0f0",
+	]
+	actual == expected
 }

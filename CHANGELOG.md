@@ -1,5 +1,10 @@
 ## Unreleased
 
+### macOS: size and box looks
+
+- `width` and `height` take `FillAtMost(n)`: fill, but never more than `n` points.
+- `<box>` takes `shadow`, `material`, `gradient` and `border={Sides(...)}`. Example: `examples/macos/looks`. [Templates](site/content/macos/templates.md).
+
 ### macOS: popover
 
 - New element `<popover edge={...}>`: while it is mounted, an NSPopover points at the element around it. Escape and a click outside send `onclose`. [Windows](site/content/macos/windows.md).
