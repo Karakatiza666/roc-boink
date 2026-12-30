@@ -15,6 +15,11 @@
 ### Host library: SQLite
 
 - New `hostlib/sqlite` for the native hosts: on Apple it loads the system `libsqlite3.dylib` at the first open; on Linux and Windows it links the SQLite amalgamation 3.55.0 (a lazy dependency with a pinned hash). Each database has its own thread, a transaction lock, a cache of 64 statements and pages of 1000 rows or 1 MiB. The engines use it in later steps (core `Sqlite`, kinds 220 to 226). Test: `zig build hostlib-sqlite-test`. [hostlib](hostlib/README.md).
+### macOS: files off the main thread, processes, open, environment
+
+- The engine reads and hashes a picked file, and copies it for `save_copy!`, on a background thread, so a large file no longer stops the window.
+- The `Io` kinds of `pf.Process` (50 to 56), of open (45) and of an environment variable (47) now work on macOS, with the answers that Blitz and DVUI give. The core modules `Os` and `Process` come in a later change.
+- Specs of the macOS runner: `(host-answer "file-on-disk" "")` picks a real file, and `open` requests are recorded for `expect-host`. [BOINK_SPECS](docs/BOINK_SPECS.md#613-built-the-macos-runner).
 
 ### Core API: JS effects
 
