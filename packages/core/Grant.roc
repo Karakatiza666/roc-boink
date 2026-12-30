@@ -556,7 +556,7 @@ expect [19, 21, 22, 23, 25, 28, 106, 107, 108, 109, 211, 212, 213].all(|k| missi
 expect missing(api, 210, 993, "mail.example.com\ttls") == Ok({}) and missing(api, 210, 7000, "any.host") == Ok({}) and missing(api, 210, 994, "mail.example.com") == Err("tcp") and missing(api, 210, 993, "other.com") == Err("tcp") and missing(api, 210, 66_529, "x") == Err("tcp")
 expect missing(sealed([Grant.tcp({ endpoints: [AnyEndpoint] })]), 210, 1, "x") == Ok({})
 expect missing(api, 45, 0, "https://example.com") == Ok({}) and missing(api, 45, 0, "MAILTO:a@b.c") == Ok({}) and missing(api, 45, 0, "tel:123") == Err("open_urls")
-expect missing(api, 45, 0, "/Users/a/notes.txt") == Err("open_files") and missing(api, 45, 0, "file:///tmp/a") == Err("open_files") and missing(api, 45, 0, "C:\\notes.txt") == Err("open_files")
+expect missing(api, 45, 0, "/srv/notes.txt") == Err("open_files") and missing(api, 45, 0, "file:///tmp/a") == Err("open_files") and missing(api, 45, 0, "C:\\notes.txt") == Err("open_files")
 expect missing(sealed([Grant.open_files]), 45, 0, "/tmp/a") == Ok({}) and missing(sealed([Grant.open_files]), 45, 0, "https://a.com") == Err("open_urls")
 expect missing(api, 47, 0, "HOME") == Ok({}) and missing(api, 47, 0, "home") == Err("env") and missing(api, 47, 0, "PATH") == Err("env")
 expect missing(api, 50, 0, "\u(0)/usr/bin/git\u(0)log") == Ok({}) and missing(api, 51, 0, "/tmp\u(0)/usr/bin/git") == Ok({}) and missing(api, 50, 0, "\u(0)git\u(0)log") == Err("processes") and missing(api, 50, 0, "\u(0)/usr/bin/gitx") == Err("processes")
