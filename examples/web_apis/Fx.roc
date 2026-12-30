@@ -42,6 +42,22 @@ Fx :: [].{
 	ticks : Js.Events({ count : U32 }, U32, [Never])
 	ticks = Js.events("Fx.ticks")
 
+	## The name every 20 ms, with no end (the case js-sub). Its stop logs `stopped NAME`.
+	named : Js.Events({ name : Str }, Str, [Never])
+	named = Js.events("Fx.named")
+
+	## One value, then a failure twice and a value: only the first value and failure arrive.
+	broken : Js.Events({}, U32, [Refused(Str)])
+	broken = Js.events("Fx.broken")
+
+	## The start throws.
+	stillborn : Js.Events({}, U32, [Never])
+	stillborn = Js.events("Fx.stillborn")
+
+	## One handle of a counter at 100; its free logs `freed 100`.
+	handed : Js.Events({}, Js.Handle(Fx.Counter), [Never])
+	handed = Js.events("Fx.handed")
+
 	## The size of a picked file and its first 4 bytes in hex.
 	size : Js.Call(U32, { size : U64, head : Str }, [Missing])
 	size = Js.call("Fx.size")

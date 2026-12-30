@@ -17,6 +17,9 @@
 //       or 9 as 230; 4 no such listener.
 //   234 stop the listener `num`: 200, or 4. It does not wait.
 //   235 to 239 are kept: 3.
+//   0 the subscription of `<boink:listen>` (no kind: runtime.js asks it): `text` as 230, `body` the
+//       function that takes each event, `v\tJSON` a value, `f\tJSON` a failure, `t\tMESSAGE` a
+//       throw, `e\t` the end. After `f`, `t` or `e` the stream is stopped. It gives the stop function.
 //
 // The second argument of an endpoint function is `fx`: `signal` (aborted at a cancel, or when the
 // stream stops), `fail(v)` (an Error to throw: `v` is the JSON of the endpoint's error), `own(object,
@@ -26,12 +29,11 @@
 // Handles and listeners belong to the task's current scope (`task.scopes`), which frees and stops
 // them at its end; all of them go with the app instance (`signal`). A handle crosses as
 // `{"boink_handle":N}`: the answer's `fx.own` values become that form, and that form in an input
-// becomes the object again.
-export function effects(files, _prefix, _root, _module, signal, _addon, fx = {}, warn) {
+// becomes the object again. A JS component makes handles too (js.js), so the table is on `root`.
+export function effects(files, _prefix, root, _module, signal, _addon, fx = {}, warn) {
   const modules = new Map();
-  const handles = new Map();
+  const handles = (root[Symbol.for('boink.handles')] ??= Object.assign(new Map(), { next: 1 }));
   const listeners = new Map();
-  let nextHandle = 1;
   let nextListener = 1;
 
   class Fail extends Error {
@@ -66,7 +68,7 @@ export function effects(files, _prefix, _root, _module, signal, _addon, fx = {},
     JSON.stringify(value, (_key, v) => {
       if (v instanceof Owned) {
         if (!v.id) {
-          v.id = nextHandle++;
+          v.id = handles.next++;
           handles.set(v.id, v);
           scope?.conns.push(() => free(v.id));
         }
@@ -145,7 +147,7 @@ export function effects(files, _prefix, _root, _module, signal, _addon, fx = {},
   }
 
   const dropUnsent = (made) => {
-    for (const o of made) {
+    for (const o of made.splice(0)) {
       if (o.id) continue;
       try {
         o.free?.(o.object);
@@ -209,6 +211,7 @@ export function effects(files, _prefix, _root, _module, signal, _addon, fx = {},
     l.end = answer;
     halt(l);
     wake(l);
+    l.sink?.(eventText(answer));
   };
 
   const emit = (l, value) => {
@@ -219,6 +222,7 @@ export function effects(files, _prefix, _root, _module, signal, _addon, fx = {},
     } catch (e) {
       return finish(l, [9, e.message]);
     }
+    if (l.sink) return l.sink(`v\t${json}`);
     if (l.queue.length >= 256) {
       l.queue.shift();
       if (warn && !l.dropped) console.warn(`boink: ${l.name}: 256 values not read, the oldest dropped`);
@@ -228,10 +232,17 @@ export function effects(files, _prefix, _root, _module, signal, _addon, fx = {},
     wake(l);
   };
 
-  async function listen(text, task, ac) {
+  // A stream that has not started. `scope` owns the handles of its values; `sink` takes its events
+  // (`<boink:listen>`), else `next!` reads them from `queue`.
+  const newStream = (scope, sink) => ({ name: '', queue: [], end: null, wake: null, stop: null, halted: false, ac: new AbortController(), made: [], scope, sink });
+
+  // Run the stream endpoint of `text` into `l`. Gives the answer of a start that failed, or nothing.
+  async function begin(text, l) {
     const p = await prepare(text);
     if (p.done) return p.done;
-    const l = { name: p.name, queue: [], end: null, wake: null, stop: null, halted: false, ac: new AbortController(), made: [], scope: task?.scopes.at(-1) };
+    l.name = p.name;
+    // Stopped while the module loaded.
+    if (l.halted) return;
     const ctx = context(l.ac.signal, l.made, {
       emit: (value) => emit(l, value),
       end: (error) => finish(l, error === undefined ? [8] : thrown(p.name, error)),
@@ -243,7 +254,16 @@ export function effects(files, _prefix, _root, _module, signal, _addon, fx = {},
       return thrown(p.name, e);
     }
     // The stream ended during its start: the stop function that the start gave runs now.
-    if (l.halted) callStop(l);
+    if (l.halted) {
+      callStop(l);
+      dropUnsent(l.made);
+    }
+  }
+
+  async function listen(text, task, ac) {
+    const l = newStream(task?.scopes.at(-1));
+    const failed = await begin(text, l);
+    if (failed) return failed;
     if (ac.signal.aborted) {
       halt(l);
       return [2];
@@ -252,6 +272,28 @@ export function effects(files, _prefix, _root, _module, signal, _addon, fx = {},
     listeners.set(id, l);
     l.scope?.conns.push(() => stopListener(id));
     return [200, '', undefined, id];
+  }
+
+  // The text of the event of `<boink:listen>` for the answer that ends a stream.
+  const eventText = ([status, text]) => {
+    if (status === 8) return 'e\t';
+    if (status === 6) return `f\t${text}`;
+    if (status === 4) return `t\t${text} was freed`;
+    if (status === 5) return `t\tno JS module or export ${text}: build the app again`;
+    return `t\t${text}`;
+  };
+
+  // `<boink:listen>`: it starts at once, and a change of its arguments is a new subscription.
+  function subscribe(text, go) {
+    const scope = { conns: [] };
+    const l = newStream(scope, go);
+    const id = nextListener++;
+    listeners.set(id, l);
+    begin(text, l).then((failed) => failed && finish(l, failed));
+    return () => {
+      stopListener(id);
+      scope.conns.forEach((f) => f());
+    };
   }
 
   const next = (l, ac) =>
@@ -267,6 +309,8 @@ export function effects(files, _prefix, _root, _module, signal, _addon, fx = {},
     const l = listeners.get(id);
     if (!l) return false;
     listeners.delete(id);
+    // A stop from outside is no event.
+    l.sink = null;
     finish(l, [8]);
     return true;
   }
@@ -276,7 +320,8 @@ export function effects(files, _prefix, _root, _module, signal, _addon, fx = {},
     for (const id of [...handles.keys()]) free(id);
   });
 
-  return (k, num, text, _body, task, ac) => {
+  return (k, num, text, body, task, ac) => {
+    if (k === 0) return subscribe(text, body);
     if (k === 230) return call(text, task, ac);
     if (k === 231) return [free(num) ? 200 : 4, `handle ${num}`];
     if (k === 232) return listen(text, task, ac);

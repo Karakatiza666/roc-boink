@@ -4,6 +4,8 @@ Status: accepted by the owner on 2026-12-27, with the file name as the tag name 
 
 Note, 2026-12-30: a function component now has events (web-apis design 3.7). `on<name>` on the tag runs when the glue calls `send({ name: v })`. A name has a bind or a handler, not both (COMPONENT EVENT). jsfile.zig writes the handler as the event `js-name` of `<boink-js>` (`_` as `-`), and js.js sends that event after `js`, the event of the binds, with the one value as JSON. The text below that says a function component has no events is no longer true.
 
+Note, 2026-12-30: a function component has a 4th argument, `fx`, with `own(object, free)` (js-effects design 3.6). It gives a handle that the component can `send` and an effect endpoint can take. js.js frees it after `destroy`. The handle table is on the root element (`Symbol.for('boink.handles')`), which effects.js shares.
+
 ## 1. The decision
 
 A JavaScript file beside the templates is a component, and its name is the tag. `import Chart` finds `Chart.js`, as `import Card` finds `Card.boink`. The default export says what the file wraps: a function starts a library, a text names a web component.

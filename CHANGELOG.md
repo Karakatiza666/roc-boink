@@ -13,6 +13,10 @@
 ### macOS: paste and open from Finder
 
 - New `<boink:paste on={|p| ...} />`: a paste that no text field takes, of files, a picture (as `Pasted picture.png`) or a text (`Files.Pasted`). New `<boink:open on={|got| ...} />`: the files that Finder or the Dock opens with the app, also those opened before it mounts. Both need `Grant.files` when the app has `grants`. Blitz, DVUI and mobile refuse both; the web refuses `<boink:open>`. Example: `examples/macos/paste_board`. [Files](site/content/boink/files.md).
+### Web: `<boink:listen>` and handles from JS components
+
+- `<boink:listen>` now runs its `Js.Events` stream in the browser: it starts with its block, stops with it and starts again when `args` change. [JavaScript effects](site/content/web/javascript-effects.md).
+- A function component gets a 4th argument, `fx`: `fx.own(object, free)` gives a `Js.Handle` that the component can `send` and an effect endpoint can take. [JavaScript components](site/content/web/javascript-components.md).
 
 ### macOS: dialogs and sheets
 

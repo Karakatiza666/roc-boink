@@ -12,6 +12,7 @@ import core.Region
 import core.Writer
 import html.Html
 import Fx
+import Holder
 
 # One field for each output that the test reads, and `file` the id of the picked file
 # (the digest and upload cases; 0 none).
@@ -55,6 +56,18 @@ Model : {
 	js_listen : Str,
 	js_endless : Str,
 	js_file : Str,
+	# The section `listen`: the cases js-sub and js-component-handle.
+	sub_on : Bool,
+	sub_name : Str,
+	sub_value : Str,
+	finite_on : Bool,
+	sub_values : Str,
+	sub_ends : Str,
+	sub_fails : Str,
+	sub_crash : Str,
+	held : Bool,
+	holder : List(Js.Handle(Fx.Counter)),
+	held_use : Str,
 	box_width : U64,
 	box_padding : U64,
 	size : Str,
@@ -127,6 +140,17 @@ init! = |_flags, ctx| {
 	js_listen: "",
 	js_endless: "",
 	js_file: "",
+	sub_on: Bool.False,
+	sub_name: "a",
+	sub_value: "",
+	finite_on: Bool.False,
+	sub_values: "",
+	sub_ends: "",
+	sub_fails: "",
+	sub_crash: "",
+	held: Bool.False,
+	holder: [],
+	held_use: "",
 	box_width: 100,
 	box_padding: 5,
 	size: "",
@@ -326,6 +350,18 @@ js_endless! : Io(Model) => Try({}, [Canceled])
 js_endless! = |io| {
 	two = ticks!(io, 0, 2)
 	io.write!(|m| { ..m, js_endless: two })
+	Ok({})
+}
+
+# One bump of the counter that the component Holder gave.
+js_use! : Io(Model) => Try({}, [Canceled])
+js_use! = |io| {
+	text =
+		match io.read!(|m| m.holder) {
+			[c, ..] => said(Fx.bump.ask!(io, { at: { counter: c } }), |n| n.to_str())
+			[] => "no handle"
+		}
+	io.write!(|m| { ..m, held_use: text })
 	Ok({})
 }
 
@@ -668,6 +704,32 @@ ask_region! = |io, w| {
 		<p id="js-listen-out">{js_listen}</p>
 		<p id="js-endless-out">{js_endless}</p>
 		<p id="js-file-out">{js_file}</p>
+	</section>
+	<section id="listen">
+		<button id="sub-toggle" onclick={|_| sub_on = !sub_on}>Stream</button>
+		<button id="sub-rename" onclick={|_| sub_name = "b"}>Rename</button>
+		<button id="finite" onclick={|_| finite_on = !finite_on}>Finite</button>
+		{#if sub_on}
+			<boink:listen to={Fx.named} args={{ name: sub_name }} on={|v| sub_value = v} />
+		{/if}
+		{#if finite_on}
+			<boink:listen to={Fx.ticks} args={{ count: 3 }} on={|n| sub_values = "${sub_values}${n.to_str()} "} onend={|_| sub_ends = "${sub_ends}end"} />
+			<boink:listen to={Fx.stillborn} on={|n| sub_values = "${sub_values}c${n.to_str()} "} onfail={|err| sub_crash = Js.message(err)} />
+			<boink:listen to={Fx.handed} on={|h| holder = [h]} />
+			<boink:listen to={Fx.broken} on={|n| sub_values = "${sub_values}b${n.to_str()} "} onfail={|err| sub_fails = "${sub_fails}${Js.message(err)}"} />
+		{/if}
+		<p id="sub-value">{sub_value}</p>
+		<p id="sub-values">{sub_values}</p>
+		<p id="sub-ends">{sub_ends}</p>
+		<p id="sub-fails">{sub_fails}</p>
+		<p id="sub-crash">{sub_crash}</p>
+		<button id="held" onclick={|_| held = !held}>Component</button>
+		<button id="held-use" onclick={|_, ctx| ctx.run!(js_use!)}>Use</button>
+		{#if held}
+			<Holder onready={|h| holder = [h]} />
+		{/if}
+		<p id="held-has">{holder.len().to_str()}</p>
+		<p id="held-use-out">{held_use}</p>
 	</section>
 	<section id="size">
 		<div id="size-box" style={"width: ${box_width.to_str()}px; height: 50px; padding: ${box_padding.to_str()}px; border: 1px solid"} onsize={|s| size = sized(s)}></div>

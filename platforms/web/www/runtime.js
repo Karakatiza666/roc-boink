@@ -2187,6 +2187,11 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
         if (arg === 'online') return follow(() => navigator.onLine, [[window, 'online'], [window, 'offline']]);
         if (arg === 'visible') return follow(() => document.visibilityState === 'visible', [[document, 'visibilitychange']]);
         return follow(() => document.hasFocus(), [[window, 'focus'], [window, 'blur']]);
+      // `<boink:listen>`: effects.js runs the stream of `arg` and gives its stop function.
+      case 'js': {
+        const stop = streams('effects', 0, 0, arg, go);
+        return () => stop.then((f) => f.call?.());
+      }
       // `<boink:region>`: region.js sends the formats and gives its stop function.
       case 'boink:core.Region': {
         const stop = streams('region', 0, go);
