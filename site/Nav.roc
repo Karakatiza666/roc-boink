@@ -34,11 +34,11 @@ Nav :: {}.{
 	## on one line. An id in `without` that is no shared page stops the build.
 	platforms : List(Platform)
 	platforms = [
-		{ slug: "web", name: "Web", covers: "WASM apps, server rendering and static hosting.", without: [] },
-		{ slug: "blitz", name: "Blitz", covers: "HTML and CSS views in native windows.", without: [] },
+		{ slug: "web", name: "Web", covers: "WASM apps, server rendering and static hosting.", without: ["boink/sqlite"] },
+		{ slug: "blitz", name: "Blitz", covers: "HTML and CSS views in native windows.", without: ["boink/sqlite"] },
 		{ slug: "dvui", name: "DVUI", covers: "GPU-drawn desktop apps with native widgets.", without: ["boink/style"] },
 		{ slug: "macos", name: "MacOS", covers: "Native AppKit apps written as templates.", without: ["boink/class", "boink/style", "boink/boink-window", "boink/boink-frame", "boink/boink-leave", "boink/games"] },
-		{ slug: "mobile", name: "Mobile", covers: "Android and iOS apps with native elements.", without: ["boink/class", "boink/style", "boink/boink-window", "boink/boink-frame", "boink/games"] },
+		{ slug: "mobile", name: "Mobile", covers: "Android and iOS apps with native elements.", without: ["boink/class", "boink/style", "boink/boink-window", "boink/boink-frame", "boink/games", "boink/sqlite"] },
 	]
 
 	## The sections of the docs with the pages of all platforms, in the order of the sidebar. A reader
@@ -181,6 +181,7 @@ Nav :: {}.{
 				("boink/loads", "Loads and the cache"),
 				("boink/http", "HTTP"),
 				("boink/storage", "Storage"),
+				("boink/sqlite", "SQLite"),
 				("boink/clipboard", "Clipboard"),
 				("boink/media", "Camera, microphone, playback"),
 				("boink/forms", "Forms"),

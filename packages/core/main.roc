@@ -2,7 +2,7 @@
 ## static render), typed lifting (`Lift`, `Lens`), effects (`Ctx`, `Cmd`, `Await`),
 ## the model kept over a rebuild in dev mode (`Ctx.Keep`),
 ## the clipboard, the microphone and camera and message authentication (`Clipboard`, `Media`, `Hmac`), the system around the app (`Os`: open, environment, announce) and child processes (`Process`),
-## JS effects of a web app (`Js`), jobs off the UI thread (`Worker`), the GPU command list (`Encoder`) and the frame loop of a game (`Frame`), tasks (`Io`, `Remote`, task nodes in `View`, the writers of a task `Writer`),
+## JS effects of a web app (`Js`), SQLite (`Sqlite`), jobs off the UI thread (`Worker`), the GPU command list (`Encoder`) and the frame loop of a game (`Frame`), tasks (`Io`, `Remote`, task nodes in `View`, the writers of a task `Writer`),
 ## the hole and handler shapes (`Out`, `Attr`), the spec text all animation engines share (`AnimSpec`), values that move (`Motion`), a play head on a time line (`Timeline`), the lowering of a view to flat
 ## template ops for a host (`Template`) and the test backend (`TestHost`).
 ## No platform dependency; `Codec.msgpack` uses the package roc-msgpack (`msgpack`, by its release URL).
@@ -10,7 +10,7 @@
 ## and an app uses the same URL, so all see one nominal `View` type.
 ## Release name `roc-boink-core`; apps import it as `core`.
 package
-	[AnimSpec, App, Attr, Await, Bind, Clipboard, Cmd, Codec, Controls, Ctx, Encoder, Form, FormUrl, Frame, Gpu, GpuDevice, Hmac, Http, Input, Io, Js, Lazy, Lens, Lift, Loaded, Media, Motion, Os, Out, Process, Remote, Render, Router, Stored, Template, TestHost, Timeline, View, Worker, Writer]
+	[AnimSpec, App, Attr, Await, Bind, Clipboard, Cmd, Codec, Controls, Ctx, Encoder, Form, FormUrl, Frame, Gpu, GpuDevice, Hmac, Http, Input, Io, Js, Lazy, Lens, Lift, Loaded, Media, Motion, Os, Out, Process, Remote, Render, Router, Sqlite, Stored, Template, TestHost, Timeline, View, Worker, Writer]
 	{
 		msgpack: "https://github.com/Karakatiza666/roc-msgpack/releases/download/0.1.0/76GhcDHxkgvpuyZfUwZzjWCoGgL22CQnPznu7HTVx1k8.tar.zst",
 		roc: "nightly-2026-12-16-0107675",
