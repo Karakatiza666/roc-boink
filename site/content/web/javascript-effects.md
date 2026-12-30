@@ -598,7 +598,8 @@ open_db! = |io, w| {
 		Ok(h) => w.write!(|_| Open(h))
 		Err(err) => w.write!(|_| Failed(Js.message(err)))
 	}
-	io.sleep!(600000)
+	_ = io.when!(|_| Err(Never))?
+	Ok({})
 }
 
 # The notes of the store, when it opens.
@@ -608,7 +609,8 @@ load_notes! = |h, io, w| {
 		Ok(list) => w.write!(|_| list)
 		Err(_) => w.write!(|_| [])
 	}
-	io.sleep!(600000)
+	_ = io.when!(|_| Err(Never))?
+	Ok({})
 }
 
 reload! : Js.Handle(Notes.Db), Io(Model) => Try({}, [Canceled])
