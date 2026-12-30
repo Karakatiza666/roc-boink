@@ -141,7 +141,7 @@ pub fn pick(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, r
         if (!exists(io, new)) return .{ .fail = try std.fmt.allocPrint(a, "no {s} (run zig build: it makes the platform flavors)", .{new}) };
         return .{ .dep = .{ .old = old, .new = new } };
     }
-    const dir = switch (try cached(a, io, env, roc, app_dir, spec)) {
+    const dir = switch (try cached(a, io, env, roc, app_dir, spec, .platform)) {
         .none => return .none,
         .fail => |why| return .{ .fail = why },
         .dir => |d| d,
@@ -151,7 +151,7 @@ pub fn pick(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, r
     return .{ .dep = .{ .old = spec, .new = new } };
 }
 
-const Cached = union(enum) {
+pub const Cached = union(enum) {
     /// The URL has no content hash.
     none,
     fail: []const u8,
@@ -159,19 +159,23 @@ const Cached = union(enum) {
     dir: []const u8,
 };
 
-/// The directory of the URL platform `spec` in roc's package cache. `roc` downloads it when it
-/// is not there yet (`roc deps` of a header with that platform only, written into
+/// The directory of the URL platform or package `spec` in roc's package cache. `roc` downloads
+/// it when it is not there yet (`roc deps` of a header that names it only, written into
 /// `<app_dir>/.boink/`).
-fn cached(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, roc: []const u8, app_dir: []const u8, spec: []const u8) !Cached {
+pub fn cached(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, roc: []const u8, app_dir: []const u8, spec: []const u8, kind: enum { platform, package }) !Cached {
     const hash = urlHash(spec) orelse return .none;
     const dir = try cacheDir(a, env, hash) orelse return .{ .fail = no_cache_dir };
     if (!exists(io, try std.fs.path.join(a, &.{ dir, "main.roc" }))) {
-        // The download: a header that names the platform only, so the app's own modules
+        // The download: a header that names `spec` only, so the app's own modules
         // (a template's, not made yet) play no part.
         const top = try std.fs.path.join(a, &.{ app_dir, ".boink" });
         try Io.Dir.cwd().createDirPath(io, top);
-        const deps = try std.fs.path.join(a, &.{ top, "platform-deps.roc" });
-        try Io.Dir.cwd().writeFile(io, .{ .sub_path = deps, .data = try std.fmt.allocPrint(a, "app [] {{\n\tpf: platform \"{s}\",\n}}\n", .{spec}) });
+        const deps = try std.fs.path.join(a, &.{ top, "url-deps.roc" });
+        const header = switch (kind) {
+            .platform => try std.fmt.allocPrint(a, "app [] {{\n\tpf: platform \"{s}\",\n}}\n", .{spec}),
+            .package => try std.fmt.allocPrint(a, "package [] {{\n\tp: \"{s}\",\n}}\n", .{spec}),
+        };
+        try Io.Dir.cwd().writeFile(io, .{ .sub_path = deps, .data = header });
         const res = std.process.run(a, io, .{ .argv = &.{ roc, "deps", deps } }) catch |e|
             return .{ .fail = try std.fmt.allocPrint(a, "cannot run {s} deps: {s}", .{ roc, @errorName(e) }) };
         Io.Dir.cwd().deleteFile(io, deps) catch {};
@@ -196,7 +200,7 @@ pub fn headless(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Ma
         return .{ .dep = .{ .old = old, .new = new } };
     }
     if (urlPlatform(spec) != .dvui) return .{ .fail = try std.fmt.allocPrint(a, "only the DVUI platform (roc-boink-dvui-platform) has a headless platform, not {s}", .{spec}) };
-    const dir = switch (try cached(a, io, env, roc, app_dir, spec)) {
+    const dir = switch (try cached(a, io, env, roc, app_dir, spec, .platform)) {
         .none => return .{ .fail = try std.fmt.allocPrint(a, "{s} has no content hash", .{spec}) },
         .fail => |why| return .{ .fail = why },
         .dir => |d| d,

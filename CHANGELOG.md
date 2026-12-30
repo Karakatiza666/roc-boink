@@ -1,5 +1,11 @@
 ## Unreleased
 
+### Added
+
+- A URL package can hold `.boink` templates. boink reads it from roc's package cache and compiles the templates for the app's target, as for a local package. [GUIDE](docs/GUIDE.md#share-components-in-a-package).
+- The error CORE MISMATCH: a package with templates names another `core` than the app.
+- The warning PACKAGE BOINK: a package's `package.toml` asks for a later boink (`boink = "<version>"`).
+
 ### Fixed
 
 - Web: on a busy page, a vsync turn of `App.game` could have an earlier time than the arrival turn before it. Its `gap_ns` then was a huge number, and an app that added it to a clock stopped with "Integer addition overflowed". The time of a turn now never goes back.

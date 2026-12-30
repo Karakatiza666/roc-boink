@@ -167,6 +167,9 @@ const Ctx = struct {
     npm: ?*pkgfilem.Store = null,
     /// The templates that compile are of a package with templates (GM1).
     in_package: bool = false,
+    /// `roc` and the app directory, for the download of a URL package that is not in roc's
+    /// cache (`templatePackages`); null: nothing is downloaded.
+    fetch: ?struct { roc: []const u8, app_dir: []const u8 } = null,
     /// `web` is that of `Build.roc`.
     web_known: bool = false,
     /// The module and source name of the next `compileText`, when not its file's (RT3).
@@ -1081,9 +1084,11 @@ const Stage = struct {
     pkgs: []const Stage = &.{},
 };
 
-/// A package of the app header by a relative path whose directory holds `.boink` files
-/// (GM1): boink copies it like the app, and the app copy names the package's copy.
-const LocalPkg = struct { key: []const u8, path: []const u8, dir: []const u8 };
+/// A package of the app header, by a relative path or a URL, whose directory holds `.boink`
+/// files (GM1): boink copies it like the app, and the app copy names the package's copy.
+/// `path` is the header's string, `dir` the package's files (a URL package: in roc's cache),
+/// `main` the file that its header entry means.
+const TemplatePkg = struct { key: []const u8, path: []const u8, dir: []const u8, main: []const u8 };
 
 /// How deep local packages with templates may nest (a package that names a package ...).
 const max_pkg_depth = 8;
@@ -1098,37 +1103,157 @@ const PkgAt = struct {
     chain: []const []const u8,
 };
 
-/// The local packages with templates of an app or package header (not the platform; no URL).
-fn templatePackages(ctx: *Ctx, app_dir: []const u8, app_src: []const u8) ![]const LocalPkg {
-    var out: std.ArrayList(LocalPkg) = .empty;
-    const h = headerRecord(app_src) orelse return out.items;
+/// One `key: "value"` of an app or package header; `at` is the offset of the value.
+const HeaderEntry = struct { key: []const u8, value: []const u8, at: usize, platform: bool };
+
+/// The string entries of an app or package header.
+fn headerEntries(a: std.mem.Allocator, src: []const u8) ![]const HeaderEntry {
+    var out: std.ArrayList(HeaderEntry) = .empty;
+    const h = headerRecord(src) orelse return out.items;
     var p = h[0];
-    while (std.mem.indexOfScalarPos(u8, app_src, p, '"')) |q0| {
+    while (std.mem.indexOfScalarPos(u8, src, p, '"')) |q0| {
         if (q0 >= h[1]) break;
-        const q1 = std.mem.indexOfScalarPos(u8, app_src, q0 + 1, '"') orelse break;
+        const q1 = std.mem.indexOfScalarPos(u8, src, q0 + 1, '"') orelse break;
         p = q1 + 1;
-        const path = app_src[q0 + 1 .. q1];
-        const before = std.mem.trimEnd(u8, app_src[h[0]..q0], " \t");
-        if (std.mem.endsWith(u8, before, "platform")) continue;
+        var before = std.mem.trimEnd(u8, src[h[0]..q0], " \t");
+        const platform = std.mem.endsWith(u8, before, "platform");
+        if (platform) before = std.mem.trimEnd(u8, before[0 .. before.len - "platform".len], " \t");
         if (!std.mem.endsWith(u8, before, ":")) continue;
         const kb = std.mem.trimEnd(u8, before[0 .. before.len - 1], " \t");
         var k0 = kb.len;
         while (k0 > 0 and isIdent(kb[k0 - 1])) k0 -= 1;
         const key = kb[k0..];
         if (key.len == 0) continue;
-        if (std.mem.indexOf(u8, path, "://") != null or std.fs.path.isAbsolute(path) or !std.mem.endsWith(u8, path, ".roc")) continue;
-        const dir = try std.fs.path.join(ctx.a, &.{ app_dir, std.fs.path.dirname(path) orelse "." });
+        try out.append(a, .{ .key = key, .value = src[q0 + 1 .. q1], .at = q0, .platform = platform });
+    }
+    return out.items;
+}
+
+/// The directory of the URL package `url` in roc's package cache, downloaded first when
+/// `ctx.fetch` allows it; null when it is not there (roc then says why).
+fn urlPackageDir(ctx: *Ctx, url: []const u8) !?[]const u8 {
+    if (ctx.fetch) |f| return switch (try stagem.cached(ctx.a, ctx.io, ctx.env, f.roc, f.app_dir, url, .package)) {
+        .dir => |d| d,
+        .none, .fail => null,
+    };
+    const hash = stagem.urlHash(url) orelse return null;
+    return stagem.cacheDir(ctx.a, ctx.env, hash);
+}
+
+/// The packages with templates of an app or package header (not the platform).
+fn templatePackages(ctx: *Ctx, app_dir: []const u8, app_src: []const u8) ![]const TemplatePkg {
+    var out: std.ArrayList(TemplatePkg) = .empty;
+    for (try headerEntries(ctx.a, app_src)) |e| {
+        if (e.platform) continue;
+        const url = stagem.isUrl(e.value);
+        if (!url and (std.fs.path.isAbsolute(e.value) or !std.mem.endsWith(u8, e.value, ".roc"))) continue;
+        const dir = if (url)
+            try urlPackageDir(ctx, e.value) orelse continue
+        else
+            try std.fs.path.join(ctx.a, &.{ app_dir, std.fs.path.dirname(e.value) orelse "." });
         var d = Io.Dir.cwd().openDir(ctx.io, dir, .{ .iterate = true }) catch continue;
         defer d.close(ctx.io);
         var it = d.iterate();
-        while (try it.next(ctx.io)) |e| {
-            if (e.kind == .file and std.mem.endsWith(u8, e.name, ".boink")) {
-                try out.append(ctx.a, .{ .key = key, .path = path, .dir = dir });
+        while (try it.next(ctx.io)) |f| {
+            if (f.kind == .file and std.mem.endsWith(u8, f.name, ".boink")) {
+                const main_file = if (url) "main.roc" else std.fs.path.basename(e.value);
+                try out.append(ctx.a, .{ .key = e.key, .path = e.value, .dir = dir, .main = main_file });
                 break;
             }
         }
     }
     return out.items;
+}
+
+const PkgCheck = struct { found: bool = false, failed: bool = false };
+
+/// Before roc runs, over the app's packages with templates and theirs: CORE MISMATCH (a
+/// package names another `core` than the app) and PACKAGE BOINK (a package is for a later
+/// boink, a warning).
+fn checkPackages(ctx: *Ctx, app_dir: []const u8, app_src: []const u8) !PkgCheck {
+    var result: PkgCheck = .{};
+    const app_core = for (try headerEntries(ctx.a, app_src)) |e| {
+        if (std.mem.eql(u8, e.key, "core")) break e.value;
+    } else null;
+    var todo: std.ArrayList(struct { dir: []const u8, src: []const u8 }) = .empty;
+    try todo.append(ctx.a, .{ .dir = app_dir, .src = app_src });
+    var seen: std.StringHashMapUnmanaged(void) = .empty;
+    while (todo.pop()) |t| for (try templatePackages(ctx, t.dir, t.src)) |pk| {
+        result.found = true;
+        if ((try seen.getOrPut(ctx.a, pk.dir)).found_existing) continue;
+        const main_path = try std.fs.path.join(ctx.a, &.{ pk.dir, pk.main });
+        const src = Io.Dir.cwd().readFileAlloc(ctx.io, main_path, ctx.a, .limited(16 << 20)) catch continue;
+        try todo.append(ctx.a, .{ .dir = pk.dir, .src = src });
+        try checkPackageBoink(ctx, pk);
+        const want = app_core orelse continue;
+        for (try headerEntries(ctx.a, src)) |e| {
+            if (!std.mem.eql(u8, e.key, "core") or try sameCore(ctx, app_dir, want, pk.dir, e.value)) continue;
+            var d: diagm.Diag = .{ .gpa = ctx.a, .file = main_path, .src = src };
+            switch (d.report(e.at, "CORE MISMATCH", "the package `{s}` names core `{s}`, the app names `{s}`: two cores give type errors. Use one release.", .{ pk.key, e.value, want })) {
+                error.Reported => {},
+                error.OutOfMemory => return error.OutOfMemory,
+            }
+            try ctx.err.appendSlice(ctx.a, d.out.items);
+            result.failed = true;
+        }
+    };
+    return result;
+}
+
+/// The `core` of the app and of a package are one: the same URL, or paths to one file.
+fn sameCore(ctx: *Ctx, app_dir: []const u8, app_core: []const u8, pkg_dir: []const u8, pkg_core: []const u8) !bool {
+    if (stagem.isUrl(app_core) or stagem.isUrl(pkg_core)) return std.mem.eql(u8, app_core, pkg_core);
+    const cwd = try std.process.currentPathAlloc(ctx.io, ctx.a);
+    const app_abs = try std.fs.path.resolveAlloc(ctx.a, &.{ cwd, app_dir, app_core });
+    const pkg_abs = try std.fs.path.resolveAlloc(ctx.a, &.{ cwd, pkg_dir, pkg_core });
+    return std.mem.eql(u8, app_abs, pkg_abs);
+}
+
+/// PACKAGE BOINK: the package's `package.toml` asks for a later boink than this one.
+fn checkPackageBoink(ctx: *Ctx, pk: TemplatePkg) !void {
+    const path = try std.fs.path.join(ctx.a, &.{ pk.dir, "package.toml" });
+    const toml = Io.Dir.cwd().readFileAlloc(ctx.io, path, ctx.a, .limited(1 << 16)) catch return;
+    const min = minBoink(toml) orelse return;
+    const wanted = std.SemanticVersion.parse(min.version) catch return;
+    // A build of boink without a release version ("dev") is never older.
+    const own = std.SemanticVersion.parse(gen.version) catch return;
+    if (own.order(wanted) != .lt) return;
+    var d: diagm.Diag = .{ .gpa = ctx.a, .file = path, .src = toml };
+    try d.warn(min.at, "PACKAGE BOINK", "the package `{s}` is for boink {s} or later; this is boink {s}.", .{ pk.key, min.version, gen.version });
+    try ctx.err.appendSlice(ctx.a, d.out.items);
+}
+
+/// The top-level key `boink = "<version>"` of a package.toml, with the offset of its line.
+/// Lines of multi-line strings and of tables are not it.
+fn minBoink(toml: []const u8) ?struct { version: []const u8, at: usize } {
+    var lines = std.mem.splitScalar(u8, toml, '\n');
+    var quote: ?[]const u8 = null;
+    while (lines.next()) |line| {
+        if (quote) |q| {
+            if (std.mem.indexOf(u8, line, q) != null) quote = null;
+            continue;
+        }
+        const t = std.mem.trim(u8, line, " \t\r");
+        if (std.mem.startsWith(u8, t, "[")) return null;
+        for ([_][]const u8{ "'''", "\"\"\"" }) |q| {
+            if (std.mem.count(u8, t, q) == 1) quote = q;
+        }
+        if (!std.mem.startsWith(u8, t, "boink")) continue;
+        var rest = std.mem.trimStart(u8, t["boink".len..], " \t");
+        if (!std.mem.startsWith(u8, rest, "=")) continue;
+        rest = std.mem.trimStart(u8, rest[1..], " \t");
+        if (rest.len < 2 or (rest[0] != '"' and rest[0] != '\'')) return null;
+        const end = std.mem.indexOfScalarPos(u8, rest, 1, rest[0]) orelse return null;
+        return .{ .version = rest[1..end], .at = @intFromPtr(line.ptr) - @intFromPtr(toml.ptr) };
+    }
+    return null;
+}
+
+test "minBoink: the top-level key, not a line of a multi-line string or of a table" {
+    try std.testing.expectEqualStrings("0.0.11", minBoink("description = \"x\"\nboink = \"0.0.11\" # later\n").?.version);
+    try std.testing.expect(minBoink("examples = '''\nboink = \"9.0.0\"\n'''\n") == null);
+    try std.testing.expect(minBoink("[x]\nboink = \"9.0.0\"\n") == null);
+    try std.testing.expect(minBoink("boinks = \"9.0.0\"\n") == null);
 }
 
 /// `--dev-keep` (only `boink dev` passes it): dev mode level 3 in the copy
@@ -2179,9 +2304,11 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
             },
         }
     }
-    const pkgs = if (Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20))) |app_src| (try templatePackages(ctx, app_dir, app_src)).len > 0 else |_| false;
+    ctx.fetch = .{ .roc = roc, .app_dir = app_dir };
+    const packages: PkgCheck = if (Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20))) |app_src| try checkPackages(ctx, app_dir, app_src) else |_| .{};
+    if (packages.failed) return 1;
     const has_routes = (try routesm.readDisk(ctx.a, ctx.io, app_dir)) != null;
-    if (boinks.items.len == 0 and claimed.len == 0 and !virtuals and !dev_keep and !pkgs and !has_routes) {
+    if (boinks.items.len == 0 and claimed.len == 0 and !virtuals and !dev_keep and !packages.found and !has_routes) {
         // No templates: plain roc, with the terminal.
         ctx.made = true;
         if (keyed) try rebuild.forget(ctx.a, ctx.io, output);
@@ -3057,7 +3184,7 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
         const name_copy = try ctx.a.dupe(u8, e.name);
         const src = try src_dir.readFileAlloc(io, e.name, ctx.a, .limited(64 << 20));
         var text = try deepenBy(ctx.a, src, prefix);
-        // The local packages with templates of a header (GM1): each into `pkg/<key>/` of
+        // The packages with templates of a header (GM1): each into `pkg/<key>/` of
         // this copy, compiled with this build's target, and the header names that copy.
         for (try templatePackages(ctx, app_dir, src)) |pk| {
             const pk_abs = try std.fs.path.resolveAlloc(ctx.a, &.{ st.cwd, pk.dir });
@@ -3096,8 +3223,9 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
                 .chain = try std.mem.concat(ctx.a, []const u8, &.{ chain, &.{pk_abs} }),
             }) orelse return null;
             try pkg_stages.append(ctx.a, child);
-            const from = try std.fmt.allocPrint(ctx.a, "\"{s}{s}\"", .{ prefix, pk.path });
-            const to = try std.fmt.allocPrint(ctx.a, "\"pkg/{s}/{s}\"", .{ pk.key, std.fs.path.basename(pk.path) });
+            // `deepenBy` left a URL as written.
+            const from = try std.fmt.allocPrint(ctx.a, "\"{s}{s}\"", .{ if (stagem.isUrl(pk.path)) "" else prefix, pk.path });
+            const to = try std.fmt.allocPrint(ctx.a, "\"pkg/{s}/{s}\"", .{ pk.key, pk.main });
             text = try std.mem.replaceOwned(u8, ctx.a, text, from, to);
         }
         types +%= hashTypes(text);
