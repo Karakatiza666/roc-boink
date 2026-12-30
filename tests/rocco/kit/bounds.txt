@@ -5,6 +5,8 @@ none 0 0 0
 # `Kit.loop` holds the spec without the lists of its `Game.Spec`, which the kit has in a box.
 dots 0 0 0
 cove 0 0 0
+# A frame with more records than those before it.
+dots_full 0 0 0
 # A turn of the game's own that names its spec: the compiler makes the three lists (stores,
 # phases, huds) again in each turn.
 dots_arrival 3 328 176

@@ -569,7 +569,7 @@ Kit(w, a, ev, c) := {
 			}),
 			library: Library.new({ ..Library.defaults, sheets: 0 }),
 			art: ShowArt.make(no_handles, Draw.no_handles),
-			enc: Encoder.new({}),
+			enc: Encoder.with_capacity(record_room),
 			devices: List.with_capacity(256),
 			events: List.with_capacity(1024),
 			status: Loading(0),
@@ -1144,6 +1144,10 @@ picture! = |io, spec, (screen, config, parts)| {
 	RoccoAssets.join!(io, branches_of, book_key)?
 	made_ground!(screen, config, parts, spec)
 }
+
+# The room for the records of a frame, in bytes. A frame with `max_steps` steps writes the most.
+record_room : U64
+record_room = 16384
 
 made_objects! : Kit.Spec(w, a, ev, c), (RoccoGpu.Screen(Kit(w, a, ev, c)), Stage.Config, Stage.Parts) => Try({}, Str)
 made_objects! = |spec, (screen, config, parts)|

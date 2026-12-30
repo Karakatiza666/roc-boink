@@ -4,8 +4,8 @@ app [Model, main] {
 	cpu: "../../../.tmp/rocconstein/packages/phys-cpu/main.roc",
 	debug: "../../../.tmp/rocconstein/packages/debug/main.roc",
 	draw: "../../../.tmp/rocconstein/packages/draw/main.roc",
-	gltf: "../../../.tmp/rocconstein/packages/gltf/main.roc",
 	game: "../../../.tmp/rocconstein/packages/game/main.roc",
+	gltf: "../../../.tmp/rocconstein/packages/gltf/main.roc",
 	input: "../../../.tmp/rocconstein/packages/input/main.roc",
 	math: "../../../.tmp/rocconstein/packages/math/main.roc",
 	pf: platform "../../copies/platform/main.roc",
@@ -19,6 +19,7 @@ app [Model, main] {
 	text: "../../../.tmp/rocconstein/packages/text/main.roc",
 }
 
+import core.Encoder
 import core.Frame
 import core.Lens
 import debug.Debug
@@ -39,6 +40,7 @@ import Vale
 # | Case | A turn |
 # | --- | --- |
 # | dots | the loop of `Kit.loop` with the 2D game, and an entity that dies and one that comes |
+# | dots_full | `dots`, and from the 9th turn on `passes` writes 12 kB of records, as after a late frame |
 # | dots_debug | `dots` with a debug panel that is closed |
 # | cove | the same with the 3D game: physics, models, sound, rumble |
 # | dots_arrival, cove_arrival | an arrival turn with a step |
@@ -110,6 +112,31 @@ dots : Case
 dots = |m, fixed, now| {
 	mail = m.mail
 	next = Frame.run(dots_loop, m, { fixed, events: [], readbacks: [], mail }).model
+	{ ..next, now }
+}
+
+# The host makes 14 turns of 16 ms for each size and counts from the 7th.
+full_loop : Frame.Loop(Model)
+full_loop = Kit.loop(full_spec, "dots", Lens.new(|m| m.dots, |m, f| { ..m, dots: f(m.dots) }))
+
+full_spec : Kit.Spec(Dots.W, Dots.Act, Dots.Ev, Dots.Cue)
+full_spec = {
+	canvas: "board",
+	picture: Dots.spec.picture,
+	keys: Dots.spec.keys,
+	game: Dots.spec.game,
+	start: Dots.spec.start,
+	show: Dots.spec.show,
+	passes: |w, pen, eye, _| (w, if (eye.frame.now_ns // 16000000 % 14 >= 9) zeros(pen, 3000) else pen),
+}
+
+zeros : Encoder, U64 -> Encoder
+zeros = |pen, n| if (n == 0) pen else zeros(pen.u32(0), n - 1)
+
+dots_full : Case
+dots_full = |m, fixed, now| {
+	mail = m.mail
+	next = Frame.run(full_loop, m, { fixed, events: [], readbacks: [], mail }).model
 	{ ..next, now }
 }
 
