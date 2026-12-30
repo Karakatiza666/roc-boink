@@ -28,7 +28,8 @@ pub struct View {
     pub law_on: bool,
     /// The `every` subscriptions: (block, index) -> (period, next time).
     pub every: HashMap<(u64, u32), (Duration, Instant)>,
-    /// The `media` subscriptions (docs/COLOR_SCHEME_DESIGN.md 6.3): (block, index) -> state.
+    /// The `media` subscriptions (docs/COLOR_SCHEME_DESIGN.md 6.3) and the `status` ones
+    /// (`<boink:status>`): (block, index) -> state.
     pub media: HashMap<(u64, u32), Media>,
     /// The order of the next `media` SUB, so that mount values go out in op order.
     media_seq: u64,
@@ -75,25 +76,29 @@ pub fn due_frames(frame: &[Frame], now: u64) -> Vec<((u64, u32), u64)> {
     frame.iter().filter(|f| f.at < now).map(|f| (f.key, f.seq)).collect()
 }
 
-/// A `media` subscription: its feature, its keywords (the last is the default), the last
-/// keyword sent to it (None until its mount value went out) and its place in op order.
+/// A `media` or `status` subscription: its feature (`status`: `focused` or `visible`), its
+/// keywords (the last is the default; `status` has none), the last value sent to it (None
+/// until its mount value went out) and its place in op order.
 pub struct Media {
+    /// `media` or `status`: the kind of its fires.
+    pub kind: &'static str,
     pub feature: String,
     pub values: Vec<String>,
     pub sent: Option<String>,
     pub seq: u64,
 }
 
-/// A `media` SUB or UNSUB: a SUB is a new subscription with nothing sent yet, also when
+/// A `media` or `status` SUB or UNSUB: a SUB is a new subscription with nothing sent yet, also when
 /// the same (block, index) was removed in the same update (no stale value).
 fn media_op(media: &mut HashMap<(u64, u32), Media>, seq: &mut u64, op: &Op) {
     match op {
-        Op::Sub { block, index, kind, arg } if kind == "media" => {
+        Op::Sub { block, index, kind, arg } if kind == "media" || kind == "status" => {
+            let kind = if kind == "status" { "status" } else { "media" };
             let mut parts = arg.split('\n');
             let feature = parts.next().unwrap_or("").to_string();
             let values: Vec<String> = parts.map(str::to_string).collect();
             *seq += 1;
-            media.insert((*block, *index), Media { feature, values, sent: None, seq: *seq });
+            media.insert((*block, *index), Media { kind, feature, values, sent: None, seq: *seq });
         }
         Op::Unsub { block, index } => {
             media.remove(&(*block, *index));
@@ -323,6 +328,14 @@ mod tests {
         assert_eq!((e.feature.as_str(), e.values.clone(), e.sent.clone(), e.seq), ("prefers-color-scheme", vec!["dark".to_string(), "light".to_string()], None, 3));
         media_op(&mut m, &mut seq, &Op::Unsub { block: 3, index: 0 });
         assert!(m.is_empty());
+    }
+
+    #[test]
+    fn status_sub_keeps_its_kind() {
+        let (mut m, mut seq) = (HashMap::new(), 0);
+        media_op(&mut m, &mut seq, &Op::Sub { block: 1, index: 0, kind: "status".into(), arg: "visible".into() });
+        let e = &m[&(1, 0)];
+        assert_eq!((e.kind, e.feature.as_str(), e.values.len()), ("status", "visible", 0));
     }
 
     fn fsub(block: u64) -> Op {

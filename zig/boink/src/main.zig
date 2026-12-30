@@ -66,6 +66,7 @@ const npmm = @import("npm.zig");
 const pkgfilem = @import("pkgfile.zig");
 const sitem = @import("site.zig");
 const portsm = @import("ports.zig");
+const jsfxm = @import("jsfx.zig");
 const jsfilem = @import("jsfile.zig");
 const exportm = @import("export.zig");
 const rebuild = @import("rebuild.zig");
@@ -2240,7 +2241,7 @@ fn writeDevSite(ctx: *Ctx, dir: []const u8, plan: SitePlan) !u8 {
     for (made.files) |f| {
         if (std.mem.eql(u8, f.path, "index.html") or std.mem.eql(u8, f.path, "_boink/boot.js") or sitem.isIcon(f.path) or std.mem.startsWith(u8, f.path, sitem.dev_js_dir ++ "/")) {
             const path = try std.fs.path.join(ctx.a, &.{ site, f.path });
-            // A component of a package is in `_boink/js/<key>/`.
+            // A component of a package is in `_boink/js/<key>/`, an effect module in `_boink/js/fx/`.
             try cwd.createDirPath(ctx.io, std.fs.path.dirname(path).?);
             try cwd.writeFile(ctx.io, .{ .sub_path = path, .data = f.data });
         }
@@ -2355,6 +2356,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     const app = pass.items[app_at.?];
     const app_dir = std.fs.path.dirname(app) orelse ".";
     setApp(ctx, app);
+    if (try jsEffectsWithNoJs(ctx, sub, app, app_dir)) return 1;
     // `build` of a web app (`boink dev` too) makes the app that the browser runs; `check` and
     // `test` compile the whole template, and a server is an app of another platform.
     if (std.mem.eql(u8, sub, "build")) if (Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20))) |app_src| {
@@ -2470,7 +2472,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
         try argv.appendSlice(ctx.a, pass.items);
         try argv.appendSlice(ctx.a, tail);
         const code = try spawnInherit(ctx, argv.items);
-        if (std.mem.eql(u8, sub, "check") and (code == 0 or code == 2) and !try checkPorts(ctx, app, app_dir)) return 1;
+        if (std.mem.eql(u8, sub, "check") and (code == 0 or code == 2) and !try checkAppJs(ctx, app, app_dir)) return 1;
         return code;
     }
 
@@ -2539,7 +2541,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     // The mistake of a NEAR NAME is silent, so `boink check` fails (docs/SCRIPT_MODULE_DESIGN.md
     // 3.4); `build` and `dev` go on.
     if (std.mem.eql(u8, sub, "check") and code == 0 and ctx.near_name) return 2;
-    if (std.mem.eql(u8, sub, "check") and (code == 0 or code == 2) and !try checkPorts(ctx, app, app_dir)) return 1;
+    if (std.mem.eql(u8, sub, "check") and (code == 0 or code == 2) and !try checkAppJs(ctx, app, app_dir)) return 1;
     if (std.mem.eql(u8, sub, "check") and (code == 0 or code == 2) and ctx.js_files.items.len > 0 and try bundlem.hasTool(ctx.a, ctx.io, app_dir, ctx.build_npm)) {
         const b = try bundlem.run(ctx.a, ctx.io, .{ .app_dir = app_dir, .name = std.fs.path.stem(app), .files = ctx.js_files.items, .mode = .check, .npm = ctx.build_npm });
         try Io.File.stderr().writeStreamingAll(ctx.io, b.messages);
@@ -2559,16 +2561,40 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     return spawnInherit(ctx, run_argv.items);
 }
 
-/// `boink check` of a web app with `ports.js` (ports.zig): tells its messages, and adds it to the
-/// files that esbuild checks when it imports something. False: it has an error.
-fn checkPorts(ctx: *Ctx, app: []const u8, app_dir: []const u8) !bool {
+/// `boink check` of a web app with `ports.js` (ports.zig) or JS effects (jsfx.zig): tells their
+/// messages, and adds the files to those that esbuild checks when they import something. False:
+/// there is an error.
+fn checkAppJs(ctx: *Ctx, app: []const u8, app_dir: []const u8) !bool {
     const app_src = Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20)) catch return true;
     if (!sitem.isWeb(app_src)) return true;
-    const ports = try portsm.find(ctx.a, ctx.io, app_dir) orelse return true;
-    if (try jsfilem.needsBundle(ctx.a, ports.file, ports.text)) try ctx.js_files.append(ctx.a, ports.file);
-    const said = try portsm.check(ctx.a, ctx.io, app_dir, ctx.web.path, ports);
+    var errors: u32 = 0;
+    if (try portsm.find(ctx.a, ctx.io, app_dir)) |ports| {
+        try addJsFile(ctx, ports.file, ports.text);
+        const said = try portsm.check(ctx.a, ctx.io, app_dir, ctx.web.path, ports);
+        try Io.File.stderr().writeStreamingAll(ctx.io, said.text);
+        errors += said.errors;
+    }
+    const effects = try jsfxm.check(ctx.a, ctx.io, app_dir, ctx.web.path);
+    for (effects.modules) |x| try addJsFile(ctx, x.file, x.text);
+    try Io.File.stderr().writeStreamingAll(ctx.io, effects.text);
+    return errors + effects.errors == 0;
+}
+
+/// esbuild checks `file` when it imports something.
+fn addJsFile(ctx: *Ctx, file: []const u8, text: []const u8) !void {
+    if (try jsfilem.needsBundle(ctx.a, file, text)) try ctx.js_files.append(ctx.a, file);
+}
+
+/// JS EFFECT PLATFORM (jsfx.zig) for a `build` or `check` of an app of a platform with no JS.
+/// True after a message.
+fn jsEffectsWithNoJs(ctx: *Ctx, sub: []const u8, app: []const u8, app_dir: []const u8) !bool {
+    if (!std.mem.eql(u8, sub, "build") and !std.mem.eql(u8, sub, "check")) return false;
+    const app_src = Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20)) catch return false;
+    const target = ctx.target orelse schemam.forApp(app_src);
+    if (target == &schemam.html) return false;
+    const said = try jsfxm.platformCheck(ctx.a, ctx.io, app_dir, std.fs.path.basename(app), ctx.web.path, target.name);
     try Io.File.stderr().writeStreamingAll(ctx.io, said.text);
-    return said.errors == 0;
+    return said.errors > 0;
 }
 
 /// Files from the disk for the type walk (typewalk.zig `Loader`).
@@ -4725,6 +4751,7 @@ test {
     _ = @import("sitemap.zig");
     _ = @import("site.zig");
     _ = @import("ports.zig");
+    _ = @import("jsfx.zig");
     _ = @import("hosts.zig");
     _ = @import("urlscheme.zig");
     _ = @import("pkgfile.zig");

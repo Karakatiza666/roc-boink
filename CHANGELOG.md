@@ -5,6 +5,14 @@
 - New template element `<boink:region on={|r| ...} />` on macOS and the web: the `Region` of the user, at mount and on each change of the settings. Blitz refuses it.
 - macOS and the web now report the region to `Region.current!`. The web gets the add-on `region.js`, only in a site of an app that uses `Region`. [Region formats](site/content/boink/region.md).
 - The Linux test host has three regions (`en_US`, `de_DE`, `ja_JP`) and the spec step `(host-event "region" "de_DE")`.
+### Web: `ports.js` before `init!`, and warnings in dev and check builds
+
+- The runtime takes the handlers of `ports.js` (mount option `ports`) before `init!`, so a `port_send!` in `init!` arrives. The default export runs once, after the app has mounted. A function export also answers `Await.port_call!`.
+- `boink dev` and `boink build --check` (mount option `warn`) print a console warning for a port value with no handler, and for `focus!`, `focus_last!`, `show_modal!`, `close_modal!` and `scroll_to!` with nothing to act on. [Ports](site/content/web/boink-port.md).
+### Blitz: keys, clicks outside, files and window facts
+
+- Blitz runs `<boink:key event="shortcut">`, the `|outside` handlers, and `<boink:status of="focused|visible">`.
+- `Io.random_bytes!`, the digest of a part of a picked file, and `Http.file_body` and `file_part_body` (the Blitz host refused `file_body` before). The media kinds (160 to 179) answer "not on Blitz". [Blitz keyboard](site/content/blitz/keyboard.md), [Blitz system](site/content/blitz/system.md).
 
 ### Web: shortcuts, clicks outside, window paths, status and media queries
 
@@ -16,7 +24,16 @@
 ### Core API: Files
 
 - New core `Files`: folders (`pick_folder!`, `list!`, `file_in!`, `folder_in!`, `write_in!`, `delete_in!`, `make_folder_in!`), access over launches (`remember!`, `recall!`, `forget!`), app files (`make!`), `reveal!`, `preview!` and `open!` (kinds 183 to 185 and 190 to 198), and the data of a paste (`Files.pasted`). A path that could leave its folder is `Denied`. Every host answers `NotHere` until its engine has these calls (later steps). [Folders and files](site/content/boink/files.md).
+### JS components: events
+- macOS: folders (also with no symbolic link that leads out), `remember!`, `recall!`, `forget!` and `make!` work, with a security-scoped bookmark for each token. `reveal!`, `preview!` and `open!` answer `NotHere` for now. New example `examples/macos/photo_folder`.
 
+- A function component takes handlers: `on<name>={|v| ...}` or `{|v, ctx| ...}` runs when the file calls `send({ name: v })`. A name has a bind or a handler, not both (`COMPONENT EVENT`). Before, `on<event>` on a function component was an error. [JavaScript components](site/content/web/javascript-components.md#events-of-a-function-component).
+
+### JS effects: build check and site
+
+- `boink check` and `boink build` check each `Js.call` and `Js.events` against the `.js` or `.ts` file beside the Roc module: `JS EFFECT NAME`, `FILE`, `EXPORT`, and the warnings `DEFAULT` and `BUILTIN` (`// boink-allow:`). [JavaScript effects](site/content/web/javascript-effects.md#the-build-check).
+- A web site has the effect files in `_boink/fx/` and the boot option `fx` when the app calls one.
+- A build or check for Blitz, DVUI, macOS, Android or iOS of an app that imports an effect module fails with `JS EFFECT PLATFORM`.
 ### Core API: grants
 
 - New core `Grant` and an optional `grants` field in `App`: the services that an app may use (`Grant.http`, `files`, `paths`, `clipboard`, `notifications`, `open_urls`, `open_files`, `processes`, `tcp`, `sqlite`, `env`, `print`, `microphone`, `camera`, `js`). `Grant.check` finds a list that is not valid, and `Grant.guard` limits a host call to the list: a call without its grant answers `not granted: Grant.NAME`. An app without `grants` can do everything, as before. [Grants](site/content/boink/grants.md).
@@ -29,6 +46,7 @@
 - New core `Sqlite`: `open!`, `exec!`, `query!` with typed rows, `each!` by pages, `transaction!`, `migrate!` and `close!` (kinds 220 to 226). Every host answers `NotHere` until its engine has SQLite (later steps). [SQLite](site/content/boink/sqlite.md).
 - `boink build` and `boink bundle` stop when an app with `grants` uses a service without its grant. A web build stops when the app uses `Sqlite`, `Tcp`, `Process` or `Files.remember!`, which the web does not have.
 - `boink bundle` checks `sandbox` of `MacBundle` against the grants: a needed entitlement that is not listed is an error, and a listed one that no grant needs is a warning. `Grant.processes` with `sandbox` is an error.
+- DVUI has `Sqlite`: the SQLite amalgamation is compiled into the desktop hosts (on macOS the system library is used). `AppData` files are in the data folder of the app. The simulation of specs answers `NotHere`.
 
 ### Core API: Os and Process
 
@@ -51,10 +69,20 @@
 - The error JS MISSING: a template of a package imports a module that is no file of the package, at the import line.
 - The error NPM DEP: a component file of a package imports an npm package that the app did not install.
 - A template can use a component template of a package by its tag: `import charts.Bars`, then `<Bars />`. Before, boink also imported a template `Bars` beside it and stopped with NAME TAKEN.
+
+### boink test on macOS
+
+- `boink test --host=macos` runs the specs of a macOS app: on x86_64 Linux on the Linux test host, on an arm64 Mac on the Swift test host. It runs apps on the macOS platform of a Boink checkout. [Test an app](docs/GUIDE.md#test-an-app).
+
 ### boink test on Blitz and DVUI
 
 - `boink test --host=blitz` and `--host=dvui` run the specs on the spec drivers of those platforms, with no window. A spec with no `(app ...)` of the host's kind tests the app under test. [Test an app](docs/GUIDE.md#test-an-app).
 - Fixed: `boink build` of a DVUI template app that uses core `GpuDevice` waited for ever for its own stage lock.
+### macOS: SQLite
+
+- Core `Sqlite` now works on macOS, with the library of the system. `AppData` databases are in `Application Support`, and a database closes when the task that opened it ends.
+- The Linux test host of the macOS platform runs real SQL (the SQLite amalgamation), so specs test it.
+
 ### macOS: files off the main thread, processes, open, environment
 
 - The engine reads and hashes a picked file, and copies it for `save_copy!`, on a background thread, so a large file no longer stops the window.
@@ -144,6 +172,11 @@
 - macOS: `<switch>` (`bind:checked`), `<stepper>` (`bind:value`, `wraps`) and `step` on `<slider>`.
 - macOS: `<radio>`, `bind:group` on `<radio>` and `<checkbox>`, and `aria-label` on `<vstack>` and `<hstack>`.
 - macOS: `<search-field>` and `<combo-box>`.
+- macOS: `<link>` (a route or a URL), `<meter>` and `<progress spinner>`.
+- macOS: `<group-box>` and `<disclosure>` (`bind:open`).
+- macOS: `<tabs>` and `<tab>` (`bind:value`).
+- macOS: `<date-picker>`, `<time-picker>` and `<color-picker>`, with the value text of the web `input` (`bind:value`).
+- macOS: the text controls follow the input method rule of docs/RECIPES.md. A composition sends no `input`, its commit sends one, and a value that the app writes during a composition shows after a cancel. A shortcut does not match a key of a composition, and Return does not submit then. The macOS runner reads `(ime preedit ...)`, `(ime commit ...)` and `(ime clear-commit ...)`.
 
 ### Fixed
 

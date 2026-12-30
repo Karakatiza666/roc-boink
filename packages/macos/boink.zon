@@ -76,7 +76,16 @@
         .{ .name = "segmented", .attrs = .{ "choices", "values", "value", "enabled", "size", "aria-label", "invalid" }, .doc = "an NSSegmentedControl; `values` (with `bind:value`) is the list of the field's values, one for each choice" },
         .{ .name = "image", .attrs = .{ "symbol", "color", "text-style", "scale", "aria-label" }, .doc = "an NSImageView of an SF Symbol" },
         .{ .name = "asset-image", .attrs = .{ "asset", "aria-label", "scaling" }, .doc = "an image of the app's assets" },
-        .{ .name = "progress", .attrs = .{ "max", "value", "indeterminate", "size", "aria-label" }, .doc = "an NSProgressIndicator bar" },
+        .{ .name = "progress", .attrs = .{ "max", "value", "indeterminate", "spinner", "size", "aria-label" }, .doc = "an NSProgressIndicator bar; `spinner` (no value): a spinning ring, determinate with a `value`" },
+        .{ .name = "group-box", .attrs = .{ "title", "padding" }, .doc = "an NSBox with a title around one child" },
+        .{ .name = "disclosure", .attrs = .{ "title", "open" }, .doc = "a disclosure triangle with its title, then its one child, shown while open; sends toggle" },
+        .{ .name = "tabs", .attrs = .{ "value", "aria-label" }, .doc = "an NSTabView; `value` is the title of the selected tab, else the first tab shows; sends change" },
+        .{ .name = "tab", .attrs = .{"title"}, .doc = "one page of `<tabs>`: its title and one child" },
+        .{ .name = "date-picker", .attrs = .{ "value", "min", "max", "look", "enabled", "size", "aria-label", "invalid" }, .doc = "an NSDatePicker of a calendar date, `YYYY-MM-DD`; sends change" },
+        .{ .name = "time-picker", .attrs = .{ "value", "min", "max", "seconds", "enabled", "size", "aria-label", "invalid" }, .doc = "an NSDatePicker of a time of day, `HH:MM` (`seconds`: `HH:MM:SS`); sends change" },
+        .{ .name = "color-picker", .attrs = .{ "value", "alpha", "enabled", "aria-label", "invalid" }, .doc = "an NSColorWell, `#rrggbb` (`alpha`: `#rrggbbaa`); sends change" },
+        .{ .name = "link", .attrs = .{ "href", "enabled", "aria-label" }, .doc = "a borderless NSButton that reads as a link, titled by its text; an `href` from `/` pushes a route, another one opens with the system; sends click" },
+        .{ .name = "meter", .attrs = .{ "min", "max", "value", "low", "high", "optimum", "kind", "editable", "aria-label" }, .doc = "an NSLevelIndicator; `editable` (`Rating` only) sends change" },
         .{ .name = "shortcut", .attrs = .{"keys"}, .doc = "window shortcuts (C4): keys, onkey; no view" },
         .{ .name = "divider", .doc = "an NSBox separator" },
         .{ .name = "spacer", .doc = "empty space that grows" },
@@ -105,6 +114,10 @@
     // MS-N1: where the elements go (docs/BOINK_SCHEMA.md 30).
     .nest = .{
         .{ .tag = "window", .parents = .{}, .doc = "A window is a top-level element of the app, not a view in a window." },
+        // A `<tab>` is a page of a `<tabs>`, and `<tabs>` holds only pages (NSTabView has no
+        // other child).
+        .{ .tag = "tab", .parents = .{"tabs"}, .doc = "A tab is a page of a `<tabs>`." },
+        .{ .tag = "tabs", .kids = .{"tab"}, .doc = "Each child of a `<tabs>` is a `<tab>`." },
     },
     // The frame: every element (upstream `frame_attrs`).
     .attributes = .{ "width", "height", "squeeze", "id", "tooltip" },
@@ -122,10 +135,14 @@
         .{ .tag = "stepper", .attr = "value" },
         .{ .tag = "dropdown", .attr = "value" },
         .{ .tag = "segmented", .attr = "value" },
+        .{ .tag = "tabs", .attr = "value" },
+        .{ .tag = "date-picker", .attr = "value" },
+        .{ .tag = "time-picker", .attr = "value" },
+        .{ .tag = "color-picker", .attr = "value" },
     },
     // `on<event>`: the events that the host sends (upstream docs/architecture.adoc, "the
     // host"); `key` is the shortcut event of C4.
-    .events = .{ "click", "input", "change", "blur", "submit", "select", "hover", "key", "shader", "files", "pointerdown", "pointerup", "pointermove", "pointercancel", "auxclick", "contextmenu", "wheel", "lock", "close", "activate", "state" },
+    .events = .{ "click", "input", "change", "blur", "submit", "select", "hover", "key", "shader", "files", "pointerdown", "pointerup", "pointermove", "pointercancel", "auxclick", "contextmenu", "wheel", "lock", "close", "activate", "state", "toggle" },
     // EV5 (G1): on a value control the event that is its value change has no handler: the
     // error VALUE EVENT. AppKit sends `click` only from a button's action; the other controls
     // send `input` or `change`, so an `onclick` on them compiles and never runs.
@@ -137,6 +154,9 @@
         .{ .tag = "switch", .events = .{"click"}, .doc = "`onclick` on a `<switch>` is never sent (AppKit sends `click` only from a button): it sends `change`. Read the value with `bind:checked` or `onchange={|v| ...}`; a click handler on the row around it runs after the change." },
         .{ .tag = "dropdown", .events = .{"click"}, .doc = "`onclick` on a `<dropdown>` is never sent (AppKit sends `click` only from a button): it sends `change`. Read the value with `bind:value` or `onchange={|v| ...}`; a click handler on the row around it runs after the change." },
         .{ .tag = "segmented", .events = .{"click"}, .doc = "`onclick` on a `<segmented>` is never sent (AppKit sends `click` only from a button): it sends `change`. Read the value with `bind:value` or `onchange={|v| ...}`; a click handler on the row around it runs after the change." },
+        .{ .tag = "date-picker", .events = .{"click"}, .doc = "`onclick` on a `<date-picker>` is never sent (AppKit sends `click` only from a button): it sends `change`. Read the value with `bind:value` or `onchange={|v| ...}`; a click handler on the row around it runs after the change." },
+        .{ .tag = "time-picker", .events = .{"click"}, .doc = "`onclick` on a `<time-picker>` is never sent (AppKit sends `click` only from a button): it sends `change`. Read the value with `bind:value` or `onchange={|v| ...}`; a click handler on the row around it runs after the change." },
+        .{ .tag = "color-picker", .events = .{"click"}, .doc = "`onclick` on a `<color-picker>` is never sent (AppKit sends `click` only from a button): it sends `change`. Read the value with `bind:value` or `onchange={|v| ...}`; a click handler on the row around it runs after the change." },
         .{ .tag = "text-field", .events = .{"click"}, .doc = "`onclick` on a `<text-field>` is never sent (AppKit sends `click` only from a button): it sends `input`. Read the value with `bind:value` or `oninput={|v| ...}`; a click handler on the row around it runs after the change." },
         .{ .tag = "search-field", .events = .{"click"}, .doc = "`onclick` on a `<search-field>` is never sent (AppKit sends `click` only from a button): it sends `input`. Read the value with `bind:value` or `oninput={|v| ...}`; a click handler on the row around it runs after the change." },
         .{ .tag = "combo-box", .events = .{"click"}, .doc = "`onclick` on a `<combo-box>` is never sent (AppKit sends `click` only from a button): it sends `input`. Read the value with `bind:value` or `oninput={|v| ...}`; a click handler on the row around it runs after the change." },
@@ -292,6 +312,12 @@
             .doc = "the window's state at its mount, then each change by the user: `Normal`, `Minimized`, `Zoomed`, `FullScreen`",
         },
         .{
+            .events = .{"toggle"},
+            .value = "{ev} == \"true\"",
+            .value_type = "Bool",
+            .doc = "true when a disclosure opens, false when it closes",
+        },
+        .{
             .events = .{"lock"},
             .value = "{ev} == \"true\"",
             .value_type = "Bool",
@@ -305,6 +331,10 @@
         .{ .name = "value", .tag = "text-area", .hole = 12, .event = "input", .doc = "two-way: the text and an input handler" },
         .{ .name = "value", .tag = "search-field", .hole = 12, .event = "input", .doc = "two-way: the text and an input handler" },
         .{ .name = "value", .tag = "combo-box", .hole = 12, .event = "input", .doc = "two-way: the text (typed or picked) and an input handler" },
+        .{ .name = "value", .tag = "tabs", .hole = 12, .event = "change", .doc = "two-way: the selected title and a change handler" },
+        .{ .name = "value", .tag = "date-picker", .hole = 12, .event = "change", .doc = "two-way: the value text and a change handler" },
+        .{ .name = "value", .tag = "time-picker", .hole = 12, .event = "change", .doc = "two-way: the value text and a change handler" },
+        .{ .name = "value", .tag = "color-picker", .hole = 12, .event = "change", .doc = "two-way: the value text and a change handler" },
         // FM11 (docs/BOINK_SCHEMA.md 28): the slider binds a number of any type (`Bind.value`
         // keeps the old value on a text the type cannot read, so the old reset to 0 is gone); a
         // dropdown or segmented control binds its title (`Str`), or, with `values={list}` beside
@@ -321,6 +351,7 @@
         .{ .name = "value", .tag = "segmented", .types = .{ .entry, .list }, .refuse = "`bind:value` of a `{type}` field on a `<segmented>`: it picks one choice. Bind a `Str` (the title), or a field of the type of `values={...}`." },
         .{ .name = "checked", .tag = "checkbox", .hole = 11, .value = "if ({value}) \"true\" else \"false\"", .event = "change", .decode = "{ev} == \"true\"", .doc = "two-way: checked (Bool) and a change handler" },
         .{ .name = "checked", .tag = "switch", .hole = 11, .value = "if ({value}) \"true\" else \"false\"", .event = "change", .decode = "{ev} == \"true\"", .doc = "two-way: on (Bool) and a change handler" },
+        .{ .name = "open", .tag = "disclosure", .hole = 11, .value = "if ({value}) \"true\" else \"false\"", .event = "toggle", .decode = "{ev} == \"true\"", .doc = "two-way: open (Bool) and a toggle handler" },
         // `bind:group`, as html's (docs/BOINK_SCHEMA.md 16.9): a radio writes its `value`; a
         // checkbox adds or drops it from a list.
         .{ .name = "group", .tag = "radio", .hole = 11, .prop = "checked", .attr = "value", .value = "if ({value} == {attr}) \"true\" else \"false\"", .event = "change", .decode = "{attr}", .doc = "radio group: checked when the path equals the value; a change sets the path to the value" },
@@ -346,6 +377,9 @@
             .{ .tag = "slider" },
             .{ .tag = "stepper" },
             .{ .tag = "switch" },
+            .{ .tag = "date-picker" },
+            .{ .tag = "time-picker" },
+            .{ .tag = "color-picker" },
         },
         .container = "form",
         // FM9: the field's `max_len` hint, as the limit of the typing (the empty text is none).
@@ -547,6 +581,26 @@
         .{ .name = "max", .value = "I64.to_str({value})", .doc = "I64" },
         .{ .name = "step", .value = "I64.to_str({value})", .doc = "I64: the step between two values" },
         .{ .name = "wraps", .words = .{""}, .doc = "no value: past `max` the stepper goes to `min`" },
+        // A meter's numbers are fractions, as html's: these win over the whole numbers above.
+        .{ .name = "min", .tag = "meter", .value = "F64.to_str({value})", .doc = "F64" },
+        .{ .name = "max", .tag = "meter", .value = "F64.to_str({value})", .doc = "F64" },
+        .{ .name = "value", .tag = "meter", .value = "F64.to_str({value})", .doc = "F64: the level" },
+        .{ .name = "low", .tag = "meter", .value = "F64.to_str({value})", .doc = "F64: below it is low" },
+        .{ .name = "high", .tag = "meter", .value = "F64.to_str({value})", .doc = "F64: above it is high" },
+        .{ .name = "optimum", .tag = "meter", .value = "F64.to_str({value})", .doc = "F64: the best level; it decides which end of `low` and `high` is bad" },
+        .{ .name = "kind", .value = "Mac.meter_kind_word({value})", .module = "macos.Mac", .words = .{ "continuous", "discrete", "rating", "relevancy" }, .doc = "Mac.MeterKind: Continuous, Discrete, Rating, Relevancy" },
+        .{ .name = "editable", .words = .{""}, .doc = "no value: the user sets the level" },
+        .{ .name = "spinner", .words = .{""}, .doc = "no value: a spinning ring" },
+        .{ .name = "open", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool: the disclosure is open" },
+        // The bounds of a date or time picker are value texts, not the whole numbers above.
+        .{ .name = "min", .tag = "date-picker", .doc = "Str: `YYYY-MM-DD`" },
+        .{ .name = "max", .tag = "date-picker", .doc = "Str: `YYYY-MM-DD`" },
+        .{ .name = "min", .tag = "time-picker", .doc = "Str: `HH:MM` or `HH:MM:SS`" },
+        .{ .name = "max", .tag = "time-picker", .doc = "Str: `HH:MM` or `HH:MM:SS`" },
+        .{ .name = "look", .value = "Mac.date_look_word({value})", .module = "macos.Mac", .words = .{ "field", "calendar" }, .doc = "Mac.DateLook: Field, Calendar" },
+        .{ .name = "seconds", .words = .{""}, .doc = "no value: the time has seconds" },
+        .{ .name = "alpha", .words = .{""}, .doc = "no value: the colour has an alpha" },
+        .{ .name = "href", .doc = "a path from `/` (a route) or a URL" },
         .{ .name = "choices", .value = "Mac.choices_word({value})", .module = "macos.Mac", .doc = "List(Str): the titles" },
         .{ .name = "scale", .value = "Mac.symbol_scale_word({value})", .module = "macos.Mac", .words = .{ "small", "medium", "large" }, .doc = "Mac.SymbolScale: Small, Medium, Large" },
         .{ .name = "scaling", .value = "Mac.image_scaling_word({value})", .module = "macos.Mac", .words = .{ "fit", "fill", "stretch", "original" }, .doc = "Mac.ImageScaling: Fit, Fill, Stretch, Original" },

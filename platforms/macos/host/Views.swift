@@ -268,11 +268,25 @@ extension Host {
         case "ui-asset-image":
             view = Picture()  // Assets.swift
         case "ui-progress":
-            let bar = NSProgressIndicator()
-            bar.style = .bar
-            bar.isIndeterminate = false
-            bar.minValue = 0
-            view = bar
+            view = makeProgress(n)  // Groups.swift
+        case "ui-date-picker":
+            view = makePicker(showsDate: true)  // Pickers.swift
+        case "ui-time-picker":
+            view = makePicker(showsDate: false)
+        case "ui-color-picker":
+            view = makeColorPicker()
+        case "ui-tabs":
+            view = makeTabs()
+        case "ui-tab":
+            view = TabPage()
+        case "ui-group-box":
+            view = GroupBox()
+        case "ui-disclosure":
+            view = makeDisclosure(n)
+        case "ui-link":
+            view = makeLink()
+        case "ui-meter":
+            view = makeMeter()
         case "ui-shortcut":
             // Only its key handler matters; a hidden view takes no room in a stack.
             view = NSView()
@@ -356,6 +370,10 @@ extension Host {
         }
         // Switches, steppers and a slider's `step` (Choices.swift).
         if applyChoiceAttr(n, name, value) { return }
+        // Date, time and color pickers (Pickers.swift).
+        if applyPickerAttr(n, name, value) { return }
+        // Links, meters and spinners (Groups.swift).
+        if applyGroupAttr(n, name, value) { return }
         // A `secure={Bool}` field is a container (Fields.swift): the frame is the container's,
         // every other attribute is the field's in it.
         let view = ["width", "height", "squeeze"].contains(name) ? n.view : n.control
@@ -469,6 +487,8 @@ extension Host {
             bar.controlSize = Host.controlSize(value ?? "regular")
         // Text area
         case (let scroll as NSScrollView, "value") where n.name == "ui-text-area":
+            // A value written while an input method composes waits (TextEditing.swift).
+            if holdsValue(of: n) { break }
             if let text = scroll.documentView as? NSTextView, text.string != (value ?? "") { text.string = value ?? "" }
         case (let scroll as NSScrollView, "design") where n.name == "ui-text-area":
             let size = NSFont.systemFontSize
@@ -508,6 +528,7 @@ extension Host {
             control.cell?.setAccessibilityLabel(Host.accessibleName(value))  // the cell's name (ax-mutant)
         // Controls
         case (let field as NSTextField, "value"):
+            if holdsValue(of: n) { break }
             if field.stringValue != (value ?? "") { appkitCount("stringValue"); field.stringValue = value ?? "" }
         case (let field as NSTextField, "placeholder"):
             field.placeholderString = value
@@ -550,6 +571,8 @@ extension Host {
             control.controlSize = size
             if !(control is NSSlider) { control.font = .systemFont(ofSize: NSFont.systemFontSize(for: size)) }
         case (let control as NSControl, "enabled"):
+            // A field that goes disabled commits its composition first.
+            if value == "false" { commitComposition(of: n) }
             switch value ?? "true" {
             case "true": control.isEnabled = true
             case "false": control.isEnabled = false
@@ -1061,6 +1084,7 @@ extension Host {
         for child in n.children where child.name != nil && child.name != Host.windowName {
             if layoutPass(child, &unsettled) { any = true }
         }
+        if let tabs = n.view as? TabsView { fitTabs(tabs, n) }
         if let stack = n.view as? NSStackView, (n.attrs["distribution"] ?? "gravity") == "gravity" {
             // A child that fills along the stack (a spacer, or a `fill`
             // width in a horizontal stack, height in a vertical one) takes
@@ -1091,6 +1115,18 @@ extension Host {
         case let overlay as Overlay:
             let kids = owner.children.filter { $0.name != nil }
             overlay.hold(kids.first.flatMap(shownView), kids.dropFirst().first.flatMap(shownView))
+        case let tabs as TabsView:
+            let pages = owner.children.compactMap { kid -> (title: String, view: NSView)? in
+                guard kid.name == "ui-tab", let view = shownView(kid) else { return nil }
+                return (kid.attrs["title"] ?? "", view)
+            }
+            tabs.show(pages, selected: owner.attrs["value"])
+        case let box as GroupBox:
+            box.hold(owner.children.first { $0.name != nil }.flatMap(shownView))
+        case let disclosure as DisclosureView:
+            disclosure.hold(owner.children.first { $0.name != nil }.flatMap(shownView))
+        case let link as LinkButton:
+            link.show(owner.textContent)
         case let button as NSButton where owner.name == "ui-button" || owner.name == "ui-file-button" || owner.name == "ui-radio":
             button.title = owner.textContent
             setTitleDisplay(button, owner.attrs["title-display"] ?? "visible")
@@ -1200,18 +1236,28 @@ extension Host {
     }
 
     /// A text field stops editing (Return, Tab, a click elsewhere): its `blur` (FM11).
+    /// A text field stops editing (Return, Tab, a click elsewhere): a composition under way
+    /// ends with the text AppKit kept, then the field's `blur` (FM11).
     func controlTextDidEndEditing(_ note: Notification) {
         guard let field = note.object as? NSTextField, let n = byView[ObjectIdentifier(field)] else { return }
+        endComposition(of: n)
         dispatch("blur", at: n)
     }
 
+    /// A change of a field's text: its `input`, but not while an input method composes
+    /// (TextEditing.swift).
     func controlTextDidChange(_ note: Notification) {
         guard let field = note.object as? NSTextField, let n = byView[ObjectIdentifier(field)] else { return }
-        (field as? SearchField)?.reported = field.stringValue
-        dispatch("input", at: n, text: field.stringValue)
+        let editor = note.userInfo?["NSFieldEditor"] as? NSTextView ?? field.currentEditor() as? NSTextView
+        textChanged(at: n, in: editor) { text in
+            (field as? SearchField)?.reported = text
+            dispatch("input", at: n, text: text)
+        }
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        // A key of a composition is the input method's: Return does not submit then.
+        if textView.hasMarkedText() { return false }
         guard selector == #selector(NSResponder.insertNewline(_:)), let n = byView[ObjectIdentifier(control)] else { return false }
         // A search field's Return is its own `submit`, not its form's.
         if n.name == Host.elementName("search-field") {
@@ -1234,12 +1280,13 @@ extension Host: NSTextViewDelegate {
     /// left alone when the engine echoes the same text back.
     func textDidEndEditing(_ note: Notification) {
         guard let text = note.object as? NSTextView, let n = byView[ObjectIdentifier(text)] else { return }
+        endComposition(of: n)
         dispatch("blur", at: n)
     }
 
     func textDidChange(_ note: Notification) {
         guard let text = note.object as? NSTextView, let n = byView[ObjectIdentifier(text)] else { return }
-        dispatch("input", at: n, text: text.string)
+        textChanged(at: n, in: text) { dispatch("input", at: n, text: $0) }
     }
 }
 

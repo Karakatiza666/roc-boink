@@ -1,9 +1,10 @@
 // The browser and device APIs of the web platform in headless Chromium, on the site of
-// examples/web_apis: node web_apis.mjs <case|all> <the site directory> <port>. Run by
-// scripts/web-apis.sh. Exit 1 on a failed check.
+// examples/web_apis: node web_apis.mjs <case|all> <the site of the check build> <port> [<the site of
+// the release build>, on the next port]. Run by scripts/web-apis.sh. Exit 1 on a failed check.
 //
 // A case is a function of `cases` below. `open(options)` gives a page of the app in a new browser
-// context (options: `permissions`, `init` a script that runs before the page's own); `is` checks
+// context (options: `permissions`, `init` a script that runs before the page's own, `release` for
+// the release build); `is` checks
 // until a probe gives the value. An error on the console that a case did not take fails it.
 import http from 'node:http';
 import { createHash } from 'node:crypto';
@@ -12,11 +13,11 @@ import path from 'node:path';
 import { browserEnv } from '../../scripts/browser-env.mjs';
 
 const { chromium } = await import(process.env.PW);
-const [wanted, dist, port] = process.argv.slice(2);
+const [wanted, dist, port, releaseDist] = process.argv.slice(2);
 const mime = { '.js': 'text/javascript', '.wasm': 'application/wasm', '.html': 'text/html; charset=utf-8', '.css': 'text/css' };
 // The bodies that the app sent to POST /upload.
 const uploads = [];
-const server = http.createServer((req, res) => {
+const serve = (dir) => http.createServer((req, res) => {
   const p = new URL(req.url, 'http://x').pathname;
   if (req.method === 'POST' && p === '/upload') {
     const chunks = [];
@@ -27,7 +28,7 @@ const server = http.createServer((req, res) => {
     });
     return;
   }
-  const file = path.join(dist, p === '/' ? 'index.html' : p);
+  const file = path.join(dir, p === '/' ? 'index.html' : p);
   try {
     const body = readFileSync(file);
     res.writeHead(200, { 'content-type': mime[path.extname(file)] ?? 'text/plain' }).end(body);
@@ -35,8 +36,15 @@ const server = http.createServer((req, res) => {
     res.writeHead(404).end();
   }
 });
-await new Promise((done) => server.listen(Number(port), '127.0.0.1', done));
-const origin = `http://127.0.0.1:${port}`;
+const servers = [];
+async function listen(dir, port) {
+  const server = serve(dir);
+  servers.push(server);
+  await new Promise((done) => server.listen(port, '127.0.0.1', done));
+  return `http://127.0.0.1:${port}`;
+}
+const origin = await listen(dist, Number(port));
+const releaseOrigin = releaseDist && (await listen(releaseDist, Number(port) + 1));
 const browser = await chromium.launch({ env: browserEnv(), args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
 
 let fails = 0;
@@ -44,14 +52,14 @@ let name = '';
 const contexts = [];
 const errors = [];
 
-async function open({ permissions = [], init } = {}) {
+async function open({ permissions = [], init, release } = {}) {
   const context = await browser.newContext({ permissions });
   contexts.push(context);
   if (init) await context.addInitScript(init);
   const page = await context.newPage();
   page.on('pageerror', (e) => errors.push(`page: ${e.message}`));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
-  await page.goto(origin);
+  await page.goto(release ? releaseOrigin : origin);
   return page;
 }
 
@@ -304,6 +312,56 @@ const cases = {
     await is('and a task reads them', text(page, '#asked-region'), 'de_DE 1.234.567');
   },
 
+  async 'ports-init'() {
+    const page = await open();
+    const sent = (name) => () => page.evaluate((name) => document.body.dataset[name], name);
+    await is('a value that `init!` sends reaches ports.js', sent('ready'), 'sent by init!');
+    await is('the default export runs once, after the mount', text(page, '#greeted'), 'from ports.js, run 1');
+    await page.click('#echo');
+    await is('a handler sends to ports.js', sent('echo'), 'from a handler');
+    await page.click('#double');
+    await is('a function export answers a port call', text(page, '#doubled'), '42');
+    // The page's own handlers win, also on the instance after a restart.
+    await page.evaluate(() => {
+      window.app.onPort('echo', (v) => (window.own = v));
+      window.app.onPort('ready', (v) => (window.again = v));
+    });
+    await page.click('#echo');
+    await is('`onPort` replaces a handler of ports.js', () => page.evaluate(() => window.own), 'from a handler');
+    await page.click('#crash');
+    await is('the app restarts and `init!` sends again', () => page.evaluate(() => window.again), 'sent by init!');
+    await is('the default export does not run again', text(page, '#greeted'), '');
+  },
+
+  async warn() {
+    const misses = async (release) => {
+      const page = await open({ release });
+      const warnings = [];
+      page.on('console', (m) => m.type() === 'warning' && m.text().startsWith('boink:') && warnings.push(m.text()));
+      for (const button of await page.locator('.misses').all()) {
+        await button.click();
+        await button.click();
+      }
+      // The focus moves in a task of its own, after the effects of the clicks before.
+      await page.click('#focus-found');
+      await is('a selector that matches works', () => page.evaluate(() => document.activeElement.id), 'target');
+      return warnings;
+    };
+    const dev = await misses(false);
+    await is('a dev or check build warns once for each call and selector', () => dev, [
+      'boink: focus!: no element matches "nowhere"',
+      'boink: focus_last!: no element matches ".nowhere"',
+      'boink: show_modal!: no element matches ".no-dialog"',
+      'boink: show_modal!: not a <dialog>: "#not-dialog"',
+      'boink: close_modal!: no element matches ".no-dialog"',
+      'boink: scroll_to!: no element matches ".no-list"',
+      'boink: scroll_to!: no lazy list in "#not-dialog"',
+      'boink: port "nobody" has no handler: add export function nobody to ports.js',
+    ]);
+    const released = await misses(true);
+    await is('a release build prints nothing', () => released, []);
+  },
+
   async upload() {
     const empty = await open();
     uploads.length = 0;
@@ -348,5 +406,5 @@ for (name of names) {
   for (const context of contexts.splice(0)) await context.close();
 }
 await browser.close();
-server.close();
+for (const server of servers) server.close();
 process.exit(fails ? 1 : 0);

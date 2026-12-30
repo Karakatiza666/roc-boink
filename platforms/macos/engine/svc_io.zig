@@ -31,8 +31,8 @@ const gpa = engine.heap;
 extern fn boink_host_work_wake() void;
 
 /// A task waiting for a completion: a job's, or the `ready` of a spawned child's pump.
-/// `job`: the job to cancel when the task goes (0: a child's wait).
-const Wait = struct { task: TaskId, seq: u32, job: u64 = 0, done: ?*completion.Completion = null };
+/// `job`: the job to cancel when the task goes (0: none). `child`: a wait for a child process.
+const Wait = struct { task: TaskId, seq: u32, job: u64 = 0, child: bool = false, done: ?*completion.Completion = null };
 var waits: std.ArrayList(Wait) = .empty;
 var queue: completion.Queue = undefined;
 var pool: Pool = undefined;
@@ -142,6 +142,36 @@ pub fn waitReply(ms: u64) u32 {
     }
 }
 
+// ---------------------------------------------------------------- waits of other services (SQLite)
+
+/// The queue that `deliver` reads, for a service with threads of its own.
+pub fn completions() *completion.Queue {
+    start();
+    return &queue;
+}
+
+/// Begin a wait of `i` for one completion: send the request with this waiter, then `endWait`.
+/// Null: the task is canceled.
+pub fn beginWait(i: *tasks.Info) ?completion.Waiter {
+    start();
+    const seq = tasks.sched.beginWait() orelse return null;
+    waits.append(gpa, .{ .task = i.id, .seq = seq }) catch oom();
+    return .{ .task = i.id, .seq = seq };
+}
+
+/// Wait for the completion of `waiter`; free it with `destroy`. Null: the task was canceled.
+pub fn endWait(i: *tasks.Info, waiter: completion.Waiter) ?*completion.Completion {
+    const ok = tasks.sched.endWait();
+    const w = takeWait(i.id, waiter.seq) orelse tasks.guard.fatal("tasks: a service wait went missing");
+    if (ok) return w.done;
+    if (w.done) |c| queue.destroy(c);
+    return null;
+}
+
+pub fn destroy(c: *completion.Completion) void {
+    queue.destroy(c);
+}
+
 // ---------------------------------------------------------------- jobs
 
 fn newJob(kind: hostio.pool.Kind, path: []const u8, body: []const u8, max: u64) *Job {
@@ -232,6 +262,17 @@ pub fn diskFile(buf: []u8, name: []const u8, bytes: []const u8) ?[]const u8 {
         .ok => path,
         else => null,
     };
+}
+
+// ---------------------------------------------------------------- folders (kinds 190 to 198)
+
+/// One operation of `hostlib/io/folder.zig` in the folder `root` (`svc_folders.zig`).
+pub fn folder(i: *tasks.Info, op: hostio.folder.Op, root: []const u8, rel: []const u8, body: []const u8) Answer {
+    if (i.canceled) return answer(2, 0, "");
+    const j = newJob(.folder, root, body, 0);
+    j.folder_op = op;
+    if (rel.len > 0) j.src = gpa.dupeSentinel(u8, rel, 0) catch oom();
+    return runWait(i, j);
 }
 
 // ---------------------------------------------------------------- child processes (kinds 50 to 56)
@@ -325,7 +366,7 @@ fn procWait(i: *tasks.Info, kind: u32, id: u64) Answer {
             tasks.note("t{d} p{d} exit {d}", .{ i.serial, id, code });
             return answer(200, @as(u32, @bitCast(code)), "");
         }
-        waits.append(gpa, .{ .task = i.id, .seq = seq }) catch oom();
+        waits.append(gpa, .{ .task = i.id, .seq = seq, .child = true }) catch oom();
         const ok = tasks.sched.endWait();
         const w = takeWait(i.id, seq) orelse tasks.guard.fatal("tasks: a pool wait went missing");
         if (w.done) |c| queue.destroy(c);
@@ -356,5 +397,5 @@ pub fn release(_: *tasks.Task, id: u64) void {
         pr.release();
         break;
     };
-    for (waits.items) |w| if (w.job == 0) tasks.sched.wakeIf(w.task, w.seq);
+    for (waits.items) |w| if (w.child) tasks.sched.wakeIf(w.task, w.seq);
 }

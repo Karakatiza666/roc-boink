@@ -1,0 +1,14 @@
+test "Blitz: shortcuts, a press outside and the window facts"
+ok 1 expect-text test-id "facts" "focused yes, visible yes"
+ok 2 press css "#in" "Primary+k"
+ok 3 press css "#in" "Primary+Shift+P" :code "KeyP"
+ok 4 press css "#in" "x"
+ok 5 press css "#elsewhere" "x"
+ok 6 press css "#elsewhere" "Primary+Shift+k" :code "KeyK"
+ok 7 expect-text test-id "log" "log mod+k mod+shift+p x"
+ok 8 click css "#item"
+ok 9 expect-count css "#menu" 1
+ok 10 click css "#elsewhere"
+ok 11 expect-count css "#menu" 0
+ok 12 expect-law
+passed 12 of 12

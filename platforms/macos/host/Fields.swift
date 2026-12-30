@@ -41,10 +41,11 @@ final class SecureField: NSView {
 
     /// Swap the field's kind. The text, the selection, the first responder and the node's
     /// attributes move to the new field. The old field has no delegate when it goes, so it sends
-    /// no `blur`.
+    /// no `blur`. A composition under way commits first (TextEditing.swift).
     func setSecure(_ secure: Bool, of n: Node, in host: Host) {
         let old = field
         if secure == (old is NSSecureTextField) { return }
+        host.commitComposition(of: n)
         let selection = (old.currentEditor() as? NSTextView)?.selectedRange()
         let text = old.stringValue
         old.delegate = nil
@@ -80,8 +81,8 @@ final class SearchField: NSSearchField {
 
 extension Node {
     /// The view that is the element: the field inside a `SecureField`, the switch of a `SwitchRow`,
-    /// else `view`.
-    var control: NSView? { (view as? SecureField)?.field ?? (view as? SwitchRow)?.toggle ?? view }
+    /// the triangle of a `DisclosureView`, else `view`.
+    var control: NSView? { (view as? SecureField)?.field ?? (view as? SwitchRow)?.toggle ?? (view as? DisclosureView)?.button ?? view }
 }
 
 extension Host {
@@ -116,8 +117,9 @@ extension Host {
     }
 
     /// The text of a search field changed by its clear button (or sent again by its action).
+    /// Not while an input method composes in it: the commit sends the text.
     @objc func searched(_ sender: SearchField) {
-        guard let n = byView[ObjectIdentifier(sender)], sender.stringValue != sender.reported else { return }
+        guard let n = byView[ObjectIdentifier(sender)], composition(of: n) == nil, sender.stringValue != sender.reported else { return }
         sender.reported = sender.stringValue
         dispatch("input", at: n, text: sender.stringValue)
     }

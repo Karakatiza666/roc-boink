@@ -26,7 +26,7 @@ load_notes! = |io| {
 
 | Place | The database |
 |---|---|
-| `AppData(name)` | A file in the folder of the app's data. `name` is a file name, not a path. The file is made when it is missing |
+| `AppData(name)` | A file in the folder of the app's data. `name` is a file name, not a path. The file is made when it is missing. On macOS the folder is `~/Library/Application Support/APP` (in the container of a sandboxed app) |
 | `Picked(id)` | A file that the user picked (`Io.FileInfo.id`) |
 | `Memory` | In memory. It ends with the database |
 
@@ -94,5 +94,5 @@ add_notes! = |io, db, texts|
 | Platform | SQLite |
 |---|---|
 | MacOS | yes, the library of the system |
-| DVUI | yes, built into the app |
+| DVUI | yes, built into the app; not in the headless simulation of specs, where the calls give `NotHere` (add the step `real`) |
 | Web, Blitz, iOS and Android | not yet: the calls give `NotHere` |

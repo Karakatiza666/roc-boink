@@ -13,6 +13,7 @@
 //! - **Picked files** (ST1b; kinds 80 to 82 of `tasks.zig`): `read_at` (`max` bytes from
 //!   `at`), `digest` (the hash named by `body`, by the host's `DigestFn`: no size bound) and
 //!   `copy` (the file `src` written to `path` as `write` does).
+//! - **Folders** (design 0010): `folder` is one operation of `folder.zig` in a picked folder.
 //! - **`run`**: a child process with its stdin from the job's bytes and its stdout and
 //!   stderr captured, bounded by `max` bytes together (more: the child is killed,
 //!   status 8). A cancel kills it: SIGTERM to its process group, SIGKILL after 2 s, then
@@ -34,6 +35,7 @@ const std = @import("std");
 const os = @import("os.zig");
 const sys = os.sys;
 const completion = @import("completion.zig");
+const folder = @import("folder.zig");
 const Waiter = completion.Waiter;
 
 /// The hash named by `alg` of the whole file at `path`, in `out` (the native hosts' store:
@@ -59,7 +61,7 @@ pub const status = struct {
     pub const too_large: u16 = 8;
 };
 
-pub const Kind = enum { read, write, list, delete, mkdir, run, pump, read_at, digest, copy };
+pub const Kind = enum { read, write, list, delete, mkdir, run, pump, read_at, digest, copy, folder };
 
 pub const Job = struct {
     id: u64 = 0,
@@ -78,8 +80,10 @@ pub const Job = struct {
     proc: ?*Proc = null,
     /// `read_at`: the first byte.
     at: u64 = 0,
-    /// `copy`: the file to copy (owned).
+    /// `copy`: the file to copy (owned). `folder`: the path in the folder.
     src: [:0]u8 = @constCast(""),
+    /// `folder`: what to do (`folder.run`; `path` the folder, `body` the bytes).
+    folder_op: folder.Op = .probe,
     /// `copy`: when no file can be made beside `path` (a sandboxed app and the file of a save
     /// panel), write into `path` itself. `path` must not be `src`.
     or_in_place: bool = false,
@@ -260,8 +264,16 @@ pub const Pool = struct {
             .read_at => p.doReadAt(j),
             .digest => p.doDigest(j),
             .copy => p.doWrite(j),
+            .folder => p.doFolder(j),
             .pump => unreachable,
         }
+    }
+
+    fn doFolder(p: *Pool, j: *Job) void {
+        var arena = std.heap.ArenaAllocator.init(p.gpa);
+        defer arena.deinit();
+        const r = folder.run(arena.allocator(), j.folder_op, j.path, j.src, j.body, j.id, &j.cancel);
+        p.finish(j, r.status, r.num, r.text, r.body);
     }
 
     fn errnoFinish(p: *Pool, j: *Job, e: sys.E) void {

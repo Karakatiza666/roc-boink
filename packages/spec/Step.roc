@@ -654,6 +654,7 @@ Step := [
 			(Dvui, s) if !Step.dvui_runs(s) => Ok(Step.not_yet(s, "DVUI"))
 			(Macos, Press({ code, composing, altgraph, .. })) if code != "" or composing or altgraph => Ok("the macOS runner presses a chord at the shortcuts (a declared <shortcut>); :code, :composing and :altgraph are options of the key events of the web, Blitz and spec runners")
 			(Dvui, Press({ chord: k, code, composing, altgraph, .. })) | (DvuiWalk, Press({ chord: k, code, composing, altgraph, .. })) if k.primary or code != "" or composing or altgraph => Ok("the DVUI drivers read a key name only, with no Primary+ and no key option")
+			(Macos, Ime(Enable)) | (Macos, Ime(Disable)) => Ok("a Mac text field always takes the input method: the macOS runner has no ime enable or disable")
 			(Macos, ExpectReact(_)) => Ok("the macOS runner reads no reactivity counters yet (RT1b: native, web, blitz, dvui and dvui-walk)")
 			(Macos, s) if !Step.macos_runs(s) => Ok("the macOS runner does not read it")
 			(DvuiWalk, s) if !Step.dvui_walk_runs(s) => Ok(Step.not_yet(s, "DVUI walk"))
@@ -755,6 +756,8 @@ Step := [
 			ExpectLaw | ExpectCalls(_) | ExpectWrites(_) | ExpectBlocks(_) | ExpectSubs(_) | ExpectTitle(_) | Slide(_, _) | Dump => Bool.True
 			Scroll(_) | ExpectRange(_) | ExpectRows(_, _) | ExpectViews(_) | ExpectAppKit(_) => Bool.True
 			Scheme(_) | Motion(_) | ExpectAnim(_, _) | ExpectLeaving(_) | Screenshot(_) => Bool.True
+			# An input method at the focused field (MC-S9): preedit, commit and clear-commit.
+			Ime(_) => Bool.True
 			StubHttp(_) | StubHttpReject(_) | RunEffect(_) | ExpectPendingEffects(_) => Bool.True
 			Frame(_) | StepSource(_) | ExpectSurfaces(_) | ExpectScene(_, _) => Bool.True
 			WorkerPool(_) | AwaitWork | ExpectWorkers(_) => Bool.True

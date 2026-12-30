@@ -191,6 +191,9 @@ impl fmt::Display for Op {
                 if flags & crate::router::SAMPLES != 0 {
                     write!(f, " samples")?;
                 }
+                if flags & crate::router::OUTSIDE != 0 {
+                    f.write_str(" |outside")?;
+                }
                 if flags & crate::router::LOCK != 0 {
                     write!(f, " lock")?;
                 }

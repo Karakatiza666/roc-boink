@@ -65,13 +65,17 @@ extension StepRun {
         case "slider": return ["slider"]
         case "switch": return ["switch"]
         case "radio": return ["radio"]
-        case "group": return ["vstack", "hstack"]
+        case "group": return ["vstack", "hstack", "group-box"]
         case "spinbutton": return ["stepper"]
         case "combobox": return ["dropdown", "combo-box"]
         case "listbox": return ["dropdown"]
         case "searchbox": return ["search-field"]
-        case "radiogroup", "tablist": return ["segmented"]
+        case "radiogroup": return ["segmented"]
+        case "tablist": return ["segmented", "tabs"]
+        case "tab": return ["tab"]
         case "progressbar": return ["progress"]
+        case "link": return ["link"]
+        case "meter": return ["meter"]
         case "img": return ["image", "asset-image"]
         case "separator": return ["divider"]
         case "list": return ["list"]
@@ -116,8 +120,11 @@ extension StepRun {
     /// (checkbox) and enabled state (not the text area: its NSTextView answers AXEnabled false
     /// while it takes text) come from the element. The node's attributes are only the Linux
     /// test host's model of them. The other tags are read from the node.
-    static let axTags: Set<String> = ["button", "file-button", "checkbox", "switch", "radio", "text-field", "text-area", "search-field", "combo-box", "slider", "stepper", "dropdown", "segmented"]
+    static let axTags: Set<String> = ["button", "file-button", "checkbox", "switch", "radio", "link", "text-field", "text-area", "search-field", "combo-box", "slider", "stepper", "dropdown", "segmented"]
     static let axValueTags: Set<String> = ["text-field", "text-area", "search-field", "combo-box", "slider", "stepper", "dropdown", "segmented"]
+    /// The elements named by their `title`, not by the text of what they hold.
+    static let titledTags: Set<String> = ["group-box", "disclosure", "tab"]
+    static let pickerTags: Set<String> = ["date-picker", "time-picker", "color-picker"]
     static let checkableTags: Set<String> = ["checkbox", "switch", "radio"]
 
     /// The AX roles (as the `ax` tree prints them) of a spec role, for the tags of `axTags`.
@@ -129,6 +136,7 @@ extension StepRun {
         case "slider": return ["slider"]
         case "switch": return ["checkbox", "switch"]
         case "radio": return ["radiobutton"]
+        case "link": return ["link"]
         case "spinbutton": return ["incrementor"]
         case "combobox", "listbox": return ["popupbutton", "combobox"]
         case "searchbox": return ["textfield"]
@@ -168,13 +176,15 @@ extension StepRun {
     }
 
     /// The Linux test host's model of an element's accessible name: its `aria-label`, else its
-    /// text nodes, else its `title`, else an SF Symbol image's symbol (its NSImage description).
+    /// text nodes, else its `title` (first for an element that has a title and holds other
+    /// elements), else an SF Symbol image's symbol (its NSImage description).
     /// An empty `aria-label` is none, and a placeholder is not a name (the `nameOf` twin). For a
     /// tag of `axTags` the spec reads the element instead.
     func accessibleName(_ n: Node) -> String {
         if let name = Host.accessibleName(n.attrs["aria-label"]) { return name }
         // A window's name is its title (NSWindow's AXTitle), not the text of its content.
         if n.name == Host.windowName { return n.attrs["title"] ?? "" }
+        if StepRun.titledTags.contains(StepRun.tag(n)), let title = n.attrs["title"] { return title }
         var out = ""
         var gap = false
         textWords(n, &out, &gap)
@@ -219,7 +229,15 @@ extension StepRun {
 
     func specAll(_ n: Node, _ l: SpecLoc, _ found: inout [Node]) {
         if specMatch(n, l) { found.append(n) }
+        if hidesChildren(n) { return }
         for kid in n.children { specAll(kid, l, &found) }
+    }
+
+    /// Whether what `n` holds is out of sight, so no locator finds it: a closed disclosure, a page of `<tabs>`
+    /// that is not selected.
+    func hidesChildren(_ n: Node) -> Bool {
+        if let tabs = n.parent?.view as? TabsView, StepRun.tag(n) == "tab" { return tabs.selectedTabViewItem?.view !== n.view }
+        return (n.view as? DisclosureView)?.isOpen == false
     }
 
     /// The one element of the locator (with `@N`, the Nth).
@@ -592,6 +610,40 @@ extension StepRun {
             guard let word = StepRun.chordWord(chord) else { throw fail("\"\(chord)\" is not a shortcut of Mac.Key") }
             try pressKey(word)
             return
+        case "ime":
+            // `ime preedit "TEXT" [CURSOR]`, `ime commit "TEXT"`, `ime clear-commit "TEXT"`
+            // (MC-S9): the calls of an input method (NSTextInputClient) on the editor of the
+            // focused field, then a pass of the run loop, in which a cancel ends
+            // (TextEditing.swift). CURSOR counts the bytes of TEXT (UTF-8), as on every runner.
+            guard rest.count >= 2, StepRun.isQuoted(rest[1]) else { throw Stop.bad }
+            guard let editor = host.window.firstResponder as? NSTextView, editor.isEditable else {
+                throw fail("no text field or text area has the focus")
+            }
+            probe.reset()
+            let text = StepRun.unquoted(rest[1])
+            let atMarks = NSRange(location: NSNotFound, length: 0)
+            switch (rest[0], rest.count) {
+            case ("preedit", 2), ("preedit", 3):
+                let bytes = Array(text.utf8)
+                let cursor = rest.count == 3 ? Int(try num(rest[2])) : bytes.count
+                guard cursor <= bytes.count, let head = String(bytes: bytes[..<cursor], encoding: .utf8) else {
+                    throw fail("the cursor \(cursor) is not between two characters of the preedit")
+                }
+                // A composition begins at the caret (the end of a selection), as on the Linux
+                // test host, which has no selection.
+                let replacing = editor.hasMarkedText() ? atMarks : NSRange(location: NSMaxRange(editor.selectedRange()), length: 0)
+                editor.setMarkedText(text, selectedRange: NSRange(location: head.utf16.count, length: 0), replacementRange: replacing)
+                if text.isEmpty { editor.unmarkText() }
+            case ("commit", 2):
+                editor.insertText(text, replacementRange: atMarks)
+            case ("clear-commit", 2):
+                editor.setMarkedText("", selectedRange: NSRange(location: 0, length: 0), replacementRange: atMarks)
+                editor.insertText(text, replacementRange: atMarks)
+            default:
+                throw Stop.bad
+            }
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+            return
         case "expect-appkit":
             // `expect-appkit COUNTER MIN MAX` (step M17): the AppKit work since the last action,
             // and its engine, apply and layout time on stderr (reported, not judged).
@@ -814,7 +866,8 @@ extension StepRun {
             settleFocus()
         case "fill":
             guard args.count == 1 else { throw Stop.bad }
-            try send(n, "input", try text1(args, 0))
+            // A picker tells of a new value with `change`.
+            try send(n, StepRun.pickerTags.contains(StepRun.tag(n)) ? "change" : "input", try text1(args, 0))
         case "select-option":
             guard args.count == 1 else { throw Stop.bad }
             // A combo box's pick is its text too (Fields.swift `comboBoxSelectionDidChange`).

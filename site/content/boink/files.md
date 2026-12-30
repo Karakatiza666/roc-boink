@@ -28,10 +28,10 @@ export! = |io, report| {
 | `Files.file_in!(io, dir, path)` | A handle of a file in the folder |
 | `Files.folder_in!(io, dir, path)` | A folder in the folder |
 | `Files.write_in!(io, dir, path, bytes)` | Writes a file. The write is atomic: a failure or a cancel keeps the old file |
-| `Files.delete_in!(io, dir, path)` | Deletes a file or a folder |
-| `Files.make_folder_in!(io, dir, path)` | Makes a folder |
+| `Files.delete_in!(io, dir, path)` | Deletes a file, a link or an empty folder |
+| `Files.make_folder_in!(io, dir, path)` | Makes a folder and its missing parents |
 
-A `path` is relative to the folder, with `/` between the names. A path with `..`, a leading `/` or a NUL is `Denied`, so the app cannot leave the folder.
+A `path` is relative to the folder, with `/` between the names. A path with `..`, a leading `/` or a NUL is `Denied`. A symbolic link that leads out of the folder is `Denied` too, and `list!` leaves it out. So the app cannot leave the folder.
 
 `Files.folder(id)` gives the folder of a handle, and `Files.id(dir)` gives the handle of a folder.
 
@@ -72,6 +72,7 @@ With [`grants`](/docs/boink/grants), every call needs `Grant.files`.
 
 | Platform | `core.Files` |
 |---|---|
-| MacOS, Web | not yet: the calls give `NotHere` |
+| MacOS | folders (`pick_folder!` to `make_folder_in!`), `remember!`, `recall!`, `forget!` and `make!`. `reveal!`, `preview!` and `open!` give `NotHere` |
+| Web | not yet: the calls give `NotHere` |
 | Blitz and DVUI | no. Use the paths of `pf.File` |
 | iOS and Android | no |

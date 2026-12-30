@@ -1,5 +1,5 @@
-; specs/counter.scm: the counter of `boink new`. `boink test` runs it on the native host, with
-; no browser. The app is the app directory's, so the spec names no app.
+; specs/counter.scm: the counter of `boink new`. `boink test --host=macos` runs it on the test
+; host of the macOS platform. The app is the app directory's, so the spec names no app.
 (test "counter goes up and down"
   (setup)
   (steps

@@ -388,6 +388,8 @@ function restartable(module, options) {
   const ports = new Map();
   const calls = new Map();
   let live = null;
+  // `export default` of ports.js (mount option `ports`): it runs once, for the first instance that is up.
+  let start = options.ports?.default;
   let up, fail;
   const ready = new Promise((ok, no) => ((up = ok), (fail = no)));
   const run = async (opts) => {
@@ -425,6 +427,9 @@ function restartable(module, options) {
       onPortCall: (name, f) => (calls.set(name, f), live?.onPortCall(name, f)),
     });
     up(app);
+    const first = start;
+    start = null;
+    first?.(app);
   };
   run(options);
   return ready;
@@ -433,7 +438,7 @@ function restartable(module, options) {
 // One instance of the app's module. `life`: its restart number `n` and the `limit`, `dead`
 // once it trapped, `trap` (called on a trap), `drop` (set here: what it owns goes), the
 // page's `records` and port handlers (`ports`, `calls`).
-async function boot(module, { wasm, root, addons, pages, title, flags = '', check = false, hydrate = false, storagePrefix = (typeof wasm === 'string' ? new URL(wasm, location).pathname : '') + ':' }, life) {
+async function boot(module, { wasm, root, addons, pages, title, flags = '', check = false, hydrate = false, storagePrefix = (typeof wasm === 'string' ? new URL(wasm, location).pathname : '') + ':', ports: handlers = {}, warn = false }, life) {
   // The wait imports need the instance, so they call `wait` and `ioCall` (below) late.
   const instance = await WebAssembly.instantiate(module, imports(module, (...a) => wait(...a), (...a) => ioCall(...a)));
   const x = instance.exports;
@@ -467,6 +472,13 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
   // Port listeners: name -> Set of "block:index". JS handlers of outgoing ports: name -> function.
   const ports = new Map();
   const outPorts = new Map();
+  // `warn` (dev and check builds): says once that a call or a port found nothing.
+  const told = new Set();
+  const tell = (text) => {
+    if (!warn || told.has(text)) return;
+    told.add(text);
+    console.warn(`boink: ${text}`);
+  };
   // `Ctx.focus!` and `focus_last!` ("first SELECTOR" or "last SELECTOR"): after the
   // update that asked, in a task of its own, so the rest of the key press that asked
   // (keypress, which a browser sends to the element focused by then) does not reach it:
@@ -477,8 +489,10 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
     try {
       all = root.querySelectorAll(v.slice(i + 1));
     } catch {}
-    const el = v.startsWith('last') ? all[all.length - 1] : all[0];
+    const last = v.startsWith('last');
+    const el = last ? all[all.length - 1] : all[0];
     if (el) setTimeout(focusOn, 0, el);
+    else tell(`focus${last ? '_last' : ''}!: no element matches "${v.slice(i + 1)}"`);
   });
   // Add-ons (RT4, EV2): the first use of a port that has one (a subscription, a command) loads it
   // with the page's importer, `await addons[name]()`, and calls `name(sendPort, root)`, which gives
@@ -490,7 +504,9 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
   const site = pages && { root, pages, inLeave, title: (t = own) => ((titles[0][0] = t), showTitle()) };
   const nav = (v) => (nav.f ??= Promise.all([addon('router'), site && typeof pages !== 'string' && addon('pages')]).then(([m, p]) => m.router(sendPort, root, p?.pages(site)))).then((f) => f(v));
   outPorts.set('boink.nav', nav);
-  for (const [name, f] of life.ports) outPorts.set(name, f);
+  // The handlers of ports.js, before `init!` runs; then what the page registered on an instance before this one.
+  const given = Object.entries(handlers).filter(([name, f]) => name !== 'default' && typeof f === 'function');
+  for (const [name, f] of [...given, ...life.ports]) outPorts.set(name, f);
   // Files picked in file inputs, by id. The bytes stay in JS.
   const files = new Map();
   let nextFile = 1;
@@ -929,7 +945,7 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
       const s = find(el);
       const b = v.slice(nl + 1);
       const sp = b.lastIndexOf(' ');
-      if (!s) return;
+      if (!s) return tell(`scroll_to!: ${el ? 'no lazy list in' : 'no element matches'} "${v.slice(0, nl)}"`);
       const arg = b.slice(2, sp);
       let p = b[0] === 'i' ? Number(arg) : x.lazy_find(...two(s.bh), s.si, ...writeStr(arg)) >>> 0;
       if (p !== NONE) goto(s, p, b.slice(sp + 1));
@@ -2365,9 +2381,12 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
     x.drop_reply(t.id);
   }
 
-  function dialog(selector) {
+  // `call`: `show_modal!` or `close_modal!`, for the warning.
+  function dialog(selector, call) {
     const el = document.querySelector(selector);
-    return el && typeof el.showModal === 'function' ? el : null;
+    if (typeof el?.showModal === 'function') return el;
+    tell(`${call}: ${el ? 'not a <dialog>:' : 'no element matches'} "${selector}"`);
+    return null;
   }
 
   // Effects read from the host and not run yet. Reading them also files task effects at
@@ -2421,12 +2440,15 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
         case 8:
           console.log(e.text);
           break;
-        case 12:
-          outPorts.get(e.name)?.(e.value);
+        case 12: {
+          const f = outPorts.get(e.name);
+          if (f) f(e.value);
+          else tell(`port "${e.name}" has no handler: add export function ${e.name} to ports.js`);
           break;
+        }
         case 13: {
           // The view can set `open` first. close() here would send a close event.
-          const d = dialog(e.text);
+          const d = dialog(e.text, 'show_modal!');
           if (d && !d.matches(':modal')) {
             d.open = false;
             d.showModal();
@@ -2434,7 +2456,7 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
           break;
         }
         case 14: {
-          const d = dialog(e.text);
+          const d = dialog(e.text, 'close_modal!');
           // The view can remove `open` first.
           if (d && (d.open ||= d.matches(':modal'))) d.close();
           break;
@@ -2469,7 +2491,7 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
   let pendingTasks = 0;
   const { taskErrors, taskFailures } = life.records;
   // JS handlers of port calls (`Await.port_call!`): name -> function (value) -> string or promise.
-  const portCalls = new Map(life.calls);
+  const portCalls = new Map([...given, ...life.calls]);
 
   // Running tasks: id -> task (`newTask`). A task keeps its scopes (pf.Task, R8): the
   // body scope first, then each open `Task.scope!`; a scope holds its spawned children,

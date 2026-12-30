@@ -155,6 +155,16 @@ if (app === 'cases') {
   await page.click('#late-on');
   await is('the next one starts, and the file loads one time', async () => [await text('#late boink-js div')(), await page.evaluate(() => window.lateLoads)], ['late 3', 1]);
   await says('the promise again', 'Later.js');
+
+  await send('ev', { tick: 3 });
+  await is('a name with a handler runs it with its value', text('#ticked'), '3');
+  await says('and the handler has a `Ctx`', 'tick 3');
+  await send('ev', { small: 7, tick: 4, nobody: 1 });
+  await is('a bind and a handler of one `send`, and a name with neither', async () => [(await text('#model')()).split('|')[1], await text('#ticked')()], ['7', '7']);
+  await says('and the handler runs one time', 'tick 4');
+  await send('ev', { tick: 'no number' });
+  await says('a value of a wrong type runs no handler', 'Page.boink:', 'Echo.js sends `tick`: ');
+  await is('and writes nothing', text('#ticked'), '7');
 }
 
 await is('the render law holds', () => page.evaluate(() => window.app?.law?.fails ?? 0), 0);

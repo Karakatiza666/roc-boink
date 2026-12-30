@@ -352,6 +352,11 @@ void boink_engine_save_done(uint32_t id, uint16_t status, const uint8_t *where, 
  * empty, 5 denied, 3 not here (`text` why). An answer for a call nobody waits for is dropped. */
 void boink_engine_clipboard_done(uint32_t id, uint16_t status, const uint8_t *text, size_t text_len);
 
+/* The later answer of folder call `id` (boink_host_folder returned 0), on the main thread,
+ * outside the engine, as a turn of its own: status 200 and the folder's path, 7 the user
+ * dismissed the panel, 6 it failed (`text` the reason). */
+void boink_engine_folder_done(uint32_t id, uint16_t status, const uint8_t *text, size_t text_len);
+
 /* Dev mode (`boink dev`, engine/dev.zig): on only in a dev build of the app run with
  * BOINK_DEV_STATE set. boink_engine_dev_on gives 1 when it is on (after boink_engine_start).
  * Call boink_engine_dev_poll on the main thread, outside the engine, every 50 ms: 0 nothing,
@@ -441,6 +446,15 @@ const uint8_t *boink_host_region(size_t *len);
  * lock (`id` 0). Called on the main thread, inside the handler's turn: set the state only, and send
  * the `lock` event after the turn. */
 void boink_host_pointer(uint32_t what, uint64_t id);
+
+/* Folders (core Files): `op` 190 asks the user for a folder in a panel, 195 keeps the bookmark of
+ * the path `text` (*out the token), 196 gives the path of the token `text` (*out `MOVED\tPATH`,
+ * MOVED 0 or 1; 7 unknown, 4 gone), 197 drops the token `text` (borrowed for the call). Answer at
+ * once with a status (200; *out and *out_len valid until the next call), or return 0 and answer
+ * later with boink_engine_folder_done(id, ...). Called on the main thread, from a task, on the
+ * main stack. A test build's engine never calls op 190. */
+uint32_t boink_host_folder(uint32_t id, uint32_t op, const uint8_t *text, size_t text_len, const uint8_t **out,
+                           size_t *out_len);
 
 /* The clipboard (core Clipboard: kind 40 reads, Clipboard.text!; kind 41 writes, set_text!): `op` 0
  * reads the plain text, 1 writes `text` (borrowed for the call). Answer at once with a status: 200

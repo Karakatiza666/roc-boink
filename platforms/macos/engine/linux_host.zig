@@ -102,6 +102,8 @@ pub const boink_test_entries = true;
 /// scripts/android-runtime.sh builds this root for Android, which has no GPU path here.
 pub const boink_gpu = !builtin.abi.isAndroid();
 pub const boink_gpu_load = boink_gpu;
+/// The SQLite kinds, on the amalgamation that build.zig compiles into this host.
+pub const boink_sqlite = true;
 /// The frame loop as on macOS: the steps `frame`, `frame-visible`, `frame-state`, `await-frame`.
 pub const boink_frames = boink_gpu;
 /// Zig panics go to `boink_host_fatal`, as in the Swift library.
@@ -246,6 +248,37 @@ export fn boink_host_clipboard(_: u32, op: u32, text: [*]const u8, text_len: usi
     if (!CLIPBOARD_SET) return 7;
     out.* = CLIPBOARD.items.ptr;
     out_len.* = CLIPBOARD.items.len;
+    return 200;
+}
+
+/// Folder panels and bookmarks (kinds 190 and 195 to 197): no panel here, and a folder's
+/// bookmark is its path. The tokens stay until `forget!`, also over a `reload`.
+var BOOKMARKS: std.ArrayList([]const u8) = .empty;
+var BOOKMARK_ANSWER: std.ArrayList(u8) = .empty;
+
+export fn boink_host_folder(_: u32, op: u32, text_ptr: [*]const u8, text_len: usize, out: *?[*]const u8, out_len: *usize) u32 {
+    // A spec picks in the engine (`host-answer "pick-folder"`); without a spec the user
+    // dismisses the panel.
+    if (op == 190) return 7;
+    const text = text_ptr[0..text_len];
+    const known: ?usize = for (BOOKMARKS.items, 0..) |path, n| {
+        if (std.mem.eql(u8, path, text)) break n;
+    } else null;
+    BOOKMARK_ANSWER.clearRetainingCapacity();
+    switch (op) {
+        195 => {
+            if (known == null) BOOKMARKS.append(gpa, gpa.dupe(u8, text) catch oom()) catch oom();
+            BOOKMARK_ANSWER.appendSlice(gpa, text) catch oom();
+        },
+        196 => {
+            if (known == null) return 7;
+            BOOKMARK_ANSWER.print(gpa, "0\t{s}", .{text}) catch oom();
+        },
+        197 => if (known) |n| gpa.free(BOOKMARKS.swapRemove(n)),
+        else => return 3,
+    }
+    out.* = BOOKMARK_ANSWER.items.ptr;
+    out_len.* = BOOKMARK_ANSWER.items.len;
     return 200;
 }
 
@@ -652,6 +685,8 @@ const Sink = struct {
     /// first responder of the Swift host. The caret (bytes) is a text field's.
     focus: [2]u32 = .{ NONE, 0 },
     caret: usize = 0,
+    /// An input method's composition in the focused text field (MC-S9, the `ime` steps).
+    composition: ?Composition = null,
     /// The windowed list row that holds the focus (`focusin` sent, no `focusout` yet;
     /// Lists.swift `focused`).
     focus_row: [2]u32 = .{ NONE, 0 },
@@ -696,6 +731,9 @@ const Sink = struct {
     /// `BOINK_LINUX_MUTANT=lazy-rows` (M11, scripts/spec-macos.sh): the table's row count of a lazy
     /// list is the rows mounted, not `len` (Lists.swift `numberOfRows`); `expect-rows` must fail.
     mutant_lazy_rows: bool = false,
+    /// `BOINK_LINUX_MUTANT=preedit-input` (MC-S9, scripts/spec-macos.sh): a preedit sends `input`
+    /// with the field's text, as `controlTextDidChange` did before the input method rule.
+    mutant_preedit_input: bool = false,
     /// The table of each `list` (Lists.swift `ListBox`), by the list's handle, and the AppKit
     /// table calls and diagnostics counted since the last action (`ak`, by `AK`).
     tables: std.AutoHashMapUnmanaged(u32, Table) = .empty,
@@ -726,6 +764,7 @@ const Sink = struct {
             s.mutant_focus_last = std.mem.eql(u8, m, "focus-last");
             s.mutant_blur = std.mem.eql(u8, m, "blur-silent");
             s.mutant_lazy_rows = std.mem.eql(u8, m, "lazy-rows");
+            s.mutant_preedit_input = std.mem.eql(u8, m, "preedit-input");
             s.mutant_play_reduce = std.mem.eql(u8, m, "play-reduce");
         }
         s.place(0, .{ .kind = ops.PROTO_ELEMENT, .name = "window", .attrs = &.{}, .set = &.{}, .parent = NONE, .tmpl = NONE, .base = 0, .block = NONE, .gen = 0 });
@@ -2000,6 +2039,8 @@ const Sink = struct {
         if (ariaLabel(n)) |name| return name;
         // A window's name is its title (NSWindow's AXTitle), not the text of its content.
         if (std.mem.eql(u8, n.name, "window")) return attrOf(n, "title") orelse "";
+        // An element with a title that holds others is named by the title, not by their text.
+        if (isTitled(n.name)) if (attrOf(n, "title")) |title| return title;
         var out: std.ArrayList(u8) = .empty;
         s.textInto(h, &out);
         if (out.items.len > 0) return out.items;
@@ -2254,6 +2295,8 @@ fn chordWord(chord: []const u8, buf: []u8) ?[]const u8 {
 /// with no Command and no Control key is left to a text field or text area that has the
 /// focus (the text-entry rule, Shortcuts.swift `hearKey`).
 fn hearKey(s: *Sink, word: []const u8) Bad!void {
+    // The keys of a composition are the input method's (Shortcuts.swift `composingKeys`).
+    if (liveComposition(s) != null) return;
     // Escape ends the pointer lock (the key monitor of Shortcuts.swift `hear`).
     if (s.locked[0] != NONE and std.mem.eql(u8, word, "escape")) return endLock(s);
     if (std.mem.indexOf(u8, word, "cmd+") == null and std.mem.indexOf(u8, word, "ctrl+") == null and
@@ -2596,6 +2639,45 @@ fn scrollTo(s: *Sink, text: []const u8) void {
     s.rangeLazy(l, start, start + size);
 }
 
+/// A date, time or color picker: it tells of a new value with `change`, not `input`.
+fn isPicker(name: []const u8) bool {
+    for ([_][]const u8{ "date-picker", "time-picker", "color-picker" }) |p| if (std.mem.eql(u8, name, p)) return true;
+    return false;
+}
+
+/// The elements named by their `title`, not by the text of what they hold.
+fn isTitled(name: []const u8) bool {
+    for ([_][]const u8{ "group-box", "disclosure", "tab" }) |t| if (std.mem.eql(u8, name, t)) return true;
+    return false;
+}
+
+/// Whether what `h` holds is out of sight, so no locator finds it: a closed disclosure, a page of
+/// `<tabs>` that is not selected.
+fn hidesKids(s: *Sink, h: u32) bool {
+    const n = s.node(h);
+    if (std.mem.eql(u8, n.name, "tab")) return selectedTab(s, n.parent) != h;
+    return std.mem.eql(u8, n.name, "disclosure") and !std.mem.eql(u8, Sink.attrOf(n, "open") orelse "false", "true");
+}
+
+/// The tab of `tabs` that shows: the first whose title is the `value`, else the first one.
+fn selectedTab(s: *Sink, tabs: u32) u32 {
+    const value = Sink.attrOf(s.node(tabs), "value");
+    var first: u32 = NONE;
+    for (s.node(tabs).kids.items) |k| {
+        const kid = s.node(k);
+        if (!std.mem.eql(u8, kid.name, "tab")) continue;
+        if (first == NONE) first = k;
+        const title = Sink.attrOf(kid, "title") orelse "";
+        if (value) |v| if (std.mem.eql(u8, title, v)) return k;
+    }
+    return first;
+}
+
+/// The opposite of a disclosure's `open`: what a click on its triangle sends.
+fn toggled(n: *const Node) []const u8 {
+    return if (std.mem.eql(u8, Sink.attrOf(n, "open") orelse "false", "true")) "false" else "true";
+}
+
 /// A one-line text field, which `type`, `fill` and the caret steps edit.
 fn isTextField(name: []const u8) bool {
     for ([_][]const u8{ "text-field", "search-field", "combo-box" }) |f| if (std.mem.eql(u8, name, f)) return true;
@@ -2606,7 +2688,7 @@ fn isTextField(name: []const u8) bool {
 fn focusTarget(n: *const Node) bool {
     if (n.kind != ops.PROTO_ELEMENT) return false;
     const eq = std.mem.eql;
-    if (!(isTextField(n.name) or eq(u8, n.name, "text-area") or eq(u8, n.name, "checkbox") or eq(u8, n.name, "dropdown") or eq(u8, n.name, "segmented") or eq(u8, n.name, "picker") or eq(u8, n.name, "slider") or eq(u8, n.name, "switch") or eq(u8, n.name, "stepper") or eq(u8, n.name, "radio"))) return false;
+    if (!(isTextField(n.name) or eq(u8, n.name, "text-area") or eq(u8, n.name, "checkbox") or eq(u8, n.name, "dropdown") or eq(u8, n.name, "segmented") or eq(u8, n.name, "picker") or eq(u8, n.name, "slider") or eq(u8, n.name, "switch") or eq(u8, n.name, "stepper") or eq(u8, n.name, "radio") or isPicker(n.name))) return false;
     return !eq(u8, Sink.attrOf(n, "enabled") orelse "true", "false");
 }
 
@@ -2688,7 +2770,7 @@ fn ptrDown(s: *Sink, h: u32, o: Ptr) Bad!u32 {
 }
 
 fn isControl(name: []const u8) bool {
-    for ([_][]const u8{ "button", "checkbox", "switch", "radio", "stepper", "slider", "dropdown", "segmented", "picker", "file-button" }) |c| if (std.mem.eql(u8, name, c)) return true;
+    for ([_][]const u8{ "button", "checkbox", "switch", "radio", "stepper", "slider", "dropdown", "segmented", "picker", "file-button", "link", "disclosure", "date-picker", "time-picker", "color-picker" }) |c| if (std.mem.eql(u8, name, c)) return true;
     return false;
 }
 
@@ -2704,7 +2786,8 @@ fn commonAncestor(s: *Sink, a: [2]u32, b: u32) ?[2]u32 {
 }
 
 /// A control's own action at the release: a button's `click` (a form's `submit` for a submit
-/// button), a checkbox's or switch's `change` to the opposite of its state, a radio's `change`.
+/// button), a link's `click` and `href`, a checkbox's or switch's `change` to the opposite of its state, a radio's `change`, a disclosure's
+/// `toggle`.
 fn controlActs(s: *Sink, h: u32, o: Ptr) Bad!u32 {
     const n = s.node(h);
     if (std.mem.eql(u8, n.name, "button")) {
@@ -2718,9 +2801,30 @@ fn controlActs(s: *Sink, h: u32, o: Ptr) Bad!u32 {
         defer gpa.free(w);
         return @intFromBool(try fire(s, h, "click", w));
     }
+    if (std.mem.eql(u8, n.name, "link")) return linkActs(s, h, o);
+    if (std.mem.eql(u8, n.name, "disclosure")) return @intFromBool(try fire(s, h, "toggle", toggled(n)));
     if (std.mem.eql(u8, n.name, "radio")) return @intFromBool(try fire(s, h, "change", "true"));
     if (std.mem.eql(u8, n.name, "checkbox") or std.mem.eql(u8, n.name, "switch")) return @intFromBool(try fire(s, h, "change", if (checked(n)) "false" else "true"));
     return 0;
+}
+
+/// A link's `click`, then its `href`: a path from `/` is a push of the route (Groups.swift
+/// `follow`). Another URL opens with the system, which this host has none of.
+fn linkActs(s: *Sink, h: u32, o: Ptr) Bad!u32 {
+    // The click handler can remove the link: the href is read first.
+    const href = gpa.dupe(u8, Sink.attrOf(s.node(h), "href") orelse "") catch oom();
+    defer gpa.free(href);
+    const w = pointerWire(s, o, 1, 0, if (o.clicks == 0) 1 else o.clicks, 0, false);
+    defer gpa.free(w);
+    var ran: u32 = @intFromBool(try fire(s, h, "click", w));
+    if (std.mem.startsWith(u8, href, "/") and !std.mem.startsWith(u8, href, "//")) {
+        boink_engine_nav_push(href.ptr, href.len);
+        s.calls += boink_engine_test_calls();
+        s.sync();
+        try afterTurn(s);
+        ran += 1;
+    } else if (href.len > 0) ran += 1;
+    return ran;
 }
 
 fn ptrUp(s: *Sink, h: u32, o: Ptr) Bad!u32 {
@@ -2898,6 +3002,8 @@ fn windowedRow(s: *Sink, h: u32) u32 {
 /// engine keeps the focused row mounted (the `pin` of the schema's `window`).
 fn moveFocus(s: *Sink, to: u32) Bad!void {
     const old = s.focus;
+    // The field that loses the focus keeps the composed text (`controlTextDidEndEditing`).
+    if (old[0] != to) try endComposition(s, true);
     try moveFocusTo(s, to);
     // FM11: a text field or text area that stops being the first responder sends `blur`
     // (`controlTextDidEndEditing`, `textDidEndEditing`; Views.swift).
@@ -2932,6 +3038,92 @@ fn moveFocusTo(s: *Sink, to: u32) Bad!void {
     }
     if (alive(s, old) and windowedRow(s, old[0]) == old[0] and s.route(old[0], "focusout") != null) try send(s, old[0], "focusout", "");
     if (alive(s, next) and s.route(next[0], "focusin") != null) try send(s, next[0], "focusin", "");
+}
+
+// ---------------------------------------------------------------------------
+// Input method compositions (MC-S9, TextEditing.swift)
+// ---------------------------------------------------------------------------
+
+/// An input method's composition in the focused text field: the preedit sits at the caret of
+/// the field's text from before. While it is under way the field sends no `input`, and a value
+/// the engine writes is the model's only (the Swift host holds it): the field shows `before`
+/// with the preedit. Its end is one `input` (a commit) or none (a cancel); after it the field
+/// shows the engine's value (`value`), which is the held one when no newer write came.
+const Composition = struct {
+    field: [2]u32,
+    before: []u8,
+    at: usize,
+    preedit: []u8,
+
+    fn deinit(c: *Composition) void {
+        gpa.free(c.before);
+        gpa.free(c.preedit);
+    }
+
+    /// The text the field shows (the caller frees it).
+    fn shown(c: *const Composition) []u8 {
+        return c.with(c.preedit);
+    }
+
+    /// The text from before with `text` at the caret (the caller frees it).
+    fn with(c: *const Composition, text: []const u8) []u8 {
+        return std.mem.concat(gpa, u8, &.{ c.before[0..c.at], text, c.before[c.at..] }) catch oom();
+    }
+};
+
+/// The composition, unless its field went away (the composition goes with it).
+fn liveComposition(s: *Sink) ?*Composition {
+    if (s.composition) |*c| {
+        if (alive(s, c.field)) return c;
+        c.deinit();
+        s.composition = null;
+    }
+    return null;
+}
+
+/// The composition ends: with `commit`, its preedit is the text, sent as one `input`; else
+/// it is canceled, and the field shows the engine's value again.
+fn endComposition(s: *Sink, commit: bool) Bad!void {
+    const c = liveComposition(s) orelse return;
+    var done = c.*;
+    s.composition = null;
+    defer done.deinit();
+    if (!commit) return;
+    const text = done.shown();
+    defer gpa.free(text);
+    s.caret = done.at + done.preedit.len;
+    if (s.route(done.field[0], "input") != null) try send(s, done.field[0], "input", text);
+}
+
+/// `ime preedit "TEXT" [CURSOR]`, `ime commit "TEXT"`, `ime clear-commit "TEXT"`: an input
+/// method at the focused text field. A preedit starts or changes the composition and sends
+/// nothing; an empty one cancels it. A commit (or a cleared preedit and a commit in one pass,
+/// which is one commit) puts TEXT in place of the preedit and sends one `input`. CURSOR, the
+/// caret in the preedit, has no effect here.
+fn imeStep(s: *Sink, rest: []const []const u8) Bad!void {
+    if (rest.len < 2 or !isQuoted(rest[1])) return error.BadStep;
+    const eq = std.mem.eql;
+    const action = rest[0];
+    const text = rest[1][1..];
+    const preedit = eq(u8, action, "preedit");
+    if (rest.len != 2 and !(preedit and rest.len == 3)) return error.BadStep;
+    if (!preedit and !eq(u8, action, "commit") and !eq(u8, action, "clear-commit")) return error.BadStep;
+    if (!alive(s, s.focus) or !takesFocus(s.node(s.focus[0]))) return failf("no text field or text area has the focus", .{});
+    s.resetCounts();
+    if (liveComposition(s) == null) {
+        const value = Sink.attrOf(s.node(s.focus[0]), "value") orelse "";
+        s.composition = .{ .field = s.focus, .before = gpa.dupe(u8, value) catch oom(), .at = @min(s.caret, value.len), .preedit = &.{} };
+    }
+    const c = &s.composition.?;
+    gpa.free(c.preedit);
+    c.preedit = gpa.dupe(u8, text) catch oom();
+    if (!preedit) return endComposition(s, true);
+    if (text.len == 0) return endComposition(s, false);
+    if (s.mutant_preedit_input) {
+        const shown = c.shown();
+        defer gpa.free(shown);
+        try send(s, c.field[0], "input", shown);
+    }
 }
 
 /// After a start: the first element that takes the focus, in the tree's order, gets it, as
@@ -3239,7 +3431,14 @@ fn step(s: *Sink, w: []const []const u8) Bad!void {
         } else if (eq(u8, verb, "toggle")) {
             data = if (checked(s.node(l.h))) "false" else "true";
         }
-        try send(s, l.h, v.event, data);
+        var event = v.event;
+        if (eq(u8, verb, "fill") and isPicker(s.node(l.h).name)) event = "change";
+        // A disclosure's `toggle` is its own event.
+        if (eq(u8, verb, "toggle") and eq(u8, s.node(l.h).name, "disclosure")) {
+            event = "toggle";
+            data = toggled(s.node(l.h));
+        }
+        try send(s, l.h, event, data);
     }
 }
 
@@ -3309,13 +3508,17 @@ fn roleTags(role: []const u8) ?[]const []const u8 {
     if (eq(u8, role, "slider")) return &.{"slider"};
     if (eq(u8, role, "switch")) return &.{"switch"};
     if (eq(u8, role, "radio")) return &.{"radio"};
-    if (eq(u8, role, "group")) return &.{ "vstack", "hstack" };
+    if (eq(u8, role, "group")) return &.{ "vstack", "hstack", "group-box" };
     if (eq(u8, role, "spinbutton")) return &.{"stepper"};
     if (eq(u8, role, "combobox")) return &.{ "dropdown", "combo-box" };
     if (eq(u8, role, "listbox")) return &.{"dropdown"};
     if (eq(u8, role, "searchbox")) return &.{"search-field"};
-    if (eq(u8, role, "radiogroup") or eq(u8, role, "tablist")) return &.{"segmented"};
+    if (eq(u8, role, "radiogroup")) return &.{"segmented"};
+    if (eq(u8, role, "tablist")) return &.{ "segmented", "tabs" };
+    if (eq(u8, role, "tab")) return &.{"tab"};
     if (eq(u8, role, "progressbar")) return &.{"progress"};
+    if (eq(u8, role, "link")) return &.{"link"};
+    if (eq(u8, role, "meter")) return &.{"meter"};
     if (eq(u8, role, "img")) return &.{ "image", "asset-image" };
     if (eq(u8, role, "separator")) return &.{"divider"};
     if (eq(u8, role, "list")) return &.{"list"};
@@ -3376,6 +3579,7 @@ fn specMatch(s: *Sink, h: u32, l: Loc) bool {
 
 fn specAll(s: *Sink, h: u32, l: Loc, out: *std.ArrayList(u32)) void {
     if (specMatch(s, h, l)) out.append(gpa, h) catch oom();
+    if (hidesKids(s, h)) return;
     for (s.node(h).kids.items) |k| specAll(s, k, l, out);
 }
 
@@ -3745,6 +3949,7 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
             return failf("got shown {d} ticking {d} time {d}", .{ list.items.len, ticking, s.frame_ms });
         return;
     }
+    if (eq(u8, verb, "ime")) return imeStep(s, rest);
     if (eq(u8, verb, "scheme")) {
         // `scheme dark|light`: the system appearance changes; each `media` subscription is told.
         if (rest.len != 1 or !(eq(u8, rest[0], "dark") or eq(u8, rest[0], "light"))) return error.BadStep;
@@ -3824,6 +4029,12 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         return expectStr(s.textOf(h), try text1(args, 0));
     } else if (eq(u8, verb, "expect-value")) {
         if (args.len != 1) return error.BadStep;
+        // A composing field shows its text from before with the preedit at the caret.
+        if (liveComposition(s)) |c| if (c.field[0] == h) {
+            const shown = c.shown();
+            defer gpa.free(shown);
+            return expectStr(shown, try text1(args, 0));
+        };
         return expectStr(Sink.attrOf(n, "value") orelse s.textOf(h), try text1(args, 0));
     } else if (eq(u8, verb, "expect-attr")) {
         if (args.len != 2) return error.BadStep;
@@ -3907,7 +4118,7 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         return send(s, h, "submit", "");
     } else if (eq(u8, verb, "fill")) {
         if (args.len != 1) return error.BadStep;
-        return send(s, h, "input", try text1(args, 0));
+        return send(s, h, if (isPicker(n.name)) "change" else "input", try text1(args, 0));
     } else if (eq(u8, verb, "select-option")) {
         if (args.len != 1) return error.BadStep;
         const picked = try text1(args, 0);
