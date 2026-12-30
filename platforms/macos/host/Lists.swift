@@ -33,6 +33,14 @@ import BoinkEngine
 /// NSTableColumns, and the table asks for one cell per column of a row, which holds the row's
 /// child at the column's place. The row's own view (a stack) is then not shown: its children's
 /// views are in the cells.
+///
+/// The selection (MC-S19): `selection` on the list says how many rows the user may select, and
+/// `selected` on a row whether it shows as selected; the app owns it, and the list writes the
+/// table's selection only where a row's `selected` differs from it. A user change sends `select`
+/// to the row the table names (`selectedRow`) and `selectionchange` to the list with the places
+/// of all selected rows, from 0 (`places(ofRows:)`). A double click or Return sends `activate`
+/// to the rows (`activate(rows:)`). An outline and tiles (S21, S22) are to take the same model:
+/// the words of `selection`, `selected` and the events, with their own view's row indices.
 final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
     static let bulkLimit = 64
     let table = ListTable()
@@ -116,6 +124,12 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
     /// The row that holds the focus (`focusin` sent, no `focusout` yet).
     private weak var focused: Node?
     private var focusWatch: NSKeyValueObservation?
+    /// How many rows the user may select (`selection`): `none`, `single` or `multiple`.
+    private var selectionMode = "single"
+    /// A row of the list has had a `selected`: each `finish` shows the app's selection.
+    var usesSelected = false
+    /// The table row of the last click without Shift: where a Shift click's range starts.
+    private var anchorRow: Int?
 
     init(host: Host) {
         self.host = host
@@ -126,6 +140,8 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
         table.style = .inset
         table.dataSource = self
         table.delegate = self
+        table.target = self
+        table.doubleAction = #selector(doubleClicked(_:))
         documentView = table
         hasVerticalScroller = true
         autohidesScrollers = true
@@ -366,6 +382,7 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
             owner = parent
         }
         // A column is no row: `finish` makes the header again.
+        if n.attrs["selected"] != nil { usesSelected = true }
         guard n.name != nil, !Host.isColumn(n), begin() else { return }
         let at = index(of: n, in: parent)
         // The batch's model is copied from `rows` once and then changed in place (a copy
@@ -449,7 +466,9 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
     /// End the batch: the columns of a table, then its row changes, or a reload from the node
     /// tree.
     func finish(_ owner: Node) {
+        self.owner = owner
         syncColumns(owner)
+        applySelectionMode(owner.attrs["selection"])
         // A list made in this batch had no `inserted` calls: its mount is a reload, which
         // finds the LAZY record of a lazy list.
         if bulk, !windowed, owner.lazyEach != nil { windowed = true }
@@ -470,12 +489,14 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
             keepCells(of: owner)
             appkitCount("reload")
             table.reloadData()
+            if !usesSelected { usesSelected = rows.contains { $0.attrs["selected"] != nil } }
         }
         bulk = false
         changes = 0
         quiet = false
         fadingIn.removeAll()
         fadedOut.removeAll()
+        showSelected()
     }
 
     /// End a windowed list's batch: its runs from the node tree, then the table: a reload
@@ -519,6 +540,9 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
         bulk = false
         changes = 0
         keepAnchor(owner)
+        // The rows a scroll mounts come with their `selected`.
+        if !usesSelected { usesSelected = runs.contains { $0.node?.attrs["selected"] != nil } }
+        showSelected()
         if let p = pendingSelection, let n = node(at: p) {
             pendingSelection = nil
             if table.selectedRow == p { DispatchQueue.main.async { [weak self] in self?.host.dispatch("select", at: n) } }
@@ -685,16 +709,23 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
 
     func tableViewSelectionDidChange(_ note: Notification) {
         guard !quiet, !host.applying else { return }
+        // The places as the user left them, before the `select` handler's batch.
+        var told: String?
+        if let owner, owner.listeners["selectionchange"] != nil {
+            told = places(ofRows: table.selectedRowIndexes).map(String.init).joined(separator: " ")
+        }
         let at = table.selectedRow
-        guard at >= 0 else { return }
-        if let n = node(at: at) {
+        if at >= 0, let n = node(at: at) {
             pendingSelection = nil
             host.dispatch("select", at: n)
-        } else if windowed {
+        } else if at >= 0, windowed {
             pendingSelection = at
             queueReport()
         }
+        if let owner, let told { host.dispatch("selectionchange", at: owner, text: told) }
     }
+
+    func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { selectionMode != "none" }
 
     static let placeholderID = NSUserInterfaceItemIdentifier("placeholder")
 
@@ -754,16 +785,147 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
         anchorPlace = place
     }
 
-    /// Select table row `at` as the user would.
-    func select(row at: Int) {
-        table.scrollRowToVisible(at)
-        table.selectRowIndexes(IndexSet(integer: at), byExtendingSelection: false)
+    // MARK: Selection and activate (MC-S19)
+
+    /// `selection`: the user may select no row, one or several. A narrower mode drops the rows it
+    /// does not allow, which the app does not hear (it set the mode).
+    private func applySelectionMode(_ word: String?) {
+        let mode = word ?? "single"
+        guard mode != selectionMode else { return }
+        guard ["none", "single", "multiple"].contains(mode) else { fatal("selection \(mode) is not none, single or multiple") }
+        selectionMode = mode
+        table.allowsMultipleSelection = mode == "multiple"
+        var keep = table.selectedRowIndexes
+        if mode == "none" { keep = IndexSet() } else if mode == "single", keep.count > 1, let first = keep.first { keep = IndexSet(integer: first) }
+        selectQuietly(keep)
     }
 
-    /// Select the row `n` as the user would.
-    func select(_ n: Node) {
+    /// Show the app's selection at the batch's end: each mounted row with a `selected` attribute
+    /// is selected or not as it says; every other row keeps the table's selection (a row with no
+    /// `selected`, a lazy list's places that are not mounted). With `single` the first row the
+    /// app selects wins. Insertions and removals move the selected rows (AppKit).
+    private func showSelected() {
+        guard usesSelected else { return }
+        let shown = table.selectedRowIndexes
+        var want = shown
+        var chosen: Int?
+        for (row, n) in mountedRows() {
+            switch n.attrs["selected"] {
+            case "true"?:
+                want.insert(row)
+                if chosen == nil { chosen = row }
+            case "false"?: want.remove(row)
+            default: break
+            }
+        }
+        if selectionMode == "none" {
+            want = IndexSet()
+        } else if selectionMode == "single", want.count > 1, let one = chosen ?? want.first {
+            want = IndexSet(integer: one)
+        }
+        selectQuietly(want)
+    }
+
+    /// Select the table rows `rows`, which is not the user's change: the app hears nothing.
+    private func selectQuietly(_ rows: IndexSet) {
+        guard rows != table.selectedRowIndexes else { return }
+        let was = quiet
+        quiet = true
+        table.selectRowIndexes(rows, byExtendingSelection: false)
+        quiet = was
+    }
+
+    /// The table row and node of each mounted row that is not waiting for its outro.
+    private func mountedRows() -> [(row: Int, node: Node)] {
+        var mounted: [(row: Int, node: Node)] = []
+        if windowed {
+            for run in runs { if let n = run.node, !n.leaving { mounted.append((row: run.first, node: n)) } }
+        } else {
+            for (row, n) in rows.enumerated() where !n.leaving { mounted.append((row: row, node: n)) }
+        }
+        return mounted
+    }
+
+    /// The table rows of rows that wait for their outro, in order: they are no place.
+    private func leavingRows() -> [Int] {
+        if windowed { return runs.compactMap { $0.node?.leaving == true ? $0.first : nil } }
+        return rows.indices.filter { rows[$0].leaving }
+    }
+
+    /// The places of the table rows `selected`, in order: the place of a row in the list from 0,
+    /// which a row waiting for its outro does not count.
+    func places(ofRows selected: IndexSet) -> [Int] {
+        let leavers = leavingRows()
+        var before = 0
+        var places: [Int] = []
+        for row in selected {
+            while before < leavers.count, leavers[before] < row { before += 1 }
+            if before < leavers.count, leavers[before] == row { continue }
+            places.append(row - before)
+        }
+        return places
+    }
+
+    /// The table row of `place`.
+    func row(ofPlace place: Int) -> Int {
+        var row = place
+        for leaver in leavingRows() where leaver <= row { row += 1 }
+        return row
+    }
+
+    /// Select table row `at` as a click does: alone; with `extend` (Shift, `multiple` only) also
+    /// the rows from the last click to it; with `toggle` (Command, `multiple` only) it goes in or
+    /// out of the selection.
+    func select(row at: Int, extend: Bool = false, toggle: Bool = false) {
+        guard selectionMode != "none" else { return }
+        table.scrollRowToVisible(at)
+        let several = selectionMode == "multiple"
+        if several, extend, let from = anchorRow {
+            table.selectRowIndexes(IndexSet(integersIn: min(from, at)...max(from, at)), byExtendingSelection: true)
+            return
+        }
+        anchorRow = at
+        if several, toggle, table.isRowSelected(at) {
+            table.deselectRow(at)
+            return
+        }
+        table.selectRowIndexes(IndexSet(integer: at), byExtendingSelection: several && toggle)
+    }
+
+    /// Select the row `n` as a click does (`select(row:extend:toggle:)`).
+    func select(_ n: Node, extend: Bool = false, toggle: Bool = false) {
         guard let at = index(of: n) else { return }
-        select(row: at)
+        select(row: at, extend: extend, toggle: toggle)
+    }
+
+    /// Select the rows at `places` as the user does, a lazy list's places that are not mounted
+    /// too (the spec's `host "select-rows"`).
+    func select(places: [Int]) {
+        guard selectionMode != "none" else { return }
+        let rows = IndexSet(places.map(row(ofPlace:)).filter { $0 < table.numberOfRows })
+        table.selectRowIndexes(rows, byExtendingSelection: false)
+    }
+
+    /// The table's `doubleAction`: a double click on a row activates it.
+    @objc private func doubleClicked(_ sender: Any?) {
+        let at = table.clickedRow
+        if at >= 0 { _ = activate(rows: IndexSet(integer: at)) }
+    }
+
+    /// Return in the table: each selected row activates, in order. False when no mounted
+    /// selected row hears `activate`, so the key goes on.
+    func activateSelected() -> Bool { activate(rows: table.selectedRowIndexes) }
+
+    /// `activate` at each mounted row of `rows` that hears it, in order; false when none does.
+    func activate(rows: IndexSet) -> Bool {
+        guard !host.applying, !halted else { return false }
+        var sent = false
+        for row in rows {
+            guard let n = node(at: row), !n.leaving, n.listeners["activate"] != nil else { continue }
+            host.dispatch("activate", at: n)
+            sent = true
+        }
+        return sent
     }
 }
 

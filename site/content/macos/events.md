@@ -11,7 +11,8 @@ The attribute of a handler is `on` followed by the name of the event. [on events
 | `checkbox`, `dropdown`, `segmented` | `onchange` |
 | `slider` | `oninput` |
 | `form` | `onsubmit`: Return, or a button with `submit` |
-| `row` | `onselect` |
+| `row` | `onselect`, `onactivate`: a double click, or Return on the selected rows |
+| `list` | `onselectionchange`: the places of the selected rows ([Selection](/docs/macos/lazy-lists#selection)), `onsort` |
 | `hover` | `onhover`: `True` when the pointer enters, `False` when it leaves |
 | `file-button`, `drop-zone` | `onfiles` |
 | `drag-source` | `ondragged`: the drop of its file ended in another place ([Files](/docs/boink/files)) |

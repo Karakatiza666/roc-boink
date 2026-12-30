@@ -476,6 +476,7 @@ extension Host {
         if n.view == nil || AnimPlayer.isSpec(name) {
             if let value { n.attrs[name] = value } else { n.attrs.removeValue(forKey: name) }
             columnTouched(n)  // Tables.swift: a column has no view; its list's header follows it
+            rowSelectedTouched(n, name)  // Tables.swift: a row's views come when the table shows it
             return
         }
         setAttr(n, name, value)

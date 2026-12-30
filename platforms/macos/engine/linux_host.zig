@@ -67,7 +67,10 @@
 //!
 //! A `list` with `column` children is a table (MC-S18): its rows are its other element
 //! children, and a spec's `click` on a column (`role columnheader "TITLE"`) is a click on its
-//! header: `sort` at the list (`sortClick`).
+//! header: `sort` at the list (`sortClick`). A list keeps the table's selection (MC-S19): a
+//! `click` on a row selects it (`:mods "Shift"` and `"Primary"` too, `rowClick`), `dblclick`
+//! activates it, `press "Enter"` activates the selected rows of the last list clicked, and
+//! `host "select-rows" "#ID" PLACE...` selects places that need not be mounted.
 //!     reply ID STATUS "BODY"     the host's answer of HTTP request ID (`boink_engine_http_done`);
 //!                                an answer of a request not waited for any more is dropped
 //!     left                       the outro of every leaving block ended (LEAVE order):
@@ -630,6 +633,13 @@ const Table = struct {
     /// The effect of the rows in `faded_out` (one spec per list).
     out_effect: anim.RowEffect = .fade,
     queue: std.ArrayList(TableChange) = .empty,
+    /// The table's selection (MC-S19, Lists.swift): the selected places, ascending. A user
+    /// change sets it (`rowClick`, `selectRowsStep`), and each batch end shows the app's
+    /// `selected` of the mounted rows over it (`showSelected`). Unlike AppKit's, the places do
+    /// not move with an insert or a removal: a spec selects again after one.
+    selected: std.ArrayList(u32) = .empty,
+    /// The place of the last click without Shift: where a Shift click's range starts.
+    anchor: ?u32 = null,
 };
 
 const Node = struct {
@@ -858,6 +868,12 @@ const Sink = struct {
     /// `BOINK_LINUX_MUTANT=sort-column` (MC-S18, scripts/spec-macos.sh): a header click reports
     /// the column after the one clicked; sort.scm of examples/macos/table must fail.
     mutant_sort_column: bool = false,
+    /// `BOINK_LINUX_MUTANT=places-unsorted` (MC-S19, scripts/spec-macos.sh): `selectionchange`
+    /// gives the places from the last; select.scm of examples/macos/table must fail.
+    mutant_places: bool = false,
+    /// The list of the last row click, `dblclick` or `select-rows` (handle, gen): a Return goes
+    /// to its table while no text field has the focus (MC-S19, `ListTable.keyDown`).
+    key_list: [2]u32 = .{ NONE, 0 },
     /// The texts of the recovery sheets that are up, in order (MC-S10, `dropLostText`).
     lost_texts: std.ArrayList([]u8) = .empty,
     /// The text that the focused `token-field` or `editable-text` holds and the app has not
@@ -903,6 +919,7 @@ const Sink = struct {
             s.mutant_play_reduce = std.mem.eql(u8, m, "play-reduce");
             s.mutant_menu_keys = std.mem.eql(u8, m, "menu-keys");
             s.mutant_sort_column = std.mem.eql(u8, m, "sort-column");
+            s.mutant_places = std.mem.eql(u8, m, "places-unsorted");
         }
         s.place(0, .{ .kind = ops.PROTO_ELEMENT, .name = "window", .attrs = &.{}, .set = &.{}, .parent = NONE, .tmpl = NONE, .base = 0, .block = NONE, .gen = 0 });
         return s;
@@ -1223,6 +1240,11 @@ const Sink = struct {
                     s.selection = null;
                 };
                 if (std.mem.eql(u8, n.name, "surface")) s.surf_dirty.append(gpa, op.a) catch oom();
+                // MC-S19: the list shows a row's new `selected` at the batch's end (Tables.swift
+                // `rowSelectedTouched`).
+                if (std.mem.eql(u8, n.name, "row") and n.parent != NONE and std.mem.eql(u8, n.attrs[op.b].name, "selected")) {
+                    if (s.tables.getPtr(n.parent)) |t| t.dirty = true;
+                }
             },
             ops.BOOL => {
                 const n = s.node(op.a);
@@ -1725,11 +1747,41 @@ const Sink = struct {
             } else if (t.bulk) {
                 s.tick(.reload);
             }
+            s.showSelected(l, t);
             t.realized = true;
             t.bulk = false;
             t.changes = 0;
             t.fade_in.clearRetainingCapacity();
             t.faded_out.clearRetainingCapacity();
+        }
+    }
+
+    /// `ListBox.showSelected`: each mounted row with a `selected` attribute is selected or not as
+    /// it says; every other place keeps the table's selection. `none` selects nothing; `single`
+    /// keeps one place, the first the app selects.
+    fn showSelected(s: *Sink, l: u32, t: *Table) void {
+        const mode = selectionMode(s.node(l));
+        if (mode == .none) {
+            t.selected.clearRetainingCapacity();
+            return;
+        }
+        var mounted: std.ArrayList([2]u32) = .empty;
+        defer mounted.deinit(gpa);
+        mountedPlaces(s, l, &mounted);
+        var chosen: ?u32 = null;
+        for (mounted.items) |m| {
+            const said = Sink.attrOf(s.node(m[0]), "selected") orelse continue;
+            if (std.mem.eql(u8, said, "true")) {
+                placePut(&t.selected, m[1]);
+                if (chosen == null) chosen = m[1];
+            } else {
+                placeDrop(&t.selected, m[1]);
+            }
+        }
+        if (mode == .single and t.selected.items.len > 1) {
+            const one = chosen orelse t.selected.items[0];
+            t.selected.clearRetainingCapacity();
+            t.selected.append(gpa, one) catch oom();
         }
     }
 
@@ -2587,6 +2639,8 @@ fn hearKey(s: *Sink, word: []const u8) Bad!void {
         taken = taken or listed;
         if (listed and s.route(h, "key") != null) try send(s, h, "key", word);
     }
+    // Return goes to the table of the last row click after the key monitor (MC-S19).
+    if (!taken and std.mem.eql(u8, word, "return") and try activateSelected(s)) return;
     // AppKit gives the key to the menu bar after the key monitor (MS-M2).
     if (!taken and !s.mutant_menu_keys) try menuKey(s, word);
 }
@@ -5406,6 +5460,192 @@ fn sortClick(s: *Sink, column: u32) Bad!void {
     return send(s, list, "sort", data);
 }
 
+// ---------------------------------------------------------------------------
+// The selection model of a list (MC-S19, Lists.swift): `selection` on the list, `selected` on a
+// row, `select` and `activate` at a row, `selectionchange` at the list with the places.
+// ---------------------------------------------------------------------------
+
+const SelectionMode = enum { none, single, multiple };
+
+/// The list's `selection` (`Mac.list_selection_word`); `single` when it has none.
+fn selectionMode(list: *const Node) SelectionMode {
+    const word = Sink.attrOf(list, "selection") orelse return .single;
+    if (std.mem.eql(u8, word, "none")) return .none;
+    if (std.mem.eql(u8, word, "multiple")) return .multiple;
+    return .single;
+}
+
+/// The mounted rows of `list` that do not wait for their outro, with their places, in order
+/// (Lists.swift `mountedRows` and `places(ofRows:)`): a row that waits for its outro is no place.
+/// A lazy list's rows have the table rows of `lazyPlaces`, less the leaving rows before them.
+fn mountedPlaces(s: *Sink, list: u32, out: *std.ArrayList([2]u32)) void {
+    const t = s.tables.getPtr(list) orelse return;
+    if (t.lazy != null) {
+        for (t.places.items) |p| {
+            if (s.node(p[0]).leaving) continue;
+            var before: u32 = 0;
+            for (t.places.items) |q| if (q[1] < p[1] and s.node(q[0]).leaving) {
+                before += 1;
+            };
+            out.append(gpa, .{ p[0], p[1] - before }) catch oom();
+        }
+        return;
+    }
+    var place: u32 = 0;
+    for (s.node(list).kids.items) |k| {
+        const n = s.node(k);
+        if (!isTableRow(n) or n.leaving) continue;
+        out.append(gpa, .{ k, place }) catch oom();
+        place += 1;
+    }
+}
+
+/// The place of row `h` of `list`, or null when it waits for its outro.
+fn rowPlace(s: *Sink, list: u32, h: u32) ?u32 {
+    var mounted: std.ArrayList([2]u32) = .empty;
+    defer mounted.deinit(gpa);
+    mountedPlaces(s, list, &mounted);
+    for (mounted.items) |m| if (m[0] == h) return m[1];
+    return null;
+}
+
+/// The mounted row of `list` at `place`, or NONE.
+fn rowAtPlace(s: *Sink, list: u32, place: u32) u32 {
+    var mounted: std.ArrayList([2]u32) = .empty;
+    defer mounted.deinit(gpa);
+    mountedPlaces(s, list, &mounted);
+    for (mounted.items) |m| if (m[1] == place) return m[0];
+    return NONE;
+}
+
+/// The number of places of `list`: its table rows less the rows that wait for their outro.
+fn placeCount(s: *Sink, list: u32) u64 {
+    const t = s.tables.get(list) orelse return 0;
+    if (t.lazy) |lz| return lz.len;
+    var count: u64 = 0;
+    for (s.node(list).kids.items) |k| {
+        if (isTableRow(s.node(k)) and !s.node(k).leaving) count += 1;
+    }
+    return count;
+}
+
+fn placeHas(places: []const u32, place: u32) bool {
+    return std.mem.indexOfScalar(u32, places, place) != null;
+}
+
+/// Put `place` in the ascending list `places`, unless it is there.
+fn placePut(places: *std.ArrayList(u32), place: u32) void {
+    var at: usize = 0;
+    while (at < places.items.len and places.items[at] < place) at += 1;
+    if (at < places.items.len and places.items[at] == place) return;
+    places.insert(gpa, at, place) catch oom();
+}
+
+fn placeDrop(places: *std.ArrayList(u32), place: u32) void {
+    if (std.mem.indexOfScalar(u32, places.items, place)) |at| _ = places.orderedRemove(at);
+}
+
+/// A click on row `row` of a list (Lists.swift `select(row:extend:toggle:)`): the row alone;
+/// with `multiple`, Shift (`:mods "Shift"`) adds the places from the last click to it, and
+/// Command (`:mods "Primary"`) puts it in or takes it out. `none` selects nothing.
+fn rowClick(s: *Sink, row: u32, o: Ptr) Bad!void {
+    if (o.mods & ~@as(u32, 3) != 0) return error.BadStep;
+    const list = s.node(row).parent;
+    if (list == NONE or s.tables.get(list) == null) return failf("the row is not in a list", .{});
+    s.key_list = .{ list, s.node(list).gen };
+    const mode = selectionMode(s.node(list));
+    if (mode == .none) return;
+    const place = rowPlace(s, list, row) orelse return failf("the row waits for its outro", .{});
+    const t = s.tables.getPtr(list).?;
+    var next = t.selected.clone(gpa) catch oom();
+    defer next.deinit(gpa);
+    const several = mode == .multiple;
+    if (several and o.mods & 2 != 0 and t.anchor != null) {
+        const from = t.anchor.?;
+        var p = @min(from, place);
+        while (p <= @max(from, place)) : (p += 1) placePut(&next, p);
+    } else {
+        t.anchor = place;
+        if (several and o.mods & 1 != 0) {
+            if (placeHas(next.items, place)) placeDrop(&next, place) else placePut(&next, place);
+        } else {
+            next.clearRetainingCapacity();
+            next.append(gpa, place) catch oom();
+        }
+    }
+    return tellSelection(s, list, if (placeHas(next.items, place)) row else NONE, next.items);
+}
+
+/// The user changed the selection of `list` to `next` (Lists.swift `tableViewSelectionDidChange`):
+/// nothing when it is the same; else `select` at `row` (the row the table names; NONE: none),
+/// then `selectionchange` at the list with the places as the user left them.
+fn tellSelection(s: *Sink, list: u32, row: u32, next: []const u32) Bad!void {
+    const t = s.tables.getPtr(list).?;
+    if (std.mem.eql(u32, t.selected.items, next)) return;
+    t.selected.clearRetainingCapacity();
+    t.selected.appendSlice(gpa, next) catch oom();
+    var word: std.ArrayList(u8) = .empty;
+    defer word.deinit(gpa);
+    for (next, 0..) |_, i| {
+        const place = if (s.mutant_places) next[next.len - 1 - i] else next[i];
+        if (i > 0) word.append(gpa, ' ') catch oom();
+        word.print(gpa, "{d}", .{place}) catch oom();
+    }
+    const list_id: [2]u32 = .{ list, s.node(list).gen };
+    if (row != NONE and s.route(row, "select") != null) try send(s, row, "select", "");
+    if (alive(s, list_id) and s.route(list, "selectionchange") != null) try send(s, list, "selectionchange", word.items);
+}
+
+/// `activate` at the mounted row at each of `places` that hears it, in order (Lists.swift
+/// `activate(rows:)`); false when none does.
+fn activatePlaces(s: *Sink, list: u32, places: []const u32) Bad!bool {
+    var sent = false;
+    for (places) |place| {
+        const row = rowAtPlace(s, list, place);
+        if (row == NONE or s.route(row, "activate") == null) continue;
+        try send(s, row, "activate", "");
+        sent = true;
+    }
+    return sent;
+}
+
+/// Return at the list of the last row click (Tables.swift `ListTable.keyDown`): each selected
+/// row activates; false when none hears `activate`.
+fn activateSelected(s: *Sink) Bad!bool {
+    if (!alive(s, s.key_list)) return false;
+    const list = s.key_list[0];
+    const t = s.tables.getPtr(list) orelse return false;
+    const places = gpa.dupe(u32, t.selected.items) catch oom();
+    defer gpa.free(places);
+    return activatePlaces(s, list, places);
+}
+
+/// `host "select-rows" "#ID" PLACE...` (Lists.swift `select(places:)`): the user selects the
+/// places of the list `id`, a lazy list's places that are not mounted too, as Command-A or a
+/// Shift click past the mounted rows does. `select` goes to the row at the last place when it
+/// is mounted (AppKit's `selectedRow`). False for another host line. The Spec.swift
+/// `selectRowsStep` twin.
+fn selectRowsStep(s: *Sink, rest: []const []const u8) Bad!bool {
+    if (rest.len < 2 or !std.mem.eql(u8, try text1(rest, 0), "select-rows")) return false;
+    const list = try specOne(s, .{ .by = .css, .name = "css", .arg = try text1(rest, 1), .nth = null });
+    if (!std.mem.eql(u8, s.node(list).name, "list")) return failf("{s} is not a list", .{s.node(list).name});
+    var next: std.ArrayList(u32) = .empty;
+    defer next.deinit(gpa);
+    for (rest[2..], 2..) |_, i| {
+        const place = std.fmt.parseInt(u32, try text1(rest, i), 10) catch return error.BadStep;
+        placePut(&next, place);
+    }
+    const mode = selectionMode(s.node(list));
+    if (rest.len > 3 and mode != .multiple) return failf("the list takes one selected row (selection is not multiple)", .{});
+    if (next.items.len > 0 and next.items[next.items.len - 1] >= placeCount(s, list)) return failf("the list has no place {d}", .{next.items[next.items.len - 1]});
+    s.key_list = .{ list, s.node(list).gen };
+    if (mode == .none) return true;
+    s.resetCounts();
+    const last = if (next.items.len > 0) rowAtPlace(s, list, next.items[next.items.len - 1]) else NONE;
+    try tellSelection(s, list, last, next.items);
+    return true;
+}
+
 /// One step of a spec: the verbs of `Step.macos_runs`. A failed expect is `error.Failed`
 /// with its reason in REASON; a verb the runner does not read is `error.BadStep`.
 /// The counts of `expect-workers`, in the order of `boink_engine_test_workers`.
@@ -5586,6 +5826,7 @@ fn specAct(s: *Sink, w: []const []const u8) Bad!void {
         // `host "sim"`: no record mode here (tasks run from their start); `host "expect" "running" "N"`.
         if (rest.len == 1 and eq(u8, try text1(rest, 0), "sim")) return;
         if (try selectionStep(s, rest)) return;
+        if (try selectRowsStep(s, rest)) return;
         if (rest.len == 3 and eq(u8, try text1(rest, 0), "expect") and eq(u8, try text1(rest, 1), "running")) {
             const want = std.fmt.parseInt(u64, try text1(rest, 2), 10) catch return error.BadStep;
             return expectNum("running tasks", boink_engine_test_tasks(), want);
@@ -5875,14 +6116,24 @@ fn specAct(s: *Sink, w: []const []const u8) Bad!void {
     try checkNotBlocked(s, h);
     s.resetCounts();
     if (eq(u8, verb, "click")) {
-        // A click on a table row selects it; any other element gets the pointer's click (EV7).
-        if (eq(u8, n.name, "row")) return send(s, h, "select", "");
+        // A click on a table row selects it (MC-S19: Shift and Command too); any other element
+        // gets the pointer's click (EV7).
+        if (eq(u8, n.name, "row")) return rowClick(s, h, try parsePtr(args));
         if (eq(u8, n.name, "column")) return sortClick(s, h);
         if (isEditableText(s, h)) {
             _ = try beginEdit(s, h);
             return;
         }
         return ptrClick(s, h, try parsePtr(args));
+    } else if (eq(u8, verb, "dblclick")) {
+        // A double click on a table row (MC-S19): the click selects it, the table's
+        // `doubleAction` activates it.
+        if (args.len != 0) return error.BadStep;
+        if (!eq(u8, n.name, "row") or n.parent == NONE or s.tables.get(n.parent) == null) return failf("the macOS runner double clicks a list row only, not {s}", .{n.name});
+        const row: [2]u32 = .{ h, n.gen };
+        try rowClick(s, h, .{});
+        if (!alive(s, row) or s.route(h, "activate") == null) return failf("no activate handler on the row", .{});
+        return send(s, h, "activate", "");
     } else if (eq(u8, verb, "context-click")) {
         var o = try parsePtr(args);
         o.button = 3;

@@ -95,4 +95,37 @@ by_size = |files, sort|
 
 The app sorts its rows. The arrow moves when the app sets `sort`. The user can drag a header to put its column in another place; `column` in `onsort` stays the place in the template.
 
+## Selection
+
+The app owns the selection of a `list`. The user selects rows, the list tells the app, and the app sets `selected` on its rows.
+
+```boink Picks.boink
+<script lang="roc">
+import core.Lazy
+
+File : { id : U64, name : Str }
+
+Model : { files : List(File), picked : List(U64), opened : Str }
+</script>
+
+<list aria-label="Files" selection={Multiple} opening-height={320}
+	onselectionchange={|places| picked = Lazy.pick(files, places).map(|f| f.id)}>
+	{#each files as f (f.id) lazy}
+		<row selected={picked.contains(f.id)} onactivate={|_| opened = f.name}><text>{f.name}</text></row>
+	{/each}
+</list>
+```
+
+| Attribute or event | On | Values |
+|---|---|---|
+| `selection` | `list` | `Mac.Selection`: `NoSelection`, `Single` (the default) or `Multiple`. With `Multiple`, a Shift click adds the rows from the last click, a Command click adds or removes one row, and Command-A selects all |
+| `selected` | `row` | `Bool`. The row shows as selected. The host changes the table's selection only where `selected` differs from it. A row without `selected` keeps the selection that the user gave it |
+| `onselectionchange` | `list` | Gets `Input.Places`: the places of all selected rows, from 0, in order. One event for each change by the user. A change by the app sends no event |
+| `onactivate` | `row` | A double click on the row, or Return in the list: each selected row in order |
+| `onselect` | `row` | The row that the user selected last. It stays for apps that select one row |
+
+A place is the index of the row in the list of the `{#each}`, so `Lazy.pick(items, places)` gives the items. Use the list that the `{#each}` shows, for example the sorted list. In a lazy list a place can be a row that is not mounted: the user can select rows out of sight with Shift or Command-A. Such a row shows its `selected` when it mounts. A row that is not mounted gets no `activate`.
+
+The spec step `(host select-rows "#ID" PLACE ...)` selects the places of the list `#ID` as the user does, places that are not mounted too. `(click ROW :mods "Shift")` and `(click ROW :mods "Primary")` are the Shift and Command clicks, `(dblclick ROW)` the double click.
+
 To practice this in a small app, do the lesson [Lists](/tutorial/macos/lists).

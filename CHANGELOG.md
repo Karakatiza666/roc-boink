@@ -1,5 +1,9 @@
 ## Unreleased
 
+### macOS: list selection and activate
+
+- `selection={Mac.Selection}` on a `<list>` (`NoSelection`, `Single`, `Multiple`) and `selected={Bool}` on a `<row>`: the app owns the selection, and the host changes the table's selection only where a row's `selected` differs. `onselectionchange` on the list gets `Input.Places`, the places of all selected rows in order (rows of a lazy list that are not mounted too; `Lazy.pick` gives the items). `onactivate` on a row: a double click, or Return on the selected rows. Spec steps `dblclick` on a row, `click` with `:mods "Shift"` and `:mods "Primary"` on a row, and `(host select-rows "#ID" PLACE ...)`. Example: `examples/macos/table` (specs/select.scm). [Lazy lists](site/content/macos/lazy-lists.md#selection).
+
 ### macOS: `<boink:key>` shortcuts
 
 - macOS has `<boink:key event="shortcut" keys="mod+k">`, with the key syntax and the event value of the other platforms, and `repeat`. It listens in the window that holds it, as `<shortcut>`. `keydown` and `keyup` are not available. [Events](site/content/macos/events.md).

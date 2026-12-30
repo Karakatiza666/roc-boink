@@ -162,6 +162,9 @@ final class StepRun {
     /// (`expect-held`: true when the window stayed) and the quit's state (`expect-quit`).
     var closeHeld = false
     var quitState = "none"
+    /// Spec mode (MC-S19): the list of the last row click, `dblclick` or `select-rows`, which a
+    /// Return goes to while no text has the focus (a driven window is not key).
+    weak var lastList: ListBox?
 
     enum Stop: Error { case bad, failed }
 

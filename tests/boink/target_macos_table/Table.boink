@@ -4,10 +4,10 @@ import macos.Mac
 
 # The table of the macOS schema: a `list` with `column` children. A static value is written
 # into the markup, a value in braces is a hole typed by its `Mac.*_word` encoder.
-Model : { names : List(Str), sort : Mac.SortState, wide : Bool }
+Model : { names : List(Str), sort : Mac.SortState, wide : Bool, picked : List(U64), mode : Mac.Selection, opened : Str }
 
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { names: ["a", "b"], sort: Sorted({ column: 0, direction: Asc }), wide: Bool.True }
+init! = |_args, _ctx| { names: ["a", "b"], sort: Sorted({ column: 0, direction: Asc }), wide: Bool.True, picked: [], mode: Multiple, opened: "" }
 </script>
 
 <vstack>
@@ -20,11 +20,16 @@ init! = |_args, _ctx| { names: ["a", "b"], sort: Sorted({ column: 0, direction: 
 			<row><text>{n}</text><text>1</text><text>Text</text></row>
 		{/each}
 	</list>
-	<!-- A table that is not lazy, with no sort. -->
-	<list sort={NoSort}>
+	<!-- A table that is not lazy, with no sort. MC-S19: the selection in braces, the places
+	     of the selected rows (`Input.Places`), a row's `selected` and its activate. -->
+	<list sort={NoSort} selection={mode} onselectionchange={|places| picked = places}>
 		<column title="One" />
-		{#each names as n (n)}
-			<row><text>{n}</text></row>
+		{#each names as n, i (n)}
+			<row selected={picked.contains(i)} onactivate={|_| opened = n}><text>{n}</text></row>
 		{/each}
+	</list>
+	<!-- A static selection mode and a static `selected`. -->
+	<list selection="none">
+		<row selected="false"><text>x</text></row>
 	</list>
 </vstack>
