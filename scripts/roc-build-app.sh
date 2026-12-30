@@ -79,8 +79,14 @@ mkdir -p "$(dirname "$out")"
 rm -f "$out"
 # The stack size must match STACK_SIZE in hostlib/canary.zig. No --wasm-memory: Roc sizes the
 # initial memory from the data segments and the stack (zig/boink/src/dev.zig passes the same flags).
-output=$("${build[@]}" --opt="$opt" --target=wasm32 --wasm-stack-size=1048576 \
-  --no-cache ${extra[@]+"${extra[@]}"} --output="$out" "$src" 2>&1)
+args=(--opt="$opt" --target=wasm32 --wasm-stack-size=1048576 --no-cache ${extra[@]+"${extra[@]}"} --output="$out" "$src")
+output=$("${build[@]}" "${args[@]}" 2>&1)
+# The jobs of one build can race and crash the compiler (roc-lang/roc#14541), never with one job.
+case $output in *"in the Roc compiler"*)
+  echo "$src: the Roc compiler crashed, so it builds again with one job" >&2
+  rm -f "$out"
+  output=$("${build[@]}" --jobs=1 "${args[@]}" 2>&1) ;;
+esac
 summary=$(printf '%s\n' "$output" | grep -E '[0-9]+ errors? and [0-9]+ warnings?' | tail -1)
 errors=$(printf '%s\n' "$summary" | grep -oE '^[^0-9]*[0-9]+' | grep -oE '[0-9]+$')
 warnings=$(printf '%s\n' "$summary" | grep -oE '[0-9]+ warnings?' | grep -oE '^[0-9]+')
