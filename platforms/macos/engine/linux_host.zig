@@ -672,6 +672,10 @@ const ReopenSub = struct { block: u64, index: u32 };
 /// A `paste` or `open` subscription (`<boink:paste>`, `<boink:open>`).
 const FileSub = struct { block: u64, index: u32 };
 
+/// A `<text>` with an `aria-live` attribute; `said` is its text after the last batch (owned),
+/// null until the batch that made it ends (Views.swift `announceIfLive`: a new label says nothing).
+const LiveText = struct { node: u32, gen: u32, said: ?[]const u8 = null };
+
 /// The names of the files that an `open-files` event keeps while no `open` subscription is
 /// mounted; more are refused.
 const MAX_KEPT_OPENS = 64;
@@ -730,6 +734,7 @@ const Sink = struct {
     click_subs: std.ArrayList(ClickSub) = .empty,
     /// The `<boink:window event="reopen">` subscriptions, which the step `reopen` fires.
     reopen_subs: std.ArrayList(ReopenSub) = .empty,
+    live_texts: std.ArrayList(LiveText) = .empty,
     clicks: std.ArrayList([]u8) = .empty,
     /// The `paste` subscriptions in SUB order (the newest gets a paste), the `open`
     /// subscriptions, and the setup files opened while none is mounted.
@@ -972,6 +977,7 @@ const Sink = struct {
         syncPanes(s);
         syncToolbars(s);
         syncStatusItems(s);
+        s.announceLiveTexts();
         // Last: the `media` reports of the batch's new subscriptions and of a changed appearance
         // (each is a turn of its own, with its own sync).
         defer s.reportMedia();
@@ -991,6 +997,36 @@ const Sink = struct {
                 put(r);
                 if (r[r.len - 1] != '\n') put("\n");
             }
+        }
+    }
+
+    /// Record `announce MODE "TEXT"` for each live text that the batch changed.
+    fn announceLiveTexts(s: *Sink) void {
+        var i: usize = 0;
+        while (i < s.live_texts.items.len) {
+            const live = &s.live_texts.items[i];
+            const gone = s.nodes.items[live.node] == null or s.node(live.node).gen != live.gen;
+            if (gone) {
+                if (live.said) |said| gpa.free(said);
+                _ = s.live_texts.swapRemove(i);
+                continue;
+            }
+            i += 1;
+            var text: std.ArrayList(u8) = .empty;
+            defer text.deinit(gpa);
+            s.textInto(live.node, &text);
+            const said = live.said orelse {
+                live.said = gpa.dupe(u8, text.items) catch oom();
+                continue;
+            };
+            if (std.mem.eql(u8, said, text.items)) continue;
+            gpa.free(said);
+            live.said = gpa.dupe(u8, text.items) catch oom();
+            const mode = attrOf(s.node(live.node), "aria-live") orelse continue;
+            if (text.items.len == 0 or std.mem.eql(u8, mode, "off")) continue;
+            const line = std.fmt.allocPrint(gpa, "announce {s} \"{s}\"", .{ mode, text.items }) catch oom();
+            defer gpa.free(line);
+            spec_host.record(line);
         }
     }
 
@@ -1147,6 +1183,9 @@ const Sink = struct {
                     if (s.anim_on and p.kind == ops.PROTO_ELEMENT and attrOf(s.node(h), "data-boink-play") != null)
                         s.made_loops.append(gpa, .{ h, s.node(h).gen }) catch oom();
                     if (p.kind == ops.PROTO_ELEMENT and std.mem.eql(u8, p.name, "surface")) s.surf_dirty.append(gpa, h) catch oom();
+                    if (p.kind == ops.PROTO_ELEMENT and std.mem.eql(u8, p.name, "text")) for (attrs) |a| {
+                        if (std.mem.eql(u8, a.name, "aria-live")) s.live_texts.append(gpa, .{ .node = h, .gen = s.node(h).gen }) catch oom();
+                    };
                     if (p.kind == ops.PROTO_ELEMENT and std.mem.eql(u8, p.name, "list")) s.tables.put(gpa, h, .{ .bulk = true }) catch oom();
                     if (p.parent == NONE) {
                         s.insertBefore(h, op.c);

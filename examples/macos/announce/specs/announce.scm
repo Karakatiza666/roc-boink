@@ -1,0 +1,33 @@
+; Announcements to VoiceOver (design 0010 3.3): a `<text aria-live>` says its new text, not its
+; first one, and `Os.announce!` (kind 188) says a text that no view shows.
+(test "Announce: live texts and Os.announce!"
+  (setup
+    (app "examples/macos/announce/app.roc" macos))
+  (steps
+    (expect-visible (text "Ready"))
+    (expect-host)
+    (click (role button :name "Send"))
+    (expect-host "announce polite \"Sent\"")
+    (click (role button :name "Send"))
+    (expect-host)
+    (click (role button :name "Clear"))
+    (expect-host)
+    (click (role button :name "Send"))
+    (expect-host "announce polite \"Sent\"")
+    (click (role button :name "Fail"))
+    (expect-host "announce assertive \"Offline\"")
+    (click (role button :name "Quiet"))
+    (click (role button :name "Recover"))
+    (expect-visible (text "Online"))
+    (expect-host)
+    (click (role button :name "Extra"))
+    (expect-visible (text "More"))
+    (expect-host)
+    (click (role button :name "Say"))
+    (expect-visible (text "saves 1"))
+    (expect-host "announce polite \"Saved\"")
+    (click (role button :name "Shout"))
+    (expect-visible (text "saves 2"))
+    (expect-host "announce assertive \"Not saved\"")
+    (expect-host)
+    (expect-law)))

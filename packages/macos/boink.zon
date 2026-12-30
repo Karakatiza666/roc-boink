@@ -67,7 +67,7 @@
         // the children of each row are its cells, in column order.
         .{ .name = "column", .attrs = .{ "title", "text-align", "sortable", "resizable" }, .doc = "one NSTableColumn of its `list`, with a header; a row's children are its cells, one for each column in order; no view" },
         .{ .name = "row", .attrs = .{ "spacing", "padding", "align" }, .doc = "one table row of a list, laid out as a horizontal stack; sends select" },
-        .{ .name = "text", .attrs = .{ "text-style", "font-size", "weight", "design", "color", "overflow", "text-align", "face" }, .doc = "an NSTextField label of its text" },
+        .{ .name = "text", .attrs = .{ "text-style", "font-size", "weight", "design", "color", "overflow", "text-align", "face", "aria-live" }, .doc = "an NSTextField label of its text; `aria-live`: VoiceOver says its new text when it changes" },
         .{ .name = "button", .attrs = .{ "role", "enabled", "bezel", "icon", "title-display", "size", "submit", "aria-label", "tint", "design", "face" }, .doc = "an NSButton titled by its text" },
         // `aria-label` (text, AX4) is the accessible name; it wins over the text, title or symbol.
         // MC-S11: a list of tokens, and a label that becomes a field.
@@ -704,6 +704,7 @@
         .{ .name = "tint", .value = "Mac.color_word({value})", .module = "macos.Mac", .doc = "Mac.Color: Label, Accent, ControlBackground, Red, ..., Adaptive({ light, dark })" },
         .{ .name = "overflow", .value = "Mac.overflow_word({value})", .module = "macos.Mac", .doc = "Mac.TextOverflow: Clip, TruncateHead, TruncateMiddle, TruncateTail, Wrap, WrapUpTo(n)" },
         .{ .name = "text-align", .value = "Mac.text_align_word({value})", .module = "macos.Mac", .words = .{ "natural", "leading", "center", "trailing", "justified" }, .doc = "Mac.TextAlign: Natural, Leading, Center, Trailing, Justified" },
+        .{ .name = "aria-live", .value = "Mac.live_word({value})", .module = "macos.Mac", .words = .{ "off", "polite", "assertive" }, .doc = "Mac.Live: Off, Polite, Assertive" },
         .{ .name = "role", .value = "Mac.role_word({value})", .module = "macos.Mac", .words = .{ "normal", "default", "cancel", "destructive" }, .doc = "Mac.ButtonRole: Normal, Default, Cancel, Destructive" },
         .{ .name = "enabled", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool" },
         .{ .name = "multiple", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool: the open panel takes several files" },
