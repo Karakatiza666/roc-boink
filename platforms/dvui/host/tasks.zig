@@ -70,6 +70,11 @@
 //!   `roc_service` on a thread of their own; `Post` records of a frame list send to them, and
 //!   their answers are `Frame.Raw.mail` (`serviceEvent`).
 //!
+//! - `core.Sqlite` (kinds 220 to 226, hostlib/sqlite), real host only (the simulation
+//!   answers 3): each database has a thread, and belongs to the scope that opened it
+//!   (`sched.addConn`). A canceled or ended task's statement stops and its transaction
+//!   rolls back. `data\tNAME` is the file NAME of the app's data folder.
+//!
 //! - **`every` subscriptions** (DL1) tick at the multiples of their period on the
 //!   host's clock, which starts at 0 (BOINK_SPECS 5, as the native runner): in the
 //!   simulation `advance` ticks them in time order with the timers (a tick before the
@@ -129,6 +134,7 @@ const http_mod = @import("http.zig");
 const platform = @import("platform.zig");
 const stdio_mod = @import("stdio.zig");
 const ws_mod = @import("ws.zig");
+const sqlite = @import("hostsqlite");
 
 const E = engine_mod.Engine(tree_mod.Tree);
 const S = roc.sched.Sched(roc.Glue);
@@ -628,6 +634,8 @@ const Real = struct {
     queue: completion.Queue = undefined,
     http: ?*http_mod.Http = null,
     stdio: ?*stdio_mod.Stdio = null,
+    /// Started at the first open.
+    sqlite: ?*sqlite.Service = null,
     /// Where the trace's times count from.
     t0: u64 = 0,
     /// `BOINK_TRACE=1`: the task trace on standard error.
@@ -647,7 +655,7 @@ var real: Real = .{};
 
 /// A task waiting for an IO completion (at most one wait per task).
 const Pending = struct {
-    kind: enum { http, stdin, ws_connect, ws_receive, job, watch, proc_read, proc_wait, chooser, store },
+    kind: enum { http, stdin, ws_connect, ws_receive, job, watch, proc_read, proc_wait, chooser, store, sqlite },
     /// The HTTP op (`Http.submit`), to cancel it; the connection of a WebSocket wait.
     op: u64 = 0,
     /// The wait token (`sched.beginWait`).
@@ -930,6 +938,12 @@ fn shutdownReal() bool {
 fn stopIo() void {
     // The job threads first: none wakes the queue after this.
     stopJobs();
+    // The database threads: each closes its database.
+    if (real.sqlite) |s| {
+        s.deinit();
+        gpa.destroy(s);
+        real.sqlite = null;
+    }
     // The WebSocket IO threads first (they use the HTTP client's `Io`).
     stopWs();
     // Batch 3C: children killed, the job pool and the watch thread joined.
@@ -1450,6 +1464,7 @@ fn onCancel(t: *S.Task, why: []const u8) void {
     note("t{d} cancel ({s})", .{ i.serial, why });
     // Its worker jobs go with it (`on_cancel`).
     jobs.askerGone(t.id);
+    sqliteRelease(t.id);
 }
 
 fn findKey(anchor: u64, key: []const u8) ?usize {
@@ -1731,6 +1746,7 @@ fn onEnd(t: *S.Task) void {
     if (json_trace != null) jsonEvent("E", i.serial, "task", 0, if (t.state == .crashed) "crashed" else if (i.canceled) "canceled" else "end");
     counts.ended += 1;
     jobs.askerGone(t.id);
+    sqliteRelease(t.id);
     gpuEndScope(t.id);
     // A task abandoned in an IO wait (a crash of a child, R14): its wait goes.
     if (pending.fetchRemove(t.id)) |kv| {
@@ -1976,14 +1992,14 @@ pub fn call(kind: u32, num: u64, a: *Args) Answer {
 /// assets and the clocks, answered before).
 fn taskKind(kind: u32) bool {
     return switch (kind) {
-        1, 2, 3, 10, 12, 13, 14, 15, 17, 30...41, 45, 46, 50...56, 78, 79 => true,
+        1, 2, 3, 10, 12, 13, 14, 15, 17, 30...41, 45, 46, 50...56, 78, 79, 220...226 => true,
         else => false,
     };
 }
 
 fn waitingKind(kind: u32) bool {
     return switch (kind) {
-        1, 2, 3, 10, 13, 30...35, 37, 38, 45, 46, 50, 52, 55, 78, 141, 150, 152 => true,
+        1, 2, 3, 10, 13, 30...35, 37, 38, 45, 46, 50, 52, 55, 78, 141, 150, 152, 220...225 => true,
         else => false,
     };
 }
@@ -2136,6 +2152,7 @@ fn callInner(kind: u32, num: u64, a: *Args) Answer {
             return answer(200, 0, "", "");
         },
         30...41, 45, 46, 50...56 => return resCall(i, kind, num, a),
+        220...226 => return sqliteCall(i, kind, num, a),
         17 => {
             if (i.canceled) return answer(200, 0, "", "");
             // `num` 1 (`first!`): a live task that holds the key keeps it; this one gets 7.
@@ -4018,7 +4035,9 @@ const TAG_WATCH: u64 = 1 << 62;
 const TAG_PROC: u64 = 1 << 61;
 /// An exclusive section's hold (`io.exclusive!`, `hostlib/locks.zig`).
 const TAG_LOCK: u64 = 1 << 59;
-const TAG_MASK: u64 = TAG_WATCH | TAG_PROC | TAG_LOCK;
+/// An open database (`sqliteCall`).
+const TAG_DB: u64 = 1 << 58;
+const TAG_MASK: u64 = TAG_WATCH | TAG_PROC | TAG_LOCK | TAG_DB;
 
 var res_next: u64 = 1;
 var pool: ?*jobs_mod.Pool = null;
@@ -4131,6 +4150,9 @@ fn freeSimSpawn(s: *SimSpawn) void {
 fn releaseRes(t: *S.Task, id: u64) void {
     if (id & TAG_LOCK != 0) {
         if (locks.release(id & ~TAG_MASK)) note("t{d} lock l{d} released (scope end)", .{ t.label, id & ~TAG_MASK });
+    } else if (id & TAG_DB != 0) {
+        // Also after `close!`: the service ignores a database that is closed.
+        if (real.sqlite) |s| s.close(null, id & ~TAG_MASK);
     } else if (id & TAG_WATCH != 0) {
         note("t{d} watch w{d} released (scope end)", .{ t.label, id & ~TAG_MASK });
         if (mode == .real) {
@@ -4238,6 +4260,82 @@ fn resCall(i: *Info, kind: u32, num: u64, a: *Args) Answer {
         53, 54, 56 => procCtl(i, kind, num, a),
         else => answer(0, 0, "unknown host operation", ""),
     };
+}
+
+fn sqliteService() error{OutOfMemory}!*sqlite.Service {
+    if (real.sqlite) |s| return s;
+    const s = try gpa.create(sqlite.Service);
+    s.* = sqlite.Service.init(gpa, &real.queue, .{});
+    real.sqlite = s;
+    return s;
+}
+
+/// The task `owner` was canceled or ended (hostlib/sqlite `release`).
+fn sqliteRelease(owner: TaskId) void {
+    if (mode == .real) if (real.sqlite) |s| s.release(owner);
+}
+
+/// Kinds 220 to 226 (core `Sqlite`): `num` the database (220: the picked file), `text` and
+/// `body` as core `Sqlite` sends them. Releases `a`.
+fn sqliteCall(i: *Info, kind: u32, num: u64, a: *Args) Answer {
+    defer a.release();
+    if (mode != .real) return answer(3, 0, "SQLite: not in the simulation (the spec step `real` has it)", "");
+    const s = sqliteService() catch return answer(6, 0, "failed\tout of memory", "");
+    // A close also runs for a canceled task (its defers), and nothing waits for it.
+    if (kind == 226) {
+        s.close(null, num);
+        return answer(200, 0, "", "");
+    }
+    if (i.canceled) return canceledAnswer();
+
+    var path_buf: [4200]u8 = undefined;
+    var place: sqlite.Place = .memory;
+    if (kind == 220 and !std.mem.eql(u8, a.text(), "memory")) {
+        if (std.mem.eql(u8, a.text(), "picked")) {
+            const f = store.find(num) orelse return answer(4, 0, "", "");
+            if (f.bytes != null) return answer(6, 0, "failed\ta spec's file is not on the disk", "");
+            place = .{ .file = f.path };
+        } else {
+            const name = dataName(a.text()) orelse return answer(6, 0, "failed\tAppData takes a file name, not a path", "");
+            var dir_buf: [4096]u8 = undefined;
+            const dir = dataDir(&dir_buf) catch |e| return answer(6, 0, @errorName(e), "");
+            const path = std.fmt.bufPrint(&path_buf, "{s}/{s}", .{ dir, name }) catch return answer(6, 0, "failed\tthe file name is too long", "");
+            place = .{ .file = path };
+        }
+    }
+
+    const seq = sched.beginWait() orelse return waitStatus(false);
+    const waiter: completion.Waiter = .{ .task = i.id, .seq = seq };
+    pending.put(gpa, i.id, .{ .kind = .sqlite, .seq = seq }) catch oom();
+    switch (kind) {
+        220 => {
+            // The scope owns it from here, so a canceled open closes it too.
+            const db = s.open(waiter, place);
+            if (db != 0) sched.addConn(TAG_DB | db);
+        },
+        221 => _ = s.exec(waiter, num, a.text(), a.body()),
+        222 => _ = s.query(waiter, num, a.text(), a.body()),
+        223 => _ = s.next(waiter, num, std.fmt.parseInt(u64, a.text(), 10) catch 0),
+        224 => _ = s.begin(waiter, num),
+        225 => _ = s.end(waiter, num, std.mem.eql(u8, a.text(), "commit")),
+        else => unreachable,
+    }
+    a.release();
+    // A canceled wait needs no `cancel` here: `onCancel` released the task.
+    const c = awaitCompletion(i) orelse return waitStatus(false);
+    defer real.queue.destroy(c);
+    note("t{d} sqlite {d}: {d}", .{ i.serial, kind, c.status });
+    return answer(c.status, c.num, c.text, c.body);
+}
+
+/// NAME of `data\tNAME`, if it names a file of the data folder and cannot leave it.
+fn dataName(text: []const u8) ?[]const u8 {
+    const prefix = "data\t";
+    if (!std.mem.startsWith(u8, text, prefix)) return null;
+    const name = text[prefix.len..];
+    if (name.len == 0 or std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) return null;
+    if (std.mem.indexOfAny(u8, name, "/\\\x00") != null) return null;
+    return name;
 }
 
 /// Submit a job and wait for its completion (real host). Takes the job; releases `a`.

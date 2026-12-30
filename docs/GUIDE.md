@@ -10,6 +10,7 @@ The features of Boink beyond the first app, one section each: shared state, task
 - [Shared state](#shared-state)
 - [Tasks](#tasks)
 - [Effects: `<boink:effect>`](#effects-boinkeffect)
+- [JS effects](#js-effects)
 - [GPU compute and workers](#gpu-compute-and-workers)
 - [Games with rocconstein](#games-with-rocconstein)
 - [HTTP](#http)
@@ -273,6 +274,7 @@ Use an effect only when nothing else fits:
 | A timer, a window event | `<boink:every>`, `<boink:window>` |
 | The window title | `<boink:title>` |
 | `<meta>` and `<link>` of a rendered page | `<boink:head>` |
+| A third-party JS SDK or library | [A JS effect module](#js-effects) |
 | A socket, a stream, a loop, a system outside the model | `<boink:effect run>` |
 | Tell the outside about a change (focus, port, analytics) | `<boink:effect do>` |
 
@@ -423,6 +425,10 @@ A bind and a prop can be one place in the parent (`bind:result={x} query={x}`). 
 | Recursive part | No effect in the body of a recursive part. Put it in a component that the part uses |
 | The value of a `run` | It is the value at the start of the task. A later write starts a new task, or read it through a writer |
 | Removing its own block | An effect in `{#if phase == Checking}` that writes `phase` removes itself: that write lands, and the task is canceled there. Make such a write the last step |
+
+## JS effects
+
+A JS effect is a Roc module that declares typed endpoints (`Js.call("Pdf.text")`, `Js.events`), and a `.js` file with the same name beside it that implements them. Roc asks, and the JS answers with a typed value or a typed error. It runs on the web only: a build for another platform of an app that imports such a module stops with `JS EFFECT PLATFORM`. Use the built-in form for HTTP, storage, timers, the clipboard and media. The page [JavaScript effects](../site/content/web/javascript-effects.md) has the API, the types, the build check and the tests.
 
 ## GPU compute and workers
 
@@ -1713,13 +1719,25 @@ Not provided: `Touch.rotationAngle` and the Safari `gesture*` events (use `Input
 
 | Host | `event` | `e` |
 |---|---|---|
-| Web | Any event that reaches the browser's `window` | For a key event the name of the key, such as `"Enter"` or `"a"`. For every other event `""`. A key press of an input method's composition is not sent |
+| Web | Any event that reaches the browser's `window`. `visibilitychange`, `selectionchange`, `readystatechange`, `pointerlockchange` and `fullscreenchange` are taken on `document` | For a key event the name of the key, such as `"Enter"` or `"a"`. For every other event `""`. A key press of an input method's composition is not sent. With a path (`on\|data.text`), that part of the event |
 | Blitz | The events of the elements, such as keys, clicks and input. There is no `resize`, `focus` or `online` | As on the web |
 | DVUI | `focus` | `"true"` or `"false"`: the OS window has the keyboard focus or not. At the mount and on each change |
 | DVUI | `scheme` | `"dark"` or `"light"`, at the mount and on each change |
 | DVUI | `appearance` | Three parts with a tab between them: `dark` or `light`, `1` or `0` for reduced motion, and the scale in pixels per logical pixel. For example `dark\t0\t1.5`. At the mount and on each change |
 | DVUI | `files` | The paths of files dropped on the window that no element with `on_files` or `on_picked` took, one on each line |
 | DVUI | `quit` | `"system"` (an OS quit, such as SIGTERM or logout) or `"window"` (the main window was closed and has no `on_close`), when the app is about to end |
+
+On the web, a path after `on|` reads a part of the event and decodes it to the type that the handler uses: `<boink:window event="message" on|data.text={|t| text = t} />`. A value that does not decode runs no handler, and the console says so.
+
+Other ways to take a fact or a press of the whole page:
+
+| Form | What `on` gets | Targets |
+|---|---|---|
+| `<boink:status of="online" on={...} />` (also `visible`, `focused`) | `Bool`, at mount and on each change | Web. Blitz: `focused`, `visible`. DVUI: `focused` |
+| `<boink:match query="(min-width: 40rem)" on={...} />` | `Bool`: true while the media query holds | Web |
+| `onpointerdown\|outside={...}`, `onclick\|outside={...}` on an element | The event of a press or click that is not on the element or in it | Web, Blitz |
+
+A leaving block gets no `|outside` event, and a press in a leaving block runs no `|outside` handler.
 
 macOS, Android and iOS have no window events: the element is the error `SUBSCRIPTION`. In L3 on DVUI, `Dvui.on_window_focus`, `Dvui.on_appearance`, `Dvui.on_quit` and `Dvui.on_files_dropped` give typed values, and `Dvui.on_resize` gives the size of the window, which has no template form.
 
@@ -1733,7 +1751,15 @@ macOS, Android and iOS have no window events: the element is the error `SUBSCRIP
 | `event="keyup"` | `on` gets an `Html.KeyEvent` | no |
 | `event="shortcut" keys="mod+k, mod+shift+p"` | A list of shortcuts, with `repeat` for key repeats. `on` gets the shortcut | One shortcut. `on` gets the keys text |
 
-A shortcut is modifiers (`mod`, `ctrl`, `cmd`, `alt`, `shift`) and one key, with `+` between them. `mod` is Command on Apple and Control elsewhere. The site docs have the list of keys: [web events](../site/content/web/events.md).
+A shortcut is modifiers (`mod`, `ctrl`, `cmd`, `alt`, `shift`) and one key, with `+` between them. `mod` is Command on Apple and Control elsewhere. On the web:
+
+| Point | Rule |
+|---|---|
+| Match | The modifiers must be exactly those of the shortcut. A letter is the letter that the key types (the US letter on a non-Latin layout). A digit or punctuation key is the physical key, so it works on every layout |
+| Browser | The default action of a match is prevented |
+| Text fields | A shortcut with no `mod`, `ctrl`, `cmd` or `alt` does not fire while a text field, a text area or an editable element has the focus |
+
+The site docs have the list of keys: [web events](../site/content/web/events.md).
 
 ### Keys on DVUI
 
@@ -2891,7 +2917,7 @@ Model : { points : List({ x : I64, y : F64 }), picked : [None, Point(U64)], dark
 | `name="text"` | A field of `props` | An attribute of the element |
 | `bind:name={path}` | A field of `props`, and `send({ name: value })` writes it | The property, in and out |
 | `id`, `class`, `style`, `data-*`, `aria-*` | On the element around `node` | On the element |
-| `on<event>={...}` | An error: use `send` and `bind:` | The events of the element |
+| `on<name>={...}` | Runs when `send({ name: value })` is called | The events of the element |
 | Content between the tags | The page shows it until the function has started, and after an error | The content of the element |
 
 ### A function
@@ -2900,7 +2926,8 @@ Model : { points : List({ x : I64, y : F64 }), picked : [None, Point(U64)], dark
 |---|---|
 | `node` | An empty `<div>` that only your code changes |
 | `props` | An object with the props and the binds. Each `update` gets a new one, and a change that you make to it does not change the model |
-| `send({ picked: v, zoom: 2 })` | Writes the binds that it names, in one change of the model. A name that the use does not bind does nothing |
+| `send({ picked: v, zoom: 2 })` | Writes the binds that it names, in one change of the model. Then runs the handlers `on<name>` of the other names. A name with no bind and no handler does nothing |
+| `on<name>={\|v\| ...}`, `{\|v, ctx\| ...}` | For something that happens, not for state. The name has small letters, digits and `_`. The value has the type that the handler uses; a value of another type runs no handler, and the console says so. A name has a bind or a handler, not both (COMPONENT EVENT) |
 | `update(props)` | Runs one time after a handler that changes a value in the props, and after `send` has returned. It also gets the values that you sent, so compare before you draw again if that costs much |
 | `destroy()` | Runs when the element goes. A move in a keyed `{#each}` keeps the instance |
 | An error | The console names the file. Boink calls `destroy` and shows the content between the tags |
@@ -2978,7 +3005,8 @@ export default (node, { data }) => {
 | NPM LICENSE (warning) | A package in the bundle has no licence file |
 | JS DEFAULT | No default export, or one that is no function and no name of a web component |
 | JS TAG (console) | Nothing defines the element that the file names, 5 seconds after the page has loaded |
-| JS EVENT, JS PROP | An `on<event>` on a function component. A prop that is no field name, or a name that is there two times |
+| JS EVENT, JS PROP | An `on<name>` on a function component whose name `send` cannot give, or with a path. A prop that is no field name, or a name that is there two times |
+| COMPONENT EVENT | On a function component: a bind and a handler of one name, or a handler two times |
 | JS UNUSED (warning) | An `import` whose tag the file does not use |
 | JS MISSING | A template of a package imports a module, and the package has no file of it |
 | NPM DEP | A component file of a package imports an npm package that the app did not install |
@@ -3320,14 +3348,14 @@ The simulator app has the bundle id `dev.boink.host`.
 2. Each spec in the `specs/` directory of the app, on one host. A spec is a `.scm` file: the steps of a user and the checks after them ([BOINK_SPECS](BOINK_SPECS.md)).
 
 ```sh
-boink test                       # the expects, then the specs on the native host
+boink test                       # the expects, then the specs on the host of the app's platform
 boink test --spec='counter*'     # only the specs whose file name matches
 boink test --specs-only --bless  # write the golden NAME.verdict beside each spec
 ```
 
 | Option | Meaning |
 |---|---|
-| `--host=H` | The host of the specs: `native` (the default) runs the app on TestHost, with no browser; `web` runs it in headless Chromium; `blitz` and `dvui` run it on the spec driver of that platform, with no window. The other values of `boink dev --host` come in a later version |
+| `--host=H` | The host of the specs. Without it, the host of the app's platform: `native` for a web app (TestHost, with no browser), `blitz`, `dvui` or `macos`. `web` runs a web app in headless Chromium; `blitz` and `dvui` run the app on the spec driver of that platform, with no window; `macos` runs it on the test host of the macOS platform. `android` and `ios` come in a later version |
 | `--flavor=F` | `web` only: the build that the specs run on. `check` (the default: `expect-law` and the other check steps work) or `release` |
 | `--install-browser` | `web` only: download the browser of the web specs into the cache of boink, then stop |
 | `--spec=GLOB` | Only the specs whose file name matches. `*` is any text, `?` is one character |
@@ -3342,7 +3370,7 @@ boink test --specs-only --bless  # write the golden NAME.verdict beside each spe
 | 1 | An `expect`, the server check or a spec fails. A failed `roc test` or server check stops the command before the specs |
 | 2 | A bad command line, a host that cannot run here, or no spec that matches `--spec` |
 
-Every template of `boink new` has a spec in `specs/`: the counter has `specs/counter.scm`, and the routed templates (`--routes`) have `specs/routes.scm`. `boink test` runs it on the native host, so a new app passes at once. Its spec names no app: the app is the one of the app directory.
+Every template of `boink new` has a spec in `specs/`: the counter has `specs/counter.scm`, and the routed templates (`--routes`) have `specs/routes.scm`. `boink test` runs it on the host of the app's platform (the native host for a web app), so a new web, Blitz, DVUI or macOS app passes at once. Android and iOS have no spec host yet: use `--no-specs`. Its spec names no app: the app is the one of the app directory.
 
 A spec, `specs/counter.scm`, for the counter of `boink new`:
 
@@ -3392,6 +3420,19 @@ specs (native): 1 of 1 passed
 | What it needs | `cargo` (`scripts/blitz.sh spec-host` builds the host; the first build takes long) | zig (`zig build spec-dvui-host` builds the host) |
 | Its files | `.boink/test/blitz/` in the app directory | `.boink/test/dvui/` in the app directory |
 | Time limit | 60 s for each spec | 60 s for each spec |
+
+### The macOS host
+
+| Item | On x86_64 Linux | On an arm64 Mac |
+|---|---|---|
+| What runs the spec | The Linux test host: the engine of the macOS platform with a recording sink, no AppKit | The Swift test host, on AppKit views |
+| Which apps | Apps on the macOS platform of a Boink checkout | The same |
+| What it needs | zig (`zig build macos-linux` builds the host) | zig and Xcode (`scripts/macos.sh host test` builds the host), and a window server |
+| Its files | `.boink/test/macos/` in the app directory | The same |
+| Time limit | 60 s for each spec | 120 s for each spec |
+| What it does not run | `test-id` locators, checks of a served page, `wait` and `until`, `expect-react` | The same |
+
+On a Mac the test host replaces the host library of the checkout's macOS platform. Run `scripts/macos.sh host` before you build the app for use.
 
 A release bundle of a platform has no spec host yet: an app that names one can use only `--no-specs`.
 

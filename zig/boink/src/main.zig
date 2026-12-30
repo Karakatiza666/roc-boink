@@ -66,6 +66,7 @@ const npmm = @import("npm.zig");
 const pkgfilem = @import("pkgfile.zig");
 const sitem = @import("site.zig");
 const portsm = @import("ports.zig");
+const jsfxm = @import("jsfx.zig");
 const jsfilem = @import("jsfile.zig");
 const exportm = @import("export.zig");
 const rebuild = @import("rebuild.zig");
@@ -73,6 +74,7 @@ const statichtml = @import("statichtml.zig");
 const hostsm = @import("hosts.zig");
 const urlschemem = @import("urlscheme.zig");
 const macosgpum = @import("macosgpu.zig");
+const grantsm = @import("grants.zig");
 const macappm = @import("macapp.zig");
 const dvuigpum = @import("dvuigpu.zig");
 const jsstripm = @import("jsstrip.zig");
@@ -1604,8 +1606,12 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, all_args: []const [:0]const u8) !u8 {
 /// test` or server check ends it before the specs. The exit code: the specs' when
 /// they do not pass, else roc's (2: it only warned).
 fn testCmd(ctx: *Ctx, all_args: []const [:0]const u8) !u8 {
-    const parsed = try spectestm.parseArgs(ctx.a, &ctx.err, all_args) orelse return 2;
+    var parsed = try spectestm.parseArgs(ctx.a, &ctx.err, all_args) orelse return 2;
     const args = try withApp(ctx, "test", parsed.rest) orelse return 2;
+    if (!parsed.opts.host_given) {
+        const src = Io.Dir.cwd().readFileAlloc(ctx.io, appOf(args), ctx.a, .limited(64 << 20)) catch "";
+        parsed.opts.host = spectestm.defaultHost(src);
+    }
     if (parsed.opts.install_browser) return spectestm.installBrowser(ctx.a, ctx.io, ctx.env, appOf(args));
     if (parsed.opts.run_specs) if (try spectestm.refusal(ctx.a, parsed.opts.host)) |why| {
         try ctx.err.print(ctx.a, "boink test: {s}\n", .{why});
@@ -1660,6 +1666,33 @@ fn outputArg(args: []const [:0]const u8) ?[]const u8 {
     return null;
 }
 
+/// The program that `boink build` made: `--output`, else the app's stem in the current
+/// directory, as roc names it.
+fn programPath(ctx: *Ctx, args: []const [:0]const u8) ![]const u8 {
+    const stem = std.fs.path.stem(appOf(args));
+    const exe = outputArg(args) orelse return stem;
+    return if (std.mem.endsWith(u8, exe, "/")) try std.fs.path.join(ctx.a, &.{ exe, stem }) else exe;
+}
+
+/// False, with the reason on stderr, when the program at `path` uses a service without its
+/// grant, or one that `platform` cannot run (grants.zig). True when there is no such file.
+fn grantsAllow(ctx: *Ctx, path: []const u8, platform: grantsm.Platform) !bool {
+    const program = Io.Dir.cwd().readFileAlloc(ctx.io, path, ctx.a, .limited(1 << 30)) catch return true;
+    const set = grantsm.scan(program);
+    const why = grantsm.refused(set, platform) orelse grantsm.missing(set) orelse return true;
+    try ctx.err.print(ctx.a, "boink: {s}\n", .{why});
+    flushErr(ctx);
+    return false;
+}
+
+/// `code` of a `boink build` that writes no site, or 1 when its program fails `grantsAllow`.
+fn checkProgramGrants(ctx: *Ctx, args: []const [:0]const u8, code: u8) !u8 {
+    if (code != 0 and code != 2) return code;
+    const src = Io.Dir.cwd().readFileAlloc(ctx.io, appOf(args), ctx.a, .limited(64 << 20)) catch return code;
+    const platform: grantsm.Platform = if (sitem.isWeb(src)) .web else .native;
+    return if (try grantsAllow(ctx, try programPath(ctx, args), platform)) code else 1;
+}
+
 /// The registration file of `--url-scheme` next to the executable `exe_path` (RT13,
 /// urlscheme.zig): the kind from the build's `--target=` (the system boink runs on without
 /// one). `code`: roc's exit, which this returns.
@@ -1701,11 +1734,11 @@ fn rocCmdBuild(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     if (std.mem.eql(u8, sub, "check")) return checkServer(ctx, args, try rocCmdRun(ctx, sub, args));
     if (!std.mem.eql(u8, sub, "build")) return rocCmdRun(ctx, sub, args);
     const plan = try sitePlan(ctx, args) orelse {
-        if (try dvuiGpu(ctx, args)) |code| return code;
+        if (try dvuiGpu(ctx, args)) |code| return checkProgramGrants(ctx, args, code);
         const code = try rocCmdRun(ctx, sub, args);
         // 2 is a build with warnings, and here there is none: the program of an earlier build stays.
         if (ctx.static_html.len > 0 and !ctx.made and code == 2) return 1;
-        return macosGpu(ctx, args, code);
+        return macosGpu(ctx, args, try checkProgramGrants(ctx, args, code));
     };
     ctx.site = &plan;
     defer ctx.site = null;
@@ -1719,6 +1752,10 @@ fn rocCmdBuild(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
         flushErr(ctx);
         _ = try endExport(ctx, false);
         return if (code == 0 or code == 2) 1 else code;
+    }
+    if (!try grantsAllow(ctx, plan.wasm, .web)) {
+        _ = try endExport(ctx, false);
+        return 1;
     }
     // `boink dev` writes the pages next (`boink site --dev`).
     if (plan.dev) return if (ctx.exporting == null or try endExport(ctx, true) != null) code else 1;
@@ -1820,9 +1857,7 @@ fn macosGpu(ctx: *Ctx, args: []const [:0]const u8, code: u8) !u8 {
     const app = appOf(args);
     const app_src = Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20)) catch return code;
     if (schemam.forApp(app_src) != &schemam.macos) return code;
-    // roc's program: `--output`, else the app's stem in the current directory.
-    var exe = outputArg(args) orelse std.fs.path.stem(app);
-    if (std.mem.endsWith(u8, exe, "/")) exe = try std.fs.path.join(ctx.a, &.{ exe, std.fs.path.stem(app) });
+    const exe = try programPath(ctx, args);
     const data = Io.Dir.cwd().readFileAlloc(ctx.io, exe, ctx.a, .limited(512 << 20)) catch return code;
     if (!macosgpum.needsLibs(data)) return code;
     const spec = stagem.platformString(app_src) orelse return code;
@@ -2218,7 +2253,7 @@ fn writeDevSite(ctx: *Ctx, dir: []const u8, plan: SitePlan) !u8 {
     for (made.files) |f| {
         if (std.mem.eql(u8, f.path, "index.html") or std.mem.eql(u8, f.path, "_boink/boot.js") or sitem.isIcon(f.path) or std.mem.startsWith(u8, f.path, sitem.dev_js_dir ++ "/")) {
             const path = try std.fs.path.join(ctx.a, &.{ site, f.path });
-            // A component of a package is in `_boink/js/<key>/`.
+            // A component of a package is in `_boink/js/<key>/`, an effect module in `_boink/js/fx/`.
             try cwd.createDirPath(ctx.io, std.fs.path.dirname(path).?);
             try cwd.writeFile(ctx.io, .{ .sub_path = path, .data = f.data });
         }
@@ -2333,6 +2368,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     const app = pass.items[app_at.?];
     const app_dir = std.fs.path.dirname(app) orelse ".";
     setApp(ctx, app);
+    if (try jsEffectsWithNoJs(ctx, sub, app, app_dir)) return 1;
     // `build` of a web app (`boink dev` too) makes the app that the browser runs; `check` and
     // `test` compile the whole template, and a server is an app of another platform.
     if (std.mem.eql(u8, sub, "build")) if (Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20))) |app_src| {
@@ -2448,7 +2484,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
         try argv.appendSlice(ctx.a, pass.items);
         try argv.appendSlice(ctx.a, tail);
         const code = try spawnInherit(ctx, argv.items);
-        if (std.mem.eql(u8, sub, "check") and (code == 0 or code == 2) and !try checkPorts(ctx, app, app_dir)) return 1;
+        if (std.mem.eql(u8, sub, "check") and (code == 0 or code == 2) and !try checkAppJs(ctx, app, app_dir)) return 1;
         return code;
     }
 
@@ -2517,7 +2553,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     // The mistake of a NEAR NAME is silent, so `boink check` fails (docs/SCRIPT_MODULE_DESIGN.md
     // 3.4); `build` and `dev` go on.
     if (std.mem.eql(u8, sub, "check") and code == 0 and ctx.near_name) return 2;
-    if (std.mem.eql(u8, sub, "check") and (code == 0 or code == 2) and !try checkPorts(ctx, app, app_dir)) return 1;
+    if (std.mem.eql(u8, sub, "check") and (code == 0 or code == 2) and !try checkAppJs(ctx, app, app_dir)) return 1;
     if (std.mem.eql(u8, sub, "check") and (code == 0 or code == 2) and ctx.js_files.items.len > 0 and try bundlem.hasTool(ctx.a, ctx.io, app_dir, ctx.build_npm)) {
         const b = try bundlem.run(ctx.a, ctx.io, .{ .app_dir = app_dir, .name = std.fs.path.stem(app), .files = ctx.js_files.items, .mode = .check, .npm = ctx.build_npm });
         try Io.File.stderr().writeStreamingAll(ctx.io, b.messages);
@@ -2537,16 +2573,40 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     return spawnInherit(ctx, run_argv.items);
 }
 
-/// `boink check` of a web app with `ports.js` (ports.zig): tells its messages, and adds it to the
-/// files that esbuild checks when it imports something. False: it has an error.
-fn checkPorts(ctx: *Ctx, app: []const u8, app_dir: []const u8) !bool {
+/// `boink check` of a web app with `ports.js` (ports.zig) or JS effects (jsfx.zig): tells their
+/// messages, and adds the files to those that esbuild checks when they import something. False:
+/// there is an error.
+fn checkAppJs(ctx: *Ctx, app: []const u8, app_dir: []const u8) !bool {
     const app_src = Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20)) catch return true;
     if (!sitem.isWeb(app_src)) return true;
-    const ports = try portsm.find(ctx.a, ctx.io, app_dir) orelse return true;
-    if (try jsfilem.needsBundle(ctx.a, ports.file, ports.text)) try ctx.js_files.append(ctx.a, ports.file);
-    const said = try portsm.check(ctx.a, ctx.io, app_dir, ctx.web.path, ports);
+    var errors: u32 = 0;
+    if (try portsm.find(ctx.a, ctx.io, app_dir)) |ports| {
+        try addJsFile(ctx, ports.file, ports.text);
+        const said = try portsm.check(ctx.a, ctx.io, app_dir, ctx.web.path, ports);
+        try Io.File.stderr().writeStreamingAll(ctx.io, said.text);
+        errors += said.errors;
+    }
+    const effects = try jsfxm.check(ctx.a, ctx.io, app_dir, ctx.web.path);
+    for (effects.modules) |x| try addJsFile(ctx, x.file, x.text);
+    try Io.File.stderr().writeStreamingAll(ctx.io, effects.text);
+    return errors + effects.errors == 0;
+}
+
+/// esbuild checks `file` when it imports something.
+fn addJsFile(ctx: *Ctx, file: []const u8, text: []const u8) !void {
+    if (try jsfilem.needsBundle(ctx.a, file, text)) try ctx.js_files.append(ctx.a, file);
+}
+
+/// JS EFFECT PLATFORM (jsfx.zig) for a `build` or `check` of an app of a platform with no JS.
+/// True after a message.
+fn jsEffectsWithNoJs(ctx: *Ctx, sub: []const u8, app: []const u8, app_dir: []const u8) !bool {
+    if (!std.mem.eql(u8, sub, "build") and !std.mem.eql(u8, sub, "check")) return false;
+    const app_src = Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20)) catch return false;
+    const target = ctx.target orelse schemam.forApp(app_src);
+    if (target == &schemam.html) return false;
+    const said = try jsfxm.platformCheck(ctx.a, ctx.io, app_dir, std.fs.path.basename(app), ctx.web.path, target.name);
     try Io.File.stderr().writeStreamingAll(ctx.io, said.text);
-    return said.errors == 0;
+    return said.errors > 0;
 }
 
 /// Files from the disk for the type walk (typewalk.zig `Loader`).
@@ -4703,6 +4763,7 @@ test {
     _ = @import("sitemap.zig");
     _ = @import("site.zig");
     _ = @import("ports.zig");
+    _ = @import("jsfx.zig");
     _ = @import("hosts.zig");
     _ = @import("urlscheme.zig");
     _ = @import("pkgfile.zig");
@@ -4711,6 +4772,7 @@ test {
     _ = @import("appserver.zig");
     _ = sortm;
     _ = @import("macosgpu.zig");
+    _ = grantsm;
     _ = @import("dvuigpu.zig");
     _ = @import("dvuidev.zig");
     _ = @import("known.zig");

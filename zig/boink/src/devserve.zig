@@ -12,6 +12,7 @@
 //! | `<base>/_boink/boot.js`, `app.wasm`  | `<out>/site/_boink/boot.js`, `<out>/app.wasm`              |
 //! | `<base>/_boink/js/<file>`            | `<out>/site/_boink/js/<file>`: the components of the app   |
 //! | `<base>/_boink/js/<key>/<file>`      | the same, of the package `<key>` (`a/b` when nested; jsfile.zig) |
+//! | `<base>/_boink/js/fx/<file>`         | the same, the effect modules                               |
 //! | `<base>/_boink/<add-on>.js`          | the server directory's add-on (site.zig `addon_names`)     |
 //! | `<base>/_boink/<file>`               | `<out>/site/packages/_boink/<file>`: of an npm package     |
 //! | `<base>/<path>`                      | a file of the app's www/; else the shell for a path with no file extension |
@@ -1637,7 +1638,9 @@ test "runtime.js gets the keep line; the add-ons, the boot and dev.js" {
     try f.write("out/site/_boink/js/.x", "hidden");
     try f.write("out/site/_boink/js/A/b.js", "deep");
     try f.write("out/site/_boink/js/charts/.x", "hidden");
-    for ([_][]const u8{ "/_boink/js/None.js", "/_boink/js/%2e%2e/boot.js", "/_boink/js/..%2fboot.js", "/_boink/js/boot.js", "/_boink/js/.x", "/_boink/js/A/b.js", "/_boink/js/charts/.x", "/_boink/js/charts//Chart.js", "/_boink/js/../boot.js", "/_boink/js/charts/", "/_boink/js/" }) |p| try testing.expectEqual(404, (try f.get(p)).status);
+    try f.write("out/site/_boink/js/fx/Pdf.js", "effect");
+    try testing.expectEqualStrings("effect", (try f.get("/_boink/js/fx/Pdf.js?v=12ab34cd")).body);
+    for ([_][]const u8{ "/_boink/js/None.js", "/_boink/js/%2e%2e/boot.js", "/_boink/js/..%2fboot.js", "/_boink/js/boot.js", "/_boink/js/.x", "/_boink/js/A/b.js", "/_boink/js/charts/.x", "/_boink/js/fx/.x", "/_boink/js/charts//Chart.js", "/_boink/js/../boot.js", "/_boink/js/charts/", "/_boink/js/" }) |p| try testing.expectEqual(404, (try f.get(p)).status);
     try testing.expectEqualStrings("client", (try f.get("/__boink/dev.js?build=0")).body);
     try testing.expectEqualStrings("boot", (try f.get("/_boink/boot.js")).body);
     for ([_][]const u8{ "/_boink/other.js", "/_boink/gpu.js", "/_boink/nope" }) |p| try testing.expectEqual(404, (try f.get(p)).status);

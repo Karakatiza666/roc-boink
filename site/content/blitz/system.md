@@ -81,6 +81,16 @@ To tell the user that something is done, show a [notification](/docs/blitz/notif
 
 ## The clipboard
 
-`Clipboard.set_text!(io, text)` puts text on the clipboard, and `Clipboard.text!(io)` reads it. Text fields handle copy and paste keys on their own.
+[`core.Clipboard`](/docs/boink/clipboard) reads and sets the text of the clipboard, the same way on every platform. `pf.Clipboard` has the same two calls for older code. Text fields handle copy and paste keys on their own.
+
+## Files in an upload, window facts and random bytes
+
+| What | In a Blitz window |
+|---|---|
+| `Http.file_body`, `Http.file_part_body` | Send a picked file, or a part of it. The host reads the bytes into memory, at most 256 MiB for one request |
+| `Io.digest_file_range!` | The digest of a part of a picked file |
+| `Io.random_bytes!` | Bytes from the random source of the system, at most 65536 in one call |
+| `<boink:status of="focused">`, `of="visible">` | The window has the focus. The window is not minimized or covered. Some Linux desktops do not report this |
+| [`core.Media`](/docs/boink/media) | Not on Blitz: each call answers `NotHere` |
 
 To practice this in a small app, do the lesson [Files](/tutorial/blitz/files).

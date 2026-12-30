@@ -102,8 +102,15 @@ Process :: [].{
 	}
 }
 
+# The mark that `boink build` finds in a program that runs processes (zig/boink/src/grants.zig):
+# at least 24 bytes, so that it is not a small string.
+mark : Str
+mark = "boink:core.Process.run!.mark"
+
+# The mark goes in front and comes off again: the text is built at run time, so the compiler
+# keeps the mark in every program that starts a process, and the host never sees it.
 cmd_text : Process.Cmd -> Str
-cmd_text = |cmd| Str.join_with([cmd.?cwd ?? "", cmd.program].concat(cmd.args), "\u(0)")
+cmd_text = |cmd| Str.join_with([mark, cmd.?cwd ?? "", cmd.program].concat(cmd.args), "\u(0)").drop_prefix("${mark}\u(0)")
 
 err_of : Io.Answer -> Process.Err
 err_of = |r|

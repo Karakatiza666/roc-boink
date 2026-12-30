@@ -4,6 +4,7 @@
 # (BOINK_SPEC_BROWSER_DIR, so nothing is downloaded).
 # | Case     | App and run                                        | Want                                            |
 # |----------|----------------------------------------------------|-------------------------------------------------|
+# | default  | plain `boink test` in the new web project          | exit 0; the spec runs on the native host        |
 # | counter  | the web template, --host=web                       | exit 0; its counter.scm passes, no (app ...)    |
 # | broken   | a wrong expectation                                | exit 1; the fail line                           |
 # | release  | --flavor=release                                   | exit 0 on the release build                     |
@@ -47,6 +48,13 @@ show() { tail -40 "$work/$1.out"; }
 
 app=$work/counter
 new_app "$app"
+boink_test default "$app"
+if [ $rc = 0 ] && has default "specs (native): counter.scm  passed 6 of 6" && has default "specs (native): 1 of 1 passed"; then
+	ok "default: plain boink test of a new web project runs its spec on the native host"
+else
+	show default
+	bad "default: rc $rc"
+fi
 boink_test counter "$app" --host=web --specs-only
 if [ $rc = 0 ] && has counter "specs (web): counter.scm  passed 6 of 6" && has counter "specs (web): 1 of 1 passed"; then
 	ok "counter: the template's spec passes in the browser"

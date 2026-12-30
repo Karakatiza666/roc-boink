@@ -25,8 +25,10 @@
 //!   (`boink_engine_http_done`, `wakeIf`), the way the DVUI real host's completions do;
 //!   its timeout is a scheduler timer (the fake clock in step runs), and a canceled task
 //!   cancels its request (`boink_host_http_cancel`). Storage and picked files (kinds 70 to
-//!   77, 80 to 84; M11, M13) are the store's (hostlib/store.zig), at once; a save (82)
-//!   waits for the save panel the same way (`boink_host_save`, `boink_engine_save_done`).
+//!   77, 80 to 84; M11, M13) are the store's (hostlib/store.zig), at once; on macOS and the
+//!   Linux test host the reads and digests of a file on disk (80, 81) and the copy of a
+//!   picked file (82) run on the IO pool (`svc_io.zig`). A save (82) waits for the save panel
+//!   the same way as HTTP (`boink_host_save`, `boink_engine_save_done`).
 //!   Kinds 78 and 79 (`io.exclusive!`, ST10) take and end a lock file under `flock`
 //!   (hostlib/locks.zig): the task tries every 10 ms on its scheduler, and its end ends its holds.
 //!   Every other kind answers status 0 at once.
@@ -56,8 +58,9 @@
 //!   the clipboard through `boink_host_clipboard` (it answers at once, or later through
 //!   `boink_engine_clipboard_done`: then the task waits as for a save), the ranges of kind 81
 //!   (`ALG\tSTART\tLEN`) and of `boink-file`. Media kinds 160 to 179 answer status 3.
-//! - **System services** (kinds 180 to 226, design 0010): `svc_desktop.zig`, `svc_folders.zig`,
-//!   `svc_region.zig`, `svc_tcp.zig`, `svc_sqlite.zig`. Each answers status 3 now.
+//! - **System services** (design 0010): open and environment (45, 47; `svc_desktop.zig`),
+//!   child processes (50 to 56; `svc_io.zig`), and kinds 180 to 226 (`svc_desktop.zig`,
+//!   `svc_folders.zig`, `svc_region.zig`, `svc_tcp.zig`, `svc_sqlite.zig`), status 3 now.
 //! - **Not here** (later steps): spawn, join, first and scopes (`Task` module), R9
 //!   snapshots of a freed block's model (a canceled task that reads through a block
 //!   that went reads the model now).
@@ -86,6 +89,7 @@ const svc_folders = @import("svc_folders.zig");
 const svc_region = @import("svc_region.zig");
 const svc_sqlite = @import("svc_sqlite.zig");
 const svc_tcp = @import("svc_tcp.zig");
+const svc_io = @import("svc_io.zig");
 const spec_host = @import("spec_host.zig");
 const jobs = @import("jobs");
 /// The GPU kinds have a path where the root says so (`boink_gpu`): the Android and macOS
@@ -147,7 +151,7 @@ const Glue = struct {
     }
 };
 
-const Info = struct {
+pub const Info = struct {
     serial: u32,
     id: TaskId = 0,
     /// The block that owns it (a freed block cancels it).
@@ -162,7 +166,8 @@ const Info = struct {
     writes: u64,
 };
 
-var sched: S = undefined;
+pub var sched: S = undefined;
+pub const Task = S.Task;
 var ON = false;
 var T0: i64 = 0;
 var live: std.ArrayList(*Info) = .empty;
@@ -184,7 +189,7 @@ fn oom() noreturn {
 
 var TRACE_BUF: std.ArrayList(u8) = .empty;
 
-fn note(comptime f: []const u8, args: anytype) void {
+pub fn note(comptime f: []const u8, args: anytype) void {
     if (!TRACE) return;
     TRACE_BUF.print(gpa, "  @{d} ", .{nowMs() - T0}) catch oom();
     TRACE_BUF.print(gpa, f ++ "\n", args) catch oom();
@@ -229,6 +234,7 @@ pub fn init() void {
     sched.on_end = &onEnd;
     sched.on_cancel = &onCancel;
     sched.run_defer = &runDefer;
+    if (svc_io.on) sched.release_conn = &svc_io.release;
     A.on_free = &onFree;
     A.run_tasks = &run;
     workers.clock = &clockNs;
@@ -243,6 +249,7 @@ pub fn deinit() void {
     for (live.items) |i| cancelTask(i, "exit");
     var turns: usize = 0;
     while (sched.runnable() > 0 and turns < MAX_TURNS) : (turns += 1) _ = sched.turn();
+    if (svc_io.on) svc_io.deinit();
     workers.deinit();
     jobs.deinit();
     if (gpu_on) gpuStop();
@@ -380,6 +387,7 @@ fn onEnd(t: *S.Task) void {
     t.info = null;
     workers.askerGone(t.id);
     jobs.askerGone(t.id);
+    if (svc_io.on) svc_io.taskEnded(t.id);
     // Its `Task` GPU resources go (design 6.3).
     if (gpu_on) gpuEndScope(t.id);
     if (locks.releaseTask(i.serial) > 0) note("t{d} locks released (task end)", .{i.serial});
@@ -595,10 +603,14 @@ pub fn answer(status: u16, num: u64, text: []const u8) Answer {
 }
 
 /// An answer with bytes (copied into a Roc list).
-fn answerBytes(status: u16, num: u64, text: []const u8, body: []const u8) Answer {
+pub fn answerBytes(status: u16, num: u64, text: []const u8, body: []const u8) Answer {
     var a = answer(status, num, text);
     if (body.len > 0) a.body = Bytes.fromSlice(body, &engine.HOST);
     return a;
+}
+
+pub fn rocStr(s: []const u8) RocStr {
+    return RocStr.fromSlice(s, &engine.HOST);
 }
 
 /// True when the task making this call was canceled.
@@ -654,7 +666,7 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
         },
         // Durable storage: UserDefaults persists itself, so it is always granted (`num` 1).
         77 => return answer(200, 1, ""),
-        80, 81, 84 => return fileCall(kind, num, text),
+        84 => return fileCall(kind, num, text),
         // The pointer (EV7): `Ctx.release_pointer!` (say kind 13) and `Ctx.unlock_pointer!` (14) as
         // call kinds 90 and 91, `text` the pointer id; the host sets its state, no wait.
         90 => {
@@ -746,6 +758,9 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
             return answer(200, 0, "");
         },
         1 => return http(i, num, text, body),
+        45, 47 => return svc_desktop.call(kind, num, text, body),
+        50...56 => return if (svc_io.on) svc_io.process(i, kind, num, text, body) else answer(3, 0, "processes: " ++ not_here ++ " yet"),
+        80, 81 => return fileCall(kind, num, text),
         78 => return lockTake(i, text),
         82 => return save(i, num, text, body),
         40, 41 => return clipboard(i, kind, text),
@@ -887,7 +902,7 @@ fn digest(alg: []const u8, bytes: []const u8) Answer {
 //
 // Kinds 80 (read: `text` "" the whole file, or "START\tLEN"), 81 (digest: `text` the
 // algorithm) and 84 (URL) of a handle `num`: 4 when it went, 8 a whole read over 256 MiB
-// (`num` the size; kind 81 has no bound), 6 unreadable (`text` why). The store reads on the main thread.
+// (`num` the size; kind 81 has no bound), 6 unreadable (`text` why).
 
 fn fileCall(kind: u32, num: u64, text: []const u8) Answer {
     const f = store.find(num) orelse return answer(4, 0, "");
@@ -903,6 +918,14 @@ fn fileCall(kind: u32, num: u64, text: []const u8) Answer {
         var it = std.mem.splitScalar(u8, text, '\t');
         at = std.fmt.parseInt(u64, it.next() orelse "", 10) catch 0;
         len = std.fmt.parseInt(u64, it.next() orelse "", 10) catch 0;
+    }
+    // A file on disk is read on the IO pool; a spec's file (bytes in memory) and the hosts
+    // without a pool read here, at once.
+    if (svc_io.on and f.bytes == null) {
+        const i = current() orelse guard.fatal("Host.call!: this kind runs in a task");
+        if (kind == 81) return svc_io.digest(i, f.path, text);
+        if (!ranged and f.size > Store.MAX_READ) return answer(8, f.size, "");
+        return svc_io.read(i, f.path, at, if (ranged) len else f.size);
     }
     if (kind == 81) {
         // Streamed in chunks: no size bound, never the whole file in memory (MC7). `text` is
@@ -943,13 +966,16 @@ pub fn filesSim(on: bool) void {
 
 fn save(i: *Info, num: u64, name: []const u8, body: []const u8) Answer {
     if (i.canceled) return answer(2, 0, "");
-    var path: []const u8 = "";
+    // Owned: the handle may go while the panel is open.
+    var path: []u8 = &.{};
+    defer gpa.free(path);
     var copy: []const u8 = body;
     var owned: ?[]u8 = null;
     defer if (owned) |o| gpa.free(o);
     if (num != 0) {
         const f = store.find(num) orelse return answer(4, 0, "");
-        path = f.path;
+        path = gpa.dupe(u8, f.path) catch oom();
+        if (TRACE and files_sim and svc_io.on and f.bytes == null) return saveDiskCopy(i, path, name);
         if (TRACE and files_sim) {
             owned = store.read(f, 0, f.size, true) catch return answer(6, 0, "cannot read the file");
             copy = owned.?;
@@ -972,7 +998,31 @@ fn save(i: *Info, num: u64, name: []const u8, body: []const u8) Answer {
     const w = save_waits.swapRemove(n);
     defer gpa.free(w.where);
     if (!ok or !w.done) return answer(2, 0, "");
+    // macOS: the panel gave the place, and the copy of a picked file is made on the IO pool.
+    if (svc_io.on and w.status == 200 and path.len > 0) {
+        var copied = svc_io.copy(i, path, w.where);
+        if (copied.status == 200) {
+            copied.text.decref(&engine.HOST);
+            copied.text = rocStr(w.where);
+        }
+        return copied;
+    }
     return answer(w.status, 0, w.where);
+}
+
+/// A test run's save of a file on disk: the copy and its read run on the IO pool, and the
+/// bytes of the copy are recorded under `name`.
+fn saveDiskCopy(i: *Info, src: []const u8, name: []const u8) Answer {
+    const dest = std.fmt.allocPrint(gpa, "{s}.saved", .{src}) catch oom();
+    defer gpa.free(dest);
+    const copied = svc_io.copy(i, src, dest);
+    if (copied.status != 200) return copied;
+    var got = svc_io.readWhole(i, dest);
+    defer got.body.decref(&engine.HOST);
+    if (got.status != 200) return got;
+    note("t{d} save {s}", .{ i.serial, name });
+    store.record(name, got.body.items());
+    return answer(200, 0, name);
 }
 
 fn saveDoneMain(id: u32, status: u16, where: []const u8) void {
@@ -1147,8 +1197,19 @@ fn workNote(msg: []const u8) void {
 fn doWorkDone(_: *anyopaque) void {
     workers.deliver();
     jobs.deliver();
+    if (svc_io.on) svc_io.deliver();
     if (gpu_on) gpuDeliver();
     if (after_work) |f| f();
+}
+
+/// `await-work` of a test run, for the IO pool: 1 a completion waits, 0 no wait, 2 timed out.
+pub fn ioWaitReply(ms: u64) u32 {
+    return if (svc_io.on) svc_io.waitReply(ms) else 0;
+}
+
+/// A setup file of a spec written to disk (`host-answer "file-on-disk"`): its path in `buf`.
+pub fn diskFile(buf: []u8, name: []const u8, bytes: []const u8) ?[]const u8 {
+    return if (svc_io.on) svc_io.diskFile(buf, name, bytes) else null;
 }
 
 /// Called at the end of `boink_engine_work_done` (the arrival turn of `frame_loop.zig`).

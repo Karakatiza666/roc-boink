@@ -1,9 +1,11 @@
 <script lang="roc">
+import core.Await
 import core.Clipboard
 import core.Ctx
 import core.Hmac
 import core.Http
 import core.Io
+import html.Html
 
 # One field for each output that the test reads, and `file` the id of the picked file
 # (the digest and upload cases; 0 none).
@@ -22,10 +24,29 @@ Model : {
 	mac1 : Str,
 	mac2 : Str,
 	answer : Str,
+	shortcuts : Str,
+	extra : Bool,
+	key_down : Str,
+	key_up : Str,
+	menu : Bool,
+	banner : Bool,
+	menu_outside : U64,
+	link_outside : U64,
+	message : Str,
+	target_id : Str,
+	online : Bool,
+	visible : Bool,
+	focused : Bool,
+	wide : Bool,
+	greeted : Str,
+	doubled : Str,
 }
 
 init! : Str, Ctx(Model) => Model
-init! = |_flags, _ctx| {
+init! = |_flags, ctx| {
+	# Sent while the app mounts: ports.js has it, as the boot gives it to `mount`.
+	ctx.port_send!("ready", "sent by init!")
+	{
 	pasted: "",
 	copied: "",
 	from_ctx: "",
@@ -40,6 +61,23 @@ init! = |_flags, _ctx| {
 	mac1: "",
 	mac2: "",
 	answer: "",
+	shortcuts: "",
+	extra: Bool.True,
+	key_down: "",
+	key_up: "",
+	menu: Bool.False,
+	banner: Bool.True,
+	menu_outside: 0,
+	link_outside: 0,
+	message: "",
+	target_id: "",
+	online: Bool.False,
+	visible: Bool.False,
+	focused: Bool.False,
+	wide: Bool.False,
+	greeted: "",
+	doubled: "",
+	}
 }
 
 # ---- clipboard ----
@@ -112,6 +150,22 @@ sign! = |io| {
 	mac2 = Io.to_hex(Hmac.sign!(io, Sha256, "Jefe".to_utf8(), "what do ya want for nothing?".to_utf8()))
 	io.write!(|m| { ..m, mac1: mac1, mac2: mac2 })
 	Ok({})
+}
+
+# ---- ports ----
+
+call_double! : Await => (Model -> Model)
+call_double! = |aw| {
+	answer = aw.port_call!("double", "21") ?? "no reply"
+	|m| { ..m, doubled: answer }
+}
+
+# ---- keys ----
+
+described : Html.KeyEvent -> Str
+described = |e| {
+	held = |on, name| if on " ${name}" else ""
+	"${e.key} ${e.code}${held(e.mods.primary, "primary")}${held(e.mods.shift, "shift")}${held(e.repeat, "repeat")}"
 }
 
 # ---- upload ----
@@ -190,5 +244,84 @@ stream! = |req, io| {
 			req = part(file, 10, 20)
 			ctx.run!(|io| stream!(req, io))}>Stream a part</button>
 		<p id="answer">{answer}</p>
+	</section>
+	<section id="shortcut">
+		<boink:key event="shortcut" keys="mod+k, mod+minus, k, shift+slash, alt+page_down" on={|k| shortcuts = "${shortcuts} ${k}"} />
+		<boink:key event="shortcut" keys="mod+j" repeat on={|k| shortcuts = "${shortcuts} ${k}"} />
+		{#if extra}
+			<boink:key event="shortcut" keys="mod+u" on={|k| shortcuts = "${shortcuts} ${k}"} />
+		{/if}
+		<input id="typing" />
+		<input id="box" type="checkbox" />
+		<!-- Typing changes its text: the render law takes no account of the content of a custom element. -->
+		<edit-box id="editable" contenteditable="true"></edit-box>
+		<button id="drop-extra" onclick={|_| extra = Bool.False}>Drop mod+u</button>
+		<p id="shortcuts">{shortcuts}</p>
+	</section>
+	<section id="keydown">
+		<boink:key event="keydown" on={|e| key_down = described(e)} />
+		<boink:key event="keyup" on={|e| key_up = described(e)} />
+		<p id="key-down">{key_down}</p>
+		<p id="key-up">{key_up}</p>
+	</section>
+	<section id="outside">
+		<button id="open-menu" onclick={|_| menu = Bool.True}>Menu</button>
+		{#if menu}
+			<ul id="menu" out:fade={{ duration: 3000 }} onpointerdown|outside={|_| {
+				menu = Bool.False
+				menu_outside = menu_outside + 1
+			}}>
+				<li><button id="item">Copy</button></li>
+			</ul>
+		{/if}
+		{#if banner}
+			<div id="banner" out:fade={{ duration: 3000 }}>Banner</div>
+		{/if}
+		<button id="drop-banner" onclick={|_| banner = Bool.False}>Drop the banner</button>
+		<a id="link" href="#link" onclick|outside={|_| link_outside = link_outside + 1}>A link</a>
+		<p id="elsewhere">Elsewhere</p>
+		<p id="menu-outside">{menu_outside.to_str()}</p>
+		<p id="link-outside">{link_outside.to_str()}</p>
+	</section>
+	<section id="window-path">
+		<boink:window event="message" on|data.text={|t| message = t} />
+		<boink:window event="click" on|target.id={|id| target_id = id} />
+		<p id="message">{message}</p>
+		<p id="target-id">{target_id}</p>
+	</section>
+	<section id="status">
+		<boink:status of="online" on={|on| online = on} />
+		<boink:status of="visible" on={|on| visible = on} />
+		<boink:status of="focused" on={|on| focused = on} />
+		<p id="online">{if online "online" else "offline"}</p>
+		<p id="visible">{if visible "visible" else "hidden"}</p>
+		<p id="focused">{if focused "focused" else "blurred"}</p>
+	</section>
+	<section id="match">
+		<boink:match query="(min-width: 40rem)" on={|on| wide = on} />
+		<p id="wide">{if wide "wide" else "narrow"}</p>
+	</section>
+	<section id="ports">
+		<boink:port name="greet" on={|text| greeted = text} />
+		<button id="echo" onclick={|_, ctx| ctx.port_send!("echo", "from a handler")}>Send</button>
+		<button id="double" onclick={|_, ctx| ctx.spawn!(call_double!)}>Call</button>
+		<!-- An overflow crashes, so the app restarts. -->
+		<button id="crash" onclick={|_| link_outside = link_outside - 1000}>Crash</button>
+		<p id="greeted">{greeted}</p>
+		<p id="doubled">{doubled}</p>
+	</section>
+	<section id="warn">
+		<input id="target" />
+		<div id="not-dialog">Not a dialog</div>
+		<button id="focus-found" onclick={|_, ctx| ctx.focus!("#target")}>Focus</button>
+		<button class="misses" onclick={|_, ctx| ctx.focus!("nowhere")}>focus!</button>
+		<button class="misses" onclick={|_, ctx| ctx.focus_last!(".nowhere")}>focus_last!</button>
+		<button class="misses" onclick={|_, ctx| ctx.show_modal!(".no-dialog")}>show_modal!</button>
+		<button class="misses" onclick={|_, ctx| ctx.show_modal!("#not-dialog")}>show_modal! on a div</button>
+		<button class="misses" onclick={|_, ctx| ctx.close_modal!(".no-dialog")}>close_modal!</button>
+		<button class="misses" onclick={|_, ctx| ctx.scroll_to!(".no-list", Index(0), Start)}>scroll_to!</button>
+		<button class="misses" onclick={|_, ctx| ctx.scroll_to!("#not-dialog", Index(0), Start)}>scroll_to! with no list</button>
+		<!-- A name that the build check cannot read, so it is no PORT HANDLER. -->
+		<button class="misses" onclick={|_, ctx| ctx.port_send!(Str.concat("no", "body"), "x")}>port_send!</button>
 	</section>
 </main>

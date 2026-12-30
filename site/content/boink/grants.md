@@ -36,7 +36,7 @@ main = App.{
 | `Grant.open_files` | `Os.open!` of a file path or a `file:` URL |
 | `Grant.processes({ programs })` | `Process.run!` and `Process.spawn!` of the programs |
 | `Grant.tcp({ endpoints })` | TCP connections to the endpoints |
-| `Grant.sqlite` | SQLite databases |
+| `Grant.sqlite` | SQLite databases. A picked file as the database also needs `Grant.files` |
 | `Grant.env({ names })` | `Os.env!` of the environment variables |
 | `Grant.print` | Print and PDF |
 | `Grant.microphone` | `Media.open!` with audio |
@@ -83,8 +83,8 @@ A call that the grants do not allow does not go to the host. It fails with the t
 | Call | Error |
 |---|---|
 | `Http.send!` | `HttpErr(Network("not granted: Grant.http"))` |
-| `Os.open!` | `OpenFailed("not granted: Grant.open_urls")` |
-| `Os.env!` | `NotSet` |
+| `Os.open!` | `NotGranted` |
+| `Os.env!` | `NotGranted` |
 | `Process.run!` | `ProcessIo("not granted: Grant.processes")` |
 | `Clipboard.text!`, `Media.open!` | `NotHere("not granted: Grant.clipboard")` |
 | `Io.read_file!` | `Unreadable("not granted: Grant.files")` |
@@ -93,11 +93,37 @@ The operations on a stream, a connection, a process or a capture that a granted 
 
 `Grant.guard` is the same pure Roc code on every platform. `Io.restrict` is a different tool: it narrows the `Io` that you give to a library. `Grant` limits the whole app.
 
+## Checks in the macOS host
+
+Some things do not go through a host call. The macOS platform gives the grants to its host, which checks them:
+
+| Thing | Check |
+|---|---|
+| `<file-button>`, `<drop-zone>` | Without `Grant.files`, the app stops when the element mounts, with `<file-button> needs Grant.files in the grants of the app` |
+| An HTTP redirect | A redirect to an origin that is not granted fails the request with `not granted: redirect to ORIGIN` |
+| A granted `http://` origin | At the start, the host writes one line to standard error for each origin that has no App Transport Security exception in `Info.plist` |
+
+The other platforms do not check elements and redirects yet: their file elements work without `Grant.files`.
+
+## What `boink build` checks
+
+`boink build` reads the built program. It stops with an error in these cases:
+
+| Case | Apps | Services |
+|---|---|---|
+| The app has `grants` and uses a service without its grant | All platforms | `Sqlite`, `Tcp`, `Process`, `Files.remember!`, `Notify`, `Print`, `Js` (web) |
+| The app uses a service that the web platform does not have, with or without `grants` | Web | `Sqlite`, `Tcp`, `Process`, `Files.remember!` |
+
+The other calls, for example HTTP or the clipboard, fail only when the app runs.
+
+For the sandbox of a macOS app, see [App Sandbox](/docs/macos/bundle#app-sandbox).
+
 ## Where grants work
 
 | Part | Status |
 |---|---|
 | `Grant`, `App.grants`, `Grant.check`, `Grant.guard` | In core |
-| The check at start and the guard on host calls in each platform | A later step |
-| `boink build` reads the grants of the app, and refuses a service without its grant | A later step |
-| macOS: the App Sandbox entitlements from the grants | A later step |
+| The check at start and the guard on host calls | Web, Blitz, DVUI, macOS, iOS, Android |
+| The check of elements, redirects and plain HTTP | macOS |
+| `boink build` reads the grants of the app, and refuses a service without its grant | In `boink build` and `boink bundle` |
+| macOS: the App Sandbox entitlements from the grants | In `boink bundle` |

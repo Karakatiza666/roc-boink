@@ -1,0 +1,11 @@
+migrate ok again ok
+insert changes 1 id 1
+again constraint failed: UNIQUE constraint failed: notes.body
+rows héllo 1.5 2
+transaction canceled timed out, rows 1
+statement canceled timed out, rows 1
+after close gone
+refused 6 6 6 6 6 6 6
+picked unknown the database is closed
+in scope 0
+after scope gone

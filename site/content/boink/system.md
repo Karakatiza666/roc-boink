@@ -8,8 +8,8 @@ description: "Open a URL or a file, read an environment variable, announce a tex
 
 | Call | What it does |
 |---|---|
-| `Os.open!(io, target)` | Opens a URL or a file in its default program |
-| `Os.env!(io, name)` | The value of an environment variable, or `Err(NotSet)` |
+| `Os.open!(io, target)` | Opens a URL or a file in its default program. `Err(NotGranted)` when the [grants](/docs/boink/grants) do not allow the target |
+| `Os.env!(io, name)` | The value of an environment variable, or `Err(NotSet)`. `Err(NotGranted)` when the [grants](/docs/boink/grants) do not list the name |
 | `Os.announce!(io, text, Polite)` | Says `text` with the screen reader. `Assertive` interrupts the speech in progress |
 
 ```roc

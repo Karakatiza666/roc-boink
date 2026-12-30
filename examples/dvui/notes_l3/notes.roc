@@ -156,6 +156,7 @@ help! = |io| {
 	Desktop.open!(io, "https://github.com/Karakatiza666/roc-shpadoinkle") ? |e|
 		match e {
 			OpenFailed(why) => NotesOpen(why)
+			NotGranted => NotesOpen("not granted")
 			Canceled => Canceled
 		}
 	Ok({})
