@@ -1,5 +1,9 @@
 ## Unreleased
 
+### Print and PDF
+
+- New `core.Print`: `Print.page!` opens the print panel and `Print.pdf!` makes the PDF of an element by its `id`. macOS does both, the web does `page!` (`window.print()`), the other platforms answer `NotHere`. An app with `grants` needs `Grant.print`. Example: `examples/macos/invoice`. [The system](site/content/boink/system.md).
+
 ### macOS: pictures from user files
 
 - `<asset-image src={url}>` shows a picked, pasted or opened picture file. `url` is the `file://` URL of `Io.file_url!` or `Ctx.file_url!`. In a view: `Mac.src` and `Mac.src_of`. The file inspector example shows image files. [Templates](site/content/macos/templates.md).

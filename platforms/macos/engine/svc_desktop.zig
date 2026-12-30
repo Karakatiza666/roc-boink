@@ -1,7 +1,8 @@
 //! Desktop services: `Io` kinds 45, 47 and 180 to 189 (docs/gpu/DESIGN.md 5.3, design 0010).
 //! Open a URL or a path (45), read an environment variable (47), the notifications of core
 //! `Notify` (180 to 182), and reveal, preview and open a file handle of core `Files` (183 to
-//! 185) are here, on macOS and the Linux test host; the rest answer status 3 until their step.
+//! 185) and the print panel and PDF of core `Print` (186, 187) are here, on macOS and the Linux
+//! test host; the rest answer status 3 until their step.
 //!
 //! A test run opens and shows nothing: it records `open TARGET`, `reveal NAME`, `notify ...`
 //! and so on for `expect-host`. `host-answer "open"` (also for 185), `"reveal"` and
@@ -9,6 +10,8 @@
 //! "notify-permission" "granted|denied|not-asked|ask"` the permission that a post or a
 //! permission request finds, on both spec runners. `ask`: the system's question is open, and
 //! the host answers later (`host-event "notification-permission"`), as a real host does.
+//! `host-answer "print"` (status 7: the user closed the panel) and `"print-pdf"` stage the
+//! answers of 186 and 187; a test run makes the PDF `TEST_PDF`.
 const std = @import("std");
 const tasks = @import("tasks.zig");
 const engine = @import("root.zig");
@@ -21,7 +24,7 @@ const gpa = engine.heap;
 
 extern fn getenv(name: [*:0]const u8) ?[*:0]u8;
 /// Swift (`Desktop.swift`): perform desktop request `kind` with `text` (borrowed for the call).
-/// The status of the answer; or 0 (180 and 182 only), and the answer of call `id` comes later
+/// The status of the answer; or 0 (180, 182, 186 and 187 only), and the answer of call `id` comes later
 /// through `boink_engine_desktop_done`.
 extern fn boink_host_desktop(id: u32, kind: u32, text: [*]const u8, len: usize) u32;
 
@@ -32,6 +35,7 @@ pub fn call(kind: u32, num: u64, text: []const u8, _: []const u8) tasks.Answer {
         47 => if (svc_io.on) return env(text),
         180...182 => if (svc_io.on) return notify(kind, text),
         183...185 => if (svc_io.on) return showFile(kind, num),
+        186, 187 => if (svc_io.on) return printing(kind, text),
         else => {},
     }
     return tasks.answer(3, 0, "desktop services: " ++ tasks.not_here ++ " yet");
@@ -44,7 +48,8 @@ fn requestOnMain(ctx: *anyopaque) void {
     request.status = boink_host_desktop(request.id, request.kind, request.target.ptr, request.target.len);
 }
 
-/// The host's answer; `reason` is owned (`gpa`): the text of a later answer, else empty.
+/// The host's answer; `reason` is owned (`gpa`): the text of a later answer (the PDF of 187),
+/// else empty.
 const Got = struct { status: u16, reason: []u8 = &.{} };
 
 const Wait = struct { id: u32, task: sched_mod.TaskId, seq: u32, done: bool = false, status: u16 = 0, reason: []u8 = &.{} };
@@ -138,6 +143,38 @@ fn showFile(kind: u32, num: u64) tasks.Answer {
     const got = askHost(i, kind, path);
     defer gpa.free(got.reason);
     return tasks.answer(got.status, 0, if (got.status == 6) "cannot show the file" else "");
+}
+
+/// The PDF of a test run (kind 187): no page, only the frame of a file.
+const TEST_PDF = "%PDF-1.4\n%%EOF\n";
+
+/// Kinds 186 (the print panel; 200 printed, 7 dismissed) and 187 (the PDF of the element with
+/// the id `text`, in the body; 4 no such element). The real host answers later.
+fn printing(kind: u32, text: []const u8) tasks.Answer {
+    const i = tasks.current() orelse tasks.guard.fatal("desktop: a call outside a task");
+    if (TRACE) return printingRecorded(i, kind, text);
+    const got = askHost(i, kind, if (kind == 187) text else "");
+    defer gpa.free(got.reason);
+    if (kind == 187 and got.status == 200) return tasks.answerBytes(200, 0, "", got.reason);
+    const reason: []const u8 = switch (got.status) {
+        3 => "print: " ++ tasks.not_here ++ " yet",
+        4 => "no element with this id",
+        2, 200, 7 => "",
+        else => "cannot print",
+    };
+    return tasks.answer(got.status, 0, reason);
+}
+
+fn printingRecorded(i: *tasks.Info, kind: u32, text: []const u8) tasks.Answer {
+    if (i.canceled) return tasks.answer(2, 0, "");
+    var line: std.ArrayList(u8) = .empty;
+    defer line.deinit(gpa);
+    if (kind == 186) print(&line, "print page", .{}) else print(&line, "print pdf {s}", .{text});
+    spec_host.record(line.items);
+    const staged = spec_host.take(if (kind == 186) "print" else "print-pdf");
+    const status: u16 = if (staged) |answer| answer.status else 200;
+    if (kind == 187 and status == 200) return tasks.answerBytes(200, 0, "", TEST_PDF);
+    return tasks.answer(status, 0, if (staged) |answer| answer.text else "");
 }
 
 /// Kind 47: the variable's value, or 7 when it is not set.

@@ -8,6 +8,7 @@ import core.Input
 import core.Io
 import core.Js
 import core.Media
+import core.Print
 import core.Region
 import core.Writer
 import html.Html
@@ -48,6 +49,7 @@ Model : {
 	region : Region,
 	asked_region : Str,
 	greeted : Str,
+	printed : Str,
 	doubled : Str,
 	js_calls : Str,
 	js_slow : Str,
@@ -132,6 +134,7 @@ init! = |_flags, ctx| {
 	region: Region.default,
 	asked_region: "",
 	greeted: "",
+	printed: "",
 	doubled: "",
 	js_calls: "",
 	js_slow: "",
@@ -564,6 +567,21 @@ stream! = |req, io| {
 	io.write!(|m| { ..m, answer: answer })
 	Ok({})
 }
+# `window.print()` for the panel; the web makes no PDF.
+print_page! : Io({}), Writer(Str) => Try({}, [Canceled])
+print_page! = |io, w| {
+	printed = match Print.page!(io) {
+		Ok(Printed) => "printed"
+		_ => "not printed"
+	}
+	pdf = match Print.pdf!(io, "print") {
+		Err(NotHere(_)) => "no PDF here"
+		_ => "a PDF"
+	}
+	w.write!(|_| "${printed}, ${pdf}")
+	Ok({})
+}
+
 ask_region! : Io({}), Writer(Str) => Try({}, [Canceled])
 ask_region! = |io, w| {
 	region = Region.current!(io)
@@ -677,6 +695,10 @@ ask_region! = |io, w| {
 		<p id="formats">{Region.id(region)} {Region.number(region, 1234.567, 2)} {Region.date(region, { year: 2028, month: 5, day: 3 }, Medium)} {Region.time(region, { hour: 14, minute: 5 })}</p>
 		<button id="ask-region" onclick={|_, ctx| ctx.at(asked_region).run!(ask_region!)}>Ask</button>
 		<p id="asked-region">{asked_region}</p>
+	</section>
+	<section id="print">
+		<button id="print-page" onclick={|_, ctx| ctx.at(printed).run!(print_page!)}>Print</button>
+		<p id="printed">{printed}</p>
 	</section>
 	<section id="ports">
 		<boink:port name="greet" on={|text| greeted = text} />

@@ -1,0 +1,63 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+import core.Writer
+import core.Print
+
+Model : { status : Str }
+
+# `Print` opens the print panel for the window; `Make PDF` makes the PDF of the element
+# with the id `invoice`.
+print! : Io({}), Writer(Str) => Try({}, [Canceled])
+print! = |io, status| {
+	printed = Print.page!(io)
+	status.write!(|_| print_text(printed))
+	Ok({})
+}
+
+print_text : Try([Printed, Dismissed], Print.Err) -> Str
+print_text = |printed|
+	match printed {
+		Ok(Printed) => "printed"
+		Ok(Dismissed) => "dismissed"
+		Err(err) => error_text(err)
+	}
+
+pdf! : Io({}), Writer(Str) => Try({}, [Canceled])
+pdf! = |io, status| {
+	made = Print.pdf!(io, "invoice")
+	status.write!(|_| pdf_text(made))
+	Ok({})
+}
+
+pdf_text : Try(List(U8), Print.Err) -> Str
+pdf_text = |made|
+	match made {
+		Ok(bytes) => "PDF of ${bytes.len().to_str()} bytes"
+		Err(err) => error_text(err)
+	}
+
+error_text : Print.Err -> Str
+error_text = |err|
+	match err {
+		NotGranted => "not granted"
+		NotHere(why) => "not here: ${why}"
+		Failed(why) => "failed: ${why}"
+		Canceled => "canceled"
+	}
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { status: "none" }
+</script>
+
+<vstack spacing={12} padding={All(20)}>
+	<vstack id="invoice" spacing={4}>
+		<text>Invoice 42</text>
+		<text>Total: 120.00</text>
+	</vstack>
+	<text>{status}</text>
+	<hstack spacing={8}>
+		<button onclick={|_, ctx| ctx.at(status).run!(print!)}>Print</button>
+		<button onclick={|_, ctx| ctx.at(status).run!(pdf!)}>Make PDF</button>
+	</hstack>
+</vstack>
