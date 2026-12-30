@@ -1,6 +1,6 @@
 # Authoring for rocconstein: the `.rocl` format and the IDE
 
-Status: the format (`packages/rocl`) and its plugin (`plugins/rocl`) are built, and so is the command line tool `rocl` (`programs/rocl`). The IDE is in work, in the folder `ide/` of rocconstein. The packages of rocconstein that hold the declared content are built. Rocconstein is a game engine made of pure Roc packages that import no host. This document describes how its declared content is written, built and edited.
+Status: the format (`packages/rocl`) and its plugin (`plugins/rocl`) are built, and so is the command line tool `rocl` (`programs/rocl`). Version 1 of the IDE is built, in the folder `ide/` of rocconstein. It does not start the game, and it has no play mode. The packages of rocconstein that hold the declared content are built. Rocconstein is a game engine made of pure Roc packages that import no host. This document describes how its declared content is written, built and edited.
 
 `tests/author_doc` checks the examples: `check.py` runs `roc check` and `roc test` on each `roc` block with a file name against the packages, and compares each `.rocl` example with the Roc that it stands for.
 
@@ -708,7 +708,7 @@ The lowering copies each expression and changes only the `&` references in it. I
 
 ## 6. The IDE on Boink DVUI
 
-Version 1 has three panels: a code editor, the world of the game, and a preview of assets. An outline and a list of problems come almost free from the reader. The inspector was added after it. Play inside the world panel comes later. In version 1 the game runs under `boink dev` in its own window. The IDE starts and stops it.
+Version 1 has three panels: a code editor, the world of the game, and a preview of assets. An outline and a list of problems come almost free from the reader. The inspector was added after it. Play inside the world panel comes later. In version 1 the game runs under `boink dev` in its own window, which the author starts. A command that starts and stops it is not built.
 
 ### 6.1 Processes
 
@@ -717,7 +717,7 @@ IDE (Boink DVUI app)                              child processes
   documents, undo, reader `rocl`   -- lowered Roc -->  `roc check`, evaluation program
   code editor | assets | problems  <-- items, errors --
   world panel, edit mode: `Solid` draws the evaluated items
-  start and stop                   -->              `boink dev`: the game in its own window
+  later: start and stop            -->              `boink dev`: the game in its own window
   later: world panel, play mode    <-- frames, -- input -->  the game, with no window
 ```
 
@@ -816,7 +816,7 @@ Step 2 reads the disk, so a change of the inspector shows in the game after Ctrl
 
 | Topic | Limit |
 |---|---|
-| Hosts | Games run on the web, DVUI, Blitz, macOS and Android. The iOS host is in work. A DVUI app gets the GPU host from `boink build` or `boink dev`, not from `roc build` |
+| Hosts | Games run on the web, DVUI, Blitz, macOS, Android and iOS. iOS was tried in the simulator only. A DVUI app gets the GPU host from `boink build` or `boink dev`, not from `roc build` |
 | Physics joints | The CPU backend refuses `Slide` and `Fixed`. The GPU backend has no joints |
 | Levels | An owner gives a thing its place at the start. A dynamic prop does not carry what it owns. A thing has no scale, because a body has none |
 | Bodies with a hull or a mesh | They have no look until the thing gets one |
