@@ -216,8 +216,10 @@ jobs:
           zig-out/bin/boink build --roc=tools/roc/roc -j1 --target=arm64mac --opt=dev --output=.tmp/ios/socket.a examples/ios/socket/app.roc
           for s in sim device; do scripts/ios.sh link $s .tmp/ios/socket.a .tmp/ios/$s/socket.app --bundle-id dev.boink.socket; done
           # Only an app that opens a WebSocket has the client.
-          nm .tmp/ios/sim/socket.app/socket | grep -q BoinkSocket
-          if nm .tmp/ios/sim/Counter.app/Counter | grep -q BoinkSocket; then echo 'counter has the client' >&2; exit 1; fi
+          nm .tmp/ios/sim/socket.app/socket > .tmp/ios/socket.symbols
+          nm .tmp/ios/sim/Counter.app/Counter > .tmp/ios/counter.symbols
+          grep -q BoinkSocket .tmp/ios/socket.symbols
+          if grep -q BoinkSocket .tmp/ios/counter.symbols; then echo 'counter has the client' >&2; exit 1; fi
           xcrun simctl install booted .tmp/ios/sim/socket.app
           python3 -I tests/ios/websocket_check.py dev.boink.socket out/live/socket
       - uses: actions/upload-artifact@v7
