@@ -2,6 +2,8 @@
 # The browser and device APIs of the web platform in headless Chromium: builds examples/web_apis
 # with boink and runs tests/e2e/web_apis.mjs on it.
 # Usage: scripts/web-apis.sh [CASE]  (default: all cases; BOINK=<boink>, ROC=<roc>)
+# The case `ports-check` is in this script: it runs boink only. The case `warn` also needs a
+# release build.
 # It needs the web host and boink (zig build host boink plugin-host).
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -12,11 +14,48 @@ roc=${ROC:-$root/tools/roc/roc}
 export TMPDIR="$root/.tmp/tmp" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" PW="$root/tools/playwright/node_modules/playwright/index.mjs"
 mkdir -p "$TMPDIR"
 [ -f "$PW" ] || { echo "web-apis: Playwright not found in tools/ (scripts/fetch-tools.sh)" >&2; exit 1; }
-# The check host has the render law.
-timeout 600 "$boink" build --check --roc="$roc" examples/web_apis/app.roc > .tmp/web-apis-build.log 2>&1 || {
-	echo "web-apis: examples/web_apis did not build" >&2
-	cat .tmp/web-apis-build.log >&2
-	exit 1
+case=${1:-all}
+build() { # the app.roc to build, and the options
+	timeout 600 "$boink" build --roc="$roc" "${@:2}" "$1" > .tmp/web-apis-build.log 2>&1
 }
-port=$(scripts/free-port.sh 1 8900) || exit 1
-timeout 300 node tests/e2e/web_apis.mjs "${1:-all}" examples/web_apis/dist "$port"
+must_build() {
+	build "$@" || {
+		echo "web-apis: $1 did not build" >&2
+		cat .tmp/web-apis-build.log >&2
+		exit 1
+	}
+}
+# A copy of the app, at the depth of examples/web_apis, so the paths of its header hold.
+copy_app() { # the directory
+	rm -rf "$1" && mkdir -p "$1" && cp examples/web_apis/{app.roc,Page.boink,ports.js} "$1/"
+}
+
+# A port that the app sends and ports.js does not export stops the build.
+ports_check() {
+	copy_app .tmp/web-apis-ports
+	sed -i 's/^export function ready/export function renamed/' .tmp/web-apis-ports/ports.js
+	if ! build .tmp/web-apis-ports/app.roc && grep -q 'PORT HANDLER' .tmp/web-apis-build.log; then
+		echo "PASS ports-check: a missing export is PORT HANDLER"
+		return 0
+	fi
+	echo "FAIL ports-check: the build did not stop with PORT HANDLER" >&2
+	cat .tmp/web-apis-build.log >&2
+	return 1
+}
+
+failed=0
+if [ "$case" = ports-check ] || [ "$case" = all ]; then
+	ports_check || failed=1
+	[ "$case" = ports-check ] && exit "$failed"
+fi
+release=
+if [ "$case" = warn ] || [ "$case" = all ]; then
+	copy_app .tmp/web-apis-release
+	must_build .tmp/web-apis-release/app.roc
+	release=.tmp/web-apis-release/dist
+fi
+# The check host has the render law.
+must_build examples/web_apis/app.roc --check
+port=$(scripts/free-port.sh 2 8900) || exit 1
+timeout 300 node tests/e2e/web_apis.mjs "$case" examples/web_apis/dist "$port" ${release:+"$release"} || failed=1
+exit "$failed"

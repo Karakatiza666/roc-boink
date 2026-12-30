@@ -1,5 +1,10 @@
 ## Unreleased
 
+### Web: `ports.js` before `init!`, and warnings in dev and check builds
+
+- The runtime takes the handlers of `ports.js` (mount option `ports`) before `init!`, so a `port_send!` in `init!` arrives. The default export runs once, after the app has mounted. A function export also answers `Await.port_call!`.
+- `boink dev` and `boink build --check` (mount option `warn`) print a console warning for a port value with no handler, and for `focus!`, `focus_last!`, `show_modal!`, `close_modal!` and `scroll_to!` with nothing to act on. [Ports](site/content/web/boink-port.md).
+
 ### Web: shortcuts, clicks outside, window paths, status and media queries
 
 - The web runtime runs `<boink:key event="shortcut">`, `|outside` on `onpointerdown` and `onclick`, a path on `<boink:window>` (`on|data.text`), the document events of `<boink:window>`, `<boink:status>` and `<boink:match>`. [Web events](site/content/web/events.md).

@@ -53,7 +53,7 @@ export default (app) => {
 };
 ```
 
-The boot of `boink build` and `boink dev` gives the file to `mount`, so a value that the app sends while it mounts arrives. The file can import other files and npm packages; boink then bundles it with esbuild, as a [component file](/docs/web/javascript-components).
+The boot of `boink build` and `boink dev` gives the file to `mount` (option `ports`), so a value that the app sends while it mounts arrives. A function that you register with `window.app.onPort` replaces the one of the same name. The file can import other files and npm packages; boink then bundles it with esbuild, as a [component file](/docs/web/javascript-components).
 
 To send a value each time it changes, use [`<boink:effect do>`](/docs/boink/boink-effect):
 
@@ -66,6 +66,17 @@ Model : { theme : Str }
 ```
 
 A page that has no `ports.js` can register a function in its own script with `window.app.onPort("theme", ...)`. A value that is sent before the function is registered is lost, and that includes values sent while the app mounts.
+
+## Warnings
+
+`boink dev` and `boink build --check` print a warning in the browser console, one time for each case. A release build prints nothing.
+
+| Case | Warning |
+|---|---|
+| A value for a port with no handler | `boink: port "theme" has no handler: add export function theme to ports.js` |
+| `focus!`, `focus_last!`, `show_modal!`, `close_modal!` or `scroll_to!` with a selector that matches nothing | `boink: focus!: no element matches "#search"` |
+| `show_modal!` or `close_modal!` on an element that is not a `<dialog>` | `boink: show_modal!: not a <dialog>: "#menu"` |
+| `scroll_to!` on an element with no [lazy list](/docs/boink/each) | `boink: scroll_to!: no lazy list in "#rows"` |
 
 ## The build check
 
