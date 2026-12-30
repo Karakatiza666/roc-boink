@@ -3,6 +3,11 @@
 ### Web: paste
 
 - `<boink:paste on={|p| ...} />` works on the web, with the same `Files.Pasted` record as on macOS: files and pictures as picked-file handles, or a text. A focused text field pastes by itself. A site gets the new add-on `paste.js` only when the app has a `<boink:paste>`. [Events](site/content/web/events.md).
+### JavaScript effects: examples and recipe
+
+- New example `examples/js_effects`: `Words`, one call to JS with no npm package, and `Notes`, an IndexedDB store whose handle lives for the whole page. Its specs run on the native host (`Words`) and on the web (`Notes`, which needs a task that waits).
+- The JavaScript effects page has three worked examples in full: one call to pdf.js, a map SDK with a JS component and a stream, and a store for the whole app. [JavaScript effects](site/content/web/javascript-effects.md).
+- New recipe "Use a JS SDK" in docs/RECIPES.md. [Ports](site/content/web/boink-port.md) says when to use a port and when to use a JS effect.
 ### Specs for JavaScript effects
 
 - New spec steps `answer-js`, `emit-js`, `expect-js-call`, `expect-js-listening` and `emit-component`, on the native runner and on `boink test --host=web`. [JavaScript effects](site/content/web/javascript-effects.md), docs/BOINK_SPECS.md 6.26.

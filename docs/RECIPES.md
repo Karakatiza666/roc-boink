@@ -123,6 +123,22 @@ A script that gives the library a global name works the same way for a function:
 | The parameter | The property `value` of the element as a `Str`, else "". `onsl-change\|checked={\|on\| ...}` gives another property, and `onx\|detail.value={\|v\| ...}` a value of the event |
 | Delivery | As for a DOM event: a bubbling event reaches the element's handler, then the handlers around it. A non-bubbling event reaches only the element's own handler. `\|stop` and `\|prevent` work. An event from inside a shadow root reaches the host's handler when it is `composed` |
 
+### Use a JS SDK
+
+A payment, map or analytics SDK, or a JavaScript library with no Roc version, goes into a JS effect: a Roc module that declares typed endpoints, and a `.js` file beside it that implements them ([JavaScript effects](../site/content/web/javascript-effects.md), examples `examples/js_effects`).
+
+| You have | Write |
+|---|---|
+| A function that gives a value or a failure | `Pay.roc` with `confirm : Js.Call(Str, Pay.Receipt, [Declined])` = `Js.call("Pay.confirm")`, and `Pay.js` with `export async function confirm(id, fx)` |
+| A stream of values, such as moves on a map | `Maps.roc` with `moves = Js.events("Maps.moves")`, and `export function moves(args, fx)` that returns its stop function |
+| An object that the SDK keeps, such as a map | `fx.own(object, free)` in an answer. Roc holds it as a `Js.Handle(t)` and passes it to the next call |
+
+Install the SDK in `Build.roc` (`npm:`) or with `npm install`. Boink bundles the `.js` file, and the browser loads it at its first call. A call from a task is `Pay.confirm.ask!(io, id)?`. A call from a handler is `ctx.first!("pay", Pay.confirm.task(id, |r| |m| { ..m, paid: r.is_ok() }))`. A call with no reply is `Analytics.track.fire!(ctx, event)`.
+
+Use the built-in forms first: `Http` for web requests, `Stored` for storage, `Media` for the microphone and the camera. A JS effect is for the code that Boink does not have. The web platform runs JS effects. Other platforms refuse them when they build.
+
+Test the call with a spec: `answer-js "Pay.confirm" ok "..."` gives the answer, and `expect-js-call "Pay.confirm" 1 "..."` checks the input ([Test with specs](../site/content/web/javascript-effects.md#test-with-specs)).
+
 ### A font or an icon of an npm package
 
 Install the package, and link its stylesheet in `www/index.html`. Boink copies the stylesheet and its fonts into the site ([GUIDE](GUIDE.md#files-of-npm-packages)):

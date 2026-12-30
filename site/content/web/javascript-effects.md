@@ -220,3 +220,441 @@ io = Js.faked(io0, [Pdf.text.fake(Ok({ pages: 1, text: "Hi" }))])
 | `Pdf.text.fake_with(\|input\| Ok(...))` | Answers from the input |
 | `Pdf.text.fake_throw("crash")` | Throws |
 | `Maps.moves.fake(Ended)`, `.fake(Failed(e))` | Starts, has no values, then ends or fails |
+
+## Example A: one call
+
+This example reads the text of a PDF that the user picked. It uses pdf.js, an npm package, from `Build.roc`. The Roc module declares one endpoint. The JavaScript module implements it.
+
+```roc Pdf.roc
+import core.Js
+
+Pdf :: [].{
+	Text : { pages : U32, text : Str }
+
+	## `Encrypted`: the file needs a password. `NotPdf`: the bytes are not a PDF (the reason).
+	Problem : [Encrypted, NotPdf(Str)]
+
+	## The text of the picked file `file`, at most `max_pages` pages.
+	text : Js.Call({ file : U32, max_pages : U32 }, Pdf.Text, Pdf.Problem)
+	text = Js.call("Pdf.text")
+}
+```
+
+```js Pdf.js
+// The JS of Pdf.roc.
+import * as pdfjs from 'pdfjs-dist';
+
+pdfjs.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs';
+
+export async function text({ file, max_pages }, fx) {
+  const data = new Uint8Array(await fx.file(file).arrayBuffer());
+  const task = pdfjs.getDocument({ data });
+  fx.signal.addEventListener('abort', () => task.destroy());
+  let doc;
+  try {
+    doc = await task.promise;
+  } catch (e) {
+    if (e.name === 'PasswordException') throw fx.fail('Encrypted');
+    if (e.name === 'InvalidPDFException') throw fx.fail({ NotPdf: e.message });
+    throw e;
+  }
+  const parts = [];
+  for (let i = 1; i <= Math.min(doc.numPages, max_pages); i++) {
+    const page = await doc.getPage(i);
+    const content = await page.getTextContent();
+    parts.push(content.items.map((item) => item.str).join(' '));
+  }
+  return { pages: doc.numPages, text: parts.join('\n\n') };
+}
+```
+
+The page asks for the text when the user picks a file. A new file changes the key of `{#await}`, so the old call is canceled. Its `fx.signal` aborts, and `task.destroy()` stops pdf.js.
+
+```boink Page.boink
+<script lang="roc">
+import core.Ctx
+import core.Js
+import Pdf
+
+Model : { file : U32 }
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { file: 0 }
+</script>
+
+<div>
+	<input type="file" accept="application/pdf" onchange={|e| file = Ctx.picked(e).files.first().map_ok(|f| f.id) ?? 0} />
+
+	{#if file > 0}
+		{#await |io| Pdf.text.ask!(io, { file, max_pages: 20 })}
+			<progress indeterminate aria-label="Reading" />
+		{:then t}
+			<div>
+				<p>{t.pages.to_str()} pages</p>
+				<pre>{t.text}</pre>
+			</div>
+		{:catch err}
+			{#match err}
+			{:case Failed(Encrypted)}<p>The PDF has a password.</p>
+			{:case Failed(NotPdf(why))}<p>This is not a PDF: {why}</p>
+			{:case _}<p>{Js.message(err)}</p>
+			{/match}
+		{/await}
+	{/if}
+</div>
+```
+
+The spec stages the answer, picks a file of the setup, and checks the text. It uses the spec steps of [Test with specs](#test-with-specs).
+
+```scheme
+(test "a PDF shows its text"
+  (setup (file "a.pdf" "application/pdf" "%PDF-1.4"))
+  (steps
+    (answer-js "Pdf.text" ok "{\"pages\":2,\"text\":\"Hello\"}")
+    (files (css "input[type=file]") "a.pdf")
+    (expect-text (role paragraph) "2 pages")
+    (expect-js-call "Pdf.text" 1 "{\"file\":1,\"max_pages\":20}")))
+```
+
+## Example B: a map SDK
+
+This example uses MapLibre GL, an npm package. The map draws in the page, so a JavaScript component makes it. The component gives Roc a typed handle. The effect module has the other endpoints. Both import one shared file, `maps-sdk.js`.
+
+```roc Maps.roc
+import core.Js
+
+Maps :: [].{
+	Map : [Map]
+	Marker : [Marker]
+	Point : { lat : F64, lon : F64 }
+	View : { center : Maps.Point, zoom : F64 }
+	Place : { name : Str, at : Maps.Point }
+
+	## Once, before the first map: the style URL and the key of the tile service.
+	setup : Js.Call({ style : Str, key : Str }, {}, [BadStyle(Str)])
+	setup = Js.call("Maps.setup")
+
+	## Places for a search text.
+	geocode : Js.Call(Str, List(Maps.Place), [Quota, Offline])
+	geocode = Js.call("Maps.geocode")
+
+	fly_to : Js.Call({ map : Js.Handle(Maps.Map), to : Maps.Point, zoom : F64 }, {}, [Never])
+	fly_to = Js.call("Maps.fly_to")
+
+	add_marker : Js.Call({ map : Js.Handle(Maps.Map), at : Maps.Point, label : Str }, Js.Handle(Maps.Marker), [Never])
+	add_marker = Js.call("Maps.add_marker")
+
+	## The view after each move of the map.
+	moves : Js.Events({ map : Js.Handle(Maps.Map) }, Maps.View, [Never])
+	moves = Js.events("Maps.moves")
+
+	## The place of each click on the map.
+	clicks : Js.Events({ map : Js.Handle(Maps.Map) }, Maps.Point, [Never])
+	clicks = Js.events("Maps.clicks")
+}
+```
+
+```js maps-sdk.js
+import maplibregl from 'maplibre-gl';
+import 'maplibre-gl/dist/maplibre-gl.css';
+
+export const sdk = { style: null, key: '' };
+export { maplibregl };
+```
+
+```js Maps.js
+// The JS of Maps.roc.
+import { sdk, maplibregl } from './maps-sdk.js';
+
+export async function setup({ style, key }, fx) {
+  const res = await fetch(style.replace('{key}', key), { signal: fx.signal }); // boink-allow: fetch
+  if (!res.ok) throw fx.fail({ BadStyle: `${res.status}` });
+  sdk.style = await res.json();
+  sdk.key = key;
+}
+
+export async function geocode(text, fx) {
+  const url = `https://api.maptiler.com/geocoding/${encodeURIComponent(text)}.json?key=${sdk.key}`;
+  const res = await fetch(url, { signal: fx.signal }).catch(() => { throw fx.fail('Offline'); }); // boink-allow: fetch
+  if (res.status === 429) throw fx.fail('Quota');
+  const body = await res.json();
+  return body.features.map((f) => ({ name: f.place_name, at: { lat: f.center[1], lon: f.center[0] } }));
+}
+
+export function fly_to({ map, to, zoom }) {
+  map.flyTo({ center: [to.lon, to.lat], zoom });
+}
+
+export function add_marker({ map, at, label }, fx) {
+  const m = new maplibregl.Marker().setLngLat([at.lon, at.lat]).setPopup(new maplibregl.Popup().setText(label)).addTo(map);
+  return fx.own(m, (m) => m.remove());
+}
+
+export function moves({ map }, fx) {
+  const send = () => fx.emit({ center: { lat: map.getCenter().lat, lon: map.getCenter().lng }, zoom: map.getZoom() });
+  map.on('moveend', send);
+  return () => map.off('moveend', send);
+}
+
+export function clicks({ map }, fx) {
+  const send = (e) => fx.emit({ lat: e.lngLat.lat, lon: e.lngLat.lng });
+  map.on('click', send);
+  return () => map.off('click', send);
+}
+```
+
+The geocoder calls a vendor API with `fetch`, with the key of the SDK. So the line has `// boink-allow: fetch`. If the app calls that API itself, core `Http` is the better form.
+
+```js Map.js
+// The JS component of the map. It makes the map in its node and gives Roc a handle to it.
+import { sdk, maplibregl } from './maps-sdk.js';
+
+export default (node, props, send, fx) => {
+  const map = new maplibregl.Map({ container: node, style: sdk.style, center: [props.lon, props.lat], zoom: props.zoom });
+  map.on('load', () => send({ ready: fx.own(map, () => {}) }));
+  return { destroy: () => map.remove() };
+};
+```
+
+The component removes the map in `destroy`, so its handle needs no free function.
+
+```boink Page.boink
+<script lang="roc">
+import core.Ctx
+import core.Js
+import core.Remote
+import Maps
+import Map
+
+Model : {
+	styled : Bool,
+	map : [None, Ready(Js.Handle(Maps.Map))],
+	view : Maps.View,
+	query : Str,
+	hits : Remote(List(Maps.Place), [Failed([Quota, Offline]), JsErr(Js.Problem)]),
+	pins : List(Js.Handle(Maps.Marker)),
+}
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| {
+	styled: Bool.False,
+	map: None,
+	view: { center: { lat: 51.5, lon: -0.1 }, zoom: 10 },
+	query: "",
+	hits: Idle,
+	pins: [],
+}
+</script>
+
+<div>
+<boink:effect at={styled} run={|io, w| {
+	Maps.setup.ask!(io, { style: "https://api.maptiler.com/maps/streets/style.json?key={key}", key: "KEY" })?
+	w.write!(|_| Bool.True)
+	Ok({})
+}} />
+
+{#if styled}
+	<Map lat={51.5} lon={-0.1} zoom={10} onready={|h| map = Ready(h)}><p>Loading the map</p></Map>
+{/if}
+
+{#match map}
+{:case Ready(h)}
+	<div>
+	<boink:listen to={Maps.moves} args={{ map: h }} on={|v| view = v} />
+	<boink:listen to={Maps.clicks} args={{ map: h }} on={|at, ctx|
+		ctx.run!(|io| {
+			pin = Maps.add_marker.ask!(io, { map: h, at, label: "Pin" })?
+			io.write!(|m| { ..m, pins: m.pins.append(pin) })
+			Ok({})
+		})} />
+	<p>Zoom {view.zoom.to_str()}</p>
+	<input value={query} oninput={|q, ctx| ctx.latest!("geo", Maps.geocode.task(q, |r| |m| { ..m, query: q, hits: Remote.of(r) }))} />
+	{#match hits}
+	{:case Ready(places)}
+		<div>
+		<ul>
+			{#each places as p (p.name)}
+				<li>{p.name}</li>
+			{/each}
+		</ul>
+		<button onclick={|_, ctx| ctx.run!(|io| match places.first() {
+			Ok(p) => Maps.fly_to.ask!(io, { map: h, to: p.at, zoom: 14 })
+			Err(_) => Ok({})
+		})}>Go to the first place</button>
+		</div>
+	{:case Failed(Failed(Quota))}<p>Too many searches. Wait a minute.</p>
+	{:case _}
+	{/match}
+	</div>
+{:case None}
+{/match}
+</div>
+```
+
+The `setup` call runs first. The map mounts after it (`styled`), because `Map.js` reads `sdk.style`. The map handle belongs to the `<Map>` component, so it is freed after the component's `destroy`. Each marker handle belongs to the scope of the click's task. The two streams stop when the `Ready` branch goes.
+
+The spec of this example runs on the web. It stages each answer and emits the values of the streams. A spec of the native host does not start the `<boink:effect>` task, so the spec names the web only.
+
+```scheme
+(test "a click adds a pin, a search shows places"
+  (setup (hosts web))
+  (steps
+    (answer-js "Maps.setup" ok "{}")
+    (expect-js-listening "Maps.moves" 1)
+    (emit-js "Maps.moves" "{\"center\":{\"lat\":51.5,\"lon\":-0.1},\"zoom\":12}")
+    (expect-text (role paragraph) "Zoom 12")
+    (answer-js "Maps.add_marker" handle)
+    (emit-js "Maps.clicks" "{\"lat\":51.5,\"lon\":-0.12}")
+    (expect-js-call "Maps.add_marker" 1 "{\"map\":{\"boink_handle\":1},\"at\":{\"lat\":51.5,\"lon\":-0.12},\"label\":\"Pin\"}")))
+```
+
+## Example C: a store for the whole app
+
+This example keeps an IndexedDB store open for the whole app. The handle is made by a task of the page's `<boink:effect>`, and the task waits, so the handle lives until the page goes. A stream tells the page when another tab saves a note.
+
+```roc Notes.roc
+import core.Js
+
+Notes :: [].{
+	Db : [Db]
+	Note : { id : Str, text : Str }
+
+	## Opens the store `name` at `version`. The handle is the open database.
+	open : Js.Call({ name : Str, version : U32 }, Js.Handle(Notes.Db), [Blocked, Failed(Str)])
+	open = Js.call("Notes.open")
+
+	## Saves a note. A note with the id of an old one replaces it.
+	put : Js.Call({ db : Js.Handle(Notes.Db), note : Notes.Note }, {}, [Quota])
+	put = Js.call("Notes.put")
+
+	## All the notes of the store.
+	all : Js.Call({ db : Js.Handle(Notes.Db) }, List(Notes.Note), [Never])
+	all = Js.call("Notes.all")
+
+	## The id of each note that another tab saves.
+	changes : Js.Events({ name : Str }, Str, [Never])
+	changes = Js.events("Notes.changes")
+}
+```
+
+```js Notes.js
+// The JS of Notes.roc: IndexedDB, and a BroadcastChannel to tell the other tabs of a save.
+export function open({ name, version }, fx) {
+  return new Promise((ok, no) => {
+    const r = indexedDB.open(name, version);
+    r.onupgradeneeded = () => r.result.createObjectStore('notes', { keyPath: 'id' });
+    r.onblocked = () => no(fx.fail('Blocked'));
+    r.onerror = () => no(fx.fail({ Failed: String(r.error) }));
+    r.onsuccess = () => ok(fx.own(r.result, (db) => db.close()));
+  });
+}
+
+const done = (t, fx) => new Promise((ok, no) => {
+  t.oncomplete = () => ok();
+  t.onerror = () => no(t.error?.name === 'QuotaExceededError' ? fx.fail('Quota') : t.error);
+});
+
+export async function put({ db, note }, fx) {
+  const t = db.transaction('notes', 'readwrite');
+  t.objectStore('notes').put(note);
+  await done(t, fx);
+  new BroadcastChannel(`notes:${db.name}`).postMessage(note.id);
+}
+
+export function all({ db }) {
+  return new Promise((ok, no) => {
+    const r = db.transaction('notes').objectStore('notes').getAll();
+    r.onsuccess = () => ok(r.result);
+    r.onerror = () => no(r.error);
+  });
+}
+
+export function changes({ name }, fx) {
+  const ch = new BroadcastChannel(`notes:${name}`);
+  ch.onmessage = (e) => fx.emit(String(e.data));
+  return () => ch.close();
+}
+```
+
+The page opens the store in its root. The task keeps the handle in the model, and the rest of the page shows the store once it is open.
+
+```boink Page.boink
+<script lang="roc">
+import core.Ctx
+import core.Js
+import Notes
+
+Db : [Closed, Open(Js.Handle(Notes.Db)), Failed(Str)]
+
+Model : { db : Db, note : Str, notes : List(Notes.Note), saved : Str }
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { db: Closed, note: "", notes: [], saved: "" }
+
+# Opens the store. The task waits after it, so the handle lives until the page goes.
+open_db! : Io({}), Writer(Db) => Try({}, [Canceled])
+open_db! = |io, w| {
+	match Notes.open.ask!(io, { name: "notes", version: 1 }) {
+		Ok(h) => w.write!(|_| Open(h))
+		Err(err) => w.write!(|_| Failed(Js.message(err)))
+	}
+	io.sleep!(600000)
+}
+
+# The notes of the store, when it opens.
+load_notes! : Js.Handle(Notes.Db), Io({}), Writer(List(Notes.Note)) => Try({}, [Canceled])
+load_notes! = |h, io, w| {
+	match Notes.all.ask!(io, { db: h }) {
+		Ok(list) => w.write!(|_| list)
+		Err(_) => w.write!(|_| [])
+	}
+	io.sleep!(600000)
+}
+
+reload! : Js.Handle(Notes.Db), Io(Model) => Try({}, [Canceled])
+reload! = |h, io| {
+	match Notes.all.ask!(io, { db: h }) {
+		Ok(list) => io.write!(|m| { ..m, notes: list })
+		Err(err) => io.write!(|m| { ..m, saved: Js.message(err) })
+	}
+	Ok({})
+}
+
+save! : Js.Handle(Notes.Db), Str, Io(Model) => Try({}, [Canceled])
+save! = |h, text, io| {
+	match Notes.put.ask!(io, { db: h, note: { id: text, text: text } }) {
+		Ok({}) => io.write!(|m| { ..m, saved: "Saved" })
+		Err(err) => io.write!(|m| { ..m, saved: Js.message(err) })
+	}
+	reload!(h, io)
+}
+</script>
+
+<main>
+	<boink:effect at={db} run={|io, w| open_db!(io, w)} />
+	{#match db}
+	{:case Open(h)}
+		<div>
+			<boink:effect at={notes} run={|io, w| load_notes!(h, io, w)} />
+			<boink:listen to={Notes.changes} args={{ name: "notes" }} on={|_, ctx| ctx.latest!("reload", |io| reload!(h, io))} />
+			<input value={note} oninput={|t| note = t} />
+			<button onclick={|_, ctx| {
+				text = note
+				ctx.run!(|io| save!(h, text, io))
+			}}>Save</button>
+			<p>{saved}</p>
+			<ul>
+				{#each notes as n (n.id)}
+					<li>{n.text}</li>
+				{/each}
+			</ul>
+		</div>
+	{:case Failed(why)}
+		<p>{why}</p>
+	{:case Closed}
+		<p>Opening the notes</p>
+	{/match}
+</main>
+```
+
+The `Notes.put` call takes the handle of the store. A handle in the model is valid while its owner lives. Here the owner is the task of the root, so the handle lasts as long as the page.

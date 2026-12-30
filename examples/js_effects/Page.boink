@@ -1,0 +1,106 @@
+<script lang="roc">
+import core.Ctx
+import core.Js
+import Notes
+import Words
+
+Db : [Closed, Open(Js.Handle(Notes.Db)), Failed(Str)]
+
+Model : {
+	words_text : Str,
+	counts : Str,
+	db : Db,
+	note : Str,
+	notes : List(Notes.Note),
+	saved : Str,
+}
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { words_text: "", counts: "", db: Closed, note: "", notes: [], saved: "" }
+
+# One call of Words.count, with its answer as the text of the page.
+count! : Str, Io(Model) => Try({}, [Canceled])
+count! = |text, io| {
+	match Words.count.ask!(io, text) {
+		Ok(c) => io.write!(|m| { ..m, counts: "${c.words.to_str()} words, ${c.chars.to_str()} characters" })
+		Err(err) => io.write!(|m| { ..m, counts: Js.message(err) })
+	}
+	Ok({})
+}
+
+# The store, opened by the root of the page. The task keeps the handle until the page goes.
+open_db! : Io({}), Writer(Db) => Try({}, [Canceled])
+open_db! = |io, w| {
+	match Notes.open.ask!(io, { name: "notes", version: 1 }) {
+		Ok(h) => w.write!(|_| Open(h))
+		Err(err) => w.write!(|_| Failed(Js.message(err)))
+	}
+	io.sleep!(600000)
+}
+
+# The notes of the store, when it opens.
+load_notes! : Js.Handle(Notes.Db), Io({}), Writer(List(Notes.Note)) => Try({}, [Canceled])
+load_notes! = |h, io, w| {
+	match Notes.all.ask!(io, { db: h }) {
+		Ok(list) => w.write!(|_| list)
+		Err(_) => w.write!(|_| [])
+	}
+	io.sleep!(600000)
+}
+
+# The notes of the store, for the list of the page.
+reload! : Js.Handle(Notes.Db), Io(Model) => Try({}, [Canceled])
+reload! = |h, io| {
+	match Notes.all.ask!(io, { db: h }) {
+		Ok(list) => io.write!(|m| { ..m, notes: list })
+		Err(err) => io.write!(|m| { ..m, saved: Js.message(err) })
+	}
+	Ok({})
+}
+
+# Saves the note, then shows the store again.
+save! : Js.Handle(Notes.Db), Str, Io(Model) => Try({}, [Canceled])
+save! = |h, text, io| {
+	match Notes.put.ask!(io, { db: h, note: { id: text, text: text } }) {
+		Ok({}) => io.write!(|m| { ..m, saved: "Saved" })
+		Err(err) => io.write!(|m| { ..m, saved: Js.message(err) })
+	}
+	reload!(h, io)
+}
+</script>
+
+<main>
+	<section id="words">
+		<input id="words-field" value={words_text} oninput={|t| words_text = t} />
+		<button id="count" onclick={|_, ctx| {
+			text = words_text
+			ctx.latest!("count", |io| count!(text, io))
+		}}>Count</button>
+		<p id="counts">{counts}</p>
+	</section>
+	<section id="notes">
+		<boink:effect at={db} run={|io, w| open_db!(io, w)} />
+		{#match db}
+		{:case Open(h)}
+			<div>
+			<boink:effect at={notes} run={|io, w| load_notes!(h, io, w)} />
+			<boink:listen to={Notes.changes} args={{ name: "notes" }} on={|_, ctx| ctx.latest!("reload", |io| reload!(h, io))} />
+			<input id="note" value={note} oninput={|t| note = t} />
+			<button id="save" onclick={|_, ctx| {
+				text = note
+				ctx.run!(|io| save!(h, text, io))
+			}}>Save</button>
+			<p id="saved">{saved}</p>
+			<ul id="notes-list">
+				{#each notes as n (n.id)}
+					<li>{n.text}</li>
+				{/each}
+			</ul>
+			</div>
+		{:case Failed(why)}
+			<p id="db-failed">{why}</p>
+		{:case Closed}
+			<p>Opening the notes</p>
+		{/match}
+	</section>
+</main>
