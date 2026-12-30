@@ -4988,6 +4988,7 @@ test {
     _ = roc_targetm;
     _ = @import("devserve.zig");
     _ = @import("near.zig");
+    _ = @import("text.zig");
     _ = @import("new.zig");
     _ = parse;
     _ = gen;
