@@ -19,7 +19,8 @@
 //! a record that names a block has it in `block` (ON, SUB, UNSUB, LEAVE, LAZY), else 0.
 //!
 //!   ON       a=handle, s1=event, block=block handle, c=handler word: the handler index, bit 30
-//!            `|prevent`, bit 31 `|stop` (JF4, compile.zig `Handler.wire`)
+//!            `|prevent`, bit 31 `|stop` (JF4), bits 29 to 26 `|capture`, samples, `|lock` and
+//!            `|outside` (compile.zig `Handler.wire`)
 //!   MOVE     a=first, b=last, c=before         REMOVE a=first, b=last
 //!   SUB      block=block handle, b=sub index, s1=kind, s2=arg
 //!   UNSUB    block=block handle, b=sub index

@@ -29,6 +29,19 @@ The handler of `<boink:window>` gets the name of the key as text, such as `"Ente
 
 An `onkeydown` handler on an element gets a record with `key`, `code`, `mods` and `repeat`. To test for a shortcut, write `if e.key == "s" and e.mods.primary { ... }`. `primary` is the shortcut key of the system. See [on events](/docs/boink/events).
 
+## Keys of the window and shortcuts
+
+`<boink:key>` takes the keys of the whole window, as [on the web](/docs/web/events). It goes with these events:
+
+| Form | The handler gets |
+|---|---|
+| `<boink:key event="keydown" on={...} />`, `event="keyup"` | The key event, with `key`, `code`, `mods` and `repeat` |
+| `<boink:key event="shortcut" keys="mod+k, mod+shift+p" on={...} />` | The shortcut that matched, in lower case. See [shortcuts](/docs/boink/keys) |
+
+A shortcut that matches stops the default action of the key. A held key fires it one time, unless the element has `repeat`. A shortcut with no `mod`, `ctrl`, `cmd` or `alt` does nothing while a text field, a text area or an editable element has the focus.
+
+A press or a click outside an element runs `onpointerdown|outside` or `onclick|outside`, as on the web.
+
 ## What a browser does and Blitz does not
 
 A Blitz window does not do everything that a browser does with keys. Test the keys that your app needs.

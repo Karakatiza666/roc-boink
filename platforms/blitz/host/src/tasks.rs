@@ -1972,6 +1972,23 @@ fn digest(alg: &str, bytes: &[u8]) -> Answer {
     answer(200, out.len() as u64, b"", &out)
 }
 
+/// The largest count of kind 4.
+const RANDOM_MAX: u64 = 65536;
+
+/// Kind 4 (`Io.random_bytes!`): `num` bytes of the operating system's random source, real ones
+/// in the simulation too.
+fn random_bytes(num: u64) -> hostio::files::Answer {
+    let failed = |why: &str| (6, 0, why.into(), Vec::new());
+    if num > RANDOM_MAX {
+        return failed("more than 65536 random bytes");
+    }
+    let mut out = vec![0; num as usize];
+    match getrandom::fill(&mut out) {
+        Ok(()) => (200, num, Vec::new(), out),
+        Err(_) => failed("no random source"),
+    }
+}
+
 /// Kinds 70 to 77, 83 and 84 (`store.rs`). A read answers at once. A write (71, 72, 75, 76)
 /// of the local area on the real host answers when its file is written (the task waits for
 /// the turn's flush: 200, 8 for a full disk or quota, 6 for any other failure); elsewhere
@@ -2217,6 +2234,9 @@ pub fn call(kind: u32, num: u64, a: &mut Args) -> Answer {
         guard::fatal("Host.call! with no scheduler running (a script needs `sim`)");
     }
     match kind {
+        4 => return file_answer(random_bytes(num)),
+        // Core `Media` (kinds 160 to 179): Blitz has no microphone, camera or sound.
+        160..=179 => return answer(3, 0, b"media: not on Blitz", b""),
         5 => return answer(200, if m == Mode::Real { wall_ms() } else { vms() }, b"", b""),
         16 => return digest(&a.text(), a.body.as_slice()),
         18 => return answer(200, if m == Mode::Real { sched::now() / MS } else { vms() }, b"", b""),
@@ -3890,4 +3910,19 @@ fn res_command(w: &[String]) -> bool {
         return true;
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn random_bytes_have_the_asked_length_up_to_65536() {
+        for n in [0, 1, 32, 65536] {
+            let (status, _, _, bytes) = random_bytes(n);
+            assert_eq!((status, bytes.len()), (200, n as usize));
+        }
+        assert_ne!(random_bytes(32).3, random_bytes(32).3);
+        assert_eq!(random_bytes(65537).0, 6);
+    }
 }

@@ -807,6 +807,12 @@ pub fn add_path(path: &str) -> Option<String> {
     }
 }
 
+/// The name of handle `num` and where its bytes are.
+pub fn named_source(num: u64) -> Option<(String, Source)> {
+    let id = u32::try_from(num).ok()?;
+    with(|s| s.picked.iter().find(|p| p.id == id).map(|p| (p.name.clone(), p.src.clone())))
+}
+
 /// Where the bytes of handle `num` are.
 pub fn source(num: u64) -> Option<Source> {
     let id = u32::try_from(num).ok()?;
@@ -961,6 +967,19 @@ fn read_bytes(b: &[u8], text: &str) -> files::Answer {
     (status::OK, data.len() as u64, Vec::new(), data)
 }
 
+/// Kind 81 on bytes.
+#[cfg(any(feature = "spec", test))]
+fn digest_bytes(b: &[u8], text: &str) -> files::Answer {
+    let (alg, range) = digest_text(text);
+    let Some(mut h) = Hash::new(alg) else { return failed(format!("unknown digest {alg}")) };
+    let part = read_bytes(b, range);
+    if part.0 != status::OK {
+        return part;
+    }
+    h.update(&part.3);
+    h.answer()
+}
+
 enum Hash {
     Sha1(sha1::Sha1),
     Sha256(sha2::Sha256),
@@ -1003,14 +1022,33 @@ impl Hash {
     }
 }
 
-/// Kind 81 on a file: streamed in 64 KiB parts, any size; 2 when canceled on the way.
-pub fn digest_path(path: &str, alg: &str, c: &Cancel) -> files::Answer {
-    use std::io::Read;
+/// The text of kind 81: `ALG`, or `ALG\tSTART\tLEN` for a part.
+fn digest_text(text: &str) -> (&str, &str) {
+    text.split_once('\t').unwrap_or((text, ""))
+}
+
+/// Kind 81 on a file or its part: streamed in 64 KiB parts, any size; 2 when canceled on the
+/// way. A part ends at the end of the file.
+pub fn digest_path(path: &str, text: &str, c: &Cancel) -> files::Answer {
+    use std::io::{Read, Seek, SeekFrom};
+    let (alg, range) = digest_text(text);
     let Some(mut h) = Hash::new(alg) else { return failed(format!("unknown digest {alg}")) };
+    let (at, len) = match range_of(range) {
+        Ok(r) => r.unwrap_or((0, u64::MAX)),
+        Err(e) => return failed(e),
+    };
     let mut f = match std::fs::File::open(path) {
         Ok(f) => f,
         Err(e) => return failed(format!("{path}: {}", hostio::kind_name(&e))),
     };
+    // A start past the end reads nothing; a read at an offset near `u64::MAX` would fail.
+    if at > 0 {
+        let sought = f.metadata().and_then(|m| f.seek(SeekFrom::Start(at.min(m.len()))));
+        if let Err(e) = sought {
+            return failed(format!("{path}: {}", hostio::kind_name(&e)));
+        }
+    }
+    let mut f = f.take(len);
     let mut buf = vec![0u8; 64 << 10];
     loop {
         if c.is_canceled() {
@@ -1033,13 +1071,7 @@ pub fn answer_now(kind: u32, src: &Source, text: &str) -> files::Answer {
         #[cfg(feature = "spec")]
         Source::Bytes(b) if kind == 80 => read_bytes(b, text),
         #[cfg(feature = "spec")]
-        Source::Bytes(b) => match Hash::new(text) {
-            Some(mut h) => {
-                h.update(b);
-                h.answer()
-            }
-            None => failed(format!("unknown digest {text}")),
-        },
+        Source::Bytes(b) => digest_bytes(b, text),
     }
 }
 
@@ -1348,5 +1380,38 @@ mod tests {
         assert_eq!(mime_of("x.jpeg"), "image/jpeg");
         assert_eq!(mime_of("noext"), "");
         assert_eq!(mime_of("a.bin"), "");
+    }
+}
+
+#[cfg(test)]
+mod range_tests {
+    use super::*;
+
+    /// The digest (or the status and text of a failure) of `text` on the file and on the
+    /// same bytes of a spec, which must agree.
+    fn digest_both(path: &str, bytes: &[u8], text: &str) -> (u16, Vec<u8>) {
+        let file = digest_path(path, text, &Cancel::new());
+        let spec = digest_bytes(bytes, text);
+        assert_eq!((file.0, &file.3), (spec.0, &spec.3), "{text:?}");
+        (file.0, file.3)
+    }
+
+    #[test]
+    fn a_digest_of_a_range_is_the_digest_of_those_bytes() {
+        use sha2::Digest;
+        let bytes: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+        let dir = std::env::var("TMPDIR").unwrap_or_else(|_| ".".into());
+        let path = format!("{dir}/boink-range-test-{}", std::process::id());
+        std::fs::write(&path, &bytes).unwrap();
+        let sha = |b: &[u8]| (status::OK, sha2::Sha256::digest(b).to_vec());
+        assert_eq!(digest_both(&path, &bytes, "SHA-256"), sha(&bytes));
+        // Longer than one 64 KiB part of the stream.
+        assert_eq!(digest_both(&path, &bytes, "SHA-256\t10\t70000"), sha(&bytes[10..70_010]));
+        assert_eq!(digest_both(&path, &bytes, "SHA-256\t199990\t500"), sha(&bytes[199_990..]));
+        assert_eq!(digest_both(&path, &bytes, &format!("SHA-256\t{}\t5", u64::MAX)), sha(b""));
+        assert_eq!(digest_both(&path, &bytes, "SHA-256\t0\t0"), sha(b""));
+        assert_eq!(digest_both(&path, &bytes, "SHA-256\t10").0, status::FAILED);
+        assert_eq!(digest_both(&path, &bytes, "MD5\t0\t1").0, status::FAILED);
+        let _ = std::fs::remove_file(&path);
     }
 }
