@@ -1,4 +1,4 @@
-description = "Run rocconstein games in a Boink app: the frame loop, the load task, pictures, sound and input"
+description = "Runs rocconstein games in a Boink app: frame loop, loads, pictures, sound and input"
 tags = ["boink", "game", "gpu", "rocconstein", "adapter"]
 license = "UPL-1.0"
 docs = "https://github.com/Karakatiza666/roc-boink/tree/master/packages/rocco"
