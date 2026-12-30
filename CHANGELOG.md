@@ -2,6 +2,7 @@
 
 ### Fixed
 
+- DVUI: the first `boink build` of an app with a GPU canvas and a plugin or a template did not end: the second build, on the GPU platform, waited for the lock of the first.
 - The check of a captured model could tell of a capture that was not there, when a number in the model had the value of an address, as the nanoseconds of a frame loop can.
 - Apps for the web, Blitz, DVUI, macOS and iOS had no license texts of Boink and of the projects whose code is in them, and an Android app had only two of them. If you published an app of 0.0.9 or earlier, build it again, or add `LICENSE`, `THIRD_PARTY_NOTICES.md` and, for Blitz and DVUI, `THIRD_PARTY_LICENSES.md` and `licenses/` of the platform to it. Each build now puts the texts into a folder `licenses/`: in `dist/` of a site, beside a Blitz, DVUI or macOS program, in `Contents/Resources` of a `.app`, and in a phone app. Ship it with the app. `wgpu-native.md` of a GPU app is in this folder too. [GUIDE](docs/GUIDE.md#the-licenses-of-an-app).
 - `boink dev`: a file that was saved while a build ran was not built until the next change. It is now built after that build.

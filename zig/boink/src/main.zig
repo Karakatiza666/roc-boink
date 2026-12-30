@@ -1563,6 +1563,7 @@ const DvuiBuilds = struct {
         var argv: std.ArrayList([]const u8) = .empty;
         try argv.appendSlice(ctx.a, &.{ try std.process.executablePathAlloc(ctx.io, ctx.a), "build", "--replace-dep", d.old, d.new });
         for (b.args) |x| try argv.append(ctx.a, x);
+        try stageUnlock(ctx.io);
         return spawnInherit(ctx, argv.items);
     }
 };
@@ -2874,10 +2875,10 @@ fn transformClaimed(ctx: *Ctx, dir: []const u8, app_dir: []const u8, c: Claimed,
     return made;
 }
 
-/// The stage locks this process holds, by path (a lock file of the process stays open
-/// until it ends). An flock of a second open file conflicts with the first even in one
+/// The stage locks this process holds, by path. A lock file of the process stays open
+/// until it ends or runs another boink (`stageUnlock`). An flock of a second open file conflicts with the first even in one
 /// process, so a second stage of one app waits for no one here.
-var stage_locks: std.StringHashMapUnmanaged(void) = .empty;
+var stage_locks: std.StringHashMapUnmanaged(Io.File) = .empty;
 var stage_locks_mutex: std.Io.Mutex = .init;
 
 fn stageLock(io: Io, path: []const u8) !void {
@@ -2885,8 +2886,18 @@ fn stageLock(io: Io, path: []const u8) !void {
     try stage_locks_mutex.lock(io);
     defer stage_locks_mutex.unlock(io);
     if (stage_locks.contains(abs)) return;
-    _ = try Io.Dir.cwd().createFile(io, abs, .{ .lock = .exclusive, .truncate = false });
-    try stage_locks.put(std.heap.page_allocator, abs, {});
+    const file = try Io.Dir.cwd().createFile(io, abs, .{ .lock = .exclusive, .truncate = false });
+    try stage_locks.put(std.heap.page_allocator, abs, file);
+}
+
+/// Releases every stage lock of this process, so that a boink that it runs and waits for can
+/// stage the same app.
+fn stageUnlock(io: Io) !void {
+    try stage_locks_mutex.lock(io);
+    defer stage_locks_mutex.unlock(io);
+    var files = stage_locks.valueIterator();
+    while (files.next()) |file| file.close(io);
+    stage_locks.clearRetainingCapacity();
 }
 
 fn stage(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []const u8, claimed: []const Claimed, kp: ?*KeepPlan) !?Stage {
@@ -3813,6 +3824,24 @@ fn unstage(ctx: *Ctx, st: *const Stage, line: []const u8) ![]const u8 {
         if (std.mem.indexOf(u8, l, from) != null) l = try std.mem.replaceOwned(u8, ctx.a, l, from, to);
     }
     return l;
+}
+
+test "stageLock: another boink can stage the app after stageUnlock" {
+    const io = std.testing.io;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try std.fmt.allocPrint(arena.allocator(), ".zig-cache/tmp/{s}/app.lock", .{tmp.sub_path});
+    // A lock of a second open file, as another process has it.
+    const other: Io.Dir.CreateFileOptions = .{ .lock = .exclusive, .lock_nonblocking = true, .truncate = false };
+    try stageLock(io, path);
+    try stageLock(io, path);
+    try std.testing.expectError(error.WouldBlock, Io.Dir.cwd().createFile(io, path, other));
+    try stageUnlock(io);
+    (try Io.Dir.cwd().createFile(io, path, other)).close(io);
+    try stageLock(io, path);
+    try std.testing.expectError(error.WouldBlock, Io.Dir.cwd().createFile(io, path, other));
 }
 
 test "PU6: the names that roc says another file cannot reach (SCRIPT_MODULE_DESIGN 4.6)" {
