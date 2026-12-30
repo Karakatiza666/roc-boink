@@ -1,5 +1,9 @@
 ## Unreleased
 
+### macOS: entitlements of the hardened runtime
+
+- `boink bundle --sign=IDENTITY` without `sandbox` signs an app that has `Grant.microphone` or `Grant.camera` with the entitlement of the device. Before, the hardened runtime blocked the capture. [Bundle](site/content/macos/bundle.md).
+
 ### macOS: drag reorder of list rows
 
 - `reorder` on a `<list>` lets the user drag rows to another place in the list. `onreorder` gets an `Input.Reorder`, `{ from, to }`: the places dragged (the selected rows when the drag begins on one of them) and the place before which they go. `Input.apply_reorder` gives the new list. Spec step `(host drag-row "#ID" PLACE GAP)`. Example: `examples/macos/table` (specs/reorder.scm). [Lazy lists](site/content/macos/lazy-lists.md#drag-reorder).

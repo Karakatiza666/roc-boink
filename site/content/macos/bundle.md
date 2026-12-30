@@ -100,6 +100,8 @@ macOS refuses to capture from the microphone or the camera when `Info.plist` has
 
 Notifications and the other services of boink need no usage text.
 
+With `--sign` the capture also needs an entitlement in the signature. See [Entitlements of the hardened runtime](#entitlements-of-the-hardened-runtime).
+
 ## App Sandbox
 
 With `sandbox` in `Build.roc`, the app runs in the App Sandbox of macOS. It can do only what the list names. `sandbox([])` is the sandbox with nothing more. Storage, workers and the GPU need no name.
@@ -161,6 +163,23 @@ The command reads the Apple credentials from the environment only, and does not 
 | `BOINK_NOTARY_KEY`, `BOINK_NOTARY_KEY_ID`, `BOINK_NOTARY_ISSUER` | An App Store Connect API key: the path of the `.p8` file, the key id and the issuer id |
 
 `--notarize` without `--sign` or without credentials fails before the build. CI of boink runs it with stand-ins for Apple's tools only: nobody has notarized an app with it yet.
+
+### Entitlements of the hardened runtime
+
+The hardened runtime blocks the microphone and the camera unless the signature has their entitlement. With `--sign`, `boink bundle` adds it for each capture [grant](/docs/boink/grants) of the app:
+
+| Grant | Entitlement |
+|---|---|
+| `Grant.microphone` | `com.apple.security.device.audio-input` |
+| `Grant.camera` | `com.apple.security.device.camera` |
+
+| App | Entitlements of the signature |
+|---|---|
+| With `sandbox` | Those of [`sandbox`](#app-sandbox) |
+| With a capture grant and `--sign` | Those of the table above |
+| Ad hoc, or with no capture grant | None |
+
+An app without `grants` gets none, so add the grant to an app that captures. The other grants need none. A program that your app starts and that controls another app with Apple events needs `com.apple.security.automation.apple-events`, which `boink bundle` does not add.
 
 ### GitHub Actions
 
