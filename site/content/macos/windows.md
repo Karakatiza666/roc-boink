@@ -55,12 +55,12 @@ The frame attributes `width`, `height` and `squeeze` are not attributes of a win
 | A `<window>` | The window of the element is the window of the app. The window without the element does not open. |
 | `<window>` in an element | The error NESTING: a window is a top-level element of the app. |
 | Several root nodes | A template can have several windows at its root, beside each other, in blocks and with `<boink:...>` nodes. Other elements at the root are the error ONE ROOT. A component has one root, as before. |
-| A view outside every window | While a `<window>` is mounted, the host stops with a message that names the element. Elements without a view can be outside: `<menu-bar>`, `<shortcut>`, `<dialog>`, `<sheet>` and `<boink:...>` nodes. |
+| A view outside every window | While a `<window>` is mounted, the host stops with a message that names the element. Elements without a view can be outside: `<menu-bar>`, `<toolbar>`, `<status-item>`, `<dock-tile>`, `<shortcut>`, `<dialog>`, `<sheet>` and `<boink:...>` nodes. |
 | `boink dev` | The window keeps its frame from one build to the next. |
 
 ## Several windows
 
-Each mounted `<window>` is a window. The first one that opens is the main window: `<boink:title>`, `<boink:leave>`, and the dialogs and sheets outside every window are on it. When the main window unmounts, the next one is the main window.
+Each mounted `<window>` is a window. The first one that opens is the main window: `<boink:title>`, `<boink:leave>`, and the toolbar, dialogs and sheets outside every window are on it. When the main window unmounts, the next one is the main window.
 
 <!-- with macos
 import macos.Mac

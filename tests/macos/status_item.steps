@@ -1,0 +1,18 @@
+# tests/macos/status_item on the Linux test host (zig build macos-linux-test, MS-SI1; the app
+# says what it covers).
+start
+status
+dock
+toolbar
+status-item "bare"
+status-item "main" "Add"
+status
+dock
+close-window
+expect-running
+windows
+click button "Remove Window"
+expect-running
+windows
+toolbar
+status-item "main" "More" "Twin"

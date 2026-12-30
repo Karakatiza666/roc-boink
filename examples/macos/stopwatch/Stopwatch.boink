@@ -9,7 +9,9 @@ import core.Codec
 # store under "laps", one time a line (`Ctx.store!`; UserDefaults on the Mac): `init!`
 # reads them back (`Ctx.load!`), so a reload keeps them. Reset clears them.
 # A close of the window only hides it (step MS-H1): the watch runs on, and a click on the Dock
-# icon shows it again.
+# icon shows it again. The status item in the menu bar shows the whole seconds and controls the
+# watch, and the Dock icon shows the count of laps and the seconds of the running minute
+# (step MS-SI1).
 # A lap: its number (1 the first) and its time.
 Lap : { n : U64, cs : U64 }
 
@@ -41,6 +43,13 @@ numbered = |times| times.map_with_index(|cs, i| { n: i + 1, cs })
 lapped : List(Lap), U64 -> List(Lap)
 lapped = |laps, cs| laps.append({ n: laps.len() + 1, cs })
 
+# Whole seconds as M:SS, for the menu bar.
+short_clock : U64 -> Str
+short_clock = |cs| {
+	s = (cs // 100) % 60
+	"${(cs // 6000).to_str()}:${if s < 10 "0" else ""}${s.to_str()}"
+}
+
 lap_text : Lap -> Str
 lap_text = |lap| "Lap ${lap.n.to_str()}: ${clock(lap.cs)}"
 
@@ -59,7 +68,7 @@ init! = |_args, ctx| {
 }
 </script>
 
-<window title="Stopwatch" visible={shown} onclose={|_| shown = Bool.False}>
+<window id="main" title="Stopwatch" visible={shown} onclose={|_| shown = Bool.False}>
 	<vstack spacing={16} align={Fill} padding={All(4)}>
 		<box padding={All(12)}>
 			<text font-size={Fixed(60)} weight={Medium} design={MonospacedDigits}>{clock(cs)}</text>
@@ -101,3 +110,14 @@ init! = |_args, ctx| {
 		<boink:window event="reopen" on={|_| shown = Bool.True} />
 	{/if}
 </window>
+<status-item key="watch" icon={Symbol("stopwatch")} title={short_clock(cs)} aria-label="Stopwatch">
+	<menu-item enabled={!running} onclick={|_| running = Bool.True}>Start</menu-item>
+	<menu-item enabled={running} onclick={|_| running = Bool.False}>Stop</menu-item>
+	<divider />
+	<menu-item onclick={|_, ctx| {
+		shown = Bool.True
+		ctx.focus!("#main")
+	}}>Show Window</menu-item>
+	<menu-item standard="quit">Quit Stopwatch</menu-item>
+</status-item>
+<dock-tile badge={if laps.is_empty() "" else laps.len().to_str()} progress={if running Determinate({ completed: (cs // 100) % 60, total: 60 }) else Idle} />

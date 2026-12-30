@@ -145,7 +145,7 @@ final class StepRun {
     static let appkitCounters = ["makeView", "constraints", "insertRows", "removeRows", "moveRow", "reload", "stringValue", "insertAnimated", "removeAnimated", "rowsChanged", "fadeInMarked", "finishWindowed", "animatedChangeNone", "noneDelta", "noneMarks", "noneFadedOut", "insertFade", "insertSlideUp", "insertSlideDown", "insertSlideLeft", "insertSlideRight", "insertGap", "removeFade", "removeSlideUp", "removeSlideDown", "removeSlideLeft", "removeSlideRight", "removeGap", "transitionFade", "transitionPush", "transitionMoveIn", "transitionReveal", "transitionFromLeft", "transitionFromRight", "transitionFromTop", "transitionFromBottom", "swapLayerFlipped", "swapViewFlipped", "discloseShow", "discloseHide", "discloseNeighbours", "springPlay", "playStart"]
     static let maxFires = 10_000
     /// The Mac-only steps, which print their own lines and no `=` line.
-    static let quietVerbs = quietEditVerbs.union(windowVerbs).union(axVerbs).union(menuVerbs).union(toolbarVerbs).union(["undoprobe", "tabprobe", "tabpass", "taborder"])
+    static let quietVerbs = quietEditVerbs.union(windowVerbs).union(axVerbs).union(menuVerbs).union(toolbarVerbs).union(statusVerbs).union(["undoprobe", "tabprobe", "tabpass", "taborder"])
 
     let host: Host
     let out = Transcript()
@@ -660,6 +660,8 @@ final class StepRun {
             if try menuStep(w) { return }
             // The toolbars (Toolbar.swift).
             if try toolbarStep(w) { return }
+            // The status items and the Dock tile (StatusItems.swift).
+            if try statusStep(w) { return }
             // The window (Window.swift) and its accessibility tree (Accessibility.swift).
             if try windowStep(w) { return }
             if try axStep(w) { return }

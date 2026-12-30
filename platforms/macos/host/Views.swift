@@ -220,7 +220,7 @@ extension Host {
         // `ui-hover` has no view: its child's stands in its place (Hover.swift). Nor has the
         // implicit `app` element, which holds the windows (Windows.swift).
         guard n.view == nil, let name = n.name, name != "ui-hover", name != Host.appName, !Host.isMenuElement(n),
-              !Host.isDialogPart(n) else { return }
+              !Host.isDialogPart(n), name != Host.dockTileName else { return }
         let view: NSView
         switch name {
         case "ui-hstack", "ui-vstack", "ui-form", "ui-row":

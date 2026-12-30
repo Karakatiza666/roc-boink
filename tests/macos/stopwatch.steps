@@ -1,0 +1,11 @@
+# examples/macos/stopwatch (zig build macos-linux-test and `app stopwatch` on the Mac, MS-SI1):
+# what the menu bar and the Dock show, and a start and stop from the status item's menu. No
+# fake time passes.
+start
+status
+dock
+status-item "watch" "Start"
+status
+dock
+status-item "watch" "Stop"
+dock

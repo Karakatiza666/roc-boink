@@ -448,6 +448,12 @@ final class Host: NSObject, NSTextFieldDelegate {
     var relayout = false
     /// Whether a `menu-bar` changed since the bar was made (Menus.swift).
     var menusDirty = false
+    /// The mounted `status-item`s in the order in which they came, and the Dock tile
+    /// (StatusItems.swift).
+    var statusItems: [StatusItem] = []
+    let dockTile = DockTile()
+    /// Set when a window is shown: `chooseMenuItem` reads it.
+    var windowShown = false
     /// The mounted `popover` elements, in mount order (Popovers.swift).
     var popovers: [Popover] = []
     /// The mounted `toolbar` elements, in mount order (Toolbar.swift).
@@ -806,6 +812,8 @@ final class Host: NSObject, NSTextFieldDelegate {
             if Host.isModal(d) { dropModal(d) }
             if d.name == Host.popoverName { removePopover(d) }
             if d.name == Host.toolbarName { removeToolbar(d) }
+            if d.name == Host.statusItemName { removeStatusItem(d) }
+            if d.name == Host.dockTileName { dockTile.remove(d) }
         }
     }
 }
