@@ -16542,13 +16542,15 @@ pub const Gen = struct {
     fn lazyPlace(g: *Gen, ea: *const parse.Each, lz: schemam.Lazy, parent: ?*const parse.Element, siblings: []const parse.Node) E!void {
         const sc = g.opts.schema;
         if (lz.parents.len == 0) return;
-        const only = "A lazy each is the only child of its parent element (white space and `{{@const}}` aside): the list has one row for each place.";
+        const only = "A lazy each is the only child of its parent element{s} (white space and `{{@const}}` aside): the list has one row for each place.";
         const el = parent orelse return g.fail(ea.open, "LAZY PLACE", "On {s} a lazy each is {s}, not at the root of the template.", .{ sc.name, try g.lazyParents(lz) });
+        const beside = if (lz.beside.len == 0) "" else try g.print(" beside its {s} elements", .{try g.tagList(lz.beside)});
         if (lz.only) for (siblings) |*n| switch (n.*) {
-            .each => |*x| if (x != ea) return g.fail(x.open, "LAZY PLACE", only, .{}),
-            .text => |t| if (!isWs(t.text(g.src))) return g.fail(t.start, "LAZY PLACE", only, .{}),
+            .each => |*x| if (x != ea) return g.fail(x.open, "LAZY PLACE", only, .{beside}),
+            .element => |x| if (!has(lz.beside, x.tag.text(g.src))) return g.fail(nodeStart(n.*), "LAZY PLACE", only, .{beside}),
+            .text => |t| if (!isWs(t.text(g.src))) return g.fail(t.start, "LAZY PLACE", only, .{beside}),
             .const_ => {},
-            else => return g.fail(nodeStart(n.*), "LAZY PLACE", only, .{}),
+            else => return g.fail(nodeStart(n.*), "LAZY PLACE", only, .{beside}),
         };
         const tag = el.tag.text(g.src);
         if (!has(lz.parents, tag)) return g.fail(ea.open, "LAZY PLACE", "On {s} a lazy each is {s}, not in `<{s}>`.", .{ sc.name, try g.lazyParents(lz), tag });
@@ -16564,12 +16566,17 @@ pub const Gen = struct {
         };
     }
 
+    /// `` `<a>` ``, `` `<a>` or `<b>` `` or `` `<a>`, `<b>` or `<c>` `` for a message.
+    fn tagList(g: *Gen, tags: []const []const u8) ![]const u8 {
+        var names: std.ArrayList([]const u8) = .empty;
+        for (tags) |x| try names.append(g.a, try g.print("`<{s}>`", .{x}));
+        return joinOr(g.a, names.items);
+    }
+
     /// `` in a `<list>` ``, `` the only child of a `<list>` `` or `` in a `<scroll>`, `<column>` or `<row>` ``
     /// for the message of LAZY PLACE.
     fn lazyParents(g: *Gen, lz: schemam.Lazy) ![]const u8 {
-        var names: std.ArrayList([]const u8) = .empty;
-        for (lz.parents) |x| try names.append(g.a, try g.print("`<{s}>`", .{x}));
-        const j = try joinOr(g.a, names.items);
+        const j = try g.tagList(lz.parents);
         return if (lz.only) g.print("the only child of a {s}", .{j}) else g.print("in a {s}", .{j});
     }
 
@@ -23281,7 +23288,7 @@ test "MS-W1: macos window: refused size attributes in any form, the top-level ro
         .{ .body = "<window width={Fixed(300)}></window>", .title = "REFUSED ATTRIBUTE", .text = "`<window width>`: a window is sized by `size`", .at = "width" },
         .{ .body = "<window height=\"fixed:3\"></window>", .title = "REFUSED ATTRIBUTE", .text = "`<window height>`: a window is sized by `size`", .at = "height" },
         .{ .body = "<window squeeze={Yield}></window>", .title = "REFUSED ATTRIBUTE", .text = "`<window squeeze>`: a window is not in a stack", .at = "squeeze" },
-        .{ .body = "<window></window><vstack></vstack>", .title = "ONE ROOT", .text = "The markup has several root nodes, and `<vstack>` is one of them. Only top-level elements (windows, menu bars, dialogs and sheets) can be root nodes beside each other. Put it in `<window>`, or put all the nodes in one element.", .at = "vstack></vstack>" },
+        .{ .body = "<window></window><vstack></vstack>", .title = "ONE ROOT", .text = "The markup has several root nodes, and `<vstack>` is one of them. Only top-level elements (windows, menu bars, toolbars, status items, Dock tiles, dialogs and sheets) can be root nodes beside each other. Put it in `<window>`, or put all the nodes in one element.", .at = "vstack></vstack>" },
         .{ .body = "{#if b}<window></window>{:else}<text>x</text>{/if}<window></window>", .title = "ONE ROOT", .text = "The markup has several root nodes, and `<text>` is one of them.", .at = "text>x" },
         .{ .body = "<window></window>\nloose", .title = "ONE ROOT", .text = "The markup has several root nodes, and text is one of them.", .at = "loose" },
         .{ .body = "<window><vstack><window></window></vstack></window>", .title = "NESTING", .text = "`<window>` in `<vstack>`: A window is a top-level element of the app, not a view in a window.", .at = "window></window></vstack>" },

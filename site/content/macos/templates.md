@@ -30,10 +30,10 @@ The root is one element, usually a stack. Then the app has one window, which tak
 | Group | Elements |
 |---|---|
 | Layout | `vstack`, `hstack`, `form`, `box`, `group-box`, `disclosure`, `tabs`, `tab`, `scroll`, `flow`, `grid`, `form-grid`, `form-row`, `divider`, `spacer`, `overlay` |
-| Lists | `list`, `row` |
+| Lists | `list`, `row`, `column` (a table: see [Lazy lists](/docs/macos/lazy-lists#tables-with-columns)) |
 | Text and pictures | `text`, `image` (an SF Symbol), `asset-image` |
 | Controls | `button`, `link`, `text-field`, `text-area`, `search-field`, `combo-box`, `token-field`, `editable-text`, `checkbox`, `radio`, `switch`, `stepper`, `slider`, `dropdown`, `segmented`, `date-picker`, `time-picker`, `color-picker`, `meter`, `progress` |
-| Files | `file-button`, `drop-zone` |
+| Files | `file-button`, `drop-zone`, `drag-source` |
 | Other | `shortcut`, `hover`, `surface` (drawing), `gpu-surface` |
 
 ## Attributes
@@ -53,12 +53,28 @@ Attributes with braces take Roc values, and the compiler checks their types. Eve
 | `border` | On a `box`: `Line({ color, width })`, `Dashed({ color, width })`, `Sides({ color, width, top, leading, bottom, trailing })` or `NoBorder` |
 | `shadow`, `material`, `gradient` | On a `box`: see [Box looks](#box-looks) |
 | `tint` | A color of a control: see [Tint and fonts](#tint-and-fonts) |
+| `asset`, `src` | On an `asset-image`: see [Pictures](#pictures) |
 | `design`, `face` | The font: see [Tint and fonts](#tint-and-fonts) |
 | `secure` | On a `text-field`: no value, or a `Bool` in braces. The text is hidden |
 | `autofill` | On a `text-field`: `Username`, `Password`, `NewPassword`, `OneTimeCode`, `Email`, `Name`, `Phone` |
 | `min`, `max`, `step` | On a `slider` and a `stepper`: whole numbers. A `slider` with a `step` takes only the values `min`, `min` + `step`, ... |
 | `wraps` | On a `stepper`, no value: past `max` comes `min` |
 | `selection` | On a `text-field` and a `text-area`: an `Input.TextSelection`, `{ start, end }` in Unicode scalars |
+
+### Pictures
+
+An `asset-image` shows a picture from the app's `assets/` folder (`asset`), or a file that the user gave (`src`). For `src`, keep the `file://` URL that `Ctx.file_url!` or `Io.file_url!` gives for the id of a [picked, pasted or opened file](/docs/boink/files).
+
+```html
+<asset-image src={photo_url} scaling={Fit} width={Fixed(240)} height={Fixed(160)} aria-label="Photo" />
+```
+
+| Case | Result |
+|---|---|
+| `src` and `asset` on one element | `src` wins. An empty `src` shows the asset |
+| While the app reads the file | The element is empty |
+| A `src` that is not a `file://` URL, such as `https://`, or a file that is not a picture | The element is empty, and the app writes one line to the log |
+| No `width` and no `height` | The element has the size of the picture. Set one of them for a large photo |
 
 ### Box looks
 
@@ -289,6 +305,10 @@ A `form-grid` puts its rows in shared columns. Each `form-row` is one row, and i
 | A short row | If a row has fewer cells than the grid has columns, its last cell takes the rest of the row |
 | A text field | With `width` `Auto` or a fill, it is 200 points wide if the column gives no other width. A fill makes it as wide as the column |
 | `form-row` | It has no view, so it has no `width`, `height`, `squeeze` or `tooltip`. It goes only in a `form-grid` |
+
+### Tables
+
+A `list` with `column` children is a table with a header. The children of each `row` are its cells, one for each column in order. A click on a sortable header sends `sort` with an `Input.SortEvent`, and `sort={Mac.SortState}` shows the arrow. See [Tables with columns](/docs/macos/lazy-lists#tables-with-columns).
 
 ## Binds
 

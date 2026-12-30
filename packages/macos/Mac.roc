@@ -240,6 +240,10 @@ Mac :: [].{
 	## A `<toolbar-space>`: a gap, or the edge of a sidebar or inspector.
 	ToolbarSpace : [Fixed, Flexible, SidebarEdge, InspectorEdge]
 
+	## The progress bar of a `<dock-tile>`. A `total` of 0 counts as 1, and `completed` above
+	## `total` as `total`.
+	DockProgress : [Idle, Indeterminate, Determinate({ completed : U64, total : U64 })]
+
 	## A side pane of a window, for a `<toolbar-toggle>`.
 	Pane : [Sidebar, Inspector]
 
@@ -251,6 +255,10 @@ Mac :: [].{
 
 	## Whether a `<sidebar>` or an `<inspector>` shows when its window opens.
 	PaneOpening : [Shown, Collapsed]
+
+	## The sort arrow of a `<list>` table: none, or on a column (from 0, in template
+	## order) in a direction. `onsort` gives the `Input.SortEvent` of a header click.
+	SortState : [NoSort, Sorted(Input.SortEvent)]
 
 	## A standard command of a `<menu-item standard>`: in a context menu or
 	## a menu button the item does it; in the menu bar with an `onclick`,
@@ -940,6 +948,15 @@ Mac :: [].{
 	scaling : Mac.ImageScaling -> Mac.Prop(s, w) where [w.accepts_picture : w -> {}]
 	scaling = |x| Mac.Prop.static("scaling", Mac.image_scaling_word(x))
 
+	## The `file://` URL of a picked file (`Io.file_url!`), which an `asset_image` shows in
+	## place of its asset. Empty: the asset.
+	src : Str -> Mac.Prop(s, w) where [w.accepts_picture : w -> {}]
+	src = |url| Mac.Prop.static("src", url)
+
+	## A `src` that follows the model.
+	src_of : (s -> Str) -> Mac.Prop(s, w) where [w.accepts_picture : w -> {}]
+	src_of = |f| Mac.Prop.one(Hole(11, "src", View.str_fn(f)))
+
 	# --- Props: events ---
 
 	on_click : (s -> s) -> Mac.Prop(s, w) where [w.accepts_press : w -> {}]
@@ -1388,6 +1405,19 @@ Mac :: [].{
 			InspectorEdge => "inspector-edge"
 		}
 
+	## The wire word of the Dock tile's progress.
+	dock_progress_word : Mac.DockProgress -> Str
+	dock_progress_word = |dock|
+		match dock {
+			Idle => "idle"
+			Indeterminate => "indeterminate"
+			Determinate({ completed, total }) => {
+				most = if (total == 0) 1 else total
+				done = if (completed > most) most else completed
+				"determinate ${done.to_str()} ${most.to_str()}"
+			}
+		}
+
 	## The wire word of a side pane.
 	pane_word : Mac.Pane -> Str
 	pane_word = |pane|
@@ -1443,6 +1473,25 @@ Mac :: [].{
 			Paste => "paste"
 			Delete => "delete"
 			SelectAll => "select-all"
+		}
+
+	## The wire word of a table's sort arrow: `none`, `asc:COLUMN` or `desc:COLUMN`.
+	sort_state_word : Mac.SortState -> Str
+	sort_state_word = |state|
+		match state {
+			NoSort => "none"
+			Sorted({ column, direction: Asc }) => "asc:${column.to_str()}"
+			Sorted({ column, direction: Desc }) => "desc:${column.to_str()}"
+		}
+
+	## The `Input.SortEvent` of an `onsort` event, `asc:COLUMN` or `desc:COLUMN` (the
+	## words of `sort_state_word`).
+	sort_event : Str -> Input.SortEvent
+	sort_event = |word|
+		match word.split_on(":") {
+			["desc", k] => { column: U64.from_str(k) ?? 0, direction: Desc }
+			[_, k] => { column: U64.from_str(k) ?? 0, direction: Asc }
+			_ => { column: 0, direction: Asc }
 		}
 
 	## The wire word of a selection: `selection={{ start, end }}` of a text field or text
@@ -1903,11 +1952,21 @@ expect {
 ## A popover's edge in its grammar.
 expect [Automatic, Unified, UnifiedCompact, Expanded].map(Mac.toolbar_style_word) == ["automatic", "unified", "unified-compact", "expanded"]
 expect [Standard, IconOnly, IconAndLabel, LabelOnly].map(Mac.toolbar_display_word) == ["standard", "icon-only", "icon-and-label", "label-only"]
+expect [Idle, Indeterminate, Determinate({ completed: 3, total: 8 })].map(Mac.dock_progress_word) == ["idle", "indeterminate", "determinate 3 8"]
+
+# A bar never has a total of 0 or more done than its total.
+expect [Determinate({ completed: 50, total: 0 }), Determinate({ completed: 50, total: 40 })].map(Mac.dock_progress_word) == ["determinate 1 1", "determinate 40 40"]
+
 expect [Fixed, Flexible, SidebarEdge, InspectorEdge].map(Mac.toolbar_space_word) == ["fixed", "flexible", "sidebar-edge", "inspector-edge"]
 expect [Sidebar, Inspector].map(Mac.pane_word) == ["sidebar", "inspector"]
 expect [SideBySide, Stacked].map(Mac.split_axis_word) == ["side-by-side", "stacked"]
 expect [Thin, Thick, PaneSplitter].map(Mac.divider_word) == ["thin", "thick", "pane-splitter"]
 expect [Shown, Collapsed].map(Mac.pane_opening_word) == ["shown", "collapsed"]
+
+## A table's sort arrow in its grammar, and the sort event of each word.
+expect [NoSort, Sorted({ column: 0, direction: Asc }), Sorted({ column: 12, direction: Desc })].map(Mac.sort_state_word) == ["none", "asc:0", "desc:12"]
+expect Mac.sort_event("desc:2") == { column: 2, direction: Desc }
+expect Mac.sort_event("asc:0") == { column: 0, direction: Asc }
 
 expect [Top, Bottom, Leading, Trailing].map(Mac.edge_word) == ["top", "bottom", "leading", "trailing"]
 
@@ -1979,12 +2038,13 @@ expect {
 		[
 			Mac.list([], [Mac.row([Mac.on_select(|m| m)], [Mac.image("star.fill", [Mac.scale(Large)])])]),
 			Mac.asset_image("logo.png", [Mac.scaling(Fit), Mac.aria_label("Logo")]),
+			Mac.asset_image("", [Mac.src_of(|_| "file:///tmp/a b.png")]),
 			Mac.dropdown(["A", "B"], [Mac.selected_of(|_| "B")]),
 			Mac.busy(|_| Bool.True, []),
 			Mac.shortcut([Cmd(K)], |_, m| m),
 		],
 	)
-	View.render(view, {}) == "<scroll opening-height=\"240\"><list><row><image symbol=\"star.fill\" scale=\"large\"></image></row></list><asset-image asset=\"logo.png\" scaling=\"fit\" aria-label=\"Logo\"></asset-image><dropdown choices=\"A\nB\" value=\"B\"></dropdown><progress indeterminate=\"\" value=\"1\"></progress><shortcut keys=\"cmd+k\"></shortcut></scroll>"
+	View.render(view, {}) == "<scroll opening-height=\"240\"><list><row><image symbol=\"star.fill\" scale=\"large\"></image></row></list><asset-image asset=\"logo.png\" scaling=\"fit\" aria-label=\"Logo\"></asset-image><asset-image asset=\"\" src=\"file:///tmp/a b.png\"></asset-image><dropdown choices=\"A\nB\" value=\"B\"></dropdown><progress indeterminate=\"\" value=\"1\"></progress><shortcut keys=\"cmd+k\"></shortcut></scroll>"
 }
 
 # The scroll axes: the words, and a scroll area with an axis and a width.

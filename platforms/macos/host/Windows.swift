@@ -114,11 +114,12 @@ extension Host {
 
     /// While a `<window>` is mounted, the implicit window is not shown: an element with a view
     /// outside every window would not be on the screen, so it is a stop that names it. Elements
-    /// with no view (`menu-bar`, `shortcut`, `dialog`, `sheet`, `<boink:...>`) may be there.
+    /// with no view (`menu-bar`, `toolbar`, `status-item`, `dock-tile`, `shortcut`, `dialog`,
+    /// `sheet`, `<boink:...>`) may be there.
     private func stopOutsideWindows() {
         let tops = root.children.flatMap { $0.name == Host.appName ? $0.children : [$0] }
         for n in tops {
-            guard let name = n.name, name != Host.shortcutName, shownNode(n) != nil || name == Host.toolbarName else { continue }
+            guard let name = n.name, name != Host.shortcutName, shownNode(n) != nil else { continue }
             fatal("<\(name.dropFirst("ui-".count))> is outside every <window>: while a <window> is mounted, each view must be in one")
         }
     }
@@ -305,6 +306,7 @@ extension Host {
     /// Show `page`'s window: in front, and the key window unless a run is driven (a driven run
     /// never takes the focus, so `raise` keeps the order itself).
     func show(_ page: Page) {
+        windowShown = true
         raise(page)
         if driven { page.window.orderFrontRegardless() } else { page.window.makeKeyAndOrderFront(nil) }
     }
@@ -381,7 +383,8 @@ extension Host {
             askDiscard(page) { [weak self] discard in
                 guard discard, let self else { return }
                 // The changes are gone with the main window: the quit that follows holds nothing.
-                if page === self.main { self.leavingFree = true }
+                // With a status item, no quit follows.
+                if page === self.main && (self.pages.count > 1 || !self.keepsRunning()) { self.leavingFree = true }
                 self.closeDiscarded(page)
             }
             return false
@@ -575,7 +578,8 @@ extension Host {
     /// Whether the app stays with no window in sight (`boink_engine_keep_running`).
     func keepsRunning() -> Bool {
         let flags = windowPages.enumerated().map { windowFlags($0.element, main: $0.offset == 0) }
-        return flags.withUnsafeBufferPointer { boink_engine_keep_running($0.baseAddress, $0.count, 0, hasDockIcon ? 1 : 0) } != 0
+        let items = UInt32(statusItems.count)
+        return flags.withUnsafeBufferPointer { boink_engine_keep_running($0.baseAddress, $0.count, items, hasDockIcon ? 1 : 0) } != 0
     }
 
     /// A click on the Dock icon, or a second open of the app: each `<boink:window

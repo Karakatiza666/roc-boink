@@ -41,6 +41,7 @@ Each spec has a golden file `NAME.verdict` beside it, which contains the expecte
 | Menus | `menu`, `context-menu`, `menu-button`, `expect-menu-item` ([menus](/docs/macos/menus)) |
 | Close and Quit | `close-window`, `expect-held`, `quit`, `answer-question`, `expect-quit` ([windows](/docs/macos/windows#close-and-quit)) |
 | Keep running | `reopen`, `expect-running` ([menu bar apps](/docs/macos/menu-bar-apps)) |
+| Status items | `status-item` ([menu bar apps](/docs/macos/menu-bar-apps#status-items)) |
 
 ## The test host
 

@@ -1265,6 +1265,7 @@ The check is in the pre-pass of gen (`checkMods`), before other checks of the it
 | `search-field`, `combo-box` | `search-field` is an `NSSearchField`; Return sends its own `submit`, not its form's. `combo-box` is an `NSComboBox` with `completes` and `choices` (`Mac.choices_word`); a pick sends `input` then `change`. Both bind `value` (`platforms/macos/host/Fields.swift`) |
 | `link`, `meter`, `spinner` | `link` is a borderless `NSButton`; an `href` from `/` is a router push after its `click`, another one opens with the system. `meter` is an `NSLevelIndicator` with html's `min`, `max`, `value`, `low`, `high`, `optimum` (`F64` on `meter`, tag entries), `kind` (`Mac.meter_kind_word`) and `editable` (`change`). `progress spinner` is the spinning style (`platforms/macos/host/Groups.swift`). Golden `tests/boink/target_macos_controls` |
 | `group-box`, `disclosure` | `group-box` is an `NSBox` with a `title` and `padding` around one child. `disclosure` is a disclosure `NSButton` with its `title` and one child, hidden (and mounted) while closed; a click sends `toggle`, and `bind:open` binds a `Bool` (`platforms/macos/host/Groups.swift`) |
+| `list`, `column` (MC-S18) | a `list` with `column` children is a table with a header; a row's children are its cells, in column order. `column` has `title`, `width` (`Mac.length_word`: `fixed:n` is the opening width, the others share the room), `text-align`, `sortable` and `resizable` (`Bool`), `tooltip`, `id` (the autosave key); it has no view. On `list`: `sort` (`Mac.sort_state_word` of a `Mac.SortState`: `none`, `asc:N`, `desc:N`), `autosave` (text), event `sort` (`Mac.sort_event`, an `Input.SortEvent`, the column's place in the template). `nest`: `column` goes in `list` with `first`; `lazy.beside` lets the columns be beside a lazy each. `onclick` on a `column` is VALUE EVENT (`platforms/macos/host/Tables.swift`). Goldens `tests/boink/target_macos_table`, `tests/boink/err_target_column_macos` |
 | `tabs`, `tab` | `tabs` is an `NSTabView`; `value` is the selected title (`change`, `bind:value`). A `tab` has a `title` and one child. The `nest` rules (section 30) keep `tab` a child of `tabs` and `tabs` to `tab` children (`platforms/macos/host/Groups.swift`). Golden `tests/boink/err_target_tab_parent_macos` |
 | `date-picker`, `time-picker`, `color-picker` | `NSDatePicker` (`look` is `Mac.date_look_word`, `seconds`) and `NSColorWell` (`alpha`). The value is the web `input`'s text (`YYYY-MM-DD`, `HH:MM[:SS]`, `#rrggbb[aa]`); `min` and `max` of the date and time pickers are tag entries of `Str`. They send `change` and bind `value` (`platforms/macos/host/Pickers.swift`) |
 | `window` (MS-W1) | `size`, `min-size`, `max-size`: `Mac.size_word` of a `Mac.Size`; `position`: `Mac.window_position_word`; `title-bar`: `Mac.title_bar_word`; `state`: `Mac.window_state_word`; `resizable`, `visible`, `edited`: `Bool`. `title`, `subtitle` and `remember` are text. Events `close` (`Mac.close_reason`, `Mac.CloseReason`), `activate` (`Bool`), `state` (`Mac.window_state`, `Mac.WindowState`). `width`, `height` and `squeeze` on it are REFUSED ATTRIBUTE in any form (`any_value`). It goes only at the root (`nest`); several windows at the root go in the implicit `app` element (`roots`, 32) |
@@ -1272,7 +1273,9 @@ The check is in the pre-pass of gen (`checkMods`), before other checks of the it
 | `flow`, `grid` | lines that wrap, and equal columns: `spacing`, `line-spacing`, `align`, `padding`, `columns` (`Mac.columns_word`: `fixed:n`, `at-least:n`). `platforms/macos/host/Layouts.swift` |
 | `form-grid`, `form-row` | an `NSGridView`: `spacing` and `padding` as on a stack. A `form-row` has no view, goes only in a `form-grid` (`nest`), and `width`, `height`, `squeeze` and `tooltip` on it are REFUSED ATTRIBUTE. `platforms/macos/host/Layouts.swift` |
 
-Not typed: `value` (a live value, or the text of a `progress` value), `title`, `placeholder`, `symbol`, `asset`, `aria-label`: text.
+Not typed: `value` (a live value, or the text of a `progress` value), `title`, `placeholder`, `symbol`, `asset`, `src`, `aria-label`: text.
+
+`src` (design 0010, MC-S17) is on `asset-image`: a `file://` URL of `file_url!`, for a picked, pasted or opened file. It wins over `asset`. `platforms/macos/host/Assets.swift` reads it off the main thread; a URL that is not `file://`, or a file that is no image, shows nothing and writes one log line. In a view: `Mac.src` and `Mac.src_of`. Golden `tests/boink/target_macos_files`; spec `examples/macos/file_inspector/specs/preview.scm`.
 
 `aria-label` (AX4) is the accessible name, static or with a hole (kind 11), on `text-field`, `text-area`, `slider`, `dropdown`, `segmented`, `asset-image`, `surface`, `image`, `progress`, `list`, `button`, `checkbox` and `file-button`: `<slider min={0} max={100} bind:value={gain} aria-label={channel} />`. In a view: `Mac.aria_label("Name")` and `Mac.aria_label_of(|m| m.channel)` (`file-button` has no builder). The host sets it as the accessibility label of the view and of its cell (of the `NSTextView` of a `text-area`, of the `NSTableView` of a `list`). As on web and Blitz, it wins over the element's own name: a button's text, a checkbox's `title`, an `image`'s SF Symbol name (`<image symbol="star.fill" aria-label="Favorite" />` is "Favorite"). An empty name, or a removed attribute, is no name: an `image` is then named by its symbol, an `asset-image` is decorative. A `placeholder` is a hint, not a name. Example: `examples/macos/names`.
 
@@ -1338,6 +1341,7 @@ The template form `{#each xs as x (x.id) lazy}` (the template form of `Lift.each
 |---|---|---|---|
 | `parents` | list of tags | empty (any) | the allowed parents of a lazy each |
 | `only` | bool | false | the each is the only child of its parent (white space and `{@const}` aside) |
+| `beside` | list of tags | empty | with `only`: the elements that can be children of the parent beside the each (macOS: `column`, MC-S18) |
 | `within` | tag | `""` | a parent in `parents` other than this tag must be the only child of an element with this tag (DVUI: a `column` or `row` in a `scroll`) |
 | `doc` | text | `""` | the language server hover of `lazy` |
 
@@ -1348,6 +1352,7 @@ The template form `{#each xs as x (x.id) lazy}` (the template form of `Lift.each
 | entry | yes | the html entry | yes | yes | yes | none | none |
 | `parents` | any | any | `list` | `scroll`, `column`, `row` | `list` | | |
 | `only` | no | no | yes | no | yes | | |
+| `beside` | | | `column` | | | | |
 | `within` | | | | `scroll` | | | |
 
 The `ios` target drops the entry of `mobile` (`schema.zig`): the SwiftUI host has no LAZY hook yet.
@@ -1359,7 +1364,8 @@ The `ios` target drops the entry of `mobile` (`schema.zig`): the SwiftUI host ha
 | no `doc` | a `lazy` needs `doc` (the hover of `lazy`) |
 | an empty `parents` name | an empty name in the `parents` of `lazy` |
 | `within` with no `parents` | the `within` of `lazy` needs `parents` |
-| a closed schema: a `parents` tag or the `within` tag is not an element | the lazy parent `T` is not an element; the `within` element `T` of `lazy` is not an element |
+| `beside` with no `only` | the `beside` of `lazy` needs `only` |
+| a closed schema: a `parents` tag, the `within` tag or a `beside` tag is not an element | the lazy parent `T` is not an element; the `within` element `T` of `lazy` is not an element; the `beside` element `T` of `lazy` is not an element |
 
 ### 22.4 What gen reads
 
@@ -1369,7 +1375,7 @@ gen reads the entry for `{#each xs as x (x.id) lazy}` (docs/TEMPLATES_DESIGN.md 
 |---|---|
 | no entry | `LAZY TARGET` at the word `lazy` |
 | `parents` | `LAZY PLACE` when the parent of the each is not in it, or the each is at the root of the template |
-| `only` | `LAZY PLACE` when the each has a sibling |
+| `only` | `LAZY PLACE` when the each has a sibling that is not an element of `beside` |
 | `within` | a `column` or `row` parent needs to be the only child of the `within` element, else `LAZY PLACE` |
 | `doc` | the language server hover of `lazy` |
 
@@ -1680,7 +1686,7 @@ A frontend refuses an included kind with an entry of its own in `subs` that has 
 
 ## 30. Nesting rules: schema field `nest`
 
-A platform can say where its elements go. A template that breaks a rule is the boink error NESTING at the tag. The language server shows the same message. The macOS schema has rules for these: `window` is only a root, `tab` is a child of `tabs`, `tabs` holds only `tab`, and the menu elements (`menu-bar`, `menu`, `menu-item`, `context-menu`, `menu-button`) say where they go and what they hold. `dialog` holds `text` and 1 to 3 `button`, and a `sheet` is not in a `sheet`.
+A platform can say where its elements go. A template that breaks a rule is the boink error NESTING at the tag. The language server shows the same message. The macOS schema has rules for these: `window` is only a root, `tab` is a child of `tabs`, `tabs` holds only `tab`, `column` is a child of `list` before its rows, and the menu elements (`menu-bar`, `menu`, `menu-item`, `context-menu`, `menu-button`) say where they go and what they hold. `dialog` holds `text` and 1 to 3 `button`, and a `sheet` is not in a `sheet`.
 
 ```zig
 .nest = .{
@@ -1695,6 +1701,7 @@ A platform can say where its elements go. A template that breaks a rule is the b
 |---|---|
 | `tag` | The element of the rule. One rule for each element |
 | `parents` | The elements that `tag` can be a child of. Empty: only the root of the template. Not set: any place |
+| `first` | The `tag` children of an element come before its other children (MC-S18: a `column` before the rows of a `list`). A `tag` child after another child (not white space, `{@const}` or a snippet) is NESTING: `` `<column>` after another child of `<list>`: DOC It goes before the other children. `` Needs `parents` |
 | `not_within` | The elements that `tag` cannot be inside of, at any depth |
 | `kids` | The elements that can be children of `tag`. Then `tag` takes no text and no text hole. Not set: any child |
 | `count` | `.{ .tag, .min, .max }`: how many `tag` children the element takes. Out of range is the warning CHILD COUNT: more than `max` written, or fewer than `min` with no block or component in the element. The host checks the count at run time |

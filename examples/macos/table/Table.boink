@@ -1,0 +1,75 @@
+<script lang="roc">
+import core.Ctx
+import macos.Mac
+
+# A table with columns (design 0010, mac-controls 3.14, step MC-S18): 300 files in a lazy
+# list whose `column` children make its header. A click on a sortable header sends `sort`
+# with the column (from 0) and the direction; the app sorts its rows and sets `sort`, which
+# shows the arrow. The steps S19 to S23 add to this app.
+File : { id : U64, name : Str, size : U64, kind : Str }
+
+Model : { files : List(File), sort : Mac.SortState, chosen : Str }
+
+kinds : List(Str)
+kinds = ["Text", "Picture", "Movie"]
+
+# File `i` (from 1) is "Doc 001" to "Doc 300", so the names sort as the ids do. Its size is
+# (37 i mod 997) + 1 KB: 300 sizes, no two the same, the least 3 KB (Doc 027), the most
+# 983 KB (Doc 296).
+file : U64 -> File
+file = |i| {
+	digits = i.to_str()
+	pad = if (i < 10) "00" else if (i < 100) "0" else ""
+	{ id: i, name: "Doc ${pad}${digits}", size: (i * 37) % 997 + 1, kind: kinds.get(i % 3) ?? "" }
+}
+
+order : U64, U64 -> [Before, Same, After]
+order = |a, b| if (a < b) Before else if (a > b) After else Same
+
+# The rows in the order of `sort`: column 0 sorts by name (the id), column 1 by size. The
+# kind column is not sortable.
+sorted : List(File), Mac.SortState -> List(File)
+sorted = |files, sort|
+	match sort {
+		NoSort => files
+		Sorted(by) => {
+			up = if (by.column == 1) files.sort_with(|a, b| order(a.size, b.size)) else files.sort_with(|a, b| order(a.id, b.id))
+			if (by.direction == Desc) up.rev() else up
+		}
+	}
+
+# The status line of the sort.
+sort_text : Mac.SortState -> Str
+sort_text = |sort|
+	match sort {
+		NoSort => "Not sorted"
+		Sorted(by) => {
+			name = if (by.column == 1) "Size" else if (by.column == 0) "Name" else "Kind"
+			way = if (by.direction == Desc) "descending" else "ascending"
+			"Sorted by ${name}, ${way}"
+		}
+	}
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { files: (1.U64..<301).iter().map(file).collect(), sort: NoSort, chosen: "" }
+</script>
+
+<!-- Three columns: Name fills the room, Size is 90 points wide with its numbers at the
+     trailing edge, Kind is not sortable. The table keeps the widths and the order the user
+     gives the columns under "files" (not in a test build). -->
+<vstack spacing={8} padding={All(16)} align={Fill}>
+	<text color={SecondaryLabel}>{sort_text(sort)}</text>
+	<text color={SecondaryLabel}>{if (chosen == "") "No file chosen" else "Chosen ${chosen}"}</text>
+	<list aria-label="Files" sort={sort} onsort={|e| sort = Sorted(e)} autosave="files" opening-height={360} width={Fill} height={Fill}>
+		<column title="Name" width={AtLeast(160)} />
+		<column title="Size" width={Fixed(90)} text-align={Trailing} />
+		<column title="Kind" sortable={Bool.False} />
+		{#each sorted(files, sort) as f (f.id) lazy}
+			<row onselect={|_| chosen = f.name}>
+				<text>{f.name}</text>
+				<text>{f.size} KB</text>
+				<text color={SecondaryLabel}>{f.kind}</text>
+			</row>
+		{/each}
+	</list>
+</vstack>

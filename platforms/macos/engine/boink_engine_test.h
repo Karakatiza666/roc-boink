@@ -75,6 +75,8 @@ void boink_engine_test_files_sim(uint32_t on);
  * the engine keeps 64 already. */
 uint32_t boink_engine_test_file_add(const uint8_t *name, size_t name_len, const uint8_t *mime, size_t mime_len,
                                     const uint8_t *bytes, size_t bytes_len);
+/* host-event drag-out: the name of the handle `id`, or NULL; valid until the handle goes. */
+const uint8_t *boink_engine_test_file_name(uint32_t id, size_t *len);
 /* expect-storage: the value of `key` in the local store, or NULL; valid until the next change. */
 const uint8_t *boink_engine_test_storage_get(const uint8_t *key, size_t key_len, size_t *len);
 /* expect-saved: the bytes of the last save to `name`, or NULL. */
