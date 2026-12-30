@@ -1358,7 +1358,7 @@ fn sqliteAmalgamation(b: *std.Build, target: std.Build.ResolvedTarget, optimize:
 
 fn addSqliteSource(dep: *std.Build.Dependency, mod: *std.Build.Module) void {
     mod.addCSourceFile(.{
-        .file = dep.path("sqlite3.c"), // zig strips the folder of the zip
+        .file = dep.path("sqlite3.c"),
         .flags = &.{
             "-DSQLITE_THREADSAFE=1", // serialized, as the system library of Apple
             "-DSQLITE_DQS=0", // a double-quoted text is a name, never a string
