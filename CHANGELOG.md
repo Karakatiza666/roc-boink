@@ -1,5 +1,9 @@
 ## Unreleased
 
+### macOS: split views and panes
+
+- New elements `<split>` (two views with a divider that the user drags) and `<panes>` with `<sidebar>` and `<inspector>` (the side panes of a window, an NSSplitViewController). View > Show Sidebar and Show Inspector, the `<toolbar-toggle>` items and a drag of the edge show and hide the panes; `remember` keeps the divider, the widths and the collapsed panes. New types `Mac.SplitAxis`, `Mac.Divider`, `Mac.PaneOpening`. Example: `examples/macos/panes`. [Split views and panes](site/content/macos/panes.md).
+
 ### macOS: toolbar
 
 - New elements `<toolbar>`, `<toolbar-button>`, `<toolbar-menu>`, `<toolbar-search>` (with `bind:value`), `<toolbar-space>` and `<toolbar-toggle>`: the toolbar of a window. While an app has a toolbar, the View menu has Show Toolbar, and a search field adds Edit > Find.... Example: `examples/macos/panes`. [Toolbar](site/content/macos/toolbar.md).

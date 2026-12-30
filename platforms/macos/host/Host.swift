@@ -450,6 +450,8 @@ final class Host: NSObject, NSTextFieldDelegate {
     var popovers: [Popover] = []
     /// The mounted `toolbar` elements, in mount order (Toolbar.swift).
     var toolbars: [Toolbar] = []
+    /// The mounted `panes` elements, in mount order (Panes.swift).
+    var panesList: [Panes] = []
 
     // The applier's state (Applier.swift).
     /// The TEMPLATE records by template number.
@@ -801,6 +803,7 @@ final class Host: NSObject, NSTextFieldDelegate {
             if Host.isModal(d) { dropModal(d) }
             if d.name == Host.popoverName { removePopover(d) }
             if d.name == Host.toolbarName { removeToolbar(d) }
+            if d.name == Host.panesName { removePanes(d) }
         }
     }
 }

@@ -1,10 +1,21 @@
 # examples/macos/panes on the Linux test host (zig build macos-linux-test; the step verbs:
 # platforms/macos/engine/linux_host.zig): the toolbar elements are nodes of the tree with no
 # view; `toolbar` prints the toolbar of each window, `click` and `fill` work on the items, and
-# `menu "Edit" "Find..."` focuses the search field.
+# `menu "Edit" "Find..."` focuses the search field. `split` prints the split views and `panes`
+# the side panes of each window; the View menu shows and hides them (MS-SP1). The steps end with
+# the panes as they opened, so a frame that AppKit remembers (`remember`) is the opening one.
 start
 dump
 toolbar
+split
+panes
+menu "View" "Hide Sidebar"
+panes
+menu "View" "Show Inspector"
+panes
+menu "View" "Show Sidebar"
+menu "View" "Hide Inspector"
+panes
 click toolbar-button "New Note"
 menu-button toolbar-menu "Sort" "Title"
 toolbar
