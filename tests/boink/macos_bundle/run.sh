@@ -393,6 +393,18 @@ build_roc '.name("Granted")
 FAKE_PROGRAM="boink:core.Grant.microphone.mark boink:core.Grant.camera.mark" run
 expect 0 "boink: Granted.app" "usage texts"
 same "Records memos.|Takes photos." "$(plist Granted.app '"|".join([p["NSMicrophoneUsageDescription"], p["NSCameraUsageDescription"]])')" "usage texts: Info.plist"
+# Without a sandbox: an ad-hoc signature has no hardened runtime and no entitlements; a real
+# identity has both, for the capture grants only.
+grep -q -- --entitlements "$LOG" && bad "hardened runtime: entitlements in an ad-hoc signature"
+rm -rf Granted.app
+FAKE_PROGRAM="boink:core.Grant.microphone.mark boink:core.Grant.camera.mark boink:core.Grant.http.mark boink:core.Grant.processes.mark" run --sign="$id"
+expect 0 "boink: Granted.app" "hardened runtime"
+same "codesign --force --options runtime --timestamp --sign $id --entitlements .Mac.app.partial-0/entitlements.plist .Mac.app.partial-0/Granted.app" "$(grep '^codesign' "$LOG")" "hardened runtime: the signature"
+same "{'com.apple.security.device.camera': True, 'com.apple.security.device.audio-input': True}" "$(python3 -I -c 'import plistlib,sys; print(plistlib.load(open(sys.argv[1],"rb")))' "$LOG.entitlements")" "hardened runtime: the entitlements file"
+rm -rf Granted.app
+FAKE_PROGRAM="boink:core.Grant.http.mark" run --sign="$id"
+expect 0 "boink: Granted.app" "hardened runtime, no capture grant"
+grep -q -- --entitlements "$LOG" && bad "hardened runtime, no capture grant: entitlements"
 rm -rf Granted.app
 build_roc '.name("Granted")'
 FAKE_PROGRAM="$sealed boink:core.Sqlite.open.mark" run

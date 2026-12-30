@@ -120,6 +120,26 @@ fn grantEntitlements(a: std.mem.Allocator, program: []const u8) error{ Processes
     return needed.items;
 }
 
+/// The entitlements that the grants of `program` need under the hardened runtime, which blocks
+/// these devices without them. The others of the grants are for the App Sandbox only.
+fn hardenedEntitlements(a: std.mem.Allocator, program: []const u8) error{OutOfMemory}![]const Entitlement {
+    var set = grants.scan(program);
+    // Only a sandboxed app cannot have processes.
+    set.processes = false;
+    var needed: std.ArrayList(Entitlement) = .empty;
+    grants.entitlements(a, set, &needed) catch |e| switch (e) {
+        error.ProcessesInSandbox => unreachable,
+        error.OutOfMemory => return error.OutOfMemory,
+    };
+    var kept: usize = 0;
+    for (needed.items) |e| {
+        if (e != .Camera and e != .Microphone) continue;
+        needed.items[kept] = e;
+        kept += 1;
+    }
+    return needed.items[0..kept];
+}
+
 const EntitlementGap = struct { missing: ?Entitlement = null, unused: std.EnumSet(Entitlement) };
 
 /// `missing`: an entitlement that a grant needs and `listed` has not. `unused`: those of
@@ -178,10 +198,11 @@ fn checkUsageTexts(c: Ctx, settings: Bundle, program: []const u8) !void {
     }
 }
 
-/// The entitlements file of `codesign` for a sandboxed app with `listed`.
-fn entitlementsPlist(a: std.mem.Allocator, listed: []const Entitlement) ![]const u8 {
+/// The entitlements file of `codesign` with `listed`, and the App Sandbox when `sandboxed`.
+fn entitlementsPlist(a: std.mem.Allocator, sandboxed: bool, listed: []const Entitlement) ![]const u8 {
     var o: std.ArrayList(u8) = .empty;
-    try o.appendSlice(a, plist_head ++ "\t<key>com.apple.security.app-sandbox</key><true/>\n");
+    try o.appendSlice(a, plist_head);
+    if (sandboxed) try o.appendSlice(a, "\t<key>com.apple.security.app-sandbox</key><true/>\n");
     // In the order of the enum, and each once: a plist cannot hold a key twice.
     for (std.enums.values(Entitlement)) |e| {
         if (std.mem.indexOfScalar(Entitlement, listed, e) == null) continue;
@@ -420,11 +441,17 @@ fn bundle(c: Ctx, env: *const std.process.Environ.Map, can_run: bool, app: []con
         .scheme = o.@"url-scheme" orelse settings.url_scheme,
         .settings = settings,
     }) });
+    // What the signature lists: `sandbox`, else for the hardened runtime of a real identity
+    // what the grants need.
+    var listed: []const Entitlement = &.{};
+    if (settings.sandbox) |sandbox| {
+        try checkEntitlements(c, sandbox, bytes);
+        listed = sandbox;
+    } else if (!std.mem.eql(u8, o.sign, "-")) listed = try hardenedEntitlements(c.a, bytes);
     var entitlements: ?[]const u8 = null;
-    if (settings.sandbox) |listed| {
-        try checkEntitlements(c, listed, bytes);
+    if (settings.sandbox != null or listed.len > 0) {
         entitlements = try c.join(&.{ work, "entitlements.plist" });
-        try cwd.writeFile(c.io, .{ .sub_path = entitlements.?, .data = try entitlementsPlist(c.a, listed) });
+        try cwd.writeFile(c.io, .{ .sub_path = entitlements.?, .data = try entitlementsPlist(c.a, settings.sandbox != null, listed) });
     }
     try checkUsageTexts(c, settings, bytes);
     try sign(c, o.sign, top, entitlements);
@@ -966,12 +993,14 @@ test "bundle: the entitlements file, and Info.plist of a sandboxed app" {
     const a = arena.allocator();
     const t = std.testing;
     try t.expectEqualStrings(plist_head ++
-        "\t<key>com.apple.security.app-sandbox</key><true/>\n</dict>\n</plist>\n", try entitlementsPlist(a, &.{}));
+        "\t<key>com.apple.security.app-sandbox</key><true/>\n</dict>\n</plist>\n", try entitlementsPlist(a, true, &.{}));
     try t.expectEqualStrings(plist_head ++
         "\t<key>com.apple.security.app-sandbox</key><true/>\n" ++
         "\t<key>com.apple.security.network.client</key><true/>\n" ++
         "\t<key>com.apple.security.device.camera</key><true/>\n" ++
-        "</dict>\n</plist>\n", try entitlementsPlist(a, &.{ .Camera, .Network, .Camera }));
+        "</dict>\n</plist>\n", try entitlementsPlist(a, true, &.{ .Camera, .Network, .Camera }));
+    try t.expectEqualStrings(plist_head ++
+        "\t<key>com.apple.security.device.audio-input</key><true/>\n</dict>\n</plist>\n", try entitlementsPlist(a, false, &.{.Microphone}));
     const plist = try infoPlist(a, .{ .name = "N", .id = "a.b", .version = "1", .build = "1", .has_icon = false, .scheme = null, .settings = .{ .sandbox = &.{} } });
     try t.expect(std.mem.indexOf(u8, plist, "<key>BoinkSandbox</key><true/>") != null);
 }
@@ -985,6 +1014,21 @@ test "bundle: the entitlements that the grants need against those of sandbox" {
     try t.expectEqual(Entitlement.Printing, entitlementGap(&.{.Network}, &.{.Printing}).missing.?);
     try t.expectEqual(Entitlement.PickedFiles, entitlementGap(&.{.PickedFilesReadOnly}, &.{.PickedFiles}).missing.?);
     try t.expectEqual(0, entitlementGap(&.{.PickedFilesReadOnly}, &.{.PickedFilesReadOnly}).unused.count());
+}
+
+test "bundle: the entitlements of the hardened runtime are those of the capture grants" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const t = std.testing;
+    // The other grants need none, and processes are no error outside the sandbox.
+    const others = "boink:core.Grant.http.mark boink:core.Grant.files.mark boink:core.Grant.print.mark boink:core.Grant.processes.mark";
+    try t.expectEqualSlices(Entitlement, &.{}, try hardenedEntitlements(a, others));
+    try t.expectEqualSlices(Entitlement, &.{ .Camera, .Microphone }, try hardenedEntitlements(a, others ++
+        " boink:core.Grant.microphone.mark boink:core.Grant.camera.mark"));
+    try t.expectEqualSlices(Entitlement, &.{.Microphone}, try hardenedEntitlements(a, "boink:core.Grant.microphone.mark"));
+    // An app without grants.
+    try t.expectEqualSlices(Entitlement, &.{}, try hardenedEntitlements(a, site.media_mark));
 }
 
 test "bundle: the usage texts that the grants and Media need" {
