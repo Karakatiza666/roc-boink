@@ -193,11 +193,7 @@ fn usedComponents(a: Allocator, io: Io, in: Input) ![]const Component {
         if (std.mem.indexOf(u8, in.wasm, mark) == null) continue;
         try out.append(a, .{ .name = try a.dupe(u8, name), .mark = mark, .file = try a.dupe(u8, e.name), .text = try dir.readFileAlloc(io, e.name, a, .limited(16 << 20)) });
     }
-    std.mem.sort(Component, out.items, {}, struct {
-        fn lt(_: void, x: Component, y: Component) bool {
-            return std.mem.lessThan(u8, x.name, y.name);
-        }
-    }.lt);
+    sortm.unique(Component, "name", out.items);
     return out.items;
 }
 
@@ -655,11 +651,7 @@ pub fn make(a: Allocator, io: Io, all: Input) !Made {
     }
     for (www.items) |f| try m.put(f.path, f.data, try std.fs.path.join(a, &.{ www_dir, f.path }));
     if (m.errors > 0) return .{ .messages = m.out.items, .errors = m.errors, .sources = try m.watched() };
-    std.mem.sort(File, m.files.items, {}, struct {
-        fn lt(_: void, x: File, y: File) bool {
-            return std.mem.lessThan(u8, x.path, y.path);
-        }
-    }.lt);
+    sortm.unique(File, "path", m.files.items);
     var host_files: std.ArrayList([]const u8) = .empty;
     for (hosts_made.site) |f| try host_files.append(a, f.path);
     const project = try a.alloc(File, hosts_made.project.len);

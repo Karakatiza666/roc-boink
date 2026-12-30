@@ -88,6 +88,7 @@ const stage = @import("stage.zig");
 const keepm = @import("keep.zig");
 const builtin = @import("builtin");
 const runnerm = @import("runner.zig");
+const sortm = @import("sort.zig");
 const foldersm = @import("folders.zig");
 const plugin_pathm = @import("plugin_path.zig");
 const mainm = @import("main.zig");
@@ -1367,12 +1368,8 @@ fn changedPaths(a: std.mem.Allocator, old: *const std.StringHashMapUnmanaged(u64
     while (it.next()) |e| if (old.get(e.key_ptr.*) != e.value_ptr.*) try out.append(a, e.key_ptr.*);
     var gone = old.keyIterator();
     while (gone.next()) |k| if (!new.contains(k.*)) try out.append(a, try a.dupe(u8, k.*));
-    std.mem.sort([]const u8, out.items, {}, lessThan);
+    sortm.texts(out.items);
     return out.items;
-}
-
-fn lessThan(_: void, x: []const u8, y: []const u8) bool {
-    return std.mem.order(u8, x, y) == .lt;
 }
 
 test "assets: the files of the app and of its plugins, and what changed" {
