@@ -7,6 +7,8 @@ import core.Http
 import core.Input
 import core.Io
 import core.Js
+import core.Media
+import core.Writer
 import html.Html
 import Fx
 
@@ -58,7 +60,25 @@ Model : {
 	watched : Bool,
 	watched_width : U64,
 	watched_log : Str,
+	capturing : Bool,
+	cap : Cap,
+	clip_info : Str,
+	photo : Str,
+	opened : Str,
+	devices : Str,
+	paused : Bool,
+	time : F64,
+	duration : F64,
+	volume : F64,
+	muted : Bool,
+	rate : F64,
+	peaks : Str,
+	sound : Str,
 }
+
+# What the capture task writes: the size of the camera, the preview URL, the loudest level,
+# the recording's URL and size, or the problem.
+Cap : { size : Str, preview : Str, level : F64, clip : Str, bytes : U64, problem : Str }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, ctx| {
@@ -110,6 +130,20 @@ init! = |_flags, ctx| {
 	watched: Bool.True,
 	watched_width: 100,
 	watched_log: "",
+	capturing: Bool.False,
+	cap: { size: "", preview: "", level: 0, clip: "", bytes: 0, problem: "" },
+	clip_info: "",
+	photo: "",
+	opened: "",
+	devices: "",
+	paused: Bool.True,
+	time: 0,
+	duration: 0,
+	volume: 1,
+	muted: Bool.False,
+	rate: 1,
+	peaks: "",
+	sound: "",
 	}
 }
 
@@ -320,6 +354,144 @@ described = |e| {
 sized : Input.Size -> Str
 sized = |s| "${s.width.to_str()} ${s.height.to_str()}"
 
+# ---- media ----
+
+media_problem : Media.Problem -> Str
+media_problem = |p|
+	match p {
+		Denied => "denied"
+		NoDevice => "no device"
+		NotHere(why) => "not here: ${why}"
+		Canceled => "canceled"
+		Failed(why) => "failed: ${why}"
+	}
+
+# The camera and the microphone while the `{#if}` is open: a preview, the loudest of 30 levels,
+# then a recording of 1 s. The stream stays open until the `{#if}` closes.
+capture! : Io({}), Writer(Cap) => Try({}, [Canceled])
+capture! = |io, w|
+	match recorded!(io, w) {
+		Ok({}) => io.sleep!(3600000)
+		Err(Canceled) => Err(Canceled)
+		Err(p) => {
+			w.write!(|c| { ..c, problem: media_problem(p) })
+			Ok({})
+		}
+	}
+
+recorded! : Io({}), Writer(Cap) => Try({}, Media.Problem)
+recorded! = |io, w| {
+	stream = Media.open!(io, Media.camera)?
+	w.write!(|c| { ..c, size: "${stream.width.to_str()} ${stream.height.to_str()}", preview: stream.url })
+	level = loudest!(io, stream, 30, 0)?
+	w.write!(|c| { ..c, level: level })
+	recording = Media.record!(io, stream, "")?
+	if io.sleep!(1000).is_err() {
+		return Err(Canceled)
+	}
+	clip = Media.finish!(io, recording)?
+	url = io.file_url!(clip.file) ?? ""
+	w.write!(|c| { ..c, clip: url, bytes: clip.size })
+	Ok({})
+}
+
+loudest! : Io({}), Media.Capture, U64, F64 => Try(F64, Media.Problem)
+loudest! = |io, stream, left, most|
+	if left == 0 {
+		Ok(most)
+	} else {
+		level = Media.level!(io, stream)?
+		loudest!(io, stream, left - 1, if level > most level else most)
+	}
+
+# A photo of the camera, and one of a microphone, which has no picture.
+snap! : Io(Model) => Try({}, [Canceled])
+snap! = |io| {
+	camera =
+		match Media.open!(io, { audio: Bool.False, camera: Any, device: "" }) {
+			Ok(stream) =>
+				match Media.photo!(io, stream) {
+					Ok(c) => "${c.mime} ${if c.size > 0 "bytes" else "empty"} ${c.ms.to_str()} ${io.read_file!(c.file).map_ok(|b| b.len().to_str()) ?? "unreadable"}"
+					Err(p) => media_problem(p)
+				}
+			Err(p) => media_problem(p)
+		}
+	mic =
+		match Media.open!(io, Media.microphone) {
+			Ok(stream) => Media.photo!(io, stream).map_ok(|_| "a photo") ?? "no photo"
+			Err(p) => media_problem(p)
+		}
+	io.write!(|m| { ..m, photo: "${camera}; ${mic}" })
+	Ok({})
+}
+
+# Open the microphone, close it, then ask its level: the capture is gone.
+open_mic! : Io(Model) => Try({}, [Canceled])
+open_mic! = |io| {
+	text =
+		match Media.open!(io, Media.microphone) {
+			Ok(stream) => {
+				Media.close!(io, stream)
+				match Media.level!(io, stream) {
+					Ok(_) => "open after close!"
+					Err(p) => "closed: ${media_problem(p)}"
+				}
+			}
+			Err(p) => media_problem(p)
+		}
+	io.write!(|m| { ..m, opened: text })
+	Ok({})
+}
+
+# The permission of the camera, and the kinds of the devices.
+list_devices! : Io(Model) => Try({}, [Canceled])
+list_devices! = |io| {
+	permission =
+		match Media.permission!(io, Camera) {
+			Granted => "granted"
+			Denied => "denied"
+			Ask => "ask"
+			Unknown => "unknown"
+		}
+	kinds =
+		match Media.devices!(io) {
+			Ok(list) => {
+				kind_in = |k| list.any(|d| d.kind == k)
+				"${if kind_in(Mic) "mic" else ""} ${if kind_in(Camera) "camera" else ""}"
+			}
+			Err(p) => media_problem(p)
+		}
+	io.write!(|m| { ..m, devices: "${permission} ${kinds}" })
+	Ok({})
+}
+
+# 200 peaks of the picked file.
+peaks! : U32, Io(Model) => Try({}, [Canceled])
+peaks! = |file, io| {
+	text =
+		match Media.waveform!(io, file, 200) {
+			Ok(peaks) => "${peaks.len().to_str()} ${peaks.fold(0, |most, p| if p > most p else most).to_str()}"
+			Err(p) => media_problem(p)
+		}
+	io.write!(|m| { ..m, peaks: text })
+	Ok({})
+}
+
+# The picked file as a sound, then a URL that is no sound.
+play! : U32, Io(Model) => Try({}, [Canceled])
+play! = |file, io| {
+	url = io.file_url!(file) ?? ""
+	first = Media.play_sound!(io, url).map_ok(|{}| "ended") ?? "failed"
+	second =
+		match Media.play_sound!(io, "/no-such-sound.wav") {
+			Ok({}) => "ended"
+			Err(Failed(_)) => "failed"
+			Err(p) => media_problem(p)
+		}
+	io.write!(|m| { ..m, sound: "${first} ${second}" })
+	Ok({})
+}
+
 # ---- upload ----
 
 part : U32, U64, U64 -> Http
@@ -506,6 +678,57 @@ stream! = |req, io| {
 		<button id="unwatch" onclick={|_| watched = Bool.False}>Remove</button>
 		<button id="rewatch" onclick={|_| watched = Bool.True}>Add</button>
 		<p id="watched-log">{watched_log}</p>
+	</section>
+	<section id="capture">
+		<button id="capture-on" onclick={|_| capturing = Bool.True}>Capture</button>
+		<button id="capture-off" onclick={|_| capturing = Bool.False}>Stop</button>
+		{#if capturing}
+			<boink:effect at={cap} run={capture!} />
+			{#if cap.preview != ""}
+				<video id="preview" src={cap.preview} autoplay muted playsinline></video>
+			{/if}
+		{/if}
+		{#if cap.clip != ""}
+			<video id="clip" src={cap.clip} onloadedmetadata={|i| clip_info = "${i.width.to_str()} ${i.height.to_str()}"}></video>
+		{/if}
+		<p id="cap-size">{cap.size}</p>
+		<p id="cap-level">{cap.level.to_str()}</p>
+		<p id="cap-bytes">{cap.bytes.to_str()}</p>
+		<p id="cap-problem">{cap.problem}</p>
+		<p id="clip-info">{clip_info}</p>
+	</section>
+	<section id="photo">
+		<button id="snap" onclick={|_, ctx| ctx.run!(snap!)}>Photo</button>
+		<button id="open-mic" onclick={|_, ctx| ctx.run!(open_mic!)}>Open the microphone</button>
+		<button id="devices" onclick={|_, ctx| ctx.run!(list_devices!)}>Devices</button>
+		<p id="photo-out">{photo}</p>
+		<p id="opened">{opened}</p>
+		<p id="devices-out">{devices}</p>
+	</section>
+	<section id="playback">
+		<audio id="player" src="/tone.wav" bind:paused={paused} bind:time={time} bind:volume={volume} bind:muted={muted} bind:rate={rate} onloadedmetadata={|i| duration = i.duration}></audio>
+		<button id="play" onclick={|_| paused = Bool.False}>Play</button>
+		<button id="pause" onclick={|_| paused = Bool.True}>Pause</button>
+		<button id="seek" onclick={|_| time = 2}>Seek</button>
+		<button id="half" onclick={|_| volume = 0.5}>Half</button>
+		<button id="mute" onclick={|_| muted = Bool.True}>Mute</button>
+		<button id="fast" onclick={|_| rate = 2}>Fast</button>
+		<p id="paused">{if paused "paused" else "playing"}</p>
+		<p id="time">{time.to_str()}</p>
+		<p id="duration">{duration.to_str()}</p>
+		<p id="volume">{volume.to_str()}</p>
+		<p id="muted">{if muted "muted" else "sound"}</p>
+		<p id="rate">{rate.to_str()}</p>
+	</section>
+	<section id="sound">
+		<button id="peaks" onclick={|_, ctx|
+			id = file
+			ctx.run!(|io| peaks!(id, io))}>Waveform</button>
+		<button id="play-sound" onclick={|_, ctx|
+			id = file
+			ctx.run!(|io| play!(id, io))}>Play the file</button>
+		<p id="peaks-out">{peaks}</p>
+		<p id="sound-out">{sound}</p>
 	</section>
 	<section id="warn">
 		<input id="target" />

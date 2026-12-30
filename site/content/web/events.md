@@ -138,6 +138,19 @@ Each one gives its value at mount, then on each change. `query` is a fixed text 
 
 [`<boink:media>`](/docs/boink/boink-media) takes these features on the web: `prefers-color-scheme`, `prefers-reduced-motion`, `prefers-contrast`, `forced-colors`, `prefers-reduced-transparency`, `pointer`, `hover`, `orientation` and `display-mode`. Blitz has the first two.
 
+## Audio and video
+
+`<audio>` and `<video>` take the binds `bind:paused`, `bind:time`, `bind:volume`, `bind:muted` and `bind:rate`, and `onloadedmetadata` gives a `Media.Info`. See [Media](/docs/boink/media#play-audio-and-video).
+
+| Event of the element | Bind it writes |
+|---|---|
+| `play`, `pause`, `ended` | `paused` |
+| `timeupdate` (about 4 times a second), `seeked` | `time` |
+| `volumechange` | `volume`, `muted` |
+| `ratechange` | `rate` |
+
+A `play` that the browser refuses, for example with no click before it, writes `paused` back as `Bool.True`. These parts of the runtime load with the first bind or `core.Media` call.
+
 ## Pointer
 
 Pointer events (`onpointerdown`, `onpointermove` and so on) give the position and the button. On the web:

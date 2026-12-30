@@ -91,6 +91,7 @@ const NONE: u32 = 0xFFFF_FFFF;
 const HOLE_TEXT = compile.HOLE_TEXT;
 const HOLE_ATTR = compile.HOLE_ATTR;
 const HOLE_PROP = compile.HOLE_PROP;
+const HOLE_MEDIA = compile.HOLE_MEDIA;
 
 inline fn slice(s: *const RocStr) []const u8 {
     const sp = mem.strAt(@intFromPtr(s));
@@ -201,8 +202,12 @@ const Web = struct {
                 ops.push(node);
                 ops.pushInline(value);
             },
-            HOLE_ATTR, HOLE_PROP => {
-                ops.op(if (h.kind == HOLE_ATTR) ops.ATTR else ops.PROP);
+            HOLE_ATTR, HOLE_PROP, HOLE_MEDIA => {
+                ops.op(switch (h.kind) {
+                    HOLE_ATTR => ops.ATTR,
+                    HOLE_PROP => ops.PROP,
+                    else => ops.MEDIA,
+                });
                 ops.push(node);
                 ops.pushName(h.name);
                 ops.pushInline(value);

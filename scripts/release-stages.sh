@@ -14,8 +14,8 @@
 #            (boot.js) and the release's files under hashed names, which are the first 8 hex of
 #            the SHA-256 of the release assets (roc-boink-runtime.js, roc-boink-router.js,
 #            roc-boink-pointer.js, roc-boink-stream.js, roc-boink-locks.js, roc-boink-observe.js; not roc-boink-gpu.js,
-#            roc-boink-game.js, roc-boink-render.js, roc-boink-controls.js, roc-boink-jobs.js and roc-boink-effects.js, which only an app that
-#            calls GpuDevice.open!, has a game, draws, reads Controls, calls Worker.submit! or calls a JS effect gets)
+#            roc-boink-game.js, roc-boink-render.js, roc-boink-controls.js, roc-boink-jobs.js, roc-boink-effects.js and roc-boink-media.js, which only an app that
+#            calls GpuDevice.open!, has a game, draws, reads Controls, calls Worker.submit!, calls a JS effect or uses core Media gets)
 #            and of the release wasm of the same app; no file of the site
 #            is boink's own bookkeeping (the manifest is in .boink/)
 #   release  the production wasm, against the build of the same app on the platform's path in
