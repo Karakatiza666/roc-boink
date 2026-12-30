@@ -14,9 +14,9 @@ Games of [rocconstein](https://github.com/Karakatiza666/rocconstein) on Boink.
 - A crash of an item in a prefab of another `.rocl` file is told at that file.
 - `boink`: when roc crashes in a build, boink runs it again without its cache, then with one job (roc-lang/roc #14541). `boink dev` counts these repeats in its log.
 - The program `rocl` for level files: `rocl check` (also `--json`), `tree`, `diff` by items and their owners, `fmt`, and `eval` for the rows of a level as bytes of the package `save`. It warns of a `turn` before the `at` of a placed prefab. Install it with `roc install rocl URL`.
-- `core.Controls` holds numbers only, and has the gamepads, touches, wheel, key labels and focus of menus. `core` has `Asset`, `Audio`, `Saves`, `TextRaster` and `Facts` on the web, DVUI, Blitz and macOS, and a game loop runs on macOS as on the other hosts.
+- `core.Controls` holds numbers only, and has the gamepads, touches, wheel, key labels and focus of menus, and a phone says in each input block that it starts with touch (`Controls.touch_first`). `core` has `Asset`, `Audio`, `Saves`, `TextRaster` and `Facts` on the web, DVUI, Blitz and macOS, and a game loop runs on macOS as on the other hosts.
 - Tapes: `core.Tape` records the frame loop of a web page from its first frame, with the calls of its tasks and the texts of the page. A native program, DVUI, Blitz, macOS, iOS and Android play a tape.
-- `zig build sound-tool` builds `boink-sound`, an Opus encoder for sounds. The asset plugin does not use it yet.
+- `zig build sound-tool` builds `boink-sound`, an Opus encoder for sounds that the asset plugin of rocconstein runs.
 - An error in the Roc module of a plugin is told at the line of the plugin's file that it names.
 - DVUI: `Dvui.shapes_wire` gives the shapes of a `<canvas>` in a template: `<canvas shapes={Dvui.shapes_wire(shapes)} />`.
 
