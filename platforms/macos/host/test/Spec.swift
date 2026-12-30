@@ -760,6 +760,7 @@ extension StepRun {
             if words == ["sim"] { return }
             if try selectionStep(words) { return }
             if try selectRowsStep(words) { return }
+            if try dragRowStep(words) { return }
             let counters = ["fork-copies", "job-copies", "job-heaps", "job-heap-bytes"]
             if words.count == 3, words[0] == "expect", let which = counters.firstIndex(of: words[1]), let want = UInt64(words[2]) {
                 try expectNum(words[1], Int(boink_engine_test_copies(UInt32(which))), want)
@@ -1298,6 +1299,37 @@ extension StepRun {
         return true
     }
 
+    /// `host "drag-row" "#ID" PLACE GAP` (MC-S20): the user drags the row at `PLACE` of the list
+    /// `id` and drops it before the row at `GAP`, through the calls AppKit makes of the table's
+    /// data source. The press selects the row unless it is selected, and the drag takes all
+    /// selected rows. False for another host line. The linux_host.zig `dragRowStep` twin.
+    func dragRowStep(_ words: [String]) throws -> Bool {
+        guard words.count == 4, words[0] == "drag-row" else { return false }
+        guard let place = Int(words[2]), let gap = Int(words[3]), place >= 0, gap >= 0 else { throw Stop.bad }
+        let n = try specOne(SpecLoc(by: .css, name: "css", arg: words[1], nth: nil))
+        guard let box = n.view as? ListBox else { throw fail("\(StepRun.tag(n)) is not a list") }
+        guard box.reorders else { throw fail("the list has no reorder") }
+        let row = box.row(ofPlace: place), gapRow = box.row(ofPlace: gap)
+        if gapRow > box.table.numberOfRows { throw fail("the list has no place \(gap)") }
+        if row >= box.table.numberOfRows || box.node(at: row) == nil { throw fail("the list has no mounted row at place \(place)") }
+        probe.reset()
+        lastList = box
+        if !box.table.isRowSelected(row) { box.select(row: row) }
+        let rows = box.table.isRowSelected(row) ? box.table.selectedRowIndexes : IndexSet(integer: row)
+        for dragged in rows where box.tableView(box.table, pasteboardWriterForRow: dragged) == nil {
+            throw fail("the row at table row \(dragged) cannot be dragged")
+        }
+        box.dragBegan(rows)
+        let info = DragInfo(from: box.table)
+        if box.tableView(box.table, validateDrop: info, proposedRow: gapRow, proposedDropOperation: .above) != .move {
+            throw fail("the list refused the rows")
+        }
+        if !box.tableView(box.table, acceptDrop: info, row: gapRow, dropOperation: .above) { throw fail("the list did not take the rows") }
+        box.dragged = []
+        RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+        return true
+    }
+
     /// `files LOC NAME...` (a file button) and `drop LOC NAME...` (a drop zone): the setup's
     /// files get handles in the engine (past 64 live they are refused) and the element gets its
     /// `files` event, as Files.swift `deliverFiles` gives it. On a button with `folder` the NAME
@@ -1741,4 +1773,29 @@ extension Host {
         boink_engine_test_http_sim(1)
         start(flags: flags, check: true)
     }
+}
+
+/// What AppKit tells a table about a drag of its own rows (MC-S20). Upstream's `DragInfo`
+/// (host/tests/RowDragTests.swift).
+@MainActor
+final class DragInfo: NSObject, NSDraggingInfo {
+    private let source: NSView?
+
+    init(from source: NSView?) { self.source = source }
+
+    var draggingSource: Any? { source }
+    var draggingPasteboard: NSPasteboard { NSPasteboard(name: .drag) }
+    var draggingDestinationWindow: NSWindow? { source?.window }
+    let draggingSourceOperationMask: NSDragOperation = .move
+    let draggingLocation = NSPoint.zero, draggedImageLocation = NSPoint.zero
+    let draggedImage: NSImage? = nil
+    let draggingSequenceNumber = 1
+    var draggingFormation = NSDraggingFormation.default
+    var animatesToDestination = false
+    var numberOfValidItemsForDrop = 1
+    let springLoadingHighlight = NSSpringLoadingHighlight.none
+    func slideDraggedImage(to point: NSPoint) {}
+    func resetSpringLoading() {}
+    func enumerateDraggingItems(options: NSDraggingItemEnumerationOptions, for view: NSView?, classes: [AnyClass],
+                                searchOptions: [NSPasteboard.ReadingOptionKey: Any], using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {}
 }

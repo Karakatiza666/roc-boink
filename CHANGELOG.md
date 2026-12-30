@@ -1,5 +1,9 @@
 ## Unreleased
 
+### macOS: drag reorder of list rows
+
+- `reorder` on a `<list>` lets the user drag rows to another place in the list. `onreorder` gets an `Input.Reorder`, `{ from, to }`: the places dragged (the selected rows when the drag begins on one of them) and the place before which they go. `Input.apply_reorder` gives the new list. Spec step `(host drag-row "#ID" PLACE GAP)`. Example: `examples/macos/table` (specs/reorder.scm). [Lazy lists](site/content/macos/lazy-lists.md#drag-reorder).
+
 ### Print and PDF
 
 - New `core.Print`: `Print.page!` opens the print panel and `Print.pdf!` makes the PDF of an element by its `id`. macOS does both, the web does `page!` (`window.print()`), the other platforms answer `NotHere`. An app with `grants` needs `Grant.print`. Example: `examples/macos/invoice`. [The system](site/content/boink/system.md).

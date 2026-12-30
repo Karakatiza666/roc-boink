@@ -62,7 +62,7 @@
         .{ .name = "scroll", .attrs = .{ "opening-height", "opening-width", "axis", "spacing", "padding" }, .doc = "an NSScrollView around a stack along its `axis` (vertical by default)" },
         // A table element: each child is one NSTableView row, so each item of an `{#each}`
         // in it is one element (`table`; docs/BOINK_SCHEMA.md 21.3).
-        .{ .name = "list", .attrs = .{ "opening-height", "aria-label", "sort", "autosave", "selection" }, .table = true, .doc = "a view-based NSTableView; each child is one row, after its `column` children (a table with a header); sends sort and selectionchange" },
+        .{ .name = "list", .attrs = .{ "opening-height", "aria-label", "sort", "autosave", "selection", "reorder" }, .table = true, .doc = "a view-based NSTableView; each child is one row, after its `column` children (a table with a header); sends sort, selectionchange and reorder" },
         // MC-S18: a column of a table. It has no view: the list makes an NSTableColumn of it, and
         // the children of each row are its cells, in column order.
         .{ .name = "column", .attrs = .{ "title", "text-align", "sortable", "resizable" }, .doc = "one NSTableColumn of its `list`, with a header; a row's children are its cells, one for each column in order; no view" },
@@ -214,7 +214,7 @@
     },
     // `on<event>`: the events that the host sends (upstream docs/architecture.adoc, "the
     // host"); `key` is the shortcut event of C4.
-    .events = .{ "click", "input", "change", "blur", "submit", "select", "hover", "key", "shader", "files", "pointerdown", "pointerup", "pointermove", "pointercancel", "auxclick", "contextmenu", "wheel", "lock", "close", "activate", "state", "toggle", "selectionchange", "dragged", "sort" },
+    .events = .{ "click", "input", "change", "blur", "submit", "select", "hover", "key", "shader", "files", "pointerdown", "pointerup", "pointermove", "pointercancel", "auxclick", "contextmenu", "wheel", "lock", "close", "activate", "state", "toggle", "selectionchange", "dragged", "sort", "reorder" },
     // EV5 (G1): on a value control the event that is its value change has no handler: the
     // error VALUE EVENT. AppKit sends `click` only from a button's action; the other controls
     // send `input` or `change`, so an `onclick` on them compiles and never runs.
@@ -432,6 +432,15 @@
             .value_type = "Input.SortEvent",
             .import = "import macos.Mac",
             .doc = "a click on a sortable header: `{ column, direction }`, the column from 0 in template order and `Asc` or `Desc` (a second click on the sorted column flips it); the app sorts its rows and sets `sort`",
+        },
+        // MC-S20: a drag of rows of a list to another place.
+        .{
+            .events = .{"reorder"},
+            .tag = "list",
+            .value = "Mac.reorder_event({ev})",
+            .value_type = "Input.Reorder",
+            .import = "import macos.Mac",
+            .doc = "the user dragged rows of a list with `reorder`: `{ from, to }`, the places dragged and the place before which they go, in the list before the move; `Input.apply_reorder(items, r)` gives the new list",
         },
         .{
             .events = .{"toggle"},
@@ -739,6 +748,7 @@
         .{ .name = "icon", .value = "Mac.icon_word({value})", .module = "macos.Mac", .doc = "Mac.Icon: NoIcon, Symbol(name)" },
         .{ .name = "title-display", .value = "Mac.title_display_word({value})", .module = "macos.Mac", .words = .{ "visible", "hidden" }, .doc = "Mac.TitleDisplay: Visible, Hidden" },
         .{ .name = "size", .value = "Mac.control_size_word({value})", .module = "macos.Mac", .words = .{ "mini", "small", "regular", "large" }, .doc = "Mac.ControlSize: Mini, Small, Regular, Large" },
+        .{ .name = "reorder", .tag = "list", .words = .{""}, .doc = "no value: the user can drag rows to another place in the list, which sends reorder" },
         .{ .name = "submit", .words = .{""}, .doc = "no value: the button submits its form" },
         .{ .name = "min", .value = "I64.to_str({value})", .doc = "I64" },
         .{ .name = "max", .value = "I64.to_str({value})", .doc = "I64" },
