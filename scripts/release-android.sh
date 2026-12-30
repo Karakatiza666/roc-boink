@@ -27,11 +27,11 @@
 #       for both ABIs, the bundle's android/apk.sh, tests/android/elf_gate.py and apk_check.py
 #       (no libwgpu_native.so in the APK). The same for a GPU app (tests/android/gpu_tpl on the
 #       URLs): its APK has libwgpu_native.so of each ABI and the license list. Mutants of the
-#       stage must fail its check: a path core, an archive missing, a license file missing, a
+#       stage must fail its check: a path core, an archive missing, an object without BTI, a license file missing, a
 #       GPU archive, library or license list missing. Nothing is published.
 #
 # The checks of a stage before `roc bundle` (android_stage_check): one core, each main.roc names
-# core by its release URL, the archives (each with its BTI note on arm64-v8a), the files
+# core by its release URL, the archives (each object with its BTI note on arm64-v8a), the files
 # of apk.sh, the license files, the GPU files.
 #
 # As a function: source scripts/release-lib.sh and this file, then `release_android VERSION DIR`
@@ -105,8 +105,8 @@ android_stage_check() {
 				if [ ! -s "$f" ]; then
 					echo "release-android: no $f" >&2
 					bad=1
-				elif [ "$abi" = arm64-v8a ] && ! "$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" --notes "$f" | grep -q 'feature: BTI'; then
-					echo "release-android: $f has no BTI property" >&2
+				elif [ "$abi" = arm64-v8a ] && ! "$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" --notes "$f" | awk '/^File: /{n++} /feature: BTI/{b++} END{exit !(n > 0 && n == b)}'; then
+					echo "release-android: $f has an object without the BTI property" >&2
 					bad=1
 				fi
 			done
@@ -322,12 +322,21 @@ android_self_test() {
 	android_self_test_gpu "$w" "$rel" "$tdir" "$boink" || rc=1
 	# Mutants of the stage: each must fail android_stage_check.
 	core_url=$(url_of roc-boink-core "$rel")
-	for m in path-core no-archive no-license no-gpu-archive no-wgpu no-gpu-license no-gpu-text; do
+	for m in path-core no-archive no-bti no-license no-gpu-archive no-wgpu no-gpu-license no-gpu-text; do
 		rm -rf "$w/m"
 		cp -r "$stage/roc-boink-android" "$w/m"
 		case $m in
 		path-core) replace "$w/m/main.roc" "core: \"$core_url\"," 'core: "../../packages/core/main.roc",' ;;
 		no-archive) rm "$w/m/android/lib/x86_64/libboink_jni.a" ;;
+		no-bti)
+			mkdir "$w/m/o"
+			(
+				cd "$w/m/o"
+				bin=$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin
+				"$bin/llvm-ar" x ../android/lib/arm64-v8a/libboink_media.a
+				"$bin/llvm-objcopy" --remove-section=.note.gnu.property image.o
+				"$bin/llvm-ar" r ../android/lib/arm64-v8a/libboink_media.a image.o
+			) ;;
 		no-license) rm "$w/m/LICENSE-APACHE" ;;
 		no-gpu-archive) rm "$w/m/android/lib/arm64-v8a/libboink_gpu.a" ;;
 		no-wgpu) rm "$w/m/android/wgpu/x86_64/libwgpu_native.so" ;;

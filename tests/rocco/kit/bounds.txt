@@ -11,6 +11,7 @@ dots_arrival 3 328 176
 cove_arrival 3 648 528
 cove_own 3 648 528
 cove_bare 0 0 0
+vale 0 0 0
 # What a game reads from the kit and keeps does not make the next turn copy.
 cove_kept 0 0 0
 # The list `groups` of the panel, which the compiler makes again in each turn.

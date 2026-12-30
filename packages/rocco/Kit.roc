@@ -35,6 +35,7 @@ import RoccoAssets
 import RoccoFrame
 import RoccoGpu
 import RoccoInput
+import RoccoLand
 import RoccoSound
 import RoccoText
 import Show
@@ -111,7 +112,7 @@ Kit(w, a, ev, c) := {
 
 	## Engine: the parts that a turn changes in place. A game that keeps one of them makes the next turn
 	## copy its lists. So a game reads `pads_lost` and `installed`, which are safe to keep.
-	Parts(a) : { bindings : Bindings(a), mapper : Mapper(a), speakers : Speakers, rumble : Rumble, stage : Stage, models : Models, cells : Cells }
+	Parts(a) : { bindings : Bindings(a), mapper : Mapper(a), speakers : Speakers, rumble : Rumble, stage : Stage, models : Models, cells : Cells, land_files : RoccoLand.State }
 
 	## A gamepad of the player went away in the last frame: a time to pause, in `control`.
 	pads_lost : Kit(w, a, ev, c) -> Bool
@@ -165,7 +166,7 @@ Kit(w, a, ev, c) := {
 	## | `contexts` | runs before the actions of each turn, also in a pause, to turn contexts of the keys on and off from the controls, such as the pointer lock: `\|m, c\| m.turn_on(look, Look, c.pointer_locked())` |
 	## | `menu` | the actions that move the focus of the page: `\|out, acts\| Menu.write(out, acts, [(Up, Up), ..])` |
 	## | `room` | instances of models and voices at once, before a list grows. The default is 4,096 and 64 |
-	## | `stream` | the cells of a large world, its `Zone`, and its seed. `lanes!` opens the workers and gives their ports. `ground`: write `Kit.ground` with the config of `Terrain`, and call `Show.terrain` |
+	## | `stream` | the cells of a large world and its `Zone`. `from`: write `Kit.workers(lanes!)` for cells that workers make, where `lanes!` opens the workers and gives their ports, or `Kit.land(Vale.vale)` for a land that the plugin `assets` baked. `seed`: of the world, for the workers. `ground`: write `Kit.ground` with the config of `Terrain`, and call `Show.terrain` |
 	Spec(w, a, ev, c) : {
 		canvas : Str,
 		picture : Stage.Config,
@@ -190,7 +191,7 @@ Kit(w, a, ev, c) := {
 		menu ?: List(U8), Actions(a) -> List(U8),
 		contexts ?: Mapper(a), Controls -> Mapper(a),
 		room ?: { models : U64, voices : U64 },
-		stream ?: { cells : Cells.Config, zone : w -> Zone, seed : w -> U64, lanes! : Io({}) => Try(List(U32), Str), ground ?: Kit.GroundPart(Kit(w, a, ev, c)) },
+		stream ?: { cells : Cells.Config, zone : w -> Zone, seed ?: w -> U64, from : Kit.CellSource(Kit(w, a, ev, c)), ground ?: Kit.GroundPart(Kit(w, a, ev, c)) },
 	}
 
 	# The compiler leaves code out only when the functions of a missing field are all that call it.
@@ -238,6 +239,34 @@ Kit(w, a, ev, c) := {
 
 	packs : List(Handle.Pack) -> Kit.Packs(w, a, ev, c)
 	packs = |first| { first, index!: pack_index!, open!: open_packs!, load!: load_packs!, later!: watch_packs! }
+
+	## Where the cells of a streamed world come from. Make it with `workers` or `land`.
+	CellSource(s) : {
+		is_open : Cells -> Bool,
+		# The ports of the lanes, the cells that have content, and the task that loads cells.
+		open! : Io({}), Cells.Config => Try(Kit.Opened(s), Str),
+		# The answers of the load task go into the cache and the tiles.
+		take : RoccoLand.State, Cells, List(Terrain), Stage -> (RoccoLand.State, Cells, Stage),
+	}
+
+	Opened(s) : { cells : Cells.Config, load! : Io(s), RoccoLand.Desk(s) => {} }
+
+	## Workers make the cells: `Kit.workers(|io| RoccoWorker.open_cells!(io, maker, 2))`.
+	workers : (Io({}) => Try(List(U32), Str)) -> Kit.CellSource(s)
+	workers = |lanes!| {
+		is_open: |cells| !cells.lane_ports().is_empty(),
+		open!: |io, cells| {
+			lanes = lanes!(io)?
+			Ok({ cells: { ..cells, lanes }, load!: |_, _| {} })
+		},
+		take: |state, cells, _, stage| (state, cells, stage),
+	}
+
+	## The cells of a land from its files, which load by distance. A file that fails to load is asked
+	## again, and `Show.trouble` tells the player. `cells.edge` is that of the land, and `cells.radii`
+	## has at most as many levels.
+	land : Handle.Land -> Kit.CellSource(s)
+	land = |handle| { is_open: |cells| cells.has_only(), open!: |io, cells| RoccoLand.open!(io, handle, cells), take: RoccoLand.take }
 
 	## The terrain of a streamed world. Make it with `ground`.
 	GroundPart(s) : {
@@ -390,6 +419,7 @@ Kit(w, a, ev, c) := {
 				stage: Stage.new(spec.picture),
 				models: Models.new(room.models),
 				cells: RoccoFrame.no_cells({}),
+				land_files: RoccoLand.none,
 			}),
 			library: Library.new({ ..Library.defaults, sheets: 0 }),
 			art: ShowArt.make(no_handles, Draw.no_handles),
@@ -476,13 +506,13 @@ Kit(w, a, ev, c) := {
 		before = k0.paused
 		(k, acts) = acted(spec, page_told(spec, k0, i), i)
 		{ game: game0, parts, library, art, enc, devices, events, status, fault, paused, told: _, job, branches, kept, loads, panels: panels0, grounds, rules } = controlled(spec, k, acts.first)
-		({ bindings, mapper, speakers, rumble, stage, models, cells }, place) = parts.take()
+		({ bindings, mapper, speakers, rumble, stage, models, cells, land_files }, place) = parts.take()
 		(panels, game) = debugged(spec, panels0, game0, i)
-		(cells1, enc1, stage1) = streamed(spec, cells, enc.reset(), game.user, stage, grounds, i)
+		(land1, cells1, enc1, stage1) = streamed(spec, land_files, cells, enc.reset(), game.user, stage, grounds, i)
 		(game1, x) = Game.step(Box.unbox(rules), game, { now_ns: i.now_ns, first: acts.first, later: acts.later }, RoccoFrame.lend(enc1, i, cells1, events))
 		{
 			game: game1,
-			parts: place.put({ bindings, mapper, speakers, rumble, stage: stage1, models, cells: x.cache.cells }),
+			parts: place.put({ bindings, mapper, speakers, rumble, stage: stage1, models, cells: x.cache.cells, land_files: land1 }),
 			library,
 			art,
 			enc: x.post,
@@ -507,7 +537,7 @@ Kit(w, a, ev, c) := {
 	show : Kit.Spec(w, a, ev, c), Kit(w, a, ev, c), Frame.Input -> Kit(w, a, ev, c)
 	show = |spec, k, i| {
 		{ game, parts, library, art, enc, devices, events, status, fault, paused, told, job, branches, kept, loads, panels, grounds, rules } = k
-		({ bindings, mapper, speakers, rumble, stage, models, cells }, place) = parts.take()
+		({ bindings, mapper, speakers, rumble, stage, models, cells, land_files }, place) = parts.take()
 		alpha = Game.alpha(game)
 		sounding = cued(spec, speakers.begin(RoccoSound.clock(i, game, Box.unbox(rules).step_ns)), library, game.cues)
 		seen = (spec.show)(game.user, Show.make({ stage, models, speakers: sounding, library, art, cells, alpha, size: RoccoFrame.size(i), device: mapper.device(), groups: Debug.drawn_groups(panel_of(panels)), grounds })).parts()
@@ -517,7 +547,7 @@ Kit(w, a, ev, c) := {
 		enc2 = posted(enc1, devices1, Game.tick(game))
 		{
 			game: Game.sent(game),
-			parts: place.put({ bindings, mapper, speakers: speakers1, rumble: rumble1, stage: stage1.records(enc2.bytes()).finish(), models: models1, cells: seen.cells }),
+			parts: place.put({ bindings, mapper, speakers: speakers1, rumble: rumble1, stage: stage1.records(enc2.bytes()).finish(), models: models1, cells: seen.cells, land_files }),
 			library: seen.library,
 			art,
 			enc: enc2,
@@ -541,15 +571,15 @@ Kit(w, a, ev, c) := {
 	quiet : Kit(w, a, ev, c) -> Kit(w, a, ev, c)
 	quiet = |k| {
 		{ game, parts, library, art, enc, devices, events, status, fault, paused, told, job, branches, kept, loads, panels, grounds, rules } = k
-		({ bindings, mapper, speakers, rumble, stage, models, cells }, place) = parts.take()
-		{ game, parts: place.put({ bindings, mapper, speakers, rumble, stage: stage.records(enc.bytes()).finish(), models, cells }), library, art, enc, devices, events, status, fault, paused, told, job, branches, kept, loads, panels, grounds, rules }
+		({ bindings, mapper, speakers, rumble, stage, models, cells, land_files }, place) = parts.take()
+		{ game, parts: place.put({ bindings, mapper, speakers, rumble, stage: stage.records(enc.bytes()).finish(), models, cells, land_files }), library, art, enc, devices, events, status, fault, paused, told, job, branches, kept, loads, panels, grounds, rules }
 	}
 
 	## The output of a turn, for `Frame.loop`.
 	out : Kit(w, a, ev, c) -> Frame.Out
 	out = |k| {
 		o = RoccoFrame.out(k.parts.get().stage.commands(), k.game)
-		{ ..o, changed: if (k.told) o.changed.bitwise_or(0x8000_0000_0000_0000) else o.changed }
+		{ ..o, changed: if (k.told or k.parts.get().land_files.asks) o.changed.bitwise_or(0x8000_0000_0000_0000) else o.changed }
 	}
 }
 
@@ -568,14 +598,25 @@ no_handles = { vertices: 0, skinned: 0, indices: 0, materials: 0, joints: 0, key
 cells_for : Kit.Spec(w, a, ev, c), Cells, w -> Cells
 cells_for = |spec, cells, world|
 	match spec.?stream {
-		Ok(s) => cells.restart((s.seed)(world))
+		Ok(_) => cells.restart(seed_of(spec, world))
 		Err(MissingField) => cells
+	}
+
+seed_of : Kit.Spec(w, a, ev, c), w -> U64
+seed_of = |spec, world|
+	match spec.?stream {
+		Ok(s) =>
+			match s.?seed {
+				Ok(seed) => seed(world)
+				Err(MissingField) => 0
+			}
+		Err(MissingField) => 0
 	}
 
 # The arrivals and the jobs of the cells. `stage` starts its turn here, because the vertices of the
 # tiles that arrived go into it.
-streamed : Kit.Spec(w, a, ev, c), Cells, Encoder, w, Stage, List(Terrain), Frame.Input -> (Cells, Encoder, Stage)
-streamed = |spec, cells, enc, world, stage, grounds, i|
+streamed : Kit.Spec(w, a, ev, c), RoccoLand.State, Cells, Encoder, w, Stage, List(Terrain), Frame.Input -> (RoccoLand.State, Cells, Encoder, Stage)
+streamed = |spec, land, cells, enc, world, stage, grounds, i|
 	match spec.?stream {
 		Ok(s) => {
 			eye = stage.eye_of().eye
@@ -584,10 +625,11 @@ streamed = |spec, cells, enc, world, stage, grounds, i|
 				(Ok(part), Ok(terrain)) => (part.take)(terrain, looked, i.mail, stage.turn())
 				_ => looked.take(i.mail, stage.turn(), |same, _, _| same)
 			}
-			(asked, enc1) = taken.ask(enc, (s.seed)(world))
-			(asked, enc1, stage1)
+			(land1, filled, stage2) = (s.from.take)(land, taken, grounds, stage1)
+			(asked, enc1) = filled.ask(enc, seed_of(spec, world))
+			(land1, asked, enc1, stage2)
 		}
-		Err(MissingField) => (cells, enc, stage.turn())
+		Err(MissingField) => (land, cells, enc, stage.turn())
 	}
 
 without_lost : Cells, List(Frame.Report) -> Cells
@@ -636,9 +678,9 @@ contexts = |spec, mapper, i|
 # The actions of the turn. The mapper goes back into the kit, because `control` can change it.
 acted : Kit.Spec(w, a, ev, c), Kit(w, a, ev, c), Frame.Input -> (Kit(w, a, ev, c), { first : Actions(a), later : Actions(a) })
 acted = |spec, k, i| {
-	({ bindings, mapper, speakers, rumble, stage, models, cells }, place) = k.parts.take()
+	({ bindings, mapper, speakers, rumble, stage, models, cells, land_files }, place) = k.parts.take()
 	acts = RoccoInput.actions(contexts(spec, mapper, i), bindings, i)
-	({ ..k, parts: place.put({ bindings, mapper: acts.mapper, speakers, rumble, stage, models, cells }) }, { first: acts.first, later: acts.later })
+	({ ..k, parts: place.put({ bindings, mapper: acts.mapper, speakers, rumble, stage, models, cells, land_files }) }, { first: acts.first, later: acts.later })
 }
 
 page_told : Kit.Spec(w, a, ev, c), Kit(w, a, ev, c), Frame.Input -> Kit(w, a, ev, c)
@@ -861,22 +903,39 @@ audio! = |io, spec| {
 	}
 }
 
-# A second load keeps the workers that are open.
+# A second load keeps the workers and the load task of the first one.
 stream! : Io(Kit(w, a, ev, c)), Kit.Spec(w, a, ev, c) => Try({}, Str)
 stream! = |io, spec|
 	match spec.?stream {
 		Ok(s) => {
-			if io.read!(|k| k.parts.get().cells.lane_ports().is_empty()) {
-				lanes = (s.lanes!)(io.effects())?
-				cells = Cells.new({ ..s.cells, lanes }) ? |Refused(why)| "the cells: ${Str.join_with(why, ", ")}"
-				io.write!(|k| { ..k, parts: k.parts.edit(|p| { ..p, cells: cells.restart((s.seed)(k.game.user)) }) })
+			if !io.read!(|k| (s.from.is_open)(k.parts.get().cells)) {
+				opened = (s.from.open!)(io.effects(), s.cells)?
+				cells = Cells.new(opened.cells) ? |Refused(why)| "the cells: ${Str.join_with(why, ", ")}"
+				io.write!(|k| { ..k, parts: k.parts.edit(|p| { ..p, cells: cells.restart(seed_of(spec, k.game.user)) }) })
+				(opened.load!)(io, land_desk({}))
 			} else {
-				io.write!(|k| { ..k, parts: k.parts.edit(|p| { ..p, cells: p.cells.restart((s.seed)(k.game.user)) }) })
+				io.write!(|k| { ..k, parts: k.parts.edit(|p| { ..p, cells: p.cells.restart(seed_of(spec, k.game.user)) }) })
 			}
 			Ok({})
 		}
 		Err(MissingField) => Ok({})
 	}
+
+# How the load task of a land reads and writes the kit.
+land_desk : {} -> RoccoLand.Desk(Kit(w, a, ev, c))
+land_desk = |{}| {
+	cells: |k| k.parts.get().cells,
+	state: |k| k.parts.get().land_files,
+	edit: |k, f| {
+		..k,
+		parts: k.parts.edit(
+			|p| {
+				(cells, land_files) = f(p.cells, p.land_files)
+				{ ..p, cells, land_files }
+			},
+		),
+	},
+}
 
 # The buffers of the ground, for a game that has one.
 made_ground! : Io(Kit(w, a, ev, c)), RoccoGpu.Screen(Kit(w, a, ev, c)), Stage.Config, Stage.Parts, Kit.Spec(w, a, ev, c) => Try({}, Str)
