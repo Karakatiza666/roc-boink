@@ -1899,8 +1899,8 @@ const Gpu = struct {
         var small = std.mem.zeroes(c.WGPUDeviceExtras);
         small.chain.sType = c.WGPUSType_DeviceExtras;
         small.memoryHints = c.WGPUMemoryHints_Manual;
-        small.suballocatedDeviceMemoryBlockSizeStart = 8 << 20;
-        small.suballocatedDeviceMemoryBlockSizeEnd = 16 << 20;
+        small.suballocatedDeviceMemoryBlockSizeStart = 4 << 20;
+        small.suballocatedDeviceMemoryBlockSizeEnd = 8 << 20;
         if (builtin.abi.isAndroid()) ddesc.nextInChain = &small.chain;
         // The adapter's limits: the defaults are 128 MiB a binding, under the states of a 4K kernel.
         var most = std.mem.zeroes(c.WGPULimits);

@@ -156,7 +156,7 @@ Kit(w, a, ev, c) := {
 	## | `open!` | the world, when it needs a task, such as a physics service. `start` then gives an empty one |
 	## | `models` | write `Kit.draw_models`. A picture other than `Stage.flat` needs this field: a 3D game without models writes `Kit.no_models` |
 	## | `packs` | `Kit.packs` with the packs that the first scene needs, `Kit.packs([])` when packs only load later |
-	## | `library` | the room for all packs, and the list of the packs that load later |
+	## | `library` | the room for all packs, and the list of the packs that load later. The default takes 16 MB of the GPU: a game for phones gives what its packs need |
 	## | `words`, `text_of` | the images and texts, and the text of a key. The default is `Book.tiny`, with keys as texts |
 	## | `font_files` | write `Book.file_sheet` when a font of `words` is a `File` |
 	## | `sounds` | write `Speakers.take`. It plays the cues, whose type has `sound : c -> Speakers.Say` |
