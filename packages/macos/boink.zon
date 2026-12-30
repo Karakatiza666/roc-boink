@@ -106,6 +106,10 @@
         // MS-W1 (design 0010 mac-shell 3.7): a window while it is mounted. Its children are its
         // content, a vertical stack. An app with no `window` has the one implicit window.
         .{ .name = "window", .attrs = .{ "title", "subtitle", "size", "min-size", "max-size", "position", "remember", "resizable", "title-bar", "background", "state", "visible", "edited" }, .doc = "an NSWindow while it is mounted; its children are its content (a vertical stack); sends close, activate and state" },
+        // MS-D1 (design 0010 mac-shell 3.8): an alert and a sheet on their window, while mounted.
+        // A `dialog` has no view: the host makes an NSAlert from its title and children.
+        .{ .name = "dialog", .attrs = .{ "title", "style" }, .doc = "an alert (an NSAlert sheet) on its window while it is mounted: its `title`, the text of its `text` children and 1 to 3 `button` children; Return chooses the first button, Escape the `Cancel` button or sends close; no view" },
+        .{ .name = "sheet", .attrs = .{"aria-label"}, .doc = "a sheet on its window while it is mounted, its children laid out as a vertical stack; Escape and Mod+Period click the `Cancel` button or send close" },
         // MS-M2 (design 0010 mac-shell 3.5): menus. They have no view: the host makes the
         // NSMenu objects from the elements. A `menu-item` sends click when the user chooses it
         // or presses its `keys`.
@@ -118,10 +122,14 @@
     // MS-W1: the top-level elements of an app (docs/BOINK_SCHEMA.md 31). A template with several
     // root nodes, each a window or a `<boink:...>` node, has them in the implicit `app`
     // element, which has no view.
-    .roots = .{ .tag = "app", .tags = .{ "window", "menu-bar" }, .doc = "Only top-level elements (windows and menu bars) can be root nodes beside each other." },
+    .roots = .{ .tag = "app", .tags = .{ "window", "menu-bar", "dialog", "sheet" }, .doc = "Only top-level elements (windows, menu bars, dialogs and sheets) can be root nodes beside each other." },
     // MS-N1: where the elements go (docs/BOINK_SCHEMA.md 30).
     .nest = .{
         .{ .tag = "window", .parents = .{}, .doc = "A window is a top-level element of the app, not a view in a window." },
+        // MS-D1: what an NSAlert shows. A sheet on a sheet is not an AppKit window order the
+        // host keeps.
+        .{ .tag = "dialog", .kids = .{ "text", "button" }, .count = .{ .tag = "button", .min = 1, .max = 3 }, .doc = "A dialog holds its text and its 1 to 3 buttons." },
+        .{ .tag = "sheet", .not_within = .{"sheet"}, .doc = "A sheet is on a window: a sheet cannot open another sheet." },
         // A `<tab>` is a page of a `<tabs>`, and `<tabs>` holds only pages (NSTabView has no
         // other child).
         .{ .tag = "tab", .parents = .{"tabs"}, .doc = "A tab is a page of a `<tabs>`." },
@@ -177,6 +185,8 @@
         .{ .tag = "text-area", .events = .{"click"}, .doc = "`onclick` on a `<text-area>` is never sent (AppKit sends `click` only from a button): it sends `input`. Read the value with `bind:value` or `oninput={|v| ...}`; a click handler on the row around it runs after the change." },
         .{ .tag = "window", .events = .{"click"}, .doc = "`onclick` on a `<window>` is never sent: a window is not a control. Put the handler on a button in it; a window sends `onclose`, `onactivate` and `onstate`." },
         // MS-M2: the menu elements that hold items send nothing; the items do.
+        .{ .tag = "dialog", .events = .{"click"}, .doc = "`onclick` on a `<dialog>` is never sent: it sends `close` (Escape, with no `Cancel` button). Give each `<button>` child its own `onclick`, and `onclose={...}` to the dialog." },
+        .{ .tag = "sheet", .events = .{"click"}, .doc = "`onclick` on a `<sheet>` is never sent: it sends `close` (Escape, Mod+Period). Put `onclick` on a button in it, and `onclose={...}` on the sheet." },
         .{ .tag = "menu-bar", .events = .{"click"}, .doc = "`onclick` on a `<menu-bar>` is never sent: a menu bar is not a control. Put the handler on a `<menu-item>` in it." },
         .{ .tag = "menu", .events = .{"click"}, .doc = "`onclick` on a `<menu>` is never sent: opening a menu is not a choice. Put the handler on a `<menu-item>` in it." },
         .{ .tag = "context-menu", .events = .{"click"}, .doc = "`onclick` on a `<context-menu>` is never sent: opening a menu is not a choice. Put the handler on a `<menu-item>` in it, or `oncontextmenu` on its parent." },
@@ -532,6 +542,9 @@
         .{ .tag = "window", .attr = "width", .any_value = true, .doc = "a window is sized by `size`, `min-size` and `max-size` (a `Mac.Size`), not by the frame of a view. Use `size={{ width: 520, height: 640 }}`." },
         .{ .tag = "window", .attr = "height", .any_value = true, .doc = "a window is sized by `size`, `min-size` and `max-size` (a `Mac.Size`), not by the frame of a view. Use `size={{ width: 520, height: 640 }}`." },
         .{ .tag = "window", .attr = "squeeze", .any_value = true, .doc = "a window is not in a stack, so nothing squeezes it. Give it `min-size` instead." },
+        // MS-D1: AppKit sizes an alert itself.
+        .{ .tag = "dialog", .attr = "width", .any_value = true, .doc = "a dialog is an NSAlert, which sizes itself. For your own layout use a `<sheet>`." },
+        .{ .tag = "dialog", .attr = "height", .any_value = true, .doc = "a dialog is an NSAlert, which sizes itself. For your own layout use a `<sheet>`." },
     },
     .refused = .{
         // `.effectGap` opens a gap for a row that comes: a removal has no gap.
@@ -675,6 +688,7 @@
             },
             .doc = "one shortcut: `mod+n`, `shift+mod+backspace`",
         },
+        .{ .name = "style", .tag = "dialog", .value = "Mac.alert_style_word({value})", .module = "macos.Mac", .words = .{ "informational", "warning", "critical" }, .doc = "Mac.AlertStyle: Informational, Warning, Critical (default Informational)" },
         .{ .name = "slot", .tag = "menu", .value = "Mac.menu_slot_word({value})", .module = "macos.Mac", .words = .{ "app", "file", "edit", "view", "window", "help" }, .doc = "Mac.MenuSlot: App, File, Edit, View, Window, Help: the standard menu that takes the items" },
         .{ .name = "standard", .tag = "menu-item", .value = "Mac.standard_item_word({value})", .module = "macos.Mac", .words = .{ "about", "settings", "quit", "hide", "hide-others", "show-all", "close", "minimize", "zoom", "full-screen", "bring-all-to-front", "undo", "redo", "cut", "copy", "paste", "delete", "select-all" }, .doc = "Mac.StandardItem: About, Settings, Quit, Hide, HideOthers, ShowAll, Close, Minimize, Zoom, FullScreen, BringAllToFront, Undo, Redo, Cut, Copy, Paste, Delete, SelectAll" },
         .{ .name = "bezel", .tag = "menu-button", .value = "Mac.bezel_word({value})", .module = "macos.Mac", .words = .{ "push", "flexible-push", "toolbar", "accessory-bar", "badge", "circular", "small-square", "borderless" }, .doc = "Mac.Bezel: Push, FlexiblePush, Toolbar, AccessoryBar, Badge, Circular, SmallSquare, Borderless" },

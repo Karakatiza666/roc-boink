@@ -262,7 +262,7 @@ extension Host {
     /// request and stays; one without it, and the implicit window, close. A window with a
     /// recovery sheet stays and hears nothing (TextEditing.swift).
     func closeAsked(_ page: Page) -> Bool {
-        if holdsLostText(page.window) { return false }
+        if holdsLostText(page.window) || holdsModal(page.window) { return false }
         guard let n = page.node, n.listeners["close"] != nil else { return true }
         post("close", at: n, text: "close")
         return false

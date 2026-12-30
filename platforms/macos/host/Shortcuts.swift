@@ -79,13 +79,15 @@ extension Host {
         if halted || composingKeys() { return false }
         // Escape ends the pointer lock (Pointer.swift).
         if lockKey(word) { return true }
+        // The keys of a dialog or sheet (Dialogs.swift).
+        if let front = frontModal(), modalKey(front, word) { return true }
         let chorded = word.contains("cmd+") || word.contains("ctrl+")
-        if !chorded, let editor = window.firstResponder as? NSText, editor.isEditable { return false }
+        if !chorded, let editor = frontWindow.firstResponder as? NSText, editor.isEditable { return false }
         let name = Host.elementName("shortcut")
         var taken = false
         var events: [(UInt64, UInt32, [UInt8])] = []
         root.walk { n in
-            guard n.name == name, let keys = n.attrs["keys"] else { return }
+            guard n.name == name, let keys = n.attrs["keys"], !isBlocked(n) else { return }
             guard keys.split(separator: " ").contains(where: { String($0) == word }) else { return }
             taken = true
             if let listener = n.listeners["key"], let block = route(n) {

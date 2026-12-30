@@ -475,10 +475,13 @@ extension Host {
         fresh = []
         for top in tops {
             guard let id = top.id, nodes[id] === top, let parent = top.parent else { continue }
+            mountModals(top)
             // A `hover` has no view: its child's stands in its place (Hover.swift). The implicit
             // `app` element holds windows as the root does (Windows.swift).
             var owner = parent
             while owner.name == Host.hoverName, let up = owner.parent { owner = up }
+            // A new button or text of a dialog changes its alert.
+            if owner.name == Host.dialogName { markChildren(parent); continue }
             if owner !== root && owner.name != Host.appName {
                 guard let view = owner.view, !(view is ListBox) else { continue }
             }
@@ -491,8 +494,8 @@ extension Host {
 
     /// Make the views of `n` and the nodes under it that have none, each with its
     /// attributes in their ATTRDEF order. A list's rows are the table's (`realize`).
-    private func build(_ n: Node) {
-        if Host.isMenuElement(n) { return }
+    func build(_ n: Node) {
+        if Host.isMenuElement(n) || Host.isDialogPart(n) { return }
         if n.view == nil, n.name != nil {
             makeView(n)
             relayout = true

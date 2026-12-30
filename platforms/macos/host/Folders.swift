@@ -92,7 +92,7 @@ extension Host {
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
-        panel.beginSheetModal(for: window) { response in
+        panel.beginSheetModal(for: frontWindow) { response in
             guard response == .OK, let url = panel.url else {
                 self.folderDone(id, 7, "")
                 return

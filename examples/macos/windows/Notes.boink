@@ -6,10 +6,42 @@ import macos.Mac
 # shows unsaved text, and the window tells the app when it becomes the main window and when
 # the user minimizes, zooms or enters full screen. A close request is counted: the window stays
 # until the app unmounts it, and this app never does.
-Model : { name : Str, text : Str, saved : Str, main : Bool, state : Mac.WindowState, asked : U64 }
+#
+# Its dialogs and sheets (`<dialog>`, `<sheet>`) are up while they are mounted.
+Model : {
+	name : Str,
+	text : Str,
+	saved : Str,
+	main : Bool,
+	state : Mac.WindowState,
+	asked : U64,
+	deleting : Bool,
+	about : Bool,
+	counted : U64,
+	answer : Str,
+	adding : Bool,
+	tagging : Bool,
+	contact : Str,
+	news : U64,
+}
 
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { name: "Untitled", text: "", saved: "", main: Bool.False, state: Normal, asked: 0 }
+init! = |_args, _ctx| {
+	name: "Untitled",
+	text: "",
+	saved: "",
+	main: Bool.False,
+	state: Normal,
+	asked: 0,
+	deleting: Bool.False,
+	about: Bool.False,
+	counted: 0,
+	answer: "none",
+	adding: Bool.False,
+	tagging: Bool.False,
+	contact: "",
+	news: 0,
+}
 
 state_text : Mac.WindowState -> Str
 state_text = |state|
@@ -33,4 +65,63 @@ state_text = |state|
 		<text color={SecondaryLabel}>{if main "Main window" else "Not the main window"}, {state_text(state)}</text>
 	</hstack>
 	<text color={SecondaryLabel}>Close requests: {asked.to_str()}</text>
+	<hstack>
+		<button onclick={|_| deleting = Bool.True}>Delete note</button>
+		<button onclick={|_| about = Bool.True}>About</button>
+		<button onclick={|_| adding = Bool.True}>New contact</button>
+		<button onclick={|_| {
+			adding = Bool.True
+			tagging = Bool.True
+		}}>Contact and tags</button>
+	</hstack>
+	<text color={SecondaryLabel}>Answer: {answer}. New notes: {news.to_str()}</text>
+	<shortcut keys={[Cmd(N)]} onkey={|_| news = news + 1} />
+	{#if deleting}
+		<dialog title="Delete {name}?" style={Warning} onclose={|_| deleting = Bool.False}>
+			<text>You cannot undo this.</text>
+			<button role={Destructive} onclick={|_| {
+				answer = "deleted"
+				deleting = Bool.False
+			}}>Delete</button>
+			<button role={Cancel} onclick={|_| {
+				answer = "kept"
+				deleting = Bool.False
+			}}>Keep</button>
+		</dialog>
+	{/if}
+	{#if about}
+		<dialog title="Notes" onclose={|_| {
+			answer = "closed"
+			about = Bool.False
+		}}>
+			<text>Counted {counted.to_str()} times.</text>
+			<button onclick={|_| counted = counted + 1}>Count</button>
+		</dialog>
+	{/if}
+	{#if adding}
+		<sheet aria-label="New contact" onclose={|_| adding = Bool.False}>
+			<form padding={All(20)} onsubmit={|_| {
+				answer = "added ${contact}"
+				adding = Bool.False
+			}}>
+				<text-field bind:value={contact} placeholder="Contact" aria-label="Contact" />
+				<hstack>
+					<spacer />
+					<button role={Cancel} onclick={|_| {
+						answer = "cancelled"
+						adding = Bool.False
+					}}>Cancel</button>
+					<button role={Default} submit>Add</button>
+				</hstack>
+			</form>
+		</sheet>
+	{/if}
+	{#if tagging}
+		<sheet aria-label="Tags" onclose={|_| tagging = Bool.False}>
+			<vstack padding={All(20)}>
+				<text>No tags yet</text>
+				<button onclick={|_| tagging = Bool.False}>Done</button>
+			</vstack>
+		</sheet>
+	{/if}
 </window>

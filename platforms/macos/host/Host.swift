@@ -209,7 +209,8 @@ final class Node {
         case .text: return text
         case .comment: return ""
         // The items of a menu are not text of the view around it.
-        case .element: return children.reduce(into: "") { if !Host.holdsMenu($1) { $0 += $1.textContent } }
+        // Nor are a dialog's and a sheet's.
+        case .element: return children.reduce(into: "") { if !Host.holdsMenu($1) && !Host.isModal($1) { $0 += $1.textContent } }
         }
     }
 
@@ -398,6 +399,8 @@ final class Host: NSObject, NSTextFieldDelegate {
     var compositions: [ObjectIdentifier: TextEditing] = [:]
     /// The recovery sheets of removed fields that composed, in order (TextEditing.swift).
     var lostTexts: [LostText] = []
+    /// The mounted `dialog` and `sheet` elements, in mount order (Dialogs.swift).
+    var modals: [Modal] = []
     /// Upstream hook for benchmark counters; always nil here (see `appkitCount`).
     let bench: Bench? = nil
     /// The local monitor of key downs (`listenForShortcuts`, Shortcuts.swift), and the number
@@ -758,6 +761,7 @@ final class Host: NSObject, NSTextFieldDelegate {
             if !hovered.isEmpty { hovered.removeAll { $0 === d } }
             forgetPointer(d)
             if d.name == Host.menuBarName { menusDirty = true }
+            if Host.isModal(d) { dropModal(d) }
         }
     }
 }

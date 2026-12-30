@@ -1,5 +1,5 @@
 > start
-= TEMPLATE 1 PROTO 14 ATTRDEF 20 HANDLER 6 CLONE 1 TEXT 3 ATTR 14 PROP 2 | views 8 calls 20 blocks 1
+= TEMPLATE 1 PROTO 33 ATTRDEF 22 HANDLER 11 SLOT 4 CLONE 1 TEXT 5 ATTR 16 PROP 2 | views 15 calls 28 blocks 1
 > dump
 (window
   (window :title "Untitled" :subtitle "Saved" :size "480 320" :min-size "360 240" :max-size "1200 900" :position "centered" :remember "notes" :title-bar "transparent" :background "window-background" :state "normal" :edited "false"
@@ -9,7 +9,14 @@
       (button :enabled "false" "Save")
       (spacer)
       (text :color "secondary-label" "Not the main window" ", " "normal"))
-    (text :color "secondary-label" "Close requests: " "0")))
+    (text :color "secondary-label" "Close requests: " "0")
+    (hstack
+      (button "Delete note")
+      (button "About")
+      (button "New contact")
+      (button "Contact and tags"))
+    (text :color "secondary-label" "Answer: " "none" ". New notes: " "0")
+    (shortcut :keys "cmd+n")))
 > fill text-field "Name" "Groceries"
 = ATTR 1 PROP 1 | views 0 calls 2 blocks 1
 > fill text-area "Milk, eggs"
@@ -23,7 +30,14 @@
       (button :enabled "true" "Save")
       (spacer)
       (text :color "secondary-label" "Not the main window" ", " "normal"))
-    (text :color "secondary-label" "Close requests: " "0")))
+    (text :color "secondary-label" "Close requests: " "0")
+    (hstack
+      (button "Delete note")
+      (button "About")
+      (button "New contact")
+      (button "Contact and tags"))
+    (text :color "secondary-label" "Answer: " "none" ". New notes: " "0")
+    (shortcut :keys "cmd+n")))
 > click button "Save"
 = ATTR 3 | views 0 calls 3 blocks 1
 > send activate window "true"
@@ -39,7 +53,14 @@
       (button :enabled "false" "Save")
       (spacer)
       (text :color "secondary-label" "Main window" ", " "zoomed"))
-    (text :color "secondary-label" "Close requests: " "0")))
+    (text :color "secondary-label" "Close requests: " "0")
+    (hstack
+      (button "Delete note")
+      (button "About")
+      (button "New contact")
+      (button "Contact and tags"))
+    (text :color "secondary-label" "Answer: " "none" ". New notes: " "0")
+    (shortcut :keys "cmd+n")))
 > send state window "minimized"
 = TEXT 1 | views 0 calls 1 blocks 1
 > send state window "normal"
@@ -57,4 +78,21 @@
       (button :enabled "false" "Save")
       (spacer)
       (text :color "secondary-label" "Not the main window" ", " "normal"))
-    (text :color "secondary-label" "Close requests: " "1")))
+    (text :color "secondary-label" "Close requests: " "1")
+    (hstack
+      (button "Delete note")
+      (button "About")
+      (button "New contact")
+      (button "Contact and tags"))
+    (text :color "secondary-label" "Answer: " "none" ". New notes: " "0")
+    (shortcut :keys "cmd+n")))
+> click button "Contact and tags"
+= TEMPLATE 2 PROTO 15 ATTRDEF 10 HANDLER 6 CLONE 2 ATTR 4 PROP 1 | views 11 calls 7 blocks 3
+> click button "Cancel"
+= TEXT 1 REMOVE 1 | views 0 calls 2 blocks 2
+> click button "Done"
+= REMOVE 1 | views 0 calls 1 blocks 1
+> click button "Delete note"
+= TEMPLATE 1 PROTO 7 ATTRDEF 4 HANDLER 3 CLONE 1 ATTR 4 | views 4 calls 5 blocks 2
+> click button "Keep"
+= TEXT 1 REMOVE 1 | views 0 calls 2 blocks 1

@@ -275,7 +275,7 @@ extension Host {
     /// The window's first responder is an editor with marked text: its keys are the input
     /// method's.
     func composingKeys() -> Bool {
-        [window.firstResponder, NSApp.keyWindow?.firstResponder].contains { ($0 as? NSTextView)?.hasMarkedText() == true }
+        [frontWindow.firstResponder, NSApp.keyWindow?.firstResponder].contains { ($0 as? NSTextView)?.hasMarkedText() == true }
     }
 }
 

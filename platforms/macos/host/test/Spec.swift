@@ -84,6 +84,8 @@ extension StepRun {
         case "list": return ["list"]
         case "listitem": return ["row"]
         case "window": return ["window"]
+        case "dialog": return ["dialog"]
+        case "sheet": return ["sheet"]
         default: return nil
         }
     }
@@ -187,6 +189,7 @@ extension StepRun {
         if let name = Host.accessibleName(n.attrs["aria-label"]) { return name }
         // A window's name is its title (NSWindow's AXTitle), not the text of its content.
         if n.name == Host.windowName { return n.attrs["title"] ?? "" }
+        if n.name == Host.dialogName { return n.attrs["title"] ?? "" }
         // A menu's name is its title, a standard menu's the menu's.
         if Host.holdsMenu(n) { return Host.menuTitle(n) }
         if StepRun.titledTags.contains(StepRun.tag(n)), let title = n.attrs["title"] { return title }
@@ -233,6 +236,8 @@ extension StepRun {
     }
 
     func specAll(_ n: Node, _ l: SpecLoc, _ found: inout [Node]) {
+        // A dialog or sheet that waits for its turn is not on the screen (Dialogs.swift).
+        if host.isWaitingModal(n) { return }
         if specMatch(n, l) { found.append(n) }
         if hidesChildren(n) { return }
         for kid in n.children { specAll(kid, l, &found) }
@@ -864,6 +869,7 @@ extension StepRun {
         }
         // Actions: one event at the element.
         probe.reset()
+        if host.isBlocked(n) { throw fail("it waits behind a dialog or sheet") }
         switch verb {
         case "submit":
             guard args.isEmpty else { throw Stop.bad }
@@ -1173,7 +1179,7 @@ extension StepRun {
     /// Node `n` has the focus: the window's first responder is its text area's text view, or
     /// the field editor of its text field (mapped back to the field by its delegate).
     func hasFocus(_ n: Node) -> Bool {
-        var responder: NSResponder? = host.window.firstResponder
+        var responder: NSResponder? = (n.view?.window ?? host.window).firstResponder
         if let editor = responder as? NSTextView, editor.isFieldEditor, let field = editor.delegate as? NSTextField {
             responder = field
         }

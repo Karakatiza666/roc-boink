@@ -19,3 +19,9 @@ send activate window "false"
 # A close request: the app counts it and keeps the window.
 send close window "close"
 dump
+# MS-D1: two sheets wait in turn, and an alert takes the click of its button.
+click button "Contact and tags"
+click button "Cancel"
+click button "Done"
+click button "Delete note"
+click button "Keep"

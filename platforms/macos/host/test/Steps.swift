@@ -386,7 +386,8 @@ final class StepRun {
             // A menu's items are not text of the view around it.
             if Host.holdsMenu(n) { break }
             gap = true
-            for child in n.children { textWords(child, &out, &gap) }
+            // Nor are a dialog's and a sheet's (Dialogs.swift).
+            for child in n.children where !Host.isModal(child) { textWords(child, &out, &gap) }
             gap = true
         }
     }

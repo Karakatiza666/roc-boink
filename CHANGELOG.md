@@ -1,5 +1,9 @@
 ## Unreleased
 
+### macOS: dialogs and sheets
+
+- `<dialog>` (an NSAlert on its window, with `title`, `style`, `text` and 1 to 3 `button`) and `<sheet>` (a sheet window with any content) are up while they are mounted. Return, Escape and Mod+Period work, and the ones on one window wait in mount order. boink gives the warning CHILD COUNT for a written dialog with another number of buttons. [Dialogs and sheets](site/content/macos/dialogs.md).
+
 ### macOS: menus in the app
 
 - The macOS host makes the menus of `<menu-bar>` (in the standard menus by `slot`), `<context-menu>` and `<menu-button>`, with `keys`, check marks and `standard` commands. [Menus](site/content/macos/menus.md).

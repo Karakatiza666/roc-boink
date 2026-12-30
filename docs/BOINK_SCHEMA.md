@@ -1673,7 +1673,7 @@ A frontend refuses an included kind with an entry of its own in `subs` that has 
 
 ## 30. Nesting rules: schema field `nest`
 
-A platform can say where its elements go. A template that breaks a rule is the boink error NESTING at the tag. The language server shows the same message. The macOS schema has rules for these: `window` is only a root, `tab` is a child of `tabs`, `tabs` holds only `tab`, and the menu elements (`menu-bar`, `menu`, `menu-item`, `context-menu`, `menu-button`) say where they go and what they hold.
+A platform can say where its elements go. A template that breaks a rule is the boink error NESTING at the tag. The language server shows the same message. The macOS schema has rules for these: `window` is only a root, `tab` is a child of `tabs`, `tabs` holds only `tab`, and the menu elements (`menu-bar`, `menu`, `menu-item`, `context-menu`, `menu-button`) say where they go and what they hold. `dialog` holds `text` and 1 to 3 `button`, and a `sheet` is not in a `sheet`.
 
 ```zig
 .nest = .{
@@ -1690,6 +1690,7 @@ A platform can say where its elements go. A template that breaks a rule is the b
 | `parents` | The elements that `tag` can be a child of. Empty: only the root of the template. Not set: any place |
 | `not_within` | The elements that `tag` cannot be inside of, at any depth |
 | `kids` | The elements that can be children of `tag`. Then `tag` takes no text and no text hole. Not set: any child |
+| `count` | `.{ .tag, .min, .max }`: how many `tag` children the element takes. Out of range is the warning CHILD COUNT: more than `max` written, or fewer than `min` with no block or component in the element. The host checks the count at run time |
 | `doc` | The reason, one sentence with its period. The message shows it, with the allowed elements |
 
 A rule needs `doc` and at least one of `parents`, `not_within` and `kids`. In a closed schema, each name must be an element. The rules of an included schema apply too.

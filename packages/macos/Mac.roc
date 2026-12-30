@@ -183,6 +183,9 @@ Mac :: [].{
 	## background; `OverContent` also lets the content run under it.
 	TitleBar : [Standard, Transparent, OverContent]
 
+	## The look of a `<dialog>` alert (NSAlert.Style).
+	AlertStyle : [Informational, Warning, Critical]
+
 	## A window's state: the one it opens in (`state`), and each change by
 	## the user (`onstate`).
 	WindowState : [Normal, Minimized, Zoomed, FullScreen]
@@ -1141,6 +1144,15 @@ Mac :: [].{
 			OverContent => "over-content"
 		}
 
+	## The wire word of an alert style.
+	alert_style_word : Mac.AlertStyle -> Str
+	alert_style_word = |look|
+		match look {
+			Informational => "informational"
+			Warning => "warning"
+			Critical => "critical"
+		}
+
 	## The wire word of a window state.
 	window_state_word : Mac.WindowState -> Str
 	window_state_word = |look|
@@ -1628,6 +1640,7 @@ expect {
 		and states.map(Mac.window_state) == [Normal, Minimized, Zoomed, FullScreen]
 		and Mac.window_state("other") == Normal
 		and [Mac.close_reason("close"), Mac.close_reason("quit")] == [Close, Quit]
+		and [Informational, Warning, Critical].map(Mac.alert_style_word) == ["informational", "warning", "critical"]
 }
 
 ## The standard menus and commands of the menu elements in their grammar.

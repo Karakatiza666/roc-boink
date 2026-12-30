@@ -714,6 +714,8 @@ const Sink = struct {
     /// The nodes under the pointer that listen for `hover` (handle, gen), outermost first
     /// (`pointer-move`; Hover.swift's `hovered`).
     hovered: std.ArrayList([2]u32) = .empty,
+    /// The mounted `dialog` and `sheet` elements (handle, gen) in mount order (`syncModals`).
+    modals: std.ArrayList([2]u32) = .empty,
     /// The `window` elements that opened (handle, gen): each told its opening state (`openWindows`).
     opened: std.ArrayList([2]u32) = .empty,
     /// The pointers that are down (EV7, Pointer.swift `held`), the element that holds the pointer
@@ -882,6 +884,7 @@ const Sink = struct {
         while (k < o.len) k = s.apply(arena, o, k);
         s.endTitles();
         boink_engine_ops_clear();
+        syncModals(s);
         // Last: the `media` reports of the batch's new subscriptions and of a changed appearance
         // (each is a turn of its own, with its own sync).
         defer s.reportMedia();
@@ -2070,7 +2073,8 @@ const Sink = struct {
         // A menu's items are not text of the view around it (MS-M2).
         if (n.kind == ops.PROTO_ELEMENT and holdsMenu(n.name)) return;
         gap.* = true;
-        for (n.kids.items) |k| s.textWalk(k, out, gap);
+        // Nor are a dialog's and a sheet's (MS-D1).
+        for (n.kids.items) |k| if (!isModal(s.node(k))) s.textWalk(k, out, gap);
         gap.* = true;
     }
 
@@ -2096,6 +2100,7 @@ const Sink = struct {
         if (ariaLabel(n)) |name| return name;
         // A window's name is its title (NSWindow's AXTitle), not the text of its content.
         if (std.mem.eql(u8, n.name, "window")) return attrOf(n, "title") orelse "";
+        if (std.mem.eql(u8, n.name, "dialog")) return attrOf(n, "title") orelse "";
         // A menu's name is its title, a standard menu's the menu's (NSMenu `title`).
         if (holdsMenu(n.name)) return menuTitle(n);
         // An element with a title that holds others is named by the title, not by their text.
@@ -2234,6 +2239,13 @@ fn locate(s: *Sink, w: []const []const u8) Bad!struct { h: u32, used: usize } {
     var found: std.ArrayList(u32) = .empty;
     defer found.deinit(gpa);
     s.findAll(0, tag, text, &found);
+    var k_shown: usize = 0;
+    for (found.items) |h| {
+        if (inWaitingModal(s, h)) continue;
+        found.items[k_shown] = h;
+        k_shown += 1;
+    }
+    found.shrinkRetainingCapacity(k_shown);
     if (nth) |k| {
         if (k >= found.items.len) {
             print("FAIL: {s} @{d}: {d} found\n", .{ tag, k, found.items.len });
@@ -2358,14 +2370,18 @@ fn hearKey(s: *Sink, word: []const u8) Bad!void {
     if (liveComposition(s) != null) return;
     // Escape ends the pointer lock (the key monitor of Shortcuts.swift `hear`).
     if (s.locked[0] != NONE and std.mem.eql(u8, word, "escape")) return endLock(s);
+    const front = frontModal(s);
+    if (front != NONE and try modalKey(s, front, word)) return;
+    // A focused field behind a dialog or sheet is not the key window's.
     if (std.mem.indexOf(u8, word, "cmd+") == null and std.mem.indexOf(u8, word, "ctrl+") == null and
-        alive(s, s.focus)) return;
+        alive(s, s.focus) and !isBlocked(s, s.focus[0])) return;
     var found: std.ArrayList(u32) = .empty;
     defer found.deinit(gpa);
     s.findAll(0, "shortcut", null, &found);
     // A `shortcut` that lists the word takes it, with or without a handler (Shortcuts.swift).
     var taken = false;
     for (found.items) |h| {
+        if (isBlocked(s, h)) continue;
         const keys = Sink.attrOf(s.node(h), "keys") orelse continue;
         var it = std.mem.tokenizeScalar(u8, keys, ' ');
         const listed = while (it.next()) |k| {
@@ -2376,6 +2392,155 @@ fn hearKey(s: *Sink, word: []const u8) Bad!void {
     }
     // AppKit gives the key to the menu bar after the key monitor (MS-M2).
     if (!taken and !s.mutant_menu_keys) try menuKey(s, word);
+}
+
+// ---------------------------------------------------------------------------
+// Dialogs and sheets (MS-D1, design 0010 mac-shell 3.8), the model of Dialogs.swift: the
+// ones on one window wait in mount order, one up at a time, and what is behind it waits.
+// ---------------------------------------------------------------------------
+
+fn isModal(n: *const Node) bool {
+    return n.kind == ops.PROTO_ELEMENT and (std.mem.eql(u8, n.name, "dialog") or std.mem.eql(u8, n.name, "sheet"));
+}
+
+/// Where the elements outside every window, dialog and sheet are: the main window.
+fn mainSurface(s: *Sink) u32 {
+    var found: std.ArrayList(u32) = .empty;
+    defer found.deinit(gpa);
+    s.findAll(0, "window", null, &found);
+    return if (found.items.len > 0) found.items[0] else 0;
+}
+
+/// The window, dialog or sheet that `h` is in.
+fn surfaceOf(s: *Sink, h: u32) u32 {
+    var cur = s.node(h).parent;
+    while (cur != NONE and cur != 0) : (cur = s.node(cur).parent) {
+        const n = s.node(cur);
+        if (isModal(n) or std.mem.eql(u8, n.name, "window")) return cur;
+    }
+    return mainSurface(s);
+}
+
+/// The first mounted dialog or sheet on `surface`, or NONE.
+fn headModal(s: *Sink, surface: u32) u32 {
+    for (s.modals.items) |m| if (alive(s, m) and surfaceOf(s, m[0]) == surface) return m[0];
+    return NONE;
+}
+
+/// Whether the dialog or sheet `h` is the one up on its window, and so is a sheet that holds it.
+fn isFront(s: *Sink, h: u32) bool {
+    const under = surfaceOf(s, h);
+    if (headModal(s, under) != h) return false;
+    return !isModal(s.node(under)) or isFront(s, under);
+}
+
+/// Whether a locator cannot see `h`: it is, or is in, a dialog or sheet that waits.
+fn inWaitingModal(s: *Sink, h: u32) bool {
+    var cur = h;
+    while (cur != NONE and cur != 0) : (cur = s.node(cur).parent) if (isWaitingModal(s, cur)) return true;
+    return false;
+}
+
+fn isWaitingModal(s: *Sink, h: u32) bool {
+    return h != 0 and isModal(s.node(h)) and !isFront(s, h);
+}
+
+/// Whether `h` is behind a dialog or sheet.
+fn isBlocked(s: *Sink, h: u32) bool {
+    return s.modals.items.len > 0 and headModal(s, surfaceOf(s, h)) != NONE;
+}
+
+/// The topmost dialog or sheet of the main window, or NONE.
+fn frontModal(s: *Sink) u32 {
+    var front: u32 = NONE;
+    var on = mainSurface(s);
+    while (headModal(s, on) != NONE) {
+        front = headModal(s, on);
+        on = front;
+    }
+    return front;
+}
+
+/// The batch's end: the dialogs and sheets that went leave the queue, the new ones join it in
+/// the tree's order, and a dialog that is up has 1 to 3 buttons.
+fn syncModals(s: *Sink) void {
+    var k: usize = 0;
+    while (k < s.modals.items.len) {
+        if (alive(s, s.modals.items[k])) k += 1 else _ = s.modals.orderedRemove(k);
+    }
+    joinModals(s, 0);
+    for (s.modals.items) |m| {
+        const n = s.node(m[0]);
+        if (!std.mem.eql(u8, n.name, "dialog") or !isFront(s, m[0])) continue;
+        var buttons: usize = 0;
+        for (n.kids.items) |kid| buttons += @intFromBool(std.mem.eql(u8, s.node(kid).name, "button"));
+        if (buttons >= 1 and buttons <= 3) continue;
+        var buf: [64]u8 = undefined;
+        const message = std.fmt.bufPrint(&buf, "a <dialog> has 1 to 3 buttons, this one has {d}", .{buttons}) catch unreachable;
+        boink_host_fatal(message.ptr, message.len);
+    }
+}
+
+fn joinModals(s: *Sink, h: u32) void {
+    const n = s.node(h);
+    if (h != 0 and isModal(n)) {
+        const known = for (s.modals.items) |m| {
+            if (m[0] == h and m[1] == n.gen) break true;
+        } else false;
+        if (!known) s.modals.append(gpa, .{ h, n.gen }) catch oom();
+    }
+    for (n.kids.items) |kid| joinModals(s, kid);
+}
+
+fn isEnabled(n: *const Node) bool {
+    return !std.mem.eql(u8, Sink.attrOf(n, "enabled") orelse "true", "false");
+}
+
+/// The first enabled `button` with `role={Cancel}` in `h`, not in a dialog or sheet in it.
+fn cancelButton(s: *Sink, h: u32) u32 {
+    for (s.node(h).kids.items) |kid| {
+        const n = s.node(kid);
+        if (isModal(n)) continue;
+        if (std.mem.eql(u8, n.name, "button") and std.mem.eql(u8, Sink.attrOf(n, "role") orelse "", "cancel") and isEnabled(n)) return kid;
+        const found = cancelButton(s, kid);
+        if (found != NONE) return found;
+    }
+    return NONE;
+}
+
+/// A button pressed by a key: its `click` (a form's `submit` for a submit button).
+fn activateButton(s: *Sink, h: u32) Bad!void {
+    if (Sink.attrOf(s.node(h), "submit") != null) {
+        _ = try controlActs(s, h, .{});
+        return;
+    }
+    const wire = pointerWire(s, .{}, 1, 0, 1, 0, false);
+    defer gpa.free(wire);
+    var chain = pathOf(s, h);
+    defer chain.deinit(gpa);
+    _ = try bubble(s, chain.items, "click", wire, null);
+}
+
+/// A key while `front` is up (Dialogs.swift `modalKey`): true when it is taken.
+fn modalKey(s: *Sink, front: u32, word: []const u8) Bad!bool {
+    const eq = std.mem.eql;
+    if (eq(u8, word, "escape") or eq(u8, word, "cmd+period")) {
+        const cancel = cancelButton(s, front);
+        if (cancel != NONE) try activateButton(s, cancel) else if (s.route(front, "close") != null) try send(s, front, "close", "close");
+        return true;
+    }
+    if (!eq(u8, word, "return") or !eq(u8, s.node(front).name, "dialog")) return false;
+    for (s.node(front).kids.items) |kid| {
+        if (!eq(u8, s.node(kid).name, "button")) continue;
+        if (isEnabled(s.node(kid))) try activateButton(s, kid);
+        return true;
+    }
+    return false;
+}
+
+/// An action step needs an element that no dialog or sheet covers.
+fn checkNotBlocked(s: *Sink, h: u32) Bad!void {
+    if (isBlocked(s, h)) return failf("{s} waits behind a dialog or sheet", .{s.node(h).name});
 }
 
 // ---------------------------------------------------------------------------
@@ -2401,11 +2566,18 @@ fn menuTitle(n: *const Node) []const u8 {
     return "";
 }
 
+fn isEditStandard(word: []const u8) bool {
+    for ([_][]const u8{ "undo", "redo", "cut", "copy", "paste", "delete", "select-all" }) |w| if (std.mem.eql(u8, word, w)) return true;
+    return false;
+}
+
 /// A menu item AppKit lets the user choose: not `enabled=false`, and with an action (an
 /// `onclick` or a `standard` command); an item with neither is grey, as an NSMenuItem with
 /// no action.
 fn menuItemEnabled(s: *Sink, h: u32) bool {
     const n = s.node(h);
+    // Behind a dialog or sheet only the edit commands run (Menus.swift).
+    if (isBlocked(s, h) and !isEditStandard(Sink.attrOf(n, "standard") orelse "")) return false;
     if (Sink.attrOf(n, "enabled")) |e| if (std.mem.eql(u8, e, "false")) return false;
     return s.route(h, "click") != null or Sink.attrOf(n, "standard") != null;
 }
@@ -2691,7 +2863,8 @@ fn pathOf(s: *Sink, h: u32) std.ArrayList([2]u32) {
     while (cur != NONE and cur != 0) {
         const n = s.node(cur);
         out.append(gpa, .{ cur, n.gen }) catch oom();
-        cur = n.parent;
+        // A dialog or sheet is a window of its own.
+        cur = if (isModal(n)) NONE else n.parent;
     }
     return out;
 }
@@ -3714,6 +3887,7 @@ fn step(s: *Sink, w: []const []const u8) Bad!void {
             event = "toggle";
             data = toggled(s.node(l.h));
         }
+        try checkNotBlocked(s, l.h);
         try send(s, l.h, event, data);
     }
 }
@@ -3800,6 +3974,8 @@ fn roleTags(role: []const u8) ?[]const []const u8 {
     if (eq(u8, role, "list")) return &.{"list"};
     if (eq(u8, role, "listitem")) return &.{"row"};
     if (eq(u8, role, "window")) return &.{"window"};
+    if (eq(u8, role, "dialog")) return &.{"dialog"};
+    if (eq(u8, role, "sheet")) return &.{"sheet"};
     if (eq(u8, role, "menubar")) return &.{"menu-bar"};
     if (eq(u8, role, "menu")) return &.{ "menu", "context-menu" };
     if (eq(u8, role, "menuitem")) return &.{"menu-item"};
@@ -3857,6 +4033,7 @@ fn specMatch(s: *Sink, h: u32, l: Loc) bool {
 }
 
 fn specAll(s: *Sink, h: u32, l: Loc, out: *std.ArrayList(u32)) void {
+    if (isWaitingModal(s, h)) return;
     if (specMatch(s, h, l)) out.append(gpa, h) catch oom();
     if (hidesKids(s, h)) return;
     for (s.node(h).kids.items) |k| specAll(s, k, l, out);
@@ -4370,6 +4547,7 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         return;
     }
     // Actions: one event at the element.
+    try checkNotBlocked(s, h);
     s.resetCounts();
     if (eq(u8, verb, "click")) {
         // A click on a table row selects it; any other element gets the pointer's click (EV7).

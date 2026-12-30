@@ -409,9 +409,11 @@ extension Host {
         }
     }
 
-    /// A menu item is grey when it is not `enabled`, or has no `onclick` and no standard command.
+    /// A menu item is grey when it is not `enabled`, or has no `onclick` and no standard command,
+    /// or, but for the edit commands, while a dialog or sheet is in front of it.
     func menuItemEnabled(_ n: Node) -> Bool {
-        n.attrs["enabled"] != "false" && (n.listeners["click"] != nil || n.attrs["standard"] != nil)
+        if isBlocked(n) && !Menus.editStandards.contains(n.attrs["standard"] ?? "") { return false }
+        return n.attrs["enabled"] != "false" && (n.listeners["click"] != nil || n.attrs["standard"] != nil)
     }
 
     /// The user chose an item of the app. A focused text field takes its own edit commands;

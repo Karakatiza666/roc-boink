@@ -194,7 +194,8 @@ extension Host {
     func makeView(_ n: Node) {
         // `ui-hover` has no view: its child's stands in its place (Hover.swift). Nor has the
         // implicit `app` element, which holds the windows (Windows.swift).
-        guard n.view == nil, let name = n.name, name != "ui-hover", name != Host.appName, !Host.isMenuElement(n) else { return }
+        guard n.view == nil, let name = n.name, name != "ui-hover", name != Host.appName, !Host.isMenuElement(n),
+              !Host.isDialogPart(n) else { return }
         let view: NSView
         switch name {
         case "ui-hstack", "ui-vstack", "ui-form", "ui-row":
@@ -321,6 +322,13 @@ extension Host {
             view = Overlay()  // Drawing.swift
         case "ui-gpu-surface":
             view = GpuSurface(frame: .zero)  // GpuSurface.swift
+        case "ui-sheet":
+            // The sheet's root stack; its page and window come at its first sync (Dialogs.swift).
+            let stack = Stack()  // Frames.swift
+            stack.orientation = .vertical
+            stack.alignment = .leading
+            stack.spacing = 8
+            view = stack
         case "ui-window":
             // The window's root stack; its page and NSWindow come at the batch's end (Windows.swift).
             view = makeWindowStack()
@@ -367,6 +375,8 @@ extension Host {
     func applyAttr(_ n: Node, _ name: String, _ value: String?) {
         // The menu elements have no view: their menu reads them (Menus.swift).
         if Host.isMenuElement(n) { return }
+        // A dialog's parts have views only while its alert is up (Dialogs.swift).
+        if Host.isDialogPart(n) && n.view == nil { return }
         // What a menu button shows is the first item of its menu.
         if n.name == Host.menuButtonName, ["title", "icon", "title-display"].contains(name) {
             (n.view as? NSPopUpButton).flatMap { $0.menu as? NodeMenu }?.rebuild()
@@ -1022,6 +1032,7 @@ extension Host {
     func sync() {
         guard relayout || !dirty.isEmpty else { return }
         relayout = false
+        prepareModals()
         // Deepest first, so a stack is arranged after the stacks inside it
         // have decided whether they are framed and how big they are; one
         // that changes marks its parent, which a later round arranges.
@@ -1047,11 +1058,13 @@ extension Host {
         var unsettled: [Box] = []
         syncing = true
         defer { syncing = false }
-        // The implicit window while no `<window>` is mounted, else the page of each.
-        for page in pages.isEmpty ? [implicit!] : pages {
+        // The implicit window while no `<window>` is mounted, else the page of each, then the
+        // sheets'.
+        for page in (pages.isEmpty ? [implicit!] : pages) + sheetPages {
             let top = page.node ?? root
+            let isWindow = page.node?.name == Host.windowName
             let flexibleNow = layoutPass(top, &unsettled)
-            if page.node != nil && !page.opened { beginOpening(page) }
+            if isWindow && !page.opened { beginOpening(page) }
             if let content = page.window.contentView {
                 // Twice: the first pass gives wrapping labels their widths, and
                 // with them their heights (`Label`).
@@ -1063,7 +1076,7 @@ extension Host {
                 let fit = page.document.fittingSize
                 let current = content.frame.size
                 let size: NSSize
-                if page.node != nil {
+                if isWindow {
                     size = windowContentSize(page, fit: fit, keepHeight: flexibleNow && page.flexible)
                 } else {
                     let window = page.window
@@ -1075,8 +1088,9 @@ extension Host {
                 if size != current { page.window.setContentSize(size) }
             }
             page.flexible = flexibleNow
-            if page.node != nil && !page.opened { openWindow(page) }
+            if isWindow && !page.opened { openWindow(page) }
         }
+        presentModals()
         // The window now has room for each new scroll area's opening
         // height; from here on the window decides it.
         for box in unsettled {
@@ -1096,8 +1110,8 @@ extension Host {
             return true
         }
         var any = false
-        // A window's content is its own page's (`sync`).
-        for child in n.children where child.name != nil && child.name != Host.windowName {
+        // A window's and a sheet's content are their own pages' (`sync`).
+        for child in n.children where child.name != nil && child.name != Host.windowName && !Host.isModal(child) {
             if layoutPass(child, &unsettled) { any = true }
         }
         if let tabs = n.view as? TabsView { fitTabs(tabs, n) }
@@ -1118,8 +1132,9 @@ extension Host {
         attachContextMenus(owner)
         switch owner.view {
         case let stack as NSStackView:
-            // A window's root stack stretches its children across it, as the implicit window's.
-            arrange(stack, owner, fillAll: owner.name == Host.windowName)
+            // A window's or sheet's root stack stretches its children across it, as the
+            // implicit window's.
+            arrange(stack, owner, fillAll: owner.name == Host.windowName || owner.name == Host.sheetName)
         case let box as ScrollBox:
             arrange(box.stack, owner, fillAll: true)
         case let box as ListBox:

@@ -32,10 +32,12 @@ final class ContentView: NSView {
     // A spec run is driven by its steps alone (`move`, `hover`, `leave`),
     // never by wherever the person's pointer happens to be.
     private var live: Bool { !Host.scripted }
+    /// Hover is the main window's: the content of a sheet (Dialogs.swift) sends none.
+    private var main: Bool { window === host?.window }
 
-    override func mouseMoved(with event: NSEvent) { if live { host?.pointer(at: event.locationInWindow, time: event.timestamp) } }
-    override func mouseEntered(with event: NSEvent) { if live { host?.pointer(at: event.locationInWindow, time: event.timestamp) } }
-    override func mouseExited(with event: NSEvent) { if live { host?.pointerLeft() } }
+    override func mouseMoved(with event: NSEvent) { if live && main { host?.pointer(at: event.locationInWindow, time: event.timestamp) } }
+    override func mouseEntered(with event: NSEvent) { if live && main { host?.pointer(at: event.locationInWindow, time: event.timestamp) } }
+    override func mouseExited(with event: NSEvent) { if live && main { host?.pointerLeft() } }
 }
 
 extension Host {
@@ -97,6 +99,8 @@ extension Host {
         // A window and the implicit `app` element are no view of a stack (Windows.swift).
         if n.name == Host.windowName || n.name == Host.appName { return nil }
         if Host.isMenuElement(n) { return nil }
+        // Nor is a dialog or a sheet (Dialogs.swift).
+        if Host.isModal(n) { return nil }
         guard n.name == "ui-hover" else { return n }
         return n.children.lazy.filter { $0.name != nil }.compactMap(self.shownNode).first
     }

@@ -142,13 +142,14 @@ extension Host {
         return nodePath(of: node)
     }
 
-    /// The nodes from `node` up to the root, nearest first.
+    /// The nodes from `node` up to the root, nearest first. A dialog or sheet ends the path:
+    /// it is a window of its own.
     func nodePath(of node: Node?) -> [Node] {
         var path: [Node] = []
         var cursor = node
         while let n = cursor {
             path.append(n)
-            cursor = n.parent
+            cursor = Host.isModal(n) ? nil : n.parent
         }
         return path
     }

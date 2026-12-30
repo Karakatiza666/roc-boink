@@ -215,16 +215,24 @@ fn checkMods(sc: *const Schema, a: Allocator, src: []const u8, nodes: []const pa
 }
 
 /// The `nest` rules of the schema (content.zig `checkNesting`): each broken one is the error
-/// NESTING. All are reported, then the compile stops.
+/// NESTING, all reported, then the compile stops. A child count out of range is a warning.
 fn checkNesting(a: Allocator, src: []const u8, file: parse.File, opts: Options, diag: *Diag) E!void {
     var open_root = opts.route != null;
     for (file.scripts) |s| open_root = open_root or s.component;
     const problems = try contentm.checkNesting(a, opts.schema, src, file, opts.comps, open_root);
-    for (problems) |p| switch (diag.report(p.start, p.title, "{s}", .{p.message})) {
-        error.Reported => {},
-        else => |e| return e,
-    };
-    if (problems.len > 0) return error.Reported;
+    var failed = false;
+    for (problems) |p| {
+        if (std.mem.eql(u8, p.title, contentm.child_count_title)) {
+            try diag.warn(p.start, p.title, "{s}", .{p.message});
+            continue;
+        }
+        failed = true;
+        switch (diag.report(p.start, p.title, "{s}", .{p.message})) {
+            error.Reported => {},
+            else => |e| return e,
+        }
+    }
+    if (failed) return error.Reported;
 }
 
 /// NV1b: on a schema with `refused_attrs` (Blitz), each plain attribute of the listed element
@@ -20023,11 +20031,12 @@ fn compileOnce(a: Allocator, src0: []const u8, opts: Options, diag: *Diag) E!Out
 /// is a top-level element of `x` or a `<boink:...>` node; else the error ONE ROOT at it.
 fn checkTopLevel(sc: *const Schema, x: schemam.Roots, src: []const u8, nodes: []const *const parse.Node, diag: *Diag) E!void {
     // The message offers the top-level elements that take any child (a window), not those
-    // with a `kids` rule (a menu bar holds only menus).
+    // with a `kids` rule (a menu bar holds only menus) or a `not_within` rule (a sheet is
+    // on a window, not a place for the app's content).
     var holders: std.ArrayList([]const u8) = .empty;
     for (x.tags) |t| {
         const limited = for (sc.nest) |r| {
-            if (std.mem.eql(u8, r.tag, t) and r.kids != null) break true;
+            if (std.mem.eql(u8, r.tag, t) and (r.kids != null or r.not_within.len > 0)) break true;
         } else false;
         if (!limited) try holders.append(diag.gpa, t);
     }
@@ -22528,6 +22537,40 @@ test "nest: an element in the wrong place is NESTING, through blocks, snippets a
     };
 }
 
+test "MS-D1: macos dialog and sheet: the children and places of a dialog, no sheet in a sheet, the button count" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nModel : { b : Bool }\n</script>\n";
+    const Case = struct { body: []const u8, title: []const u8 = "", text: []const u8 = "", fails: bool = false };
+    for ([_]Case{
+        .{ .body = "<vstack><dialog title=\"T\" style={Warning} onclose={|_| b = Bool.False}><text>D</text><button role={Cancel}>No</button><button>Yes</button></dialog></vstack>" },
+        // A block can add a button, so one written button too few is not known.
+        .{ .body = "<dialog title=\"T\">{#if b}<button>A</button>{/if}</dialog>" },
+        .{ .body = "<dialog title=\"T\"></dialog>", .title = "CHILD COUNT", .text = "`<dialog>` with 0 `<button>` children:" },
+        .{ .body = "<dialog><button>1</button><button>2</button><button>3</button>{#if b}<button>4</button>{/if}<button>5</button></dialog>", .title = "CHILD COUNT", .text = "`<dialog>` with 4 `<button>` children:" },
+        .{ .body = "<dialog><vstack></vstack><button>A</button></dialog>", .title = "NESTING", .text = "`<vstack>` in `<dialog>`:", .fails = true },
+        .{ .body = "<sheet><vstack><sheet></sheet></vstack></sheet>", .title = "NESTING", .text = "`<sheet>` inside `<sheet>`:", .fails = true },
+        .{ .body = "<dialog width={Fixed(3)}><button>A</button></dialog>", .title = "REFUSED ATTRIBUTE", .text = "`<dialog width>`: a dialog is an NSAlert", .fails = true },
+        .{ .body = "<sheet onclick={|_| b = Bool.True}></sheet>", .title = "VALUE EVENT", .text = "`onclick` on a `<sheet>` is never sent", .fails = true },
+        .{ .body = "<dialog style=\"loud\"><button>A</button></dialog>", .title = "UNKNOWN VALUE", .fails = true },
+    }) |c| {
+        const src = try std.mem.concat(a, u8, &.{ head, c.body });
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        const got = compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &schemam.macos }, &d);
+        if (c.fails) try std.testing.expectError(error.Reported, got) else _ = try got;
+        if (c.title.len == 0) {
+            try std.testing.expectEqual(@as(usize, 0), d.items.items.len);
+            continue;
+        }
+        const m = d.items.items[0];
+        if (!std.mem.eql(u8, c.title, m.title) or !std.mem.startsWith(u8, m.body, c.text)) {
+            std.debug.print("{s}: got {s}: {s}\n", .{ c.body, m.title, m.body });
+            return error.TestUnexpectedResult;
+        }
+    }
+}
+
 test "targets (T6): a closed vocabulary; an unknown element, attribute or event is an error at its place" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -23098,7 +23141,7 @@ test "MS-W1: macos window: refused size attributes in any form, the top-level ro
         .{ .body = "<window width={Fixed(300)}></window>", .title = "REFUSED ATTRIBUTE", .text = "`<window width>`: a window is sized by `size`", .at = "width" },
         .{ .body = "<window height=\"fixed:3\"></window>", .title = "REFUSED ATTRIBUTE", .text = "`<window height>`: a window is sized by `size`", .at = "height" },
         .{ .body = "<window squeeze={Yield}></window>", .title = "REFUSED ATTRIBUTE", .text = "`<window squeeze>`: a window is not in a stack", .at = "squeeze" },
-        .{ .body = "<window></window><vstack></vstack>", .title = "ONE ROOT", .text = "The markup has several root nodes, and `<vstack>` is one of them. Only top-level elements (windows and menu bars) can be root nodes beside each other. Put it in `<window>`, or put all the nodes in one element.", .at = "vstack></vstack>" },
+        .{ .body = "<window></window><vstack></vstack>", .title = "ONE ROOT", .text = "The markup has several root nodes, and `<vstack>` is one of them. Only top-level elements (windows, menu bars, dialogs and sheets) can be root nodes beside each other. Put it in `<window>`, or put all the nodes in one element.", .at = "vstack></vstack>" },
         .{ .body = "{#if b}<window></window>{:else}<text>x</text>{/if}<window></window>", .title = "ONE ROOT", .text = "The markup has several root nodes, and `<text>` is one of them.", .at = "text>x" },
         .{ .body = "<window></window>\nloose", .title = "ONE ROOT", .text = "The markup has several root nodes, and text is one of them.", .at = "loose" },
         .{ .body = "<window><vstack><window></window></vstack></window>", .title = "NESTING", .text = "`<window>` in `<vstack>`: A window is a top-level element of the app, not a view in a window.", .at = "window></window></vstack>" },
