@@ -36,6 +36,11 @@
 ### Keys attributes
 
 - boink: a schema can mark an attribute as a shortcut (`check = .keys`). boink checks the text at compile time (error `KEYS`) and writes it for the host; `apple_word` is the macOS form (`mod+shift+k` is `shift+cmd+k`). No shipped element uses it yet. [Key syntax](site/content/boink/keys.md).
+### Fixed
+
+- A handler with a `ctx` that reads a value in a lambda, such as `ctx.run!(|io| save!(name, io))`, no longer captures the whole model in the task or reply. boink reads the value into a local first.
+- A record pun of a model name in a statement of a handler (`{ file, name }`) compiles.
+- `Io(Model)` in a route page or layout is a boink error that says what to write, not a type mismatch in the generated router.
 
 ### Core API: clipboard, camera and microphone, random bytes, digests
 
