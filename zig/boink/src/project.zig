@@ -120,6 +120,23 @@ pub fn appsProblem(a: std.mem.Allocator, apps: []const App) !?Problem {
     return null;
 }
 
+/// Whether the text of a `Build.roc` gives `apps` a list that is not empty: a line `apps: [x` out of
+/// a comment. A quick look, for the commands that find a project in the working directory; the
+/// plugin runner gives the list itself.
+pub fn namesApps(src: []const u8) bool {
+    var lines = std.mem.splitScalar(u8, src, '\n');
+    while (lines.next()) |l| {
+        const code = std.mem.trim(u8, l, " \t\r");
+        if (!std.mem.startsWith(u8, code, "apps")) continue;
+        const after = std.mem.trimStart(u8, code["apps".len..], " \t");
+        if (after.len == 0 or after[0] != ':') continue;
+        const value = std.mem.trimStart(u8, after[1..], " \t");
+        if (std.mem.startsWith(u8, value, "[]")) continue;
+        return true;
+    }
+    return false;
+}
+
 test "project: a server file is a Roc app inside the directory" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -191,4 +208,15 @@ test "project: the apps of a project together" {
     const p = (try appsProblem(a, &.{ at("a", "/"), .{ .path = "admin/app.roc", .base = "/admin", .has_server = true } })).?;
     try std.testing.expectEqualStrings("PROJECT SERVER", p.title);
     try std.testing.expect(std.mem.indexOf(u8, p.text, "`admin/app.roc`") != null);
+}
+
+test "project: namesApps finds a list of apps that is not empty" {
+    try std.testing.expect(namesApps("build = Build.{\n\tapps: [\"shop/app.roc\"],\n}\n"));
+    try std.testing.expect(namesApps("build = Build.{\n\tapps : [\n\t\t\"a/app.roc\",\n\t],\n}\n"));
+    for ([_][]const u8{
+        "build = Build.{ web: Web.site(\"dist\") }\n",
+        "build = Build.{\n\tapps: [],\n}\n",
+        "# apps: [\"a/app.roc\"]\n",
+        "\tappsx: [\"a\"]\n",
+    }) |src| try std.testing.expect(!namesApps(src));
 }

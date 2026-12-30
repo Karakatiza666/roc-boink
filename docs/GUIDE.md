@@ -38,6 +38,7 @@ The features of Boink beyond the first app, one section each: shared state, task
 - [Launch screen and icon of a phone app](#launch-screen-and-icon-of-a-phone-app)
 - [Run a web app in dev mode](#run-a-web-app-in-dev-mode)
 - [Run a full-stack app in dev mode](#run-a-full-stack-app-in-dev-mode)
+- [Many apps in one project](#many-apps-in-one-project)
 - [Run a DVUI app in dev mode](#run-a-dvui-app-in-dev-mode)
 - [Run a phone app in dev mode](#run-a-phone-app-in-dev-mode)
 - [Test an app](#test-an-app)
@@ -3310,6 +3311,65 @@ One round of a change: build the client, build the server, stop the old server (
 
 An HTML answer of the server gets the dev client before `</head>`. A compressed HTML answer gets no dev client: do not compress when `BOINK_DEV` is set. When `boink dev` ends, it stops the server.
 
+## Many apps in one project
+
+A project is one site with many bundles, each a web app under a base of its own (`/` for the shop, `/admin` for the admin pages). It is not many apps on one page. The project directory has a `Build.roc` with `apps`, and no `app.roc` of its own (an `app.roc` beside it can be one of the apps):
+
+```roc
+build : Build
+build = Build.{
+	apps: ["shop/app.roc", "admin/app.roc"],
+	server: Server.roc("server/main.roc").answers(Paths(["/api"])),
+	web: Web.site("dist"),
+}
+```
+
+```
+project/
+  Build.roc            apps, server, web (the site of all apps)
+  shared/main.roc      a local Boink package: components, Roc modules, CSS
+  shared/Card.boink
+  www/                 files at the root of the site (favicon, robots.txt)
+  shop/app.roc         base /
+  shop/routes/
+  admin/app.roc        base /admin
+  admin/Build.roc      Build.{ web: Web.site("dist").base("/admin") }
+  server/main.roc
+```
+
+| Rule | Detail |
+|---|---|
+| An app | A normal app directory with its own `routes/`, `www/` and optional `Build.roc` (plugins, npm, the base). It builds alone too: `boink build shop/app.roc` writes its own `Web.site` directory |
+| The base | From the app's own `Web.site(...).base(...)`. In a project the app's own site directory is not used: the app goes to `<project site>/<base>/` |
+| Bases | Each app has its own base. One app can be at `/`; no other base is inside the base of an app that is not at `/` (`/admin` and `/admin/x`): `PROJECT BASE` |
+| Apps | Each entry of `apps` is a web app with `Web.site`, a `.roc` app file inside the project and not in `.boink`: `PROJECT APP` otherwise |
+| Shared code | A local Boink package that each app header names (`shared: "../shared/main.roc"`) ([Share components in a package](#share-components-in-a-package)) |
+| Server and root `www/` | Only in the project `Build.roc`. An app `Build.roc` with `server` in a project is `PROJECT SERVER`. A `Paths` prefix of the server must not start with the `_boink` path of any base (`SERVER PATH`) |
+
+| Command in the project directory | What it does |
+|---|---|
+| `boink build` (or `boink build Build.roc`) | Builds each app in the order of `apps`, one at a time, and writes one site into the `Web.site` directory of the project: each app under its base, the project `www/` at the root. One line for each app (`app: admin/app.roc at /admin (index.html, 404.html)`), then the line of the site and its host configs. Then the server ([The site of a web build](#the-site-of-a-web-build)) |
+| `boink check` | Checks each app, then the server |
+| `boink build shop/app.roc` | One app alone, as before |
+| `boink dev`, `boink test` | Not for a project yet: give the file of one app (`boink dev admin/app.roc`) |
+
+The options of roc go to the build of each app. `--output`, `--headless` and `--export` are for one app, so a project refuses them (exit 2).
+
+The site of the project:
+
+| Path | What it is |
+|---|---|
+| `<base>/...` | The files of the app, as its own site has them: shells, `404.html`, `_boink/` (each app has its own boot, runtime and wasm), its `www/` |
+| `www/` of the project | At the root, as it is. Its `index.html` is a page like any other file (no app shell). A path that two writers have (an app's static route `/admin` and the app at `/admin`, or a project file and an app file) is `WEB CLASH` |
+| `404.html` | That of the app at `/`; your `www/404.html` when no app is at `/`; else a plain page of boink's |
+| `_redirects`, `_headers`, `staticwebapp.config.json`, `.nojekyll` | At the root only: the rules of each app, the longer bases first, so that a rule of the app at `/` never answers a URL of `/admin` that has a rule of its own. Azure gets one `404`, `/404.html`. The project's `www/hosts/` rules come first |
+| `.htaccess` | At the root, that of the app at `/` (or only the 404 page). The `.htaccess` of another app stays in the directory of its base: Apache reads the file of each directory |
+| `.boink/project/hosts/` | `vercel.json` and `firebase.json` with the rules of all apps; `nginx.conf` and `Caddyfile` with a block for each app below `/`, which has its own 404 page |
+
+The paths of the last build are in `.boink/project/site-manifest`. Each app keeps its own storage prefix (`<base>:`).
+
+Limit: Netlify and Cloudflare Pages apply a rule only where no file matches. A URL of `/admin` that no route of the admin app has (`/admin/nothing`) can get the rewrite of a route of the app at `/` whose first segment is a parameter (`[lang]/[page]` matches `/admin/nothing`), so the root app shows its not-found page with status 200. nginx and Caddy keep each base apart.
+
 ## Run a DVUI app in dev mode
 
 `boink dev` builds a DVUI app, opens its window, watches its files and sends each change to the running app. The header of `app.roc` names the release bundle of the platform, as `boink new --platform=dvui` writes it, so it needs only `roc` and `boink`. An app of a checkout of the repository (header `platforms/dvui/main.roc`) also runs, on Linux: boink builds the window host first ([docs/dvui](dvui/README.md#develop-with-boink-dev)).
@@ -3808,7 +3868,7 @@ An output path outside the app directory, the app directory itself, or inside `.
 
 ### The server and the apps of a project
 
-`Build.roc` can name a server program of the app (`server`, the module `plugin.Server`) and the app files of a project of many apps (`apps`). `boink dev` builds and runs the server ([Run a full-stack app in dev mode](#run-a-full-stack-app-in-dev-mode)), and `boink build` and `boink check` build and check it ([The site of a web build](#the-site-of-a-web-build)). No command builds the apps as one site yet.
+`Build.roc` can name a server program of the app (`server`, the module `plugin.Server`) and the app files of a project of many apps (`apps`). `boink dev` builds and runs the server ([Run a full-stack app in dev mode](#run-a-full-stack-app-in-dev-mode)), and `boink build` and `boink check` build and check it ([The site of a web build](#the-site-of-a-web-build)). `boink build` of a project writes its apps as one site ([Many apps in one project](#many-apps-in-one-project)).
 
 ```roc
 build : Build
@@ -3826,7 +3886,7 @@ build = Build.{
 | `.env([(name, value)])` | More environment variables of the server |
 | `.output(path)` | Where the server program is written, `"build/server"` by default. It is inside the app directory, not in `www`, `routes` or `.boink`, and does not cross the output of `Web` (`SERVER PATH`) |
 
-Each entry of `apps` is a Roc app file inside the directory of `Build.roc`, not in `.boink` (`PROJECT APP`).
+Each entry of `apps` is a Roc app file inside the directory of `Build.roc`, not in `.boink` (`PROJECT APP`). The other rules of a project: [Many apps in one project](#many-apps-in-one-project).
 
 ### The site of a web build
 

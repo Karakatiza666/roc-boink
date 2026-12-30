@@ -909,7 +909,7 @@ fn tellAt(a: std.mem.Allocator, err: *std.ArrayList(u8), what: What, at: usize, 
 
 /// The place of the field `name` (`server:`) of `Build.roc` for a message: the first line that
 /// starts with it or has it after a `{` or a `,`; else the line of `build =`, else the start.
-fn fieldAt(src: []const u8, name: []const u8) usize {
+pub fn fieldAt(src: []const u8, name: []const u8) usize {
     var at: usize = 0;
     var fallback: usize = 0;
     var lines = std.mem.splitScalar(u8, src, '\n');
