@@ -65,10 +65,12 @@ extension Host {
     func hear(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown else { return false }
         keysHeard += 1
+        keyTaken = false
         // The keys of a recovery sheet are its own (Command-D is Discard).
         if lostTexts.contains(where: { $0.window === event.window }) { return false }
         guard let word = Host.keyWord(of: event) else { return false }
-        return hearKey(word)
+        keyTaken = hearKey(word)
+        return keyTaken
     }
 
     /// The word of a key: each `shortcut` element that lists it gets `key` with the word, in

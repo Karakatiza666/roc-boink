@@ -126,6 +126,7 @@ app about
 app search
 app loads_box
 app fade
+app menus
 spec contacts search-select
 spec contacts scroll
 spec bulk bulk
@@ -193,10 +194,14 @@ spec sync exclusive-waiter
 spec sync query
 spec sync query-debounce
 spec nav history
+spec menus context
+spec menus keys
+spec menus menus
 timings
 edit todos
 edit-mutant todos
 menus counter
+menus menus
 ax all
 ax-mutant names
 window todos

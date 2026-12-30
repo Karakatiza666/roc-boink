@@ -197,6 +197,7 @@ extension Host {
             case .text: if child.text.isEmpty { continue } else { return nil }
             case .element: break
             }
+            if Host.isMenuElement(child) { continue }
             guard let shown = shownNode(child), let view = shown.view, !view.isHidden, !(view is Box), shown.name != "ui-spacer" else { return nil }
             // A child that discloses (MAA4a): NSStackView animates its hide, so it arranges.
             if AnimSpec.discloses(shown) { return nil }

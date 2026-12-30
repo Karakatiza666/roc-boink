@@ -96,9 +96,15 @@ extension Host {
     func shownNode(_ n: Node) -> Node? {
         // A window and the implicit `app` element are no view of a stack (Windows.swift).
         if n.name == Host.windowName || n.name == Host.appName { return nil }
+        if Host.isMenuElement(n) { return nil }
         guard n.name == "ui-hover" else { return n }
-        return n.children.first { $0.name != nil }.flatMap(shownNode)
+        return n.children.lazy.filter { $0.name != nil }.compactMap(self.shownNode).first
     }
 
     func shownView(_ n: Node) -> NSView? { shownNode(n)?.view }
+
+    /// The views of the element children of `n` that have one in its place.
+    func childViews(_ n: Node) -> [NSView] {
+        n.children.compactMap { $0.name == nil ? nil : shownView($0) }
+    }
 }

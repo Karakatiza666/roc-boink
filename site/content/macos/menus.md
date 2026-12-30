@@ -52,7 +52,7 @@ The example is `examples/macos/menus`.
 
 | Element | Attributes | Children | Meaning |
 |---|---|---|---|
-| `menu-bar` | none | `menu` | Menus of the app in the standard bar. It has no view. Put it in the content, or at the root of the template beside `<window>` elements. Several menu bars merge in the order of the tree. |
+| `menu-bar` | none | `menu` | Menus of the app in the standard bar. It has no view. Put it in the content, or at the root of the template beside `<window>` elements. Several menu bars merge in the order of the tree. A menu bar in a `<window>` counts only while that window is the key window. |
 | `menu` | `title` (text), `slot` (`Mac.MenuSlot`) | `menu-item`, `menu`, `divider` | With `slot`, its items go into that standard menu. Without `slot`, it is a new menu with `title`, between View and Window. In a menu, it is a submenu with `title`. |
 | `menu-item` | `keys`, `enabled`, `checked`, `icon`, `standard`, `aria-label` | text | One item. Its text, with holes, is its title. |
 | `divider` | none | none | In a menu, a separator line. |
@@ -99,6 +99,7 @@ An item with the matching `standard` value can have the keys of its own command:
 | Place | Meaning |
 |---|---|
 | A context menu or a menu button | The item does the standard command. It needs no `onclick`. |
+| The menu bar | The item takes the place of the standard item of that command, which is hidden. It has the key of the command when it has no `keys`. |
 | The menu bar, with an `onclick` | The app does the command when no focused text field takes it, for example Copy of a selected row. A focused text field keeps its own Cut, Copy, Paste, Undo and Redo. A `Settings` item adds Settings (Command-Comma) to the App menu. |
 
 ## Context menu

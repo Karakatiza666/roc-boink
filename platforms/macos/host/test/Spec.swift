@@ -59,7 +59,10 @@ extension StepRun {
     /// The macOS element tags of an accessibility role (the vocabulary of `packages/macos`).
     static func roleTags(_ role: String) -> [String]? {
         switch role {
-        case "button": return ["button", "file-button"]
+        case "button": return ["button", "file-button", "menu-button"]
+        case "menubar": return ["menu-bar"]
+        case "menu": return ["menu", "context-menu"]
+        case "menuitem": return ["menu-item"]
         case "checkbox": return ["checkbox"]
         case "textbox": return ["text-field", "text-area"]
         case "slider": return ["slider"]
@@ -184,6 +187,8 @@ extension StepRun {
         if let name = Host.accessibleName(n.attrs["aria-label"]) { return name }
         // A window's name is its title (NSWindow's AXTitle), not the text of its content.
         if n.name == Host.windowName { return n.attrs["title"] ?? "" }
+        // A menu's name is its title, a standard menu's the menu's.
+        if Host.holdsMenu(n) { return Host.menuTitle(n) }
         if StepRun.titledTags.contains(StepRun.tag(n)), let title = n.attrs["title"] { return title }
         var out = ""
         var gap = false
@@ -588,6 +593,15 @@ extension StepRun {
             }
             guard words.count == 3, words[0] == "expect", words[1] == "running", let want = UInt64(words[2]) else { throw Stop.bad }
             try expectNum("running tasks", Int(boink_engine_test_tasks()), want)
+            return
+        case "menu", "expect-menu-item":
+            try menuStep(w)
+            return
+        case "context-menu", "menu-button":
+            // `context-menu LOC "ITEM"...`, `menu-button LOC "ITEM"...`.
+            let (l, used) = try specLoc(rest)
+            probe.reset()
+            try chooseMenu(verb, at: try specOne(l), Array(rest[used...]))
             return
         case "expect-law":
             guard rest.isEmpty else { throw Stop.bad }
@@ -1116,10 +1130,17 @@ extension StepRun {
             throw fail("no key event for \(word)")
         }
         let seen = host.keysHeard
+        let chosen = Menus.chosen
         NSApp.sendEvent(event)
         if host.keysHeard == seen {
             fputs("boink-macos: the key monitor did not see \(word): the matcher gets it directly\n", __stderrp)
             _ = host.hear(event)
+        }
+        // The window of a driven run is not key, so AppKit may give the key to no menu: the
+        // bar gets it here, when no `shortcut` took it and no item of the app ran.
+        if Menus.barHasKeys && !host.keyTaken && Menus.chosen == chosen,
+            let menuEvent = StepRun.menuKeyEvent(word, windowNumber: host.window.windowNumber) {
+            _ = NSApp.mainMenu?.performKeyEquivalent(with: menuEvent)
         }
     }
 
