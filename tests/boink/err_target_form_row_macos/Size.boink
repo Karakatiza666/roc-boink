@@ -1,0 +1,8 @@
+<script lang="roc">
+Model : { level : I64 }
+</script>
+
+<!-- A form row has no view, so it has no size. -->
+<form-grid>
+	<form-row width={Fill}><text>a</text></form-row>
+</form-grid>

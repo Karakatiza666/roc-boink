@@ -4,6 +4,9 @@
 
 - New `<status-item>`: an item in the menu bar with a menu or a click, which keeps the app running with no window in sight. New `<dock-tile>`: the badge and progress bar of the Dock icon (`Mac.DockProgress`). Spec step `status-item`. A `<toolbar>` outside every window is now on the main window, not a host stop. Example: `examples/macos/stopwatch`. [Menu bar apps](site/content/macos/menu-bar-apps.md).
 
+### macOS: form grid
+
+- New `<form-grid>` with `<form-row>` children: the rows of a form in an NSGridView, with the labels trailing and the fields leading. A `<form-row>` outside a `<form-grid>` is a boink error. [Templates](site/content/macos/templates.md).
 ### macOS: keep running, hidden windows, reopen
 
 - A macOS app keeps running with no window in sight while a hidden `<window>` is mounted or the app has no Dock icon (`MacBundle.dock_icon(Bool.False)`, which now also removes the Dock icon while the app runs). `<boink:window event="reopen">` hears a click on the Dock icon. Spec steps `reopen` and `expect-running`. A quit that a sheet on a hidden window holds now shows that window. [Menu bar apps](site/content/macos/menu-bar-apps.md).

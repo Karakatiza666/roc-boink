@@ -2,6 +2,7 @@
 // The layouts whose children AppKit has no container for: `flow` (lines that wrap) and `grid`
 // (equal columns). `FlowLayout` says where each child goes, from the sizes of the children;
 // `FlowView` holds the children there with constraints, inside the Auto Layout of the window.
+// `form-grid` (upstream `Grid.swift`) is an NSGridView, `FormGridView`.
 
 import AppKit
 
@@ -218,9 +219,92 @@ final class FlowView: NSView {
     }
 }
 
+/// `ui-form-grid`: each `ui-form-row` is a row, its children the cells. The first column is
+/// trailing, the others leading. In a row with fewer cells than the grid has columns, the last
+/// cell takes the rest of the row.
+@MainActor
+final class FormGridView: NSGridView {
+    /// The views of each row, as the grid holds them.
+    private var held: [[NSView]] = []
+    var padding = NSEdgeInsets() { didSet { pad() } }
+
+    static func make() -> FormGridView {
+        let grid = FormGridView(frame: .zero)
+        grid.rowSpacing = 8
+        grid.columnSpacing = 8
+        grid.rowAlignment = .firstBaseline
+        return grid
+    }
+
+    /// Hold exactly `rows`. A row that stays is not taken out, so its cells keep the focus.
+    func hold(_ rows: [[NSView]]) {
+        let columns = rows.map(\.count).max() ?? 0
+        let old = held.flatMap { $0 }
+        // A merged cell cannot be split: with another number of columns every row is made again.
+        let remake = columns != numberOfColumns
+        for i in held.indices.reversed() where remake || !rows.contains(held[i]) {
+            removeRow(at: i)
+            held.remove(at: i)
+        }
+        let kept = rows.flatMap { $0 }
+        for view in old where !kept.contains(view) && view.superview === self { view.removeFromSuperview() }
+        while numberOfColumns > columns { removeColumn(at: numberOfColumns - 1) }
+        while numberOfColumns < columns { addColumn(with: []) }
+        for (i, row) in rows.enumerated() {
+            if i < held.count, held[i] == row { continue }
+            if let j = held.indices.first(where: { $0 > i && held[$0] == row }) {
+                moveRow(at: j, to: i)
+                held.insert(held.remove(at: j), at: i)
+                continue
+            }
+            let added = insertRow(at: i, with: row)
+            if !row.isEmpty, row.count < columns {
+                added.mergeCells(in: NSRange(location: row.count - 1, length: columns - row.count + 1))
+            }
+            held.insert(row, at: i)
+        }
+        for i in 0..<numberOfColumns { column(at: i).xPlacement = i == 0 ? .trailing : .leading }
+        pad()
+    }
+
+    /// NSGridView has no insets: the outer rows and columns take the padding.
+    private func pad() {
+        for i in 0..<numberOfColumns {
+            column(at: i).leadingPadding = i == 0 ? padding.left : 0
+            column(at: i).trailingPadding = i == numberOfColumns - 1 ? padding.right : 0
+        }
+        for i in 0..<numberOfRows {
+            row(at: i).topPadding = i == 0 ? padding.top : 0
+            row(at: i).bottomPadding = i == numberOfRows - 1 ? padding.bottom : 0
+        }
+    }
+}
+
 extension Host {
-    /// The attributes of a `flow` or `grid`. False for any other element or attribute.
+    static let formRowName = elementName("form-row")
+
+    /// Make `grid`'s rows and cells those of its node's rows. A cell with a filling `width`
+    /// is as wide as its column.
+    func arrangeFormGrid(_ grid: FormGridView, _ owner: Node) {
+        let rows = owner.children.filter { $0.name == Host.formRowName }
+            .map { row in row.children.compactMap { $0.name == nil ? nil : shownNode($0) } }
+        grid.hold(rows.map { $0.compactMap(\.view) })
+        for cell in rows.flatMap({ $0 }) {
+            guard let view = cell.view else { continue }
+            let width = cell.attrs["width"] ?? "auto"
+            grid.cell(for: view)?.xPlacement = Host.stretches(width) ? .fill : .inherited
+            // An editable field has no width of its own, so its column has none from it.
+            if (cell.control as? NSTextField)?.isEditable == true {
+                let wanted: CGFloat? = width == "auto" || Host.stretches(width) ? 200 : nil
+                setSize(view, "width-form", wanted, priority: .defaultLow)
+            }
+        }
+    }
+
+    /// The attributes of a `flow`, `grid` or `form-grid`. False for any other element or
+    /// attribute.
     func applyLayoutAttr(_ n: Node, _ name: String, _ value: String?) -> Bool {
+        if let grid = n.view as? FormGridView { return applyFormGridAttr(grid, name, value) }
         guard let flow = n.view as? FlowView else { return false }
         switch name {
         case "spacing":
@@ -242,6 +326,20 @@ extension Host {
             flow.rules.alignment = alignment
         case "columns":
             flow.rules.mode = Host.gridMode(value ?? "at-least:220")
+        default:
+            return false
+        }
+        return true
+    }
+
+    private func applyFormGridAttr(_ grid: FormGridView, _ name: String, _ value: String?) -> Bool {
+        switch name {
+        case "spacing":
+            let points = Host.points(value ?? "8", name)
+            grid.rowSpacing = points
+            grid.columnSpacing = points
+        case "padding":
+            grid.padding = Host.insets(value ?? "0 0 0 0")
         default:
             return false
         }

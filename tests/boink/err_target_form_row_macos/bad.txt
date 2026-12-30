@@ -1,0 +1,14 @@
+── ● NESTING ── Bad.boink:7:3
+
+7 | 	<form-row><text>a</text></form-row>
+    	 ^
+
+`<form-row>` in `<vstack>`: A form row is a row of a `<form-grid>`. It goes in `<form-grid>`.
+
+── ● NESTING ── Bad.boink:8:14
+
+8 | 	<form-grid><text>b</text></form-grid>
+    	            ^
+
+`<text>` in `<form-grid>`: Each child of a `<form-grid>` is a `<form-row>`. In `<form-grid>` go only `<form-row>`.
+

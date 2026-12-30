@@ -29,7 +29,7 @@ The root is one element, usually a stack. Then the app has one window, which tak
 
 | Group | Elements |
 |---|---|
-| Layout | `vstack`, `hstack`, `form`, `box`, `group-box`, `disclosure`, `tabs`, `tab`, `scroll`, `flow`, `grid`, `divider`, `spacer`, `overlay` |
+| Layout | `vstack`, `hstack`, `form`, `box`, `group-box`, `disclosure`, `tabs`, `tab`, `scroll`, `flow`, `grid`, `form-grid`, `form-row`, `divider`, `spacer`, `overlay` |
 | Lists | `list`, `row` |
 | Text and pictures | `text`, `image` (an SF Symbol), `asset-image` |
 | Controls | `button`, `link`, `text-field`, `text-area`, `search-field`, `combo-box`, `token-field`, `editable-text`, `checkbox`, `radio`, `switch`, `stepper`, `slider`, `dropdown`, `segmented`, `date-picker`, `time-picker`, `color-picker`, `meter`, `progress` |
@@ -270,6 +270,25 @@ A `flow` puts its children in a line, from the leading edge. When the width ends
 | `align` | `flow` | `Leading` (the default), `Center` or `Trailing`: where each line is. `Fill` is the same as `Leading` |
 
 A `flow` and a `grid` have no width of their own: they take the width of their stack. In a `box`, give the `box` a width.
+
+### Form grid
+
+```boink
+<form-grid>
+	<form-row><text>Name</text><text-field bind:value={name} /></form-row>
+	<form-row><text>Email</text><text-field bind:value={email} /></form-row>
+</form-grid>
+```
+
+A `form-grid` puts its rows in shared columns. Each `form-row` is one row, and its children are the cells. The first column (the labels) is aligned to the trailing edge, the other columns to the leading edge. The first baselines of a row line up.
+
+| Rule | Detail |
+|---|---|
+| `spacing` | Points between rows and between columns. The default is 8 |
+| `padding` | As on a stack |
+| A short row | If a row has fewer cells than the grid has columns, its last cell takes the rest of the row |
+| A text field | With `width` `Auto` or a fill, it is 200 points wide if the column gives no other width. A fill makes it as wide as the column |
+| `form-row` | It has no view, so it has no `width`, `height`, `squeeze` or `tooltip`. It goes only in a `form-grid` |
 
 ## Binds
 
