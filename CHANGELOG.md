@@ -44,6 +44,7 @@
 
 ### New
 
+- `boink test` runs the specs of the app after its `expect`s: each `specs/*.scm` of the app directory, on the native host (no browser). `(app "PATH")` in a spec is a path from the app directory, and a spec with no `(app ...)` tests the app under test. A golden `NAME.verdict` beside a spec is optional; `--bless` writes it. Also `--spec=GLOB`, `--no-specs`, `--specs-only` and `--host` (only `native` in this version). The native host runs on x86_64 Linux, for an app on the web platform of a Boink checkout. [GUIDE](docs/GUIDE.md#test-an-app)
 - `boink bundle app.roc`, on a Mac, builds an app of the macOS platform and writes it as `NAME.app`, with `Info.plist`, the icon, the assets, the GPU libraries of a GPU app and an ad-hoc signature, or your own with `--sign`. It does not notarize. Tested on Linux with stand-ins for `codesign`, `sips` and `iconutil`, and in CI on a Mac with the real tools. [GUIDE](docs/GUIDE.md#a-macos-app-bundle)
 - DVUI test scripts: `key NAME` on the headless host runs the `<boink:key>` shortcuts and `keydown` handlers, as in a window. Before, it knew only `key enter`, as a submit.
 - DVUI: `onrange` of a lazy list runs when the list is empty, with `start`, `end` and `len` of 0, as on the web and on Blitz.

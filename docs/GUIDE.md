@@ -37,6 +37,7 @@ The features of Boink beyond the first app, one section each: shared state, task
 - [Run a web app in dev mode](#run-a-web-app-in-dev-mode)
 - [Run a DVUI app in dev mode](#run-a-dvui-app-in-dev-mode)
 - [Run a phone app in dev mode](#run-a-phone-app-in-dev-mode)
+- [Test an app](#test-an-app)
 - [A macOS app bundle](#a-macos-app-bundle)
 - [An iOS app](#an-ios-app)
 - [Ship a phone app to a store](#ship-a-phone-app-to-a-store)
@@ -3180,6 +3181,75 @@ boink finds `adb` in `ANDROID_HOME/platform-tools`, else on the `PATH`. It runs 
 | More than one booted simulator | Give the UDID or the name with `--device=ID` |
 
 The simulator app has the bundle id `dev.boink.host`.
+
+## Test an app
+
+`boink test` runs the tests of an app in two parts:
+
+1. The `expect`s of the app, with `roc test`.
+2. Each spec in the `specs/` directory of the app, on one host. A spec is a `.scm` file: the steps of a user and the checks after them ([BOINK_SPECS](BOINK_SPECS.md)).
+
+```sh
+boink test                       # the expects, then the specs on the native host
+boink test --spec='counter*'     # only the specs whose file name matches
+boink test --specs-only --bless  # write the golden NAME.verdict beside each spec
+```
+
+| Option | Meaning |
+|---|---|
+| `--host=H` | The host of the specs. `native` (the default) runs the app on TestHost, with no browser. The other values of `boink dev --host` come in a later version |
+| `--spec=GLOB` | Only the specs whose file name matches. `*` is any text, `?` is one character |
+| `--no-specs` | Only the `expect`s |
+| `--specs-only` | Only the specs |
+| `--bless` | Write the golden of each spec from the lines of the run |
+| other options | Options of `roc test`, as `--roc=PATH` |
+
+| Exit code | Meaning |
+|---|---|
+| 0 | All `expect`s and all specs pass. 2 when `roc test` only warned |
+| 1 | An `expect` or a spec fails. A failed `roc test` stops the command before the specs |
+| 2 | A bad command line, a host that cannot run here, or no spec that matches `--spec` |
+
+A spec, `specs/counter.scm`, for the counter of `boink new`:
+
+```scheme
+(test "counter goes up and down"
+  (setup)
+  (steps
+    (click (role button :name "+"))
+    (click (role button :name "+"))
+    (expect-text (css "b") "2")
+    (click (role button :name "-"))
+    (expect-text (css "b") "1")))
+```
+
+```
+$ boink test
+specs (native): counter.scm  passed 5 of 5
+specs (native): 1 of 1 passed
+```
+
+### The rules of a spec in an app
+
+| Rule | Detail |
+|---|---|
+| The app | A spec with no `(app ...)` tests the app under test. `(app "PATH")` is a path from the app directory. `(app "dvui.roc" dvui)` and `(app "x.roc" macos)` are apps of other hosts, and the native host does not use them |
+| Goldens | Optional. When `NAME.verdict` is beside `NAME.scm`, the lines of the run must be equal to it (the reason after ` # ` and the `react` lines are not compared). Without a golden, the spec passes when all its steps pass |
+| A host golden | A host that refuses a step, or that has other steps in an `(only ...)` block, has its golden in `NAME.<host>.verdict`. `--bless` writes it there |
+| No silent skip | A host that cannot run a step of the spec gives one `error` line for the whole spec, and the spec fails (unless its golden holds that line). A spec whose `(hosts ...)` does not name the host gives one `skip` line and passes |
+
+### The native host
+
+| Item | Detail |
+|---|---|
+| Where it runs | x86_64 Linux |
+| Which apps | An app on the web platform of a Boink checkout (`platforms/web`). An app that names the release URL of the web platform cannot run its specs yet: use `--no-specs` |
+| What it needs | zig, to link the spec host: `ZIG`, else `tools/zig/zig` of the checkout, else `zig` on the `PATH` |
+| Its files | `.boink/test/native/` in the app directory: the host object and one program for each app |
+| Time limit | 60 s for each spec |
+| What it does not run | Real time (`wait`, `until`), layout and style checks, allocation counts, checks of a served page. Use `role`, `label` and `text` locators for specs that must run on all hosts |
+
+A handler that takes a `Ctx` cannot run in an `expect`: an `expect` is pure, and the handler is an effect. A spec on the native host runs it, with the effects recorded ([RECIPES 8](RECIPES.md#8-tests-testhost-and-specs)).
 
 ## A macOS app bundle
 
