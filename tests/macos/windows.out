@@ -1,0 +1,60 @@
+> start
+= TEMPLATE 1 PROTO 14 ATTRDEF 20 HANDLER 6 CLONE 1 TEXT 3 ATTR 14 PROP 2 | views 8 calls 20 blocks 1
+> dump
+(window
+  (window :title "Untitled" :subtitle "Saved" :size "480 320" :min-size "360 240" :max-size "1200 900" :position "centered" :remember "notes" :title-bar "transparent" :background "window-background" :state "normal" :edited "false"
+    (text-field :value "Untitled" :placeholder "Name" :aria-label "Name")
+    (text-area :value "" :aria-label "Note" :height "fill")
+    (hstack
+      (button :enabled "false" "Save")
+      (spacer)
+      (text :color "secondary-label" "Not the main window" ", " "normal"))
+    (text :color "secondary-label" "Close requests: " "0")))
+> fill text-field "Name" "Groceries"
+= ATTR 1 PROP 1 | views 0 calls 2 blocks 1
+> fill text-area "Milk, eggs"
+= ATTR 3 PROP 1 | views 0 calls 4 blocks 1
+> dump
+(window
+  (window :title "Groceries" :subtitle "Not saved" :size "480 320" :min-size "360 240" :max-size "1200 900" :position "centered" :remember "notes" :title-bar "transparent" :background "window-background" :state "normal" :edited "true"
+    (text-field :value "Groceries" :placeholder "Name" :aria-label "Name")
+    (text-area :value "Milk, eggs" :aria-label "Note" :height "fill")
+    (hstack
+      (button :enabled "true" "Save")
+      (spacer)
+      (text :color "secondary-label" "Not the main window" ", " "normal"))
+    (text :color "secondary-label" "Close requests: " "0")))
+> click button "Save"
+= ATTR 3 | views 0 calls 3 blocks 1
+> send activate window "true"
+= TEXT 1 | views 0 calls 1 blocks 1
+> send state window "zoomed"
+= TEXT 1 | views 0 calls 1 blocks 1
+> dump
+(window
+  (window :title "Groceries" :subtitle "Saved" :size "480 320" :min-size "360 240" :max-size "1200 900" :position "centered" :remember "notes" :title-bar "transparent" :background "window-background" :state "normal" :edited "false"
+    (text-field :value "Groceries" :placeholder "Name" :aria-label "Name")
+    (text-area :value "Milk, eggs" :aria-label "Note" :height "fill")
+    (hstack
+      (button :enabled "false" "Save")
+      (spacer)
+      (text :color "secondary-label" "Main window" ", " "zoomed"))
+    (text :color "secondary-label" "Close requests: " "0")))
+> send state window "minimized"
+= TEXT 1 | views 0 calls 1 blocks 1
+> send state window "normal"
+= TEXT 1 | views 0 calls 1 blocks 1
+> send activate window "false"
+= TEXT 1 | views 0 calls 1 blocks 1
+> send close window "close"
+= TEXT 1 | views 0 calls 1 blocks 1
+> dump
+(window
+  (window :title "Groceries" :subtitle "Saved" :size "480 320" :min-size "360 240" :max-size "1200 900" :position "centered" :remember "notes" :title-bar "transparent" :background "window-background" :state "normal" :edited "false"
+    (text-field :value "Groceries" :placeholder "Name" :aria-label "Name")
+    (text-area :value "Milk, eggs" :aria-label "Note" :height "fill")
+    (hstack
+      (button :enabled "false" "Save")
+      (spacer)
+      (text :color "secondary-label" "Not the main window" ", " "normal"))
+    (text :color "secondary-label" "Close requests: " "1")))

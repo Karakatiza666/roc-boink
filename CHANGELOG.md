@@ -57,6 +57,7 @@
 ### macOS
 
 - The IO pool of the DVUI host (files, picked-file reads, digests and copies, child processes), its completion queue and the shared part of its OS layer are now the host library `hostlib/io` (module `hostio`), so that the macOS engine can use them. No change for apps. `zig build hostio-test` runs their tests.
+- The `<window>` element: an app with a `<window>` has that window in place of the implicit one, with `title`, `subtitle`, `size`, `min-size`, `max-size`, `position`, `remember`, `resizable`, `title-bar`, `background`, `state`, `visible` and `edited`, and the events `onclose`, `onactivate` and `onstate` (new types `Mac.Size`, `Mac.WindowPosition`, `Mac.TitleBar`, `Mac.WindowState`, `Mac.CloseReason`). One window at a time for now. A template can have several windows at its root (boink: schema field `roots`, docs/BOINK_SCHEMA.md 31). [Windows](site/content/macos/windows.md).
 - `platforms/macos/UPSTREAM.md` names a second upstream commit, roc-native-macos `0039172` (release 0.1.0, 2026-12-28) beside `1b4142f`; a taken file's header may name either, and `scripts/macos-upstream-check.sh` fails on any other commit.
 ### Added
 

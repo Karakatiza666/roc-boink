@@ -76,6 +76,7 @@ extension StepRun {
         case "separator": return ["divider"]
         case "list": return ["list"]
         case "listitem": return ["row"]
+        case "window": return ["window"]
         default: return nil
         }
     }
@@ -172,6 +173,8 @@ extension StepRun {
     /// tag of `axTags` the spec reads the element instead.
     func accessibleName(_ n: Node) -> String {
         if let name = Host.accessibleName(n.attrs["aria-label"]) { return name }
+        // A window's name is its title (NSWindow's AXTitle), not the text of its content.
+        if n.name == Host.windowName { return n.attrs["title"] ?? "" }
         var out = ""
         var gap = false
         textWords(n, &out, &gap)

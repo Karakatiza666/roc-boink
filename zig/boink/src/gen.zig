@@ -224,7 +224,7 @@ fn refusedAttrsIn(sc: *const Schema, src: []const u8, nodes: []const parse.Node,
                     };
                     const num = std.fmt.parseInt(u32, std.mem.trim(u8, text, " \t\r\n"), 10) catch continue;
                     if (num <= over) continue;
-                } else if (r.tag.len != 1) switch (at.value) {
+                } else if (r.tag.len != 1 and !r.any_value) switch (at.value) {
                     .none, .text => {},
                     .expr, .mixed => continue,
                 };
@@ -19536,9 +19536,13 @@ fn compileOnce(a: Allocator, src0: []const u8, opts: Options, diag: *Diag) E!Out
         if (n.* == .snippet) continue;
         try roots.append(a, n);
     }
-    if (roots.items.len != 1) return diag.report(if (roots.items.len > 1) nodeStart(roots.items[1].*) else 0, "ONE ROOT", "The markup must have one root element (version 1).", .{});
-    const root_nodes = try a.alloc(parse.Node, 1);
-    root_nodes[0] = roots.items[0].*;
+    // Several roots: the top-level elements of an app template (`roots`, docs/BOINK_SCHEMA.md
+    // 31), lowered as the children of the implicit root element.
+    const top = if (roots.items.len > 1 and !g.component and opts.route == null) opts.schema.roots else null;
+    if (roots.items.len == 0 or (roots.items.len > 1 and top == null)) return diag.report(if (roots.items.len > 1) nodeStart(roots.items[1].*) else 0, "ONE ROOT", "The markup must have one root element (version 1).", .{});
+    if (top) |x| try checkTopLevel(x, src, roots.items, diag);
+    const root_nodes = try a.alloc(parse.Node, roots.items.len);
+    for (roots.items, root_nodes) |r, *n| n.* = r.*;
     g.tree = file.nodes;
     if (diag.tail.items.len > 0 and opts.explain != .none) {
         var ups: parse.Parser = .{ .src = src0, .gpa = a, .diag = diag, .schema = opts.schema };
@@ -19561,6 +19565,9 @@ fn compileOnce(a: Allocator, src0: []const u8, opts: Options, diag: *Diag) E!Out
         try g.srBody(b, true, false);
         try g.srRootFns(0);
         break :blk try a.dupe(VNode, &.{g.sr_bodies.items[b].tree});
+    } else if (top) |x| blk: {
+        const kids = try g.lower(root_nodes, false);
+        break :blk try a.dupe(VNode, &.{.{ .el = .{ .tag = x.tag, .attrs = &.{}, .kids = kids } }});
     } else blk: {
         const nodes = try g.lower(root_nodes, false);
         // A template of head tags or a static title only, in a build that leaves them out: an
@@ -19597,6 +19604,48 @@ fn compileOnce(a: Allocator, src0: []const u8, opts: Options, diag: *Diag) E!Out
     var out = try g.emit(root, file.scripts, infos.items);
     out.route = route_fns;
     return out;
+}
+
+/// The several root nodes of an app template: each element among them, seen through blocks,
+/// is a top-level element of `x` or a `<boink:...>` node; else the error ONE ROOT at it.
+fn checkTopLevel(x: schemam.Roots, src: []const u8, nodes: []const *const parse.Node, diag: *Diag) E!void {
+    for (nodes) |n| try topLevelIn(x, src, n, diag);
+}
+
+/// `` `<a>` ``, `` `<a>` or `<b>` ``, `` `<a>`, `<b>` or `<c>` ``.
+fn tagChoice(a: Allocator, tags: []const []const u8) E![]const u8 {
+    var o: std.ArrayList(u8) = .empty;
+    for (tags, 0..) |t, k| try o.print(a, "{s}`<{s}>`", .{ if (k == 0) "" else if (k + 1 == tags.len) " or " else ", ", t });
+    return o.items;
+}
+
+fn topLevelIn(x: schemam.Roots, src: []const u8, n: *const parse.Node, diag: *Diag) E!void {
+    switch (n.*) {
+        .element => |el| {
+            const tag = el.tag.text(src);
+            if (std.mem.startsWith(u8, tag, "boink:") or inList(x.tags, tag)) return;
+            return diag.report(el.tag.start, "ONE ROOT", "The markup has several root nodes, and `<{s}>` is one of them. {s} Put it in {s}, or put all the nodes in one element.", .{ tag, x.doc, try tagChoice(diag.gpa, x.tags) });
+        },
+        .text => |t| if (!Gen.isWs(t.text(src))) return diag.report(t.start + @as(u32, @intCast(t.text(src).len - std.mem.trimStart(u8, t.text(src), " \t\r\n").len)), "ONE ROOT", "The markup has several root nodes, and text is one of them. {s}", .{x.doc}),
+        .expr => |e| return diag.report(e.span.start, "ONE ROOT", "The markup has several root nodes, and a text hole is one of them. {s}", .{x.doc}),
+        .if_ => |b| {
+            for (b.arms) |arm| for (arm.body) |*k| try topLevelIn(x, src, k, diag);
+            if (b.else_) |e| for (e) |*k| try topLevelIn(x, src, k, diag);
+        },
+        .each => |b| {
+            for (b.body) |*k| try topLevelIn(x, src, k, diag);
+            if (b.else_) |e| for (e) |*k| try topLevelIn(x, src, k, diag);
+        },
+        .key => |b| for (b.body) |*k| try topLevelIn(x, src, k, diag),
+        .match_ => |b| for (b.cases) |cs| for (cs.body) |*k| try topLevelIn(x, src, k, diag),
+        .await_ => |b| {
+            for (b.pending) |*k| try topLevelIn(x, src, k, diag);
+            if (b.then_) |pt| for (pt.body) |*k| try topLevelIn(x, src, k, diag);
+            if (b.catch_) |pt| for (pt.body) |*k| try topLevelIn(x, src, k, diag);
+        },
+        .snippet, .const_ => {},
+        .render => return diag.report(nodeStart(n.*), "ONE ROOT", "The markup has several root nodes, and a `{{@render}}` is one of them. {s}", .{x.doc}),
+    }
 }
 
 /// The browser's version of a template: no content in the static elements and the merged cases.
@@ -22352,6 +22401,56 @@ test "targets (T11): macos; an item of an each in a list is one element; typed e
     var dw: Diag = .{ .gpa = a, .file = "M.boink", .src = word };
     try std.testing.expectError(error.Reported, compile(a, word, .{ .file = "M.boink", .module = "M", .schema = &schemam.macos }, &dw));
     try std.testing.expectEqualStrings("UNKNOWN VALUE", dw.items.items[0].title);
+}
+
+test "MS-W1: macos window: refused size attributes in any form, the top-level roots in the implicit `app`, typed attributes and events" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nModel : { docs : List({ id : U64, t : Str }), b : Bool, w : U32 }\n</script>\n";
+    const bad = [_]struct { body: []const u8, title: []const u8, text: []const u8, at: []const u8 }{
+        .{ .body = "<window width={Fixed(300)}></window>", .title = "REFUSED ATTRIBUTE", .text = "`<window width>`: a window is sized by `size`", .at = "width" },
+        .{ .body = "<window height=\"fixed:3\"></window>", .title = "REFUSED ATTRIBUTE", .text = "`<window height>`: a window is sized by `size`", .at = "height" },
+        .{ .body = "<window squeeze={Yield}></window>", .title = "REFUSED ATTRIBUTE", .text = "`<window squeeze>`: a window is not in a stack", .at = "squeeze" },
+        .{ .body = "<window></window><vstack></vstack>", .title = "ONE ROOT", .text = "The markup has several root nodes, and `<vstack>` is one of them. Only top-level elements (windows) can be root nodes beside each other. Put it in `<window>`, or put all the nodes in one element.", .at = "vstack></vstack>" },
+        .{ .body = "{#if b}<window></window>{:else}<text>x</text>{/if}<window></window>", .title = "ONE ROOT", .text = "The markup has several root nodes, and `<text>` is one of them.", .at = "text>x" },
+        .{ .body = "<window></window>\nloose", .title = "ONE ROOT", .text = "The markup has several root nodes, and text is one of them.", .at = "loose" },
+        .{ .body = "<window><vstack><window></window></vstack></window>", .title = "NESTING", .text = "`<window>` in `<vstack>`: A window is a top-level element of the app, not a view in a window.", .at = "window></window></vstack>" },
+        .{ .body = "<window onclick={|_| b = Bool.True}></window>", .title = "VALUE EVENT", .text = "`onclick` on a `<window>` is never sent", .at = "onclick" },
+    };
+    for (bad) |c| {
+        const src = try std.mem.concat(a, u8, &.{ head, c.body });
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        try std.testing.expectError(error.Reported, compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &schemam.macos }, &d));
+        const m = d.items.items[0];
+        if (!std.mem.eql(u8, c.title, m.title) or !std.mem.startsWith(u8, m.body, c.text)) {
+            std.debug.print("{s}: got {s}: {s}\n", .{ c.body, m.title, m.body });
+            return error.TestUnexpectedResult;
+        }
+        try std.testing.expectEqual(std.mem.indexOf(u8, src, c.at).?, m.pos);
+    }
+    // Several top-level roots, through blocks and beside a `<boink:...>` node, are the children
+    // of one `app` node; one window alone is the root as it is.
+    const many = head ++ "{#each docs as x (x.id)}<window title={x.t}></window>{/each}\n{#if b}<window title=\"Settings\"></window>{/if}\n<boink:title>T</boink:title>";
+    var dm: Diag = .{ .gpa = a, .file = "M.boink", .src = many };
+    const out = try compile(a, many, .{ .file = "M.boink", .module = "M", .schema = &schemam.macos }, &dm);
+    try std.testing.expect(std.mem.indexOf(u8, out.roc, "\"app\"") != null);
+    const one = head ++ "<window title=\"Notes\" subtitle=\"All\" size={{ width: 520, height: w }} min-size={{ width: 360, height: 240 }} position={At({ x: 10, y: 20 })} remember=\"main\"\n" ++
+        " resizable={b} title-bar={OverContent} background={WindowBackground} state={Zoomed} visible={b} edited={b}\n" ++
+        " onclose={|why| b = why == Quit} onactivate={|on| b = on} onstate={|st| b = st == FullScreen}><text>x</text></window>";
+    var d1: Diag = .{ .gpa = a, .file = "M.boink", .src = one };
+    const out1 = try compile(a, one, .{ .file = "M.boink", .module = "M", .schema = &schemam.macos }, &d1);
+    try std.testing.expect(std.mem.indexOf(u8, out1.roc, "\"app\"") == null);
+    for ([_][]const u8{ "Mac.size_word({ width: 520, height: w })", "Mac.window_position_word(At({ x: 10, y: 20 }))", "Mac.title_bar_word(OverContent)", "Mac.window_state_word(Zoomed)", "Mac.close_reason(", "Mac.window_state(", "== \"true\"" }) |n|
+        if (std.mem.indexOf(u8, out1.roc, n) == null) {
+            std.debug.print("missing {s} in:\n{s}\n", .{ n, out1.roc });
+            return error.TestUnexpectedResult;
+        };
+    // A component keeps one root.
+    const comp = "<script lang=\"roc\" component>\n</script>\n<window></window><window></window>";
+    var dc: Diag = .{ .gpa = a, .file = "C.boink", .src = comp };
+    try std.testing.expectError(error.Reported, compile(a, comp, .{ .file = "C.boink", .module = "C", .schema = &schemam.macos }, &dc));
+    try std.testing.expectEqualStrings("ONE ROOT", dc.items.items[0].title);
 }
 
 test "IT1: an each over a Dict, a Set, a range or a call makes its list from the source; a List field keeps its accessor; a pattern binds its names" {

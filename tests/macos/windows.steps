@@ -1,0 +1,21 @@
+# examples/macos/windows on the Linux test host (zig build macos-linux-test; the step verbs:
+# platforms/macos/engine/linux_host.zig): one `<window>` with its attributes in the tree, and the
+# events a window sends (`onactivate`, `onstate`, `onclose`) as the Swift host sends them. At the
+# start the window hears its opening state (`normal`) once, in the step of the start.
+start
+dump
+# The name is the window's title; the text makes the window edited.
+fill text-field "Name" "Groceries"
+fill text-area "Milk, eggs"
+dump
+click button "Save"
+# The window becomes the main window, the user zooms it, then minimizes it and opens it again.
+send activate window "true"
+send state window "zoomed"
+dump
+send state window "minimized"
+send state window "normal"
+send activate window "false"
+# A close request: the app counts it and keeps the window.
+send close window "close"
+dump
