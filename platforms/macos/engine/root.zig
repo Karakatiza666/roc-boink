@@ -39,6 +39,7 @@ const storage_sync = @import("storage_sync.zig");
 const workers = @import("workers.zig");
 const jobs = @import("jobs");
 const dev = @import("dev.zig");
+pub const grants = @import("grants.zig");
 const guard = tasks.guard;
 
 comptime {
@@ -347,6 +348,20 @@ export fn roc_log(s: abi.RocStr) callconv(.c) void {
     const b = bytesOf(&s);
     boink_host_log(0, b.ptr, b.len);
     s.decref(&HOST);
+}
+export fn roc_grants(text: abi.RocStr) callconv(.c) void {
+    grants.set(bytesOf(&text));
+    text.decref(&HOST);
+}
+export fn boink_engine_element_refused(name: [*]const u8, len: usize) callconv(.c) u32 {
+    return @intFromBool(grants.elementRefused(name[0..len]));
+}
+export fn boink_engine_redirect_allowed(url: [*]const u8, len: usize) callconv(.c) u32 {
+    return @intFromBool(grants.redirectAllowed(url[0..len]));
+}
+export fn boink_engine_granted_origins(len: *usize) callconv(.c) [*]const u8 {
+    len.* = grants.origins().len;
+    return grants.origins().ptr;
 }
 export fn roc_edit(op: abi.RocStr, nums: abi.RocStr) callconv(.c) void {
     A.addEdit(bytesOf(&op), bytesOf(&nums));
@@ -681,6 +696,7 @@ export fn boink_engine_deinit() callconv(.c) void {
     if (frames_on) frames.stop();
     tasks.deinit();
     A.deinit();
+    grants.reset();
     RENDER_OUT.deinit(heap);
     RENDER_OUT = .empty;
 }

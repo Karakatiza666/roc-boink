@@ -368,6 +368,15 @@ void boink_engine_dev_save(const uint8_t *where, size_t where_len);
 const uint8_t *boink_engine_dev_place(size_t *len);
 const uint8_t *boink_engine_dev_error(size_t *len);
 
+/* The app's grants (core App.grants). An app without them is refused nothing.
+ * boink_engine_element_refused: 1 when element NAME (the schema's name) takes files and the
+ * grants do not allow them: stop the app at its mount. boink_engine_redirect_allowed: 1 when a
+ * redirect may go to URL (any thread). boink_engine_granted_origins: the granted HTTP origins,
+ * a line SCHEME://HOST:PORT each, valid until the next start. */
+uint32_t boink_engine_element_refused(const uint8_t *name, size_t len);
+uint32_t boink_engine_redirect_allowed(const uint8_t *url, size_t len);
+const uint8_t *boink_engine_granted_origins(size_t *len);
+
 /* Unmount and drop every Roc value the engine holds. The last call. */
 void boink_engine_deinit(void);
 

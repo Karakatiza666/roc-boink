@@ -1,0 +1,36 @@
+<script lang="roc">
+import core.Ctx
+import core.Http
+import core.Io
+import core.Writer
+
+# The grants of the app (`App.grants`, core `Grant`) on the macOS platform: the app may reach
+# one origin and pick files. A fetch of another origin fails with `not granted: Grant.http`
+# and never reaches the host. `nofiles.roc` is the same app without `Grant.files`: it stops at
+# the mount of the file button.
+Model : { got : Str }
+
+fetch! : Str, Io({}), Writer(Str) => Try({}, [Canceled])
+fetch! = |url, io, w| {
+	got = match Http.get(url).send!(io, Http.as_text) {
+		Ok(text) => "got ${text}"
+		Err(HttpErr(Network(why))) => why
+		Err(HttpErr(_)) => "no response"
+		Err(Canceled) => return Err(Canceled)
+	}
+	w.write!(|_| got)
+	Ok({})
+}
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { got: "nothing" }
+</script>
+
+<vstack spacing={12} padding={All(20)}>
+	<text>{got}</text>
+	<hstack spacing={8}>
+		<button onclick={|_, ctx| ctx.at(got).run!(|io, w| fetch!("https://api.example.com/items", io, w))}>Granted</button>
+		<button onclick={|_, ctx| ctx.at(got).run!(|io, w| fetch!("https://other.example.com/items", io, w))}>Refused</button>
+	</hstack>
+	<file-button onfiles={|_| got = "picked"}>Pick a file</file-button>
+</vstack>
