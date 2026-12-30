@@ -3,6 +3,9 @@
 ### Core API: region formats
 
 - New core `Region`: the formats that the user set on the system (kind 200). `Region.current!` reads them, and `integer`, `number`, `percent`, `bytes`, `date`, `time` and `local` format in pure Roc, so a view, a job and an `expect` can use them. `Region.default` has the ISO forms. No host reports a region yet (later steps), so `current!` gives `Region.default`.
+### Core API: Files
+
+- New core `Files`: folders (`pick_folder!`, `list!`, `file_in!`, `folder_in!`, `write_in!`, `delete_in!`, `make_folder_in!`), access over launches (`remember!`, `recall!`, `forget!`), app files (`make!`), `reveal!`, `preview!` and `open!` (kinds 183 to 185 and 190 to 198), and the data of a paste (`Files.pasted`). A path that could leave its folder is `Denied`. Every host answers `NotHere` until its engine has these calls (later steps). [Folders and files](site/content/boink/files.md).
 
 ### Core API: grants
 
