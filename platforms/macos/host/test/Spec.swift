@@ -359,7 +359,7 @@ extension StepRun {
         if quitState == "done" { throw fail("the app has ended") }
         if quitState == "waiting" { throw fail("a quit is under way") }
         probe.reset()
-        host.takeQuitReply = { [weak self] done in self?.quitState = done ? "done" : "canceled" }
+        takeQuitReply()
         if host.lostTextsKeepApp() {
             quitState = "canceled"
             return
@@ -370,6 +370,10 @@ extension StepRun {
         case .terminateCancel: quitState = "canceled"
         default: settleSheets()
         }
+    }
+
+    private func takeQuitReply() {
+        host.takeQuitReply = { [weak self] done in self?.quitState = done ? "done" : "canceled" }
     }
 
     /// `answer-question "Discard"` or `"Cancel"`: a button of the sheet "Discard unsaved changes?".
@@ -385,7 +389,8 @@ extension StepRun {
     /// `<window>` ends the app.
     private func appEnded() {
         closeHeld = false
-        quitState = "done"
+        takeQuitReply()
+        quitState = host.waitsForWork() ? "waiting" : "done"
     }
 
     /// Passes of the run loop until the Discard sheet is on the screen, or no sheet is open and
@@ -428,6 +433,7 @@ extension StepRun {
         if head == "region" { try regionEvent(data) }
         if head == "notification-click" { clickEvent(data) }
         if head == "notification-permission" { try permissionEvent(data) }
+        if head == "quit" { try quitStep() }
     }
 
     /// `host-event "paste-text" "TEXT"` (`"paste-text N"`: TEXT N times) and `host-event
@@ -811,8 +817,11 @@ extension StepRun {
             return
         case "expect-quit":
             guard rest.count == 1 else { throw Stop.bad }
-            // A quit that waited for a sheet goes on in a later turn.
-            if quitState == "waiting" { settleSheets() }
+            // A quit that waited for a sheet or for work goes on in a later turn.
+            if quitState == "waiting" {
+                host.finishing?.check()
+                settleSheets()
+            }
             if quitState != rest[0] { throw fail("the quit is \(quitState)") }
             return
         case "reopen":

@@ -118,6 +118,29 @@ port = Worker.open_with!(io, { memory_mib: 256 }, cache, [])?
 
 The heap takes memory in parts of 64 KiB, so a small limit counts at least 64 KiB for each kind of block that the job uses. Fork lanes use the shared heap, so the chunks of a fork do not count toward the limit of their service.
 
+## Finish on quit
+
+A quit stops the workers. `on_quit: Finish` in the spec makes the quit wait for the job. Both `core.Worker` and `pf.Worker` have it.
+
+```roc
+result = Worker.ask!(io, { name: "index", on_quit: Finish }, build_index, documents)
+```
+
+| State at the quit | What happens |
+|---|---|
+| No `Finish` work | The app ends at once |
+| A `Finish` job waits or runs | The app ends when the job ends. A canceled job with `on_cancel: Finish` counts too |
+| A service opened with `on_quit: Finish` | The app ends when the service is closed. Give the spec to `Worker.open_with!`, `stream!` or `fold_file!` |
+| The work takes more than 2 s | An alert "Finishing work" shows a "Quit Now" button. The app stays usable |
+
+The windows ask about unsaved changes first. When the job ends, its task continues until its next wait. The quit does not wait for that next wait, such as a file write after the job. `boink dev` does not wait when it replaces the app.
+
+| Platform | `on_quit: Finish` |
+|---|---|
+| macOS | the quit waits |
+| Web | no effect (a page cannot hold its unload) |
+| iOS, Android, DVUI, Blitz | no effect |
+
 ## Limits of `pf.Worker`
 
 - The function is pure, so it cannot call effects or read the model. Give it what it needs as the input.

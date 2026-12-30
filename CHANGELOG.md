@@ -3,6 +3,9 @@
 ### macOS: entitlements of the hardened runtime
 
 - `boink bundle --sign=IDENTITY` without `sandbox` signs an app that has `Grant.microphone` or `Grant.camera` with the entitlement of the device. Before, the hardened runtime blocked the capture. [Bundle](site/content/macos/bundle.md).
+### macOS: finish work on quit
+
+- New `on_quit ?: [Stop, Finish]` in `core.Worker.Spec` and the macOS `pf.Worker.Spec`. With `Finish`, a quit on macOS waits until the job ends or the service closes, and shows "Finishing work" with "Quit Now" after 2 s. The other platforms do not read it. The text of kinds 140 and 150 is now `NAME\tTIMEOUT_MS\tON_CANCEL\tMEMORY_MIB\tON_QUIT\tMARK`. Example: `examples/macos/workers` (specs/quit_finish.scm). [Workers](site/content/macos/workers.md).
 
 ### macOS: drag reorder of list rows
 

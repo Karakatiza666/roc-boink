@@ -1,7 +1,8 @@
 // From roc-native-macos 1b4142f6f5ceea9915662bfb3568bdb12b0230c9, UPL 1.0 (see platforms/macos/LICENSE-UPL)
 // The application: one engine instance (A1) in the implicit window or in the app's `<window>`
 // elements (Windows.swift), the standard menu bar (Menus.swift), the windows sized again
-// when their screens change (A2), and a quit that asks the edited windows first (MS-L1).
+// when their screens change (A2), and a quit that asks the edited windows first (MS-L1) and
+// then waits for the `on_quit: Finish` work (`FinishingWork`).
 //
 // Changed from upstream host/App.swift: no Reload (decision O6: no Command-R reload), no
 // `ROC_APPEARANCE` (step M20), no spec run (step M3), no benchmark (step M17); the engine
@@ -164,6 +165,61 @@ extension AppDelegate {
         guard let host else { return .terminateNow }
         if host.lostTextsKeepApp() { return .terminateCancel }
         return host.quitAsked()
+    }
+}
+
+// MARK: - Finish on quit (design 0010 mac-services 3.11)
+
+/// A quit that waits for the `on_quit: Finish` work (`boink_engine_quit_work`). It polls the
+/// count, shows the alert "Finishing work" after 2 s, and calls `done` once: when the count
+/// is 0, or at Quit Now.
+final class FinishingWork: NSObject {
+    private static let alertDelay: TimeInterval = 2
+    private let started = Date()
+    private var timer: Timer?
+    private var alert: NSAlert?
+    private var done: (() -> Void)?
+
+    init(done: @escaping () -> Void) {
+        self.done = done
+        super.init()
+        // `.common`: AppKit waits for the answer to `terminateLater` in the modal panel mode.
+        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in self?.check() }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    func check() {
+        if boink_engine_quit_work() == 0 {
+            finish()
+        } else if alert == nil, -started.timeIntervalSinceNow >= FinishingWork.alertDelay {
+            showAlert()
+        }
+    }
+
+    /// Modeless: the app and its windows go on while the work runs.
+    private func showAlert() {
+        let alert = NSAlert()
+        alert.messageText = "Finishing work"
+        alert.informativeText = "The app quits when the work is done."
+        let button = alert.addButton(withTitle: "Quit Now")
+        // A Return that the user types in the app must not quit it.
+        button.keyEquivalent = ""
+        button.target = self
+        button.action = #selector(finish)
+        alert.layout()
+        (alert.window as? NSPanel)?.worksWhenModal = true
+        alert.window.center()
+        alert.window.makeKeyAndOrderFront(nil)
+        self.alert = alert
+    }
+
+    @objc private func finish() {
+        guard let done else { return }
+        self.done = nil
+        timer?.invalidate()
+        alert?.window.orderOut(nil)
+        done()
     }
 }
 

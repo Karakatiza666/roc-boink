@@ -241,7 +241,9 @@ uint32_t boink_engine_nav_back(void);
  * after each turn that can change the answer, until it gives DONE or CANCEL; `index` of CANCEL
  * is the window that holds the quit.
  * boink_engine_keep_running (mac-shell 3.10): 1 when the app stays with no window in sight:
- * a window is HIDDEN, `status_items` is above 0, or `dock_icon` is 0. */
+ * a window is HIDDEN, `status_items` is above 0, or `dock_icon` is 0.
+ * boink_engine_quit_work: the worker jobs and services with `on_quit: Finish` that are not done
+ * (mac-services 3.11). After DONE, the host waits until it is 0 before the app ends. */
 #define BOINK_WIN_ONCLOSE 1u   /* the window has an `onclose` handler */
 #define BOINK_WIN_EDITED 2u    /* its `edited` is true */
 #define BOINK_WIN_MAIN 4u      /* the main window: the first `<window>`, else the implicit one */
@@ -262,6 +264,7 @@ uint32_t boink_engine_leave_guards(void);
 uint32_t boink_engine_close_action(uint32_t window, uint32_t guards);
 uint32_t boink_engine_quit_step(const uint32_t *windows, size_t n, uint32_t guards, uint32_t *index);
 uint32_t boink_engine_keep_running(const uint32_t *windows, size_t n, uint32_t status_items, uint32_t dock_icon);
+uint32_t boink_engine_quit_work(void);
 
 /* What the app asked of the host in the turn that just ran; call until it returns 0 (read
  * only; main thread, outside the engine). 1, 2 or 3: a navigation (push, replace, pop) from

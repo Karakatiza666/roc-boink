@@ -420,6 +420,10 @@ final class Host: NSObject, NSTextFieldDelegate {
     /// discarded the changes of a closed window, so the quit that follows holds nothing.
     var question: DiscardQuestion?
     var quitMarks: [ObjectIdentifier: UInt32]?
+    /// The quit that waits for `on_quit: Finish` work (App.swift), and whether a quit must not
+    /// wait for it.
+    var finishing: FinishingWork?
+    var quitWithoutWork = false
     var leavingFree = false
     /// Upstream hook for benchmark counters; always nil here (see `appkitCount`).
     let bench: Bench? = nil

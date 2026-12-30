@@ -293,6 +293,8 @@ const Port = struct {
     id: u32,
     thread: u32,
     pending: std.ArrayList(Origin) = .empty,
+    /// `ON_QUIT` is `Finish`: the port holds a quit while it is open (`quitWork`).
+    holds_quit: bool = false,
     /// The start was answered.
     open: bool = false,
     told: bool = false,
@@ -334,6 +336,8 @@ const Job = struct {
     asker: u64,
     name: []u8,
     finish: bool,
+    /// `ON_QUIT` is `Finish` (`quitWork`).
+    holds_quit: bool = false,
     /// Clock ns; 0: none.
     deadline: u64,
     /// Unused: the message is in its ticket until a thread takes it.
@@ -575,14 +579,15 @@ pub fn setLimit(n: u32) void {
 
 // ---------------------------------------------------------------- kinds 140 to 142
 
-/// Kind 140 from task `asker`: `spec` is `NAME\tTIMEOUT_MS\tON_CANCEL\tMEMORY_MIB[\t...]`, `input`
-/// the bytes (copied). The job's id.
+/// Kind 140 from task `asker`: `spec` is `NAME\tTIMEOUT_MS\tON_CANCEL\tMEMORY_MIB\tON_QUIT[\t...]`,
+/// `input` the bytes (copied). The job's id.
 pub fn submit(asker: u64, spec: []const u8, input: []const u8) u64 {
     var it = std.mem.splitScalar(u8, spec, '\t');
     const name = it.next() orelse "";
     const timeout = std.fmt.parseInt(u64, it.next() orelse "0", 10) catch 0;
     const finish = std.mem.eql(u8, it.next() orelse "0", "1");
     const memory = memoryOf(it.next() orelse "0");
+    const holds_quit = std.mem.eql(u8, it.next() orelse "0", "1");
     const msg = gpa().alloc(u8, name.len + 1 + input.len) catch oom();
     @memcpy(msg[0..name.len], name);
     msg[name.len] = 0;
@@ -594,6 +599,7 @@ pub fn submit(asker: u64, spec: []const u8, input: []const u8) u64 {
         .asker = asker,
         .name = gpa().dupe(u8, name) catch oom(),
         .finish = finish,
+        .holds_quit = holds_quit,
         .deadline = if (timeout == 0) 0 else cfg.clock() +| timeout *| std.time.ns_per_ms,
         .msg = msg,
     };
@@ -773,8 +779,8 @@ pub fn close(id: u64) void {
     if (services_()) |s| s.close(id);
 }
 
-/// Kind 150 from task `asker`: `text` is `NAME\tTIMEOUT_MS\tON_CANCEL\tMEMORY_MIB[\t...]` (only
-/// the name and the memory count), `input` the start bytes (copied). The id of the job that
+/// Kind 150 from task `asker`: `text` is `NAME\tTIMEOUT_MS\tON_CANCEL\tMEMORY_MIB\tON_QUIT[\t...]`
+/// (the timeout and `ON_CANCEL` do not count), `input` the start bytes (copied). The id of the job that
 /// answers it: 200 with `num` the port, 11 why the start failed. Only when `servicesOn`.
 fn openService(asker: u64, text: []const u8, input: []const u8) u64 {
     port_serial += 1;
@@ -784,6 +790,7 @@ fn openService(asker: u64, text: []const u8, input: []const u8) u64 {
     _ = it.next();
     _ = it.next();
     const memory = memoryOf(it.next() orelse "0");
+    const holds_quit = std.mem.eql(u8, it.next() orelse "0", "1");
     const msg = gpa().alloc(u8, name.len + 1 + input.len) catch oom();
     @memcpy(msg[0..name.len], name);
     msg[name.len] = 0;
@@ -795,7 +802,7 @@ fn openService(asker: u64, text: []const u8, input: []const u8) u64 {
         return j.id;
     };
     const p = gpa().create(Port) catch oom();
-    p.* = .{ .id = port_serial, .thread = t };
+    p.* = .{ .id = port_serial, .thread = t, .holds_quit = holds_quit };
     p.pending.append(gpa(), .{ .job = j.id }) catch oom();
     ports.append(gpa(), p) catch oom();
     trace("service {d} {s}: opening", .{ p.id, name });
@@ -1289,6 +1296,15 @@ fn waitingPorts() bool {
 pub fn inFlight() bool {
     for (jobs.items) |j| if (j.state != .done) return true;
     return waitingPorts();
+}
+
+/// The work with `on_quit: Finish` that a quit waits for: jobs with no answer yet (also a
+/// canceled one that finishes), and open ports.
+pub fn quitWork() u32 {
+    var n: u32 = 0;
+    for (jobs.items) |j| n += @intFromBool(j.holds_quit and j.state != .done);
+    for (ports.items) |p| n += @intFromBool(p.holds_quit);
+    return n;
 }
 
 /// Threads and jobs now, for tests: the pool, the stopped threads not ended, queued, running.
@@ -2644,6 +2660,46 @@ test "services: a kept state, answers in order, behind once, refused after close
     deinit();
     down = true;
     try testing.expectEqual(@as(u32, 2), test_drops.load(.seq_cst));
+}
+
+test "quit work: Finish jobs with no answer and Finish ports count, the others do not" {
+    if (builtin.os.tag != .linux and !builtin.os.tag.isDarwin() and !is_windows) return error.SkipZigTest;
+    testServices();
+    defer {
+        deinit();
+        test_events.clearAndFree(testing.allocator);
+    }
+    setLimit(1);
+    const stop = submit(1, "sum\t0\t0\t0\t0", "3");
+    try testing.expectEqual(@as(u32, 0), quitWork());
+    // Queued, then answered: the answer that is not read yet holds no quit.
+    const done = submit(1, "sum\t0\t0\t0\t1", "3");
+    try testing.expectEqual(@as(u32, 1), quitWork());
+    try drain();
+    try testing.expectEqual(@as(u32, 0), quitWork());
+    release(stop);
+    release(done);
+
+    // A canceled job that finishes counts until it ends.
+    test_now = 0;
+    const spins = submit(2, "spin\t1000\t1\t0\t1", "");
+    os.sleepNs(20 * std.time.ns_per_ms);
+    cancel(spins);
+    try testing.expectEqual(@as(u32, 1), quitWork());
+    test_now = 1000 * std.time.ns_per_ms;
+    expire(test_now);
+    try testing.expectEqual(@as(u32, 0), quitWork());
+    try drain();
+
+    // A port counts from its open to its close.
+    const plain_port = try opened("add\t0\t0\t0\t0", "");
+    try testing.expectEqual(@as(u32, 0), quitWork());
+    const port = try opened("add\t0\t0\t0\t1", "");
+    try testing.expectEqual(@as(u32, 1), quitWork());
+    close(port);
+    try testing.expectEqual(@as(u32, 0), quitWork());
+    close(plain_port);
+    try drain();
 }
 
 threadlocal var test_roc: [2]usize = .{ 0, 0 };
