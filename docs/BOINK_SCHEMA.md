@@ -1703,3 +1703,31 @@ The check reads the template as follows.
 
 A parent that is not known breaks no `parents` or `kids` rule. Only the root nodes of a component are checked at its use: a `not_within` rule does not see an element deeper in a component.
 
+## 31. Shortcut attributes: schema fields `check` and `keys_form` of `typed` (MS-K1)
+
+A `typed` entry with `check = .keys` makes its attribute one shortcut in the grammar of `zig/boink/src/shortcut.zig` ([Key syntax](../site/content/boink/keys.md)). The entry's `value` and `words` do not apply. No element of a shipped schema has such an entry yet: macOS menu items will. The tests of gen.zig use a copy of the macOS schema with two test elements.
+
+| `keys_form` | Output for `Mod+Shift+K` | For |
+|---|---|---|
+| `canonical` (default) | `mod+shift+k` | a host that reads the grammar itself |
+| `apple_word` | `shift+cmd+k` | the macOS host: the words of `Shortcuts.swift` and `Mac.key_word` |
+
+`apple_word` rules:
+
+| Topic | Rule |
+|---|---|
+| Modifiers | Order `ctrl`, `option`, `shift`, `cmd`. `mod` and `cmd` are `cmd`; `alt` is `option` |
+| Keys with another word | `enter` is `return`, `backspace` is `delete`, `delete` is `forward-delete`, `page_up` is `page-up`, `page_down` is `page-down`, `bracket_left` is `bracket-left`, `bracket_right` is `bracket-right` |
+| `insert` | A Mac keyboard has no such key: error `KEYS` |
+| Words that the host does not read yet | `semicolon`, `quote`, `backquote`, `backslash`, `bracket-left`, `bracket-right`: `Shortcuts.swift` and `Mac.Key` do not have them. The host of the menu items must turn them into key equivalents |
+
+The error `KEYS` is at the attribute:
+
+| When |
+|---|
+| The text is not a shortcut: an unknown name, a repeated modifier, no key, two keys, `mod` with `ctrl` or `cmd` |
+| The form has no word for the key |
+| The text is a list (`mod+k, mod+p`) |
+| The value is an expression or a text with holes |
+
+`<boink:key>` does not use this field. Its errors stay under the title `SUBSCRIPTION`.

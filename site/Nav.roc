@@ -37,8 +37,8 @@ Nav :: {}.{
 		{ slug: "web", name: "Web", covers: "WASM apps, server rendering and static hosting.", without: [] },
 		{ slug: "blitz", name: "Blitz", covers: "HTML and CSS views in native windows.", without: [] },
 		{ slug: "dvui", name: "DVUI", covers: "GPU-drawn desktop apps with native widgets.", without: ["boink/style"] },
-		{ slug: "macos", name: "MacOS", covers: "Native AppKit apps written as templates.", without: ["boink/class", "boink/style", "boink/boink-window", "boink/boink-frame", "boink/boink-leave", "boink/games"] },
-		{ slug: "mobile", name: "Mobile", covers: "Android and iOS apps with native elements.", without: ["boink/class", "boink/style", "boink/boink-window", "boink/boink-frame", "boink/games"] },
+		{ slug: "macos", name: "MacOS", covers: "Native AppKit apps written as templates.", without: ["boink/class", "boink/style", "boink/boink-window", "boink/boink-frame", "boink/boink-leave", "boink/games", "boink/keys"] },
+		{ slug: "mobile", name: "Mobile", covers: "Android and iOS apps with native elements.", without: ["boink/class", "boink/style", "boink/boink-window", "boink/boink-frame", "boink/games", "boink/keys"] },
 	]
 
 	## The sections of the docs with the pages of all platforms, in the order of the sidebar. A reader
@@ -95,6 +95,7 @@ Nav :: {}.{
 				("boink/const", "{@const ...}"),
 				("boink/bind", "bind:"),
 				("boink/events", "on events"),
+				("boink/keys", "Key syntax"),
 				("boink/transition", "transition:"),
 				("boink/in-out", "in: and out:"),
 				("boink/animate", "animate:"),

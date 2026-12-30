@@ -822,6 +822,7 @@ fn checkWord(sc: *const Schema, a: Allocator, src: []const u8, el: *const parse.
     if (scopem.isComponentTag(tag) or std.mem.startsWith(u8, tag, "boink:")) return;
     const name = plainName(sc, at, src);
     const t = sc.typedOf(tag, name) orelse return;
+    if (t.check == .keys) return checkKeys(a, src, tag, t, at, diag);
     // FM3: a typed attribute with no static form (`aria-invalid` takes a `Bool`).
     if (!t.static) switch (at.value) {
         .expr => return,
@@ -852,6 +853,44 @@ fn checkWord(sc: *const Schema, a: Allocator, src: []const u8, el: *const parse.
     const hint = try didYouMean(a, t.words, word, "", "");
     const tail = if (hint.len > 0) hint else try std.fmt.allocPrint(a, " The values are {s}.", .{try schemam.listText(a, t.words, "", "")});
     return diag.report(pos, "UNKNOWN VALUE", "`{s}=\"{s}\"`: the {s} target has no `{s}` value `{s}`.{s}{s}", .{ at.name.text(src), word, sc.name, name, word, tail, if (std.mem.eql(u8, t.value, "boink_str({value})")) "" else try std.fmt.allocPrint(a, " Or a typed value in braces: `{s}={{...}}` ({s}).", .{ at.name.text(src), t.doc }) });
+}
+
+/// The value of a `keys` attribute (`Typed.check`) is one shortcut as static text.
+fn checkKeys(a: Allocator, src: []const u8, tag: []const u8, t: *const schemam.Typed, at: parse.Attr, diag: *Diag) E!void {
+    const name = at.name.text(src);
+    const text = switch (at.value) {
+        .none => "",
+        .text => |x| try decode(a, x.text(src)),
+        .expr, .mixed => return diag.report(at.name.start, "KEYS", "`{s}` of `<{s}>` is static text: `{s}=\"mod+k\"`.", .{ name, tag, name }),
+    };
+    const list = switch (try shortcutm.parseList(a, text)) {
+        .ok => |list| list,
+        .problem => |p| return failChord(a, name, tag, text, t.keys_form, p.why, at.name.start, diag),
+    };
+    if (list.len > 1) return diag.report(at.name.start, "KEYS", "`{s}=\"{s}\"` of `<{s}>` is a list: it takes one shortcut.", .{ name, text, tag });
+    if (try keysText(a, t.keys_form, list[0]) == null)
+        return failChord(a, name, tag, text, t.keys_form, .{ .unknown_key = list[0].key_word }, at.name.start, diag);
+}
+
+fn failChord(a: Allocator, name: []const u8, tag: []const u8, text: []const u8, form: schemam.KeysForm, why: shortcutm.Problem, pos: u32, diag: *Diag) E {
+    var keys: std.ArrayList([]const u8) = .empty;
+    for (std.enums.values(shortcutm.Key)) |k| {
+        const probe: shortcutm.Shortcut = .{ .mods = .empty, .key = k, .key_word = @tagName(k) };
+        if (try keysText(a, form, probe) != null) try keys.append(a, @tagName(k));
+    }
+    const hint = if (why == .unknown_key)
+        try std.fmt.allocPrint(a, "The keys are {s}.", .{try schemam.listText(a, keys.items, "", "")})
+    else
+        "Write the modifiers `mod`, `ctrl`, `cmd`, `alt` and `shift`, each one time, then one key, with `+` between (`mod+k`, `mod+shift+s`, `escape`, `page_down`).";
+    return diag.report(pos, "KEYS", "`{s}=\"{s}\"` of `<{s}>` is not a shortcut: {s}. {s}", .{ name, text, tag, try why.describe(a), hint });
+}
+
+/// The shortcut as the host of `form` reads it; null: it has no such key.
+fn keysText(a: Allocator, form: schemam.KeysForm, x: shortcutm.Shortcut) Allocator.Error!?[]const u8 {
+    return switch (form) {
+        .canonical => try x.canonical(a),
+        .apple_word => try x.appleWord(a),
+    };
 }
 
 /// Digits, with an optional `.` part (`std.fmt.parseFloat` adds some KB to boink).
@@ -15091,7 +15130,7 @@ pub const Gen = struct {
                     };
                     switch (at.value) {
                         .none => try out.append(g.a, .{ .static = .{ .name = name, .lit = "\"\"" } }),
-                        .text => |t| try out.append(g.a, .{ .static = .{ .name = name, .lit = try g.strLit(try decode(g.a, t.text(g.src))) } }),
+                        .text => |t| try out.append(g.a, .{ .static = .{ .name = name, .lit = try g.strLit(try g.staticText(tag, plainName(sc, at.*, g.src), try decode(g.a, t.text(g.src)))) } }),
                         .expr => |e| {
                             // A `bind:` entry reads it as `{attr}` (16.9): not a DOM attribute.
                             if (try g.bindReads(el, name)) continue;
@@ -15149,6 +15188,14 @@ pub const Gen = struct {
             }
         }
         return out.toOwnedSlice(g.a);
+    }
+
+    /// The static text of `name` on `tag` as the host reads it: a `keys` attribute in its
+    /// form. `checkKeys` refused each text that is no shortcut.
+    fn staticText(g: *Gen, tag: []const u8, name: []const u8, text: []const u8) E![]const u8 {
+        const t = g.opts.schema.typedOf(tag, name) orelse return text;
+        if (t.check != .keys) return text;
+        return (try keysText(g.a, t.keys_form, shortcutm.parse(text).ok)).?;
     }
 
     /// The value `name={e}` of the custom element `el`: the hole `.name`, whose text the runtime
@@ -25332,4 +25379,62 @@ test "static text kept out of Roc: what is a part, what stays, the rows of a tab
     }
     try std.testing.expectEqual(code[0], code[1]);
     try std.testing.expect(code[0] != code[2]);
+}
+
+/// The macOS schema with two elements that take `keys`, one in each form. No element of a
+/// shipped schema has `.check = .keys` yet (menu items will).
+const keys_fixture: schemam.Schema = blk: {
+    var s = schemam.macos;
+    s.elements = s.elements ++ &[_]schemam.Element{ .{ .name = "menu-item", .attrs = &.{"keys"} }, .{ .name = "chord", .attrs = &.{"keys"} } };
+    s.typed = &[_]schemam.Typed{
+        .{ .name = "keys", .tag = "menu-item", .check = .keys, .keys_form = .apple_word },
+        .{ .name = "keys", .tag = "chord", .check = .keys },
+    } ++ s.typed;
+    break :blk s;
+};
+
+test "keys attribute: a shortcut is written in the form of the schema entry" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src = "<script lang=\"roc\">\nModel : { s : Str }\n</script>\n<vstack><menu-item keys=\"Mod+Shift+K\">A</menu-item><menu-item keys=\" alt+PageUp \">B</menu-item><chord keys=\"Shift+MOD+Enter\">C</chord></vstack>";
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+    const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &keys_fixture }, &d);
+    for ([_][]const u8{ "shift+cmd+k", "option+page-up", "mod+shift+enter" }) |w| {
+        const quoted = try std.fmt.allocPrint(a, "\"{s}\"", .{w});
+        if (std.mem.indexOf(u8, out.roc, quoted) == null) {
+            std.debug.print("missing: {s} in\n{s}\n", .{ quoted, out.roc });
+            return error.TestUnexpectedResult;
+        }
+    }
+}
+
+test "keys attribute: what is not one shortcut in static text is the error KEYS" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const Case = struct { attr: []const u8, text: []const u8 };
+    const cases = [_]Case{
+        .{ .attr = "keys=\"mod+esc\"", .text = "`keys=\"mod+esc\"` of `<menu-item>` is not a shortcut: `esc` is no key. The keys are `a`, `b`, " },
+        .{ .attr = "keys=\"hyper+s\"", .text = "`hyper` is no modifier. Write the modifiers" },
+        .{ .attr = "keys=\"mod+ctrl+k\"", .text = "`mod` with `ctrl` is one key two times" },
+        .{ .attr = "keys=\"\"", .text = "it has no key" },
+        .{ .attr = "keys", .text = "it has no key" },
+        .{ .attr = "keys=\"mod+insert\"", .text = "`insert` is no key" },
+        .{ .attr = "keys=\"mod+k, mod+p\"", .text = "`keys=\"mod+k, mod+p\"` of `<menu-item>` is a list: it takes one shortcut." },
+        .{ .attr = "keys={s}", .text = "`keys` of `<menu-item>` is static text: `keys=\"mod+k\"`." },
+        .{ .attr = "keys=\"mod+{s}\"", .text = "is static text" },
+    };
+    for (cases) |c| {
+        const src = try std.mem.concat(a, u8, &.{ "<script lang=\"roc\">\nModel : { s : Str }\n</script>\n<menu-item ", c.attr, ">A</menu-item>" });
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        try std.testing.expectError(error.Reported, compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &keys_fixture }, &d));
+        try std.testing.expectEqualStrings("KEYS", d.items.items[0].title);
+        if (std.mem.indexOf(u8, d.items.items[0].body, c.text) == null) {
+            std.debug.print("{s}: wanted `{s}` in `{s}`\n", .{ c.attr, c.text, d.items.items[0].body });
+            return error.TestUnexpectedResult;
+        }
+        // The keys that the form has no word for are not offered.
+        try std.testing.expect(std.mem.indexOf(u8, d.items.items[0].body, "`insert`, ") == null);
+    }
 }

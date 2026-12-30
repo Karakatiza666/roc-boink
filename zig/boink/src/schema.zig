@@ -490,8 +490,17 @@ pub const Typed = struct {
     /// false: a static value is refused (FM3: the ARIA states that take a `Bool` in braces,
     /// so `aria-invalid="false"` cannot be written as a string).
     static: bool = true,
+    /// `keys`: the value is one shortcut of shortcut.zig, written as static text (`keys="mod+k"`);
+    /// boink checks it (error KEYS) and writes it as `keys_form` says. `value` and `words` do
+    /// not apply.
+    check: enum { any, keys } = .any,
+    keys_form: KeysForm = .canonical,
     doc: []const u8 = "",
 };
+
+/// How a shortcut of a `keys` attribute is written for the host. `canonical`: `mod+shift+k`.
+/// `apple_word`: the words of the macOS host, `shift+cmd+k`.
+pub const KeysForm = enum { canonical, apple_word };
 
 /// `row` children of a `parent` element go in a `group` element, as the builder does it
 /// (HTML: `View.el` puts the `tr` runs of a `table` in a `tbody`); the op spec does the same.

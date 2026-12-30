@@ -50,11 +50,50 @@ pub const Shortcut = struct {
         return out.items;
     }
 
+    /// The word of the macOS host (`keyWord` of platforms/macos/host/Shortcuts.swift): the
+    /// modifiers in the order `ctrl`, `option`, `shift`, `cmd`, then the key. `mod` is
+    /// Command there. Null: a Mac keyboard has no such key.
+    pub fn appleWord(x: Shortcut, a: Allocator) Allocator.Error!?[]const u8 {
+        const key_word = appleKeyWord(x.key) orelse return null;
+        var held: std.EnumSet(AppleModifier) = .empty;
+        var it = x.mods.iterator();
+        while (it.next()) |m| held.insert(switch (m) {
+            .mod, .cmd => .cmd,
+            .ctrl => .ctrl,
+            .alt => .option,
+            .shift => .shift,
+        });
+        var out: std.ArrayList(u8) = .empty;
+        var words = held.iterator();
+        while (words.next()) |m| try out.print(a, "{s}+", .{@tagName(m)});
+        try out.appendSlice(a, key_word);
+        return out.items;
+    }
+
     /// The canonical form: the modifiers in the order of `Modifier`, all in lower case.
     pub fn canonical(x: Shortcut, a: Allocator) Allocator.Error![]const u8 {
         return x.write(a, std.enums.values(Modifier), @tagName(x.key));
     }
 };
+
+/// The modifiers of the macOS host, in the order of its words.
+const AppleModifier = enum { ctrl, option, shift, cmd };
+
+/// The word of `Mac.key_word` (packages/macos/Mac.roc) for a key that it has. Apple's
+/// Delete key is `backspace` here, and its `forward-delete` is `delete`.
+fn appleKeyWord(key: Key) ?[]const u8 {
+    return switch (key) {
+        .enter => "return",
+        .backspace => "delete",
+        .delete => "forward-delete",
+        .page_up => "page-up",
+        .page_down => "page-down",
+        .bracket_left => "bracket-left",
+        .bracket_right => "bracket-right",
+        .insert => null,
+        else => @tagName(key),
+    };
+}
 
 /// Why a text is not a shortcut.
 pub const Problem = union(enum) {
@@ -189,4 +228,37 @@ test "shortcut: a list is split by commas, and names its first bad entry" {
     try testing.expectEqualStrings("mod+shift+p", try list[1].canonical(a));
     try testing.expectEqualStrings("esc", (try parseList(a, "mod+k, esc")).problem.text);
     try testing.expect((try parseList(a, "mod+k,")).problem.why == .no_key);
+}
+
+test "shortcut: the macOS word orders ctrl, option, shift, cmd, and mod is Command" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const cases = [_][2][]const u8{
+        .{ "k", "k" },
+        .{ "Mod+Shift+K", "shift+cmd+k" },
+        .{ "meta+k", "cmd+k" },
+        .{ "cmd+shift+alt+ctrl+1", "ctrl+option+shift+cmd+1" },
+        .{ "alt+mod+bracketright", "option+cmd+bracket-right" },
+    };
+    for (cases) |c| try testing.expectEqualStrings(c[1], (try parse(c[0]).ok.appleWord(a)).?);
+}
+
+// The first words are those of `Mac.key_word` (packages/macos/Mac.roc), in the order of
+// `Key`; the macOS host has no other spelling of them.
+test "shortcut: the macOS word of every key, and none for insert" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const words =
+        "a b c d e f g h i j k l m n o p q r s t u v w x y z 0 1 2 3 4 5 6 7 8 9 " ++
+        "f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 return escape space tab delete forward-delete - " ++
+        "home end page-up page-down up down left right " ++
+        "minus equal comma period slash semicolon quote backquote backslash bracket-left bracket-right";
+    var expected = std.mem.splitScalar(u8, words, ' ');
+    for (std.enums.values(Key)) |k| {
+        const x: Shortcut = .{ .mods = .empty, .key = k, .key_word = @tagName(k) };
+        try testing.expectEqualStrings(expected.next().?, try x.appleWord(a) orelse "-");
+    }
+    try testing.expect(expected.next() == null);
 }
