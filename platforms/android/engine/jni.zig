@@ -673,9 +673,23 @@ fn socketAsk(id: u32, what: u32, num: u64, bytes: [*c]const u8, len: usize) call
     push(SOCKET, @as(u64, what) << 32 | id, dup(@ptrCast(&num), 8), dup(bytes, len));
 }
 
+/// `pf.WebSocket`. An app that opens one is linked with `boink_use_sockets` as a second name of this function
+/// (platforms/android/apk.sh). In each other app nothing names it, and the linker drops it with the connections of the engine.
+export fn boink_jni_sockets(env: [*c]c.JNIEnv, class: c.jclass) callconv(.c) void {
+    if (env.*.*.RegisterNatives.?(env, class, &socket_methods, socket_methods.len) != 0) return;
+    c.boink_engine_sockets(&socketAsk);
+}
+
+fn socketGlue() ?*const fn (env: [*c]c.JNIEnv, class: c.jclass) callconv(.c) void {
+    const Start = ?*const fn (env: [*c]c.JNIEnv, class: c.jclass) callconv(.c) void;
+    var weak = @extern(Start, .{ .name = "boink_use_sockets", .linkage = .weak, .visibility = .hidden });
+    // Volatile, because the optimizer takes an extern for a function that is there.
+    return @as(*volatile Start, &weak).*;
+}
+
 /// Before `start`: the files of `assets` (an AssetManager), the folder of the saves, the text engine.
 /// The engine finds `boink_media_api` and `boink_gpu_api` by its weak references.
-fn jHost(env: [*c]c.JNIEnv, _: c.jclass, assets: c.jobject, saves: c.jbyteArray, sockets: c.jboolean) callconv(.c) void {
+fn jHost(env: [*c]c.JNIEnv, class: c.jclass, assets: c.jobject, saves: c.jbyteArray, sockets: c.jboolean) callconv(.c) void {
     const s = bytesIn(env, saves);
     defer release(s);
     var parts = std.mem.zeroes(c.boink_host_parts);
@@ -685,7 +699,6 @@ fn jHost(env: [*c]c.JNIEnv, _: c.jclass, assets: c.jobject, saves: c.jbyteArray,
     parts.audio_open = &audioOpen;
     parts.rumble = &rumble;
     parts.focus = &focusAction;
-    if (sockets != 0) parts.socket = &socketAsk;
     const opener: c.boink_opener = .{ .ctx = null, .open = &Assets.open, .read = &Assets.read, .close = &Assets.close_ };
     if (android and assets != null) if (Assets.Lib.load()) |lib| {
         Assets.lib = lib;
@@ -698,6 +711,7 @@ fn jHost(env: [*c]c.JNIEnv, _: c.jclass, assets: c.jobject, saves: c.jbyteArray,
     const text: c.boink_text = .{ .add = &Text.add, .metrics = &Text.metrics, .measure = &Text.measure, .draw = &Text.draw };
     if (pthread_key_create(&detach_key, &detach) == 0 and Text.find(env)) parts.text = &text else env.*.*.ExceptionClear.?(env);
     c.boink_engine_host(&parts);
+    if (sockets != 0) if (socketGlue()) |start| start(env, class);
 }
 
 // ---------------------------------------------------------------- input devices and the app's life (main thread, no Roc runs)
@@ -1013,7 +1027,6 @@ pub const methods = [_]c.JNINativeMethod{
     native("left", "(J)I", &jLeft),
     native("httpDone", "(II[B[B)V", &jHttpDone),
     native("saveDone", "(II[B)V", &jSaveDone),
-    native("socket", "(IIJ[B)V", &jSocket),
     native("workDone", "()V", &jWorkDone),
     native("lazyRange", "(JIIII)V", &jLazyRange),
     native("lazyPin", "(JIJ)V", &jLazyPin),
@@ -1051,6 +1064,8 @@ pub const methods = [_]c.JNINativeMethod{
     native("frameVsync", "(JJF)V", &jFrameVsync),
     native("frameVisible", "(I)V", &jFrameVisible),
 };
+
+const socket_methods = [_]c.JNINativeMethod{native("socket", "(IIJ[B)V", &jSocket)};
 
 /// The natives of dev mode, registered apart: only the debug host calls them, and a class that
 /// does not declare them (or lost them to R8) still loads the others.

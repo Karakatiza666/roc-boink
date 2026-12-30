@@ -1,0 +1,11 @@
+# The step settles with the focus in a row of a lazy list that has other rows beside it (app
+# lazy_inputs.roc).
+expect text label#first "rows"
+idle 600 200
+focus text_input @3
+idle 600 200
+key tab
+key tab
+key tab
+idle 600 200
+expect law

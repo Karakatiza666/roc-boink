@@ -8,7 +8,7 @@ Games of [rocconstein](https://github.com/Karakatiza666/rocconstein) on Boink.
 - `rocco`: `Kit.rebind` changes the keys of the player, and `Kit.keys`, `listening` and `heard` serve a form for it. `Kit.debug` is a panel with the allocations of each phase, probes and knobs. `Kit.run_without_gpu` steps a game with no GPU. `told` gets the texts of the page (`Frame.tell!`), so a tape starts from the menu. `Show.labels` draws names over heads.
 - `rocco`: a game starts with the small levels of its textures, its loads run side by side, and the large levels follow while it runs. A large level that fails is tried again. `RoccoWorker.close!` stops a physics service.
 - `rocco`: the field `net` of `Kit.Spec` and `Kit.online!` connect the players of a game over a relay of rocconstein. `core.Frame` has the answer `Wake`: a turn that a waiting task has to see at once.
-- `pf.WebSocket` on Android and iOS, with the API that it has on the web and DVUI. An app that opens no connection does not have the client.
+- `pf.WebSocket` on Android and iOS, with the API that it has on the web and DVUI. An app that opens no connection has neither the client nor the connections of the engine.
 - A web page of a game preloads the add-ons of its load and the index of its asset packs.
 - `rocco`: `RoccoAssets.To` has an optional `open!`, for a tool that loads the packs of another app.
 - `rocco`: the function `view` of `Kit.Spec` runs once in each frame, for what one player sees and does with no step, such as a camera and a selection.
@@ -36,6 +36,8 @@ Games of [rocconstein](https://github.com/Karakatiza666/rocconstein) on Boink.
 - `boink dev`: a file that was saved while a build ran was not built until the next change. It is now built after that build.
 - DVUI: a `ctx.store!` in the handler of `<boink:window event="quit">`, or in a click just before the window closes, was often lost, because the exit canceled it before it began. The exit now lets each task begin first, so the value is kept.
 - Plugins: with an absolute path of the plugin platform in `Build.roc`, boink looked for its host at a wrong path and told you to build it. roc's message is now shown: a platform needs a relative path or a URL.
+- DVUI: a lazy list with other rows beside it in the same element, such as the head of a table, drew frame after frame without end when a row had the focus.
+- DVUI: the input driver (`--input`) could not act on a widget that was out of the view of its scroll: it drew frame after frame until the step ran out of time. It now scrolls to the widget first, as a user does.
 - DVUI: a label with `padding` and wrapped text could lose its last line, because its height was that of the text in the whole box and not in the box without the padding.
 - DVUI: a BMP with its top row first, or any picture with a side below 0 in its header, stopped the app, and a file of 76 bytes that claimed 480 million pixels took over a minute and 5 GB. On a GPU host, a picture larger than a texture of the GPU, often 8192 or 16384 pixels, made the whole window blank. A BMP with its top row first is now drawn. A picture that cannot be drawn leaves its place empty, with one line on standard error.
 - A frame loop that answered `Idle` did not run when its canvas got another size, so the canvas kept a picture of the old size until the next input. A new size now runs the loop again.

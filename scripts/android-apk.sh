@@ -116,6 +116,11 @@ test)
 		abi=$1
 		echo "[android-apk] link $abi"
 		link "$abi" "$2" "$3" "$4" "$OUT/$abi"
+		echo "[android-apk] link $abi with the mark of a WebSocket"
+		cp "$4" "$OUT/$abi/talks.a"
+		printf 'boink:pf.WebSocket.connect!' > "$OUT/$abi/mark"
+		"$BIN/llvm-ar" q "$OUT/$abi/talks.a" "$OUT/$abi/mark"
+		link "$abi" "$2" "$3" "$OUT/$abi/talks.a" "$OUT/$abi/talks"
 		mkdir -p "$OUT/jniLibs/$abi"
 		cp "$OUT/$abi/stripped/libboink_app.so" "$OUT/jniLibs/$abi/"
 		mkdir -p "$STAGE/lib/$abi"

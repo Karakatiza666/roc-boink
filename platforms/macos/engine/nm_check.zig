@@ -54,6 +54,7 @@ const DEFINED = [_][]const u8{
     "boink_engine_dev_error",   "boink_engine_frame_state",   "boink_engine_frame_vsync",     "boink_engine_frame_visible", "boink_engine_host",
     "boink_engine_input",       "boink_engine_pads",          "boink_engine_key_labels",      "boink_engine_app",           "boink_engine_surface_place",
     "roc_services",             "boink_engine_socket",
+    "boink_engine_sockets",
 };
 
 const Syms = struct {
