@@ -2,6 +2,7 @@
 
 ### Fixed
 
+- A few kilobytes of damaged or hostile MessagePack, as a stored value or an answer of a server, could make a decode ask for gigabytes of memory or overflow the stack. It is now an error. A decode of long lists takes up to three times as long.
 - A frame loop on macOS or Android with a GPU slower than the display showed each picture later than the one before. A refresh is now skipped while two command lists wait for the GPU thread.
 - DVUI: the first `boink build` of an app with a GPU canvas and a plugin or a template did not end: the second build, on the GPU platform, waited for the lock of the first.
 - The check of a captured model could tell of a capture that was not there, when a number in the model had the value of an address, as the nanoseconds of a frame loop can.
@@ -92,6 +93,8 @@
 - DVUI templates: `title` on an element other than `<window>`, `<expander>` and `<menu>` is UNKNOWN ATTRIBUTE. It drew nothing there. In a `<dialog>`, write the title as a `<label>`.
 - `boink check`, `build`, `test`, `run` and `site` without an app file take `app.roc`, not `main.roc`. For an app in `main.roc`, give the file: `boink build main.roc`, or rename it to `app.roc`.
 - `core.Worker`: `Worker.Service` has a third field `kernels`. A service record that an app writes by hand needs `kernels: []`; `Worker.service` gives it.
+- roc-msgpack is at release 0.2.0. An app that imports `MsgPack` itself names that URL: `msgpack: "https://github.com/Karakatiza666/roc-msgpack/releases/download/0.2.0/E6yMhatM66Dj56HTe7vbwK8dFng3hW2DaT8PmB3Z11Mk.tar.zst"`. The state of its parser is a record now: code that ran `parser_for` itself uses `MsgPack.parse_prefix`.
+- `Codec.msgpack` refuses a value that nests more than 128 lists, records, dicts, tuples and tags, such as a tree of more than 64 nodes from root to leaf. Encoding still writes it.
 
 ### Changed
 
