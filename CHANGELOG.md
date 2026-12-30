@@ -1,5 +1,11 @@
 ## Unreleased
 
+### Fixed
+
+- A handler with a `ctx` that reads a value in a lambda, such as `ctx.run!(|io| save!(name, io))`, no longer captures the whole model in the task or reply. boink reads the value into a local first.
+- A record pun of a model name in a statement of a handler (`{ file, name }`) compiles.
+- `Io(Model)` in a route page or layout is a boink error that says what to write, not a type mismatch in the generated router.
+
 ### Core API: clipboard, camera and microphone, random bytes, digests
 
 - New core modules `Clipboard` (`text!`, `set_text!`, `copy!`, `paste!`), `Media` (streams, recordings, photos, waveforms, sounds, permissions, devices) and `Hmac` (`sign!`, `same`), one API for all platforms. A host that cannot do a call answers with a reason. [Clipboard](site/content/boink/clipboard.md), [Media](site/content/boink/media.md).

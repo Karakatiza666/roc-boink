@@ -10185,7 +10185,7 @@ pub const Gen = struct {
                 ls = @intCast(nl + 1);
                 scan = ls;
             }
-            const pre = if (isPun(c, u.start)) try g.print("{s}: {s}", .{ u.name, g.arg_names.module }) else g.arg_names.module;
+            const pre = if (isPun(c.toks, u.start)) try g.print("{s}: {s}", .{ u.name, g.arg_names.module }) else g.arg_names.module;
             try ins.append(g.a, .{ .at = u.start, .line = line, .col = u.start - ls + 1, .text = pre });
         }
     }
@@ -12951,7 +12951,7 @@ pub const Gen = struct {
             const pre = if (k == .module_item) g.arg_names.module else "";
             const rep = rep_[pre.len..];
             // A record pun `{ zz: 1, q }` names the field too: `{ zz: 1, q: <read> }` (PN1).
-            if (isPun(c, u.start)) try b.f(g.a, "{s}: ", .{u.name});
+            if (isPun(c.toks, u.start)) try b.f(g.a, "{s}: ", .{u.name});
             try b.s(g.a, pre);
             // The read maps to the name it stands for.
             if (c.srcAt(u.start)) |at| try b.runs.append(g.a, .{ .at = @intCast(b.text.items.len), .src = at, .len = @intCast(@min(rep.len, u.name.len)) });
@@ -12965,23 +12965,23 @@ pub const Gen = struct {
     /// The name at `at` is a record pun: a field of a record literal (`{` or `,` before it,
     /// `}` or `,` after it, and `{` the bracket around it), which names a field and its value.
     /// `{ q }` with no comma is a block that gives `q`, not a pun.
-    fn isPun(c: Code, at: u32) bool {
-        const i = for (c.toks, 0..) |t, k| {
+    fn isPun(toks: []const lex.Tok, at: u32) bool {
+        const i = for (toks, 0..) |t, k| {
             if (t.start == at) break k;
         } else return false;
-        if (i == 0 or i + 1 >= c.toks.len) return false;
-        const before = c.toks[i - 1].kind;
-        const after = c.toks[i + 1].kind;
+        if (i == 0 or i + 1 >= toks.len) return false;
+        const before = toks[i - 1].kind;
+        const after = toks[i + 1].kind;
         if (!(before == .lbrace or before == .comma) or !(after == .rbrace or after == .comma)) return false;
         if (before == .lbrace and after == .rbrace) return false;
         var depth: usize = 0;
         var k = i;
         while (k > 0) {
             k -= 1;
-            switch (c.toks[k].kind) {
+            switch (toks[k].kind) {
                 .rparen, .rbrack, .rbrace => depth += 1,
                 .lparen, .lbrack, .lbrace => {
-                    if (depth == 0) return c.toks[k].kind == .lbrace;
+                    if (depth == 0) return toks[k].kind == .lbrace;
                     depth -= 1;
                 },
                 else => {},
@@ -13171,7 +13171,9 @@ pub const Gen = struct {
         }
     };
 
-    fn splice(g: *Gen, body: *const Body, o: *Buf, reports: bool) E!void {
+    /// `with`: the act has the `Ctx`, so a lambda of the body can be kept past the act (a
+    /// reply or a task).
+    fn splice(g: *Gen, body: *const Body, o: *Buf, reports: bool, with: bool) E!void {
         const tk = body.toks;
         const buf = body.buf;
         const use_at = try g.a.alloc(?u32, tk.len);
@@ -13186,7 +13188,8 @@ pub const Gen = struct {
         const leaf_at = try g.a.alloc(?u32, tk.len);
         @memset(leaf_at, null);
         for (body.leaves, 0..) |lf, k| leaf_at[lf.first] = @intCast(k);
-        // `{@const}` reads outside the leaves, before their statements.
+        // `{@const}` reads outside the leaves, before their statements; with a `Ctx`, the
+        // reads in lambdas too.
         const pre = try g.a.alloc(Hoist, tk.len);
         @memset(pre, .{});
         // EF4c: the reads of a task body, before its first statement.
@@ -13206,8 +13209,13 @@ pub const Gen = struct {
                     if (!in_at) _ = try g.readPathOf(body.uses[u], k, &pre[0]);
                     continue;
                 }
-                if (k != .const_) continue;
-                _ = try g.readOf(body.uses[u].name, k, true, &pre[body.hoist[j]]);
+                if (k == .const_) {
+                    _ = try g.readOf(body.uses[u].name, k, true, &pre[body.hoist[j]]);
+                } else if (with and body.uses[u].in_lambda) {
+                    // A lambda that reads `$boink_m` captures the whole model, so a pending
+                    // reply or task would hold it and the next write would copy (5.8 rule 1).
+                    _ = try g.readPathOf(body.uses[u], k, &pre[body.hoist[j]]);
+                }
             }
         }
         var s: Splice = .{ .g = g, .body = body, .o = o, .prev_end = @min(body.start, tk[0].start) };
@@ -13301,13 +13309,16 @@ pub const Gen = struct {
                 // A `{@const}` (or a payload) outside the leaves was read before its statement,
                 // into `pre` (MH1): the same local, not a fresh one that no line binds.
                 var h: Hoist = .{};
-                const hp = if (body.bind_start) &pre[0] else if (k == .const_) &pre[body.hoist[i]] else &h;
-                const rep = if (body.bind_start) try g.readPathOf(body.uses[u], k, hp) else try g.readOf(body.uses[u].name, k, false, hp);
+                const by_path = body.bind_start or (with and body.uses[u].in_lambda and k != .const_);
+                const hp = if (body.bind_start) &pre[0] else if (by_path or k == .const_) &pre[body.hoist[i]] else &h;
+                const rep = if (by_path) try g.readPathOf(body.uses[u], k, hp) else try g.readOf(body.uses[u].name, k, false, hp);
+                // A record pun names the field too, as in `subst` (PN1).
+                if (isPun(tk, t.start)) try s.line.f(g.a, "{s}: ", .{body.uses[u].name});
                 if (body.srcAt(t.start)) |sp| try s.line.runs.append(g.a, .{ .at = @intCast(s.line.text.items.len), .src = sp, .len = @intCast(@min(rep.len, t.end - t.start)) });
                 try s.line.s(g.a, rep);
                 s.span = t.start + @as(u32, @intCast(body.uses[u].name.len));
                 // EF4d: the local stands for the field path too; go past its tokens.
-                const steps = if (body.bind_start and !(k == .arg and !hp.args)) pathSteps(k, body.uses[u]).len else 0;
+                const steps = if (by_path and !(k == .arg and !hp.args)) pathSteps(k, body.uses[u]).len else 0;
                 if (steps > 0) {
                     const last = tk[i + 2 * steps];
                     s.span = last.end;
@@ -13366,7 +13377,7 @@ pub const Gen = struct {
             for (body.leaves) |lf| for (try g.renderLeaf(lf, body.uses)) |l| try blk.lines.append(g.a, l);
         } else {
             var o: Buf = .{};
-            try g.splice(body, &o, reports);
+            try g.splice(body, &o, reports, with);
             try blk.lines.append(g.a, o);
         }
         // The handler's parameter, when the body reads it: `e = ev` (a subscription's value of `ev`).
@@ -19597,6 +19608,24 @@ fn routeScript(g: *Gen, r: Route, scripts: []const parse.Script, pk: ?usize) E!v
     const w = r.word();
     if (s.component) return g.diag.report(s.body.start, routeTitle(r), "A {s} is not marked `component`: remove it from the `<script>`. Its state is its `Model`, which the router binds field by field.", .{w});
     if (!std.mem.eql(u8, s.model, "Model")) return g.diag.report(s.body.start, routeTitle(r), "A {s}'s state is the type `Model`: remove `model=\"{s}\"` and name the type `Model`.", .{ w, s.model });
+    if (try ioOfModel(g.a, g.src, s.body.start, s.body.end)) |at| return g.diag.report(at, routeTitle(r), "`Io(Model)` in a {s}: `Model` is the {s}'s own state, but its `ctx` is the whole app's, so no task here gets an `Io` of it. Take `Io({{}})` and a `Writer` for what the task writes: `ctx.at(field).run!(|io, w| task!(io, w))`, with `task! : Io({{}}), Writer(T) => ...`.", .{ w, w });
+}
+
+/// Where the text `src[from..end]` has the type `Io(Model)`; a text that does not lex has none.
+fn ioOfModel(a: Allocator, src: []const u8, from: u32, end: u32) !?u32 {
+    var ep: u32 = 0;
+    const toks = lex.lexAll(a, src, from, end, &ep) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return null,
+    };
+    for (toks, 0..) |t, i| {
+        if (i + 3 >= toks.len) break;
+        const words = [_][]const u8{ "Io", "(", "Model", ")" };
+        for (words, toks[i..][0..words.len]) |word, x| {
+            if (!std.mem.eql(u8, src[x.start..x.end], word)) break;
+        } else return t.start;
+    }
+    return null;
 }
 
 /// PU1 (docs/SCRIPT_MODULE_DESIGN.md 3, 3.3, 4.1): the definitions of the `<script>`, and
@@ -25000,6 +25029,39 @@ test "LD6 (LOAD_DESIGN 5.5 M1): a load with a known name of its file is NAME CLA
             return e;
         };
     }
+}
+
+test "a lambda of a handler with a `Ctx` reads locals bound before it, so it does not capture the model" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src = "<script lang=\"roc\">\nModel : { file : U32, feed : { url : Str }, n : U64, ids : List(U64) }\n</script>\n" ++
+        "<div><button onclick={|_, ctx| ctx.run!(|io| work!(file, feed.url, { n, file }, io))}>a</button>\n" ++
+        "<button onclick={|_| for x in List.keep_if(ids, |i| i > n) { n = x } }>b</button></div>\n";
+    var d: Diag = .{ .gpa = a, .file = "P.boink", .src = src };
+    const out = try compile(a, src, .{ .file = "P.boink", .module = "P", .schema = &schemam.html }, &d);
+    for ([_][]const u8{
+        "boink_r1 = $boink_m.file\n",
+        "boink_r2 = $boink_m.feed.url\n",
+        "boink_r3 = $boink_m.n\n",
+        "run!(|io| work!(boink_r1, boink_r2, { n: boink_r3, file: boink_r1 }, io))",
+        // No `Ctx`: nothing keeps the lambda, and the read stays in place.
+        "|i| i > $boink_m.n",
+    }) |x| if (std.mem.indexOf(u8, out.roc, x) == null) {
+        std.debug.print("missing {s} in:\n{s}\n", .{ x, out.roc });
+        return error.TestUnexpectedResult;
+    };
+}
+
+test "a route page with `Io(Model)` is an error: its `ctx` is the app's" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src = "<script lang=\"roc\">\nModel : { n : U64 }\n\ninit : {} -> Model\ninit = |_| { n: 0 }\n\nsave! : Io(Model) => Try({}, [Canceled])\nsave! = |_| Ok({})\n</script>\n<button onclick={|_, ctx| ctx.run!(save!)}>a</button>";
+    var d: Diag = .{ .gpa = a, .file = "P.boink", .src = src };
+    try std.testing.expectError(error.Reported, compile(a, src, .{ .file = "P.boink", .module = "P", .schema = &schemam.html, .route = .{ .role = .page } }, &d));
+    try std.testing.expectEqualStrings("PAGE", d.items.items[0].title);
+    try std.testing.expect(std.mem.startsWith(u8, d.items.items[0].body, "`Io(Model)` in a page:"));
 }
 
 test "`<boink:head>`: the tags in a whole module, nothing of them in a browser's or a native app" {
