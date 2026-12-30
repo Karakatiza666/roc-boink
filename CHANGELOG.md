@@ -6,6 +6,9 @@
 ### Added
 
 - macOS: `<text-field>` has `secure` (no value, or a `Bool` in braces, so a "Show password" box needs no `{#if}`) and `autofill` (`Mac.Autofill`), as on mobile. A secure field's text is masked in the transcript of the Swift step mode. Example: `examples/macos/controls`.
+### Added
+
+- `core.Input` has `SortEvent`, `Reorder`, `apply_reorder`, `Size`, `TextSelection` and `Places`, and `core.Lazy` has `pick`. `Dvui.SortEvent` is now `Input.SortEvent` (the same record), and `Dvui.reorder_data` gives the `Input.Reorder` of a `<reorder>`. [GUIDE](docs/GUIDE.md#events).
 
 ### Fixed
 

@@ -3,6 +3,9 @@
 ## `onclick`, `onauxclick`, `oncontextmenu` (`Input.PointerEvent`) and `onwheel`
 ## (`Input.WheelEvent`), their decoders from the host's event text, and multi-touch
 ## gestures (`Input.Pointers`). Points are in CSS px, as `F64`.
+## Also the parameters that are not about a pointer: a table sort (`Input.SortEvent`),
+## a drag of list rows (`Input.Reorder`, `Input.apply_reorder`), the size of an element
+## (`Input.Size`), a text selection (`Input.TextSelection`) and row places (`Input.Places`).
 ##
 ## The wire (one line of whole numbers split by single spaces, `-` for a negative, a
 ## missing number is 0): `X Y LX LY LW LH MX MY B BS F K ID CL T P TP TX TY TW CW CH`.
@@ -84,6 +87,43 @@ Input :: [].{
 
 	## A pointer of `Input.Pointers`: its id and point.
 	Point : { id : U64, x : F64, y : F64 }
+
+	## A click on the header of a sortable column: the column, from 0, and the direction.
+	SortEvent : { column : U64, direction : [Asc, Desc] }
+
+	## A drag of list rows: the places dragged, from 0, and the place before which they
+	## go, both in the list before the move.
+	Reorder : { from : List(U64), to : U64 }
+
+	## The size of an element in CSS px (web) or points (macOS).
+	Size : { width : F64, height : F64 }
+
+	## The selection of a text, in Unicode scalar values; `start == end` is a caret.
+	TextSelection : { start : U64, end : U64 }
+
+	## The places of the selected rows of a list, from 0 (`Lazy.pick` gives their items).
+	Places : List(U64)
+
+	## The list after the drag: the items at `from` go before `to`, in their list order.
+	## A `from` place past the end moves nothing; a `to` past the end puts them last.
+	apply_reorder : List(a), Input.Reorder -> List(a)
+	apply_reorder = |list, r| {
+		var $moved = []
+		var $before = []
+		var $after = []
+		var $place = 0
+		for item in list {
+			if r.from.contains($place) {
+				$moved = $moved.append(item)
+			} else if $place < r.to {
+				$before = $before.append(item)
+			} else {
+				$after = $after.append(item)
+			}
+			$place = $place + 1
+		}
+		$before.concat($moved).concat($after)
+	}
 
 	## The pointer event of the event text, without the samples (`samples` and `predicted`
 	## are empty). boink uses `pointer_samples` for a handler that reads them.
@@ -393,4 +433,23 @@ expect {
 	at = |id, x, y| { ..Input.pointer(""), id, x, y }
 	p = Input.Pointers.none.down(at(1, 0.0, 0.0)).down(at(2, 10.0, 0.0)).up(at(1, 0.0, 0.0))
 	p.count() == 1 and p.pinch() == Err(NotTwo) and p.pan() == { dx: 0.0, dy: 0.0 }
+}
+
+# One row down and up: `to` is a place of the list before the move.
+expect Input.apply_reorder([1, 2, 3, 4], { from: [0], to: 3 }) == [2, 3, 1, 4] and Input.apply_reorder([1, 2, 3, 4], { from: [3], to: 0 }) == [4, 1, 2, 3]
+
+# A row that goes before itself or before the next one does not move.
+expect Input.apply_reorder([1, 2, 3], { from: [1], to: 1 }) == [1, 2, 3] and Input.apply_reorder([1, 2, 3], { from: [1], to: 2 }) == [1, 2, 3]
+
+# Rows apart from each other keep their list order, whatever the order and repeats of `from`.
+expect Input.apply_reorder([1, 2, 3, 4, 5], { from: [3, 1, 3], to: 3 }) == [1, 3, 2, 4, 5]
+expect Input.apply_reorder([1, 2, 3, 4, 5], { from: [0, 4], to: 2 }) == [2, 1, 5, 3, 4]
+
+# Past the end, nothing to move and an empty list.
+expect Input.apply_reorder([1, 2, 3], { from: [0], to: 3 }) == [2, 3, 1] and Input.apply_reorder([1, 2, 3], { from: [0], to: 99 }) == [2, 3, 1]
+expect Input.apply_reorder([1, 2, 3], { from: [3, 99], to: 0 }) == [1, 2, 3] and Input.apply_reorder([1, 2, 3], { from: [], to: 0 }) == [1, 2, 3]
+expect {
+	none : List(U64)
+	none = []
+	Input.apply_reorder(none, { from: [0], to: 0 }) == []
 }

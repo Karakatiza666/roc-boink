@@ -21,6 +21,11 @@ Lazy(s) := {
 	## place of the row that holds the focus.
 	Shown : { start : U64, end : U64, len : U64, pinned : Try(U64, [None]) }
 
+	## The items at `places` of a list, in the order of `places` (the rows that a
+	## selection names, mounted or not). A place past the end is left out.
+	pick : List(a), List(U64) -> List(a)
+	pick = |list, places| places.keep_oks(|place| list.get(place))
+
 	## The static options text of a lazy each (`View.EachBy` kind 3): "<initial> <overscan> <stripe> <flags>".
 	## Flag 1: the items read outer fields (as an `each_with`); flag 2: a selection.
 	options : Lazy(s), U64 -> Str
@@ -74,4 +79,12 @@ expect {
 expect {
 	r = { start: 3, end: 9, len: 40, pinned: Ok(1) }
 	Lazy.shown(Lazy.data(r)) == r and Lazy.shown("3 9 40 -") == { ..r, pinned: Err(None) } and Lazy.shown("x 9 40 -") == empty and Lazy.shown("") == empty
+}
+
+expect Lazy.pick(["a", "b", "c"], [0, 2]) == ["a", "c"] and Lazy.pick(["a", "b", "c"], [2, 0]) == ["c", "a"]
+expect Lazy.pick(["a", "b"], [1, 2, 99]) == ["b"] and Lazy.pick(["a"], []) == []
+expect {
+	none : List(Str)
+	none = []
+	Lazy.pick(none, [0]) == []
 }
