@@ -8,10 +8,17 @@ final class LinkButton: NSButton {
     override var isEnabled: Bool {
         didSet { show(attributedTitle.string) }
     }
+    // The attributed title carries the colour and the font, so a new one makes it again.
+    override var font: NSFont? {
+        didSet { show(attributedTitle.string) }
+    }
+    var tint: NSColor? {
+        didSet { show(attributedTitle.string) }
+    }
 
     func show(_ text: String) {
         attributedTitle = NSAttributedString(string: text, attributes: [
-            .foregroundColor: isEnabled ? NSColor.linkColor : NSColor.disabledControlTextColor,
+            .foregroundColor: isEnabled ? tint ?? .linkColor : .disabledControlTextColor,
             .font: font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize),
         ])
     }

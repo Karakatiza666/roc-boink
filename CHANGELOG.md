@@ -4,6 +4,12 @@
 
 - Each mounted `<window>` is a window, so an `{#each}` of windows gives an app several windows. The first one is the main window. The key window is the window that came to the front last: its `<shortcut>`, `<menu-bar>`, dialogs and file panels count. `ctx.focus!("#id")` brings the window of the element to the front. Windows at the `System` position cascade, and the windows of one `{#each}` merge into tabs. The app ends when its last window goes. A view outside every window is a host stop. [Windows](site/content/macos/windows.md).
 - Pointer events and hover work in a sheet and in a popover.
+### macOS: tint and fonts
+
+- `tint` colours a `button`, `link`, `checkbox`, `radio`, `slider`, `segmented` and `meter`.
+- `design` has `Rounded` and `Serif`, and `button`, `link` and `text-field` take it too.
+- `face={Packaged("Name")}` shows text in a font file of the app's `assets/fonts/`. The macOS platform links `CoreText`.
+- `design={MonospacedDigits}` on a `text-area` now makes only the digits monospaced, as it does on a `text`.
 
 ### macOS: dialogs and sheets
 

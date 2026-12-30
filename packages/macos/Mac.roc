@@ -86,7 +86,12 @@ Mac :: [].{
 
 	## Figures: `MonospacedDigits` keeps a changing number from jiggling;
 	## `Monospaced` sets every character in the fixed-pitch system face.
-	Design : [Proportional, MonospacedDigits, Monospaced]
+	Design : [Proportional, MonospacedDigits, Monospaced, Rounded, Serif]
+
+	## The font of an element's text: the system's, or the face of a font file in the app's
+	## `assets/fonts/` (TTF or OTF), by its PostScript name. A name that no font has shows the
+	## system font.
+	Face : [System, Packaged(Str)]
 
 	## What text does when it does not fit its width.
 	TextOverflow : [Clip, TruncateHead, TruncateMiddle, TruncateTail, Wrap, WrapUpTo(U32)]
@@ -508,6 +513,10 @@ Mac :: [].{
 
 	## The marker of `button` and `submit_button`.
 	Button := [].{
+		accepts_design : Button -> {}
+		accepts_design = |_| {}
+		accepts_tint : Button -> {}
+		accepts_tint = |_| {}
 		accepts_control : Button -> {}
 		accepts_control = |_| {}
 		accepts_size : Button -> {}
@@ -524,6 +533,8 @@ Mac :: [].{
 
 	## The marker of `text-field`.
 	TextField := [].{
+		accepts_design : TextField -> {}
+		accepts_design = |_| {}
 		accepts_control : TextField -> {}
 		accepts_control = |_| {}
 		accepts_size : TextField -> {}
@@ -548,6 +559,8 @@ Mac :: [].{
 
 	## The marker of `checkbox`.
 	Checkbox := [].{
+		accepts_tint : Checkbox -> {}
+		accepts_tint = |_| {}
 		accepts_control : Checkbox -> {}
 		accepts_control = |_| {}
 		accepts_size : Checkbox -> {}
@@ -562,6 +575,8 @@ Mac :: [].{
 
 	## The marker of `slider`.
 	Slider := [].{
+		accepts_tint : Slider -> {}
+		accepts_tint = |_| {}
 		accepts_control : Slider -> {}
 		accepts_control = |_| {}
 		accepts_size : Slider -> {}
@@ -574,6 +589,8 @@ Mac :: [].{
 
 	## The marker of `dropdown` and `segmented`.
 	Choice := [].{
+		accepts_tint : Choice -> {}
+		accepts_tint = |_| {}
 		accepts_control : Choice -> {}
 		accepts_control = |_| {}
 		accepts_size : Choice -> {}
@@ -801,6 +818,14 @@ Mac :: [].{
 	design : Mac.Design -> Mac.Prop(s, w) where [w.accepts_design : w -> {}]
 	design = |d| Mac.Prop.static("design", Mac.design_word(d))
 
+	face : Mac.Face -> Mac.Prop(s, w) where [w.accepts_design : w -> {}]
+	face = |f| Mac.Prop.static("face", Mac.face_word(f))
+
+	## The colour of a control's bezel, mark, track or link text (on a `dropdown`, AppKit
+	## may not show it).
+	tint : Mac.Color -> Mac.Prop(s, w) where [w.accepts_tint : w -> {}]
+	tint = |c| Mac.Prop.static("tint", Mac.color_word(c))
+
 	color : Mac.Color -> Mac.Prop(s, w) where [w.accepts_ink : w -> {}]
 	color = |c| Mac.Prop.static("color", Mac.color_word(c))
 
@@ -1012,6 +1037,15 @@ Mac :: [].{
 			Proportional => "proportional"
 			MonospacedDigits => "monospaced-digits"
 			Monospaced => "monospaced"
+			Rounded => "rounded"
+			Serif => "serif"
+		}
+
+	face_word : Mac.Face -> Str
+	face_word = |font|
+		match font {
+			System => "system"
+			Packaged(name) => "packaged:${name}"
 		}
 
 	overflow_word : Mac.TextOverflow -> Str
@@ -1888,4 +1922,27 @@ expect {
 		"linear:90:blue,adaptive:24404b:f0f0f0",
 	]
 	actual == expected
+}
+
+# The words of `design`, `face` and `tint`: the grammar that host/Looks.swift reads.
+expect {
+	actual = [
+		Mac.design_word(Rounded),
+		Mac.design_word(Serif),
+		Mac.face_word(System),
+		Mac.face_word(Packaged("Inter-Regular")),
+	]
+	actual == ["rounded", "serif", "system", "packaged:Inter-Regular"]
+}
+
+expect {
+	view : View({})
+	view = Mac.vstack(
+		[],
+		[
+			Mac.button([Mac.tint(Green), Mac.face(Packaged("Inter-Regular")), Mac.design(Rounded)], [View.text("Go")]),
+			Mac.checkbox("On", [Mac.tint(Red)]),
+		],
+	)
+	View.render(view, {}) == "<vstack><button tint=\"green\" face=\"packaged:Inter-Regular\" design=\"rounded\">Go</button><checkbox title=\"On\" tint=\"red\"></checkbox></vstack>"
 }

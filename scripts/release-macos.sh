@@ -11,7 +11,7 @@
 #           main.roc            core named by its release URL; only the target arm64mac
 #                               (the Linux test target x64glibc removed)
 #           Host.roc, Worker.roc, LICENSE-UPL, THIRD_PARTY_LICENSES.md, UPSTREAM.md
-#           targets/arm64mac/   libhost.a (the release build) and the 11 .tbd stubs of the
+#           targets/arm64mac/   libhost.a (the release build) and the 12 .tbd stubs of the
 #                               target's inputs, generated here (below)
 #           gpu/                libboink_gpu.dylib, libwgpu_native.dylib, wgpu-native.md (their
 #                               license list, every text in full), from GPU_DIR (default
@@ -471,12 +471,12 @@ self_test() {
 	rm -rf "$w"
 	mkdir -p "$w/bin"
 	# The listings: the fixture's, less the name only Metal (no input of arm64mac) has, plus one of
-	# libswiftObjectiveC, so that each of the 11 inputs has a referenced name.
+	# libswiftObjectiveC, so that each of the 12 inputs has a referenced name.
 	grep -v '^_FakeMTLCreateSystemDefaultDevice$' "$fx/libhost.undefined" > "$w/undefined"
 	echo '_$s10ObjectiveCfake_unused' >> "$w/undefined"
 	{
 		echo '#!/bin/sh'
-		echo '# nm of the self-test: the fixture listings (-u: NM_UNDEFINED or the 11-library one, -U: the defined).'
+		echo '# nm of the self-test: the fixture listings (-u: NM_UNDEFINED or the 12-library one, -U: the defined).'
 		echo 'case " $* " in'
 		echo "*' -u '*) cat \"\${NM_UNDEFINED:-$w/undefined}\" ;;"
 		echo "*' -U '*) cat \"$fx/libhost.defined\" ;;"
