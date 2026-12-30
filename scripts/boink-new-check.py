@@ -16,6 +16,7 @@
       3. each key is the name of a row of the URL lists, and the URL of each row ends in
          `/<name>-<hash>.tar.zst`;
       5. no template file has `https://` or `-<hash>.tar.zst`.
+      6. each template has a spec: a `specs/*.scm` file (`boink test` runs it).
       (Rule 4, an unknown key is an error, is in boink new and in resolve.)
 Exit 1 with a message on the first problem."""
 import json, os, re, sys
@@ -40,6 +41,8 @@ def rules(tdir, urls):
         names = tree(os.path.join(tdir, p))
         if "app.roc" not in names:
             sys.exit(f"{tdir}/{p} has no app.roc")
+        if not any(f.startswith("specs/") and f.endswith(".scm") for f in names):
+            sys.exit(f"rule 6: {tdir}/{p} has no spec (specs/*.scm)")
         for f in names:
             path = os.path.join(tdir, p, f)
             text = open(path, "rb").read()

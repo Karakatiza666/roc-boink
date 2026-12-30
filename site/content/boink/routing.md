@@ -79,6 +79,8 @@ A page can use these names with no import:
 
 To load data for a page, use [`{#await}`](/docs/boink/await) or a [load](/docs/boink/loads) declared on a cache of a layout. When the user leaves the page, its tasks are canceled. Use `ctx.root()` to start work that must finish.
 
+A task of a page or a layout takes `Io({})` and a [writer](/docs/boink/tasks#start-a-task) for what it changes: `ctx.at(likes).run!(|io, w| save!(io, w))`. The `ctx` belongs to the whole app, so `Io(Model)` there is an error.
+
 ## Typed links and moving
 
 `Route.href(route)` gives the URL of a route, and `Route.parse(url)` reads one. A link to a page that does not exist, or with a parameter of the wrong type, is a type error. `Router.push!`, `replace!`, `go!` and `reset!` change the route from a handler or a task.

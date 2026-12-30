@@ -6,7 +6,8 @@
 # 1b. The template rules (scripts/boink-new-check.py rules: 1 placeholders only as header entry
 #    strings, 2 no roc: entry, 3 keys are rows of the lists, 5 no filled URL), and each app.roc
 #    parses (roc fmt of a copy); mutants: a placeholder in Counter.boink, one in the app.roc
-#    body, a roc: entry, an https:// URL, a key that is no row, each fails.
+#    body, a roc: entry, an https:// URL, a key that is no row, a template with no spec (rule 6),
+#    each fails.
 # 2. (--routes: the web-routes, blitz-routes and dvui-routes templates, subdirectories, not a --platform value, web, Blitz and DVUI only.) For each platform: `boink new --urls` writes the template with only its placeholders
 #    replaced (compare, byte for byte); mutant: an output with one more byte fails.
 # 2b. (A3) The android app of `boink new`, with a list of local paths into this checkout, passes
@@ -25,6 +26,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../.." && pwd)
 chk="python3 -I $root/scripts/boink-new-check.py"
 rm -rf "$work"; mkdir -p "$work"
+work=$(cd "$work" && pwd)  # absolute: some lines cd into a template copy first
 fail=0
 bad() { echo "FAIL new_cmd: $*"; fail=1; }
 templates=$(ls "$root/templates/new" | LC_ALL=C sort | paste -sd'|')
@@ -53,13 +55,16 @@ mutant body web/app.roc '$a # {{roc-boink-core}}' "rule 1:"
 mutant roc web/app.roc '2i \\troc: "{{roc-boink-core}}",' "rule 2:"
 mutant url dvui/app.roc 's#{{roc-boink-core}}#https://example.invalid/0.0.0/roc-boink-core-c1.tar.zst#' "rule 5:"
 mutant key macos/app.roc 's/{{roc-boink-appkit}}/{{roc-boink-nope}}/' "rule 3:"
+rm -rf "$work/rm"; cp -r "$root/templates/new" "$work/rm"; rm -r "$work/rm/web/specs"
+if $chk rules "$work/rm" $lists 2> "$work/rm.log"; then bad "rules mutant spec passed"
+else grep -qF "rule 6:" "$work/rm.log" || bad "rules mutant spec: $(cat "$work/rm.log")"; fi
 for p in web blitz dvui macos android ios; do
   u=$(list_of $p)
   if ! out=$(timeout 20 "$boink" new "$work/$p" --platform=$p --urls="$u" 2>&1); then bad "boink new --platform=$p: $out"; continue; fi
   next="dev app.roc"; [ $p != android ] || next="dev --host=android app.roc"; [ $p != ios ] || next="dev --host=ios app.roc"
   grep -qF "cd $work/$p && boink $next" <<< "$out" || bad "$p: the next step is not boink $next: $out"
   $chk compare "$root/templates/new/$p" "$work/$p" "$u" || bad "compare $p"
-  ! grep -q '{{' "$work/$p"/* || bad "$p: a placeholder is left"
+  ! grep -rq '{{' "$work/$p" || bad "$p: a placeholder is left"
 done
 # `--routes`: the web-routes template, with its subdirectories (routes/about/Page.boink ...).
 if ! out=$(timeout 20 "$boink" new "$work/routed" --routes --urls="$here/urls.txt" 2>&1); then bad "boink new --routes: $out"
