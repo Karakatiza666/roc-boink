@@ -147,6 +147,7 @@ import UIKit
 
     private static func active(_ now: Bool) {
         LiveHost.shared.frames.visible(now)
+        logLine("[host] \(now ? "active" : "inactive"): frames=\(LiveHost.shared.frames.refreshes)")
         LiveHost.shared.devices.focus(now)
         if now { Sound.shared.ask() }
     }
