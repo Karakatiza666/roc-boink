@@ -881,7 +881,7 @@ if [ $prefetch_plain -eq 1 ] && [ -z "${CI_NO_PREFETCH:-}" ]; then
 	fi
 fi
 
-# ---------------------------------------------------------------- fmt (zig/boink, build.zig, packages/macos, packages/mobile, packages, platforms, examples and plugins all gated)
+# ---------------------------------------------------------------- fmt (zig/boink, build.zig, packages/macos, packages/mobile, packages, programs, platforms, examples and plugins all gated)
 FMT_GATED=(packages/macos packages/mobile)
 if wanted fmt; then
 	t0=$(now)
@@ -890,7 +890,7 @@ if wanted fmt; then
 	scope 300 "$ROC" fmt --check "${FMT_GATED[@]}" > "$OUT/fmt-gated.log" 2>&1
 	gated=$?
 	# The header of packages/wgsl/main.roc names the reify compiler, and the pinned roc cannot read that version.
-	mapfile -t fmt_files < <(roc_files packages platforms examples plugins | grep -vxF packages/wgsl/main.roc)
+	mapfile -t fmt_files < <(roc_files packages programs platforms examples plugins | grep -vxF packages/wgsl/main.roc)
 	scope 300 "$ROC" fmt --check "${fmt_files[@]}" > "$OUT/fmt.log" 2>&1
 	code=$?
 	if [ $zig_gated -ne 0 ]; then
