@@ -1391,7 +1391,7 @@ game_build() { # engine game to
 	}
 	kill "$watch" 2> /dev/null || true
 	[ -d "$to/assets" ] || { echo "macos: FAIL games $3: boink build put no assets beside the program"; return 1; }
-	gpu_libs "$to" && media_libs "$to" || return 1
+	gpu_libs "$to" && media_libs "$to" && packs_lib "$to" && audio_lib "$to" || return 1
 	[ -f "$to/libboink_opus.dylib" ] && codesign --force --sign - "$to/libboink_opus.dylib" || { echo "macos: FAIL games $3: boink build put no decoder of its Opus sounds beside the program"; return 1; }
 	echo "macos: games: $3: $(file -b "$exe"), $(du -k "$exe" | cut -f1) KB, $(du -sk "$to/assets" | cut -f1) KB of assets"
 }
