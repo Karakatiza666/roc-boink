@@ -222,7 +222,7 @@ Emit := [].{
 				[at, q(Step.chord_text(chord))].concat(opts)
 			}
 			Navigate(t) | ExpectLocation(t) | ExpectTitle(t) | ExpectHeld(t) | ExpectAllocs(t) | DevError(t) | Screenshot(t) | Mark(t) | ExpectTaskError(t) => [q(t)]
-			Back | Forward | CloseWindow | Quit | ExpectLaw | DevSave | Labels | Dump | AwaitWork | Reload | ExpectHydrated | ExpectAdopted | ExpectNoTaskErrors => []
+			Back | Forward | CloseWindow | Quit | Reopen | ExpectRunning | ExpectLaw | DevSave | Labels | Dump | AwaitWork | Reload | ExpectHydrated | ExpectAdopted | ExpectNoTaskErrors => []
 			Files({ target, names }) | Drop({ target, names }) => [Emit.loc(target)].concat(names.map(q))
 			ExpectStorage(k, v) | ExpectSaved(k, v) => [q(k), q(v)]
 			ExpectPromise(t) | ExpectLawFail(t) => [q(t)]

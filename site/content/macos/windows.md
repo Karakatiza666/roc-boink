@@ -33,7 +33,7 @@ The children of a `<window>` are its content, a vertical stack. The example is `
 | `title-bar` | `Mac.TitleBar`: `Standard`, `Transparent`, `OverContent` | `Transparent`: the title bar has the background of the window. `OverContent`: the content also goes under the title bar. |
 | `background` | `Mac.Color` | The background colour of the window. |
 | `state` | `Mac.WindowState`: `Normal`, `Minimized`, `Zoomed`, `FullScreen` | The state the window opens in. The host reads it once, when the window opens. |
-| `visible` | `Bool` (default true) | False hides the window. It stays mounted: its timers and tasks continue. |
+| `visible` | `Bool` (default true) | False hides the window. It stays mounted: its timers and tasks continue (see [menu bar apps](/docs/macos/menu-bar-apps)). |
 | `edited` | `Bool` | The dot in the close button that shows changes that are not saved. The close button and Quit ask first (see [Close and Quit](#close-and-quit)). |
 | `id` | text | `ctx.focus!("#ID")` brings the window to the front and makes it the key window. |
 
@@ -87,7 +87,7 @@ In this example, each document has a window. Command-S saves the document of the
 | `ctx.focus!("#ID")` | The window of the element (or the window with that `id`) comes to the front and is the key window. A hidden window (`visible={Bool.False}`) stays hidden. |
 | A file panel | It opens on the key window, or on its dialog or sheet. |
 | Tabs | Window > Merge All Windows puts the windows of one template element (one `{#each}`) in tabs of one window. Other windows do not merge with them. |
-| The last window unmounts | The app ends. |
+| The last window unmounts | The app ends. An app with no Dock icon [keeps running](/docs/macos/menu-bar-apps). |
 | The main window closes | The app ends. Quit first asks the other edited windows, as for Command-Q. |
 
 The example `examples/macos/windows` has a New window button and a window for each note.

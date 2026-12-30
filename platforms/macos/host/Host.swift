@@ -469,6 +469,8 @@ final class Host: NSObject, NSTextFieldDelegate {
     var storageSubs: [SourceKey: String] = [:]
     /// The `notification` subscriptions (`<boink:notification>`) in SUB order (Notify.swift).
     var clickSubs: [SourceKey] = []
+    /// The `<boink:window event="reopen">` subscriptions in SUB order (`reopen`, Windows.swift).
+    var reopenSubs: [SourceKey] = []
     /// ST9: whether this host observes the key `storageKey` of the defaults (KVO, `observeValue`),
     /// and whether a change came that `drain` did not report yet.
     var storageObserved = false
@@ -635,6 +637,7 @@ final class Host: NSObject, NSTextFieldDelegate {
         media.removeAll()
         regions.removeAll()
         clickSubs.removeAll()
+        reopenSubs.removeAll()
         if started {
             // The unmount's records are not applied: the window is going.
             boink_engine_ops_clear()

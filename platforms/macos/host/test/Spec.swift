@@ -722,6 +722,18 @@ extension StepRun {
             if quitState == "waiting" { settleSheets() }
             if quitState != rest[0] { throw fail("the quit is \(quitState)") }
             return
+        case "reopen":
+            guard rest.isEmpty else { throw Stop.bad }
+            if quitState == "done" { throw fail("the app has ended") }
+            probe.reset()
+            host.reopen()
+            return
+        case "expect-running":
+            guard rest.isEmpty else { throw Stop.bad }
+            if quitState == "done" { throw fail("the app has ended") }
+            let inSight = host.windowPages.contains { $0.window.isVisible }
+            if !inSight && !host.keepsRunning() { throw fail("no window is in sight and nothing keeps the app") }
+            return
         case "expect-leaving":
             guard rest.count == 1 else { throw Stop.bad }
             try expectNum("leaving", host.anim.leaving.count, try num(rest[0]))
@@ -1559,6 +1571,7 @@ extension Host {
         sources.removeAll()
         media.removeAll()
         clickSubs.removeAll()
+        reopenSubs.removeAll()
         heldQuestions.removeAll()
         boink_engine_ops_clear()
         boink_engine_deinit()

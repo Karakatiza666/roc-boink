@@ -167,6 +167,7 @@ spec worker_limits spin
 spec stopwatch initial
 spec stopwatch start-stop-reset
 spec stopwatch reload
+spec stopwatch hide
 spec host_calls host_calls
 spec file_inspector inspect
 spec effects effects
