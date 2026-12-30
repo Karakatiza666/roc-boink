@@ -9,8 +9,9 @@
 # |-------|----------------|----------------|----------------------------------------|-------------|
 # | crash | SIGSEGV        | canned report  | the check report, then the crash line  | build check |
 # | handler | exit 139     | canned report  | the check report, then the crash line  | build check |
-# | both  | SIGSEGV        | SIGSEGV        | the crash line, no check report        | build check |
+# | both  | SIGSEGV        | SIGSEGV        | the crash line, no check report        | build check check |
 # | error | exit 1, report | (not run)      | the build report                       | build       |
+# A `roc check` that crashes runs once more with --no-cache (main.zig `runRoc`).
 set -u
 boink=$1 work=$3
 here=$(cd "$(dirname "$0")" && pwd)
@@ -34,7 +35,7 @@ for mode in crash handler both error; do
 	both)
 		case $m in *'"type":"fail"'*'boink: roc was killed by signal 11 (SIGSEGV)'*) ok "both: the crash line" ;; *) bad "both: the fail message: $m" ;; esac
 		case $m in *canned*) bad "both: a check report" ;; esac
-		[ "$calls" = "build check " ] && ok "both: roc build, then roc check" || bad "both: roc calls: $calls" ;;
+		[ "$calls" = "build check check " ] && ok "both: roc build, then roc check with and without its cache" || bad "both: roc calls: $calls" ;;
 	error)
 		case $m in *'"type":"fail"'*'plain build error'*) ok "error: the build report" ;; *) bad "error: the fail message: $m" ;; esac
 		case $m in *'killed by signal'*) bad "error: a crash line" ;; esac
