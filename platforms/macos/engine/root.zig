@@ -673,6 +673,15 @@ export fn boink_engine_file_add(path_ptr: ?[*]const u8, path_len: usize, name_pt
     return store.addPath(path, name, mime, size);
 }
 
+/// The path of the picked file or folder `id`, for a drag out; null when the handle is gone or
+/// has no path (a test run's file). Valid until the handle goes.
+export fn boink_engine_file_path(id: u32, len: *usize) callconv(.c) ?[*]const u8 {
+    const file = store.find(id) orelse return null;
+    if (file.path.len == 0) return null;
+    len.* = file.path.len;
+    return file.path.ptr;
+}
+
 /// The end of save `id` of `boink_host_save` (main thread): 200 and where it went, 7
 /// dismissed, 6 failed (`where` why). The tasks run before it returns.
 export fn boink_engine_save_done(id: u32, status: u16, where_ptr: ?[*]const u8, where_len: usize) callconv(.c) void {
@@ -855,6 +864,12 @@ fn testFileAdd(n: ?[*]const u8, nn: usize, m: ?[*]const u8, mn: usize, b: ?[*]co
     }
     return store.addBytes(name, bytes(m, mn), content);
 }
+/// `host-event "drag-out"`: the name of the handle `id`, or null.
+fn testFileName(id: u32, len: *usize) callconv(.c) ?[*]const u8 {
+    const file = store.find(id) orelse return null;
+    len.* = file.name.len;
+    return file.name.ptr;
+}
 /// `expect-storage`: the value of `key` in the local store; null when there is none.
 fn testStorageGet(k: ?[*]const u8, kn: usize, len: *usize) callconv(.c) ?[*]const u8 {
     const v = store.get(0, bytes(k, kn)) orelse return null;
@@ -900,6 +915,7 @@ comptime {
         @export(&testFolderFile, .{ .name = "boink_engine_test_folder_file" });
         @export(&testFilesSim, .{ .name = "boink_engine_test_files_sim" });
         @export(&testFileAdd, .{ .name = "boink_engine_test_file_add" });
+        @export(&testFileName, .{ .name = "boink_engine_test_file_name" });
         @export(&testStorageGet, .{ .name = "boink_engine_test_storage_get" });
         @export(&testSaved, .{ .name = "boink_engine_test_saved" });
         @export(&testWorkerPool, .{ .name = "boink_engine_test_worker_pool" });

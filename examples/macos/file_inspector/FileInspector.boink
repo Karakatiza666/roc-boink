@@ -8,7 +8,8 @@ import core.Io
 # Inspect shows a file: an `{#await}` keyed on it reads its SHA-256 (`Io.digest_file!`), the
 # start of it (`Io.read_file_range!`) and its URL (`Io.file_url!`). An image file also shows
 # as a picture, from that URL (`asset-image src`). Save Copy… saves a copy
-# where the user says (`Ctx.save_copy!`, a save panel). Clear drops every handle
+# where the user says (`Ctx.save_copy!`, a save panel). The title of the inspected file is a
+# `<drag-source>`: drag it to Finder or another app. Clear drops every handle
 # (`Ctx.release_file!`).
 Shown : { file : U32, name : Str, picture : Bool }
 
@@ -134,7 +135,9 @@ init! = |_args, _ctx| { files: [], refused: 0, shown: nothing, inspected: Bool.F
 			<vstack spacing={8} align={Fill}>
 				<hstack spacing={8}>
 					<image symbol="doc.text.magnifyingglass" />
-					<text text-style={Headline}>{shown.name}</text>
+					<drag-source file={shown.file} ondragged={|_| saved = "Dragged ${shown.name}"}>
+						<text text-style={Headline}>{shown.name}</text>
+					</drag-source>
 					<spacer />
 					<button onclick={|_, ctx| ctx.save_copy!(shown.file, shown.name, |r| |st| { ..st, saved: saved_text(r) })}>Save Copy…</button>
 				</hstack>

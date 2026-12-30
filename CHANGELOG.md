@@ -1,5 +1,9 @@
 ## Unreleased
 
+### macOS: drag a file out
+
+- New `<drag-source file={handle}>`: the user drags the file of a handle (picked, or made by `Files.make!`) to Finder or another app. `ondragged` runs when the drop ended in another place. It needs `Grant.files`. Spec step `host-event "drag-out"`. Example: `examples/macos/file_inspector`. [Files](site/content/boink/files.md).
+
 ### macOS: pictures from user files
 
 - `<asset-image src={url}>` shows a picked, pasted or opened picture file. `url` is the `file://` URL of `Io.file_url!` or `Ctx.file_url!`. In a view: `Mac.src` and `Mac.src_of`. The file inspector example shows image files. [Templates](site/content/macos/templates.md).

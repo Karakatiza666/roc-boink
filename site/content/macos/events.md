@@ -14,6 +14,7 @@ The attribute of a handler is `on` followed by the name of the event. [on events
 | `row` | `onselect` |
 | `hover` | `onhover`: `True` when the pointer enters, `False` when it leaves |
 | `file-button`, `drop-zone` | `onfiles` |
+| `drag-source` | `ondragged`: the drop of its file ended in another place ([Files](/docs/boink/files)) |
 | Any element | `onpointerdown`, `onpointermove`, `onclick`, `oncontextmenu`, `onwheel` and the other pointer events |
 
 AppKit sends `click` from a button's action only. So `onclick` on a checkbox, a slider or a text field is the error `VALUE EVENT`. Use `bind:` or `onchange`.

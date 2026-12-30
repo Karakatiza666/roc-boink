@@ -110,6 +110,8 @@
         // `Ctx.read_file!` and the rest). `types` is a comma-separated list of extensions.
         .{ .name = "file-button", .attrs = .{ "enabled", "icon", "size", "multiple", "types", "folder", "aria-label" }, .doc = "an NSButton titled by its text that opens an NSOpenPanel; sends files" },
         .{ .name = "drop-zone", .attrs = .{ "padding", "types" }, .doc = "a dashed outline around one child that takes dropped files; sends files" },
+        // Design 0010 mac-services 3.5: a drag of a file to another app.
+        .{ .name = "drag-source", .attrs = .{"file"}, .doc = "its one child, which the user drags out as the file of the handle `file`; sends dragged; its child gets no pointer events" },
         // MS-W1 (design 0010 mac-shell 3.7): a window while it is mounted. Its children are its
         // content, a vertical stack. An app with no `window` has the one implicit window.
         .{ .name = "window", .attrs = .{ "title", "subtitle", "size", "min-size", "max-size", "position", "remember", "resizable", "title-bar", "background", "state", "visible", "edited" }, .doc = "an NSWindow while it is mounted; its children are its content (a vertical stack); sends close, activate and state" },
@@ -207,7 +209,7 @@
     },
     // `on<event>`: the events that the host sends (upstream docs/architecture.adoc, "the
     // host"); `key` is the shortcut event of C4.
-    .events = .{ "click", "input", "change", "blur", "submit", "select", "hover", "key", "shader", "files", "pointerdown", "pointerup", "pointermove", "pointercancel", "auxclick", "contextmenu", "wheel", "lock", "close", "activate", "state", "toggle", "selectionchange" },
+    .events = .{ "click", "input", "change", "blur", "submit", "select", "hover", "key", "shader", "files", "pointerdown", "pointerup", "pointermove", "pointercancel", "auxclick", "contextmenu", "wheel", "lock", "close", "activate", "state", "toggle", "selectionchange", "dragged" },
     // EV5 (G1): on a value control the event that is its value change has no handler: the
     // error VALUE EVENT. AppKit sends `click` only from a button's action; the other controls
     // send `input` or `change`, so an `onclick` on them compiles and never runs.
@@ -649,6 +651,7 @@
     // `tag` is for that element only and wins over the entry without one: `align` is a
     // `HorizontalAlign` in a vertical stack and a `VerticalAlign` in a horizontal one.
     .typed = .{
+        .{ .name = "file", .tag = "drag-source", .value = "U32.to_str({value})", .doc = "U32, a file handle (picked, or made by `Files.make!`)" },
         .{ .name = "progress", .tag = "dock-tile", .value = "Mac.dock_progress_word({value})", .module = "macos.Mac", .doc = "Mac.DockProgress: Idle, Indeterminate, Determinate({ completed : U64, total : U64 })" },
         .{ .name = "width", .value = "Mac.length_word({value})", .module = "macos.Mac", .doc = "Mac.Length: Auto, Fill, FillAtLeast(n), FillAtMost(n), Fixed(n), AtLeast(n), AtMost(n), Between({ min, max })" },
         .{ .name = "height", .value = "Mac.length_word({value})", .module = "macos.Mac", .doc = "Mac.Length: Auto, Fill, FillAtLeast(n), FillAtMost(n), Fixed(n), AtLeast(n), AtMost(n), Between({ min, max })" },

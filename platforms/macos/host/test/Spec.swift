@@ -409,7 +409,7 @@ extension StepRun {
     }
 
     /// The events a host can send (`host-event`). A NAME may carry a channel after a space.
-    static let hostEvents: Set<String> = ["paste-text", "paste-files", "open-files", "notification-click", "notification-permission", "region", "media", "quit"]
+    static let hostEvents: Set<String> = ["paste-text", "paste-files", "open-files", "notification-click", "notification-permission", "region", "media", "drag-out", "quit"]
 
     /// `host-event "NAME" "DATA"`: the outside world acts. The service of an event adds what
     /// its subscriptions hear; with none, the event changes nothing.
@@ -419,6 +419,7 @@ extension StepRun {
         let times = name.split(separator: " ").dropFirst().first.map(String.init)
         if head == "paste-text" || head == "paste-files" { try pasteEvent(head, times, data) }
         if head == "open-files" { try openEvent(data) }
+        if head == "drag-out" { try dragOutEvent(times, data) }
         if head == "media" { try mediaEvent(data) }
         if head == "region" { try regionEvent(data) }
         if head == "notification-click" { clickEvent(data) }
@@ -451,6 +452,27 @@ extension StepRun {
         host.drain()
         // App.swift `openFiles`.
         if host.openSubs.isEmpty && !host.hasWindowInSight { host.reopen() }
+    }
+
+    /// `host-event "drag-out" "NAME"`: the user drags the file NAME out of its `<drag-source>`
+    /// and drops it in another place; with the channel `cancel` the drag ends with no drop.
+    func dragOutEvent(_ channel: String?, _ name: String) throws {
+        if let channel, channel != "cancel" { throw fail("drag-out has no channel \"\(channel)\"") }
+        guard let n = host.byView.values.first(where: { dragFileName($0) == name }) else {
+            throw fail("no drag-source holds a file \"\(name)\"")
+        }
+        let line = Array("drag file \(name)".utf8)
+        line.withUnsafeBufferPointer { boink_engine_test_host_record($0.baseAddress, $0.count) }
+        probe.reset()
+        if channel == nil { host.dispatch("dragged", at: n) }
+    }
+
+    /// The name of the file of a `<drag-source>`; nil for another node or a gone handle.
+    private func dragFileName(_ n: Node) -> String? {
+        guard n.name == Host.elementName("drag-source"), let id = UInt32(n.attrs["file"] ?? "") else { return nil }
+        var len = 0
+        guard let p = boink_engine_test_file_name(id, &len) else { return nil }
+        return String(decoding: UnsafeBufferPointer(start: p, count: len), as: UTF8.self)
     }
 
     /// The setup files of `data`, tab-separated names, each as a file to add to the engine.

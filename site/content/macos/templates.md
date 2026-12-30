@@ -33,7 +33,7 @@ The root is one element, usually a stack. Then the app has one window, which tak
 | Lists | `list`, `row` |
 | Text and pictures | `text`, `image` (an SF Symbol), `asset-image` |
 | Controls | `button`, `link`, `text-field`, `text-area`, `search-field`, `combo-box`, `token-field`, `editable-text`, `checkbox`, `radio`, `switch`, `stepper`, `slider`, `dropdown`, `segmented`, `date-picker`, `time-picker`, `color-picker`, `meter`, `progress` |
-| Files | `file-button`, `drop-zone` |
+| Files | `file-button`, `drop-zone`, `drag-source` |
 | Other | `shortcut`, `hover`, `surface` (drawing), `gpu-surface` |
 
 ## Attributes

@@ -344,6 +344,8 @@ extension Host {
             view = spacer
         case "ui-file-button", "ui-drop-zone":
             view = makeFileView(name)  // Files.swift
+        case "ui-drag-source":
+            view = makeDragSource()  // DragSource.swift
         case "ui-surface":
             let surface = DrawingSurface()  // Drawing.swift
             // The shader status, as the surface's `shader` event. It is settled at the

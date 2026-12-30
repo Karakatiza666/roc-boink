@@ -5981,7 +5981,7 @@ fn openEvent(s: *Sink, data: []const u8) Bad!void {
 }
 
 /// The events a host can send (`host-event`). A NAME may carry a channel after a space.
-const HOST_EVENTS = [_][]const u8{ "paste-text", "paste-files", "open-files", "notification-click", "notification-permission", "region", "media", "quit" };
+const HOST_EVENTS = [_][]const u8{ "paste-text", "paste-files", "open-files", "notification-click", "notification-permission", "region", "media", "drag-out", "quit" };
 
 /// `host-event "NAME" "DATA"`: the outside world acts. The service of an event adds what
 /// its subscriptions hear; with none, the event changes nothing.
@@ -5993,10 +5993,36 @@ fn hostEvent(s: *Sink, name: []const u8, data: []const u8) Bad!void {
     } else return failf("the test host has no event \"{s}\"", .{head});
     if (std.mem.eql(u8, head, "paste-text") or std.mem.eql(u8, head, "paste-files")) return pasteEvent(s, head, parts.next(), data);
     if (std.mem.eql(u8, head, "open-files")) return openEvent(s, data);
+    if (std.mem.eql(u8, head, "drag-out")) return dragOutEvent(s, parts.next(), data);
     if (std.mem.eql(u8, head, "media")) return mediaEvent(s, data);
     if (std.mem.eql(u8, head, "region")) return regionEvent(s, data);
     if (std.mem.eql(u8, head, "notification-click")) return clickEvent(s, data);
     if (std.mem.eql(u8, head, "notification-permission")) return permissionEvent(s, data);
+}
+
+/// `host-event "drag-out" "NAME"`: the user drags the file NAME out of its `<drag-source>` and
+/// drops it in another place. With the channel `cancel` (`drag-out cancel`), the drag ends
+/// without a drop, so no `dragged` is sent.
+fn dragOutEvent(s: *Sink, channel: ?[]const u8, name: []const u8) Bad!void {
+    if (channel) |c| if (!std.mem.eql(u8, c, "cancel")) return failf("drag-out has no channel \"{s}\"", .{c});
+    const h = dragSourceOf(s, name) orelse return failf("no drag-source holds a file \"{s}\"", .{name});
+    const line = std.fmt.allocPrint(gpa, "drag file {s}", .{name}) catch oom();
+    defer gpa.free(line);
+    spec_host.record(line);
+    s.resetCounts();
+    if (channel == null and s.route(h, "dragged") != null) return send(s, h, "dragged", "");
+}
+
+/// The mounted `<drag-source>` whose `file` handle has the name `name`.
+fn dragSourceOf(s: *Sink, name: []const u8) ?u32 {
+    for (s.nodes.items, 0..) |slot, h| {
+        const n = slot orelse continue;
+        if (n.parent == NONE or !std.mem.eql(u8, n.name, "drag-source")) continue;
+        const id = std.fmt.parseInt(u64, Sink.attrOf(&n, "file") orelse continue, 10) catch continue;
+        const file = engine.store.find(id) orelse continue;
+        if (std.mem.eql(u8, file.name, name)) return @intCast(h);
+    }
+    return null;
 }
 
 /// `host-event "region" "ID"`: the user picks another region (engine/svc_region.zig).
