@@ -442,9 +442,9 @@ pub fn build(b: *std.Build) void {
     const test_native = b.step("test-native", "Part of test: spec-native, the scripted task tests, the Zig unit tests of hostlib, the allocator's wasm driver");
     const test_node = b.step("test-node", "Part of test: keep-test, the node harness of the web platform's keep; blocks-test, the 64-bit block handles; depth-cap-test, the element depth cap of 512 on the web; strip-js-test, the comment stripper of the release runtime.js");
     for ([_]*std.Build.Step{ test_roc, test_roc_host, test_native, test_node }) |s| test_step.dependOn(s);
-    // The core calls for the clipboard, media, random bytes and digests, the JS effects and the
-    // grants: pure expects, and a `main!` for the calls that are effects (an expect cannot run one).
-    for ([_][]const u8{ "tests/unit/WebApisTests.roc", "tests/unit/JsEffectTests.roc", "tests/unit/GrantTests.roc" }) |file| {
+    // The core calls for the clipboard, media, random bytes and digests, the JS effects, the grants
+    // and SQLite: pure expects, and a `main!` for the calls that are effects (an expect cannot run one).
+    for ([_][]const u8{ "tests/unit/WebApisTests.roc", "tests/unit/JsEffectTests.roc", "tests/unit/GrantTests.roc", "tests/unit/SqliteTests.roc", "tests/unit/OsTests.roc" }) |file| {
         for ([_][]const u8{ "test", "run" }) |mode| {
             const t = b.addSystemCommand(&.{ roc, mode, roc_lower, file });
             t.has_side_effects = true;
@@ -2931,7 +2931,7 @@ fn addDvui(b: *std.Build, roc: []const u8) DvuiOptions {
     const engine_step = b.step("dvui-test-engine", "Engine fork, tree sink, render law: unit tests and the hosted-function check (the app scripts are specs: spec-dvui)");
     var engine_last: *std.Build.Step = engine_step;
     // The shared engine's tests (hostlib/engine/: compile, keyed, LIS), then the tree's.
-    for ([_][]const u8{ "hostlib/engine/root.zig", "platforms/dvui/host/props.zig", "platforms/dvui/host/tokens.zig", "platforms/dvui/host/tree.zig", "platforms/dvui/host/tween.zig", "platforms/dvui/host/motion.zig", "platforms/dvui/host/style.zig", "platforms/dvui/host/css/root.zig", "platforms/dvui/host/layout.zig", "platforms/dvui/host/nav.zig" }) |f| {
+    for ([_][]const u8{ "hostlib/engine/root.zig", "platforms/dvui/host/props.zig", "platforms/dvui/host/tokens.zig", "platforms/dvui/host/tree.zig", "platforms/dvui/host/tween.zig", "platforms/dvui/host/motion.zig", "platforms/dvui/host/style.zig", "platforms/dvui/host/css/root.zig", "platforms/dvui/host/layout.zig", "platforms/dvui/host/nav.zig", "platforms/dvui/host/platform.zig" }) |f| {
         const t = b.addRunArtifact(b.addTest(.{
             .name = if (std.mem.startsWith(u8, f, "hostlib/")) "engine-unit-shared" else b.fmt("engine-unit-{s}", .{std.fs.path.stem(f)}),
             .root_module = b.createModule(.{

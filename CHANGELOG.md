@@ -7,6 +7,9 @@
 - macOS: `<file-button>` and `<drop-zone>` stop an app whose grants lack `Grant.files`, an HTTP redirect to an origin that is not granted fails, and a granted `http://` origin with no App Transport Security exception is logged at the start.
 - `Os.open!` and `Os.env!` (also `pf.Desktop`) have a new error, `NotGranted`. An exhaustive `match` on their errors needs a branch for it.
 - New `Io.kind_group` and `Io.Group`: the group of an operation kind, which `Io.restrict` and `Grant.guard` share.
+### Core API: SQLite
+
+- New core `Sqlite`: `open!`, `exec!`, `query!` with typed rows, `each!` by pages, `transaction!`, `migrate!` and `close!` (kinds 220 to 226). Every host answers `NotHere` until its engine has SQLite (later steps). [SQLite](site/content/boink/sqlite.md).
 
 ### Core API: Os and Process
 
@@ -27,6 +30,9 @@
 ### macOS: App Sandbox
 
 - `MacBundle.sandbox([...])` in `Build.roc`: `boink bundle` signs the `.app` with the entitlements of the list, and the app stops at its start when its signature lost the sandbox. [Bundle](site/content/macos/bundle.md#app-sandbox).
+### Added
+
+- `boink dev` runs the app's own server: the `server` of `Build.roc`. boink builds it, starts it on a free port with `HOST`, `PORT`, `BOINK_WWW`, `BOINK_DEV` and the `.env` pairs, waits until it accepts connections and sends requests to it. A change builds the server again and starts it; its output comes with the prefix `server:`. Markup swap and model keep stay. [GUIDE](docs/GUIDE.md#run-a-full-stack-app-in-dev-mode).
 ### Specs: the test host of the macOS runner
 
 - New spec steps `host-answer`, `host-event` and `expect-host`, and the setup form `folder`. The macOS runner reads them; the other runners refuse them. [BOINK_SPECS](docs/BOINK_SPECS.md#613-built-the-macos-runner), [Specs](site/content/macos/specs.md).
@@ -40,6 +46,11 @@
 - New: `Io.random_bytes!`, `Ctx.random_bytes!`, `Io.uuid!`, `Io.digest!`, `Io.to_hex`, `Io.digest_file_range!`, `Ctx.digest_file_range!` and `Http.file_part_body` (an upload of a part of a picked file).
 - Web: the clipboard, the random bytes, the digest of a part of a file and the upload of a part of a file work. [Clipboard](site/content/boink/clipboard.md).
 - `Io.restrict`: the media operations are in the `desktop` group; the waveform of a file is in `files`.
+- DVUI: the random bytes, the digest of a part of a file, `Http.file_body` and `Http.file_part_body` work (`file_body` failed before). A `Media` call says `not on DVUI`. In a shortcut, `mod` is Command on macOS and Control elsewhere.
+- Android and iOS: the clipboard of core `Clipboard` (ClipboardManager, UIPasteboard), the random bytes, the digest of a part of a picked file. `Mobile.copy!` is now `Clipboard.copy!`. The media calls answer `NotHere` ("not on Android yet", "not on iOS yet").
+- macOS: the random bytes and the digest of a part of a picked file. The clipboard and the media calls answer `NotHere` ("not on macOS yet").
+- macOS, iOS and Android: `Http.file_part_body` uploads the part of the file. The engine gives the host the line `boink-file-range` `START\tLEN` after `boink-file`. Android now uploads a picked file (`boink-file`); before, it was the network error "files: not on android".
+- The shared engine of macOS, iOS and Android (boink_engine.h): the new host callback `boink_host_clipboard`, which answers at once or later with the new entry `boink_engine_clipboard_done`.
 
 ### Added
 
@@ -124,6 +135,7 @@
 - macOS: every app has the standard menu bar: App, File, Edit, View, Go, Window and Help, with Command-W, Command-M, Command-H, About, Services, Hide Others and full screen. Before, it had Quit, Edit and Go only. [Menu bar](site/content/macos/menus.md).
 - macOS: `tooltip` is an attribute of every element, the hover tip (`toolTip`); `Mac.tooltip` is its prop.
 - Web: a file `ports.js` (or `ports.ts`) beside `app.roc` holds the handlers of the app's outgoing ports. `boink build` and `boink dev` import it in the boot and give it to `mount`. boink checks it: a port name that the app sends and the file does not export is the error PORT HANDLER, and `boink.nav` cannot be exported. [boink:port](site/content/web/boink-port.md).
+- `boink test` runs the specs of the app after its `expect`s: each `specs/*.scm` of the app directory, on the native host (no browser). `(app "PATH")` in a spec is a path from the app directory, and a spec with no `(app ...)` tests the app under test. A golden `NAME.verdict` beside a spec is optional; `--bless` writes it. Also `--spec=GLOB`, `--no-specs`, `--specs-only` and `--host` (only `native` in this version). The native host runs on x86_64 Linux, for an app on the web platform of a Boink checkout. [GUIDE](docs/GUIDE.md#test-an-app)
 - `boink bundle app.roc`, on a Mac, builds an app of the macOS platform and writes it as `NAME.app`, with `Info.plist`, the icon, the assets, the GPU libraries of a GPU app and an ad-hoc signature, or your own with `--sign`. It does not notarize. Tested on Linux with stand-ins for `codesign`, `sips` and `iconutil`, and in CI on a Mac with the real tools. [GUIDE](docs/GUIDE.md#a-macos-app-bundle)
 - DVUI test scripts: `key NAME` on the headless host runs the `<boink:key>` shortcuts and `keydown` handlers, as in a window. Before, it knew only `key enter`, as a submit.
 - DVUI: `onrange` of a lazy list runs when the list is empty, with `start`, `end` and `len` of 0, as on the web and on Blitz.

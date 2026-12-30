@@ -17,7 +17,7 @@ const LIB = @embedFile("lib");
 const HEADER = @embedFile("header");
 
 /// The entry points of the Roc app (platforms/android/main.roc `provides`).
-const ROC_ENTRIES = [_][]const u8{ "roc_init", "roc_view", "roc_render", "roc_inspect", "roc_job", "roc_service", "roc_keep_save", "roc_keep_load", "roc_drop_hole", "roc_drop_diff", "roc_drop_keys", "roc_drop_model", "roc_drop_str", "roc_frame", "roc_frame_spec" };
+const ROC_ENTRIES = [_][]const u8{ "roc_init", "roc_view", "roc_render", "roc_inspect", "roc_job", "roc_service", "roc_keep_save", "roc_keep_load", "roc_drop_hole", "roc_drop_diff", "roc_drop_keys", "roc_drop_model", "roc_drop_str", "roc_frame", "roc_frame_spec", "roc_fork_join", "roc_kernel" };
 /// bionic (libc.so of API 28) and `__emutls_get_address` (thread-locals; NDK clang links its compiler runtime).
 const BIONIC = [_][]const u8{
     "malloc",               "free",              "realloc",              "memcpy",                 "memmove",                "memset",
@@ -28,6 +28,8 @@ const BIONIC = [_][]const u8{
     "flock",                "mkdir",             "__emutls_get_address",
     // GPU14: the wait of the GPU kinds (tasks.zig).
     "pthread_cond_broadcast", "pthread_cond_timedwait", "clock_gettime",
+    // Kind 4, random bytes (tasks.zig).
+    "arc4random_buf",
 };
 /// GPU14: the table of libboink_gpu.a, a weak reference (linked only into an app that calls core GpuDevice).
 const GPU_WEAK = [_][]const u8{"boink_gpu_api"};

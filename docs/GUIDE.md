@@ -36,8 +36,10 @@ The features of Boink beyond the first app, one section each: shared state, task
 - [Share, copy, haptics and the app state on a phone](#share-copy-haptics-and-the-app-state-on-a-phone)
 - [Launch screen and icon of a phone app](#launch-screen-and-icon-of-a-phone-app)
 - [Run a web app in dev mode](#run-a-web-app-in-dev-mode)
+- [Run a full-stack app in dev mode](#run-a-full-stack-app-in-dev-mode)
 - [Run a DVUI app in dev mode](#run-a-dvui-app-in-dev-mode)
 - [Run a phone app in dev mode](#run-a-phone-app-in-dev-mode)
+- [Test an app](#test-an-app)
 - [A macOS app bundle](#a-macos-app-bundle)
 - [An iOS app](#an-ios-app)
 - [Ship a phone app to a store](#ship-a-phone-app-to-a-store)
@@ -3186,7 +3188,53 @@ Files in `www/` and `app.wasm` answer one byte range (`Range: bytes=...`, status
 
 boink's dev server sends no `Cross-Origin-Opener-Policy` and no `Cross-Origin-Embedder-Policy` header. No file of the web platform uses `SharedArrayBuffer`, so the page does not need cross-origin isolation. The `Cross-Origin-Embedder-Policy` header would also block cross-origin images and fonts that the page loads. An app that needs `SharedArrayBuffer` needs these headers, and the dev server does not add them.
 
-`--server=PATH` is gone. `boink dev` exits with code 2 and a message when it is given. The 0.0.9 web bundle has no `dev.mjs`, so use boink 0.0.9 with the 0.0.9 bundles.
+`--server=PATH` is gone. `boink dev` exits with code 2 and a message when it is given. The 0.0.9 web bundle has no `dev.mjs`, so use boink 0.0.9 with the 0.0.9 bundles. To run the app's own server, name it in `Build.roc` ([Run a full-stack app in dev mode](#run-a-full-stack-app-in-dev-mode)).
+
+## Run a full-stack app in dev mode
+
+An app can have its own server program: a Roc app file in the app directory, on any platform (basic-webserver, basic-cli or your own). Name it in `Build.roc` with the field `server` ([The server and the apps of a project](#the-server-and-the-apps-of-a-project)):
+
+```roc
+build : Build
+build = Build.{
+	server: Server.roc("server.roc").answers(Paths(["/api"])).env([("GREETS_DB", "greets.db")]),
+}
+```
+
+`boink dev` then builds the server with `boink build`, starts it and sends requests to it. boink's dev server stays in front, on the same port as before:
+
+| Request | `answers(All)` (the default) | `answers(Paths([...]))` |
+|---|---|---|
+| `/__boink/*` (events, the dev client) | boink | boink |
+| `<base>/_boink/*` (runtime, boot, wasm) | boink, from the dev build | boink |
+| A path under one of the prefixes | the server | the server |
+| Any other path | the server | boink, as without a server |
+
+The server gets these environment variables, and no others:
+
+| Variable | Value |
+|---|---|
+| `PATH`, `HOME`, `TMPDIR` | boink's own |
+| `HOST` | `127.0.0.1` |
+| `PORT` | a free port that the system gives. Listen on it: the dev server sends requests there |
+| `BOINK_WWW` | the dev site, `<app dir>/.boink/<app>/web/site`: the shell `index.html` and `_boink/` |
+| `BOINK_DEV` | `1` |
+| The pairs of `.env` | as `Build.roc` gives them. A name that is empty or has `=` stops the start of the server with a message |
+
+The server runs in the app directory. A file that it writes in the app directory itself, in `routes/` or in `www/` is a change that starts a new build. Put its data (a database, uploads) in another subdirectory or outside the app directory. Each line that it writes to stdout or stderr comes to the terminal of `boink dev` with the prefix `server: `.
+
+| What you do | What happens |
+|---|---|
+| Change the markup | The page gets the new markup with no build, as without a server. boink builds the server again and starts the new one, and the page does not load again |
+| Change code that the client and the server use | boink builds both. The page loads again when the new server accepts connections |
+| Change a file that only the server uses (`server.roc`, its modules) | boink builds the server again and starts it. The page loads again, and the model is kept |
+| Change a file in `www/` | With `answers(All)` the server starts again, because it reads the shell at its start. Then the page loads again |
+| Make an error in the server | The panel over the page shows the report, which starts with `server:`. The last good server runs on |
+| The server stops by itself | boink prints the exit code and the last 40 lines of the server. The panel shows "the server stopped". The next change starts the server again |
+
+One round of a change: build the client, build the server, stop the old server (SIGTERM, then SIGKILL after 3 s), start the new one, wait until its port accepts a connection (at most 30 s), then load the page again. The builds run one after the other. While the server stops or starts, a request to it waits for at most 20 s; then it gets a page that loads again when the server is ready.
+
+An HTML answer of the server gets the dev client before `</head>`. A compressed HTML answer gets no dev client: do not compress when `BOINK_DEV` is set. When `boink dev` ends, it stops the server.
 
 ## Run a DVUI app in dev mode
 
@@ -3251,6 +3299,75 @@ boink finds `adb` in `ANDROID_HOME/platform-tools`, else on the `PATH`. It runs 
 | More than one booted simulator | Give the UDID or the name with `--device=ID` |
 
 The simulator app has the bundle id `dev.boink.host`.
+
+## Test an app
+
+`boink test` runs the tests of an app in two parts:
+
+1. The `expect`s of the app, with `roc test`.
+2. Each spec in the `specs/` directory of the app, on one host. A spec is a `.scm` file: the steps of a user and the checks after them ([BOINK_SPECS](BOINK_SPECS.md)).
+
+```sh
+boink test                       # the expects, then the specs on the native host
+boink test --spec='counter*'     # only the specs whose file name matches
+boink test --specs-only --bless  # write the golden NAME.verdict beside each spec
+```
+
+| Option | Meaning |
+|---|---|
+| `--host=H` | The host of the specs. `native` (the default) runs the app on TestHost, with no browser. The other values of `boink dev --host` come in a later version |
+| `--spec=GLOB` | Only the specs whose file name matches. `*` is any text, `?` is one character |
+| `--no-specs` | Only the `expect`s |
+| `--specs-only` | Only the specs |
+| `--bless` | Write the golden of each spec from the lines of the run |
+| other options | Options of `roc test`, as `--roc=PATH` |
+
+| Exit code | Meaning |
+|---|---|
+| 0 | All `expect`s and all specs pass. 2 when `roc test` only warned |
+| 1 | An `expect` or a spec fails. A failed `roc test` stops the command before the specs |
+| 2 | A bad command line, a host that cannot run here, or no spec that matches `--spec` |
+
+A spec, `specs/counter.scm`, for the counter of `boink new`:
+
+```scheme
+(test "counter goes up and down"
+  (setup)
+  (steps
+    (click (role button :name "+"))
+    (click (role button :name "+"))
+    (expect-text (css "b") "2")
+    (click (role button :name "-"))
+    (expect-text (css "b") "1")))
+```
+
+```
+$ boink test
+specs (native): counter.scm  passed 5 of 5
+specs (native): 1 of 1 passed
+```
+
+### The rules of a spec in an app
+
+| Rule | Detail |
+|---|---|
+| The app | A spec with no `(app ...)` tests the app under test. `(app "PATH")` is a path from the app directory. `(app "dvui.roc" dvui)` and `(app "x.roc" macos)` are apps of other hosts, and the native host does not use them |
+| Goldens | Optional. When `NAME.verdict` is beside `NAME.scm`, the lines of the run must be equal to it (the reason after ` # ` and the `react` lines are not compared). Without a golden, the spec passes when all its steps pass |
+| A host golden | A host that refuses a step, or that has other steps in an `(only ...)` block, has its golden in `NAME.<host>.verdict`. `--bless` writes it there |
+| No silent skip | A host that cannot run a step of the spec gives one `error` line for the whole spec, and the spec fails (unless its golden holds that line). A spec whose `(hosts ...)` does not name the host gives one `skip` line and passes |
+
+### The native host
+
+| Item | Detail |
+|---|---|
+| Where it runs | x86_64 Linux |
+| Which apps | An app on the web platform of a Boink checkout (`platforms/web`). An app that names the release URL of the web platform cannot run its specs yet: use `--no-specs` |
+| What it needs | zig, to link the spec host: `ZIG`, else `tools/zig/zig` of the checkout, else `zig` on the `PATH` |
+| Its files | `.boink/test/native/` in the app directory: the host object and one program for each app |
+| Time limit | 60 s for each spec |
+| What it does not run | Real time (`wait`, `until`), layout and style checks, allocation counts, checks of a served page. Use `role`, `label` and `text` locators for specs that must run on all hosts |
+
+A handler that takes a `Ctx` cannot run in an `expect`: an `expect` is pure, and the handler is an effect. A spec on the native host runs it, with the effects recorded ([RECIPES 8](RECIPES.md#8-tests-testhost-and-specs)).
 
 ## A macOS app bundle
 
@@ -3590,7 +3707,7 @@ An output path outside the app directory, the app directory itself, or inside `.
 
 ### The server and the apps of a project
 
-`Build.roc` can name a server program of the app (`server`, the module `plugin.Server`) and the app files of a project of many apps (`apps`). This boink reads and checks the two fields only: no command starts or builds the server, and no command builds the apps as one site.
+`Build.roc` can name a server program of the app (`server`, the module `plugin.Server`) and the app files of a project of many apps (`apps`). `boink dev` builds and runs the server ([Run a full-stack app in dev mode](#run-a-full-stack-app-in-dev-mode)). No command builds the apps as one site yet.
 
 ```roc
 build : Build

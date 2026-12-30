@@ -651,6 +651,13 @@ export fn boink_engine_save_done(id: u32, status: u16, where_ptr: ?[*]const u8, 
     tasks.saveDone(id, status, bytes(where_ptr, where_len));
 }
 
+/// The later answer of clipboard call `id` of `boink_host_clipboard` (main thread): 200 (a
+/// read: `text` the clipboard's text), 7 empty, 5 denied, 3 not here (`text` why). The tasks
+/// run before it returns.
+export fn boink_engine_clipboard_done(id: u32, status: u16, text_ptr: ?[*]const u8, text_len: usize) callconv(.c) void {
+    tasks.clipboardDone(id, status, bytes(text_ptr, text_len));
+}
+
 /// `Host.dev!`: the app is a dev build (`boink dev`); dev mode turns on when
 /// `BOINK_DEV_STATE` is set (`dev.zig`).
 export fn roc_dev() callconv(.c) void {

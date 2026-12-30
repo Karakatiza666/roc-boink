@@ -5,6 +5,7 @@ import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.ProtocolException
 import java.net.URL
@@ -62,6 +63,26 @@ const val MAX_HTTP_BODY_BYTES = 256L shl 20
 const val MAX_HTTP_REDIRECTS = 20
 
 private const val IDLE_MS = 600_000
+
+/**
+ * The upload body of `boink-file` (core `Http.file_body`): the file at [path], or for `boink-file-range` (`Http.file_part_body`)
+ * at most `range.second` bytes of it from byte `range.first` (fewer at its end, none past it). Null when the file cannot be read
+ * or the part is over 2 GiB.
+ */
+fun fileBody(path: String, range: Pair<Long, Long>?): ByteArray? = try {
+    RandomAccessFile(path, "r").use { f ->
+        val size = f.length()
+        val start = minOf(range?.first ?: 0L, size)
+        val n = minOf(range?.second ?: size, size - start)
+        if (n > Int.MAX_VALUE - 8) return null
+        val out = ByteArray(n.toInt())
+        f.seek(start)
+        f.readFully(out)
+        out
+    }
+} catch (_: IOException) {
+    null
+}
 
 /** True on the Android runtime: its HttpURLConnection reads header bytes as UTF-8, the JDK's as ISO-8859-1. */
 private val onAndroidVm = System.getProperty("java.vendor")?.contains("Android", ignoreCase = true) == true
@@ -185,7 +206,7 @@ class HttpNet(
 
     private class Req(
         val method: String, val url: String, val headers: List<Pair<String, String>>, val body: ByteArray,
-        val maxBytes: Long, val redirect: String, val file: Boolean, val creds: Boolean,
+        val maxBytes: Long, val redirect: String, val filePath: String?, val fileRange: Pair<Long, Long>?, val creds: Boolean,
     )
 
     private fun parse(req: ByteArray, body: ByteArray): Req {
@@ -197,7 +218,8 @@ class HttpNet(
         val headers = ArrayList<Pair<String, String>>()
         var maxBytes = MAX_HTTP_BODY_BYTES
         var redirect = "follow"
-        var file = false
+        var filePath: String? = null
+        var fileRange: Pair<Long, Long>? = null
         var creds = false
         for (line in lines.drop(1)) {
             val tab = line.indexOf('\t')
@@ -207,13 +229,15 @@ class HttpNet(
             when (name) {
                 "boink-max-bytes" -> maxBytes = maxOf(0L, value.toLongOrNull() ?: MAX_HTTP_BODY_BYTES)
                 "boink-redirect" -> redirect = value
-                "boink-file" -> file = true
+                // The engine puts the picked file's path here, and the part after it (`START\tLEN`).
+                "boink-file" -> filePath = value
+                "boink-file-range" -> value.split('\t').mapNotNull { it.toLongOrNull() }.takeIf { it.size == 2 && it.all { n -> n >= 0 } }?.let { fileRange = it[0] to it[1] }
                 "boink-credentials" -> creds = value == "include"
                 "boink-init" -> if (initLogged.compareAndSet(false, true)) log(1, "http: the Http.web options (boink-init) are the web's own; ignored")
                 else -> if (!name.startsWith("boink-")) headers.add(name to value)
             }
         }
-        return Req(method, url, headers, body, maxBytes, redirect, file, creds)
+        return Req(method, url, headers, body, maxBytes, redirect, filePath, fileRange, creds)
     }
 
     private fun httpUrl(text: String): URL? {
@@ -234,11 +258,11 @@ class HttpNet(
 
     private fun perform(flight: Flight, rawReq: ByteArray, rawBody: ByteArray): Ans {
         val r = parse(rawReq, rawBody)
-        if (r.file) return failure("files: not on android")
+        val upload = r.filePath?.let { fileBody(it, r.fileRange) ?: return failure("files: cannot read the file") }
         var url = httpUrl(r.url) ?: return failure("not an absolute http(s) URL: ${r.url}")
         var method = r.method
         var headers: List<Pair<String, String>> = r.headers
-        var body = r.body
+        var body = upload ?: r.body
         var redirects = 0
         while (true) {
             flight.check()

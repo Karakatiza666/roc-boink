@@ -25,7 +25,8 @@
 // sent: `boink-max-bytes` (the request's `max_bytes`), `boink-redirect` (`follow`: at most
 // 20, http(s) only, `authorization` dropped when the origin changes; `error`: a redirect is
 // the network error `redirect`; `manual`: the 3xx itself), `boink-file` (the engine puts the
-// picked file's path there: an upload from the file), `boink-init` (the web's own fetch
+// picked file's path there: an upload from the file; with `boink-file-range` `START\tLEN`
+// after it, at most LEN bytes of the file from byte START), `boink-init` (the web's own fetch
 // options: ignored, one line on standard error per run); any other is dropped
 // except `boink-credentials` `include`: the request sends and keeps cookies (a second
 // URLSession with a cookie storage of its own, in memory for the run; `Omit` and the default use
@@ -62,6 +63,8 @@ struct HttpRequest {
     let redirect: String
     /// `boink-file`: the picked file to upload in place of `body`.
     let filePath: String?
+    /// `boink-file-range`: the part of the file to upload (`Http.file_part_body`), nil for all of it.
+    let fileRange: (start: UInt64, length: UInt64)?
     /// `boink-credentials` `include`: the request goes through the session that keeps cookies.
     let credentials: Bool
 
@@ -80,6 +83,7 @@ struct HttpRequest {
         var maxBytes = maxHttpBodyBytes
         var redirect = "follow"
         var filePath: String?
+        var fileRange: (start: UInt64, length: UInt64)?
         var credentials = false
         for line in lines {
             guard let tab = line.firstIndex(of: "\t") else { continue }
@@ -89,6 +93,9 @@ struct HttpRequest {
             case "boink-max-bytes": maxBytes = max(0, Int(value) ?? maxHttpBodyBytes)
             case "boink-redirect": redirect = value
             case "boink-file": filePath = value
+            case "boink-file-range":
+                let parts = value.split(separator: "\t").compactMap { UInt64($0) }
+                if parts.count == 2 { fileRange = (parts[0], parts[1]) }
             case "boink-credentials": credentials = value == "include"
             case "boink-init" where !httpInitLogged:
                 httpInitLogged = true
@@ -100,6 +107,7 @@ struct HttpRequest {
         self.maxBytes = maxBytes
         self.redirect = redirect
         self.filePath = filePath
+        self.fileRange = fileRange
         self.credentials = credentials
         self.body = body
     }
@@ -132,6 +140,19 @@ private func redirectGranted(_ url: URL) -> Bool {
 private func originText(_ url: URL) -> String {
     let port = url.port.map { ":\($0)" } ?? ""
     return "\(url.scheme ?? "")://\(url.host ?? "")\(port)"
+}
+
+/// At most `range.length` bytes of the file at `path` from byte `range.start` (fewer at its end, none
+/// past it), or nil when the file cannot be read.
+func filePart(_ path: String, _ range: (start: UInt64, length: UInt64)) -> Data? {
+    guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
+    defer { try? handle.close() }
+    do {
+        try handle.seek(toOffset: range.start)
+        return try handle.read(upToCount: Int(clamping: range.length)) ?? Data()
+    } catch {
+        return nil
+    }
 }
 
 /// `boink-init` was logged (main thread).
@@ -226,9 +247,25 @@ final class HttpTransport: NSObject, URLSessionDataDelegate {
             DispatchQueue.main.async { self.finish(id, flight, answer) }
             return
         }
+        var part: Data?
+        if let path = request.filePath, let range = request.fileRange {
+            guard let bytes = filePart(path, range) else {
+                let answer = HttpAnswer.failure("files: cannot read the file")
+                DispatchQueue.main.async { self.finish(id, flight, answer) }
+                return
+            }
+            part = bytes
+        }
         live = true
         let s = request.credentials ? cookieSession : session
-        let task = request.filePath.map { s.uploadTask(with: q, fromFile: URL(fileURLWithPath: $0)) } ?? s.dataTask(with: q)
+        let task: URLSessionTask
+        if let part {
+            task = s.uploadTask(with: q, from: part)
+        } else if let path = request.filePath {
+            task = s.uploadTask(with: q, fromFile: URL(fileURLWithPath: path))
+        } else {
+            task = s.dataTask(with: q)
+        }
         flight.task = task
         let transfer = Transfer(id: id, flight: flight, maxBytes: request.maxBytes, redirect: request.redirect)
         queue.addOperation {
