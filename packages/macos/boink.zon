@@ -101,7 +101,7 @@
         // Picked files (step M13, upstream ui-file-button and ui-drop-zone): each sends `files`
         // with the files the user picked or dropped (`Ctx.picked(ev)`: handles for
         // `Ctx.read_file!` and the rest). `types` is a comma-separated list of extensions.
-        .{ .name = "file-button", .attrs = .{ "enabled", "icon", "size", "multiple", "types", "aria-label" }, .doc = "an NSButton titled by its text that opens an NSOpenPanel; sends files" },
+        .{ .name = "file-button", .attrs = .{ "enabled", "icon", "size", "multiple", "types", "folder", "aria-label" }, .doc = "an NSButton titled by its text that opens an NSOpenPanel; sends files" },
         .{ .name = "drop-zone", .attrs = .{ "padding", "types" }, .doc = "a dashed outline around one child that takes dropped files; sends files" },
         // MS-W1 (design 0010 mac-shell 3.7): a window while it is mounted. Its children are its
         // content, a vertical stack. An app with no `window` has the one implicit window.
@@ -582,6 +582,7 @@
         .{ .name = "role", .value = "Mac.role_word({value})", .module = "macos.Mac", .words = .{ "normal", "default", "cancel", "destructive" }, .doc = "Mac.ButtonRole: Normal, Default, Cancel, Destructive" },
         .{ .name = "enabled", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool" },
         .{ .name = "multiple", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool: the open panel takes several files" },
+        .{ .name = "folder", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool: the open panel picks one folder; the file is a `Files.folder` of mime `inode/directory`" },
         .{ .name = "checked", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool" },
         // FM11: the invalid look: `AXInvalid` and the error ring. The form wiring writes it from
         // `F.issues(key)`; a hole of a `Bool`, so a string cannot be written.
@@ -710,6 +711,9 @@
         // The title of the window or document: the text of the element, with holes; the last mounted
         // one shows (`View.title`).
         .{ .kind = "title", .order = 8, .text = true, .doc = "the window title: text with holes, the last mounted shows" },
+        // The formats of the user's region (core `Region`), at mount and on each change. The kind
+        // is also the text that makes `boink build` put region.js in a site (site.zig).
+        .{ .kind = "boink:core.Region", .tag = "region", .order = 14, .value = "Region.of_text({ev})", .value_type = "Region", .import = "import core.Region", .doc = "the formats of the user's region (numbers, sizes, dates), at mount and on each change: on" },
         // ST8: the stored model value (`View.persist`).
         .{ .kind = "persist", .order = 10, .persist = true, .value_type = "Stored.Problem", .doc = "keep a model value stored: stored={Stored key}, bind:value={path}, onproblem={|p| ...}; reads at mount, stores each change" },
         .{

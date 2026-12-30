@@ -217,7 +217,8 @@ need_servers
 mkdir -p "$DIR/fsprobe-work" "$DIR/bin"
 printf '#!/bin/sh\necho "$@" >> "%s/launched.txt"\n' "$DIR" > "$DIR/bin/xdg-open"
 # (The golden is the DVUI suite's; both hosts pass notify-send a `--` (OP2, OP2d).)
-printf '#!/bin/sh\necho "$@" >> "%s/launched.txt"\n' "$DIR" > "$DIR/bin/notify-send"
+# A notification with the title "fail" is one that the tool cannot show.
+printf '#!/bin/sh\n[ "$2" = fail ] && exit 1\necho "$@" >> "%s/launched.txt"\n' "$DIR" > "$DIR/bin/notify-send"
 chmod +x "$DIR/bin/xdg-open" "$DIR/bin/notify-send"
 t0=$(now_ns)
 PATH="$DIR/bin:$PATH" XDG_DATA_HOME="$DIR/xdg-data" BOINK_APP_NAME=fsprobe BOINK_CHOOSER=/picked/file.txt BOINK_CHECK=1 \

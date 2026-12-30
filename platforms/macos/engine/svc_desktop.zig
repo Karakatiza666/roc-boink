@@ -1,10 +1,11 @@
 //! Desktop services: `Io` kinds 45, 47 and 180 to 189 (docs/gpu/DESIGN.md 5.3, design 0010).
-//! Open a URL or a path (45), read an environment variable (47) and the notifications of core
-//! `Notify` (180 to 182) are here, on macOS and the Linux test host; the rest answer status 3
-//! until their step.
+//! Open a URL or a path (45), read an environment variable (47), the notifications of core
+//! `Notify` (180 to 182), and reveal, preview and open a file handle of core `Files` (183 to
+//! 185) are here, on macOS and the Linux test host; the rest answer status 3 until their step.
 //!
-//! A test run opens and shows nothing: it records `open TARGET`, `notify ...` and so on for
-//! `expect-host`. `host-answer "open"` stages the answer of an open, and `host-answer
+//! A test run opens and shows nothing: it records `open TARGET`, `reveal NAME`, `notify ...`
+//! and so on for `expect-host`. `host-answer "open"` (also for 185), `"reveal"` and
+//! `"preview"` stage the answer of each, and `host-answer
 //! "notify-permission" "granted|denied|not-asked|ask"` the permission that a post or a
 //! permission request finds, on both spec runners. `ask`: the system's question is open, and
 //! the host answers later (`host-event "notification-permission"`), as a real host does.
@@ -25,11 +26,12 @@ extern fn getenv(name: [*:0]const u8) ?[*:0]u8;
 extern fn boink_host_desktop(id: u32, kind: u32, text: [*]const u8, len: usize) u32;
 
 /// `Host.call!` of these kinds, in a task.
-pub fn call(kind: u32, _: u64, text: []const u8, _: []const u8) tasks.Answer {
+pub fn call(kind: u32, num: u64, text: []const u8, _: []const u8) tasks.Answer {
     switch (kind) {
         45 => if (svc_io.on) return open(text),
         47 => if (svc_io.on) return env(text),
         180...182 => if (svc_io.on) return notify(kind, text),
+        183...185 => if (svc_io.on) return showFile(kind, num),
         else => {},
     }
     return tasks.answer(3, 0, "desktop services: " ++ tasks.not_here ++ " yet");
@@ -110,6 +112,32 @@ fn open(target: []const u8) tasks.Answer {
     tasks.sched.callOnMain(&requestOnMain, &request);
     if (request.status == 200) return tasks.answer(200, 0, "");
     return tasks.answer(@intCast(request.status), 0, "cannot open the target");
+}
+
+/// Kinds 183 (reveal in Finder), 184 (Quick Look) and 185 (open) of the file or folder
+/// handle `num`: 4 when the handle is gone, else the host's answer.
+fn showFile(kind: u32, num: u64) tasks.Answer {
+    const i = tasks.current() orelse tasks.guard.fatal("desktop: a call outside a task");
+    if (i.canceled) return tasks.answer(2, 0, "");
+    const file = engine.store.find(num) orelse return tasks.answer(4, 0, "");
+    const verb = switch (kind) {
+        183 => "reveal",
+        184 => "preview",
+        else => "open",
+    };
+    if (TRACE) {
+        const line = std.fmt.allocPrint(gpa, "{s} {s}", .{ verb, file.name }) catch oom();
+        defer gpa.free(line);
+        spec_host.record(line);
+        const staged = spec_host.take(verb) orelse return tasks.answer(200, 0, "");
+        return tasks.answer(staged.status, 0, staged.text);
+    }
+    // Owned: the handle may go while the main thread works.
+    const path = gpa.dupe(u8, file.path) catch oom();
+    defer gpa.free(path);
+    const got = askHost(i, kind, path);
+    defer gpa.free(got.reason);
+    return tasks.answer(got.status, 0, if (got.status == 6) "cannot show the file" else "");
 }
 
 /// Kind 47: the variable's value, or 7 when it is not set.

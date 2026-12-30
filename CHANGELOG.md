@@ -1,7 +1,20 @@
 ## Unreleased
 
+### macOS: menus in the app
+
+- The macOS host makes the menus of `<menu-bar>` (in the standard menus by `slot`), `<context-menu>` and `<menu-button>`, with `keys`, check marks and `standard` commands. [Menus](site/content/macos/menus.md).
+### macOS: the clipboard runs
+
+- `core.Clipboard` reads and writes the text of the clipboard on macOS. Until now each call answered `NotHere`. A test build has a clipboard of its own, empty at the start. [Clipboard](site/content/boink/clipboard.md).
+
+### Region formats on macOS and the web
+
+- New template element `<boink:region on={|r| ...} />` on macOS and the web: the `Region` of the user, at mount and on each change of the settings. Blitz refuses it.
+- macOS and the web now report the region to `Region.current!`. The web gets the add-on `region.js`, only in a site of an app that uses `Region`. [Region formats](site/content/boink/region.md).
+- The Linux test host has three regions (`en_US`, `de_DE`, `ja_JP`) and the spec step `(host-event "region" "de_DE")`.
 ### Web: core Media and the playback binds run
 
+- macOS: `Files.reveal!`, `Files.preview!` (Quick Look) and `Files.open!` work, and `<file-button folder="true">` picks a folder. The macOS platform links `Quartz`. [Files](site/content/boink/files.md).
 - The web runtime runs core `Media` (kinds 160 to 179) and the binds `paused`, `time`, `volume`, `muted` and `rate` of `<audio>` and `<video>` with the new add-on `media.js` (release asset `roc-boink-media.js`). Only an app that uses core `Media` gets it. A recording and a photo are picked files. A `boink-media:` URL in `src` shows the capture. `onloadedmetadata` gives `Media.Info`. [Media](site/content/boink/media.md).
 ### `boink new --ssr`
 
@@ -43,6 +56,7 @@
 - The Linux test host runs them (`expect-host`, `host-answer "notify-permission"`, `host-event "notification-click"`). `host-answer "notify-permission" "ask"` holds the system's question open until `host-event "notification-permission"`.
 - macOS apps show the notifications (UNUserNotificationCenter): the permission question at the first post, actions, a post for a time, and clicks. An app without a bundle posts the title and the body with `osascript`. New link input `UserNotifications.tbd`.
 - The web, Blitz, DVUI and mobile schemas refuse `<boink:notification>`. [Notifications](site/content/boink/notifications.md).
+- Blitz and DVUI apps run `post!`, `cancel!` and `permission!`: a title and a body through `notify-send` or `osascript`, at once or at a time while the app runs. A post with `actions` is `Unsupported`, and so is every post on Windows.
 
 ### Web: `ports.js` before `init!`, and warnings in dev and check builds
 

@@ -194,7 +194,7 @@ extension Host {
     func makeView(_ n: Node) {
         // `ui-hover` has no view: its child's stands in its place (Hover.swift). Nor has the
         // implicit `app` element, which holds the windows (Windows.swift).
-        guard n.view == nil, let name = n.name, name != "ui-hover", name != Host.appName else { return }
+        guard n.view == nil, let name = n.name, name != "ui-hover", name != Host.appName, !Host.isMenuElement(n) else { return }
         let view: NSView
         switch name {
         case "ui-hstack", "ui-vstack", "ui-form", "ui-row":
@@ -254,6 +254,10 @@ extension Host {
             let popup = NSPopUpButton(frame: .zero, pullsDown: false)
             popup.target = self
             popup.action = #selector(chose(_:))
+            view = popup
+        case "ui-menu-button":
+            let popup = NSPopUpButton(frame: .zero, pullsDown: true)
+            popup.menu = NodeMenu(node: n, host: self)  // Menus.swift
             view = popup
         case "ui-segmented":
             let control = NSSegmentedControl()
@@ -361,6 +365,17 @@ extension Host {
     /// attributes use the closed grammar in docs/architecture.adoc; a word
     /// outside it is a fatal error.
     func applyAttr(_ n: Node, _ name: String, _ value: String?) {
+        // The menu elements have no view: their menu reads them (Menus.swift).
+        if Host.isMenuElement(n) { return }
+        // What a menu button shows is the first item of its menu.
+        if n.name == Host.menuButtonName, ["title", "icon", "title-display"].contains(name) {
+            (n.view as? NSPopUpButton).flatMap { $0.menu as? NodeMenu }?.rebuild()
+            // With its title hidden, the title still names the button.
+            if n.attrs["title-display"] == "hidden" {
+                (n.view as? NSPopUpButton)?.setAccessibilityLabel(Host.accessibleName(n.attrs["aria-label"]) ?? n.attrs["title"])
+            }
+            return
+        }
         // Drawing surfaces and overlays (Drawing.swift).
         if applyDrawingAttr(n, name, value) { return }
         // A window's own attributes go to its NSWindow, once its page is made (Windows.swift).
@@ -597,7 +612,7 @@ extension Host {
         }
         // Setting a button's title, bezel or size can move its image, and
         // the attributes arrive in any order: place the image last.
-        if let button = n.view as? NSButton, ["title", "bezel", "size", "icon", "title-display"].contains(name) {
+        if let button = n.view as? NSButton, !(button is NSPopUpButton), ["title", "bezel", "size", "icon", "title-display"].contains(name) {
             setTitleDisplay(button, n.attrs["title-display"] ?? "visible")
         }
     }
@@ -967,6 +982,7 @@ extension Host {
     /// Note that `n`'s children or text changed, once per layout pass
     /// however many of them did (a list's million rows).
     func markChildren(_ n: Node) {
+        menusTouched(n)
         if n.marked { return }
         n.marked = true
         dirty.append(n)
@@ -1099,6 +1115,7 @@ extension Host {
     }
 
     func refresh(_ owner: Node) {
+        attachContextMenus(owner)
         switch owner.view {
         case let stack as NSStackView:
             // A window's root stack stretches its children across it, as the implicit window's.
@@ -1108,13 +1125,13 @@ extension Host {
         case let box as ListBox:
             box.finish(owner)
         case let surface as Surface:
-            surface.hold(owner.children.first { $0.name != nil }.flatMap(shownView))
+            surface.hold(childViews(owner).first)
             // A framed box that gains or loses its child changes how its
             // stack places it (Frames.swift).
             if framedViews.contains(ObjectIdentifier(surface)), let parent = owner.parent { markChildren(parent) }
         case let overlay as Overlay:
-            let kids = owner.children.filter { $0.name != nil }
-            overlay.hold(kids.first.flatMap(shownView), kids.dropFirst().first.flatMap(shownView))
+            let views = childViews(owner)
+            overlay.hold(views.first, views.dropFirst().first)
         case let tabs as TabsView:
             let pages = owner.children.compactMap { kid -> (title: String, view: NSView)? in
                 guard kid.name == "ui-tab", let view = shownView(kid) else { return nil }
@@ -1122,9 +1139,11 @@ extension Host {
             }
             tabs.show(pages, selected: owner.attrs["value"])
         case let box as GroupBox:
-            box.hold(owner.children.first { $0.name != nil }.flatMap(shownView))
+            box.hold(childViews(owner).first)
         case let disclosure as DisclosureView:
-            disclosure.hold(owner.children.first { $0.name != nil }.flatMap(shownView))
+            disclosure.hold(childViews(owner).first)
+        case let popup as NSPopUpButton where owner.name == Host.menuButtonName:
+            (popup.menu as? NodeMenu)?.rebuild()
         case let link as LinkButton:
             link.show(owner.textContent)
         case let button as NSButton where owner.name == "ui-button" || owner.name == "ui-file-button" || owner.name == "ui-radio":

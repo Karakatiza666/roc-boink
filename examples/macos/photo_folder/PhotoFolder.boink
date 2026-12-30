@@ -9,7 +9,8 @@ import core.Writer
 # A folder of photos with core `Files`: Choose Folder picks it and lists it, Read Notes reads a
 # file in it, Make Album writes files in a new folder of it, and Delete Album deletes them.
 # Remember stores a token, and Reopen gets the folder back from it after a new start. Make
-# Report writes a file of the app and reads it.
+# Report writes a file of the app and reads it. Pick with Button is a folder `file-button`, and
+# Show, Preview and Open Notes give a file of the folder to the desktop.
 Shown : { folder : U32, listing : Str, said : Str }
 
 Model : { shown : Shown }
@@ -61,8 +62,21 @@ list! = |io, w, dir| {
 choose! : Io({}), Writer(Shown) => Try(Str, Files.Err)
 choose! = |io, w| {
 	dir = Files.pick_folder!(io)?
+	picked!(io, w, dir)
+}
+
+picked! : Io({}), Writer(Shown), Files.Folder => Try(Str, Files.Err)
+picked! = |io, w, dir| {
 	list!(io, w, dir)?
 	Ok("picked")
+}
+
+notes! : Io({}), Files.Folder, (Io({}), U32 => Try({}, Files.Err)), Str => Try(Str, Files.Err)
+notes! = |io, dir, act!, done| {
+	file = Files.file_in!(io, dir, "notes.txt")?
+	act!(io, file)?
+	io.release_file!(file)
+	Ok(done)
 }
 
 text_of! : Io({}), U32 => Try(Str, Files.Err)
@@ -156,6 +170,12 @@ init! = |_args, _ctx| { shown: { folder: 0, listing: "", said: "no folder" } }
 	<text color={SecondaryLabel}>{shown.listing}</text>
 	<hstack spacing={8}>
 		<button onclick={|_, ctx| ctx.at(shown).run!(|io, w| say!(w, choose!(io, w)))}>Choose Folder…</button>
+		<file-button folder="true" onfiles={|e, ctx| {
+			match Ctx.picked(e).files.first() {
+				Ok(file) => ctx.at(shown).run!(|io, w| say!(w, picked!(io, w, Files.folder(file.id))))
+				Err(_) => {}
+			}
+		}}>Pick with Button…</file-button>
 		<button onclick={|_, ctx| ctx.at(shown).run!(|io, w| say!(w, reopen!(io, w)))}>Reopen</button>
 		<button onclick={|_, ctx| ctx.at(shown).run!(|io, w| say!(w, forget!(io)))}>Forget</button>
 		<button onclick={|_, ctx| ctx.at(shown).run!(|io, w| say!(w, report!(io)))}>Make Report</button>
@@ -170,6 +190,18 @@ init! = |_args, _ctx| { shown: { folder: 0, listing: "", said: "no folder" } }
 				dir = Files.folder(shown.folder)
 				ctx.at(shown).run!(|io, w| say!(w, read!(io, dir, "../secret")))
 			}}>Read Outside</button>
+			<button onclick={|_, ctx| {
+				dir = Files.folder(shown.folder)
+				ctx.at(shown).run!(|io, w| say!(w, notes!(io, dir, |i, f| Files.reveal!(i, f), "shown")))
+			}}>Show Notes</button>
+			<button onclick={|_, ctx| {
+				dir = Files.folder(shown.folder)
+				ctx.at(shown).run!(|io, w| say!(w, notes!(io, dir, |i, f| Files.preview!(i, f), "previewed")))
+			}}>Preview Notes</button>
+			<button onclick={|_, ctx| {
+				dir = Files.folder(shown.folder)
+				ctx.at(shown).run!(|io, w| say!(w, notes!(io, dir, |i, f| Files.open!(i, f), "opened")))
+			}}>Open Notes</button>
 			<button onclick={|_, ctx| {
 				dir = Files.folder(shown.folder)
 				ctx.at(shown).run!(|io, w| say!(w, make_album!(io, w, dir)))

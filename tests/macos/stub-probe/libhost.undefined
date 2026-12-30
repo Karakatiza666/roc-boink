@@ -11,6 +11,8 @@ _$s10Foundation8FakeDataVN
 _fake_objc_msgSend
 _OBJC_EHTYPE_$_FakeObject
 _OBJC_CLASS_$_FakeObject
+_OBJC_CLASS_$_FakeNotificationCenter
+_OBJC_CLASS_$_FakePreviewPanel
 
 libhost.a(Anim.o):
 _OBJC_CLASS_$_FakeSpringAnimation

@@ -57,7 +57,7 @@ A click can come before the element is there, for example when the click starts 
 | Platform | Now |
 |---|---|
 | macOS | All of it, in an app made by `boink bundle`. Without a bundle, a post shows the title and the body at once: `at` and `actions` need the bundle, and no click comes |
-| Blitz | Use [`Desktop.notify!`](/docs/blitz/notifications): a title and a body, and no click |
-| Web, DVUI, iOS, Android | `post!` answers `Unsupported`, and boink refuses `<boink:notification>` |
+| Blitz, DVUI | A title and a body, with `notify-send` on Linux and `osascript` on macOS. No subtitle and no sound. A post with `at` waits while the app runs, and is lost when the app exits. `cancel!` removes only a post that waits. A post with `actions` answers `Unsupported`. boink refuses `<boink:notification>`. On Windows, `post!` answers `Unsupported` |
+| Web, iOS, Android | `post!` answers `Unsupported`, and boink refuses `<boink:notification>` |
 
 In a spec, `expect-host`, `host-answer "notify-permission"`, `host-event "notification-permission"` and `host-event "notification-click"` test all of this without a real notification.

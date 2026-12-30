@@ -18,61 +18,84 @@ ok 16 await-work
 ok 17 await-work
 ok 18 expect-visible text "read notes.txt: two photos"
 ok 19 expect-host "file-in photos/notes.txt"
-ok 20 click role button "Read Outside"
-ok 21 expect-visible text "denied: not a path in the folder: ../secret"
-ok 22 click role button "Make Album"
-ok 23 await-work
-ok 24 await-work
-ok 25 await-work
-ok 26 await-work
+ok 20 click role button "Show Notes"
+ok 21 await-work
+ok 22 await-work
+ok 23 expect-visible text "shown"
+ok 24 expect-host "file-in photos/notes.txt"
+ok 25 expect-host "reveal notes.txt"
+ok 26 click role button "Preview Notes"
 ok 27 await-work
 ok 28 await-work
-ok 29 await-work
-ok 30 expect-visible text "albums: summer/ holds beach"
-ok 31 expect-visible text "a.png 3, albums/, notes.txt 10, old/"
-ok 32 expect-host "make-folder photos/albums/summer"
-ok 33 expect-host "write photos/albums/summer/index.txt"
-ok 34 expect-host "folder-in photos/albums"
-ok 35 expect-host "list albums"
-ok 36 expect-host "file-in albums/summer/index.txt"
-ok 37 expect-host "list photos"
-ok 38 click role button "Delete Album"
-ok 39 await-work
-ok 40 await-work
-ok 41 await-work
+ok 29 expect-visible text "previewed"
+ok 30 expect-host "file-in photos/notes.txt"
+ok 31 expect-host "preview notes.txt"
+ok 32 host-answer "open" "no app opens it" :status 6
+ok 33 click role button "Open Notes"
+ok 34 await-work
+ok 35 await-work
+ok 36 expect-visible text "failed: no app opens it"
+ok 37 expect-host "file-in photos/notes.txt"
+ok 38 expect-host "open notes.txt"
+ok 39 click role button "Read Outside"
+ok 40 expect-visible text "denied: not a path in the folder: ../secret"
+ok 41 click role button "Make Album"
 ok 42 await-work
 ok 43 await-work
-ok 44 expect-visible text "first failed: NOTEMPTY, then deleted"
-ok 45 expect-visible text "a.png 3, notes.txt 10, old/"
-ok 46 expect-host "delete photos/albums"
-ok 47 expect-host "delete photos/albums/summer/index.txt"
-ok 48 expect-host "delete photos/albums/summer"
-ok 49 expect-host "delete photos/albums"
-ok 50 expect-host "list photos"
-ok 51 click role button "Remember"
-ok 52 expect-visible text "remembered"
-ok 53 expect-host "remember photos"
-ok 54 host-event "quit" ""
-ok 55 reload
-ok 56 expect-visible text "no folder"
-ok 57 click role button "Reopen"
+ok 44 await-work
+ok 45 await-work
+ok 46 await-work
+ok 47 await-work
+ok 48 await-work
+ok 49 expect-visible text "albums: summer/ holds beach"
+ok 50 expect-visible text "a.png 3, albums/, notes.txt 10, old/"
+ok 51 expect-host "make-folder photos/albums/summer"
+ok 52 expect-host "write photos/albums/summer/index.txt"
+ok 53 expect-host "folder-in photos/albums"
+ok 54 expect-host "list albums"
+ok 55 expect-host "file-in albums/summer/index.txt"
+ok 56 expect-host "list photos"
+ok 57 click role button "Delete Album"
 ok 58 await-work
 ok 59 await-work
-ok 60 expect-visible text "reopened photos"
-ok 61 expect-visible text "a.png 3, notes.txt 10, old/"
-ok 62 expect-host "recall"
-ok 63 expect-host "list photos"
-ok 64 click role button "Forget"
-ok 65 expect-visible text "access dropped"
-ok 66 expect-host "forget"
-ok 67 click role button "Reopen"
-ok 68 expect-visible text "forgotten"
-ok 69 expect-host "recall"
-ok 70 click role button "Make Report"
-ok 71 await-work
-ok 72 await-work
-ok 73 expect-visible text "report: 3 photos"
-ok 74 expect-host "make-file report.txt"
-ok 75 expect-host
-ok 76 expect-law
-passed 76 of 76
+ok 60 await-work
+ok 61 await-work
+ok 62 await-work
+ok 63 expect-visible text "first failed: NOTEMPTY, then deleted"
+ok 64 expect-visible text "a.png 3, notes.txt 10, old/"
+ok 65 expect-host "delete photos/albums"
+ok 66 expect-host "delete photos/albums/summer/index.txt"
+ok 67 expect-host "delete photos/albums/summer"
+ok 68 expect-host "delete photos/albums"
+ok 69 expect-host "list photos"
+ok 70 click role button "Remember"
+ok 71 expect-visible text "remembered"
+ok 72 expect-host "remember photos"
+ok 73 host-event "quit" ""
+ok 74 reload
+ok 75 expect-visible text "no folder"
+ok 76 click role button "Reopen"
+ok 77 await-work
+ok 78 await-work
+ok 79 expect-visible text "reopened photos"
+ok 80 expect-visible text "a.png 3, notes.txt 10, old/"
+ok 81 expect-host "recall"
+ok 82 expect-host "list photos"
+ok 83 click role button "Forget"
+ok 84 expect-visible text "access dropped"
+ok 85 expect-host "forget"
+ok 86 click role button "Reopen"
+ok 87 expect-visible text "forgotten"
+ok 88 expect-host "recall"
+ok 89 click role button "Make Report"
+ok 90 await-work
+ok 91 await-work
+ok 92 expect-visible text "report: 3 photos"
+ok 93 expect-host "make-file report.txt"
+ok 94 files role button "Pick with Button…" "photos"
+ok 95 await-work
+ok 96 expect-visible text "picked"
+ok 97 expect-host "list photos"
+ok 98 expect-host
+ok 99 expect-law
+passed 99 of 99

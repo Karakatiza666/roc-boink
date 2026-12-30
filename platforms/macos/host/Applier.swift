@@ -140,6 +140,7 @@ extension Host {
         }
         let laidOut = timed ? Bench.now() : 0
         if layout { sync() }
+        if layout && menusDirty { syncMenuBar() }
         let done = timed ? Bench.now() : 0
         #if BOINK_TEST
         probe?.apply += laidOut - applied
@@ -188,6 +189,12 @@ extension Host {
             if let i = titles.firstIndex(where: { $0.key == Host.sourceKey(op.block, op.c) }) {
                 titles[i].alive = false
                 titleGone = i
+                #if BOINK_TEST
+                fakeClock?.subs -= 1
+                #endif
+                break
+            }
+            if regions.removeValue(forKey: Host.sourceKey(op.block, op.c)) != nil {
                 #if BOINK_TEST
                 fakeClock?.subs -= 1
                 #endif
@@ -354,6 +361,7 @@ extension Host {
                 // An anchor (a slot, a derive or an await) or a subscription: no view.
                 n = Node(.comment)
             }
+            if n.name == Host.menuBarName { menusDirty = true }
             n.id = h
             n.block = op.block
             nodes[h] = n
@@ -445,6 +453,7 @@ extension Host {
     private func write(_ n: Node, _ index: UInt32, _ name: String, _ value: String?) {
         guard Int(index) < n.defs.count else { fatal("node \(n.id ?? noHandle) has no attribute \(index) (\(name))") }
         if n.attrs[name] == value { return }
+        menusTouched(n)
         if n.view == nil || AnimPlayer.isSpec(name) {
             if let value { n.attrs[name] = value } else { n.attrs.removeValue(forKey: name) }
             return
@@ -483,6 +492,7 @@ extension Host {
     /// Make the views of `n` and the nodes under it that have none, each with its
     /// attributes in their ATTRDEF order. A list's rows are the table's (`realize`).
     private func build(_ n: Node) {
+        if Host.isMenuElement(n) { return }
         if n.view == nil, n.name != nil {
             makeView(n)
             relayout = true
@@ -491,7 +501,8 @@ extension Host {
             // The table loads its rows from the node tree at the batch's end.
             (n.view as? ListBox)?.cleared()
         }
-        if n.view is ListBox { return }
+        // A list's rows are the table's, and a menu button's items are its menu's.
+        if n.view is ListBox || n.name == Host.menuButtonName { return }
         for child in n.children { build(child) }
     }
 
@@ -541,6 +552,13 @@ extension Host {
             // `FEATURE\nVALUE...`: the only feature is `prefers-color-scheme` (the schema checks).
             guard arg.split(separator: "\n").first == "prefers-color-scheme" else { fatal("media: the feature of \(arg) is not one this host knows") }
             media[Host.sourceKey(block, index)] = ""
+            #if BOINK_TEST
+            fakeClock?.subs += 1
+            #endif
+            return
+        }
+        if kind == RegionFormats.subKind {
+            regions[Host.sourceKey(block, index)] = ""
             #if BOINK_TEST
             fakeClock?.subs += 1
             #endif

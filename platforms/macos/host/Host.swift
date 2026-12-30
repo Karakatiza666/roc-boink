@@ -208,7 +208,8 @@ final class Node {
         switch kind {
         case .text: return text
         case .comment: return ""
-        case .element: return children.map(\.textContent).joined()
+        // The items of a menu are not text of the view around it.
+        case .element: return children.reduce(into: "") { if !Host.holdsMenu($1) { $0 += $1.textContent } }
         }
     }
 
@@ -344,6 +345,9 @@ final class Page: NSObject, NSWindowDelegate {
     func windowDidChangeScreen(_ note: Notification) { DispatchQueue.main.async { self.host?.refit() } }
     func windowDidBecomeMain(_ note: Notification) { host?.windowActivated(self, true) }
     func windowDidResignMain(_ note: Notification) { host?.windowActivated(self, false) }
+    // A `menu-bar` of a window counts while that window is the key window (Menus.swift).
+    func windowDidBecomeKey(_ note: Notification) { host?.syncMenuBar() }
+    func windowDidResignKey(_ note: Notification) { host?.syncMenuBar() }
     func windowDidMiniaturize(_ note: Notification) { host?.reportState(self) }
     func windowDidDeminiaturize(_ note: Notification) { host?.reportState(self) }
     func windowDidEnterFullScreen(_ note: Notification) { host?.reportState(self) }
@@ -400,6 +404,8 @@ final class Host: NSObject, NSTextFieldDelegate {
     /// of key downs it has seen (a spec run checks that its key reached it).
     var keyMonitor: Any?
     var keysHeard = 0
+    /// Whether a `shortcut` took the last key the matcher heard.
+    var keyTaken = false
     /// The local monitor of mouse, wheel, pinch and pen events, the observer of the window's resign, and
     /// what the pointer keeps between events (Pointer.swift).
     var pointerMonitor: Any?
@@ -415,6 +421,8 @@ final class Host: NSObject, NSTextFieldDelegate {
     /// Whether an attribute that can move or resize a view changed since the last
     /// layout pass (`sync`).
     var relayout = false
+    /// Whether a `menu-bar` changed since the bar was made (Menus.swift).
+    var menusDirty = false
 
     // The applier's state (Applier.swift).
     /// The TEMPLATE records by template number.
@@ -428,6 +436,8 @@ final class Host: NSObject, NSTextFieldDelegate {
     /// The `media` subscriptions by SUB block and index (`prefers-color-scheme`, step M20a): the
     /// appearance each was told last (empty: not yet), and the observer of the app's appearance.
     var media: [SourceKey: String] = [:]
+    /// The `<boink:region>` subscriptions, each with the region it was told last (Region.swift).
+    var regions: [SourceKey: String] = [:]
     /// The `storage` subscriptions by SUB block and index (`View.persist`: `AREA\tKEY`). Another
     /// process's change of the suite fires those of its keys (`reportStorage`, Files.swift); the
     /// process's own writes fire none.
@@ -488,6 +498,7 @@ final class Host: NSObject, NSTextFieldDelegate {
         appearanceObserver = NSApp?.observe(\.effectiveAppearance) { [weak self] _, _ in
             DispatchQueue.main.async { self?.drain() }
         }
+        watchRegion()
         // ST9: the local store is the defaults' dictionary, and another process may write it.
         // KVO of the key, not `UserDefaults.didChangeNotification`: that notification is posted
         // only for changes made in this process, synchronously on the writing thread (inside
@@ -591,6 +602,7 @@ final class Host: NSObject, NSTextFieldDelegate {
         timers.removeAll()
         sources.removeAll()
         media.removeAll()
+        regions.removeAll()
         clickSubs.removeAll()
         if started {
             // The unmount's records are not applied: the window is going.
@@ -629,6 +641,7 @@ final class Host: NSObject, NSTextFieldDelegate {
             }
             // After the events: a new `media` subscription, or a change of the appearance.
             if !applying && !halted { reportMedia() }
+            if !applying && !halted { reportRegions() }
             if !applying && !halted && engineDepth == 0 && storageDirty { reportStorage() }
             if !applying && !halted && engineDepth == 0 { deliverClicks() }
         } while !queued.isEmpty && !halted
@@ -744,6 +757,7 @@ final class Host: NSObject, NSTextFieldDelegate {
             }
             if !hovered.isEmpty { hovered.removeAll { $0 === d } }
             forgetPointer(d)
+            if d.name == Host.menuBarName { menusDirty = true }
         }
     }
 }

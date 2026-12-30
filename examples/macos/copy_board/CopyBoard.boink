@@ -1,0 +1,54 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+import core.Writer
+import core.Clipboard
+
+Model : { note : Str, pasted : Str }
+
+# `Copy` and `Paste` use the clipboard from a handler; `Copy by code`, `Paste by code` and
+# `Copy nothing` use it from a task.
+pasted_text : Try(Str, Clipboard.Problem) -> Str
+pasted_text = |read|
+	match read {
+		Ok(text) => "text: ${text}"
+		Err(Empty) => "empty"
+		Err(Denied) => "denied"
+		Err(NotHere(why)) => "not here: ${why}"
+		Err(Canceled) => "canceled"
+	}
+
+set! : Io({}), Writer(Str), Str => Try({}, [Canceled])
+set! = |io, pasted, text| {
+	written =
+		match Clipboard.set_text!(io, text) {
+			Ok({}) => "written"
+			Err(Denied) => "denied"
+			Err(NotHere(why)) => "not here: ${why}"
+			Err(Canceled) => "canceled"
+		}
+	pasted.write!(|_| written)
+	Ok({})
+}
+
+read! : Io({}), Writer(Str) => Try({}, [Canceled])
+read! = |io, pasted| {
+	read = Clipboard.text!(io)
+	pasted.write!(|_| pasted_text(read))
+	Ok({})
+}
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { note: "from a handler", pasted: "none" }
+</script>
+
+<vstack spacing={12} padding={All(20)}>
+	<text>{pasted}</text>
+	<hstack spacing={8}>
+		<button onclick={|_, ctx| Clipboard.copy!(ctx, note)}>Copy</button>
+		<button onclick={|_, ctx| Clipboard.paste!(ctx, |r| |m| { ..m, pasted: pasted_text(r) })}>Paste</button>
+		<button onclick={|_, ctx| ctx.at(pasted).run!(|io, w| set!(io, w, "from a task"))}>Copy by code</button>
+		<button onclick={|_, ctx| ctx.at(pasted).run!(read!)}>Paste by code</button>
+		<button onclick={|_, ctx| Clipboard.copy!(ctx, "")}>Copy nothing</button>
+	</hstack>
+</vstack>

@@ -1,0 +1,8 @@
+--- !tapi-tbd
+tbd-version:     4
+targets:         [ arm64-macos ]
+install-name:    '/System/Library/Frameworks/Quartz.framework/Versions/A/Quartz'
+exports:
+  - targets:         [ arm64-macos ]
+    objc-classes:    [ 'FakePreviewPanel' ]
+...

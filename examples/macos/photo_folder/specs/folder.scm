@@ -2,7 +2,8 @@
 ; macOS engine. The folder of the setup is a real folder in a temp directory, and the calls run
 ; on the IO pool, so `await-work` delivers their answers: one for each call of a task. A test
 ; run shows no panel: `host-answer "pick-folder"` picks, and with no answer the user
-; dismisses it. The token of `remember!` is stored, so a new start reopens the folder.
+; dismisses it. A folder `file-button` takes a setup folder with `files`. Reveal, Quick Look
+; and open are recorded. The token of `remember!` is stored, so a new start reopens the folder.
 (test "Photo folder: pick, list, read, write, delete, remember, reopen, forget"
   (setup
     (app "examples/macos/photo_folder/app.roc" macos)
@@ -27,6 +28,25 @@
     (only macos (await-work))
     (expect-visible (text "read notes.txt: two photos"))
     (expect-host "file-in photos/notes.txt")
+    (click (role button :name "Show Notes"))
+    (only macos (await-work))
+    (only macos (await-work))
+    (expect-visible (text "shown"))
+    (expect-host "file-in photos/notes.txt")
+    (expect-host "reveal notes.txt")
+    (click (role button :name "Preview Notes"))
+    (only macos (await-work))
+    (only macos (await-work))
+    (expect-visible (text "previewed"))
+    (expect-host "file-in photos/notes.txt")
+    (expect-host "preview notes.txt")
+    (host-answer "open" "no app opens it" :status 6)
+    (click (role button :name "Open Notes"))
+    (only macos (await-work))
+    (only macos (await-work))
+    (expect-visible (text "failed: no app opens it"))
+    (expect-host "file-in photos/notes.txt")
+    (expect-host "open notes.txt")
     (click (role button :name "Read Outside"))
     (expect-visible (text "denied: not a path in the folder: ../secret"))
     (click (role button :name "Make Album"))
@@ -82,5 +102,9 @@
     (only macos (await-work))
     (expect-visible (text "report: 3 photos"))
     (expect-host "make-file report.txt")
+    (files (role button :name "Pick with Button…") "photos")
+    (only macos (await-work))
+    (expect-visible (text "picked"))
+    (expect-host "list photos")
     (expect-host)
     (expect-law)))

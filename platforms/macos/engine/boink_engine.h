@@ -337,7 +337,8 @@ uint32_t boink_engine_storage_adopt(const uint8_t *blob, size_t len);
 const uint8_t *boink_engine_storage_changed(uint32_t index, size_t *len);
 
 /* A file the user picked (M13: a file button's open panel, a drop on a drop zone): its path,
- * name, media type and size. Gives its handle for the `files` event's payload, or 0 when the
+ * name, media type and size. The media type "inode/directory" makes a folder handle (core
+ * `Files`). Gives its handle for the `files` event's payload, or 0 when the
  * engine keeps 64 picked files already (the payload counts it as refused). */
 uint32_t boink_engine_file_add(const uint8_t *path, size_t path_len, const uint8_t *name, size_t name_len,
                                const uint8_t *mime, size_t mime_len, uint64_t size);
@@ -444,6 +445,11 @@ void boink_host_save(uint32_t id, const uint8_t *name, size_t name_len, const ui
  * the main stack. macOS; a test build calls it only for a `notify-permission` answer `ask`. */
 uint32_t boink_host_desktop(uint32_t id, uint32_t kind, const uint8_t *text, size_t len);
 
+/* The formats of the user's region (core Region, kind 200): the lines of Region.of_text, their
+ * length in *len, valid until the next call. Called on the main thread, from a task, on the main
+ * stack. macOS; a test build reads its fixtures and never calls it. */
+const uint8_t *boink_host_region(size_t *len);
+
 /* The app asks for the pointer (Ctx.release_pointer!, say kind 13; Ctx.unlock_pointer!, say kind
  * 14): `what` 1 lets the pointer `id` go (a capture of `|capture` ends, no event), 2 ends the pointer
  * lock (`id` 0). Called on the main thread, inside the handler's turn: set the state only, and send
@@ -463,8 +469,8 @@ uint32_t boink_host_folder(uint32_t id, uint32_t op, const uint8_t *text, size_t
  * reads the plain text, 1 writes `text` (borrowed for the call). Answer at once with a status: 200
  * (a read sets *out and *out_len to the text, valid until the next call), 7 empty, 5 denied, 3 not
  * here (*out the reason). Or return 0 and answer later with boink_engine_clipboard_done(id, ...).
- * Called on the main thread, from a task's fiber: a host that cannot run its clipboard there
- * (Android's JNI, UIKit) returns 0. */
+ * Called on the main thread, from a task, on the main stack. A host that cannot answer at once
+ * (Android, iOS) returns 0. */
 uint32_t boink_host_clipboard(uint32_t id, uint32_t op, const uint8_t *text, size_t text_len, const uint8_t **out,
                               size_t *out_len);
 

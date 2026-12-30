@@ -230,7 +230,9 @@ extension StepRun {
     /// an upper case letter (Shift-Command-Z is "Z").
     static func menuKeyEvent(_ word: String, windowNumber: Int) -> NSEvent? {
         guard let base = keyEvent(word, windowNumber: windowNumber), let key = base.charactersIgnoringModifiers else { return nil }
-        let chars = base.modifierFlags.contains(.shift) ? key.uppercased() : key
+        var chars = base.modifierFlags.contains(.shift) ? key.uppercased() : key
+        // A named key's character (the Delete key sends DEL, not the equivalent's backspace).
+        if let special = Menus.keyCharacters[key] { chars = key == "delete" ? "\u{7f}" : special }
         return NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: base.modifierFlags, timestamp: base.timestamp,
             windowNumber: windowNumber, context: nil, characters: chars, charactersIgnoringModifiers: chars,

@@ -237,16 +237,15 @@ export fn boink_host_save(_: u32, _: [*]const u8, _: usize, _: [*]const u8, _: u
 /// The clipboard (kinds 40 and 41): a text of this host's own, empty at the start, answered at
 /// once. The last write stays until the next one, as a system clipboard does.
 var CLIPBOARD: std.ArrayList(u8) = .empty;
-var CLIPBOARD_SET = false;
 
 export fn boink_host_clipboard(_: u32, op: u32, text: [*]const u8, text_len: usize, out: *?[*]const u8, out_len: *usize) u32 {
     if (op == 1) {
         CLIPBOARD.clearRetainingCapacity();
         CLIPBOARD.appendSlice(gpa, text[0..text_len]) catch oom();
-        CLIPBOARD_SET = true;
         return 200;
     }
-    if (!CLIPBOARD_SET) return 7;
+    // An empty text reads as `Empty`, as on the web and macOS.
+    if (CLIPBOARD.items.len == 0) return 7;
     out.* = CLIPBOARD.items.ptr;
     out_len.* = CLIPBOARD.items.len;
     return 200;
@@ -625,6 +624,13 @@ const Every = struct { block: u64, index: u32, period: i64, due: i64 };
 /// last (dark, or in the background), null before its first report.
 const Media = struct { block: u64, index: u32, app_state: bool, last: ?bool = null };
 
+/// A `<boink:region>` subscription (kind `boink:core.Region`). `told` is the wire it was told last
+/// (engine/svc_region.zig), null before its first report.
+const RegionSub = struct { block: u64, index: u32, told: ?[*]const u8 = null };
+
+extern fn boink_engine_test_region(id: [*]const u8, len: usize) bool;
+extern fn boink_engine_test_region_wire(len: *usize) [*]const u8;
+
 /// A `notification` subscription (`<boink:notification>`, core `Notify`).
 const ClickSub = struct { block: u64, index: u32 };
 
@@ -673,6 +679,7 @@ const Sink = struct {
     /// The `media` subscriptions, and whether the system appearance is dark (`BOINK_APPEARANCE`,
     /// the `scheme` step).
     medias: std.ArrayList(Media) = .empty,
+    regions: std.ArrayList(RegionSub) = .empty,
     /// The `notification` subscriptions, and the data (`ID\x00ACTION`) of the clicks not
     /// yet delivered.
     click_subs: std.ArrayList(ClickSub) = .empty,
@@ -878,6 +885,7 @@ const Sink = struct {
         // Last: the `media` reports of the batch's new subscriptions and of a changed appearance
         // (each is a turn of its own, with its own sync).
         defer s.reportMedia();
+        defer s.reportRegions();
         defer s.deliverClicks();
         defer s.settleSurfaces();
         defer if (s.anim_on) s.afterBatch();
@@ -915,6 +923,30 @@ const Sink = struct {
                 i = 0;
             } else {
                 _ = s.medias.orderedRemove(i);
+            }
+        }
+    }
+
+    /// Tell each `<boink:region>` subscription the region when it differs from what it was told
+    /// last (the first time always). A subscription whose block is gone is dropped.
+    fn reportRegions(s: *Sink) void {
+        var i: usize = 0;
+        while (i < s.regions.items.len) {
+            const r = s.regions.items[i];
+            var len: usize = 0;
+            const wire = boink_engine_test_region_wire(&len);
+            if (r.told == wire) {
+                i += 1;
+                continue;
+            }
+            s.regions.items[i].told = wire;
+            if (boink_engine_fire(r.block, r.index, wire, len) != 0) {
+                s.calls += boink_engine_test_calls();
+                // As `reportMedia`: the turn's sync may have changed the list.
+                s.sync();
+                i = 0;
+            } else {
+                _ = s.regions.orderedRemove(i);
             }
         }
     }
@@ -1027,7 +1059,9 @@ const Sink = struct {
             ops.SUB => {
                 s.subs += 1;
                 const kind = S.s1(arena, op);
-                if (std.mem.eql(u8, kind, "media")) {
+                if (std.mem.eql(u8, kind, "boink:core.Region")) {
+                    s.regions.append(gpa, .{ .block = op.block, .index = op.c }) catch oom();
+                } else if (std.mem.eql(u8, kind, "media")) {
                     s.medias.append(gpa, .{ .block = op.block, .index = op.c, .app_state = std.mem.startsWith(u8, S.s2(arena, op), "app-state\n") }) catch oom();
                 } else if (std.mem.eql(u8, kind, "notification")) {
                     s.click_subs.append(gpa, .{ .block = op.block, .index = op.c }) catch oom();
@@ -1064,6 +1098,10 @@ const Sink = struct {
             },
             ops.UNSUB => {
                 s.subs -= 1;
+                for (s.regions.items, 0..) |r, i| if (r.block == op.block and r.index == op.c) {
+                    _ = s.regions.orderedRemove(i);
+                    break;
+                };
                 for (s.click_subs.items, 0..) |c, i| if (c.block == op.block and c.index == op.c) {
                     _ = s.click_subs.orderedRemove(i);
                     break;
@@ -4429,17 +4467,19 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
 /// `files LOC NAME...` (a file button) and `drop LOC NAME...` (a drop zone): the setup's files
 /// get handles in the engine (`boink_engine_test_file_add`; past 64 live they are refused)
 /// and the element gets its `files` event: the refused count, then `ID\tSIZE\tMIME\tNAME`
-/// lines (as the Swift host's open panel and drop give it).
+/// lines (as the Swift host's open panel and drop give it). On a button with `folder` the
+/// NAME is a setup folder.
 fn pick(s: *Sink, h: u32, dropped: bool, names: []const []const u8) Bad!void {
     if (names.len == 0) return error.BadStep;
     const want = if (dropped) "drop-zone" else "file-button";
     if (!std.mem.eql(u8, s.node(h).name, want)) return failf("{s} needs a {s}, got {s}", .{ if (dropped) "drop" else "files", want, s.node(h).name });
     var lines: std.ArrayList(u8) = .empty;
     defer lines.deinit(gpa);
+    const folder = std.mem.eql(u8, Sink.attrOf(s.node(h), "folder") orelse "", "true");
     var refused: usize = 0;
     for (names) |w| {
         if (!isQuoted(w)) return error.BadStep;
-        const f = for (SETUP_FILES.items) |x| {
+        const f: SetupFile = if (folder) .{ .name = w[1..], .mime = "inode/directory", .text = "" } else for (SETUP_FILES.items) |x| {
             if (std.mem.eql(u8, x.name, w[1..])) break x;
         } else return failf("no file \"{s}\" in the setup", .{w[1..]});
         const id = boink_engine_test_file_add(f.name.ptr, f.name.len, f.mime.ptr, f.mime.len, f.text.ptr, f.text.len);
@@ -4467,8 +4507,16 @@ fn hostEvent(s: *Sink, name: []const u8, data: []const u8) Bad!void {
         if (std.mem.eql(u8, head, known)) break;
     } else return failf("the test host has no event \"{s}\"", .{head});
     if (std.mem.eql(u8, head, "media")) return mediaEvent(s, data);
+    if (std.mem.eql(u8, head, "region")) return regionEvent(s, data);
     if (std.mem.eql(u8, head, "notification-click")) return clickEvent(s, data);
     if (std.mem.eql(u8, head, "notification-permission")) return permissionEvent(s, data);
+}
+
+/// `host-event "region" "ID"`: the user picks another region (engine/svc_region.zig).
+fn regionEvent(s: *Sink, id: []const u8) Bad!void {
+    s.resetCounts();
+    if (!boink_engine_test_region(id.ptr, id.len)) return failf("the test host has no region \"{s}\"", .{id});
+    s.reportRegions();
 }
 
 /// `host-event "notification-click" "ID"` or `"ID\tACTION"`: the user clicks the

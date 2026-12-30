@@ -141,6 +141,7 @@ test('the add-ons (router.js, pointer.js, stream.js, locks.js, gpu.js, jobs.js, 
   assert.deepEqual(exportsOf(readFileSync(path.join(www, 'observe.js'), 'utf8')), ['observe']);
   assert.deepEqual(exportsOf(readFileSync(path.join(www, 'media.js'), 'utf8')), ['media']);
   assert.deepEqual(exportsOf(readFileSync(path.join(www, 'pages.js'), 'utf8')), ['fresh', 'refill', 'pages']);
+  assert.deepEqual(exportsOf(readFileSync(path.join(www, 'region.js'), 'utf8')), ['region']);
   // Any other add-on of the platform is checked too: a new file must have the shape.
   for (const f of readdirSync(www).filter((f) => /^(router|pointer|stream)\.js$/.test(f))) assert.ok(exportsOf(readFileSync(path.join(www, f), 'utf8')).length > 0, f);
 });

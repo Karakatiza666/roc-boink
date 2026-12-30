@@ -866,6 +866,9 @@
         // web-apis 3.7: `on|data.text={|t| ...}` reads a part of the event as JSON and decodes it
         // to the type of the handler's use; the wire's argument is `EVENT|PATH`. The document
         // events (`visibilitychange`, `selectionchange`, ...) are taken on `document`.
+        // The formats of the user's region (core `Region`), at mount and on each change. The kind
+        // is also the text that makes `boink build` put region.js in a site (site.zig).
+        .{ .kind = "boink:core.Region", .tag = "region", .order = 14, .value = "Region.of_text({ev})", .value_type = "Region", .import = "import core.Region", .doc = "the formats of the user's region (numbers, sizes, dates), at mount and on each change: on" },
         .{ .kind = "window", .order = 3, .arg = "event", .event = .arg, .read = "Js.read({ev})", .read_import = "import core.Js", .doc = "a window event: event, on; on|data.text reads a part of the event" },
         .{
             .kind = "media",

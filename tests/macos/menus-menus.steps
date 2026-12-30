@@ -1,0 +1,10 @@
+# examples/macos/menus: the menu bar with the app's menus in it (scripts/macos.sh menus). Mac
+# only: the Linux test host has no standard menus. The window is made key, so AppKit validates
+# each item. The second dump shows the check marks and the greyed items after three choices.
+start
+key-window
+menu-bar
+menu "Note" "Pinned"
+menu "Note" "Sort By" "Title"
+menu "File" "Delete All"
+menu-bar
