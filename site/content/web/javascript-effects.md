@@ -124,6 +124,8 @@ A dev or check build prints a warning in the console when the JavaScript throws,
 | `onfail={\|err\| ...}` | Runs once when the stream fails: `Failed(e)` or `JsErr(problem)`. Without it, the console says why |
 | `onend={\|_\| ...}` | Runs once when the JavaScript calls `fx.end()` |
 
+The stream stops after `onfail` or `onend` runs. A change of `args` stops the stream and starts a new one. A handle in a value lasts until the block of the tag goes. A [JavaScript component](/docs/web/javascript-components#give-roc-a-handle) can also make a handle.
+
 The tag is for the web only. Blitz, DVUI, macOS, Android and iOS refuse it.
 
 ## Types and errors

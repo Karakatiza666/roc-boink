@@ -1,5 +1,10 @@
 ## Unreleased
 
+### Web: `<boink:listen>` and handles from JS components
+
+- `<boink:listen>` now runs its `Js.Events` stream in the browser: it starts with its block, stops with it and starts again when `args` change. [JavaScript effects](site/content/web/javascript-effects.md).
+- A function component gets a 4th argument, `fx`: `fx.own(object, free)` gives a `Js.Handle` that the component can `send` and an effect endpoint can take. [JavaScript components](site/content/web/javascript-components.md).
+
 ### macOS: dialogs and sheets
 
 - `<dialog>` (an NSAlert on its window, with `title`, `style`, `text` and 1 to 3 `button`) and `<sheet>` (a sheet window with any content) are up while they are mounted. Return, Escape and Mod+Period work, and the ones on one window wait in mount order. boink gives the warning CHILD COUNT for a written dialog with another number of buttons. [Dialogs and sheets](site/content/macos/dialogs.md).

@@ -27,7 +27,7 @@ must_build() {
 }
 # A copy of the app, at the depth of examples/web_apis, so the paths of its header hold.
 copy_app() { # the directory
-	rm -rf "$1" && mkdir -p "$1" && cp examples/web_apis/{app.roc,Page.boink,ports.js,Fx.roc,Fx.js} "$1/"
+	rm -rf "$1" && mkdir -p "$1" && cp examples/web_apis/{app.roc,Page.boink,ports.js,Fx.roc,Fx.js,Holder.js} "$1/"
 }
 
 # A port that the app sends and ports.js does not export stops the build.
