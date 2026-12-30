@@ -268,6 +268,12 @@ extension Host {
             view = Picture()  // Assets.swift
         case "ui-progress":
             view = makeProgress(n)  // Groups.swift
+        case "ui-date-picker":
+            view = makePicker(showsDate: true)  // Pickers.swift
+        case "ui-time-picker":
+            view = makePicker(showsDate: false)
+        case "ui-color-picker":
+            view = makeColorPicker()
         case "ui-tabs":
             view = makeTabs()
         case "ui-tab":
@@ -355,6 +361,8 @@ extension Host {
         if applyDrawingAttr(n, name, value) { return }
         // Switches, steppers and a slider's `step` (Choices.swift).
         if applyChoiceAttr(n, name, value) { return }
+        // Date, time and color pickers (Pickers.swift).
+        if applyPickerAttr(n, name, value) { return }
         // Links, meters and spinners (Groups.swift).
         if applyGroupAttr(n, name, value) { return }
         // A `secure={Bool}` field is a container (Fields.swift): the frame is the container's,

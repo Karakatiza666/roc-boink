@@ -2501,6 +2501,12 @@ fn scrollTo(s: *Sink, text: []const u8) void {
     s.rangeLazy(l, start, start + size);
 }
 
+/// A date, time or color picker: it tells of a new value with `change`, not `input`.
+fn isPicker(name: []const u8) bool {
+    for ([_][]const u8{ "date-picker", "time-picker", "color-picker" }) |p| if (std.mem.eql(u8, name, p)) return true;
+    return false;
+}
+
 /// The elements named by their `title`, not by the text of what they hold.
 fn isTitled(name: []const u8) bool {
     for ([_][]const u8{ "group-box", "disclosure", "tab" }) |t| if (std.mem.eql(u8, name, t)) return true;
@@ -2544,7 +2550,7 @@ fn isTextField(name: []const u8) bool {
 fn focusTarget(n: *const Node) bool {
     if (n.kind != ops.PROTO_ELEMENT) return false;
     const eq = std.mem.eql;
-    if (!(isTextField(n.name) or eq(u8, n.name, "text-area") or eq(u8, n.name, "checkbox") or eq(u8, n.name, "dropdown") or eq(u8, n.name, "segmented") or eq(u8, n.name, "picker") or eq(u8, n.name, "slider") or eq(u8, n.name, "switch") or eq(u8, n.name, "stepper") or eq(u8, n.name, "radio"))) return false;
+    if (!(isTextField(n.name) or eq(u8, n.name, "text-area") or eq(u8, n.name, "checkbox") or eq(u8, n.name, "dropdown") or eq(u8, n.name, "segmented") or eq(u8, n.name, "picker") or eq(u8, n.name, "slider") or eq(u8, n.name, "switch") or eq(u8, n.name, "stepper") or eq(u8, n.name, "radio") or isPicker(n.name))) return false;
     return !eq(u8, Sink.attrOf(n, "enabled") orelse "true", "false");
 }
 
@@ -2626,7 +2632,7 @@ fn ptrDown(s: *Sink, h: u32, o: Ptr) Bad!u32 {
 }
 
 fn isControl(name: []const u8) bool {
-    for ([_][]const u8{ "button", "checkbox", "switch", "radio", "stepper", "slider", "dropdown", "segmented", "picker", "file-button", "link", "disclosure" }) |c| if (std.mem.eql(u8, name, c)) return true;
+    for ([_][]const u8{ "button", "checkbox", "switch", "radio", "stepper", "slider", "dropdown", "segmented", "picker", "file-button", "link", "disclosure", "date-picker", "time-picker", "color-picker" }) |c| if (std.mem.eql(u8, name, c)) return true;
     return false;
 }
 
@@ -3199,6 +3205,7 @@ fn step(s: *Sink, w: []const []const u8) Bad!void {
             data = if (checked(s.node(l.h))) "false" else "true";
         }
         var event = v.event;
+        if (eq(u8, verb, "fill") and isPicker(s.node(l.h).name)) event = "change";
         // A disclosure's `toggle` is its own event.
         if (eq(u8, verb, "toggle") and eq(u8, s.node(l.h).name, "disclosure")) {
             event = "toggle";
@@ -3875,7 +3882,7 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         return send(s, h, "submit", "");
     } else if (eq(u8, verb, "fill")) {
         if (args.len != 1) return error.BadStep;
-        return send(s, h, "input", try text1(args, 0));
+        return send(s, h, if (isPicker(n.name)) "change" else "input", try text1(args, 0));
     } else if (eq(u8, verb, "select-option")) {
         if (args.len != 1) return error.BadStep;
         const picked = try text1(args, 0);

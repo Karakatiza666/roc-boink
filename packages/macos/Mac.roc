@@ -168,6 +168,9 @@ Mac :: [].{
 	## How a meter draws its level (NSLevelIndicator.Style).
 	MeterKind : [Continuous, Discrete, Rating, Relevancy]
 
+	## How a date picker shows: a field with a stepper, or the calendar of a month.
+	DateLook : [Field, Calendar]
+
 	## A modifier key of a shortcut.
 	Modifier : [Control, Option, Shift, Command]
 
@@ -1111,6 +1114,14 @@ Mac :: [].{
 			Relevancy => "relevancy"
 		}
 
+	## The wire word of a date picker's look.
+	date_look_word : Mac.DateLook -> Str
+	date_look_word = |look|
+		match look {
+			Field => "field"
+			Calendar => "calendar"
+		}
+
 	# --- Drawing encoders (upstream `Ui.roc`; docs/architecture.adoc of upstream, "Drawing surfaces") ---
 
 	## A surface's `space`: `points` or `fit WIDTH HEIGHT`.
@@ -1432,6 +1443,9 @@ expect {
 	[Mac.meter_kind_word(Continuous), Mac.meter_kind_word(Discrete), Mac.meter_kind_word(Rating), Mac.meter_kind_word(Relevancy)]
 		== ["continuous", "discrete", "rating", "relevancy"]
 }
+
+## The date picker looks are those of the schema's `look`.
+expect Str.join_with([Mac.date_look_word(Field), Mac.date_look_word(Calendar)], " ") == "field calendar"
 
 ## A scene's marks in their grammar (upstream's expect of `scene_text`).
 expect {

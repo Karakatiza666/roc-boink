@@ -58,6 +58,7 @@
 - macOS: `<link>` (a route or a URL), `<meter>` and `<progress spinner>`.
 - macOS: `<group-box>` and `<disclosure>` (`bind:open`).
 - macOS: `<tabs>` and `<tab>` (`bind:value`).
+- macOS: `<date-picker>`, `<time-picker>` and `<color-picker>`, with the value text of the web `input` (`bind:value`).
 
 ### Fixed
 

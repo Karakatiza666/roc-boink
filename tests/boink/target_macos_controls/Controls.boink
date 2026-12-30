@@ -4,10 +4,10 @@ import macos.Mac
 
 # The controls of the macOS schema. A static value is written into the markup, a value in
 # braces is a hole typed by its `Mac.*_word` encoder.
-Model : { user : Str, password : Str, hidden : Bool, hint : Mac.Autofill, on : Bool, copies : I64, level : I64, size : [Small, Large], topics : List(Str), query : Str, city : Str, cities : List(Str), disk : F64, stars : F64, link : Str, advanced : Bool, page : Str }
+Model : { user : Str, password : Str, hidden : Bool, hint : Mac.Autofill, on : Bool, copies : I64, level : I64, size : [Small, Large], topics : List(Str), query : Str, city : Str, cities : List(Str), disk : F64, stars : F64, link : Str, advanced : Bool, page : Str, day : Str, at : Str, tint : Str }
 
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { user: "", password: "", hidden: Bool.True, hint: Password, on: Bool.False, copies: 1, level: 0, size: Small, topics: [], query: "", city: "", cities: ["Oslo"], disk: 40, stars: 3, link: "/a", advanced: Bool.False, page: "A" }
+init! = |_args, _ctx| { user: "", password: "", hidden: Bool.True, hint: Password, on: Bool.False, copies: 1, level: 0, size: Small, topics: [], query: "", city: "", cities: ["Oslo"], disk: 40, stars: 3, link: "/a", advanced: Bool.False, page: "A", day: "2026-01-05", at: "09:30", tint: "#3366ff" }
 </script>
 
 <vstack>
@@ -42,6 +42,9 @@ init! = |_args, _ctx| { user: "", password: "", hidden: Bool.True, hint: Passwor
 		{#if on}<tab title="B"><text>b</text></tab>{/if}
 	</tabs>
 	<tabs value="x" onchange={|v| page = v}><tab title="x"><text>x</text></tab></tabs>
+	<date-picker bind:value={day} min="2026-01-01" max={day} look={Calendar} enabled={on} />
+	<time-picker bind:value={at} seconds min="08:00" />
+	<color-picker value={tint} alpha aria-label="Tint" onchange={|v| tint = v} />
 	<progress spinner />
 	<progress spinner max={100} value={copies.to_str()} />
 </vstack>

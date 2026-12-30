@@ -327,7 +327,7 @@ extension Host {
 
     /// Whether `n` is a control that acts in its own tracking loop.
     func isControl(_ n: Node) -> Bool {
-        ["button", "checkbox", "switch", "radio", "stepper", "slider", "dropdown", "segmented", "file-button", "link", "disclosure"].contains { Host.elementName($0) == n.name }
+        ["button", "checkbox", "switch", "radio", "stepper", "slider", "dropdown", "segmented", "file-button", "link", "disclosure", "date-picker", "time-picker", "color-picker"].contains { Host.elementName($0) == n.name }
     }
 
     /// A control's action at the release, for a run with no AppKit tracking (a spec step): a button's

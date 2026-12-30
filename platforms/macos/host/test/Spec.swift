@@ -123,6 +123,7 @@ extension StepRun {
     static let axValueTags: Set<String> = ["text-field", "text-area", "search-field", "combo-box", "slider", "stepper", "dropdown", "segmented"]
     /// The elements named by their `title`, not by the text of what they hold.
     static let titledTags: Set<String> = ["group-box", "disclosure", "tab"]
+    static let pickerTags: Set<String> = ["date-picker", "time-picker", "color-picker"]
     static let checkableTags: Set<String> = ["checkbox", "switch", "radio"]
 
     /// The AX roles (as the `ax` tree prints them) of a spec role, for the tags of `axTags`.
@@ -818,7 +819,8 @@ extension StepRun {
             settleFocus()
         case "fill":
             guard args.count == 1 else { throw Stop.bad }
-            try send(n, "input", try text1(args, 0))
+            // A picker tells of a new value with `change`.
+            try send(n, StepRun.pickerTags.contains(StepRun.tag(n)) ? "change" : "input", try text1(args, 0))
         case "select-option":
             guard args.count == 1 else { throw Stop.bad }
             // A combo box's pick is its text too (Fields.swift `comboBoxSelectionDidChange`).
