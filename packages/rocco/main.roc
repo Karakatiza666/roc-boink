@@ -31,4 +31,5 @@ package
 		stream: "../../.tmp/rocconstein/packages/stream/main.roc",
 		terrain: "../../.tmp/rocconstein/packages/terrain/main.roc",
 		text: "../../.tmp/rocconstein/packages/text/main.roc",
+		troops: "../../.tmp/rocconstein/packages/troops/main.roc",
 	}

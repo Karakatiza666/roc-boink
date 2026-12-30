@@ -49,6 +49,10 @@ mark='the new assets do not fit'
 	--output="$work/kit-dev.wasm" tests/rocco/kit/app.roc > "$work/kit-dev.txt" 2>&1 || true
 grep -qaF "$mark" "$work/kit-dev.wasm" || { tail -20 "$work/kit-dev.txt" >&2; echo "rocco-web: the build of boink dev has no reload of packs" >&2; bad=1; }
 ! grep -qaF "$mark" "$work/kit-app.wasm" || { echo "rocco-web: the release build has the reload of packs" >&2; bad=1; }
+# A game without `troops` in its spec has no shader of a crowd.
+for app in app cove_app; do
+	! grep -qaF 'fn vertex_troop' "$work/kit-$app.wasm" || { echo "rocco-web: kit/$app.roc has the shaders of troops" >&2; bad=1; }
+done
 timeout 300 "$node" tests/rocco/kit/web.mjs "$work/kit-app.wasm" "$work/kit-cove_app.wasm" "$work/packs.txt" || bad=1
 
 for opt in speed dev; do
