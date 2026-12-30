@@ -1,0 +1,21 @@
+description = "Reader of .rocl level files, and the logic of the rocl program"
+tags = ["boink", "game", "level", "parser", "formatter"]
+license = "UPL-1.0"
+docs = "https://github.com/Karakatiza666/roc-boink/blob/master/docs/design/rocconstein-author-design.md"
+examples = '''
+`Doc.read` never fails: `Doc.errors` has the faults of a file, and the other items stay. This program shows the items of a level with their owners.
+
+```roc
+app [main!] {
+	rocl: "<roc-boink-rocl URL>",
+}
+
+import rocl.Doc
+import rocl.Tree
+
+main! = |_args| {
+	echo!(Tree.text(Doc.read("yard = Level.new({})\n\tbench = Thing.wall(1, 1, 1)\n\t\tThing.ball(1)\n")))
+	Ok({})
+}
+```
+'''
