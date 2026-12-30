@@ -68,6 +68,10 @@ Native := [].{
 	## runner's state while a task runs (a task's writes reach it through the
 	## recording Ctx's `access!`). Its slots are hosted memory: a Roc value
 	## cannot carry state out of a `Ctx` call, which gives `{}`.
+	## Why a run stopped before its end: it waits for a stub's time, or for a value of a JS
+	## stream (stream 0: for ever, a held JS call).
+	Blocked : [Not, Until(U64), OnStream(U64)]
+
 	Cell(s) : {
 		record! : TestHost.Sent(s) => {},
 		drain! : {} => List(TestHost.Sent(s)),
@@ -83,7 +87,7 @@ Native := [].{
 	## for a stub's `:after` is run again from its start with the log), the
 	## writes now (`wrote`) and of the runs before (`skip`) that a run again does
 	## not make twice, and the time the run waits until (`blocked`).
-	Held(s) : { host : TestHost(s), defer : List(Out.Reply(s)), port_calls : U64, writers : List(U64), sent : List(SentReq), log : List(LogEntry), wrote : U64, skip : U64, blocked : Try(U64, [Not]) }
+	Held(s) : { host : TestHost(s), defer : List(Out.Reply(s)), port_calls : U64, writers : List(U64), sent : List(SentReq), log : List(LogEntry), wrote : U64, skip : U64, blocked : Native.Blocked, js : JsHost }
 
 	## Parse `source` (a `.scm` spec) and run it on `view` mounted on `model`.
 	check : Str, View(s), s -> Native.Report
@@ -161,7 +165,11 @@ Native := [].{
 		}
 		_ = (cell.drain!)({})
 		model = init!(TestHost.recorder(cell.record!, access_of(cell, TestHost.root), TestHost.root))
-		mounted = absorb(with_setup(start(view, model, initial_location(spec)), spec), (cell.drain!)({}))
+		# The answers of JS effects that the calls of `init!` can take.
+		leading = Step.leading_js_answers(placed)
+		var $staged = leading.len()
+		set_up = with_setup(start(view, model, initial_location(spec)), spec)
+		mounted = absorb({ ..set_up, js: { ..js_none, answers: leading } }, (cell.drain!)({}))
 		var $out = { lines: [head], failed: 0, n: 0 }
 		var $st = match run_tasks!(cell, mounted) {
 			Ok(st) => st
@@ -180,7 +188,7 @@ Native := [].{
 				_ = (cell.drain!)({})
 				model2 = init!(TestHost.recorder(cell.record!, access_of(cell, TestHost.root), TestHost.root))
 				old = $st
-				fresh = { ..start(view, model2, old.location), storage: old.storage, session: old.session, setup_files: old.setup_files, next_file: old.next_file, saved: old.saved, stubs: old.stubs }
+				fresh = { ..start(view, model2, old.location), js: { ..js_none, answers: leading }, storage: old.storage, session: old.session, setup_files: old.setup_files, next_file: old.next_file, saved: old.saved, stubs: old.stubs }
 				match run_tasks!(cell, absorb(fresh, (cell.drain!)({}))) {
 					Ok(st) => {
 						$st = st
@@ -192,6 +200,10 @@ Native := [].{
 						$out = verdict($out, p, Err("init!: ${why}"))
 					}
 				}
+			} else if $out.failed == 0 and $staged > 0 {
+				# A leading `answer-js`: staged before the app started.
+				$staged = $staged - 1
+				$out = verdict($out, p, Ok({}))
 			} else if $out.failed == 0 and Step.is_checkpoint(p.step) {
 				match p.step {
 					ExpectReact(cp) => {
@@ -234,6 +246,7 @@ Native := [].{
 	with_effects = |s|
 		match s {
 			RunEffect(_) | ExpectPendingEffects(_) | ExpectRequest(_) | AnswerPort(_) | ExpectPortSent(_) => Bool.True
+			AnswerJs(_) | EmitJs(_) | ExpectJsCall(_) | ExpectJsListening(_) => Bool.True
 			_ => Bool.False
 		}
 
@@ -362,6 +375,8 @@ State(s) : {
 	outbox : List({ port : Str, value : Str }),
 	port_answers : List({ occurrence : U64, answer : [Reply(Str), Throw(Str), TooLarge, Timeout] }),
 	port_calls : U64,
+	js : JsHost,
+	parked : List({ run : Run(s), stream : U64 }),
 	pending : List(Str),
 	runs : List(Run(s)),
 	log : List(Str),
@@ -426,6 +441,8 @@ start = |view, model, location| {
 	outbox: [],
 	port_answers: [],
 	port_calls: 0,
+	js: js_none,
+	parked: [],
 	pending: [],
 	runs: [],
 	log: [],
@@ -1665,12 +1682,24 @@ run_tasks! : Native.Cell(s), State(s) => Try(State(s), Str)
 run_tasks! = |cell, st| {
 	var $st = st
 	var $n = 0.U64
-	while !$st.runs.is_empty() or !$st.pending.is_empty() or !unstarted($st).is_empty() {
+	while !$st.runs.is_empty() or !$st.pending.is_empty() or !unstarted($st).is_empty() or !js_new_subs($st).is_empty() {
 		if $n >= max_calls {
 			return Err("more than ${max_calls.to_str()} tasks and navigations after one step")
 		}
 		$n = $n + 1
 		match $st.runs {
+			[] if !js_new_subs($st).is_empty() => {
+				match js_new_subs($st) {
+					[sub, ..] => {
+						(st1, event) = js_start_sub($st, sub)
+						$st = match event {
+							Ok(e) => settle!(cell, st1, |s| fire(s, sub.node, "js", e))?
+							Err(NoEvent) => st1
+						}
+					}
+					[] => {}
+				}
+			}
 			[] => {
 				match unstarted($st) {
 					# A task node of `View.persist`, as a host starts it when the node mounts (a handler that
@@ -1692,22 +1721,28 @@ run_tasks! = |cell, st| {
 			}
 			[r, .. as rest] => {
 				now = { ..$st, runs: rest }
-				(cell.hold!)({ host: now.host, defer: [], port_calls: now.port_calls, writers: [], sent: [], log: [], wrote: 0, skip: r.wrote, blocked: Err(Not) })
+				(cell.hold!)({ host: now.host, defer: [], port_calls: now.port_calls, writers: [], sent: [], log: [], wrote: 0, skip: r.wrote, blocked: Not, js: now.js })
 				end = (r.task)(await_of(cell, now, r.log))
 				held = (cell.release!)({})
-				seen = { ..now, port_calls: held.port_calls, writers: now.writers.concat(held.writers), sent: now.sent.concat(held.sent) }
+				match held.js.unanswered {
+					Ok(name) => return Err("${name} was called and the spec has no answer-js for it")
+					Err(None) => {}
+				}
+				seen = { ..now, port_calls: held.port_calls, js: held.js, writers: now.writers.concat(held.writers), sent: now.sent.concat(held.sent) }
 				$st = match held.blocked {
 					# The run waits for a stub's `:after`: what it wrote before stays, the rest of it (and its end) is run again at the time.
-					Ok(due) => absorb(rehost({ ..seen, waiting: seen.waiting.append({ run: { ..r, log: held.log, wrote: held.wrote }, due }) }, held.host), (cell.drain!)({}))
-					Err(_) => {
+					Until(due) => absorb(rehost({ ..seen, waiting: seen.waiting.append({ run: { ..r, log: held.log, wrote: held.wrote }, due }) }, held.host), (cell.drain!)({}))
+					OnStream(stream) => absorb(rehost({ ..seen, parked: seen.parked.append({ run: { ..r, log: held.log, wrote: held.wrote }, stream }) }, held.host), (cell.drain!)({}))
+					Not => {
 						deferred = held.defer.rev().fold(held.host, |h, d| TestHost.reply(h, d, r.block))
-						absorb(rehost(seen, TestHost.reply(deferred, end, r.block)), (cell.drain!)({}))
+						ended = { ..seen, js: js_close(seen.js, held.log) }
+						absorb(rehost(ended, TestHost.reply(deferred, end, r.block)), (cell.drain!)({}))
 					}
 				}
 			}
 		}
 	}
-	Ok($st)
+	Ok(js_prune($st))
 }
 
 # The recording Ctx's `access!` for a task of `block`: mode 0 writes now, 1
@@ -1720,9 +1755,9 @@ access_of = |cell, block|
 		kind = U32.bitwise_and(mode, 255)
 		writer = (mode // 256).to_u64()
 		next = match held.blocked {
-			# A run that waits for a stub's time writes nothing more: it runs again from its start.
-			Ok(_) => held
-			Err(_) =>
+			# A run that waits writes nothing more: it runs again from its start.
+			Until(_) | OnStream(_) => held
+			Not =>
 				if kind == 0 and held.wrote < held.skip {
 					# A write of the run before: made already.
 					{ ..held, wrote: held.wrote + 1 }
@@ -1750,11 +1785,11 @@ await_of = |cell, st, replay|
 		|kind, num, a, b, c| {
 			held = (cell.release!)({})
 			match held.blocked {
-				Ok(_) => {
+				Until(_) | OnStream(_) => {
 					(cell.hold!)(held)
 					canceled_answer(kind)
 				}
-				Err(_) =>
+				Not =>
 					match replay.get(held.log.len()) {
 						Ok(e) => {
 							(cell.hold!)({ ..held, log: held.log.append(e) })
@@ -1778,6 +1813,10 @@ canceled_answer = |kind| if (kind >= 100) pack(2, 0, "", []) else { status: 0, b
 # blocks the run until that time, and its answer is the log's for the run again.
 fresh_wait! : Native.Cell(s), State(s), U32, U64, Str, Str, List(U8) => { status : U16, body : List(U8) }
 fresh_wait! = |cell, st, kind, num, a, b, c| {
+	# `Io` kinds 230 to 234, the JS effects.
+	if kind >= 330 and kind <= 334 {
+		return js_wait!(cell, kind, num, a)
+	}
 	req = request_of(kind, a, b, c)
 	# The lock a take (kind 178) names stands in the entry's `url`: `lock_wait` reads it back.
 	url = match req {
@@ -1801,7 +1840,7 @@ fresh_wait! = |cell, st, kind, num, a, b, c| {
 		Err(_) => held.sent
 	}
 	if delay > 0 {
-		(cell.hold!)({ ..held, sent, log: held.log.append(entry), blocked: Ok(st.now + delay) })
+		(cell.hold!)({ ..held, sent, log: held.log.append(entry), blocked: Until(st.now + delay) })
 		canceled_answer(kind)
 	} else {
 		(cell.hold!)({ ..held, sent, log: held.log.append(entry) })
@@ -2019,6 +2058,206 @@ le = |n, width| {
 		$v = $v // 256
 	}
 	$out
+}
+
+# ---------------------------------------------------------------- JS effects
+
+# The host of core `Js`: the staged answers in order, the calls (and stream starts) made, the
+# streams of tasks, the streams of `<boink:listen>` (by node and argument, so a change of the
+# argument is a new one), and the first call that found no answer.
+JsHost : {
+	answers : List({ name : Str, answer : [Reply(Str), Fail(Str), Throw(Str), Hold, Handle] }),
+	calls : List({ name : Str, input : Str }),
+	handles : U64,
+	opened : U64,
+	streams : List(JsStream),
+	subs : List(JsSub),
+	unanswered : Try(Str, [None]),
+}
+
+# A stream of a task and what `next!` reads of it; an end or a failure stays last.
+JsStream : { id : U64, name : Str, queue : List({ status : U16, text : Str }) }
+
+JsSub : { node : U64, arg : Str, name : Str, live : Bool }
+
+js_none : JsHost
+js_none = { answers: [], calls: [], handles: 0, opened: 0, streams: [], subs: [], unanswered: Err(None) }
+
+js_open : JsStream -> Bool
+js_open = |stream| stream.queue.all(|x| x.status == 200)
+
+# The name and the input of the text of kinds 230 and 232 (`boink:core.Js\tNAME\nJSON`).
+js_call_of : Str -> { name : Str, input : Str }
+js_call_of = |text| {
+	rest = text.drop_prefix("boink:core.Js\t")
+	match rest.split_first("\n") {
+		Ok({ before, after }) => { name: before, input: after }
+		Err(_) => { name: rest, input: "" }
+	}
+}
+
+# Record a call and take its staged answer, the first of its name.
+js_take : JsHost, Str -> (JsHost, Str, Try([Reply(Str), Fail(Str), Throw(Str), Hold, Handle], [NoAnswer]))
+js_take = |js, text| {
+	call = js_call_of(text)
+	noted = { ..js, calls: js.calls.append(call) }
+	var $i = 0
+	while $i < js.answers.len() {
+		match js.answers.get($i) {
+			Ok(x) if x.name == call.name => return ({ ..noted, answers: js.answers.drop_at($i) }, call.name, Ok(x.answer))
+			_ => {}
+		}
+		$i = $i + 1
+	}
+	(noted, call.name, Err(NoAnswer))
+}
+
+# One wait of kinds 330 to 334 (`Io` 230 to 234): its answer, or the stream the run waits for.
+js_answer : JsHost, U32, U64, Str -> (JsHost, [Answered({ status : U16, num : U64, text : Str }), Park(U64)])
+js_answer = |js, kind, num, text| {
+	answered = |status, n, t| Answered({ status, num: n, text: t })
+	if kind == 330 {
+		(js1, name, staged) = js_take(js, text)
+		match staged {
+			Ok(Reply(json)) => (js1, answered(200, 0, json))
+			Ok(Fail(json)) => (js1, answered(6, 0, json))
+			Ok(Throw(message)) => (js1, answered(7, 0, message))
+			Ok(Handle) => ({ ..js1, handles: js1.handles + 1 }, answered(200, 0, "{\"boink_handle\":${(js1.handles + 1).to_str()}}"))
+			Ok(Hold) => (js1, Park(0))
+			Err(NoAnswer) => ({ ..js1, unanswered: Ok(name) }, Park(0))
+		}
+	} else if kind == 332 {
+		(js1, name, staged) = js_take(js, text)
+		match staged {
+			Ok(Fail(json)) => (js1, answered(6, 0, json))
+			Ok(Throw(message)) => (js1, answered(7, 0, message))
+			Ok(Hold) => (js1, Park(0))
+			# `ok` and `handle` start it, and no answer too: `emit-js` drives a stream.
+			_ => {
+				id = js1.opened + 1
+				({ ..js1, opened: id, streams: js1.streams.append({ id, name, queue: [] }) }, answered(200, id, ""))
+			}
+		}
+	} else if kind == 333 {
+		match js.streams.find_first(|x| x.id == num) {
+			Ok(stream) =>
+				match stream.queue {
+					[first, ..] if first.status == 200 => {
+						streams = js.streams.map(|x| if (x.id == num) { ..x, queue: x.queue.drop_first(1) } else x)
+						({ ..js, streams }, answered(200, 0, first.text))
+					}
+					[last, ..] => (js, answered(last.status, 0, last.text))
+					[] => (js, Park(num))
+				}
+			Err(_) => (js, answered(4, 0, "listener ${num.to_str()}"))
+		}
+	} else if kind == 334 {
+		({ ..js, streams: js.streams.keep_if(|x| x.id != num) }, answered(200, 0, ""))
+	} else {
+		# 331, free a handle: the runner keeps no JS objects.
+		(js, answered(200, 0, ""))
+	}
+}
+
+js_wait! : Native.Cell(s), U32, U64, Str => { status : U16, body : List(U8) }
+js_wait! = |cell, kind, num, text| {
+	held = (cell.release!)({})
+	(js, got) = js_answer(held.js, kind, num, text)
+	match got {
+		Answered(a) => {
+			ans = pack(a.status, a.num, a.text, [])
+			# The entry of a start keeps the stream's number, which `js_close` stops.
+			entry = { kind, num: if (kind == 332) a.num else num, url: "", ans }
+			(cell.hold!)({ ..held, js, log: held.log.append(entry) })
+			ans
+		}
+		Park(stream) => {
+			(cell.hold!)({ ..held, js, blocked: OnStream(stream) })
+			canceled_answer(kind)
+		}
+	}
+}
+
+# A task ended: the streams it started stop with its scope.
+js_close : JsHost, List(LogEntry) -> JsHost
+js_close = |js, log| {
+	ids = log.keep_if(|e| e.kind == 332 and e.ans.status == 200).map(|e| e.num)
+	{ ..js, streams: js.streams.keep_if(|x| !ids.contains(x.id)) }
+}
+
+# A block that went takes its parked runs and their streams, and the streams of
+# `<boink:listen>` that are no longer mounted go.
+js_prune : State(s) -> State(s)
+js_prune = |st| {
+	gone = |p| TestHost.env_of(st.host, p.run.block).is_err()
+	mounted = js_mounted(st)
+	js = st.parked.keep_if(gone).fold(st.js, |acc, p| js_close(acc, p.run.log))
+	still = js.subs.keep_if(|x| mounted.any(|m| m.node == x.node and m.arg == x.arg))
+	{ ..st, parked: st.parked.drop_if(gone), js: { ..js, subs: still } }
+}
+
+js_mounted : State(s) -> List({ node : U64, arg : Str })
+js_mounted = |st| Dom.of(st.host).subscriptions().keep_if(|x| x.kind == "js").map(|x| { node: x.node, arg: x.arg })
+
+# The mounted `<boink:listen>` streams that have not started.
+js_new_subs : State(s) -> List({ node : U64, arg : Str })
+js_new_subs = |st| js_mounted(st).drop_if(|m| st.js.subs.any(|x| x.node == m.node and x.arg == m.arg))
+
+# Start the stream of a `<boink:listen>`; a failed start gives the event that says so.
+js_start_sub : State(s), { node : U64, arg : Str } -> (State(s), Try(Str, [NoEvent]))
+js_start_sub = |st, sub| {
+	(js, name, staged) = js_take(st.js, sub.arg)
+	(live, event) = match staged {
+		Ok(Fail(json)) => (Bool.False, Ok("f\t${json}"))
+		Ok(Throw(message)) => (Bool.False, Ok("t\t${message}"))
+		_ => (Bool.True, Err(NoEvent))
+	}
+	({ ..st, js: { ..js, subs: js.subs.append({ node: sub.node, arg: sub.arg, name, live }) } }, event)
+}
+
+# `emit-js`: the event on each running stream of the name. The tasks that wait for one of
+# them run after the step.
+js_emit : State(s), Str, [Value(Str), End, Fail(Str)] -> Try(State(s), Stop(s))
+js_emit = |st, name, event| {
+	(status, text, sub_event) = match event {
+		Value(json) => (200.U16, json, "v\t${json}")
+		End => (8, "", "e\t")
+		Fail(json) => (6, json, "f\t${json}")
+	}
+	ids = st.js.streams.keep_if(|x| x.name == name and js_open(x)).map(|x| x.id)
+	heard = st.js.subs.keep_if(|x| x.name == name and x.live)
+	if ids.is_empty() and heard.is_empty() {
+		return Err(Fail("no stream of ${Emit.quote(name)} runs"))
+	}
+	streams = st.js.streams.map(|x| if (ids.contains(x.id)) { ..x, queue: x.queue.append({ status, text }) } else x)
+	woken = st.parked.keep_if(|p| ids.contains(p.stream))
+	var $st = { ..st, js: { ..st.js, streams }, parked: st.parked.drop_if(|p| ids.contains(p.stream)), runs: st.runs.concat(woken.map(|p| p.run)) }
+	for sub in heard {
+		$st = fire($st, sub.node, "js", sub_event)?
+		if status != 200 {
+			over = $st.js.subs.map(|x| if (x.node == sub.node and x.arg == sub.arg) { ..x, live: Bool.False } else x)
+			$st = { ..$st, js: { ..$st.js, subs: over } }
+		}
+	}
+	Ok($st)
+}
+
+# `emit-component`: what `send({ NAME: JSON })` of each `<Component>` fires, the `js` event of
+# its binds and the `js-NAME` event of a handler (js.js `#send`).
+emit_component : State(s), Str, Str, Str -> Try(State(s), Stop(s))
+emit_component = |st, component, name, json| {
+	nodes = Dom.find(Dom.of(st.host), Css("[data-js]"))
+		.keep_if(|e| (Dom.attr(e, "data-js") ?? "").ends_with("/${component}.js"))
+		.map(|e| e.node)
+	if nodes.is_empty() {
+		return Err(Fail("no <${component}> is on the page"))
+	}
+	var $st = st
+	for node in nodes {
+		$st = fire($st, node, "js", "${name} ${json}")?
+		$st = fire($st, node, "js-${Str.join_with(name.split_on("_"), "-")}", json)?
+	}
+	Ok($st)
 }
 
 # ---------------------------------------------------------------- steps
@@ -2337,6 +2576,22 @@ step = |st, s|
 			Ok(st)
 		}
 		AnswerPort(a) => Ok({ ..st, port_answers: st.port_answers.append(a) })
+		AnswerJs(a) => Ok({ ..st, js: { ..st.js, answers: st.js.answers.append(a) } })
+		EmitJs({ name, event }) => js_emit(st, name, event)
+		ExpectJsCall({ name, index, json }) => {
+			calls = st.js.calls.keep_if(|x| x.name == name)
+			match calls.get(index - 1) {
+				Ok(x) if Step.same_json(x.input, json) => Ok(st)
+				Ok(x) => Err(Fail("call ${index.to_str()} of ${Emit.quote(name)} has ${Emit.quote(x.input)}"))
+				Err(_) => Err(Fail("${calls.len().to_str()} call(s) of ${Emit.quote(name)}"))
+			}
+		}
+		ExpectJsListening({ name, count }) => {
+			got = st.js.streams.count_if(|x| x.name == name and js_open(x)) + st.js.subs.count_if(|x| x.name == name and x.live)
+			expect_true(got == count, "${got.to_str()} stream(s) of ${Emit.quote(name)}")?
+			Ok(st)
+		}
+		EmitComponent({ component, name, json }) => emit_component(st, component, name, json)
 		ExpectPortSent({ port, index, json }) => {
 			sent = st.outbox.keep_if(|o| o.port == port)
 			match sent.get(index - 1) {

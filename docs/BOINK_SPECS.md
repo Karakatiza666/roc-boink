@@ -39,7 +39,7 @@ Design only (2026-11-26), read against the tree at `694668d`. Items 4 and 5 of `
 | Locators | `(role R :name N)`, `(label T)`, `(text T)`, `(test-id T)` | Boink adds `(css SEL)`: every script today uses CSS selectors, so migration needs it. New specs use the first four. `:nth K` on any locator (today's `@n`) |
 | Actions | `click`, `dblclick`, `fill`, `check`, `uncheck`, `select-option`, `press`, `focus`, `blur`, `submit`, `navigate`, `back`, `forward`, `pointer-move`, `pointer-down` | Usage in RS specs: click 781, fill 672, focus 208, blur 200 [measured] |
 | Checks | `expect-text`, `expect-value`, `expect-visible`, `expect-absent`, `expect-attr`, `expect-no-attr`, `expect-checked`, `expect-disabled`, `expect-focused`, `expect-current-location`, `expect-document-title`, `expect-count` | `expect-count` is Boink's (today's `expect count`) |
-| Effects | `stub-http` (with `:after`, `:chunks`, `:every`), `stub-http-reject`, `run-effect N`, `expect-pending-effects N`, `expect-request`, `tick-interval`, `emit-port`, `answer-port`, `expect-port-sent` | Manual, as in RS: a request waits for `run-effect`; a task's request is answered from its stub (6.22) |
+| Effects | `stub-http` (with `:after`, `:chunks`, `:every`), `stub-http-reject`, `run-effect N`, `expect-pending-effects N`, `expect-request`, `tick-interval`, `emit-port`, `answer-port`, `expect-port-sent`, `answer-js`, `emit-js`, `expect-js-call`, `expect-js-listening`, `emit-component` (6.26) | Manual, as in RS: a request waits for `run-effect`; a task's request is answered from its stub (6.22) |
 | Setup | `initial-location`, `args`, `seed`, `(file NAME TYPE TEXT)` | `args` is today's first `args "..."` line; Boink adds `(page PATH)` and `(hosts HOST...)` (6.6), and `(bare)` (6.11) |
 | Not taken | Workers, uploads with ranges, `mark-metrics`, report sizes, session storage, visibility, online | No Boink feature or test needs them now; added when one does |
 
@@ -1196,4 +1196,31 @@ The Blitz spec host counts the same turns (platforms/blitz/host/src/framestats.r
 | `services` | the services that are open now, also before a reset (web only) |
 
 A steady service step makes no allocation at --opt=speed and size: the host holds the step function boxed (core `Worker.Next`), and the next function takes its block. A dev build makes one block per step, so the DVUI drivers run `service_steady` at speed only. The web check host has the test export `stat_list` for the state lists (a `debug_exports` name: the release flavor has none).
+
+### 6.26 Built (JE-S1): JS effects
+
+| Step | Meaning |
+| --- | --- |
+| `(answer-js "Pdf.text" ok "JSON")` | The next call of `Pdf.text` answers this JSON. The answers of one name queue in order |
+| `(answer-js "Pdf.text" fail "JSON")` | It fails with this JSON of the error type |
+| `(answer-js "Pdf.text" throw "message")` | It throws |
+| `(answer-js "Pdf.text" hold)` | It waits until it is canceled |
+| `(answer-js "Notes.open" handle)` | It answers a new handle, `{"boink_handle":N}` with N from 1 |
+| `(emit-js "Maps.moves" "JSON")`, `end`, `fail "JSON"` | A value, the end or a failure on each running stream of the name. It fails when none runs |
+| `(expect-js-call "Pdf.text" K "JSON")` | The K-th call (or stream start) of the name had this input. The order of keys and the space do not count |
+| `(expect-js-listening "Maps.moves" N)` | N streams of the name run now |
+| `(emit-component "Map" "ready" "JSON")` | What `send({ ready: ... })` of each `<Map>` does, for a runner with no browser |
+
+A name is `Module.export`; a package's is `key/Module.export`. A stream start with a staged `ok` or `handle` starts without the real JS, and `emit-js` drives it.
+
+The `answer-js` steps before every other step are staged before the app starts, so the calls of `init!` can take them.
+
+| | Native runner (`Native.run!`) | Web runner |
+| --- | --- | --- |
+| A call with no staged answer | Fails the spec: "Pdf.text was called and the spec has no answer-js for it" | The real JS runs |
+| `hold` | The task never goes on. The native runner does not cancel a task that `latest!` replaces, so that call stays held | A cancel ends it |
+| The hook | Kinds 230 to 234 answer from the staged answers | `platforms/web/www/test-js.js`, in a page whose URL has `js`; `effects.js` asks it in dev and check builds only, so a release build (`--flavor=release`) runs the real JS |
+| `emit-component` | Yes | Refused: the component's JS runs |
+
+The other runners refuse these steps ("no JS on blitz"). `Step.check` refuses the effect steps as it refuses the port steps.
 

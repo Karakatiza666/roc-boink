@@ -262,6 +262,27 @@ Emit := [].{
 					},
 				)
 			ExpectPortSent({ port, index, json }) => [q(port), index.to_str(), q(json)]
+			AnswerJs({ name, answer }) =>
+				[q(name)].concat(
+					match answer {
+						Reply(j) => ["ok", q(j)]
+						Fail(j) => ["fail", q(j)]
+						Throw(m) => ["throw", q(m)]
+						Hold => ["hold"]
+						Handle => ["handle"]
+					},
+				)
+			EmitJs({ name, event }) =>
+				[q(name)].concat(
+					match event {
+						Value(j) => [q(j)]
+						End => ["end"]
+						Fail(j) => ["fail", q(j)]
+					},
+				)
+			ExpectJsCall({ name, index, json }) => [q(name), index.to_str(), q(json)]
+			ExpectJsListening({ name, count }) => [q(name), count.to_str()]
+			EmitComponent({ component, name, json }) => [q(component), q(name), q(json)]
 			ExpectTasks(ks) => ks.map(q)
 			ExpectReact({ name, at_most, skip: skipped }) =>
 				[q(name)]

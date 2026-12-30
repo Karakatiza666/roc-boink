@@ -3,6 +3,9 @@
 ### Web: paste
 
 - `<boink:paste on={|p| ...} />` works on the web, with the same `Files.Pasted` record as on macOS: files and pictures as picked-file handles, or a text. A focused text field pastes by itself. A site gets the new add-on `paste.js` only when the app has a `<boink:paste>`. [Events](site/content/web/events.md).
+### Specs for JavaScript effects
+
+- New spec steps `answer-js`, `emit-js`, `expect-js-call`, `expect-js-listening` and `emit-component`, on the native runner and on `boink test --host=web`. [JavaScript effects](site/content/web/javascript-effects.md), docs/BOINK_SPECS.md 6.26.
 
 ### macOS: several windows
 
