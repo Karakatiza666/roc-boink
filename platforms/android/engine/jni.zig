@@ -532,7 +532,7 @@ fn mallocFree(_: *anyopaque, memory: []u8, _: std.mem.Alignment, _: usize) void 
     free(memory.ptr);
 }
 
-/// A futex mutex (the one of the DVUI host, `completion.zig`): the jar natives run on any thread.
+/// A futex mutex (the one of hostlib/io/completion.zig): the jar natives run on any thread.
 const Lock = struct {
     state: std.atomic.Value(u32) = .init(0),
 

@@ -124,7 +124,7 @@ const nav = @import("nav.zig");
 const controls = @import("controls.zig");
 const engine_mod = @import("engine/engine.zig");
 
-const completion = @import("completion.zig");
+const completion = @import("hostio").completion;
 const http_mod = @import("http.zig");
 const stdio_mod = @import("stdio.zig");
 const ws_mod = @import("ws.zig");
@@ -3875,7 +3875,7 @@ fn wsReceiveSim(i: *Info, id: u64, within: ?u64) Answer {
 //
 // Statuses: 200 done, 2 canceled, 4 not found (`text`), 5 denied, 6 failed (`text`), 7 empty
 // or dismissed, 8 too large. Every wait is a cancellation point and releases the call's Roc
-// arguments first. Real host: files and `run!` on `jobs.zig`'s pool, watches on `watch.zig`'s
+// arguments first. Real host: files and `run!` on the IO pool (hostlib/io/pool.zig), watches on `watch.zig`'s
 // thread, spawned children pumped by a pool job; a canceled `run!` kills its child (SIGTERM,
 // SIGKILL after 2 s). A watch or a spawned child belongs to the innermost scope of the task
 // that made it (released at the scope's end like a WebSocket: the watch is removed, the child
@@ -3893,7 +3893,7 @@ fn wsReceiveSim(i: *Info, id: u64, within: ?u64) Answer {
 // `BOINK_CHOOSER` answers (a path, or `dismiss`). The clipboard is SDL's in a window, else a host
 // buffer.
 
-const jobs_mod = @import("jobs.zig");
+const jobs_mod = @import("hostio").pool;
 const assets_mod = @import("assets.zig");
 const watch_mod = @import("watch.zig");
 
@@ -4004,9 +4004,22 @@ var sim_spawns: std.ArrayList(*SimSpawn) = .empty;
 fn poolOf() !*jobs_mod.Pool {
     if (pool) |p| return p;
     const p = try gpa.create(jobs_mod.Pool);
-    p.init(gpa, &real.queue);
+    p.init(gpa, &real.queue, digestOnWorker);
     pool = p;
     return p;
+}
+
+fn noWriteBack(_: []const u8, _: ?[]const u8) void {}
+fn workerStoreOom(_: []const u8) noreturn {
+    @panic("jobs: out of memory");
+}
+
+/// The pool's `DigestFn` (kind 81 on a worker thread): the native hosts' store streams the
+/// file, with no size bound. A store of its own: the main thread's `store` is not shared. `digestFile` only reads `path`.
+fn digestOnWorker(alloc: std.mem.Allocator, path: [:0]const u8, alg: []const u8, out: *[64]u8) error{ UnknownAlg, Unreadable }![]const u8 {
+    var st = Store.init(.{ .gpa = alloc, .writeBack = noWriteBack, .fatal = workerStoreOom });
+    const f: Store.File = .{ .id = 0, .name = &.{}, .mime = &.{}, .size = 0, .path = @constCast(path), .bytes = null };
+    return st.digestFile(&f, alg, Store.DIGEST_CHUNK, out);
 }
 
 fn watcherOf() !*watch_mod.Watcher {

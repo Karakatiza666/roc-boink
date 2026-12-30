@@ -20,7 +20,7 @@
 const std = @import("std");
 const os = @import("os.zig");
 const sys = os.sys;
-const completion = @import("completion.zig");
+const completion = @import("hostio").completion;
 const Waiter = completion.Waiter;
 
 pub const MAX_QUEUED = 256;
