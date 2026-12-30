@@ -54,8 +54,8 @@ On the web, call them from a click or a key press: a browser writes the clipboar
 | Web | Yes | Yes | Needs `https` or `localhost`. The browser can ask the user before a read |
 | Blitz | Yes | Yes | Also the platform module `Clipboard` |
 | DVUI | Yes | Yes | Also the platform module `Clipboard` |
-| MacOS | Yes | Yes | |
-| Android | Yes | Yes | |
-| iOS | Yes | Yes | |
+| MacOS | Not yet | Not yet | Both answer `NotHere("the clipboard: not on macOS yet")` |
+| Android | Yes | Yes | Android 10 and later give a read only to the app in front. Else a read gives `Empty` |
+| iOS | Yes | Yes | iOS can ask the user before a read. A read that the user does not allow gives `Empty` |
 
 `Io.restrict` without `desktop` answers `NotHere("denied: 40")` for a read and `NotHere("denied: 41")` for a write.

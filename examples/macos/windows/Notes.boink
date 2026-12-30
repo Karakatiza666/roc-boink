@@ -1,0 +1,36 @@
+<script lang="roc">
+import core.Ctx
+import macos.Mac
+
+# One window of the app's own (`<window>`): its title follows the note's name, the edited dot
+# shows unsaved text, and the window tells the app when it becomes the main window and when
+# the user minimizes, zooms or enters full screen. A close request is counted: the window stays
+# until the app unmounts it, and this app never does.
+Model : { name : Str, text : Str, saved : Str, main : Bool, state : Mac.WindowState, asked : U64 }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { name: "Untitled", text: "", saved: "", main: Bool.False, state: Normal, asked: 0 }
+
+state_text : Mac.WindowState -> Str
+state_text = |state|
+	match state {
+		Normal => "normal"
+		Minimized => "minimized"
+		Zoomed => "zoomed"
+		FullScreen => "full screen"
+	}
+</script>
+
+<window title={name} subtitle={if text == saved "Saved" else "Not saved"} size={{ width: 480, height: 320 }}
+	min-size={{ width: 360, height: 240 }} max-size={{ width: 1200, height: 900 }} position={Centered}
+	remember="notes" title-bar={Transparent} background={WindowBackground} state={Normal}
+	edited={text != saved} onclose={|_| asked = asked + 1} onactivate={|on| main = on} onstate={|s| state = s}>
+	<text-field bind:value={name} placeholder="Name" aria-label="Name" />
+	<text-area bind:value={text} aria-label="Note" height={Fill} />
+	<hstack>
+		<button enabled={text != saved} onclick={|_| saved = text}>Save</button>
+		<spacer />
+		<text color={SecondaryLabel}>{if main "Main window" else "Not the main window"}, {state_text(state)}</text>
+	</hstack>
+	<text color={SecondaryLabel}>Close requests: {asked.to_str()}</text>
+</window>

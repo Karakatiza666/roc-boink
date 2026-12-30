@@ -32,6 +32,7 @@ const abi = @import("roc_platform_abi.zig");
 const adapter = @import("adapter.zig");
 const ops = @import("ops.zig");
 const tasks = @import("tasks.zig");
+const spec_host = @import("spec_host.zig");
 const nav = @import("nav.zig");
 const Store = @import("store");
 const storage_sync = @import("storage_sync.zig");
@@ -635,6 +636,13 @@ export fn boink_engine_save_done(id: u32, status: u16, where_ptr: ?[*]const u8, 
     tasks.saveDone(id, status, bytes(where_ptr, where_len));
 }
 
+/// The later answer of clipboard call `id` of `boink_host_clipboard` (main thread): 200 (a
+/// read: `text` the clipboard's text), 7 empty, 5 denied, 3 not here (`text` why). The tasks
+/// run before it returns.
+export fn boink_engine_clipboard_done(id: u32, status: u16, text_ptr: ?[*]const u8, text_len: usize) callconv(.c) void {
+    tasks.clipboardDone(id, status, bytes(text_ptr, text_len));
+}
+
 /// `Host.dev!`: the app is a dev build (`boink dev`); dev mode turns on when
 /// `BOINK_DEV_STATE` is set (`dev.zig`).
 export fn roc_dev() callconv(.c) void {
@@ -791,8 +799,36 @@ fn testSaved(n: ?[*]const u8, nn: usize, len: *usize) callconv(.c) ?[*]const u8 
     return v.ptr;
 }
 
+/// `host-answer`: the next request for `name` gets this answer (`spec_host.zig`).
+fn testHostAnswer(n: ?[*]const u8, nn: usize, status: u16, t: ?[*]const u8, tn: usize, hold: u32) callconv(.c) void {
+    spec_host.stage(bytes(n, nn), .{ .status = status, .text = bytes(t, tn), .hold = hold != 0 });
+}
+/// A request of a service of the Swift host, for `expect-host`.
+fn testHostRecord(l: ?[*]const u8, ln: usize) callconv(.c) void {
+    spec_host.record(bytes(l, ln));
+}
+/// `expect-host "LINE"`: 1 a record equals LINE (and is taken off), else 0.
+fn testHostExpect(l: ?[*]const u8, ln: usize) callconv(.c) u32 {
+    return @intFromBool(spec_host.expect(bytes(l, ln)));
+}
+/// `expect-host`: the oldest record that no `expect-host` took, or null.
+fn testHostUnexpected(len: *usize) callconv(.c) ?[*]const u8 {
+    const r = spec_host.unexpected() orelse return null;
+    len.* = r.len;
+    return r.ptr;
+}
+/// `folder`: one file of a setup folder; `path` empty for a folder with no file.
+fn testFolderFile(f: ?[*]const u8, fn_: usize, p: ?[*]const u8, pn: usize, t: ?[*]const u8, tn: usize) callconv(.c) void {
+    spec_host.addFolderFile(bytes(f, fn_), bytes(p, pn), bytes(t, tn));
+}
+
 comptime {
     if (@hasDecl(@import("root"), "boink_test_entries")) {
+        @export(&testHostAnswer, .{ .name = "boink_engine_test_host_answer" });
+        @export(&testHostRecord, .{ .name = "boink_engine_test_host_record" });
+        @export(&testHostExpect, .{ .name = "boink_engine_test_host_expect" });
+        @export(&testHostUnexpected, .{ .name = "boink_engine_test_host_unexpected" });
+        @export(&testFolderFile, .{ .name = "boink_engine_test_folder_file" });
         @export(&testFilesSim, .{ .name = "boink_engine_test_files_sim" });
         @export(&testFileAdd, .{ .name = "boink_engine_test_file_add" });
         @export(&testStorageGet, .{ .name = "boink_engine_test_storage_get" });

@@ -10,7 +10,7 @@ import core.Codec
 # there answer 4, and a `num` other than 0 is the session area. `Start A` and `Start B` run
 # under one key, so B cancels A while A sleeps: A goes on after its sleep and writes and
 # removes in the local store, and the host answers 2 and changes nothing, as the web does.
-Model : { value : Str }
+Model : { value : Str, file : U32 }
 
 # The statuses of the calls, as text.
 probe! : Io({}), Writer(Str) => Try({}, [Canceled])
@@ -42,6 +42,23 @@ bytes! = |io, w| {
 	Ok({})
 }
 
+# Kind 81 with a range (design 0010 web-apis 3.5): the SHA-256 of at most 4 bytes from byte 6 of the picked
+# file, and of a part past its end (no bytes).
+part! : Io({}), Writer(Str), U32 => Try({}, [Canceled])
+part! = |io, w, file| {
+	part = hex_or_failed(io.digest_file_range!(Sha256, file, 6, 4))
+	past = hex_or_failed(io.digest_file_range!(Sha256, file, 1000, 4))
+	w.write!(|_| "part ${part} past ${past}")
+	Ok({})
+}
+
+hex_or_failed : Try(List(U8), [Canceled, Gone, Unreadable(Str), TooLarge(U64)]) -> Str
+hex_or_failed = |r|
+	match r {
+		Ok(bytes) => Ctx.to_hex(bytes)
+		Err(_) => "failed"
+	}
+
 job_a! : Io({}), Writer(Str) => Try({}, [Canceled])
 job_a! = |io, w| {
 	# The sleep is canceled by B; A does not stop there.
@@ -61,7 +78,7 @@ job_b! = |io, w| {
 }
 
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { value: "none" }
+init! = |_args, _ctx| { value: "none", file: 0 }
 </script>
 
 <vstack spacing={12} padding={All(20)}>
@@ -71,5 +88,7 @@ init! = |_args, _ctx| { value: "none" }
 		<button onclick={|_, ctx| ctx.at(value).run!(bytes!)}>Bytes</button>
 		<button onclick={|_, ctx| ctx.at(value).latest!("job", job_a!)}>Start A</button>
 		<button onclick={|_, ctx| ctx.at(value).latest!("job", job_b!)}>Start B</button>
+		<file-button onfiles={|e| file = (Ctx.picked(e).files.first() ?? { id: 0, size: 0, mime: "", name: "" }).id}>Pick</file-button>
+		<button onclick={|_, ctx| ctx.at(value).run!(|io, w| part!(io, w, file))}>Part</button>
 	</hstack>
 </vstack>

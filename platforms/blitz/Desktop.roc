@@ -1,4 +1,5 @@
 import core.Io
+import core.Os
 import Host
 
 ## The desktop around the app (DESIGN.md "Batch 3C"): open a URL or a file in
@@ -43,7 +44,7 @@ Desktop :: [].{
 	}
 
 	## Open `target` (a URL, or a file path) in its default app: `xdg-open` on Linux, `open` on
-	## macOS, `ShellExecuteW` on Windows.
+	## macOS, `ShellExecuteW` on Windows. The same as `core.Os.open!`.
 	## Waits until the opener has handed it over: `Ok` when it ended with exit code 0, or still
 	## runs after 5 s (it became the program that shows the target). What it started is on its
 	## own: a cancel or the app's end drops only the wait. Any scheme: the choice is the app's (a
@@ -51,7 +52,7 @@ Desktop :: [].{
 	## `OpenFailed` on every system, as `xdg-open` would read it as an option: write `./-name`
 	## for such a file.
 	open! : Io(s), Str => Try({}, [OpenFailed(Str), Canceled])
-	open! = |io, target| launched(io.op!(45, 0, target, []))
+	open! = |io, target| Os.open!(io, target)
 
 	## Show a desktop notification: `notify-send` on Linux, `osascript` on macOS. The title and
 	## the body are never options. Waits until that program ended; a cancel or the app's end
@@ -60,12 +61,9 @@ Desktop :: [].{
 	notify! : Io(s), Str, Str => Try({}, [OpenFailed(Str), Canceled])
 	notify! = |io, title, body| launched(io.op!(46, 0, "${title}\u(0)${body}", []))
 
-	## An environment variable.
+	## An environment variable. The same as `core.Os.env!`.
 	env! : Io(s), Str => Try(Str, [NotSet])
-	env! = |io, name| {
-		r = io.op!(47, 0, name, [])
-		if (r.status == 200) Ok(r.text) else Err(NotSet)
-	}
+	env! = |io, name| Os.env!(io, name)
 }
 
 launched : Io.Answer -> Try({}, [OpenFailed(Str), Canceled])

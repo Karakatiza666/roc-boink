@@ -50,6 +50,7 @@
 //!   zig build -Dgpu gpu-present-x11  the DVUI present thread on an X11 window of an Xvfb (a real swapchain)
 //!   zig build -Dgpu wgpu-licenses  the license list of wgpu-native (scripts/wgpu-licenses.py, needs cargo) into zig-out/wgpu/THIRD_PARTY_LICENSES.md
 //!   zig build anim-test  the animation specs of the mobile hosts (hostlib/anim) and their vectors (tests/mobile/anim); compiled for iOS and Android
+//!   zig build hostlib-sqlite-test  SQLite of the native hosts (hostlib/sqlite) on the amalgamation (fetched once, about 3 MB); compiled for macOS (system library)
 //!   zig build ios-engine  the engine for the iOS simulator and iOS devices into zig-out/ios/, symbols checked
 //!   zig build ios-archive  examples/ios/counter as iOS and Linux archives, marked with `boink ios-retag`, checked (tests/ios/archive.py)
 //!   zig build ios-release-test  the roc-boink-ios release bundle on Linux, with fake host libraries and a fake xcrun (scripts/release-ios.sh self-test)
@@ -441,9 +442,9 @@ pub fn build(b: *std.Build) void {
     const test_native = b.step("test-native", "Part of test: spec-native, the scripted task tests, the Zig unit tests of hostlib, the allocator's wasm driver");
     const test_node = b.step("test-node", "Part of test: keep-test, the node harness of the web platform's keep; blocks-test, the 64-bit block handles; depth-cap-test, the element depth cap of 512 on the web; strip-js-test, the comment stripper of the release runtime.js");
     for ([_]*std.Build.Step{ test_roc, test_roc_host, test_native, test_node }) |s| test_step.dependOn(s);
-    // The core calls for the clipboard, media, random bytes and digests, and the JS effects: pure
-    // expects, and a `main!` for the calls that are effects (an expect cannot run one).
-    for ([_][]const u8{ "tests/unit/WebApisTests.roc", "tests/unit/JsEffectTests.roc" }) |file| {
+    // The core calls for the clipboard, media, random bytes and digests, the JS effects, the grants
+    // and SQLite: pure expects, and a `main!` for the calls that are effects (an expect cannot run one).
+    for ([_][]const u8{ "tests/unit/WebApisTests.roc", "tests/unit/JsEffectTests.roc", "tests/unit/GrantTests.roc", "tests/unit/SqliteTests.roc", "tests/unit/OsTests.roc" }) |file| {
         for ([_][]const u8{ "test", "run" }) |mode| {
             const t = b.addSystemCommand(&.{ roc, mode, roc_lower, file });
             t.has_side_effects = true;
@@ -914,6 +915,7 @@ pub fn build(b: *std.Build) void {
     addTailwind(b);
     addMacosEngine(b);
     addAnim(b);
+    addSqlite(b);
     addGpu(b, dvui);
     addIosCore(b);
     addIosEngine(b);
@@ -1010,7 +1012,7 @@ fn addMacosEngine(b: *std.Build) void {
 // engine, with a recording sink instead of the Swift host).
 //   zig build macos-linux    the host library into zig-out/macos-linux/libhost.a
 //   zig build macos-linux-test
-//                            examples/macos/counter, todos, fade, tasks, about, search, edits, dict, value, rec and loads_box with `boink build
+//                            examples/macos/counter, todos, fade, tasks, about, search, edits, dict, value, rec, loads_box and windows with `boink build
 //                            --target=x64glibc`, linked with it, each run on its step list
 //                            tests/macos/<app>.steps; the transcript (records by kind, views
 //                            made, hole calls, tree dumps) must equal tests/macos/<app>.out
@@ -1038,7 +1040,7 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
     const install = b.addInstallFileWithDir(host.getEmittedBin(), .{ .custom = "macos-linux" }, "libhost.a");
     b.step("macos-linux", "Build the Linux test host of the macOS platform (the engine adapter with a recording sink) into zig-out/macos-linux/libhost.a").dependOn(&install.step);
 
-    const step = b.step("macos-linux-test", "Build examples/macos/counter, todos, fade, tasks, about, search, edits, dict, value, rec and loads_box for x64glibc with boink, link them with the Linux test host, run tests/macos/<app>.steps and compare with tests/macos/<app>.out");
+    const step = b.step("macos-linux-test", "Build examples/macos/counter, todos, fade, tasks, about, search, edits, dict, value, rec, loads_box and windows for x64glibc with boink, link them with the Linux test host, run tests/macos/<app>.steps and compare with tests/macos/<app>.out");
     // `roc`: built with roc, not boink; `code`: the exit status the run must give.
     const apps = [_]struct { name: []const u8, module: []const u8, dir: []const u8 = "", roc: bool = false, code: u8 = 0 }{
         .{ .name = "counter", .module = "Counter" },
@@ -1059,6 +1061,8 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
         .{ .name = "rec", .module = "Rec" },
         // K3: loads in a `box` and in a `text` (the step list of the AppKit run, `app loads_box`).
         .{ .name = "loads_box", .module = "Boxed" },
+        // MS-W1: a `<window>` element with its attributes and events.
+        .{ .name = "windows", .module = "Notes" },
         // GPU15: the GPU kinds with no libboink_gpu (status 3); with it: macos-gpu-test.
         .{ .name = "gpu-nolib", .module = "Groups", .dir = "tests/macos/gpu" },
         // F6: the frame loop with no libboink_gpu; with it: macos-gpu-test.
@@ -1295,6 +1299,72 @@ fn addAnim(b: *std.Build) void {
         step.dependOn(&b.addInstallFile(lib.getEmittedBin(), b.fmt("anim/{s}/libboink_anim.a", .{x[0]})).step);
     }
     step.dependOn(&b.addInstallFile(b.path("hostlib/anim/boink_anim.h"), "anim/include/boink_anim.h").step);
+}
+
+// ==================================================================== SQLite of the native hosts (design 0010, MV-SV21)
+//   zig build hostlib-sqlite-test  hostlib/sqlite on the SQLite amalgamation (the lazy dependency
+//                                  sqlite_amalgamation, fetched only by this step and by hosts that
+//                                  link it): the wire, a thread per database, pages, the lock, the
+//                                  cache, cancels; then sqlite.zig compiled for aarch64-macos, where
+//                                  it loads the system library instead
+fn addSqlite(b: *std.Build) void {
+    const step = b.step("hostlib-sqlite-test", "SQLite of the native hosts (hostlib/sqlite) on the amalgamation; compiled for macOS (system library)");
+    const host = b.graph.host;
+    const amalgamation = sqliteAmalgamation(b, host, .Debug) orelse return;
+    const mod = b.createModule(.{
+        .root_source_file = b.path("hostlib/sqlite/sqlite_test.zig"),
+        .target = host,
+        .optimize = .Debug,
+        .link_libc = true,
+        .imports = &.{.{ .name = "hostsqlite", .module = hostSqlite(b, host, .Debug) }},
+    });
+    mod.linkLibrary(amalgamation);
+    const run = b.addRunArtifact(b.addTest(.{ .name = "hostlib-sqlite", .root_module = mod }));
+    run.has_side_effects = true;
+    step.dependOn(&run.step);
+    // The Apple path (dlopen of the system library) compiles; only the Mac runner runs it.
+    const mac = b.resolveTargetQuery(std.Target.Query.parse(.{ .arch_os_abi = "aarch64-macos" }) catch unreachable);
+    const mac_obj = b.addObject(.{ .name = "hostlib-sqlite-macos", .root_module = b.createModule(.{
+        .root_source_file = b.path("hostlib/sqlite/compile_check.zig"),
+        .target = mac,
+        .optimize = .ReleaseSafe,
+        .link_libc = true,
+        .imports = &.{.{ .name = "hostsqlite", .module = hostSqlite(b, mac, .ReleaseSafe) }},
+    }) });
+    step.dependOn(&mac_obj.step);
+}
+
+/// Module `hostsqlite` (hostlib/sqlite). On a non-Apple target the host must also link
+/// `sqliteAmalgamation`.
+fn hostSqlite(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Module {
+    return b.createModule(.{
+        .root_source_file = b.path("hostlib/sqlite/sqlite.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "hostio", .module = hostIo(b, target, optimize) }},
+    });
+}
+
+/// The SQLite amalgamation (public domain) as a static library, for hosts on targets without
+/// a system SQLite that hostlib/sqlite loads (Linux, Windows, later Android). Null until the
+/// lazy dependency is fetched (zig fetches it and runs the build again).
+fn sqliteAmalgamation(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) ?*std.Build.Step.Compile {
+    const dep = b.lazyDependency("sqlite_amalgamation", .{}) orelse return null;
+    const mod = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true, .pic = true });
+    mod.addCSourceFile(.{
+        .file = dep.path("sqlite3.c"),
+        .flags = &.{
+            "-DSQLITE_THREADSAFE=1", // serialized, as the system library of Apple
+            "-DSQLITE_DQS=0", // a double-quoted text is a name, never a string
+            "-DSQLITE_DEFAULT_MEMSTATUS=0",
+            "-DSQLITE_OMIT_LOAD_EXTENSION", // no dlopen of extension files
+            "-DSQLITE_OMIT_SHARED_CACHE",
+            "-DSQLITE_LIKE_DOESNT_MATCH_BLOBS",
+            "-DSQLITE_USE_ALLOCA",
+        },
+    });
+    return b.addLibrary(.{ .linkage = .static, .name = "sqlite3", .root_module = mod });
 }
 
 // ==================================================================== GPU kinds of the native hosts (GPU13)
@@ -2861,7 +2931,7 @@ fn addDvui(b: *std.Build, roc: []const u8) DvuiOptions {
     const engine_step = b.step("dvui-test-engine", "Engine fork, tree sink, render law: unit tests and the hosted-function check (the app scripts are specs: spec-dvui)");
     var engine_last: *std.Build.Step = engine_step;
     // The shared engine's tests (hostlib/engine/: compile, keyed, LIS), then the tree's.
-    for ([_][]const u8{ "hostlib/engine/root.zig", "platforms/dvui/host/props.zig", "platforms/dvui/host/tokens.zig", "platforms/dvui/host/tree.zig", "platforms/dvui/host/tween.zig", "platforms/dvui/host/motion.zig", "platforms/dvui/host/style.zig", "platforms/dvui/host/css/root.zig", "platforms/dvui/host/layout.zig", "platforms/dvui/host/nav.zig" }) |f| {
+    for ([_][]const u8{ "hostlib/engine/root.zig", "platforms/dvui/host/props.zig", "platforms/dvui/host/tokens.zig", "platforms/dvui/host/tree.zig", "platforms/dvui/host/tween.zig", "platforms/dvui/host/motion.zig", "platforms/dvui/host/style.zig", "platforms/dvui/host/css/root.zig", "platforms/dvui/host/layout.zig", "platforms/dvui/host/nav.zig", "platforms/dvui/host/platform.zig" }) |f| {
         const t = b.addRunArtifact(b.addTest(.{
             .name = if (std.mem.startsWith(u8, f, "hostlib/")) "engine-unit-shared" else b.fmt("engine-unit-{s}", .{std.fs.path.stem(f)}),
             .root_module = b.createModule(.{
@@ -3326,6 +3396,8 @@ fn addSpecDvui(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget,
         .link_libc = true,
     }) });
     addTls(b, host_obj.root_module);
+    // `boink test --host=dvui` of this checkout links each app with this object (spectest.zig).
+    b.step("spec-dvui-host", "The DVUI spec host as an object, zig-out/spec-dvui/host.o (boink test --host=dvui)").dependOn(&b.addInstallFileWithDir(host_obj.getEmittedBin(), .{ .custom = "spec-dvui" }, "host.o").step);
     const run = b.addSystemCommand(&.{ "scripts/spec-driver.sh", "dvui", roc, b.graph.zig_exe });
     run.addFileArg(host_obj.getEmittedBin());
     run.setEnvironmentVariable("DVUI_ROC_TARGET", dvuiRocTarget(target));

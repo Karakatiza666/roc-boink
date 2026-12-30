@@ -105,15 +105,19 @@ exit 0
 exit 0
 == another file
 exit 0
-== a package of templates
-── ● JS PACKAGE ── Page.boink:7:2
+== a package of templates: its own file (no message)
+exit 0
+== a package of templates: no file of the import
+── ● JS MISSING ── Page.boink:2:1
 
-7 | <Chart />
-     ^
+2 | import Chart
+    ^
 
-`<Chart>` is the file `Chart.js` of a package. boink puts only the component files of the app into a site: move the file and this use to the app.
+The package has no file of `Chart`: no `Chart.boink`, `Chart.roc`, `Chart.js` or `Chart.ts` beside this template. Add the file to the package, or remove the import.
 
 exit 1
+== an app: an import of no file goes to roc (no message)
+exit 0
 == an event of a function
 ── ● JS EVENT ── Page.boink:7:8
 

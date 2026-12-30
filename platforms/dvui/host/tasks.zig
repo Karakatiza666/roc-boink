@@ -126,6 +126,7 @@ const engine_mod = @import("engine/engine.zig");
 
 const completion = @import("hostio").completion;
 const http_mod = @import("http.zig");
+const platform = @import("platform.zig");
 const stdio_mod = @import("stdio.zig");
 const ws_mod = @import("ws.zig");
 
@@ -1049,10 +1050,17 @@ fn requestReal(i: *Info, timeout_ms: u64, a: *Args) Answer {
         }
     }
     var hb: [64]http_mod.Header = undefined;
-    const req = http_mod.Request.parse(a.text(), a.body(), timeout_ms, &hb) catch |e| {
+    var req = http_mod.Request.parse(a.text(), a.body(), timeout_ms, &hb) catch |e| {
         a.release();
         return answer(0, 0, @errorName(e), "");
     };
+    if (req.file) |part| {
+        const f = store.find(part.id) orelse {
+            a.release();
+            return answer(0, 0, "no such file", "");
+        };
+        attachFile(&req, part, f, &hb);
+    }
     const h = httpClient() catch |e| {
         a.release();
         return answer(0, 0, @errorName(e), "");
@@ -1072,6 +1080,23 @@ fn requestReal(i: *Info, timeout_ms: u64, a: *Args) Answer {
     defer real.queue.destroy(c);
     note("t{d} response {d}", .{ i.serial, c.status });
     return answer(c.status, c.num, c.text, c.body);
+}
+
+/// The picked file `f`, or its `part`, as the body of `req`: the bytes of a spec's file, or
+/// the path that the worker reads. A whole file brings its `content-type`, as on the web.
+fn attachFile(req: *http_mod.Request, part: http_mod.FilePart, f: *const Store.File, header_buf: []http_mod.Header) void {
+    const range = part.within(f.size);
+    if (f.bytes) |b| {
+        req.body = b[@intCast(range.start)..][0..@intCast(range.len)];
+    } else {
+        req.body = &.{};
+        req.body_file = .{ .path = f.path, .start = range.start, .len = range.len };
+    }
+    const n = req.headers.len;
+    if (part.len != null or f.mime.len == 0 or n == header_buf.len) return;
+    for (req.headers) |hd| if (std.ascii.eqlIgnoreCase(hd.name, "content-type")) return;
+    header_buf[n] = .{ .name = "content-type", .value = f.mime };
+    req.headers = header_buf[0 .. n + 1];
 }
 
 /// Kind 10 in the real host: the next line of standard input (200), the end (0), or
@@ -1117,6 +1142,17 @@ fn digest(alg: []const u8, bytes: []const u8) Answer {
         }
     }
     return answer(0, 0, "unknown digest", "");
+}
+
+/// Kind 4: `num` random bytes (6: more than 65536, or no random source).
+fn randomCall(num: u64) Answer {
+    const bytes = platform.randomBytes(gpa, num) catch |e| switch (e) {
+        error.TooMany => return answer(6, 0, "more than 65536 random bytes", ""),
+        error.NoSource => return answer(6, 0, "no random source", ""),
+        error.OutOfMemory => oom(),
+    };
+    defer gpa.free(bytes);
+    return answer(200, 0, "", bytes);
 }
 
 /// Kind 15 (R17): remember the code, cancel every task (the caller too). The loop
@@ -1999,6 +2035,10 @@ fn callInner(kind: u32, num: u64, a: *Args) Answer {
     // Core `Http.open!` and its `Transfer` (F10, kinds 105 to 109): DVUI has no HTTP transfers
     // yet (0.0.5), so each answers a network error that says so (any mode, on or off a task).
     if (kind >= 105 and kind <= 109) return answer(3, 0, transfers_unsupported, "");
+    // Core `Media` (kinds 160 to 179): DVUI has no microphone, camera or sound (any mode).
+    if (kind >= 160 and kind <= 179) return answer(3, 0, "media: not on DVUI", "");
+    // `Io.random_bytes!`: no wait, on or off a task, real bytes in the simulation too.
+    if (kind == 4) return randomCall(num);
     if (mode == .record) guard.fatal("Host.call! with no scheduler running (a script needs `sim`)");
     // Kind 127, a GPU free: no wait, on or off a task.
     if (kind == 127) {
@@ -4506,7 +4546,8 @@ fn chooser(i: *Info, what: u64, a: *Args) Answer {
 //   70 get `text` key -> 200 text, 7 missing   71 set `text` key, body value   72 remove `text`
 //   73 keys -> body, one key a line, byte order
 //   80 read handle `num`, `text` "" whole (8 over 256 MiB, `num` the size) or `START\tLEN`
-//   81 digest of handle `num`, `text` the algorithm (SHA-1 ... SHA-512; 6 another)
+//   81 digest of handle `num`, `text` the algorithm (SHA-1 ... SHA-512; 6 another), or
+//   `ALG\tSTART\tLEN` for a part
 //   82 save: `num` 0 the body, else a copy of handle `num`; `text` the suggested name ->
 //   200 text where, 7 dismissed   83 release handle `num`   84 URL of handle `num`
 //   (`file://PATH`; a spec's file `file://<spec>/NAME`). 4: no such handle.
@@ -5003,7 +5044,7 @@ fn fileRead(i: *Info, kind: u32, num: u64, a: *Args) Answer {
         return canceledAnswer();
     }
     var out: [64]u8 = undefined;
-    if (kind == 81 and Store.digest(a.text(), "", &out) == null) return answer(6, 0, "unknown digest", "");
+    if (kind == 81 and Store.digest(Store.DigestSpec.parse(a.text()).alg, "", &out) == null) return answer(6, 0, "unknown digest", "");
     const j = newJob(if (kind == 80) .read_at else .digest, f.path, if (kind == 81) a.text() else "", len);
     j.at = at;
     return jobWait(i, j, a, what);

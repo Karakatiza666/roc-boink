@@ -1,0 +1,14 @@
+test "Windows: the title and the edited dot"
+ok 1 expect-count role window "Untitled" 1
+ok 2 expect-attr role window "Untitled" "size" "480 320"
+ok 3 expect-attr role window "Untitled" "edited" "false"
+ok 4 expect-document-title "Untitled"
+ok 5 fill label "Name" "Groceries"
+ok 6 expect-document-title "Groceries"
+ok 7 fill label "Note" "Milk, eggs"
+ok 8 expect-attr role window "Groceries" "edited" "true"
+ok 9 expect-attr role window "Groceries" "subtitle" "Not saved"
+ok 10 click role button "Save"
+ok 11 expect-attr role window "Groceries" "edited" "false"
+ok 12 expect-law
+passed 12 of 12

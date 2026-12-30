@@ -94,6 +94,8 @@ extension Host {
     /// The node whose view shows `n` in its parent: `n`, or for a viewless
     /// `ui-hover`, its element child's (`nil` without one).
     func shownNode(_ n: Node) -> Node? {
+        // A window and the implicit `app` element are no view of a stack (Windows.swift).
+        if n.name == Host.windowName || n.name == Host.appName { return nil }
         guard n.name == "ui-hover" else { return n }
         return n.children.first { $0.name != nil }.flatMap(shownNode)
     }

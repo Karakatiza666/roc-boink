@@ -1244,17 +1244,21 @@ The check is in the pre-pass of gen (`checkMods`), before other checks of the it
 |---|---|
 | `platforms` | `platforms/macos` (T12 writes the platform there) |
 | `builder`, `lowering` | `View.node`; `ops` (decision D7) |
-| `closed` | true: 22 `elements`, each with its attributes (`attrs`), and the frame `width`, `height`, `squeeze` on every element |
-| Elements | `vstack`, `hstack`, `form`, `box`, `scroll`, `list` (table), `row`, `text`, `button`, `text-field`, `text-area`, `checkbox`, `slider`, `dropdown`, `segmented`, `image`, `asset-image`, `progress`, `shortcut`, `divider`, `spacer`, `hover`; since M19 `surface` (a drawing surface: `aria-label`, `scene`, `space`, `background`, `pacing`, `trail`, `reset`, `shader-warp`, `shader-composite`, `shader-params`) and `overlay` (`horizontal`, `vertical`, `padding`; its first child is the background, its second the foreground), and `gpu-surface` (`name`; an NSView with a CAMetalLayer, the surface of core `GpuDevice.surface!(name)`). Not in it: `file-button`, `drop-zone` (step M13) |
-| `live_value` (kind 12) | `value` of `text-field`, `text-area`, `slider`, `dropdown`, `segmented` |
+| `closed` | true: 27 `elements`, each with its attributes (`attrs`), and the frame `width`, `height`, `squeeze` on every element |
+| Elements | `vstack`, `hstack`, `form`, `box`, `scroll`, `list` (table), `row`, `text`, `button`, `text-field`, `text-area`, `search-field`, `combo-box`, `checkbox`, `radio`, `slider`, `stepper`, `switch`, `dropdown`, `segmented`, `image`, `asset-image`, `progress`, `shortcut`, `divider`, `spacer`, `hover`; since M19 `surface` (a drawing surface: `aria-label`, `scene`, `space`, `background`, `pacing`, `trail`, `reset`, `shader-warp`, `shader-composite`, `shader-params`) and `overlay` (`horizontal`, `vertical`, `padding`; its first child is the background, its second the foreground), and `gpu-surface` (`name`; an NSView with a CAMetalLayer, the surface of core `GpuDevice.surface!(name)`). Not in it: `file-button`, `drop-zone` (step M13) |
+| `live_value` (kind 12) | `value` of `text-field`, `text-area`, `search-field`, `combo-box`, `slider`, `stepper`, `dropdown`, `segmented` |
 | Flags | none: `checked` and `enabled` are the words `true` and `false` of the upstream grammar (typed, `if (e) "true" else "false"`) |
 | `events` | `click`, `input`, `change`, `submit`, `select`, `hover` (text `enter` or `leave`), `key` (21.2), `shader` (M19: a surface's shader status, read by `Mac.shader_status`) |
-| `bind` | `value` on `text-field`, `text-area` (`input`), `slider` (`input`, `I64.from_str({ev}) ?? 0`), `dropdown`, `segmented` (`change`); `checked` on `checkbox` (kind 11, `change`, `{ev} == "true"`) |
+| `bind` | `value` on `text-field`, `text-area`, `search-field`, `combo-box` (`input`), `slider` (`input`, `I64.from_str({ev}) ?? 0`), `dropdown`, `segmented` (`change`); `checked` on `checkbox` (kind 11, `change`, `{ev} == "true"`); `group` on `radio` and `checkbox` (kind 11, `change`) |
 | `directives` | `bind:` only; no `class:` or `style:` |
 | `subs` | no `include` of core (MC9): core's `<boink:every>` and `<boink:effect>` are copied into the file, and `<boink:port>` is left out (the macOS host runs no port), so a port is the boink error SUBSCRIPTION at its tag; `<boink:media>` with the feature `prefers-color-scheme` (M20a) |
 | `typed` | 37 entries: every look attribute with its `Mac.*_word` encoder (module `macos.Mac`) and the words of its grammar; `spacing`, `radius`, `opening-height` are `U32`, `min` and `max` `I64`; `choices` a `List(Str)`; `submit` and `indeterminate` take no value (word `""`) |
 | Tag entries | `align` on `vstack` and `form`: `Mac.HorizontalAlign`; on `hstack` and `row`: `Mac.VerticalAlign`. `bezel` on `button`: `Mac.Bezel`; on `text-field`: `Mac.FieldBezel`. M19: `horizontal` and `vertical` on `overlay`: `Mac.HorizontalAlign`, `Mac.OverlayVertical` |
 | `secure`, `autofill` | on `text-field`: `secure` with no value is an `NSSecureTextField`; `secure={Bool}` is a word `true` or `false`, and the host swaps the field's kind (`platforms/macos/host/Fields.swift`). `autofill` is `Mac.autofill_word` of a `Mac.Autofill` and sets the field's `contentType`. Golden `tests/boink/target_macos_controls` |
+| `switch`, `stepper`, `step` | `switch` is an `NSSwitch` beside its `title` (`change`, `bind:checked`); `stepper` an `NSStepper` with `min`, `max`, `step` (`I64`) and `wraps` (`input`, `bind:value` of a number type); a `slider` with a `step` takes only the values `min`, `min` + `step`, ... (`platforms/macos/host/Choices.swift`). Golden `tests/boink/target_macos_controls` |
+| `radio`, `group` | `radio` is a radio `NSButton` titled by its text. `bind:group` is html's (16.9): on `radio` it writes the `value`, on `checkbox` it adds or drops it from a `List`. `vstack` and `hstack` take `aria-label`, which makes them a group to VoiceOver |
+| `search-field`, `combo-box` | `search-field` is an `NSSearchField`; Return sends its own `submit`, not its form's. `combo-box` is an `NSComboBox` with `completes` and `choices` (`Mac.choices_word`); a pick sends `input` then `change`. Both bind `value` (`platforms/macos/host/Fields.swift`) |
+| `window` (MS-W1) | `size`, `min-size`, `max-size`: `Mac.size_word` of a `Mac.Size`; `position`: `Mac.window_position_word`; `title-bar`: `Mac.title_bar_word`; `state`: `Mac.window_state_word`; `resizable`, `visible`, `edited`: `Bool`. `title`, `subtitle` and `remember` are text. Events `close` (`Mac.close_reason`, `Mac.CloseReason`), `activate` (`Bool`), `state` (`Mac.window_state`, `Mac.WindowState`). `width`, `height` and `squeeze` on it are REFUSED ATTRIBUTE in any form (`any_value`). It goes only at the root (`nest`); several windows at the root go in the implicit `app` element (`roots`, 32) |
 | Drawing (M19) | `scene` is `Mac.scene_word` of a `List(Mac.Mark)` (upstream's marks, one a line), `space` `Mac.space_word`, `pacing` `Mac.pacing_word`, `trail` `Mac.trail_word`, `background` `Mac.color_word`, `reset` `U64`, `shader-params` `Mac.params_word` of `List((Str, Mac.Number))`; `shader-warp` and `shader-composite` are text (upstream's one `shader` prop is three attributes here). Golden `tests/boink/target_macos_surface` |
 
 Not typed: `value` (a live value, or the text of a `progress` value), `title`, `placeholder`, `symbol`, `asset`, `aria-label`: text.
@@ -1700,3 +1704,89 @@ The check reads the template as follows.
 
 A parent that is not known breaks no `parents` or `kids` rule. Only the root nodes of a component are checked at its use: a `not_within` rule does not see an element deeper in a component.
 
+## 31. Shortcut attributes: schema fields `check` and `keys_form` of `typed` (MS-K1)
+
+A `typed` entry with `check = .keys` makes its attribute one shortcut in the grammar of `zig/boink/src/shortcut.zig` ([Key syntax](../site/content/boink/keys.md)). The entry's `value` and `words` do not apply. No element of a shipped schema has such an entry yet: macOS menu items will. The tests of gen.zig use a copy of the macOS schema with two test elements.
+
+| `keys_form` | Output for `Mod+Shift+K` | For |
+|---|---|---|
+| `canonical` (default) | `mod+shift+k` | a host that reads the grammar itself |
+| `apple_word` | `shift+cmd+k` | the macOS host: the words of `Shortcuts.swift` and `Mac.key_word` |
+
+`apple_word` rules:
+
+| Topic | Rule |
+|---|---|
+| Modifiers | Order `ctrl`, `option`, `shift`, `cmd`. `mod` and `cmd` are `cmd`; `alt` is `option` |
+| Keys with another word | `enter` is `return`, `backspace` is `delete`, `delete` is `forward-delete`, `page_up` is `page-up`, `page_down` is `page-down`, `bracket_left` is `bracket-left`, `bracket_right` is `bracket-right` |
+| `insert` | A Mac keyboard has no such key: error `KEYS` |
+| Words that the host does not read yet | `semicolon`, `quote`, `backquote`, `backslash`, `bracket-left`, `bracket-right`: `Shortcuts.swift` and `Mac.Key` do not have them. The host of the menu items must turn them into key equivalents |
+
+The error `KEYS` is at the attribute:
+
+| When |
+|---|
+| The text is not a shortcut: an unknown name, a repeated modifier, no key, two keys, `mod` with `ctrl` or `cmd` |
+| The form has no word for the key |
+| The text is a list (`mod+k, mod+p`) |
+| The value is an expression or a text with holes |
+
+`<boink:key>` does not use this field. Its errors stay under the title `SUBSCRIPTION`.
+## 32. Several root nodes: schema field `roots`
+
+A template has one root node, or one block (version 1). A frontend whose app holds several top-level elements says which ones in `roots`. Then a template can have several root nodes, when each element among them, seen through blocks, is one of `tags` or a `<boink:...>` node. boink lowers them as the children of one element `tag`, which has no view. A template cannot write `tag`: it is not an element of the schema.
+
+```zig
+.roots = .{ .tag = "app", .tags = .{"window"}, .doc = "Only top-level elements (windows) can be root nodes beside each other." },
+```
+
+| Field | Meaning |
+|---|---|
+| `tag` | The implicit element that holds the root nodes. It must not be an element of the schema |
+| `tags` | The top-level elements. In a closed schema, each must be an element |
+| `doc` | One sentence with its period, for the message |
+
+| Template | Result |
+|---|---|
+| One root node | As before: no implicit element |
+| Several root nodes, each a top-level element, a block of them or a `<boink:...>` node | One `tag` element with the root nodes as its children |
+| Several root nodes and another element, text or a text hole among them | ONE ROOT at that node, with `doc` and the top-level elements |
+| A component or a route file with several root nodes | ONE ROOT, as before |
+
+The macOS schema has `roots` with `tag` `app` and `tags` `window` (design 0010 mac-shell 3.7). A later step adds `menu-bar`, `status-item` and `dock-tile` to `tags`.
+
+A `refused_attrs` entry with `any_value = true` refuses the attribute also with a hole value (`<window width={...}>`).
+## 33. Browser forms: `|outside`, observers, status, match, path reads, media binds (WA-T2)
+
+The compile side of `.tmp/design-0010/web-apis.md` 3.4, 3.6, 3.7 and 3.9. The web runtime runs them in its steps R2, R4 and R5.
+
+### 30.1 Schema fields
+
+| Field | Of | Meaning |
+|---|---|---|
+| `check = .media_query` | sub | The argument is a media query: not empty, with balanced parentheses. The browser checks the rest |
+| `refused_words` | sub | Words of a `words` argument that the target refuses, each with its reason (`name`, `doc`). The error SUBSCRIPTION gives the reason and the target's words |
+| `read` | sub | A path after `on\|` reads that part of the event: the `Try` of `{ev}` that decodes it (`Js.read({ev})`). Empty: no path reads |
+| `read_import` | sub | The import that `read` needs |
+| `no_read` | sub | With no `read`: why the target reads no part of the event. It is the reason of the error MODIFIER |
+| `hole = 15` | bind row | A media hole. The host gives the value to its media code (`set(el, name, value)`), not to an attribute. A static render writes no attribute for it |
+
+### 30.2 The forms
+
+| Form | Lowers to | Targets |
+|---|---|---|
+| `onpointerdown\|outside={...}`, `onclick\|outside={...}` | The handler with mode bit 1024 in the view, `n` bit 128 in the op | html, Blitz. DVUI, macOS and mobile: MODIFIER with the reason of `handler_mods_doc` |
+| `onsize={\|s\| ...}` | `Html.size_data({ev})`, an `Input.Size` (CSS px, wire `WIDTH HEIGHT`) | html. Blitz, DVUI and mobile: UNKNOWN EVENT with the reason of `retired_events` |
+| `onvisible={\|on\| ...}` | `{ev} == "true"`, a `Bool` | html. Blitz, DVUI and mobile: UNKNOWN EVENT with a reason |
+| `onloadedmetadata={\|i\| ...}` | `Media.info({ev})`, a `Media.Info` (wire `DURATION\tWIDTH\tHEIGHT`) | html |
+| `<boink:status of="online" on={\|on\| ...} />` | `Sub("status", "online", ...)`, a `Bool` | html: `online`, `visible`, `focused`. Blitz: `focused`, `visible`. DVUI: `focused`. macOS, mobile: refused |
+| `<boink:match query="(min-width: 40rem)" on={\|on\| ...} />` | `Sub("match", QUERY, ...)`, a `Bool` | html only |
+| `<boink:media feature="pointer">` | as before, with more features | html: 9 features. Blitz: the first 2, the rest in `refused_words` |
+| `<boink:window event="message" on\|data.text={\|t\| ...} />` | `Sub("window", "message\|data.text", ...)`; the handler decodes `Js.read(boink_ev)` to the type of its use | html. Blitz: MODIFIER with `no_read`. DVUI: MODIFIER |
+| `bind:paused`, `bind:muted` (`Bool`); `bind:time`, `bind:volume`, `bind:rate` (a number) on `<audio>` and `<video>` | A hole of kind 15 with `Media.bind_text(...)`, and a handler on the event of the bind's name | html. Blitz: BIND (no media). Other schemas have no playback element |
+
+`Media.bind_text` and `Media.info` hold the mark `boink:core.Media`, so a site with a media bind or an `onloadedmetadata` handler gets the add-on `media.js`.
+
+### 30.3 The playback contract
+
+`schema.zig` `media_binds` lists the five names. The test "media bind contract" checks each target: a schema with playback binds has each name once, with hole 15, the event of its name, and the decoder of its type (`{ev} == "true"` or `Bind.value({ev}, {value})`). A field of another type is the error BIND TYPE (`bind:time` of a `Str` field).

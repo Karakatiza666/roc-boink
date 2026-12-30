@@ -309,6 +309,24 @@ test "http: methods, headers, body, status, large and chunked bodies, gzip, redi
     }
 }
 
+test "http: the body is a part of a file, read from disk" {
+    try only("");
+    const p = try port("NET_HTTP");
+    var dir = testing.tmpDir(.{});
+    defer dir.cleanup();
+    try dir.dir.writeFile(testing.io, .{ .sub_path = "upload.bin", .data = "0123456789abcdefghijKLMNOPQRSTuvwxyz" });
+    const path = try dir.dir.realPathFileAlloc(testing.io, "upload.bin", gpa);
+    defer gpa.free(path);
+    var h: H = undefined;
+    try h.init(.{ .system_ca = false });
+    defer h.deinit();
+    var ub: [128]u8 = undefined;
+    const c = try h.request(.{ .method = "POST", .url = url(&ub, "http", p, "/echo"), .body_file = .{ .path = path, .start = 10, .len = 20 } });
+    defer h.q.destroy(c);
+    try testing.expectEqual(@as(u16, 200), c.status);
+    try testing.expectEqualStrings("POST\n\n\nabcdefghijKLMNOPQRST", c.body);
+}
+
 test "https: 5 requests at once on the local TLS server (CA from a file)" {
     try only("");
     const p = try port("NET_HTTPS");

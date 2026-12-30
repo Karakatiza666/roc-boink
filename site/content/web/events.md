@@ -1,5 +1,5 @@
 ---
-description: "Handle keyboard and pointer events in the browser, with key names, shortcuts, window events, pointer capture and custom elements."
+description: "Handle keyboard and pointer events in the browser, with key names, shortcuts, window events, clicks outside, element size, page state, pointer capture and custom elements."
 ---
 
 [on events](/docs/boink/events) explains handlers and `|prevent` and `|stop`. This page describes keys, the pointer and what is specific to the browser.
@@ -74,6 +74,69 @@ A shortcut prevents the default action of the browser. A key repeat does not run
 ## The whole window
 
 [`<boink:window>`](/docs/boink/boink-window) listens on the window, whatever has the focus. For a key event its handler gets only the key's name as a `Str`. For other events it gets `""`.
+
+A path after `on|` reads a part of the event. The part is decoded to the type that the handler uses. A part that does not decode runs no handler.
+
+```boink Messages.boink
+<script lang="roc">
+Model : { text : Str, clicked : Str }
+
+init! = |_args, _ctx| { text: "", clicked: "" }
+</script>
+
+<main>
+	<boink:window event="message" on|data.text={|t| text = t} />
+	<boink:window event="click" on|target.id={|id| clicked = id} />
+	<p>{text} {clicked}</p>
+</main>
+```
+
+The document events (`visibilitychange`, `selectionchange`, `readystatechange`, `pointerlockchange`, `fullscreenchange`) are taken on `document`. The other events are taken on `window`. Blitz runs no JavaScript, so it refuses a path.
+
+## Clicks outside an element
+
+`|outside` runs the handler when the press or the click is not on the element and not in it. It goes on `onpointerdown` and `onclick`. Use it to close a menu.
+
+```boink Menu.boink
+<script lang="roc">
+Model : { open : Bool }
+
+init! = |_args, _ctx| { open: False }
+</script>
+
+<main>
+	<button onclick={|_| open = !open}>Menu</button>
+	{#if open}
+		<ul class="menu" onpointerdown|outside={|_| open = False}>
+			<li>Copy</li>
+		</ul>
+	{/if}
+</main>
+```
+
+The handler gets the usual event (`Input.PointerEvent`). A target in a shadow root counts by its path. DVUI, macOS and the mobile targets refuse `|outside`.
+
+## Size and visibility of an element
+
+| Handler | What it gets | When |
+|---|---|---|
+| `onsize={\|s\| ...}` | `Input.Size`: `width` and `height` of the border box, in CSS px | When the element is first laid out, and after each change of its size |
+| `onvisible={\|on\| ...}` | `Bool`: true when a part of the element is in the viewport | At mount, and when it comes into view or goes out of it |
+
+Do not change the size of the element from its own `onsize`. Blitz, DVUI and the mobile targets refuse these events.
+
+## Facts of the page and media queries
+
+| Element | What `on` gets |
+|---|---|
+| `<boink:status of="online" on={\|on\| ...} />` | `Bool`: the browser has a network |
+| `<boink:status of="visible" on={\|on\| ...} />` | `Bool`: the page is not hidden (another tab, a minimized window) |
+| `<boink:status of="focused" on={\|on\| ...} />` | `Bool`: the page has the focus |
+| `<boink:match query="(min-width: 40rem)" on={\|on\| ...} />` | `Bool`: the media query holds |
+
+Each one gives its value at mount, then on each change. `query` is a fixed text with balanced parentheses. Blitz has `focused` and `visible`, DVUI has `focused`. Only the web has `<boink:match>`.
+
+[`<boink:media>`](/docs/boink/boink-media) takes these features on the web: `prefers-color-scheme`, `prefers-reduced-motion`, `prefers-contrast`, `forced-colors`, `prefers-reduced-transparency`, `pointer`, `hover`, `orientation` and `display-mode`. Blitz has the first two.
 
 ## Pointer
 

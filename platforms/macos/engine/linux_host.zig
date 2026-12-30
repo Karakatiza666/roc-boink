@@ -94,6 +94,7 @@ const engine = @import("root.zig");
 const ops = @import("ops.zig");
 const anim = @import("anim_eval.zig");
 const scene = @import("scene_eval.zig");
+const spec_host = @import("spec_host.zig");
 
 /// `root.zig` exports the test entries.
 pub const boink_test_entries = true;
@@ -228,6 +229,24 @@ export fn boink_host_http_cancel(_: u32) void {
 export fn boink_host_storage_write(_: [*]const u8, _: usize, _: [*]const u8, _: usize, _: u32) void {}
 export fn boink_host_save(_: u32, _: [*]const u8, _: usize, _: [*]const u8, _: usize, _: [*]const u8, _: usize) void {
     std.process.exit(3);
+}
+
+/// The clipboard (kinds 40 and 41): a text of this host's own, empty at the start, answered at
+/// once. The last write stays until the next one, as a system clipboard does.
+var CLIPBOARD: std.ArrayList(u8) = .empty;
+var CLIPBOARD_SET = false;
+
+export fn boink_host_clipboard(_: u32, op: u32, text: [*]const u8, text_len: usize, out: *?[*]const u8, out_len: *usize) u32 {
+    if (op == 1) {
+        CLIPBOARD.clearRetainingCapacity();
+        CLIPBOARD.appendSlice(gpa, text[0..text_len]) catch oom();
+        CLIPBOARD_SET = true;
+        return 200;
+    }
+    if (!CLIPBOARD_SET) return 7;
+    out.* = CLIPBOARD.items.ptr;
+    out_len.* = CLIPBOARD.items.len;
+    return 200;
 }
 
 /// The files of the spec's setup (`file NAME TYPE TEXT`), which `files` and `drop` pick.
@@ -624,6 +643,8 @@ const Sink = struct {
     /// The nodes under the pointer that listen for `hover` (handle, gen), outermost first
     /// (`pointer-move`; Hover.swift's `hovered`).
     hovered: std.ArrayList([2]u32) = .empty,
+    /// The `window` elements that opened (handle, gen): each told its opening state (`openWindows`).
+    opened: std.ArrayList([2]u32) = .empty,
     /// The pointers that are down (EV7, Pointer.swift `held`), the element that holds the pointer
     /// lock (handle, gen), and the variants of the two engine mutants (`BOINK_LINUX_MUTANT`:
     /// `click-before-action`, `capture-ignored`; scripts/spec-macos.sh).
@@ -1930,12 +1951,24 @@ const Sink = struct {
     fn nameOf(s: *Sink, h: u32) []const u8 {
         const n = s.node(h);
         if (ariaLabel(n)) |name| return name;
+        // A window's name is its title (NSWindow's AXTitle), not the text of its content.
+        if (std.mem.eql(u8, n.name, "window")) return attrOf(n, "title") orelse "";
         var out: std.ArrayList(u8) = .empty;
         s.textInto(h, &out);
         if (out.items.len > 0) return out.items;
         if (attrOf(n, "title")) |title| return title;
         if (std.mem.eql(u8, n.name, "image")) return attrOf(n, "symbol") orelse "";
         return "";
+    }
+
+    /// The window's title (Applier.swift): the main window's `title` (the first `window`, in
+    /// the tree's order), else the text of the last mounted `<boink:title>`, else empty.
+    fn windowTitle(s: *Sink) []const u8 {
+        var found: std.ArrayList(u32) = .empty;
+        defer found.deinit(gpa);
+        s.findAll(0, "window", null, &found);
+        if (found.items.len > 0) if (attrOf(s.node(found.items[0]), "title")) |title| return title;
+        return if (s.titles.items.len == 0) "" else s.titles.items[s.titles.items.len - 1].text;
     }
 
     fn findAll(s: *Sink, h: u32, tag: []const u8, text: ?[]const u8, out: *std.ArrayList(u32)) void {
@@ -2412,6 +2445,23 @@ fn endLock(s: *Sink) Bad!void {
 }
 
 /// The calls the engine made in the turn that ended (`Ctx.release_pointer!`, `unlock_pointer!`).
+/// A `window` that opened in the last turn hears its opening state (`state`, else `normal`),
+/// one turn, as the Swift host sends it after the window's first layout (Windows.swift).
+fn openWindows(s: *Sink) Bad!void {
+    var found: std.ArrayList(u32) = .empty;
+    defer found.deinit(gpa);
+    s.findAll(0, "window", null, &found);
+    for (found.items) |h| {
+        const e = [2]u32{ h, s.node(h).gen };
+        const known = for (s.opened.items) |o| {
+            if (o[0] == e[0] and o[1] == e[1]) break true;
+        } else false;
+        if (known) continue;
+        s.opened.append(gpa, e) catch oom();
+        if (s.route(h, "state") != null) try send(s, h, "state", Sink.attrOf(s.node(h), "state") orelse "normal");
+    }
+}
+
 fn afterTurn(s: *Sink) Bad!void {
     while (POINTER_N > 0) {
         const c = POINTER_CALLS[0];
@@ -2440,6 +2490,7 @@ fn afterTurn(s: *Sink) Bad!void {
         if (kind == 5) try focusBySelector(s, text[0..len]);
         if (kind == 6) scrollTo(s, text[0..len]);
     }
+    try openWindows(s);
 }
 
 /// The first lazy list at or in the first element `sel` matches (`#id`, else a tag name), or NONE.
@@ -2498,11 +2549,17 @@ fn scrollTo(s: *Sink, text: []const u8) void {
     s.rangeLazy(l, start, start + size);
 }
 
+/// A one-line text field, which `type`, `fill` and the caret steps edit.
+fn isTextField(name: []const u8) bool {
+    for ([_][]const u8{ "text-field", "search-field", "combo-box" }) |f| if (std.mem.eql(u8, name, f)) return true;
+    return false;
+}
+
 /// An element a focus request may reach: the controls that take the first responder.
 fn focusTarget(n: *const Node) bool {
     if (n.kind != ops.PROTO_ELEMENT) return false;
     const eq = std.mem.eql;
-    if (!(eq(u8, n.name, "text-field") or eq(u8, n.name, "text-area") or eq(u8, n.name, "checkbox") or eq(u8, n.name, "dropdown") or eq(u8, n.name, "segmented") or eq(u8, n.name, "picker") or eq(u8, n.name, "slider"))) return false;
+    if (!(isTextField(n.name) or eq(u8, n.name, "text-area") or eq(u8, n.name, "checkbox") or eq(u8, n.name, "dropdown") or eq(u8, n.name, "segmented") or eq(u8, n.name, "picker") or eq(u8, n.name, "slider") or eq(u8, n.name, "switch") or eq(u8, n.name, "stepper") or eq(u8, n.name, "radio"))) return false;
     return !eq(u8, Sink.attrOf(n, "enabled") orelse "true", "false");
 }
 
@@ -2584,7 +2641,7 @@ fn ptrDown(s: *Sink, h: u32, o: Ptr) Bad!u32 {
 }
 
 fn isControl(name: []const u8) bool {
-    for ([_][]const u8{ "button", "checkbox", "slider", "dropdown", "segmented", "picker", "file-button" }) |c| if (std.mem.eql(u8, name, c)) return true;
+    for ([_][]const u8{ "button", "checkbox", "switch", "radio", "stepper", "slider", "dropdown", "segmented", "picker", "file-button" }) |c| if (std.mem.eql(u8, name, c)) return true;
     return false;
 }
 
@@ -2600,7 +2657,7 @@ fn commonAncestor(s: *Sink, a: [2]u32, b: u32) ?[2]u32 {
 }
 
 /// A control's own action at the release: a button's `click` (a form's `submit` for a submit
-/// button), a checkbox's `change` to the opposite of its state.
+/// button), a checkbox's or switch's `change` to the opposite of its state, a radio's `change`.
 fn controlActs(s: *Sink, h: u32, o: Ptr) Bad!u32 {
     const n = s.node(h);
     if (std.mem.eql(u8, n.name, "button")) {
@@ -2614,7 +2671,8 @@ fn controlActs(s: *Sink, h: u32, o: Ptr) Bad!u32 {
         defer gpa.free(w);
         return @intFromBool(try fire(s, h, "click", w));
     }
-    if (std.mem.eql(u8, n.name, "checkbox")) return @intFromBool(try fire(s, h, "change", if (checked(n)) "false" else "true"));
+    if (std.mem.eql(u8, n.name, "radio")) return @intFromBool(try fire(s, h, "change", "true"));
+    if (std.mem.eql(u8, n.name, "checkbox") or std.mem.eql(u8, n.name, "switch")) return @intFromBool(try fire(s, h, "change", if (checked(n)) "false" else "true"));
     return 0;
 }
 
@@ -2745,7 +2803,7 @@ fn advance(s: *Sink, ms: i64) Bad!void {
 /// The field `h` gets the focus, with the caret at the end of its value, unless it has it.
 fn focusField(s: *Sink, h: u32) Bad![]const u8 {
     const n = s.node(h);
-    if (!std.mem.eql(u8, n.name, "text-field")) {
+    if (!isTextField(n.name)) {
         print("FAIL: {s} (node {d}) is not a text-field\n", .{ n.name, h });
         return error.Failed;
     }
@@ -2766,7 +2824,7 @@ fn hasFocus(s: *Sink, h: u32) bool {
 /// a window's key view loop reaches without Full Keyboard Access).
 fn takesFocus(n: *const Node) bool {
     if (n.kind != ops.PROTO_ELEMENT) return false;
-    if (!std.mem.eql(u8, n.name, "text-field") and !std.mem.eql(u8, n.name, "text-area")) return false;
+    if (!isTextField(n.name) and !std.mem.eql(u8, n.name, "text-area")) return false;
     const enabled = Sink.attrOf(n, "enabled") orelse "true";
     return !std.mem.eql(u8, enabled, "false");
 }
@@ -2798,7 +2856,7 @@ fn moveFocus(s: *Sink, to: u32) Bad!void {
     // (`controlTextDidEndEditing`, `textDidEndEditing`; Views.swift).
     if (!s.mutant_blur and old[0] != NONE and old[0] != to and alive(s, old) and s.route(old[0], "blur") != null) {
         const name = s.node(old[0]).name;
-        if (std.mem.eql(u8, name, "text-field") or std.mem.eql(u8, name, "text-area")) try send(s, old[0], "blur", "");
+        if (isTextField(name) or std.mem.eql(u8, name, "text-area")) try send(s, old[0], "blur", "");
     }
 }
 
@@ -2886,6 +2944,7 @@ fn step(s: *Sink, w: []const []const u8) Bad!void {
         s.calls += boink_engine_test_calls();
         s.sync();
         try focusFirst(s);
+        try openWindows(s);
         return;
     }
     if (eq(u8, verb, "app-state")) {
@@ -3201,13 +3260,20 @@ fn roleTags(role: []const u8) ?[]const []const u8 {
     if (eq(u8, role, "checkbox")) return &.{"checkbox"};
     if (eq(u8, role, "textbox")) return &.{ "text-field", "text-area" };
     if (eq(u8, role, "slider")) return &.{"slider"};
-    if (eq(u8, role, "combobox") or eq(u8, role, "listbox")) return &.{"dropdown"};
+    if (eq(u8, role, "switch")) return &.{"switch"};
+    if (eq(u8, role, "radio")) return &.{"radio"};
+    if (eq(u8, role, "group")) return &.{ "vstack", "hstack" };
+    if (eq(u8, role, "spinbutton")) return &.{"stepper"};
+    if (eq(u8, role, "combobox")) return &.{ "dropdown", "combo-box" };
+    if (eq(u8, role, "listbox")) return &.{"dropdown"};
+    if (eq(u8, role, "searchbox")) return &.{"search-field"};
     if (eq(u8, role, "radiogroup") or eq(u8, role, "tablist")) return &.{"segmented"};
     if (eq(u8, role, "progressbar")) return &.{"progress"};
     if (eq(u8, role, "img")) return &.{ "image", "asset-image" };
     if (eq(u8, role, "separator")) return &.{"divider"};
     if (eq(u8, role, "list")) return &.{"list"};
     if (eq(u8, role, "listitem")) return &.{"row"};
+    if (eq(u8, role, "window")) return &.{"window"};
     return null;
 }
 
@@ -3483,6 +3549,7 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         s.calls += boink_engine_test_calls();
         s.sync();
         try focusFirst(s);
+        try openWindows(s);
         return;
     }
     if (eq(u8, verb, "expect-storage") or eq(u8, verb, "expect-no-storage")) {
@@ -3506,6 +3573,37 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         const g = boink_engine_test_saved(name.ptr, name.len, &n) orelse return failf("no save to \"{s}\"", .{name});
         if (!std.mem.eql(u8, g[0..n], try text1(rest, 1))) return failf("\"{s}\" has \"{s}\"", .{ name, g[0..n] });
         return;
+    }
+    if (eq(u8, verb, "host-answer")) {
+        // `host-answer "NAME" "TEXT" [:status N] [:hold]` (spec_host.zig).
+        if (rest.len < 2) return error.BadStep;
+        var answer = spec_host.Answer{ .status = 200, .text = try text1(rest, 1), .hold = false };
+        var k: usize = 2;
+        while (k < rest.len) : (k += 1) {
+            if (eq(u8, rest[k], ":hold")) {
+                answer.hold = true;
+            } else if (eq(u8, rest[k], ":status") and k + 1 < rest.len) {
+                k += 1;
+                answer.status = std.math.cast(u16, try num(rest[k])) orelse return error.BadStep;
+            } else return error.BadStep;
+        }
+        spec_host.stage(try text1(rest, 0), answer);
+        return;
+    }
+    if (eq(u8, verb, "host-event")) {
+        if (rest.len != 2) return error.BadStep;
+        return hostEvent(s, try text1(rest, 0), try text1(rest, 1));
+    }
+    if (eq(u8, verb, "expect-host")) {
+        if (rest.len > 1) return error.BadStep;
+        if (rest.len == 0) {
+            if (spec_host.unexpected()) |r| return failf("the host has the request {s}", .{r});
+            return;
+        }
+        const want = try text1(rest, 0);
+        if (spec_host.expect(want)) return;
+        const got = spec_host.unexpected() orelse return failf("no request \"{s}\": the log is empty", .{want});
+        return failf("no request \"{s}\"; the oldest one is {s}", .{ want, got });
     }
     if (eq(u8, verb, "host")) {
         // `host "sim"`: no record mode here (tasks run from their start); `host "expect" "running" "N"`.
@@ -3545,9 +3643,9 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         return expectNum("subs", s.subs, want);
     }
     if (eq(u8, verb, "expect-document-title")) {
-        // `expect-document-title "T"`: the window's title, the text of the last mounted `<boink:title>`.
+        // `expect-document-title "T"`: the main window's title (`windowTitle`).
         if (rest.len != 1 or !isQuoted(rest[0])) return error.BadStep;
-        const got: []const u8 = if (s.titles.items.len == 0) "" else s.titles.items[s.titles.items.len - 1].text;
+        const got = s.windowTitle();
         if (!eq(u8, got, rest[0][1..])) return failf("the title is \"{s}\"", .{got});
         return;
     }
@@ -3765,13 +3863,22 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         return send(s, h, "input", try text1(args, 0));
     } else if (eq(u8, verb, "select-option")) {
         if (args.len != 1) return error.BadStep;
-        return send(s, h, "change", try text1(args, 0));
+        const picked = try text1(args, 0);
+        // A combo box's pick is its text too (the Swift host's `comboBoxSelectionDidChange`).
+        if (eq(u8, n.name, "combo-box")) {
+            if (s.route(h, "input") != null) try send(s, h, "input", picked);
+            if (s.route(h, "change") == null) return;
+        }
+        return send(s, h, "change", picked);
     } else if (eq(u8, verb, "slide")) {
-        // The slider takes the value inside its range, as an NSSlider does, and sends `input`.
+        // The slider takes the value inside its range and on its `step`, as the Swift host's
+        // `onScale` does, and sends `input`.
         if (args.len != 1) return error.BadStep;
         const lo = std.fmt.parseFloat(f64, Sink.attrOf(n, "min") orelse "0") catch 0;
         const hi = std.fmt.parseFloat(f64, Sink.attrOf(n, "max") orelse "100") catch 100;
-        const v = std.fmt.parseFloat(f64, args[0]) catch return error.BadStep;
+        var v = std.fmt.parseFloat(f64, args[0]) catch return error.BadStep;
+        const by = std.fmt.parseFloat(f64, Sink.attrOf(n, "step") orelse "0") catch 0;
+        if (by > 0) v = lo + @round((v - lo) / by) * by;
         var buf: [32]u8 = undefined;
         const text = std.fmt.bufPrint(&buf, "{d}", .{@as(i64, @intFromFloat(@round(@min(@max(v, lo), hi))))}) catch return error.BadStep;
         return send(s, h, "input", text);
@@ -3830,7 +3937,34 @@ fn pick(s: *Sink, h: u32, dropped: bool, names: []const []const u8) Bad!void {
     return send(s, h, "files", payload.items);
 }
 
-const SetupVerbs = [_][]const u8{ "app", "args", "seed", "initial-location", "file", "local-storage", "session-storage" };
+/// The events a host can send (`host-event`). A NAME may carry a channel after a space.
+const HOST_EVENTS = [_][]const u8{ "paste-text", "paste-files", "open-files", "notification-click", "region", "media", "quit" };
+
+/// `host-event "NAME" "DATA"`: the outside world acts. The service of an event adds what
+/// its subscriptions hear; with none, the event changes nothing.
+fn hostEvent(s: *Sink, name: []const u8, data: []const u8) Bad!void {
+    var parts = std.mem.splitScalar(u8, name, ' ');
+    const head = parts.first();
+    for (HOST_EVENTS) |known| {
+        if (std.mem.eql(u8, head, known)) break;
+    } else return failf("the test host has no event \"{s}\"", .{head});
+    if (std.mem.eql(u8, head, "media")) return mediaEvent(s, data);
+}
+
+/// `host-event "media" "FEATURE VALUE"`: a change of a system setting.
+fn mediaEvent(s: *Sink, data: []const u8) Bad!void {
+    const eq = std.mem.eql;
+    s.resetCounts();
+    if (eq(u8, data, "prefers-color-scheme dark") or eq(u8, data, "prefers-color-scheme light")) {
+        s.dark = std.mem.endsWith(u8, data, "dark");
+        s.reportMedia();
+    } else if (eq(u8, data, "prefers-reduced-motion reduce") or eq(u8, data, "prefers-reduced-motion no-preference")) {
+        s.reduced = std.mem.endsWith(u8, data, " reduce");
+        s.loopsReduced();
+    } else return failf("the test host has no media setting \"{s}\"", .{data});
+}
+
+const SetupVerbs = [_][]const u8{ "app", "args", "seed", "initial-location", "file", "folder", "local-storage", "session-storage" };
 
 const SpecStep = struct { text: []const u8, place: []const u8, w: []const []const u8 };
 
@@ -3879,6 +4013,7 @@ fn runSpec(text: []const u8) u8 {
             // Swift host does the same).
             if (std.mem.eql(u8, w[0], "initial-location") and w.len == 2 and isQuoted(w[1])) route = w[1][1..];
             if (std.mem.eql(u8, w[0], "file") and w.len == 4) SETUP_FILES.append(gpa, .{ .name = w[1][1..], .mime = w[2][1..], .text = w[3][1..] }) catch oom();
+            if (std.mem.eql(u8, w[0], "folder") and !addFolder(w[1..])) return badLine(line_no);
             if ((std.mem.eql(u8, w[0], "local-storage") or std.mem.eql(u8, w[0], "session-storage")) and w.len == 3) {
                 const k, const v = .{ w[1][1..], w[2][1..] };
                 boink_engine_storage_put(@intFromBool(std.mem.eql(u8, w[0], "session-storage")), k.ptr, k.len, v.ptr, v.len);
@@ -3927,6 +4062,17 @@ fn runSpec(text: []const u8) u8 {
     }
     print("passed {d} of {d}\n", .{ list.items.len, list.items.len });
     return 0;
+}
+
+/// `folder "NAME" "PATH" "TEXT" ...`: the files of a setup folder (`spec_host.zig`).
+fn addFolder(w: []const []const u8) bool {
+    if (w.len % 2 != 1) return false;
+    for (w) |x| if (!isQuoted(x)) return false;
+    const name = w[0][1..];
+    if (w.len == 1) spec_host.addFolderFile(name, "", "");
+    var k: usize = 1;
+    while (k < w.len) : (k += 2) spec_host.addFolderFile(name, w[k][1..], w[k + 1][1..]);
+    return true;
 }
 
 fn badLine(line_no: usize) u8 {

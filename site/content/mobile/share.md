@@ -7,7 +7,7 @@ A handler with [`ctx`](/docs/boink/ctx) can call a few functions of the phone. T
 | Call | What the phone does |
 |---|---|
 | `Mobile.share!(ctx, text)` | Opens the share sheet with the text |
-| `Mobile.copy!(ctx, text)` | Puts the text on the clipboard |
+| `Mobile.copy!(ctx, text)` | Puts the text on the clipboard. It is the same as [`Clipboard.copy!`](/docs/boink/clipboard) |
 | `Mobile.haptic!(ctx, kind)` | Gives short haptic feedback: `Tap`, `Success`, `Warning` or `Error` |
 
 ```boink Share.boink
@@ -34,6 +34,8 @@ link = "https://roc-lang.org"
 	<boink:media feature="app-state" on={|s| state = s} />
 </column>
 ```
+
+To read the clipboard, use `Clipboard.paste!(ctx, reply)` or `Clipboard.text!(io)` of [`core.Clipboard`](/docs/boink/clipboard).
 
 The phone may give no feedback because the user can turn haptics off, and many tablets have no motor. The same code works on Android and iOS. The web has no `mobile.Mobile` module.
 

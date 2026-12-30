@@ -1,5 +1,5 @@
 ---
-description: "Use the microphone, the camera and sounds with core.Media."
+description: "Use the microphone, the camera, sounds and audio and video playback with core.Media."
 ---
 
 `core.Media` captures the microphone and the camera, records, takes photos and plays sounds. It is the same on every platform that has media.
@@ -25,6 +25,39 @@ record! = |io| {
 ```
 
 `stream.url` is `boink-media:ID`. Give it to `src` of a `<video>` or `<audio>` to show a preview.
+
+## Play audio and video
+
+`<audio>` and `<video>` take binds for playback. The model controls the element, and the element writes the model back.
+
+```boink Player.boink
+<script lang="roc">
+Model : { paused : Bool, time : F64, duration : F64, volume : F64 }
+
+init! = |_args, _ctx| { paused: True, time: 0, duration: 0, volume: 1 }
+</script>
+
+<main>
+	<video src="/intro.mp4" bind:paused={paused} bind:time={time} bind:volume={volume}
+		onloadedmetadata={|i| duration = i.duration}></video>
+	<button onclick={|_| paused = !paused}>{if paused "Play" else "Pause"}</button>
+	<input type="range" min="0" max={duration.to_str()} step="0.1" bind:value={time} />
+	<button onclick={|_| time = 0}>Start again</button>
+</main>
+```
+
+| Form | Type | Meaning |
+|---|---|---|
+| `src={url}` | `Str` | An http(s) URL, a `file_url!` URL, or `stream.url` of `Media.open!` |
+| `bind:paused={p}` | `Bool` | Play when false, pause when true. The element writes it on play, pause and end. A play that the browser refuses writes `True` |
+| `bind:time={t}` | `F64` | The position in seconds. A change of more than 0.5 s seeks. The element writes it about 4 times a second while it plays, and after a seek |
+| `bind:volume={v}` | `F64` | 0 to 1 |
+| `bind:muted={m}` | `Bool` | The sound is off |
+| `bind:rate={r}` | `F64` | The speed. 1 is normal |
+| `onloadedmetadata={\|i\| ...}` | `Media.Info` | `duration` in seconds, `width` and `height` in px (0 for audio) |
+| `onended={\|_\| ...}` | `Str` | The end |
+
+A bind of a field of another type is an error, for example `bind:time` of a `Str`. Blitz draws no audio and no video, so it refuses these binds.
 
 ## Calls
 
@@ -60,5 +93,6 @@ A `Clip` has a `file` id. `Io.read_file!`, `Io.file_url!`, `Io.digest_file!`, `I
 | Feature | Web | Blitz | DVUI | MacOS | Android | iOS |
 |---|---|---|---|---|---|---|
 | `Media` calls | Yes | No | No | No | No | No |
+| `<audio>` and `<video>` binds | Yes | No | No | No | No | No |
 
 A platform with "No" answers `NotHere` with the reason. `Io.restrict` without `desktop` answers `NotHere` for every call but `permission!` (always allowed) and `waveform!` (needs `files`).

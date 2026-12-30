@@ -26,9 +26,78 @@ const eql = std.mem.eql;
 /// The element that a function component gets (js.js defines it).
 pub const host_tag = "boink-js";
 
-/// The value of `data-js` for the file `Chart.js` or `Chart.ts`.
-pub fn mark(a: Allocator, name: []const u8) ![]const u8 {
-    return std.fmt.allocPrint(a, "boink:js/{s}.js", .{name});
+/// The value of `data-js` for the file `Chart.js` or `Chart.ts` of the app (`key` is empty) or of the
+/// package copy `key` (`charts`, or `charts/ui` for the package `ui` of `charts`).
+pub fn mark(a: Allocator, key: []const u8, name: []const u8) ![]const u8 {
+    if (key.len == 0) return std.fmt.allocPrint(a, "boink:js/{s}.js", .{name});
+    return std.fmt.allocPrint(a, "boink:js/{s}/{s}.js", .{ key, name });
+}
+
+// ---- the JS files of packages ----
+//
+// A package's JS files are in its copy in the app's work directory, so esbuild reads them inside the
+// app directory. One JS file of the app or of a package is a `Place`; these give its names.
+//
+// | Of        | Copy (from the app directory)          | Mark                        | Site                     | `boink dev`            |
+// |-----------|----------------------------------------|-----------------------------|--------------------------|------------------------|
+// | the app   | `Chart.js`                             | `boink:js/Chart.js`         | `Chart.<hash>.js`        | `js/Chart.js`          |
+// | `charts`  | `.boink/app/pkg/charts/Chart.js`       | `boink:js/charts/Chart.js`  | `charts-Chart.<hash>.js` | `js/charts/Chart.js`   |
+// | `ui` of it | `.boink/app/pkg/charts/pkg/ui/Chart.js` | `boink:js/charts/ui/Chart.js` | `charts-ui-Chart.<hash>.js` | `js/charts/ui/Chart.js` |
+
+/// A JS file of the app or of a package, for any Roc module that names one (a component today).
+pub const Place = struct {
+    /// The key path of the package (`charts/ui`); empty for the app.
+    key: []const u8,
+    /// The file name without the extension: `Chart`.
+    name: []const u8,
+};
+
+/// The directory of a package's copy, from the app directory: `.boink/<stage>/pkg/<k1>/pkg/<k2>`.
+/// Empty for the app.
+pub fn copyDir(a: Allocator, stage: []const u8, key: []const u8) ![]const u8 {
+    if (key.len == 0) return "";
+    var o: std.ArrayList(u8) = .empty;
+    try o.print(a, ".boink/{s}", .{stage});
+    var parts = std.mem.splitScalar(u8, key, '/');
+    while (parts.next()) |k| try o.print(a, "/pkg/{s}", .{k});
+    return o.items;
+}
+
+/// The place of the file `path` (from the app directory): `Chart.js` or a file of a package copy
+/// (`copyDir`). Null for any other path.
+pub fn placeOf(a: Allocator, path: []const u8) !?Place {
+    const base = std.fs.path.basename(path);
+    const ext = std.fs.path.extension(base);
+    if (ext.len == 0) return null;
+    const name = base[0 .. base.len - ext.len];
+    if (base.len == path.len) return .{ .key = "", .name = name };
+    const dir = path[0 .. path.len - base.len - 1];
+    var parts = std.mem.splitScalar(u8, dir, '/');
+    if (!eql(u8, parts.first(), ".boink") or parts.next() == null) return null;
+    var key: std.ArrayList(u8) = .empty;
+    while (parts.next()) |p| {
+        const k = parts.next() orelse return null;
+        if (!eql(u8, p, "pkg") or k.len == 0) return null;
+        if (key.items.len > 0) try key.append(a, '/');
+        try key.appendSlice(a, k);
+    }
+    if (key.items.len == 0) return null;
+    return .{ .key = key.items, .name = name };
+}
+
+/// The name of the file in a site, without the hash and the extension: `charts-ui-Chart`. A key
+/// is a Roc name, with no `-`, so two places never get one name.
+pub fn siteStem(a: Allocator, p: Place) ![]const u8 {
+    if (p.key.len == 0) return p.name;
+    const key = try a.dupe(u8, p.key);
+    std.mem.replaceScalar(u8, key, '/', '-');
+    return std.fmt.allocPrint(a, "{s}-{s}", .{ key, p.name });
+}
+
+/// The path of the file below `_boink/js/` of `boink dev`, without the extension: `charts/ui/Chart`.
+pub fn devStem(a: Allocator, p: Place) ![]const u8 {
+    if (p.key.len == 0) return p.name;
+    return std.fmt.allocPrint(a, "{s}/{s}", .{ p.key, p.name });
 }
 
 /// The extensions of a component file.
@@ -48,8 +117,20 @@ pub const Files = struct {
     a: Allocator,
     io: std.Io,
     dir: []const u8,
-    /// Gets the name of each component file that a template uses. `boink check` bundles them.
+    /// The key path of the package whose templates these are (`charts`, `charts/ui`); empty for the app.
+    key: []const u8 = "",
+    /// The directory of the package's copy, from the app directory (`copyDir`); empty for the app.
+    copy_dir: []const u8 = "",
+    /// Gets the path (from the app directory) of each component file that a template uses. `boink
+    /// check` bundles them.
     used: ?*std.ArrayList([]const u8) = null,
+
+    /// The templates are a package's: by the build, or by the `main.roc` beside them.
+    fn inPackage(f: Files) bool {
+        if (f.key.len > 0) return true;
+        const main = f.read("main", ".roc") orelse return false;
+        return nearm.isPackage(main);
+    }
 
     fn read(f: Files, name: []const u8, ext: []const u8) ?[]const u8 {
         const path = std.fmt.allocPrint(f.a, "{s}/{s}{s}", .{ f.dir, name, ext }) catch return null;
@@ -372,8 +453,6 @@ const P = struct {
             return null;
         };
         im.used = true;
-        // A site has only the files of the app.
-        if (p.in.files.read("main", ".roc")) |main| if (nearm.isPackage(main)) return p.fail(el.tag.start, "JS PACKAGE", "`<{s}>` is the file `{s}` of a package. boink puts only the component files of the app into a site: move the file and this use to the app.", .{ name, im.file });
         if (im.kind == null) im.kind = try kindOf(p.a, im.file, im.text);
         if (im.kind.? == .bad) return p.fail(el.tag.start, im.kind.?.bad.title, "{s}", .{im.kind.?.bad.why});
         if (p.in.schema.custom_elements == null) {
@@ -384,13 +463,14 @@ const P = struct {
             return el.kids;
         }
         if (p.in.files.used) |used| {
+            const path = if (p.in.files.copy_dir.len == 0) im.file else try std.fmt.allocPrint(p.in.files.a, "{s}/{s}", .{ p.in.files.copy_dir, im.file });
             for (used.items) |x| {
-                if (eql(u8, x, im.file)) break;
-            } else try used.append(p.in.files.a, im.file);
+                if (eql(u8, x, path)) break;
+            } else try used.append(p.in.files.a, path);
         }
         switch (im.kind.?) {
             .element => |tag| {
-                const attr = try p.static(el.tag.start, "data-js", try mark(p.a, name));
+                const attr = try p.static(el.tag.start, "data-js", try mark(p.a, p.in.files.key, name));
                 el.tag = try p.wrote(el.tag.start, tag);
                 try p.out.append(p.a, '\n');
                 el.attrs = try std.mem.concat(p.a, parse.Attr, &.{ el.attrs, &.{attr} });
@@ -421,7 +501,7 @@ const P = struct {
             for (props.items) |y| if (eql(u8, p.text(y.arg), field)) return p.fail(x.name.start, "JS PROP", "`{s}` is on this `<{s}>` two times. A `bind:{s}` gives the value to `{s}` too.", .{ field, name, field, file });
             try props.append(p.a, x);
         }
-        try host.append(p.a, try p.static(at, "data-js", try mark(p.a, name)));
+        try host.append(p.a, try p.static(at, "data-js", try mark(p.a, p.in.files.key, name)));
         const props_name = try p.wrote(at, "props");
         try p.out.appendSlice(p.a, "=");
         const start = (try p.wrote(at, "{")).start;
@@ -479,15 +559,21 @@ fn isField(name: []const u8) bool {
 /// The imports of `file` that a `.js` file answers.
 fn importsOf(in: In) E![]Import {
     var out: std.ArrayList(Import) = .empty;
+    const in_package = in.files.inPackage();
     for (in.file.scripts) |s| for ((try parse.scanScript(in.a, in.src, s.body)).imports) |line| {
         const rest = std.mem.trim(u8, line["import ".len..], " \t");
         const name = rest[0 .. std.mem.indexOfAny(u8, rest, " \t") orelse rest.len];
         if (name.len == 0 or !std.ascii.isUpper(name[0]) or std.mem.indexOfScalar(u8, name, '.') != null) continue;
+        const at: u32 = @intCast(@intFromPtr(line.ptr) - @intFromPtr(in.src.ptr));
         const ext, const text = for (extensions) |x| {
             if (in.files.read(name, x)) |t| break .{ x, t };
-        } else continue;
+        } else {
+            // A package has no plugins and no routes: each of its modules is a file beside it.
+            if (in_package and !in.files.has(name, ".boink") and !in.files.has(name, ".roc"))
+                return in.diag.report(at, "JS MISSING", "The package has no file of `{s}`: no `{s}.boink`, `{s}.roc`, `{s}.js` or `{s}.ts` beside this template. Add the file to the package, or remove the import.", .{ name, name, name, name, name });
+            continue;
+        };
         const file = try std.fmt.allocPrint(in.a, "{s}{s}", .{ name, ext });
-        const at: u32 = @intCast(@intFromPtr(line.ptr) - @intFromPtr(in.src.ptr));
         if (in.files.has(name, ".boink")) return in.diag.report(at, "JS NAME", "`{s}` and `{s}.boink` are both here, and `<{s}>` can be one of them only. Rename one.", .{ file, name, name });
         if (eql(u8, ext, ".js") and in.files.has(name, ".ts")) return in.diag.report(at, "JS NAME", "`{s}.js` and `{s}.ts` are both here, and `<{s}>` can be one of them only. Rename one.", .{ name, name, name });
         // A Roc module: `<Chart>` is no component then.
@@ -609,4 +695,92 @@ test "asBody: the default export of a file as the result of a function" {
 test "componentName: a file with a capital letter and one extension" {
     for ([_][]const u8{ "Chart2.js", "Chart2.ts" }) |f| try std.testing.expectEqualStrings("Chart2", componentName(f).?);
     for ([_][]const u8{ "chart.js", "Chart.tsx", ".js", "Chart.min.js", "../Chart.js", "Chart" }) |f| try std.testing.expect(componentName(f) == null);
+}
+
+test "jsfile places: the copy, the mark and the names of a file of the app and of packages" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const Case = struct { key: []const u8, copy: []const u8, path: []const u8, mark: []const u8, site: []const u8, dev: []const u8 };
+    for ([_]Case{
+        .{ .key = "", .copy = "", .path = "Chart.js", .mark = "boink:js/Chart.js", .site = "Chart", .dev = "Chart" },
+        .{ .key = "charts", .copy = ".boink/app/pkg/charts", .path = ".boink/app/pkg/charts/Chart.ts", .mark = "boink:js/charts/Chart.js", .site = "charts-Chart", .dev = "charts/Chart" },
+        .{ .key = "charts/ui_2", .copy = ".boink/app/pkg/charts/pkg/ui_2", .path = ".boink/app/pkg/charts/pkg/ui_2/Chart.js", .mark = "boink:js/charts/ui_2/Chart.js", .site = "charts-ui_2-Chart", .dev = "charts/ui_2/Chart" },
+    }) |c| {
+        try std.testing.expectEqualStrings(c.copy, try copyDir(a, "app", c.key));
+        const p = (try placeOf(a, c.path)) orelse return error.TestExpectedPlace;
+        try std.testing.expectEqualStrings(c.key, p.key);
+        try std.testing.expectEqualStrings("Chart", p.name);
+        try std.testing.expectEqualStrings(c.mark, try mark(a, p.key, p.name));
+        try std.testing.expectEqualStrings(c.site, try siteStem(a, p));
+        try std.testing.expectEqualStrings(c.dev, try devStem(a, p));
+    }
+    // Paths that are neither a file of the app nor one of a package copy.
+    for ([_][]const u8{ "Chart", "lib/Chart.js", ".boink/Chart.js", ".boink/app/Chart.js", ".boink/app/pkg/Chart.js", ".boink/app/pkg//Chart.js", ".boink/app/src/charts/Chart.js", ".boink/app/pkg/charts/pkg/Chart.js" }) |path| {
+        std.testing.expect(try placeOf(a, path) == null) catch |e| {
+            std.debug.print("a place for {s}\n", .{path});
+            return e;
+        };
+    }
+}
+
+/// `lower` of the template `src` beside the files `files` (name, text) in a temporary directory.
+fn lowerIn(a: Allocator, files: []const [2][]const u8, src: []const u8, key: []const u8, used: *std.ArrayList([]const u8)) !struct { out: ?Out, said: []const u8 } {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const io = std.testing.io;
+    for (files) |f| try tmp.dir.writeFile(io, .{ .sub_path = f[0], .data = f[1] });
+    const dir = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    var d: diagm.Diag = .{ .gpa = a, .file = "Page.boink", .src = src };
+    var ps: parse.Parser = .{ .src = src, .gpa = a, .diag = &d, .schema = &schemam.html };
+    var file = try ps.parseFile();
+    const files_in: Files = .{ .a = a, .io = io, .dir = dir, .key = key, .copy_dir = if (key.len == 0) "" else try copyDir(a, "app", key), .used = used };
+    const out = lower(.{ .a = a, .diag = &d, .src = src, .file = &file, .files = files_in, .schema = &schemam.html }) catch |e| switch (e) {
+        error.Reported => return .{ .out = null, .said = d.out.items },
+        else => return e,
+    };
+    return .{ .out = out, .said = d.out.items };
+}
+
+test "jsfile lower: a component of a package gets its key in the mark, and the copy path is used" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const good = "export default (node, props, send) => ({});";
+    const src = "<script lang=\"roc\">\nimport Chart\n</script>\n\n<Chart n={1} />\n";
+    var used: std.ArrayList([]const u8) = .empty;
+    const r = try lowerIn(a, &.{.{ "Chart.js", good }}, src, "charts", &used);
+    try std.testing.expect(r.out != null);
+    try std.testing.expect(std.mem.indexOf(u8, r.out.?.src, "data-js=boink:js/charts/Chart.js") != null);
+    try std.testing.expectEqual(@as(usize, 1), used.items.len);
+    try std.testing.expectEqualStrings(".boink/app/pkg/charts/Chart.js", used.items[0]);
+    // The same file of the app: no key, its own name.
+    used.clearRetainingCapacity();
+    const app = try lowerIn(a, &.{.{ "Chart.js", good }}, src, "", &used);
+    try std.testing.expect(std.mem.indexOf(u8, app.out.?.src, "data-js=boink:js/Chart.js") != null);
+    try std.testing.expectEqualStrings("Chart.js", used.items[0]);
+}
+
+test "jsfile lower: JS MISSING at the import line of a package, and not for the app" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src = "<script lang=\"roc\">\nimport core.Ctx\nimport Spark\n</script>\n\n<p></p>\n";
+    var used: std.ArrayList([]const u8) = .empty;
+    const r = try lowerIn(a, &.{}, src, "charts", &used);
+    try std.testing.expect(r.out == null);
+    try std.testing.expect(std.mem.indexOf(u8, r.said, "JS MISSING") != null);
+    try std.testing.expect(std.mem.indexOf(u8, r.said, "Page.boink:3:1") != null);
+    try std.testing.expect(std.mem.indexOf(u8, r.said, "no `Spark.boink`, `Spark.roc`, `Spark.js` or `Spark.ts`") != null);
+    // A package found by its main.roc, with no key from a build (`boink check` in the package).
+    const by_main = try lowerIn(a, &.{.{ "main.roc", "package [Page] {}" }}, src, "", &used);
+    try std.testing.expect(std.mem.indexOf(u8, by_main.said, "JS MISSING") != null);
+    // A module of the package is a file: no message.
+    for ([_][]const u8{ "Spark.boink", "Spark.roc" }) |name| {
+        const ok = try lowerIn(a, &.{.{ name, "x" }}, src, "charts", &used);
+        try std.testing.expect(ok.out != null);
+    }
+    // The app can have modules that no file has (routes, plugins): roc tells.
+    const app = try lowerIn(a, &.{}, src, "", &used);
+    try std.testing.expect(app.out != null);
 }
