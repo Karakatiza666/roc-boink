@@ -618,15 +618,16 @@ A template needs a `core.Lens`. `RoccoFrame.lens` of the package `rocco` makes o
 	)
 ```
 
-### 4.3 The IDE edits text through a lens
+### 4.3 The IDE edits text
 
-The inspector can use the same type. The document is a list of text pieces that join to the file byte for byte. `Doc.number(i) : Lens(Doc, Bind.Entry(F64))` is a lens on one number in the text. `Bind.Entry` is Boink's type for a text field: `Ok(0.5)`, `Err(Empty)` or `Err(Bad(text))`.
+The world panel and the inspector write the text and nothing else. Both give `Session.edit` of the IDE the byte of a value, its old text and its new text. This has the laws of a lens on one number in the file, but no `Lens` type: one change of a file must also go into the history, move the caret and keep the marks of the editor.
 
-- A write of `0.25` changes only that piece.
-- An argument that is not a literal, such as `2 * h`, shows as its text and is edited as text.
-- The lens must not write when the value is the same. Otherwise `0.50` becomes `0.5`, and an identity write changes the file, which breaks the law.
+- A change replaces only the bytes of that value.
+- A value with the same number is not written. Otherwise `0.50` becomes `0.5`, and the file changes without a change of the level.
+- A number that the author types is written as typed: `1.50` stays `1.50`. A number of a drag has the digits of its step.
+- An argument that is not a literal, such as `2 * h`, shows as its text with its line, and is edited in the editor.
 
-So a slider bound to `&arm.luff` moves the running rig, and the same slider bound to the text lens changes the declared default. The IDE shows both and makes clear which one it writes.
+A slider bound to `&arm.luff` moves the running rig. The inspector changes the declared default. The IDE has only the second one, because it has no connection to the running game (section 6.6).
 
 ### 4.4 Where lenses do not fit
 
@@ -670,12 +671,14 @@ A wrong indentation can give a valid file with another meaning. If the boom of t
 
 | Expression | In the IDE |
 |---|---|
-| A literal argument, record field or tag | A typed control. A drag in the world panel writes the number |
-| `&path` | A field picker, and a live control while the game runs |
-| `&trolley`, or the name of a definition | A link to the item or the definition. An edit there changes every use, and the IDE shows how many |
-| A computed value (`-10 + 4 * i`) | The evaluated value, read-only, and the text of the expression in an editable field |
-| An item made by a loop | All its copies are marked in the world panel. A drag offers two actions: edit the loop, or replace the loop with its items as literal lines |
-| An item made inside a helper (`Props.any(i)`) | The call with its arguments, and a link to the function. The items inside are read-only |
+| A literal number, argument or record field | An input, and a drag on its name. A drag in the world panel writes the numbers of `.at` and `.turn` |
+| A color, a number with 8 hex digits | A color picker. The transparency stays |
+| A tag with no payload | A list of the tags of its type, for `Bool`, the axis of `.turn`, the kind of a body, and a type in the same file. Another tag is shown as code, because the IDE does not have the types of the game |
+| `&path` | Its text and its line. A field picker, and a live control while the game runs, come later |
+| `&trolley`, or the name of a definition | Its text and its line. A link to the definition, with the number of uses, comes later |
+| A computed value (`-10 + 4 * i`) | The text of the expression, read-only, and its line. A click goes there. The evaluated value comes later |
+| An item made by a loop | All its copies are marked in the world panel, the handles are gray, and a sentence names the line to change. The inspector changes the numbers of the line, for all copies at once |
+| An item made inside a helper (`Props.any(i)`) | The call with its arguments, which can be edited. The items inside have gray handles, and the sentence names the line |
 | `if` and `match` | Both branches in the outline. The branch not taken is grey |
 
 The rule is that the IDE changes only literal text it can point to. For all else it shows the text. It never writes an override beside the expression, because then the file has two answers for one value.
@@ -705,7 +708,7 @@ The lowering copies each expression and changes only the `&` references in it. I
 
 ## 6. The IDE on Boink DVUI
 
-Version 1 has three panels: a code editor, the world of the game, and a preview of assets. An outline and a list of problems come almost free from the reader. The inspector and play inside the world panel come after version 1. In version 1 the game runs under `boink dev` in its own window. The IDE starts and stops it.
+Version 1 has three panels: a code editor, the world of the game, and a preview of assets. An outline and a list of problems come almost free from the reader. The inspector was added after it. Play inside the world panel comes later. In version 1 the game runs under `boink dev` in its own window. The IDE starts and stops it.
 
 ### 6.1 Processes
 
@@ -729,6 +732,14 @@ A DVUI canvas with a `gpu` name can show anything that the IDE's own process dra
 |---|---|---|---|
 | Edit (version 1) | The evaluated level or rig: poses, shapes, looks, selection, handles | An evaluation program prints the rows of the level as bytes, with the codec that Roc derives and the package `save` uses. The IDE checks them with `Level.of_rows` and draws them with `Stage`, `Models` and `Gizmo`. A click becomes a ray with `Camera.unproject`. `phys-cpu` in the IDE can also let the bodies fall | `rocl eval` prints the rows. The kind of the game needs a codec: `encoder_for : _` and `parser_for : _` |
 | Play (later) | The running game with its rules, shaders and input | The game runs as a child with no window and draws into a texture (`target: Image(..)` in its `Stage.Config`), then sends frames. The IDE puts each frame into the canvas and sends keys and pointer back | Host work (P5). A headless DVUI tool already runs the GPU kinds, the frame loop and a read-back of the picture |
+
+As built, edit mode works so:
+
+- The IDE writes the texts of the editor and a small app to `.boink/world` of the game and runs it with `roc`, 100 ms after the last edit. The packages come from the header of the game's `app.roc`, and `save` must be one of them.
+- The IDE has no code of the game, so a `Kind` needs no codec and has no look of its own. A thing shows its `Look`, else the shape of its body in a color of its kind, else a dot with an arrow and a name.
+- Between two runs, the panel moves the things itself: it compares the numbers of the text with those of the last run. An undo and a typed number move things at once.
+- With an error, the last good world stays. A sentence names the line, and a click goes there.
+- The inspector is below the world: a row for each call of the selected item, with its values as fields (section 5.3).
 
 Edit mode does not run the game's own render code. It shows engine items with engine looks. A custom shader shows in the asset preview and in the window of the game.
 
@@ -784,14 +795,22 @@ Boink DVUI already has: several windows, `split`, `tabs`, `tree_view`, `table`, 
 
 `roc check` of a level with 48 bodies takes 26 to 28 ms after one changed number, with evaluation of the constants. A file with 2,000 things and 2,000 looks takes about 0.35 s. The evaluation program must also be linked and must print its result. That time was not measured.
 
-During a drag the world panel moves the item itself, and the IDE writes the number on release.
+During a drag the world panel moves the item itself and writes the numbers into the text of the editor at each move, as one step of the history. The file changes at the save.
+
+With 1,000 lines in the level, a frame of a drag took at most 31 ms in 3 runs on a desktop GPU, with a median of 16.6 ms. A frame of a camera flight takes 2.5 ms of processor time, as with a short level.
 
 | Step | What happens in the running game | State |
 |---|---|---|
 | 1 | A changed `.rocl` file changes Roc code, so `boink dev` builds and restarts the app. A game with `Kit` starts again, because `Kit` has no codec for the model | Exists |
 | 1a | A changed model, image or sound in `art/` loads in the running game with no Roc build | Exists on the web |
-| 2 | In development the game reads the evaluated rows from a file and watches it. A changed number then needs no build. Release builds use the constant | New. `Level.of_rows` takes the rows and checks them. The write of the file and the watch are missing |
+| 2 | In development the game reads the evaluated rows from a file and watches it. A changed number then needs no build. Release builds use the constant | Exists on the web: `boink dev` with `live` in the `Kit.Spec`. On the desktop each change is a build |
+| 2a | A change in the IDE shows in the running game before the save | New, see below |
 | 3 | The IDE writes `&path` values into the running game | New. It needs a small debug connection, which P5 can carry |
+
+Step 2 reads the disk, so a change of the inspector shows in the game after Ctrl+S, 0.13 to 0.56 s later. That is fast enough for the end of a drag, but not for each move of it. Step 2a needs two things in `boink dev`, and nothing in the game:
+
+1. A way to give the text of a file in place of the disk: an option of `boink emit --live`, or a message to the dev server.
+2. A rule for a file that is closed without a save: the IDE sends the saved text again.
 
 ## 7. Limits of the engine and the hosts
 
@@ -832,7 +851,7 @@ A Roc plugin in the roc-boink repository claims `.rocl`. It holds the package `r
 | M4 | IDE version 1: code editor, world panel in edit mode with selection and a move handle, asset preview, outline, problems, one undo history. The game plays in its own window | An edit in the text moves the item in the world panel. A drag of the item changes its numbers in the file and no other byte. A broken file keeps the outline and the last good world. An image, a model, a material and a prefab show in the preview |
 | M5 | After version 1: play mode in the world panel. First a spike that sends frames of a headless game to a canvas, then P5 | The spike gives the delay and the copy time per frame. `prophunt3d` is played inside the IDE. A crash of the game leaves the IDE open |
 | M6 | Rig types and the pose pass with no allocation in the frame | Done: `examples/crane` of rocconstein |
-| M7 | Inspector, more handles. Hot reload step 2 | A slider changes one number in the file and no other byte. A moved wall shows in the running game with no build |
+| M7 | Inspector, more handles. Hot reload step 2 | The inspector, the handles to turn and to move on the ground, and step 2 on the web are done: a field changes one number in the file and no other byte, and a moved wall shows in the running game with no build. Step 2 on the desktop and step 2a are open |
 | M8 | Sound buses, materials, tracks. Then importers | One example uses each. Buses: done, but no game has its own yet |
 
 ## 10. Risks and open measurements
