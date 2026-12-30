@@ -9,7 +9,7 @@ const report_every_ns = 2 * std.time.ns_per_s;
 /// Two seconds at 120 Hz, with room for lists of arrival turns.
 const max_samples = 512;
 const max_passes = 16;
-const pass_row = @intFromEnum(Part.pass);
+const pass_row = @backingInt(Part.pass);
 
 /// The samples of one part since the last line, in us.
 const Samples = struct {
@@ -46,7 +46,7 @@ pub const Report = struct {
     submit_ns: u64 = 0,
 
     pub fn add(r: *Report, part: Part, index: u32, ns: u64) void {
-        if (index < max_passes) r.rows[@intFromEnum(part) + index].add(ns);
+        if (index < max_passes) r.rows[@backingInt(part) + index].add(ns);
     }
 
     pub fn end(r: *Report, part: Part, ns: u64) void {
@@ -79,9 +79,9 @@ pub const Report = struct {
     }
 
     fn write(r: *Report, w: *std.Io.Writer, span_ns: u64) !void {
-        const turns: f64 = @floatFromInt(r.rows[@intFromEnum(Part.turn)].len);
+        const turns: f64 = @floatFromInt(r.rows[@backingInt(Part.turn)].len);
         try w.print("{d:.1} turns/s, skipped {d}", .{ turns * std.time.ns_per_s / @as(f64, @floatFromInt(span_ns)), r.skipped });
-        for (r.rows[0..pass_row], 0..) |*s, i| try s.write(w, @tagName(@as(Part, @enumFromInt(i))));
+        for (r.rows[0..pass_row], 0..) |*s, i| try s.write(w, @tagName(@as(Part, @fromBackingInt(@intCast(i)))));
         for (r.rows[pass_row..], r.passes, 0..) |*s, p, i| {
             var name: [64]u8 = undefined;
             const text = if (p.width == 0)
@@ -179,5 +179,5 @@ test "more samples or passes than there is room for are left out" {
     var r: Report = .{};
     for (0..max_samples + 9) |_| r.add(.gpu, 0, std.math.maxInt(u64));
     r.add(.pass, max_passes, 1);
-    try std.testing.expectEqual(max_samples, r.rows[@intFromEnum(Part.gpu)].len);
+    try std.testing.expectEqual(max_samples, r.rows[@backingInt(Part.gpu)].len);
 }

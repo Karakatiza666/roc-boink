@@ -5402,7 +5402,7 @@ fn monoNs() u64 {
         return @truncate(q);
     }
     var t: std.c.timespec = undefined;
-    _ = posix.clock_gettime(@intCast(@intFromEnum(std.c.CLOCK.MONOTONIC)), &t);
+    _ = posix.clock_gettime(@intCast(@backingInt(std.c.CLOCK.MONOTONIC)), &t);
     return @as(u64, @intCast(t.sec)) * std.time.ns_per_s + @as(u64, @intCast(t.nsec));
 }
 
