@@ -1190,6 +1190,8 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
     spec.has_side_effects = true;
     spec.stdio = .inherit;
     if (boink_step) |s| spec.step.dependOn(s);
+    // An example with a Build.roc (voice_memo) builds through the plugin runner.
+    spec.step.dependOn(&b.top_level_steps.get("plugin-host").?.step);
     b.step("macos-linux-spec", "Run the specs of examples/macos/*/specs on the macOS platform's Linux test host (spec mode) and compare their verdict lines with the .verdict goldens").dependOn(&spec.step);
 }
 

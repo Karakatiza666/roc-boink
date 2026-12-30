@@ -4,6 +4,9 @@
 
 - `reorder` on a `<list>` lets the user drag rows to another place in the list. `onreorder` gets an `Input.Reorder`, `{ from, to }`: the places dragged (the selected rows when the drag begins on one of them) and the place before which they go. `Input.apply_reorder` gives the new list. Spec step `(host drag-row "#ID" PLACE GAP)`. Example: `examples/macos/table` (specs/reorder.scm). [Lazy lists](site/content/macos/lazy-lists.md#drag-reorder).
 
+### Print and PDF
+
+- New `core.Print`: `Print.page!` opens the print panel and `Print.pdf!` makes the PDF of an element by its `id`. macOS does both, the web does `page!` (`window.print()`), the other platforms answer `NotHere`. An app with `grants` needs `Grant.print`. Example: `examples/macos/invoice`. [The system](site/content/boink/system.md).
 ### macOS: list selection and activate
 
 - `selection={Mac.Selection}` on a `<list>` (`NoSelection`, `Single`, `Multiple`) and `selected={Bool}` on a `<row>`: the app owns the selection, and the host changes the table's selection only where a row's `selected` differs. `onselectionchange` on the list gets `Input.Places`, the places of all selected rows in order (rows of a lazy list that are not mounted too; `Lazy.pick` gives the items). `onactivate` on a row: a double click, or Return on the selected rows. Spec steps `dblclick` on a row, `click` with `:mods "Shift"` and `:mods "Primary"` on a row, and `(host select-rows "#ID" PLACE ...)`. Example: `examples/macos/table` (specs/select.scm). [Lazy lists](site/content/macos/lazy-lists.md#selection).

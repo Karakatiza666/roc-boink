@@ -2241,6 +2241,8 @@ fn callInner(kind: u32, num: u64, a: *Args) Answer {
         // 138 `Gpu.wait!` of a list that `Gpu.send!` (136 with `num` 1 to 4) sent.
         138 => return if (gpuMutant("dvui-gpu-no-wait")) answer(3, 0, "not on dvui", "") else gpuCall(i, kind, num, a),
         139, 143...149, 153...159 => return answer(3, 0, "not on dvui", ""),
+        // Core `Print`.
+        186, 187 => return answer(3, 0, "print: not on DVUI", ""),
         else => {
             note("t{d} kind {d}: unknown", .{ i.serial, kind });
             return answer(0, 0, "unknown host operation", "");

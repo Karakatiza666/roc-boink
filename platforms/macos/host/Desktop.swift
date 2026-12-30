@@ -1,8 +1,8 @@
-// The desktop around the app (design 0010, `Io` kinds 45, 180 to 185 and 188): open a URL or a
+// The desktop around the app (design 0010, `Io` kinds 45 and 180 to 188): open a URL or a
 // file in its default app (core `Os.open!`), the notifications (core `Notify`, Notify.swift),
 // reveal in Finder, Quick Look and open of a file handle (core `Files`; the engine sends the
-// path), and announcements to VoiceOver (core `Os.announce!`, and a `<text aria-live>` whose
-// text changes, Views.swift).
+// path), the print panel and PDF of core `Print` (Print.swift), and announcements to VoiceOver
+// (core `Os.announce!`, and a `<text aria-live>` whose text changes, Views.swift).
 // The engine calls this on the main thread, on the main stack. A test build's engine records
 // the requests instead, and calls this only for a notification question that a spec holds open
 // (`host-answer "notify-permission" "ask"`).
@@ -20,7 +20,7 @@ var heldQuestions: [UInt32] = []
 #endif
 
 /// Perform desktop request `kind` with `text`: the status of the answer (200 done, 4 the file
-/// is not there, 6 failed, 3 an unknown kind), or 0 and the answer of call `id` later (`boink_engine_desktop_done`).
+/// or the element is not there, 6 failed, 3 an unknown kind), or 0 and the answer of call `id` later (`boink_engine_desktop_done`).
 @_cdecl("boink_host_desktop")
 public func boinkHostDesktop(_ id: UInt32, _ kind: UInt32, _ text: UnsafePointer<UInt8>?, _ len: Int) -> UInt32 {
     let target = String(decoding: UnsafeBufferPointer(start: text, count: text == nil ? 0 : len), as: UTF8.self)
@@ -34,6 +34,8 @@ public func boinkHostDesktop(_ id: UInt32, _ kind: UInt32, _ text: UnsafePointer
         return performNotification(id, kind, target)
         #endif
     case 183...185: return showFile(kind, URL(fileURLWithPath: target))
+    case 186: return printWindow(id)
+    case 187: return pdfOfElement(id, target)
     case 188:
         // `MODE\0TEXT`; the engine's test build records these itself.
         let parts = target.split(separator: "\u{0}", maxSplits: 1, omittingEmptySubsequences: false)
