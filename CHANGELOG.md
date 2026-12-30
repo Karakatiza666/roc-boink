@@ -10,6 +10,7 @@
 ### Core API: Files
 
 - New core `Files`: folders (`pick_folder!`, `list!`, `file_in!`, `folder_in!`, `write_in!`, `delete_in!`, `make_folder_in!`), access over launches (`remember!`, `recall!`, `forget!`), app files (`make!`), `reveal!`, `preview!` and `open!` (kinds 183 to 185 and 190 to 198), and the data of a paste (`Files.pasted`). A path that could leave its folder is `Denied`. Every host answers `NotHere` until its engine has these calls (later steps). [Folders and files](site/content/boink/files.md).
+- macOS: folders (also with no symbolic link that leads out), `remember!`, `recall!`, `forget!` and `make!` work, with a security-scoped bookmark for each token. `reveal!`, `preview!` and `open!` answer `NotHere` for now. New example `examples/macos/photo_folder`.
 
 ### Core API: grants
 

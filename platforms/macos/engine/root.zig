@@ -32,6 +32,7 @@ const abi = @import("roc_platform_abi.zig");
 const adapter = @import("adapter.zig");
 const ops = @import("ops.zig");
 const tasks = @import("tasks.zig");
+const svc_folders = @import("svc_folders.zig");
 const spec_host = @import("spec_host.zig");
 const nav = @import("nav.zig");
 const Store = @import("store");
@@ -656,6 +657,12 @@ export fn boink_engine_save_done(id: u32, status: u16, where_ptr: ?[*]const u8, 
 /// run before it returns.
 export fn boink_engine_clipboard_done(id: u32, status: u16, text_ptr: ?[*]const u8, text_len: usize) callconv(.c) void {
     tasks.clipboardDone(id, status, bytes(text_ptr, text_len));
+}
+
+/// The later answer of folder call `id` of `boink_host_folder` (main thread): 200 (`text` the
+/// folder's path), 7 the user dismissed the panel, 6 failed (`text` why).
+export fn boink_engine_folder_done(id: u32, status: u16, text_ptr: ?[*]const u8, text_len: usize) callconv(.c) void {
+    svc_folders.hostDone(id, status, bytes(text_ptr, text_len));
 }
 
 /// `Host.dev!`: the app is a dev build (`boink dev`); dev mode turns on when

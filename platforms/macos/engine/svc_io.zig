@@ -234,6 +234,17 @@ pub fn diskFile(buf: []u8, name: []const u8, bytes: []const u8) ?[]const u8 {
     };
 }
 
+// ---------------------------------------------------------------- folders (kinds 190 to 198)
+
+/// One operation of `hostlib/io/folder.zig` in the folder `root` (`svc_folders.zig`).
+pub fn folder(i: *tasks.Info, op: hostio.folder.Op, root: []const u8, rel: []const u8, body: []const u8) Answer {
+    if (i.canceled) return answer(2, 0, "");
+    const j = newJob(.folder, root, body, 0);
+    j.folder_op = op;
+    if (rel.len > 0) j.src = gpa.dupeSentinel(u8, rel, 0) catch oom();
+    return runWait(i, j);
+}
+
 // ---------------------------------------------------------------- child processes (kinds 50 to 56)
 
 /// The `\0`-separated `cwd\0program\0arg...` of kinds 50 and 51, as owned argv (empty: no program).

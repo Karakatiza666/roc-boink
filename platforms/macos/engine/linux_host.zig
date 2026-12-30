@@ -249,6 +249,37 @@ export fn boink_host_clipboard(_: u32, op: u32, text: [*]const u8, text_len: usi
     return 200;
 }
 
+/// Folder panels and bookmarks (kinds 190 and 195 to 197): no panel here, and a folder's
+/// bookmark is its path. The tokens stay until `forget!`, also over a `reload`.
+var BOOKMARKS: std.ArrayList([]const u8) = .empty;
+var BOOKMARK_ANSWER: std.ArrayList(u8) = .empty;
+
+export fn boink_host_folder(_: u32, op: u32, text_ptr: [*]const u8, text_len: usize, out: *?[*]const u8, out_len: *usize) u32 {
+    // A spec picks in the engine (`host-answer "pick-folder"`); without a spec the user
+    // dismisses the panel.
+    if (op == 190) return 7;
+    const text = text_ptr[0..text_len];
+    const known: ?usize = for (BOOKMARKS.items, 0..) |path, n| {
+        if (std.mem.eql(u8, path, text)) break n;
+    } else null;
+    BOOKMARK_ANSWER.clearRetainingCapacity();
+    switch (op) {
+        195 => {
+            if (known == null) BOOKMARKS.append(gpa, gpa.dupe(u8, text) catch oom()) catch oom();
+            BOOKMARK_ANSWER.appendSlice(gpa, text) catch oom();
+        },
+        196 => {
+            if (known == null) return 7;
+            BOOKMARK_ANSWER.print(gpa, "0\t{s}", .{text}) catch oom();
+        },
+        197 => if (known) |n| gpa.free(BOOKMARKS.swapRemove(n)),
+        else => return 3,
+    }
+    out.* = BOOKMARK_ANSWER.items.ptr;
+    out_len.* = BOOKMARK_ANSWER.items.len;
+    return 200;
+}
+
 /// The files of the spec's setup (`file NAME TYPE TEXT`), which `files` and `drop` pick.
 const SetupFile = struct { name: []const u8, mime: []const u8, text: []const u8 };
 var SETUP_FILES: std.ArrayList(SetupFile) = .empty;
