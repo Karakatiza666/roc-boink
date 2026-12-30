@@ -31,6 +31,7 @@ The features of Boink beyond the first app, one section each: shared state, task
 - [A tree that changes](#a-tree-that-changes)
 - [Component children: slots](#component-children-slots)
 - [JavaScript components](#javascript-components)
+- [Share components in a package](#share-components-in-a-package)
 - [A view built from data: `{@render e}`](#a-view-built-from-data-render-e)
 - [Share, copy, haptics and the app state on a phone](#share-copy-haptics-and-the-app-state-on-a-phone)
 - [Launch screen and icon of a phone app](#launch-screen-and-icon-of-a-phone-app)
@@ -2953,6 +2954,42 @@ export default (node, { data }) => {
 | JS TAG (console) | Nothing defines the element that the file names, 5 seconds after the page has loaded |
 | JS EVENT, JS PROP | An `on<event>` on a function component. A prop that is no field name, or a name that is there two times |
 | JS UNUSED (warning) | An `import` whose tag the file does not use |
+
+## Share components in a package
+
+A Roc package can hold `.boink` templates. boink compiles them for the app's target at each build. One package serves every platform.
+
+```
+charts/
+  main.roc          package [Chart] { core: "<roc-boink-core URL>", html: "<roc-boink-html URL>" }
+  Chart.boink       a component
+  Chart.roc         empty, for `roc bundle` only
+  package.toml      optional: boink = "0.0.10"
+```
+
+The app names the package in its header, and a script imports the module:
+
+```roc
+charts: "https://example.com/charts/1.2.0/HASH.tar.zst",   # or "../charts/main.roc"
+```
+
+```html
+<script lang="roc">
+import charts.Chart
+</script>
+
+<Chart title="Sales" />
+```
+
+| Rule | Detail |
+|---|---|
+| Files | All in the root of the package, beside `main.roc` |
+| Where boink copies it | `.boink/<app>/pkg/<key>/`. `<key>` is the name in the header |
+| URL package | boink reads it from roc's package cache. When it is not there, boink runs `roc deps` |
+| `roc bundle` | It needs a file for each exposed module. Add an empty `Chart.roc` (`Chart :: [].{}`) beside `Chart.boink`. boink replaces it with the compiled template |
+| Core | The package and the app must name the same `core`. Else the build stops with CORE MISMATCH |
+| Newer boink | With `boink = "<version>"` in `package.toml`, an older boink warns PACKAGE BOINK |
+| JavaScript components | A component file of a package does not work yet (JS PACKAGE) |
 
 ## A view built from data (`{@render e}`)
 

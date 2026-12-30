@@ -9,6 +9,11 @@
 ### Added
 
 - `html` package: the module `Ssr` for server-side rendering, with `Ssr.fits`, `page`, `csp`, `decode_path`, `decode_query`, `check_size`, `flags_limit`, `script_json` and `escape_text`. `examples/ssr` uses it; its `Shell.roc` and `Percent.roc` are removed. [RECIPES](docs/RECIPES.md#ssr-the-module).
+### Added
+
+- A URL package can hold `.boink` templates. boink reads it from roc's package cache and compiles the templates for the app's target, as for a local package. [GUIDE](docs/GUIDE.md#share-components-in-a-package).
+- The error CORE MISMATCH: a package with templates names another `core` than the app.
+- The warning PACKAGE BOINK: a package's `package.toml` asks for a later boink (`boink = "<version>"`).
 
 ### Fixed
 
