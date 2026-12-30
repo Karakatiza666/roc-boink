@@ -1,4 +1,4 @@
-// From roc-native-macos 0039172807d0a6090f0700bc33fef636cc09b59d, UPL 1.0 (see platforms/macos/LICENSE-UPL)
+// From roc-native-macos 0039172ee21a3c4ba0ce8ea326a69dbc15502186, UPL 1.0 (see platforms/macos/LICENSE-UPL)
 // The standard menu bar: the App, File, Edit, View, Go, Window and Help menus, which every
 // app has. An item with a nil target sends its action down the responder chain, and AppKit
 // enables it when something there takes the action: the focused text field for the Edit
