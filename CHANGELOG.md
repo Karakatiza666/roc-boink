@@ -1,5 +1,9 @@
 ## Unreleased
 
+### Added
+
+- `boink dev` runs the app's own server: the `server` of `Build.roc`. boink builds it, starts it on a free port with `HOST`, `PORT`, `BOINK_WWW`, `BOINK_DEV` and the `.env` pairs, waits until it accepts connections and sends requests to it. A change builds the server again and starts it; its output comes with the prefix `server:`. Markup swap and model keep stay. [GUIDE](docs/GUIDE.md#run-a-full-stack-app-in-dev-mode).
+
 ### Core API: clipboard, camera and microphone, random bytes, digests
 
 - New core modules `Clipboard` (`text!`, `set_text!`, `copy!`, `paste!`), `Media` (streams, recordings, photos, waveforms, sounds, permissions, devices) and `Hmac` (`sign!`, `same`), one API for all platforms. A host that cannot do a call answers with a reason. [Clipboard](site/content/boink/clipboard.md), [Media](site/content/boink/media.md).

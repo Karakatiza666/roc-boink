@@ -36,6 +36,7 @@ The features of Boink beyond the first app, one section each: shared state, task
 - [Share, copy, haptics and the app state on a phone](#share-copy-haptics-and-the-app-state-on-a-phone)
 - [Launch screen and icon of a phone app](#launch-screen-and-icon-of-a-phone-app)
 - [Run a web app in dev mode](#run-a-web-app-in-dev-mode)
+- [Run a full-stack app in dev mode](#run-a-full-stack-app-in-dev-mode)
 - [Run a DVUI app in dev mode](#run-a-dvui-app-in-dev-mode)
 - [Run a phone app in dev mode](#run-a-phone-app-in-dev-mode)
 - [A macOS app bundle](#a-macos-app-bundle)
@@ -3164,7 +3165,53 @@ Files in `www/` and `app.wasm` answer one byte range (`Range: bytes=...`, status
 
 boink's dev server sends no `Cross-Origin-Opener-Policy` and no `Cross-Origin-Embedder-Policy` header. No file of the web platform uses `SharedArrayBuffer`, so the page does not need cross-origin isolation. The `Cross-Origin-Embedder-Policy` header would also block cross-origin images and fonts that the page loads. An app that needs `SharedArrayBuffer` needs these headers, and the dev server does not add them.
 
-`--server=PATH` is gone. `boink dev` exits with code 2 and a message when it is given. The 0.0.9 web bundle has no `dev.mjs`, so use boink 0.0.9 with the 0.0.9 bundles.
+`--server=PATH` is gone. `boink dev` exits with code 2 and a message when it is given. The 0.0.9 web bundle has no `dev.mjs`, so use boink 0.0.9 with the 0.0.9 bundles. To run the app's own server, name it in `Build.roc` ([Run a full-stack app in dev mode](#run-a-full-stack-app-in-dev-mode)).
+
+## Run a full-stack app in dev mode
+
+An app can have its own server program: a Roc app file in the app directory, on any platform (basic-webserver, basic-cli or your own). Name it in `Build.roc` with the field `server` ([The server and the apps of a project](#the-server-and-the-apps-of-a-project)):
+
+```roc
+build : Build
+build = Build.{
+	server: Server.roc("server.roc").answers(Paths(["/api"])).env([("GREETS_DB", "greets.db")]),
+}
+```
+
+`boink dev` then builds the server with `boink build`, starts it and sends requests to it. boink's dev server stays in front, on the same port as before:
+
+| Request | `answers(All)` (the default) | `answers(Paths([...]))` |
+|---|---|---|
+| `/__boink/*` (events, the dev client) | boink | boink |
+| `<base>/_boink/*` (runtime, boot, wasm) | boink, from the dev build | boink |
+| A path under one of the prefixes | the server | the server |
+| Any other path | the server | boink, as without a server |
+
+The server gets these environment variables, and no others:
+
+| Variable | Value |
+|---|---|
+| `PATH`, `HOME`, `TMPDIR` | boink's own |
+| `HOST` | `127.0.0.1` |
+| `PORT` | a free port that the system gives. Listen on it: the dev server sends requests there |
+| `BOINK_WWW` | the dev site, `<app dir>/.boink/<app>/web/site`: the shell `index.html` and `_boink/` |
+| `BOINK_DEV` | `1` |
+| The pairs of `.env` | as `Build.roc` gives them. A name that is empty or has `=` stops the start of the server with a message |
+
+The server runs in the app directory. A file that it writes in the app directory itself, in `routes/` or in `www/` is a change that starts a new build. Put its data (a database, uploads) in another subdirectory or outside the app directory. Each line that it writes to stdout or stderr comes to the terminal of `boink dev` with the prefix `server: `.
+
+| What you do | What happens |
+|---|---|
+| Change the markup | The page gets the new markup with no build, as without a server. boink builds the server again and starts the new one, and the page does not load again |
+| Change code that the client and the server use | boink builds both. The page loads again when the new server accepts connections |
+| Change a file that only the server uses (`server.roc`, its modules) | boink builds the server again and starts it. The page loads again, and the model is kept |
+| Change a file in `www/` | With `answers(All)` the server starts again, because it reads the shell at its start. Then the page loads again |
+| Make an error in the server | The panel over the page shows the report, which starts with `server:`. The last good server runs on |
+| The server stops by itself | boink prints the exit code and the last 40 lines of the server. The panel shows "the server stopped". The next change starts the server again |
+
+One round of a change: build the client, build the server, stop the old server (SIGTERM, then SIGKILL after 3 s), start the new one, wait until its port accepts a connection (at most 30 s), then load the page again. The builds run one after the other. While the server stops or starts, a request to it waits for at most 20 s; then it gets a page that loads again when the server is ready.
+
+An HTML answer of the server gets the dev client before `</head>`. A compressed HTML answer gets no dev client: do not compress when `BOINK_DEV` is set. When `boink dev` ends, it stops the server.
 
 ## Run a DVUI app in dev mode
 
@@ -3567,7 +3614,7 @@ An output path outside the app directory, the app directory itself, or inside `.
 
 ### The server and the apps of a project
 
-`Build.roc` can name a server program of the app (`server`, the module `plugin.Server`) and the app files of a project of many apps (`apps`). This boink reads and checks the two fields only: no command starts or builds the server, and no command builds the apps as one site.
+`Build.roc` can name a server program of the app (`server`, the module `plugin.Server`) and the app files of a project of many apps (`apps`). `boink dev` builds and runs the server ([Run a full-stack app in dev mode](#run-a-full-stack-app-in-dev-mode)). No command builds the apps as one site yet.
 
 ```roc
 build : Build

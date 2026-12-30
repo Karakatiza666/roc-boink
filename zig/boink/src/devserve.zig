@@ -125,6 +125,8 @@ pub const Server = struct {
     mutex: Io.Mutex = .init,
     changed: Io.Condition = .init,
     dir: ?[]const u8,
+    /// The app server, as `Options.upstream` or the last `setAnswers` gives it.
+    upstream: ?Upstream,
     /// The port of the app server; null while it starts or restarts (a proxied request waits).
     upstream_port: ?u16 = null,
     state: State = .{},
@@ -136,7 +138,7 @@ pub const Server = struct {
     pub fn start(gpa: std.mem.Allocator, io: Io, opts: Options) !*Server {
         const s = try gpa.create(Server);
         errdefer gpa.destroy(s);
-        s.* = .{ .gpa = gpa, .io = io, .opts = opts, .listener = try listen(io, opts.port), .dir = opts.dir };
+        s.* = .{ .gpa = gpa, .io = io, .opts = opts, .listener = try listen(io, opts.port), .dir = opts.dir, .upstream = opts.upstream };
         errdefer s.listener.deinit(io);
         try s.group.concurrent(io, accept, .{s});
         return s;
@@ -179,6 +181,14 @@ pub const Server = struct {
         gpa.free(s.state.nokeep);
         if (s.state.specs) |x| gpa.free(x.data);
         gpa.destroy(s);
+    }
+
+    /// The paths of the app server from now on; null: there is none (`boink dev` reads `Build.roc`
+    /// again after a change). The prefixes must live as long as the server.
+    pub fn setAnswers(s: *Server, upstream: ?Upstream) void {
+        s.mutex.lockUncancelable(s.io);
+        defer s.mutex.unlock(s.io);
+        s.upstream = upstream;
     }
 
     /// The app server listens on `port`, or null: it stops or restarts. A port also tells the pages
@@ -380,7 +390,12 @@ const Exchange = struct {
         const get = head.method == .GET or head.method == .HEAD;
         if (get and eql(url, "/__boink/events")) return x.events();
         if (head.method == .POST and eql(url, "/__boink/keep")) return x.keep();
-        if (x.s.opts.upstream) |up| if (try forUpstream(x, url, up.answers)) return proxy(x, up.hold_ms);
+        const upstream = blk: {
+            x.s.mutex.lockUncancelable(x.s.io);
+            defer x.s.mutex.unlock(x.s.io);
+            break :blk x.s.upstream;
+        };
+        if (upstream) |up| if (try forUpstream(x, url, up.answers)) return proxy(x, up.hold_ms);
         if (!get) return x.notFound();
         const dir = blk: {
             x.s.mutex.lockUncancelable(x.s.io);

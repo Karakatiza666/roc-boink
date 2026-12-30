@@ -4522,6 +4522,7 @@ test {
     _ = @import("pkgfile.zig");
     _ = npmm;
     _ = @import("project.zig");
+    _ = @import("appserver.zig");
     _ = sortm;
     _ = @import("macosgpu.zig");
     _ = @import("dvuigpu.zig");
