@@ -248,6 +248,10 @@ extension Host {
             let box = ListBox(host: self)
             box.setContentHuggingPriority(.init(1), for: .vertical)
             view = box
+        case "ui-outline":
+            let box = OutlineBox(host: self)  // Outline.swift
+            box.setContentHuggingPriority(.init(1), for: .vertical)
+            view = box
         case "ui-text":
             let label = Label(labelWithString: "")
             setOverflow(label, "truncate-tail")  // upstream's default, which a template that omits `overflow` relies on
@@ -617,6 +621,8 @@ extension Host {
             scroll.documentView?.setAccessibilityLabel(Host.accessibleName(value))
         case (let list as ListBox, "aria-label"):
             list.table.setAccessibilityLabel(Host.accessibleName(value))
+        case (let outline as OutlineBox, "aria-label"):
+            outline.table.setAccessibilityLabel(Host.accessibleName(value))
         // A named stack is a group to VoiceOver ("Size, group"), as the radios of a choice.
         case (let stack as Stack, "aria-label"):
             let label = Host.accessibleName(value)
@@ -1241,6 +1247,8 @@ extension Host {
         case let box as ScrollBox:
             arrange(box.stack, owner, fillAll: true)
         case let box as ListBox:
+            box.finish(owner)
+        case let box as OutlineBox:
             box.finish(owner)
         case let surface as Surface:
             surface.hold(childViews(owner).first)

@@ -88,6 +88,9 @@ extension StepRun {
         case "table", "grid": return ["list"]
         case "row": return ["row"]
         case "columnheader": return ["column"]
+        // MC-S21: an outline is a tree, its rows are its items.
+        case "tree": return ["outline"]
+        case "treeitem": return ["row"]
         case "window": return ["window"]
         case "dialog": return ["dialog"]
         case "sheet": return ["sheet"]
@@ -218,6 +221,8 @@ extension StepRun {
             return StepRun.tag(n) == l.arg
         case .role:
             guard let tags = StepRun.roleTags(l.name), tags.contains(StepRun.tag(n)) else { return false }
+            // A tree's item is a row of an outline (MC-S21), not of a list.
+            if l.name == "treeitem", n.parent?.name != Host.outlineName { return false }
             if StepRun.axTags.contains(StepRun.tag(n)) {
                 // The element's AX role and name, not the node's.
                 guard let e = axElement(n) else { return false }
@@ -901,11 +906,12 @@ extension StepRun {
                 RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
                 return
             }
-            // Return at the list of the last row click (MC-S19): the table's key, after the
-            // shortcuts, while no text has the focus.
-            if word == "return", let box = lastList, box.window != nil, !(host.window.firstResponder is NSText) {
+            // Return at the list or outline of the last row click (MC-S19), and Right and Left at
+            // an outline (MC-S21): the table's key, after the shortcuts, while no text has the focus.
+            let tableKey = word == "return" || ((word == "right" || word == "left") && lastTable is OutlineTable)
+            if tableKey, let table = lastTable, table.window != nil, !(host.window.firstResponder is NSText) {
                 if !host.hearKey(word, isRepeat: false), let event = StepRun.keyEvent(word, windowNumber: host.window.windowNumber) {
-                    box.table.keyDown(with: event)
+                    table.keyDown(with: event)
                 }
                 RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
                 return
@@ -1126,20 +1132,26 @@ extension StepRun {
                 _ = label.begin()
                 break
             }
-            if verb == "click", Host.isColumn(n), let box = n.parent?.view as? ListBox {
+            if verb == "click", Host.isColumn(n), n.parent?.view is ListBox || n.parent?.view is OutlineBox {
                 // A click on a column's header (MC-S18): the table's sort changes as AppKit
-                // changes it, and the list hears `sort`.
+                // changes it, and the list or outline hears `sort`.
                 guard args.isEmpty else { throw Stop.bad }
-                box.pressColumn(n)
+                (n.parent?.view as? ListBox)?.pressColumn(n)
+                (n.parent?.view as? OutlineBox)?.pressColumn(n)
                 break
             }
-            if verb == "click", n.name == Host.elementName("row"), let box = n.parent?.view as? ListBox {
+            if verb == "click", n.name == Host.elementName("row"), n.parent?.view is ListBox || n.parent?.view is OutlineBox {
                 // A click on a table row selects it, as the user does: the table's selection;
                 // `:mods "Shift"` extends it from the last click, `:mods "Primary"` toggles the row.
                 let (i, _, _) = try pointerOptions(args, at: n)
                 guard i.mods & ~3 == 0 else { throw Stop.bad }
-                box.select(n, extend: i.mods & 2 != 0, toggle: i.mods & 1 != 0)
-                lastList = box
+                if let box = n.parent?.view as? ListBox {
+                    box.select(n, extend: i.mods & 2 != 0, toggle: i.mods & 1 != 0)
+                    lastTable = box.table
+                } else if let box = n.parent?.view as? OutlineBox {
+                    box.select(n, extend: i.mods & 2 != 0, toggle: i.mods & 1 != 0)
+                    lastTable = box.table
+                }
                 break
             }
             // Any other element gets the pointer's click (EV7): the pointer moves onto it, goes down and up.
@@ -1241,11 +1253,19 @@ extension StepRun {
             // A double click on a table row (MC-S19): the click selects it, the table's
             // `doubleAction` activates it.
             guard args.isEmpty else { throw Stop.bad }
-            guard n.name == Host.elementName("row"), let box = n.parent?.view as? ListBox, let at = box.index(of: n) else {
+            guard n.name == Host.elementName("row") else { throw fail("the macOS runner double clicks a list row only, not \(StepRun.tag(n))") }
+            if let box = n.parent?.view as? OutlineBox, let at = box.index(of: n) {
+                box.select(row: at)
+                lastTable = box.table
+                RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+                if !box.activate(rows: IndexSet(integer: at)) { throw fail("no activate handler on the row") }
+                break
+            }
+            guard let box = n.parent?.view as? ListBox, let at = box.index(of: n) else {
                 throw fail("the macOS runner double clicks a list row only, not \(StepRun.tag(n))")
             }
             box.select(row: at)
-            lastList = box
+            lastTable = box.table
             RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
             if !box.activate(rows: IndexSet(integer: at)) { throw fail("no activate handler on the row") }
         case "check", "uncheck":
@@ -1296,14 +1316,23 @@ extension StepRun {
             return place
         }
         let n = try specOne(SpecLoc(by: .css, name: "css", arg: words[1], nth: nil))
-        guard let box = n.view as? ListBox else { throw fail("\(StepRun.tag(n)) is not a list") }
         if places.count > 1, n.attrs["selection"] != "multiple" { throw fail("the list takes one selected row (selection is not multiple)") }
+        if let box = n.view as? OutlineBox {
+            // An outline (MC-S21): its places are the rows it shows.
+            if let last = places.max(), last >= box.rows.count { throw fail("the list has no place \(last)") }
+            probe.reset()
+            box.select(places: places)
+            lastTable = box.table
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+            return true
+        }
+        guard let box = n.view as? ListBox else { throw fail("\(StepRun.tag(n)) is not a list") }
         if let last = places.max(), box.row(ofPlace: last) >= box.table.numberOfRows {
             throw fail("the list has no place \(last)")
         }
         probe.reset()
         box.select(places: places)
-        lastList = box
+        lastTable = box.table
         RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
         return true
     }
@@ -1322,7 +1351,7 @@ extension StepRun {
         if gapRow > box.table.numberOfRows { throw fail("the list has no place \(gap)") }
         if row >= box.table.numberOfRows || box.node(at: row) == nil { throw fail("the list has no mounted row at place \(place)") }
         probe.reset()
-        lastList = box
+        lastTable = box.table
         if !box.table.isRowSelected(row) { box.select(row: row) }
         let rows = box.table.isRowSelected(row) ? box.table.selectedRowIndexes : IndexSet(integer: row)
         for dragged in rows where box.tableView(box.table, pasteboardWriterForRow: dragged) == nil {

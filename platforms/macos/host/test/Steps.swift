@@ -162,9 +162,10 @@ final class StepRun {
     /// (`expect-held`: true when the window stayed) and the quit's state (`expect-quit`).
     var closeHeld = false
     var quitState = "none"
-    /// Spec mode (MC-S19): the list of the last row click, `dblclick` or `select-rows`, which a
-    /// Return goes to while no text has the focus (a driven window is not key).
-    weak var lastList: ListBox?
+    /// Spec mode (MC-S19): the table of the list or outline of the last row click, `dblclick` or
+    /// `select-rows`, which a Return (and in an outline Right and Left, MC-S21) goes to while no
+    /// text has the focus (a driven window is not key).
+    weak var lastTable: NSTableView?
 
     enum Stop: Error { case bad, failed }
 

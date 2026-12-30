@@ -505,7 +505,7 @@ extension Host {
             // A new button or text of a dialog changes its alert.
             if owner.name == Host.dialogName { markChildren(parent); continue }
             if owner !== root && owner.name != Host.appName {
-                guard let view = owner.view, !(view is ListBox) else { continue }
+                guard let view = owner.view, !(view is ListBox || view is OutlineBox) else { continue }
             }
             build(top)
             markChildren(parent)
@@ -531,8 +531,8 @@ extension Host {
             // The table loads its rows from the node tree at the batch's end.
             (n.view as? ListBox)?.cleared()
         }
-        // A list's rows are the table's, and a menu button's items are its menu's.
-        if n.view is ListBox || n.name == Host.menuButtonName { return }
+        // A list's or an outline's rows are the table's, and a menu button's items are its menu's.
+        if n.view is ListBox || n.view is OutlineBox || n.name == Host.menuButtonName { return }
         for child in n.children { build(child) }
     }
 

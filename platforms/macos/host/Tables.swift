@@ -8,8 +8,8 @@
 // `host/elements/RowDrag.swift` for the rows of one list.
 //
 // Later steps hook in here: the selection model (S19, done) on `ListBox` (Lists.swift), an outline
-// (S21) and tiles (S22) as views of their own that take `TableColumns` and `ColumnWidths` for
-// their columns.
+// (S21, done: `OutlineBox`, Outline.swift) and tiles (S22) as views of their own that take
+// `TableColumns` and `ColumnWidths` for their columns.
 
 import AppKit
 import BoinkEngine
@@ -30,6 +30,7 @@ extension Host {
     /// end (`ListBox.finish`). Called for a row with a view or without one (Applier.swift); not
     /// when the table gives a row its views (`realize`), as the list read the value then.
     func rowSelectedTouched(_ n: Node, _ name: String) {
+        if outlineRowTouched(n, name) { return }
         guard applying, name == "selected", n.name == Host.elementName("row"), let list = n.parent, let box = list.view as? ListBox else { return }
         box.usesSelected = true
         markChildren(list)
@@ -37,6 +38,11 @@ extension Host {
 
     /// The attributes of a table that `applyAttr` does not handle. False: not one of them.
     func applyTableAttr(_ n: Node, _ name: String, _ value: String?) -> Bool {
+        if outlineRowTouched(n, name) { return true }
+        if n.view is OutlineBox, ["sort", "autosave", "selection"].contains(name) {
+            markChildren(n)
+            return true
+        }
         if name == "selected", n.name == Host.elementName("row"), n.parent?.view is ListBox {
             rowSelectedTouched(n, name)
             return true
@@ -47,11 +53,44 @@ extension Host {
         return true
     }
 
-    /// The list that shows `row` as a row of a table with columns, or nil.
-    func tableOf(row: Node) -> ListBox? {
-        guard row.name == Host.elementName("row"), let box = row.parent?.view as? ListBox, box.columns != nil else { return nil }
-        return box
+    /// The list or outline that shows `row` as a row of a table with columns, or nil.
+    func tableOf(row: Node) -> RowCells? {
+        guard row.name == Host.elementName("row") else { return nil }
+        if let box = row.parent?.view as? ListBox, box.columns != nil { return box }
+        if let box = row.parent?.view as? OutlineBox, box.columns != nil { return box }
+        return nil
     }
+}
+
+/// A table whose rows with columns show their children in the cells of the columns.
+protocol RowCells: AnyObject {
+    /// Row `row` changed: each cell the table has of it holds the row's child at its place again.
+    func placeCells(_ row: Node)
+}
+
+/// Put `view` in `cell`, 4 points in from its edges; `align` (a column's `text-align`) puts it
+/// at that edge (or the middle) when it is narrower than the column.
+func holdInCell(_ view: NSView?, _ cell: NSTableCellView, align: String?) {
+    for old in cell.subviews where old !== view { old.removeFromSuperview() }
+    guard let view, view.superview !== cell else { return }
+    view.removeFromSuperview()
+    view.translatesAutoresizingMaskIntoConstraints = false
+    cell.addSubview(view)
+    appkitCount("constraints", 4)
+    let leading = view.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 4)
+    let trailing = view.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -4)
+    var across = [leading, trailing]
+    switch align {
+    case "center"?:
+        across = [view.centerXAnchor.constraint(equalTo: cell.centerXAnchor), view.leadingAnchor.constraint(greaterThanOrEqualTo: cell.leadingAnchor, constant: 4)]
+    case "trailing"?:
+        across = [trailing, view.leadingAnchor.constraint(greaterThanOrEqualTo: cell.leadingAnchor, constant: 4)]
+    default: break
+    }
+    NSLayoutConstraint.activate([
+        view.topAnchor.constraint(equalTo: cell.topAnchor, constant: 4),
+        view.bottomAnchor.constraint(equalTo: cell.bottomAnchor, constant: -4),
+    ] + across)
 }
 
 /// The NSTableView of a `ListBox`: the columns that fill share the room again at each layout.
@@ -96,6 +135,9 @@ final class TableColumns {
         self.table = table
         self.host = host
     }
+
+    /// The `text-align` of the column at `place`, or nil.
+    func textAlign(ofPlace place: Int) -> String? { place < nodes.count ? nodes[place].attrs["text-align"] : nil }
 
     /// The place of a table column among the columns, or nil.
     func place(of column: NSTableColumn?) -> Int? {

@@ -453,6 +453,7 @@ extension Host {
     private func attachContextMenu(_ element: Node) {
         guard var view = shownNode(element)?.control else { return }
         if let list = view as? ListBox { view = list.table }
+        if let outline = view as? OutlineBox { view = outline.table }
         if view is NSPopUpButton || (view as? NSTextField)?.isEditable == true || element.name == Host.elementName("text-area") { return }
         if let menu = element.children.first(where: { $0.name == Host.contextMenuName }) {
             if (view.menu as? NodeMenu)?.node !== menu { view.menu = NodeMenu(node: menu, host: self) }

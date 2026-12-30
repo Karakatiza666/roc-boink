@@ -3,6 +3,7 @@ import core.Ctx
 import core.Input
 import core.Lazy
 import macos.Mac
+import Folders
 
 # A table with columns (design 0010, mac-controls 3.14, step MC-S18): 300 files in a lazy
 # list whose `column` children make its header. A click on a sortable header sends `sort`
@@ -15,9 +16,12 @@ import macos.Mac
 #
 # The drag reorder (MC-S20): `reorder` lets the user drag the selected rows to another place.
 # The app keeps the order it shows with the move in it (`Input.apply_reorder`) and no sort.
+#
+# The outline (MC-S21) is the component Folders.boink below the table: a tree of folders that
+# the app opens and closes. `folders_open` and `folders_picked` are its ids.
 File : { id : U64, name : Str, size : U64, kind : Str }
 
-Model : { files : List(File), sort : Mac.SortState, chosen : Str, picked : List(U64), places : List(U64), opened : List(Str) }
+Model : { files : List(File), sort : Mac.SortState, chosen : Str, picked : List(U64), places : List(U64), opened : List(Str), folders_open : List(U64), folders_picked : List(U64) }
 
 kinds : List(Str)
 kinds = ["Text", "Picture", "Movie"]
@@ -64,7 +68,7 @@ line : List(Str) -> Str
 line = |items| if (items.is_empty()) "none" else Str.join_with(items, ", ")
 
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { files: (1.U64..<301).iter().map(file).collect(), sort: NoSort, chosen: "", picked: [], places: [], opened: [] }
+init! = |_args, _ctx| { files: (1.U64..<301).iter().map(file).collect(), sort: NoSort, chosen: "", picked: [], places: [], opened: [], folders_open: [], folders_picked: [] }
 </script>
 
 <!-- Three columns: Name fills the room, Size is 90 points wide with its numbers at the
@@ -98,4 +102,5 @@ init! = |_args, _ctx| { files: (1.U64..<301).iter().map(file).collect(), sort: N
 			</row>
 		{/each}
 	</list>
+	<Folders bind:open={folders_open} bind:picked={folders_picked} />
 </vstack>

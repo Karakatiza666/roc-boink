@@ -5,10 +5,10 @@ import macos.Mac
 
 # The table of the macOS schema: a `list` with `column` children. A static value is written
 # into the markup, a value in braces is a hole typed by its `Mac.*_word` encoder.
-Model : { names : List(Str), sort : Mac.SortState, wide : Bool, picked : List(U64), mode : Mac.Selection, opened : Str }
+Model : { names : List(Str), sort : Mac.SortState, wide : Bool, picked : List(U64), mode : Mac.Selection, opened : Str, open : List(Str), root : Bool }
 
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { names: ["a", "b"], sort: Sorted({ column: 0, direction: Asc }), wide: Bool.True, picked: [], mode: Multiple, opened: "" }
+init! = |_args, _ctx| { names: ["a", "b"], sort: Sorted({ column: 0, direction: Asc }), wide: Bool.True, picked: [], mode: Multiple, opened: "", open: [], root: Bool.True }
 </script>
 
 <vstack>
@@ -34,4 +34,17 @@ init! = |_args, _ctx| { names: ["a", "b"], sort: Sorted({ column: 0, direction: 
 	<list selection="none">
 		<row selected="false"><text>x</text></row>
 	</list>
+	<!-- MC-S21: an outline with a column, its rows' depth, branch and open, and the toggle,
+	     the selection and the sort of a list. -->
+	<outline aria-label="Folders" selection={mode} onselectionchange={|places| picked = places} sort={NoSort} onsort={|e| sort = Sorted(e)}>
+		<column title="Name" />
+		{#each names as n, i (n)}
+			<row depth={0} branch={Bool.True} open={open.contains(n)} ontoggle={|o| open = if (o) open.append(n) else open.drop_if(|x| x == n)} selected={picked.contains(i)}><text>{n}</text></row>
+		{/each}
+	</outline>
+	<!-- Static words, and `bind:open` on a row. -->
+	<outline selection="single">
+		<row depth="0" branch="true" bind:open={root}><text>root</text></row>
+		<row depth="1" branch="false"><text>leaf</text></row>
+	</outline>
 </vstack>

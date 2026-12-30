@@ -155,4 +155,65 @@ A drag that begins on a selected row takes all selected rows. `Input.apply_reord
 
 The spec step `(host drag-row "#ID" PLACE GAP)` drags the row at `PLACE` of the list `#ID` and drops it before the row at `GAP`. The row at `PLACE` must be mounted.
 
+## Outline
+
+An `outline` shows a tree. The app gives the rows in sight, in pre-order, each with its depth. The app owns which rows are open.
+
+```boink Folders.boink
+<script lang="roc">
+import core.Ctx
+
+Folder : { id : U64, name : Str, depth : U32, branch : Bool }
+
+Model : { folders : List(Folder), open : List(U64) }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| {
+	folders: [
+		{ id: 1, name: "Documents", depth: 0, branch: Bool.True },
+		{ id: 2, name: "Letters", depth: 1, branch: Bool.False },
+		{ id: 3, name: "Music", depth: 0, branch: Bool.False },
+	],
+	open: [],
+}
+
+# The folders in sight, from all folders in pre-order: a folder shows when each folder above
+# it is open. `hide` is the depth of the last closed folder.
+visible : List(Folder), List(U64) -> List(Folder)
+visible = |folders, open| {
+	start : { shown : List(Folder), hide : U32 }
+	start = { shown: [], hide: 1000 }
+	folders.fold(start, |acc, f| {
+		if (f.depth > acc.hide) {
+			acc
+		} else {
+			hide = if (f.branch and !(open.contains(f.id))) f.depth else 1000
+			{ shown: acc.shown.append(f), hide: hide }
+		}
+	}).shown
+}
+</script>
+
+<outline aria-label="Folders" opening-height={240}>
+	{#each visible(folders, open) as f (f.id)}
+		<row depth={f.depth} branch={f.branch} open={open.contains(f.id)}
+			ontoggle={|o| open = if (o) open.append(f.id) else open.drop_if(|x| x == f.id)}>
+			<text>{f.name}</text>
+		</row>
+	{/each}
+</outline>
+```
+
+| Attribute or event | On | Values |
+|---|---|---|
+| `depth` | `row` | `U32`, 0 at the top. A row is the child of the last row before it with one depth less. A row is at most one deeper than the row before it |
+| `branch` | `row` | `Bool`. The row shows a disclosure triangle |
+| `open` | `row` | `Bool`. The branch is open. The rows after it with a greater depth are its children. A row under a branch that is not open stops the app |
+| `ontoggle` | `row` | Gets `True` when the user opens the row (a click on the triangle, or Right), `False` when the user closes it (Left). The row does not change until the app sets `open` |
+| `bind:open` | `row` | `Bool`: `open` and `ontoggle` in one |
+
+Left on a row that is not open selects its parent. `selection`, `selected`, `onselectionchange`, `onactivate`, `column` children and `sort` are as on a `list`. A place is the index of the row among the rows in sight, so `Lazy.pick(visible(folders, open), places)` gives the items. The selected rows stay selected when rows come and go. An outline has no lazy rows: give only the rows in sight. `reorder` is not on an outline, because a drop can go into a row.
+
+The spec roles are `tree` for the outline and `treeitem` for its rows. `(press "ArrowRight")` and `(press "ArrowLeft")` go to the outline of the last row click. Example: `examples/macos/table` (Folders.boink, specs/outline.scm).
+
 To practice this in a small app, do the lesson [Lists](/tutorial/macos/lists).
