@@ -19,4 +19,9 @@
     (expect-visible (text "Log: shortcut"))
     (only macos (menu "Note" "Clear Log"))
     (expect-visible (text "Log: menu"))
+    ; `<boink:key>`: the handler gets the canonical form of the shortcut that matched.
+    (press "Primary+j")
+    (expect-visible (text "Log: mod+j"))
+    (press "Primary+Shift+l")
+    (expect-visible (text "Log: mod+shift+l"))
     (expect-law)))

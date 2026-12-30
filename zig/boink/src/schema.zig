@@ -357,6 +357,12 @@ pub const Sub = struct {
     /// A key subscription whose `keys` is a list and which takes `repeat`: the wire is
     /// `shortcut\nREPEAT\nKEYS...`, not `shortcut\nKEYS`.
     key_list: bool = false,
+    /// A key subscription that lowers to this element of the host, not to a `Sub` (macOS:
+    /// `shortcut`, whose host hears the keys of its window). The element gets the shortcuts in
+    /// the words of `shortcut.Shortcut.appleWord` and its `key` handler gets the canonical form.
+    element: []const u8 = "",
+    /// Why the target has no other value of `event` of a key subscription, a sentence.
+    events_refusal: []const u8 = "",
     /// The handler's `event`: a Roc expression of the event text `{ev}` (A9, `<boink:frame>`:
     /// `F64.from_str({ev}) ?? 0`, the time in ms); empty: the text itself.
     value: []const u8 = "",

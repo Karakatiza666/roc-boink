@@ -1,5 +1,8 @@
 ## Unreleased
 
+### macOS: `<boink:key>` shortcuts
+
+- macOS has `<boink:key event="shortcut" keys="mod+k">`, with the key syntax and the event value of the other platforms, and `repeat`. It listens in the window that holds it, as `<shortcut>`. `keydown` and `keyup` are not available. [Events](site/content/macos/events.md).
 ### macOS: drag a file out
 
 - New `<drag-source file={handle}>`: the user drags the file of a handle (picked, or made by `Files.make!`) to Finder or another app. `ondragged` runs when the drop ended in another place. It needs `Grant.files`. Spec step `host-event "drag-out"`. Example: `examples/macos/file_inspector`. [Files](site/content/boink/files.md).
