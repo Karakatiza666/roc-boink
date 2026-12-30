@@ -171,6 +171,7 @@
 - macOS: `<group-box>` and `<disclosure>` (`bind:open`).
 - macOS: `<tabs>` and `<tab>` (`bind:value`).
 - macOS: `<date-picker>`, `<time-picker>` and `<color-picker>`, with the value text of the web `input` (`bind:value`).
+- macOS: the text controls follow the input method rule of docs/RECIPES.md. A composition sends no `input`, its commit sends one, and a value that the app writes during a composition shows after a cancel. A shortcut does not match a key of a composition, and Return does not submit then. The macOS runner reads `(ime preedit ...)`, `(ime commit ...)` and `(ime clear-commit ...)`.
 
 ### Fixed
 

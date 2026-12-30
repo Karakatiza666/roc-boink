@@ -390,6 +390,8 @@ final class Host: NSObject, NSTextFieldDelegate {
     var queued: [(UInt64, UInt32, [UInt8])] = []
     /// The nodes under the pointer that listen for `hover`, outermost first (Hover.swift).
     var hovered: [Node] = []
+    /// The compositions of an input method under way, by node (TextEditing.swift).
+    var compositions: [ObjectIdentifier: TextEditing] = [:]
     /// Upstream hook for benchmark counters; always nil here (see `appkitCount`).
     let bench: Bench? = nil
     /// The local monitor of key downs (`listenForShortcuts`, Shortcuts.swift), and the number

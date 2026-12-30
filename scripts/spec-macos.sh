@@ -227,8 +227,9 @@ if [ $mutant = 1 ]; then
 	# The router and form mutants (RT6, FM11), in the test host, each must fail its spec:
 	# `route-dropped` (the host's own Back, Forward and push reach no engine: a route change is
 	# lost), `focus-last` (a failed submit focuses the last invalid field, not the first) and
-	# `blur-silent` (a field that stops editing sends no `blur`, so it is never touched).
-	for pair in route-dropped:nav:history focus-last:form:invalid blur-silent:form:invalid; do
+	# `blur-silent` (a field that stops editing sends no `blur`, so it is never touched), and the
+	# input method mutant (MC-S9) `preedit-input` (a preedit sends `input`, so the model has it).
+	for pair in route-dropped:nav:history focus-last:form:invalid blur-silent:form:invalid preedit-input:controls:ime; do
 		m=${pair%%:*} rest=${pair#*:}
 		app=examples/macos/${rest%%:*}/app.roc name=${rest#*:}
 		s=examples/macos/${rest%%:*}/specs/$name.scm
