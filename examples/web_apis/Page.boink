@@ -1,4 +1,5 @@
 <script lang="roc">
+import core.Await
 import core.Clipboard
 import core.Ctx
 import core.Hmac
@@ -37,10 +38,15 @@ Model : {
 	visible : Bool,
 	focused : Bool,
 	wide : Bool,
+	greeted : Str,
+	doubled : Str,
 }
 
 init! : Str, Ctx(Model) => Model
-init! = |_flags, _ctx| {
+init! = |_flags, ctx| {
+	# Sent while the app mounts: ports.js has it, as the boot gives it to `mount`.
+	ctx.port_send!("ready", "sent by init!")
+	{
 	pasted: "",
 	copied: "",
 	from_ctx: "",
@@ -69,6 +75,9 @@ init! = |_flags, _ctx| {
 	visible: Bool.False,
 	focused: Bool.False,
 	wide: Bool.False,
+	greeted: "",
+	doubled: "",
+	}
 }
 
 # ---- clipboard ----
@@ -141,6 +150,14 @@ sign! = |io| {
 	mac2 = Io.to_hex(Hmac.sign!(io, Sha256, "Jefe".to_utf8(), "what do ya want for nothing?".to_utf8()))
 	io.write!(|m| { ..m, mac1: mac1, mac2: mac2 })
 	Ok({})
+}
+
+# ---- ports ----
+
+call_double! : Await => (Model -> Model)
+call_double! = |aw| {
+	answer = aw.port_call!("double", "21") ?? "no reply"
+	|m| { ..m, doubled: answer }
 }
 
 # ---- keys ----
@@ -283,5 +300,28 @@ stream! = |req, io| {
 	<section id="match">
 		<boink:match query="(min-width: 40rem)" on={|on| wide = on} />
 		<p id="wide">{if wide "wide" else "narrow"}</p>
+	</section>
+	<section id="ports">
+		<boink:port name="greet" on={|text| greeted = text} />
+		<button id="echo" onclick={|_, ctx| ctx.port_send!("echo", "from a handler")}>Send</button>
+		<button id="double" onclick={|_, ctx| ctx.spawn!(call_double!)}>Call</button>
+		<!-- An overflow crashes, so the app restarts. -->
+		<button id="crash" onclick={|_| link_outside = link_outside - 1000}>Crash</button>
+		<p id="greeted">{greeted}</p>
+		<p id="doubled">{doubled}</p>
+	</section>
+	<section id="warn">
+		<input id="target" />
+		<div id="not-dialog">Not a dialog</div>
+		<button id="focus-found" onclick={|_, ctx| ctx.focus!("#target")}>Focus</button>
+		<button class="misses" onclick={|_, ctx| ctx.focus!("nowhere")}>focus!</button>
+		<button class="misses" onclick={|_, ctx| ctx.focus_last!(".nowhere")}>focus_last!</button>
+		<button class="misses" onclick={|_, ctx| ctx.show_modal!(".no-dialog")}>show_modal!</button>
+		<button class="misses" onclick={|_, ctx| ctx.show_modal!("#not-dialog")}>show_modal! on a div</button>
+		<button class="misses" onclick={|_, ctx| ctx.close_modal!(".no-dialog")}>close_modal!</button>
+		<button class="misses" onclick={|_, ctx| ctx.scroll_to!(".no-list", Index(0), Start)}>scroll_to!</button>
+		<button class="misses" onclick={|_, ctx| ctx.scroll_to!("#not-dialog", Index(0), Start)}>scroll_to! with no list</button>
+		<!-- A name that the build check cannot read, so it is no PORT HANDLER. -->
+		<button class="misses" onclick={|_, ctx| ctx.port_send!(Str.concat("no", "body"), "x")}>port_send!</button>
 	</section>
 </main>
