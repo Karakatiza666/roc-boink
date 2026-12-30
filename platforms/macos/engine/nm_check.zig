@@ -18,7 +18,7 @@ const opts = @import("opts");
 /// The entry points of the Roc app the library calls.
 const ROC_ENTRIES = [_][]const u8{ "roc_frame", "roc_frame_spec", "roc_init", "roc_view", "roc_render", "roc_inspect", "roc_job", "roc_service", "roc_fork_join", "roc_kernel", "roc_keep_save", "roc_keep_load", "roc_drop_hole", "roc_drop_diff", "roc_drop_keys", "roc_drop_model", "roc_drop_str" };
 /// The host callbacks (Swift, T14).
-const HOST_CALLBACKS = [_][]const u8{ "boink_host_fatal", "boink_host_log", "boink_host_now", "boink_host_http_start", "boink_host_http_cancel", "boink_host_work_wake", "boink_host_storage_write", "boink_host_save", "boink_host_pointer", "boink_host_frame_now", "boink_host_clipboard", "boink_host_desktop", "boink_host_folder", "boink_host_region" };
+const HOST_CALLBACKS = [_][]const u8{ "boink_host_fatal", "boink_host_log", "boink_host_now", "boink_host_http_start", "boink_host_http_cancel", "boink_host_work_wake", "boink_host_storage_write", "boink_host_save", "boink_host_pointer", "boink_host_frame_now", "boink_host_clipboard", "boink_host_desktop", "boink_host_folder", "boink_host_region", "boink_host_media" };
 /// libSystem: the heap of the Roc runtime and the engine (libsystem_malloc), the memory
 /// functions Zig emits (libsystem_platform), the stack protector (libsystem_c); for the
 /// task scheduler (M9): the fiber stacks (`mmap`, `mprotect`, `madvise`, `munmap`,
@@ -66,7 +66,7 @@ const DEFINED = [_][]const u8{
     "roc_dev",                       "boink_engine_dev_on",          "boink_engine_dev_poll",        "boink_engine_dev_save",      "boink_engine_dev_place",
     "boink_engine_dev_error",        "boink_engine_frame_state",     "boink_engine_frame_vsync",     "boink_engine_frame_visible", "boink_engine_clipboard_done",
     "boink_engine_keep_running",     "boink_engine_folder_done",     "boink_engine_desktop_done",    "roc_grants",                 "boink_engine_element_refused",
-    "boink_engine_redirect_allowed", "boink_engine_granted_origins",
+    "boink_engine_redirect_allowed", "boink_engine_granted_origins", "boink_engine_media_done",
 };
 
 const Syms = struct {

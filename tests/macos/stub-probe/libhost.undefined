@@ -14,6 +14,9 @@ _OBJC_CLASS_$_FakeObject
 _OBJC_CLASS_$_FakeNotificationCenter
 _OBJC_CLASS_$_FakePreviewPanel
 _FakeCTFontManagerRegisterFontsForURL
+_OBJC_CLASS_$_FakeCaptureSession
+_OBJC_CLASS_$_FakeAudioFile
+_FakeCMTimeGetSeconds
 
 libhost.a(Anim.o):
 _OBJC_CLASS_$_FakeSpringAnimation

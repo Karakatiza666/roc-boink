@@ -61,6 +61,9 @@ ROOTS = [
     ("UserNotifications.tbd", "System/Library/Frameworks/UserNotifications.framework/UserNotifications.tbd"),
     # Quick Look: QLPreviewPanel is of QuickLookUI, which Quartz re-exports.
     ("Quartz.tbd", "System/Library/Frameworks/Quartz.framework/Quartz.tbd"),
+    ("CoreMedia.tbd", "System/Library/Frameworks/CoreMedia.framework/CoreMedia.tbd"),
+    # Media: AVAudioFile and AVAudioPCMBuffer are of AVFAudio, which AVFoundation re-exports.
+    ("AVFoundation.tbd", "System/Library/Frameworks/AVFoundation.framework/AVFoundation.tbd"),
 ]
 TARGETS = {"arm64-macos", "arm64e-macos"}
 # Names a generated libSystem.tbd always has: the link needs them though no object references them

@@ -10,6 +10,8 @@ pub const Owner = enum(u2) {
     tcp = 1,
     /// An SQLite database (`svc_sqlite.zig`).
     database = 2,
+    /// A media capture or recording (`svc_media.zig`).
+    media = 3,
 };
 
 const SHIFT = 62;
@@ -25,7 +27,7 @@ pub fn split(conn: u64) struct { owner: Owner, id: u64 } {
 }
 
 test "the same id of each owner stays apart and comes back" {
-    const owners = [_]Owner{ .child, .tcp, .database };
+    const owners = [_]Owner{ .child, .tcp, .database, .media };
     for (owners, 0..) |owner, n| {
         for ([_]u64{ 1, (1 << SHIFT) - 1 }) |id| {
             const held = split(join(owner, id));
