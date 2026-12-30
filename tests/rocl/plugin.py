@@ -9,6 +9,7 @@
 # | parts/ | the same for parts/Twins.roc: an input map, buses, a behaviour and layers, against the same parts in Roc |
 # | FAULTS | each report is at its line and column of the .rocl file, with these texts and this number of errors |
 # | a crash, a repair, the same crash | the check with roc's cache has the same report (roc-lang/roc #15281) |
+# | SHEDS | a crash of an item is at its own file, when another file has an item at the same line |
 # | `boink lsp` | an error of the reader as you type, and errors of roc after a save, at the same places |
 import importlib.util, os, re, shutil, subprocess, sys
 
@@ -46,6 +47,20 @@ FAULTS = [
     # A behaviour.
     ("Round", "Job.Follow)", "Job.Folow)", "12:10", 1, ["invalid nominal tag", "[Call, Follow, Walk(U64)]"]),
     ("Round", "\t\tDo.act(Job.Call)\n\t\tDo.wait(1)\n\t\tDo.act(Job.Follow)\n", "", "9:2", 1, ["line 9: `seq`, `first` and `loop` need at least one step"]),
+]
+# A file with a prefab. Yard.rocl has an item at line 20 too, and none at line 60.
+SHED = """import scene.Thing
+{}
+shed : F32 -> Thing(k)
+shed = |h| Thing.new({{}})
+	Thing.wall(1, h, 1)
+	Thing.wall(1, {}, 1).at(0, 3, 0)
+"""
+# The empty lines before `shed`, its size, the text that uses it in Yard.rocl or app.roc, and the place.
+SHEDS = [
+    (14, "-2", "Yard.rocl", "Sheds.rocl:20:2", "built = yard.build()"),
+    (54, "-2", "Yard.rocl", "Sheds.rocl:60:2", "built = yard.build()"),
+    (14, "-2", "app.roc", "Sheds.rocl:20:2", "row = Level.new({}).things([Sheds.shed(4)]).build().len()"),
 ]
 # What no report on a .rocl file has: the names that only the lowered module has.
 GENERATED = ["$p1", ".boink/app"]
@@ -150,6 +165,34 @@ def run_faults(boink, roc, rocl):
     return bad
 
 
+def run_sheds(boink, roc, rocl):
+    # The fault of `hx` in Yard.rocl stays at Yard.rocl:20 when Sheds.rocl has an item at that line.
+    bad, app = [], doc_read("app.roc")
+    cases = [(*c, None) for c in SHEDS] + [(14, "2", "Yard.rocl", "Yard.rocl:20:2", "built = yard.build()", FAULTS[3])]
+    for lines, size, user, place, definition, fault in cases:
+        write("Sheds.rocl", SHED.format("\n" * lines, size))
+        if user == "app.roc":
+            write("app.roc", app.replace("import Yard\n", "import Yard\nimport Sheds\nimport scene.Level\n").replace("Yard.built.len()", "row") + "\n" + definition + "\n")
+        else:
+            text = faulty(rocl["Yard"], "hut(4)", "Sheds.shed(4)").replace("import scene.Level\n", "import Sheds\nimport scene.Level\n").replace("&home.lamp", "&lamp")
+            text = text.replace("# A prefab is a function that gives a thing.\n", "")
+            write("Yard.rocl", faulty(text, *fault[1:3]) if fault else text)
+        out, code = run(boink, roc)
+        name, at = place.split(".rocl:")
+        found = problems(out, code, name, at, 1, ["This item crashed when the build ran this definition", definition, "sizes of a body are above 0"])
+        found += ["a marked line"] if re.search(r"line \d{7}", out) else []
+        bad += [f"Sheds.rocl with {size}, used in {user}: {'; '.join(found)}\n{out}"] if found else []
+        write("Yard.rocl", rocl["Yard"])
+        write("app.roc", app)
+    os.remove(os.path.join(APP, "Sheds.rocl"))
+    return bad
+
+
+def doc_read(name):
+    with open(os.path.join(APP, name), encoding="utf-8") as f:
+        return f.read()
+
+
 def places(diagnostics):
     return [(d["range"]["start"]["line"] + 1, d["range"]["start"]["character"] + 1) for d in diagnostics or []]
 
@@ -187,8 +230,8 @@ def main():
     out, _ = run(boink, roc, "test")
     bad = [] if re.search(r"^All \(\d+\) tests passed", out, re.M) else [f"boink test: {out}"]
     if not bad:
-        bad = run_faults(boink, roc, rocl) + run_lsp(boink, roc, rocl)
-    print("\n".join(bad) if bad else f"rocl plugin: {len(rocl)} files and {len(FAULTS)} faults pass")
+        bad = run_faults(boink, roc, rocl) + run_sheds(boink, roc, rocl) + run_lsp(boink, roc, rocl)
+    print("\n".join(bad) if bad else f"rocl plugin: {len(rocl)} files and {len(FAULTS) + len(SHEDS) + 1} faults pass")
     sys.exit(1 if bad else 0)
 
 
