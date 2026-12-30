@@ -668,20 +668,12 @@ const Dev = struct {
         const src = Io.Dir.cwd().readFileAlloc(io, try std.fs.path.join(a, &.{ d.app_dir, runnerm.build_file }), a, .limited(16 << 20)) catch "";
         if (d.server_build_src) |old| if (std.mem.eql(u8, old, src)) return null;
         const s = d.session_arena.allocator();
-        var wanted: ?projectm.Server = null;
-        // Only a `Build.roc` with the word needs its runner (stored by the build that just ran).
-        if (std.mem.indexOf(u8, src, "server") != null) {
-            var err: std.ArrayList(u8) = .empty;
-            const loaded = try runnerm.load(a, io, &err, .{
-                .roc = rocOf(d.env, d.pass),
-                .app_dir = d.app_dir,
-                .name = std.fs.path.stem(d.app),
-                .schema = schemam.html.name,
-                .env = d.env,
-            }) orelse return try std.mem.concat(a, u8, &.{ "server: cannot read the server of Build.roc\n", err.items });
-            defer loaded.finish();
-            wanted = loaded.server;
-        }
+        // The runner is the one that the build that just ran stored.
+        var err: std.ArrayList(u8) = .empty;
+        const wanted = appserverm.readServer(a, io, &err, .{ .roc = rocOf(d.env, d.pass), .app_dir = d.app_dir, .name = std.fs.path.stem(d.app), .env = d.env }) catch |e| switch (e) {
+            error.ServerUnread => return try std.mem.concat(a, u8, &.{ "server: cannot read the server of Build.roc\n", err.items }),
+            else => return e,
+        };
         d.server_build_src = try s.dupe(u8, src);
         const want = wanted orelse {
             if (d.app_server) |srv| {

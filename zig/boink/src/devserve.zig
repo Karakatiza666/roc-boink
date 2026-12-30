@@ -23,6 +23,12 @@
 //! also with a slash at the end, is `pages/docs/intro.html`, and any other URL gets `404.html` with the
 //! status 404. All have the dev client.
 //!
+//! With `.testing` (`boink test --host=web`, spectest.zig) a page has no dev client and runtime.js no
+//! keep line. The page gets the test scripts of the web spec runner as serve.mjs gives them, by the
+//! words of its query (`test_scripts`: `?manual-time` is the test clock), served at
+//! `/__boink/test/<file>` from the server directory; `bare` takes out its stylesheets. A page of
+//! the app server goes as it comes.
+//!
 //! Every answer has `cache-control: no-store`. A request whose `Host` is not a loopback name (with
 //! any port or none, so a forwarded port works) gets 403 (DNS rebinding). The files of www/ and app.wasm answer one byte range.
 //! No `Cross-Origin-Opener-Policy` or `Cross-Origin-Embedder-Policy` header: no file of the web
@@ -79,6 +85,8 @@ pub const Options = struct {
     log: ?Io.File = null,
     /// The app's own server, if it has one.
     upstream: ?Upstream = null,
+    /// The test server of `boink test --host=web`: no dev client, the test scripts by query word.
+    testing: bool = false,
 };
 
 pub const max_connections = 64;
@@ -96,6 +104,22 @@ const start_line = "  guarded(() => x.start(fp, fl, hydrating));\n";
 const keep_put =
     "  // boink dev (D4d): the model the last page saved, for keep.load in start; not in a restart after a trap (KT6).\n" ++
     "  try { const k = JSON.parse(sessionStorage.getItem('boink-dev-keep') ?? 'null'); if (!life.n && k?.ok && x.keep_put) x.keep_put(...writeStr(k.text)); } catch {}\n";
+
+/// The test scripts of a test page (`.testing`), as platforms/web/www/serve.mjs puts them in: the
+/// file of each word of the page's query, and check-repairs.js (`word` "") in every page. The
+/// first row's script comes first in the page, before the page's own scripts.
+const test_scripts = [_]struct { word: []const u8, file: []const u8 }{
+    .{ .word = "blocked-storage", .file = "test-blocked-storage.js" },
+    .{ .word = "nojspi", .file = "test-nojspi.js" },
+    .{ .word = "hold", .file = "test-hold.js" },
+    .{ .word = "", .file = "check-repairs.js" },
+    .{ .word = "http", .file = "test-http.js" },
+    .{ .word = "ports", .file = "test-ports.js" },
+    .{ .word = "template", .file = "test-template.js" },
+    .{ .word = "resub", .file = "test-resub.js" },
+    .{ .word = "manual-time", .file = "test-clock.js" },
+};
+const test_dir = "/__boink/test/";
 
 /// Served until the first good build has written the shell; its dev client loads the page then.
 const building = "<!doctype html><html><head><meta charset=\"utf-8\"><title>boink dev</title></head><body><p>boink dev: building. The app loads here when the first build is good.</p></body></html>";
@@ -404,6 +428,11 @@ const Exchange = struct {
             break :blk x.s.dir;
         };
         if (eql(url, "/__boink/dev.js")) return x.serverFile(dir, "dev-client.js");
+        if (x.s.opts.testing and std.mem.startsWith(u8, url, test_dir)) {
+            const name = url[test_dir.len..];
+            for (test_scripts) |t| if (eql(name, t.file)) return x.serverFile(dir, name);
+            return x.notFound();
+        }
         const base = try x.siteBase();
         // `rest`: the path under the base, starting with /.
         const rest: []const u8 = if (eql(base, "/"))
@@ -513,6 +542,7 @@ const Exchange = struct {
     }
 
     fn withClient(x: *Exchange, html: []const u8, at: ?usize, n: Numbers, status: std.http.Status) !void {
+        if (x.s.opts.testing) return x.send(status, "text/html", try testPage(x.a, html, queryOf(x.req.head.target)), &.{});
         const pages = if (n.pages > 0) try std.fmt.allocPrint(x.a, "&pages={d}", .{n.pages}) else "";
         const tag = try clientTag(x.a, n.build, pages);
         const body = if (at) |k|
@@ -525,6 +555,7 @@ const Exchange = struct {
     /// runtime.js with the saved model put before `start` (a dev page only).
     fn runtime(x: *Exchange, dir: ?[]const u8) !void {
         const d = dir orelse return x.plain(.service_unavailable, "starting");
+        if (x.s.opts.testing) return x.serverFile(d, "runtime.js");
         const js = try x.read(try x.join(&.{ d, "runtime.js" })) orelse return x.notFound();
         // Without the line end: a Windows checkout may have CRLF.
         const at = std.mem.indexOf(u8, js, std.mem.trimEnd(u8, start_line, "\n")) orelse {
@@ -702,6 +733,56 @@ const Exchange = struct {
         s.wake();
     }
 };
+
+/// The query of a request target, without the `?`; "" when it has none.
+fn queryOf(target: []const u8) []const u8 {
+    const at = std.mem.indexOfScalar(u8, target, '?') orelse return "";
+    return target[at + 1 ..];
+}
+
+/// Whether the query has the word `word`, alone or as the name of a `word=value` pair.
+fn hasQueryWord(query: []const u8, word: []const u8) bool {
+    var it = std.mem.splitScalar(u8, query, '&');
+    while (it.next()) |pair| {
+        const name = pair[0 .. std.mem.indexOfScalar(u8, pair, '=') orelse pair.len];
+        if (eql(name, word)) return true;
+    }
+    return false;
+}
+
+/// A test page (`.testing`): `html` with the test scripts that the words of `query` ask for before
+/// its first script; with `bare`, without its `<style>` elements and stylesheet links.
+fn testPage(a: std.mem.Allocator, html: []const u8, query: []const u8) ![]const u8 {
+    const page = if (hasQueryWord(query, "bare")) try withoutStyles(a, html) else html;
+    var tags: std.ArrayList(u8) = .empty;
+    for (test_scripts) |t| {
+        if (t.word.len > 0 and !hasQueryWord(query, t.word)) continue;
+        try tags.print(a, "<script src=\"" ++ test_dir ++ "{s}\"></script>\n  ", .{t.file});
+    }
+    const at = std.mem.indexOf(u8, page, "<script") orelse page.len;
+    return std.mem.concat(a, u8, &.{ page[0..at], tags.items, page[at..] });
+}
+
+/// `html` without its `<style>` elements and its `<link rel="stylesheet" ...>` tags (serve.mjs `bare`).
+fn withoutStyles(a: std.mem.Allocator, html: []const u8) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    var k: usize = 0;
+    while (k < html.len) {
+        const rest = html[k..];
+        if (std.mem.startsWith(u8, rest, "<style>")) {
+            const end = std.mem.indexOf(u8, rest, "</style>") orelse break;
+            k += end + "</style>".len;
+            continue;
+        }
+        if (std.mem.startsWith(u8, rest, "<link rel=\"stylesheet\"")) {
+            k += (std.mem.indexOfScalar(u8, rest, '>') orelse break) + 1;
+            continue;
+        }
+        try out.append(a, html[k]);
+        k += 1;
+    }
+    return out.items;
+}
 
 /// The script element of the dev client; `query` is more of its URL (`&pages=2`).
 fn clientTag(a: std.mem.Allocator, build: u32, query: []const u8) ![]const u8 {
@@ -974,10 +1055,10 @@ fn proxy(x: *Exchange, hold_ms: u32) !void {
     }
 
     const has_body = method != .HEAD and head.status >= 200 and head.status != 204 and head.status != 304;
-    if (has_body and head.is_html and head.is_compressed and !x.s.said_compressed.swap(true, .seq_cst))
+    if (has_body and head.is_html and head.is_compressed and !x.s.opts.testing and !x.s.said_compressed.swap(true, .seq_cst))
         x.s.say("server: compressed HTML has no dev client; do not compress when BOINK_DEV is set\n", .{});
     const fits = if (head.content_length) |n| n <= max_html else true;
-    if (has_body and head.is_html and !head.is_compressed and fits) return injectClient(x, &http_r, head);
+    if (has_body and head.is_html and !head.is_compressed and fits and !x.s.opts.testing) return injectClient(x, &http_r, head);
 
     try writeHead(out, head, &passthrough_drop, passthrough_extra);
     if (!has_body) return out.flush();
@@ -1135,7 +1216,7 @@ fn downPage(x: *Exchange) !void {
         defer x.s.mutex.unlock(x.s.io);
         break :blk .{ x.s.state.build, x.s.state.server };
     };
-    const tag = try clientTag(x.a, build, try std.fmt.allocPrint(x.a, "&down={d}", .{server}));
+    const tag = if (x.s.opts.testing) "" else try clientTag(x.a, build, try std.fmt.allocPrint(x.a, "&down={d}", .{server}));
     return x.send(.bad_gateway, "text/html", try std.mem.concat(x.a, u8, &.{ down_page_head, tag, down_page_end }), &.{});
 }
 
@@ -2162,4 +2243,47 @@ test "proxy: where the dev client goes in a page" {
     try testing.expectEqual(@as(?usize, 14), devClientAt("<body class=a>x</body>"));
     try testing.expectEqual(@as(?usize, null), devClientAt("<p>x"));
     try testing.expectEqual(@as(?usize, null), devClientAt("<body"));
+}
+
+test "devserve testing: a page gets the test scripts of its query words, no dev client, no keep line" {
+    var f: Fixture = undefined;
+    try f.init(15_000);
+    defer f.deinit();
+    f.s.opts.testing = true;
+    try f.write("out/site/index.html", "<head><style>b{}</style><link rel=\"stylesheet\" href=\"/s.css\"><script type=\"module\" src=\"/_boink/boot.js\"></script></head><body><div id=\"app\"></div></body>");
+    try f.write("dir/runtime.js", "a\n" ++ start_line ++ "z\n");
+    try f.write("dir/test-clock.js", "clock");
+    try f.write("dir/dev-client.js", "client");
+    try f.write("dir/serve.mjs", "server");
+    const boot = "<script type=\"module\" src=\"/_boink/boot.js\"></script>";
+    const repairs = "<script src=\"/__boink/test/check-repairs.js\"></script>\n  ";
+    const plain = try f.get("/");
+    try testing.expectEqualStrings("<head><style>b{}</style><link rel=\"stylesheet\" href=\"/s.css\">" ++ repairs ++ boot ++ "</head><body><div id=\"app\"></div></body>", plain.body);
+    // The words of the web runner's URL, in the order of serve.mjs; a route of the app too.
+    const clocked = try f.get("/items/3?manual-time&bare&ports&spec-store=2");
+    try testing.expectEqualStrings("<head>" ++ repairs ++ "<script src=\"/__boink/test/test-ports.js\"></script>\n  <script src=\"/__boink/test/test-clock.js\"></script>\n  " ++ boot ++ "</head><body><div id=\"app\"></div></body>", clocked.body);
+    try testing.expect(!contains(clocked.body, "dev.js"));
+    try testing.expectEqualStrings("clock", (try f.get("/__boink/test/test-clock.js")).body);
+    // Only the test scripts are served there.
+    for ([_][]const u8{ "/__boink/test/serve.mjs", "/__boink/test/dev-client.js", "/__boink/test/", "/__boink/test/../runtime.js" }) |p| try testing.expectEqual(404, (try f.get(p)).status);
+    try testing.expectEqualStrings("a\n" ++ start_line ++ "z\n", (try f.get("/_boink/runtime.js")).body);
+}
+
+test "devserve testing: the test scripts are not served by the dev server" {
+    var f: Fixture = undefined;
+    try f.init(15_000);
+    defer f.deinit();
+    try f.write("dir/test-clock.js", "clock");
+    try f.write("out/site/index.html", "<body><script src=\"/x.js\"></script></body>");
+    try testing.expectEqual(404, (try f.get("/__boink/test/test-clock.js")).status);
+    try testing.expect(!contains((try f.get("/?manual-time")).body, "test-clock"));
+}
+
+test "devserve testing: a page of the app server goes as it comes" {
+    var p: ProxyFixture = undefined;
+    try p.init(.{});
+    defer p.deinit();
+    p.f.s.opts.testing = true;
+    const r = try p.f.get("/page");
+    try testing.expectEqualStrings(FakeUpstream.page, r.body);
 }

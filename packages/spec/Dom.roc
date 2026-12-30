@@ -155,7 +155,7 @@ Dom :: { elems : List(Dom.Elem), at : Dict(U64, Dom.Elem), subs : List(Dom.Sub) 
 		by_ids = (Dom.attr(e, "aria-labelledby") ?? "").split_on(" ").keep_if(|w| !w.is_empty())
 		label = Dom.normalize(Dom.attr(e, "aria-label") ?? "")
 		if !by_ids.is_empty() {
-			Dom.normalize(Str.join_with(by_ids.map(|id| d.elems.find_first(|x| Dom.attr(x, "id") == Ok(id)).map_ok(|x| content_name(d, x)) ?? ""), " "))
+			labelledby_name(d, by_ids)
 		} else if !label.is_empty() {
 			label
 		} else {
@@ -315,7 +315,7 @@ implicit_role = |d, e|
 		"p" => "paragraph"
 		"progress" => "progressbar"
 		"search" => "search"
-		"section" => if (Dom.name_of(d, e).is_empty()) "" else "region"
+		"section" => if (section_named(d, e)) "region" else ""
 		"select" => if (Dom.has_attr(e, "multiple") or (U64.from_str(Dom.attr(e, "size") ?? "0") ?? 0) > 1) "listbox" else "combobox"
 		"table" => "table"
 		"tbody" | "tfoot" | "thead" => "rowgroup"
@@ -325,6 +325,20 @@ implicit_role = |d, e|
 		"tr" => "row"
 		_ => ""
 	}
+
+# The name of the elements with the ids `ids` (`aria-labelledby`), from their content.
+labelledby_name : Dom, List(Str) -> Str
+labelledby_name = |d, ids| Dom.normalize(Str.join_with(ids.map(|id| d.elems.find_first(|x| Dom.attr(x, "id") == Ok(id)).map_ok(|x| content_name(d, x)) ?? ""), " "))
+
+# A `section` is a region when its author names it: `aria-labelledby`, `aria-label` or `title`
+# (its content never names it). Not `Dom.name_of`, which asks for the role, so it would come
+# back here with no end.
+section_named : Dom, Dom.Elem -> Bool
+section_named = |d, e| {
+	by_ids = (Dom.attr(e, "aria-labelledby") ?? "").split_on(" ").keep_if(|w| !w.is_empty())
+	named = |text| !Dom.normalize(text).is_empty()
+	named(labelledby_name(d, by_ids)) or named(Dom.attr(e, "aria-label") ?? "") or named(Dom.attr(e, "title") ?? "")
+}
 
 # A `header` or `footer` inside sectioning content is no landmark.
 in_section : Dom, Dom.Elem -> Bool

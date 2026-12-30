@@ -87,8 +87,9 @@ const usage =
     \\       boink check|build|test|run [--roc=<roc>] [--target=<target>] [--locked] [--server-opt=<roc option>] [roc options] [app.roc] [app args]
     \\       (check, build, test, run, dev and site: without app.roc in the arguments, app.roc of the working directory)
     \\       (--locked: the lock file of the npm packages of Build.roc must fit, for CI)
-    \\       boink test [--host=native] [--spec=GLOB] [--no-specs] [--specs-only] [--bless] [roc options] [app.roc]
-    \\       (the app's expects, then each specs/*.scm of the app directory on the host; --bless writes NAME.verdict)
+    \\       boink test [--host=native|web|blitz|dvui] [--spec=GLOB] [--no-specs] [--specs-only] [--bless] [--flavor=check|release] [roc options] [app.roc]
+    \\       (the app's expects and the server file of Build.roc, then each specs/*.scm of the app directory on the host; --bless writes NAME.verdict)
+    \\       boink test --host=web --install-browser   (the browser of the web specs into boink's cache)
     \\       boink --version
     \\       boink emit [--target=<target>] <file.boink>
     \\       boink emit [--target=<target>] --out=<dir> <file.boink>...
@@ -101,7 +102,7 @@ const usage =
     \\       boink explain [--json] --app=<app.roc> [--roc=<roc>] [--stdin] [--no-build] <file a plugin claims>
     \\       boink explain --export [--json] [--app=<app.roc> [--roc=<roc>]] <file>
     \\       (also which content of the file is only in the exported HTML: `html`, or `live` with the reason)
-    \\       boink site [--roc=<roc>] [--check] [--dev=<dir>] --wasm=<app.wasm> [app.roc]
+    \\       boink site [--roc=<roc>] [--check] [--dev=<dir> [--release]] --wasm=<app.wasm> [app.roc]
     \\       (the site of a wasm that was built already, as `boink build` writes it after roc: shell, boot, hashed files, www/)
     \\       boink lsp
     \\       boink migrate [--check] [--library] [DIR ...]   (`<script module>` to `<script public>` and the known names, in place)
@@ -1599,18 +1600,21 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, all_args: []const [:0]const u8) !u8 {
 }
 
 /// `boink test`: the app's `expect`s (`roc test` on the staged copy), then its specs on one host
-/// (spectest.zig). A failed `roc test` ends it before the specs. The exit code: the specs' when
+/// (spectest.zig). The server file of `Build.roc` is checked after the `expect`s. A failed `roc
+/// test` or server check ends it before the specs. The exit code: the specs' when
 /// they do not pass, else roc's (2: it only warned).
 fn testCmd(ctx: *Ctx, all_args: []const [:0]const u8) !u8 {
     const parsed = try spectestm.parseArgs(ctx.a, &ctx.err, all_args) orelse return 2;
     const args = try withApp(ctx, "test", parsed.rest) orelse return 2;
+    if (parsed.opts.install_browser) return spectestm.installBrowser(ctx.a, ctx.io, ctx.env, appOf(args));
     if (parsed.opts.run_specs) if (try spectestm.refusal(ctx.a, parsed.opts.host)) |why| {
         try ctx.err.print(ctx.a, "boink test: {s}\n", .{why});
         return 2;
     };
     var expects: u8 = 0;
     if (parsed.opts.run_expects) {
-        expects = try rocCmdRun(ctx, "test", args);
+        // The server file of `Build.roc` is checked too (web-tooling 3.1.6).
+        expects = try checkServer(ctx, args, try rocCmdRun(ctx, "test", args));
         flushErr(ctx);
         if (expects != 0 and expects != 2) return expects;
         if (!parsed.opts.run_specs) return expects;
@@ -2114,9 +2118,12 @@ fn siteCmd(ctx: *Ctx, args: []const [:0]const u8) !u8 {
     var app_arg: ?[]const u8 = null;
     var wasm: ?[]const u8 = null;
     var check = false;
+    var release = false;
     var dev: ?[]const u8 = null;
     for (args) |x| {
-        if (std.mem.startsWith(u8, x, "--wasm=")) {
+        if (std.mem.eql(u8, x, "--release")) {
+            release = true;
+        } else if (std.mem.startsWith(u8, x, "--wasm=")) {
             wasm = x["--wasm=".len..];
         } else if (std.mem.startsWith(u8, x, "--dev=")) {
             dev = x["--dev=".len..];
@@ -2138,7 +2145,7 @@ fn siteCmd(ctx: *Ctx, args: []const [:0]const u8) !u8 {
     const found = try app_pathm.resolve(ctx.a, ctx.io, Io.Dir.cwd(), "site", app_arg);
     try ctx.err.appendSlice(ctx.a, found.line);
     const app = found.path orelse {
-        try ctx.err.appendSlice(ctx.a, "usage: boink site [--roc=<roc>] [--check] [--dev=<dir>] --wasm=<app.wasm> [app.roc]\n");
+        try ctx.err.appendSlice(ctx.a, "usage: boink site [--roc=<roc>] [--check] [--dev=<dir> [--release]] --wasm=<app.wasm> [app.roc]\n");
         return 2;
     };
     flushErr(ctx);
@@ -2156,7 +2163,8 @@ fn siteCmd(ctx: *Ctx, args: []const [:0]const u8) !u8 {
     ctx.target = schemam.forApp(src);
     if (!try loadRoutes(ctx, app_dir)) return 1;
     if (!try readNpmList(ctx, app_dir, std.fs.path.stem(app), dev != null)) return 1;
-    if (dev) |dir| return writeDevSite(ctx, dir, .{ .args = &.{}, .app = app, .app_dir = app_dir, .wasm = file, .check = true });
+    // `--release` (`boink test --flavor=release`): the boot of a release wasm mounts with no check.
+    if (dev) |dir| return writeDevSite(ctx, dir, .{ .args = &.{}, .app = app, .app_dir = app_dir, .wasm = file, .check = !release });
     const plan: SitePlan = .{ .args = &.{try std.fmt.allocPrintSentinel(ctx.a, "{s}", .{app}, 0)}, .app = app, .app_dir = app_dir, .wasm = file, .check = check };
     // That wasm has all of the content.
     ctx.live = true;

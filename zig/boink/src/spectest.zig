@@ -12,8 +12,10 @@
 //! `native` is the spec platform (platforms/spec, its host linked by zig). `blitz` and `dvui`
 //! are the spec drivers of scripts/spec-driver.sh: tests/spec/emit.roc writes each spec's step
 //! lines (or the verdict lines when the runner runs nothing), and the app, built on the spec
-//! host, runs the lines (`--boink-spec`). The other hosts refuse with exit 2 until their steps
-//! add a variant.
+//! host, runs the lines (`--boink-spec`). `web` serves the app's web build with boink's dev
+//! server in test mode (and the app server of `Build.roc`) and runs tests/spec/web.roc on each
+//! spec, in headless Chromium (`Web`). The other hosts refuse with exit 2 until their steps add a
+//! variant.
 //!
 //! The author path rule: `(app "PATH")` is a path from the app directory, and a spec with no
 //! `(app ...)` of the host's vocabulary (`dvui`, `macos`, else html) tests the app under test. (The repo runners read the same
@@ -25,6 +27,10 @@ const Io = std.Io;
 const stage = @import("stage.zig");
 const flavor = @import("flavor.zig");
 const schemam = @import("schema.zig");
+const gen = @import("gen.zig");
+const devm = @import("dev.zig");
+const devserve = @import("devserve.zig");
+const appserverm = @import("appserver.zig");
 
 /// The values of `--host`: those of `boink dev --host`, plus `native`.
 pub const Host = enum { native, web, blitz, dvui, macos, android, ios };
@@ -39,7 +45,15 @@ pub const Options = struct {
     run_specs: bool = true,
     /// `--bless`: write the goldens from the runner's lines.
     bless: bool = false,
+    /// `--flavor=`: the web build that the web specs run on.
+    flavor: Flavor = .check,
+    /// `--install-browser`: download the browser of the web specs, and run nothing.
+    install_browser: bool = false,
 };
+
+/// The web build of `--host=web`: the check flavor (`expect-law` and the other check steps work)
+/// or the release flavor.
+pub const Flavor = enum { check, release };
 
 pub const Parsed = struct {
     opts: Options,
@@ -65,6 +79,13 @@ pub fn parseArgs(a: std.mem.Allocator, err: *std.ArrayList(u8), args: []const [:
             opts.run_specs = false;
         } else if (std.mem.eql(u8, x, "--bless")) {
             opts.bless = true;
+        } else if (std.mem.startsWith(u8, x, "--flavor=")) {
+            opts.flavor = std.meta.stringToEnum(Flavor, x["--flavor=".len..]) orelse {
+                try err.print(a, "boink test: no flavor `{s}`: the flavors are check and release\n", .{x["--flavor=".len..]});
+                return null;
+            };
+        } else if (std.mem.eql(u8, x, "--install-browser")) {
+            opts.install_browser = true;
         } else try rest.append(a, x);
     }
     if (!opts.run_expects and !opts.run_specs) {
@@ -82,6 +103,7 @@ pub fn refusal(a: std.mem.Allocator, host: Host) !?[]const u8 {
             try std.fmt.allocPrint(a, "the {s} spec host runs on x86_64 Linux in this boink", .{@tagName(host)})
         else
             null,
+        .web => if (builtin.os.tag != .linux and builtin.os.tag != .macos) "the web spec host runs on Linux and macOS in this boink" else null,
         .ios => "there is no spec host for ios yet; run --host=native for the core steps, or --host=macos for the shared engine",
         else => try std.fmt.allocPrint(a, "--host={s} is not in this boink yet; run --host=native", .{@tagName(host)}),
     };
@@ -125,6 +147,11 @@ pub fn run(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, in
         error.HostRefused => return 2,
         else => return e,
     };
+    defer runner.close();
+    switch (runner) {
+        .web => |*w| w.flavor = opts.flavor,
+        else => {},
+    }
     // The program of each app, by its path; null after a failed build.
     var programs: std.StringHashMapUnmanaged(?[]const u8) = .empty;
     var passed: usize = 0;
@@ -252,6 +279,7 @@ const Runner = union(enum) {
     native: Native,
     blitz: Driver,
     dvui: Driver,
+    web: Web,
 
     /// The runner of `host`; `error.HostRefused` after the reason, when it cannot run here.
     /// `app`: the app under test.
@@ -275,6 +303,7 @@ const Runner = union(enum) {
                 const driver: Driver = .{ .a = a, .io = io, .env = env, .host = host, .roc = roc, .work = work, .root = root };
                 return if (host == .blitz) .{ .blitz = driver } else .{ .dvui = driver };
             },
+            .web => .{ .web = try Web.open(a, io, env, roc, app, work) },
             else => unreachable,
         };
     }
@@ -282,9 +311,17 @@ const Runner = union(enum) {
     /// The result of a spec that the host runs nothing of, with no build; null: build and run.
     fn refused(r: *Runner, spec: Spec) !?Ran {
         return switch (r.*) {
-            .native => null,
+            .native, .web => null,
             .blitz, .dvui => |*d| d.refused(spec),
         };
+    }
+
+    /// Stop what the runner still runs (the servers of the web host).
+    fn close(r: *Runner) void {
+        switch (r.*) {
+            .web => |*w| w.close(),
+            .native, .blitz, .dvui => {},
+        }
     }
 
     /// The program of `app` (`index`: the number of apps built before, for a unique name);
@@ -588,6 +625,322 @@ const Native = struct {
     }
 };
 
+/// The web host (web-tooling 3.3.3): the app's web build (the check flavor, or the release one),
+/// written as `boink dev` writes it (`boink build --output=app.wasm`, then `boink site --dev`),
+/// served by boink's dev server in test mode (devserve.zig `.testing`: no dev client, the test
+/// scripts by the words of the page URL), with the app server of `Build.roc` behind it, as in
+/// `boink dev`. Each spec runs on tests/spec/web.roc of the checkout, built once, with
+/// `--base URL --at-base`: the app is at the base URL. The runner's Playwright driver is the
+/// checkout's (`tools/playwright`); the browser is in `BOINK_SPEC_BROWSER_DIR`, else in boink's
+/// cache (`browserCache`), where `--install-browser` puts it.
+const Web = struct {
+    a: std.mem.Allocator,
+    io: Io,
+    env: *const std.process.Environ.Map,
+    roc: []const u8,
+    flavor: Flavor,
+    /// `<app dir>/.boink/test/web`: the builds, the runner and its build log.
+    work: []const u8,
+    /// The Boink checkout of the app's platform.
+    root: []const u8,
+    /// The web platform's www/: runtime.js, the add-ons and the test scripts.
+    www: []const u8,
+    /// The environment of the runner: boink's, with the driver on PATH and the browser.
+    runner_env: std.process.Environ.Map,
+    /// The built runner; `failed` after the reason.
+    runner: Made = .unmade,
+    /// The build that the servers serve now.
+    served: ?Served = null,
+
+    const Made = union(enum) { unmade, failed, path: []const u8 };
+
+    const Served = struct {
+        /// The build directory (`build`'s program).
+        out: []const u8,
+        server: *devserve.Server,
+        app_server: ?*appserverm.AppServer = null,
+        /// The server's lines (`.boink/<app>/test/server.log`), printed after a failed spec.
+        log_path: []const u8 = "",
+        log: ?Io.File = null,
+        /// The base URL of the app: the server and the site's base path.
+        url: []const u8,
+    };
+
+    /// The time limit of one spec: a browser start and the page loads, on a loaded machine.
+    const spec_seconds = 180;
+    const build_seconds = 600;
+
+    fn open(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, roc: []const u8, app: []const u8, work: []const u8) !Web {
+        var out: Out = .{ .io = io };
+        const root = switch (try checkoutRoot(a, io, app)) {
+            .dir => |d| d,
+            .fail => |why| {
+                try out.say("boink test: {s}\n", .{why});
+                return error.HostRefused;
+            },
+        };
+        const www = try std.fs.path.join(a, &.{ root, "platforms", "web", "www" });
+        const tools = try webTools(a, io, env, root);
+        const why: ?[]const u8 = if (!exists(io, try std.fs.path.join(a, &.{ www, "test-clock.js" })))
+            try std.fmt.allocPrint(a, "{s} has no test scripts (test-clock.js)", .{www})
+        else switch (tools) {
+            .fail => |w| w,
+            .ok => null,
+        };
+        if (why) |w| {
+            try out.say("boink test: {s}\n", .{w});
+            return error.HostRefused;
+        }
+        var runner_env = try env.clone(a);
+        try runner_env.put("PATH", tools.ok.path);
+        try runner_env.put("PLAYWRIGHT_BROWSERS_PATH", tools.ok.browsers);
+        return .{ .a = a, .io = io, .env = env, .roc = roc, .flavor = .check, .work = work, .root = root, .www = www, .runner_env = runner_env };
+    }
+
+    /// The web build of `app` in `<work>/<index>-<name>/`: `app.wasm` and `site/`. Null after the
+    /// reason.
+    fn build(w: *Web, app: []const u8, index: usize) !?[]const u8 {
+        const a = w.a;
+        var out: Out = .{ .io = w.io };
+        const src = Io.Dir.cwd().readFileAlloc(w.io, app, a, .limited(64 << 20)) catch |e| {
+            try out.say("boink test: cannot read {s}: {s}\n", .{ app, @errorName(e) });
+            return null;
+        };
+        const row = flavor.appPlatform(src);
+        if (row == null or row.?.platform != .web) {
+            try out.say("boink test: {s} is not on the web platform; the web host runs web apps\n", .{app});
+            return null;
+        }
+        const dir = try std.fs.path.join(a, &.{ w.work, try std.fmt.allocPrint(a, "{d}-{s}", .{ index, std.fs.path.stem(app) }) });
+        try Io.Dir.cwd().createDirPath(w.io, dir);
+        const next = try std.fs.path.join(a, &.{ dir, "next.wasm" });
+        const wasm = try std.fs.path.join(a, &.{ dir, "app.wasm" });
+        Io.Dir.cwd().deleteFile(w.io, next) catch {};
+        const self = try std.process.executablePathAlloc(w.io, a);
+        const roc_flag = try std.fmt.allocPrint(a, "--roc={s}", .{w.roc});
+        // The wasm options of `boink dev` (dev.zig), on the check stage for the check flavor.
+        var argv: std.ArrayList([]const u8) = .empty;
+        try argv.appendSlice(a, &.{ self, "build", roc_flag, "--opt=dev", "--target=wasm32", "--wasm-stack-size=1048576" });
+        if (w.flavor == .check) try argv.append(a, "--check");
+        try argv.appendSlice(a, &.{ try std.fmt.allocPrint(a, "--output={s}", .{next}), app });
+        const built = try runTool(a, w.io, argv.items, build_seconds);
+        // roc's summary line decides, as in `boink dev`: it exits 0 after errors too.
+        const report = try std.mem.concat(a, u8, &.{ built.stdout, built.stderr });
+        if (!exists(w.io, next) or devm.errorsIn(report) > 0) {
+            try out.say("{s}boink test: {s} did not build for the web\n", .{ report, app });
+            return null;
+        }
+        try Io.Dir.cwd().rename(next, Io.Dir.cwd(), wasm, w.io);
+        var site_argv: std.ArrayList([]const u8) = .empty;
+        try site_argv.appendSlice(a, &.{ self, "site", roc_flag, try std.fmt.allocPrint(a, "--dev={s}", .{dir}), try std.fmt.allocPrint(a, "--wasm={s}", .{wasm}) });
+        if (w.flavor == .release) try site_argv.append(a, "--release");
+        try site_argv.append(a, app);
+        const site = try runTool(a, w.io, site_argv.items, build_seconds);
+        if (site.code != 0) {
+            try out.say("{s}{s}boink test: the page of {s} was not written\n", .{ site.stdout, site.stderr, app });
+            return null;
+        }
+        return dir;
+    }
+
+    fn run(w: *Web, program: []const u8, spec: Spec) !Ran {
+        const a = w.a;
+        const runner = try w.runnerTool() orelse return .{ .lines = "", .stderr = "", .code = 2 };
+        const url = switch (try w.serve(program, spec.app)) {
+            .url => |u| u,
+            .fail => |why| return .{ .lines = "", .stderr = why, .code = 2 },
+        };
+        const cwd = try std.process.currentPathAlloc(w.io, a);
+        const path = try std.fs.path.resolveAlloc(a, &.{ cwd, spec.path });
+        // From the checkout: the `ime` step runs its tests/spec/cdp.mjs.
+        const r = try runToolIn(a, w.io, &.{ runner, "--base", url, "--at-base", path }, spec_seconds, .{ .env = &w.runner_env, .cwd = w.root });
+        if (r.code != 0) if (w.served) |s| if (s.log != null) {
+            var out: Out = .{ .io = w.io };
+            try out.say("specs (web): the app server's lines are in {s}\n", .{s.log_path});
+        };
+        return .{ .lines = r.stdout, .stderr = r.stderr, .code = r.code };
+    }
+
+    const Serve = union(enum) { url: []const u8, fail: []const u8 };
+
+    /// The servers of the build `out` of `app`, started when another build (or none) is served:
+    /// the dev server in test mode, and the app server of its `Build.roc` if it names one.
+    fn serve(w: *Web, out: []const u8, app: []const u8) !Serve {
+        if (w.served) |s| if (std.mem.eql(u8, s.out, out)) return .{ .url = s.url };
+        w.close();
+        const a = w.a;
+        const cwd = try std.process.currentPathAlloc(w.io, a);
+        const app_dir = std.fs.path.dirname(app) orelse ".";
+        const out_abs = try std.fs.path.resolveAlloc(a, &.{ cwd, out });
+        const server = devserve.Server.start(std.heap.smp_allocator, w.io, .{
+            .port = 0,
+            .www = try std.fs.path.resolveAlloc(a, &.{ cwd, app_dir, "www" }),
+            .out = out_abs,
+            .dir = try std.fs.path.resolveAlloc(a, &.{ cwd, w.www }),
+            .testing = true,
+        }) catch |e| return .{ .fail = try std.fmt.allocPrint(a, "boink test: the test server did not start: {s}\n", .{@errorName(e)}) };
+        const base = std.mem.trim(u8, Io.Dir.cwd().readFileAlloc(w.io, try std.fs.path.join(a, &.{ out, "site", "base" }), a, .limited(4096)) catch "/", " \t\r\n");
+        const url = try std.fmt.allocPrint(a, "http://127.0.0.1:{d}{s}", .{ server.port(), if (std.mem.eql(u8, base, "/")) "" else base });
+        w.served = .{ .out = out, .server = server, .url = url };
+        if (try w.startAppServer(&w.served.?, app, out_abs)) |why| return .{ .fail = why };
+        return .{ .url = url };
+    }
+
+    /// The app server of the `Build.roc` of `app` (3.1.2: `BOINK_DEV=1`, the test site as
+    /// `BOINK_WWW`), built and started behind the test server. Null when it runs or the app names
+    /// none, else why not.
+    fn startAppServer(w: *Web, s: *Served, app: []const u8, build_dir: []const u8) !?[]const u8 {
+        const a = w.a;
+        const app_dir = std.fs.path.dirname(app) orelse ".";
+        const name = std.fs.path.stem(app);
+        var err: std.ArrayList(u8) = .empty;
+        const want = appserverm.readServer(a, w.io, &err, .{ .roc = w.roc, .app_dir = app_dir, .name = name, .env = w.env }) catch |e| switch (e) {
+            error.ServerUnread => return try std.fmt.allocPrint(a, "{s}boink test: cannot read the server of {s}\n", .{ err.items, app }),
+            else => return e,
+        } orelse return null;
+        const log_dir = try std.fs.path.join(a, &.{ app_dir, ".boink", name, "test" });
+        try Io.Dir.cwd().createDirPath(w.io, log_dir);
+        s.log_path = try std.fs.path.join(a, &.{ log_dir, "server.log" });
+        s.log = try Io.Dir.cwd().createFile(w.io, s.log_path, .{});
+        const srv = try a.create(appserverm.AppServer);
+        srv.* = .{
+            .io = w.io,
+            .gpa = std.heap.smp_allocator,
+            .self = try std.process.executablePathAlloc(w.io, a),
+            .build_opts = &.{try std.fmt.allocPrint(a, "--roc={s}", .{w.roc})},
+            .app_dir = app_dir,
+            .file = want.file,
+            .pairs = want.env,
+            .exe = try std.fs.path.join(a, &.{ build_dir, "server" }),
+            .next = try std.fs.path.join(a, &.{ build_dir, "server.next" }),
+            .www = try std.fs.path.join(a, &.{ build_dir, "site" }),
+            .env = w.env,
+            .log = s.log,
+        };
+        s.app_server = srv;
+        var out: Out = .{ .io = w.io };
+        try out.say("boink test: building the server {s}\n", .{want.file});
+        if (try srv.build(a)) |report| return try std.fmt.allocPrint(a, "{s}\nboink test: the server {s} did not build\n", .{ report, want.file });
+        if (try srv.restart(a, true)) |why| return try std.fmt.allocPrint(a, "boink test: the server {s} did not start: {s}\n", .{ want.file, why });
+        s.server.setAnswers(.{ .answers = if (want.prefixes) |p| .{ .paths = p } else .all });
+        try s.server.setUpstream(srv.port);
+        return null;
+    }
+
+    /// tests/spec/web.roc of the checkout, built once; null after the reason.
+    fn runnerTool(w: *Web) !?[]const u8 {
+        switch (w.runner) {
+            .path => |p| return p,
+            .failed => return null,
+            .unmade => {},
+        }
+        const a = w.a;
+        try Io.Dir.cwd().createDirPath(w.io, w.work);
+        // Absolute: the runner runs from the checkout.
+        const exe = try std.fs.path.resolveAlloc(a, &.{ try std.process.currentPathAlloc(w.io, a), w.work, "web" });
+        Io.Dir.cwd().deleteFile(w.io, exe) catch {};
+        const source = try std.fs.path.join(a, &.{ w.root, "tests", "spec", "web.roc" });
+        var out: Out = .{ .io = w.io };
+        try out.say("boink test: building the web spec runner {s}\n", .{source});
+        // roc exits 2 on a warning (roc-playwright has one), so the program decides.
+        const built = try runTool(a, w.io, &.{ w.roc, "build", "--specialize=yes", try std.fmt.allocPrint(a, "--output={s}", .{exe}), source }, build_seconds);
+        if (!exists(w.io, exe)) {
+            w.runner = .failed;
+            try out.say("{s}{s}boink test: {s} did not build\n", .{ built.stdout, built.stderr, source });
+            return null;
+        }
+        w.runner = .{ .path = exe };
+        return exe;
+    }
+
+    /// Stop the servers.
+    fn close(w: *Web) void {
+        const s = w.served orelse return;
+        if (s.app_server) |srv| srv.deinit();
+        s.server.stop();
+        if (s.log) |f| f.close(w.io);
+        w.served = null;
+    }
+};
+
+const WebTools = union(enum) {
+    ok: struct {
+        /// PATH for the runner: the driver's directory and the checkout's Node first.
+        path: []const u8,
+        browsers: []const u8,
+    },
+    fail: []const u8,
+};
+
+/// The Playwright driver of the checkout at `root` and the browser of the web specs.
+fn webTools(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, root: []const u8) !WebTools {
+    const driver = try std.fs.path.join(a, &.{ root, "tools", "playwright", "node_modules", ".bin" });
+    if (!exists(io, try std.fs.path.join(a, &.{ driver, "playwright" })))
+        return .{ .fail = try std.fmt.allocPrint(a, "no Playwright driver in {s}: run scripts/fetch-tools.sh there", .{driver}) };
+    const browsers = try browserDir(a, io, env) orelse
+        return .{ .fail = "no browser for the web specs: run `boink test --host=web --install-browser`, or set BOINK_SPEC_BROWSER_DIR to a Playwright browsers directory" };
+    var path: std.ArrayList(u8) = .empty;
+    try path.appendSlice(a, driver);
+    const node = try std.fs.path.join(a, &.{ root, "tools", "node", "bin" });
+    if (exists(io, node)) try path.print(a, ":{s}", .{node});
+    if (env.get("PATH")) |p| try path.print(a, ":{s}", .{p});
+    return .{ .ok = .{ .path = path.items, .browsers = browsers } };
+}
+
+/// The browsers directory of the web specs: `BOINK_SPEC_BROWSER_DIR`, else boink's cache when
+/// `--install-browser` filled it; null when there is none.
+fn browserDir(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map) !?[]const u8 {
+    if (env.get("BOINK_SPEC_BROWSER_DIR")) |d| if (d.len > 0) return d;
+    const cache = try browserCache(a, env) orelse return null;
+    return if (exists(io, cache)) cache else null;
+}
+
+/// `<cache>/boink/spec/<boink version>/ms-playwright`; the cache is XDG_CACHE_HOME, else
+/// HOME/.cache. Null when neither is set.
+fn browserCache(a: std.mem.Allocator, env: *const std.process.Environ.Map) !?[]const u8 {
+    const xdg = env.get("XDG_CACHE_HOME") orelse "";
+    const cache = if (xdg.len > 0) xdg else if (env.get("HOME")) |h| try std.fs.path.join(a, &.{ h, ".cache" }) else return null;
+    return try std.fs.path.join(a, &.{ cache, "boink", "spec", gen.version, "ms-playwright" });
+}
+
+/// `boink test --host=web --install-browser`: the checkout's Playwright driver downloads its
+/// headless Chromium into boink's cache (`browserCache`). Exit 0 when it is there.
+pub fn installBrowser(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, app: []const u8) !u8 {
+    var out: Out = .{ .io = io };
+    if (env.get("BOINK_SPEC_BROWSER_DIR")) |d| if (d.len > 0) {
+        try out.say("boink test: BOINK_SPEC_BROWSER_DIR is set: the web specs use the browser in {s}; nothing to install\n", .{d});
+        return 0;
+    };
+    const root = switch (try checkoutRoot(a, io, app)) {
+        .dir => |d| d,
+        .fail => |why| {
+            try out.say("boink test: {s}\n", .{why});
+            return 2;
+        },
+    };
+    const cache = try browserCache(a, env) orelse {
+        try out.say("boink test: neither XDG_CACHE_HOME nor HOME is set: no place for the browser\n", .{});
+        return 2;
+    };
+    const driver = try std.fs.path.join(a, &.{ root, "tools", "playwright", "node_modules", ".bin", "playwright" });
+    if (!exists(io, driver)) {
+        try out.say("boink test: no Playwright driver {s}: run scripts/fetch-tools.sh there\n", .{driver});
+        return 2;
+    }
+    var child_env = try env.clone(a);
+    try child_env.put("PLAYWRIGHT_BROWSERS_PATH", cache);
+    const node = try std.fs.path.join(a, &.{ root, "tools", "node", "bin" });
+    if (exists(io, node)) try child_env.put("PATH", try std.fmt.allocPrint(a, "{s}:{s}", .{ node, env.get("PATH") orelse "" }));
+    try out.say("boink test: the headless Chromium of {s} into {s}\n", .{ driver, cache });
+    const r = try runToolIn(a, io, &.{ driver, "install", "--only-shell", "chromium" }, 1800, .{ .env = &child_env });
+    if (r.code != 0) {
+        try out.say("{s}{s}boink test: the browser was not installed\n", .{ r.stdout, r.stderr });
+        return 1;
+    }
+    try out.say("boink test: the browser is in {s}\n", .{cache});
+    return 0;
+}
+
 /// Judge one spec's run and print its line. True when it passes. With `bless`, write its
 /// golden instead (a passing or failing run alike: a golden may hold a failure).
 fn judge(a: std.mem.Allocator, io: Io, out: *Out, host: []const u8, spec: Spec, ran: Ran, bless: bool) !bool {
@@ -596,7 +949,10 @@ fn judge(a: std.mem.Allocator, io: Io, out: *Out, host: []const u8, spec: Spec, 
         return false;
     };
     if (code > 1) {
-        try out.say("{s}{s}specs ({s}): {s}  FAIL: the runner exited {d}\n", .{ ran.lines, ran.stderr, host, spec.name, code });
+        // A crash's stack trace can be long: its start says where.
+        const err = ran.stderr[0..@min(ran.stderr.len, max_stderr)];
+        const cut = if (err.len < ran.stderr.len) "\n(the rest of the runner's stderr is cut)\n" else "";
+        try out.say("{s}{s}{s}specs ({s}): {s}  FAIL: the runner exited {d}\n", .{ ran.lines, err, cut, host, spec.name, code });
         return false;
     }
     const lines = try verdictLines(a, ran.lines);
@@ -639,6 +995,9 @@ fn judge(a: std.mem.Allocator, io: Io, out: *Out, host: []const u8, spec: Spec, 
     try out.say("{s}specs ({s}): {s}  FAIL: the lines differ from {s} (--bless rewrites it)\n", .{ try lineDiff(a, want, lines), host, spec.name, std.fs.path.basename(golden) });
     return false;
 }
+
+/// How much of a failed runner's stderr `judge` prints.
+const max_stderr = 4096;
 
 /// The lines that a golden holds: without the `react` lines of `expect-react` checkpoints
 /// (scripts/react.sh checks those) and without each line's reason after ` # `; one `\n` each.
@@ -720,10 +1079,28 @@ const Out = struct {
 
 const Tool = struct { stdout: []const u8, stderr: []const u8, code: ?u8 };
 
-/// Run `argv` with no input; its outputs and exit code (null: killed after `seconds`, or it
-/// did not exit normally; 127: it could not start).
+/// Run `argv` with no input; its outputs and exit code (null: killed after `seconds`; 128 + N:
+/// ended by signal N, a crash; 127: it could not start).
 fn runTool(a: std.mem.Allocator, io: Io, argv: []const []const u8, seconds: i64) !Tool {
-    var child = std.process.spawn(io, .{ .argv = argv, .stdin = .ignore, .stdout = .pipe, .stderr = .pipe }) catch |e|
+    return runToolIn(a, io, argv, seconds, .{});
+}
+
+/// Where `runToolIn` runs a program: boink's environment and directory unless given.
+const Place = struct {
+    env: ?*const std.process.Environ.Map = null,
+    cwd: ?[]const u8 = null,
+};
+
+/// `runTool` with another environment or working directory.
+fn runToolIn(a: std.mem.Allocator, io: Io, argv: []const []const u8, seconds: i64, place: Place) !Tool {
+    var child = std.process.spawn(io, .{
+        .argv = argv,
+        .stdin = .ignore,
+        .stdout = .pipe,
+        .stderr = .pipe,
+        .environ_map = place.env,
+        .cwd = if (place.cwd) |d| .{ .path = d } else .inherit,
+    }) catch |e|
         return .{ .stdout = "", .stderr = try std.fmt.allocPrint(a, "cannot run {s}: {s}\n", .{ argv[0], @errorName(e) }), .code = 127 };
     var mbuf: Io.File.MultiReader.Buffer(2) = undefined;
     var mr: Io.File.MultiReader = undefined;
@@ -742,7 +1119,13 @@ fn runTool(a: std.mem.Allocator, io: Io, argv: []const []const u8, seconds: i64)
     const stderr = try mr.toOwnedSlice(1);
     if (timed_out) return .{ .stdout = stdout, .stderr = stderr, .code = null };
     const term = try child.wait(io);
-    return .{ .stdout = stdout, .stderr = stderr, .code = if (term == .exited) term.exited else null };
+    // A crash is no time limit: 128 + the signal, as a shell gives it.
+    const code: ?u8 = switch (term) {
+        .exited => |c| c,
+        .signal => |sig| 128 +| @as(u8, @truncate(@intFromEnum(sig))),
+        .stopped, .unknown => null,
+    };
+    return .{ .stdout = stdout, .stderr = stderr, .code = code };
 }
 
 test "spectest parseArgs: boink test's options, the rest for roc" {
@@ -815,4 +1198,43 @@ test "spectest lineDiff: the lines that differ" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     try std.testing.expectEqualStrings("  line 2 -ok 1 b\n  line 2 +fail 1 b\n  line 3 +x\n", try lineDiff(arena.allocator(), "t\nok 1 b\n", "t\nfail 1 b\nx\n"));
+}
+
+test "spectest runTool: a crash is 128 + its signal, not the time limit" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const crashed = try runTool(a, std.testing.io, &.{ "/bin/sh", "-c", "kill -SEGV $$" }, 30);
+    try std.testing.expectEqual(@as(?u8, 128 + 11), crashed.code);
+    const exited = try runTool(a, std.testing.io, &.{ "/bin/sh", "-c", "echo hi; exit 1" }, 30);
+    try std.testing.expectEqual(@as(?u8, 1), exited.code);
+    try std.testing.expectEqualStrings("hi\n", exited.stdout);
+}
+
+test "spectest parseArgs: the web flavor and --install-browser" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var err: std.ArrayList(u8) = .empty;
+    const p = (try parseArgs(a, &err, &.{ "--host=web", "--flavor=release", "--install-browser" })).?;
+    try std.testing.expect(p.opts.host == .web and p.opts.flavor == .release and p.opts.install_browser);
+    try std.testing.expect((try parseArgs(a, &err, &.{"--host=web"})).?.opts.flavor == .check);
+    try std.testing.expect(try parseArgs(a, &err, &.{"--flavor=debug"}) == null);
+    try std.testing.expect(std.mem.indexOf(u8, err.items, "no flavor `debug`") != null);
+}
+
+test "spectest browserDir: BOINK_SPEC_BROWSER_DIR, else boink's cache when it is there" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var env: std.process.Environ.Map = .init(a);
+    try env.put("XDG_CACHE_HOME", "/nonexistent-boink-cache");
+    try std.testing.expectEqualStrings(try std.fs.path.join(a, &.{ "/nonexistent-boink-cache", "boink", "spec", gen.version, "ms-playwright" }), (try browserCache(a, &env)).?);
+    try std.testing.expect(try browserDir(a, io, &env) == null);
+    try env.put("BOINK_SPEC_BROWSER_DIR", "/b");
+    try std.testing.expectEqualStrings("/b", (try browserDir(a, io, &env)).?);
+    var home: std.process.Environ.Map = .init(a);
+    try home.put("HOME", "/h");
+    try std.testing.expect(std.mem.startsWith(u8, (try browserCache(a, &home)).?, "/h/.cache/boink/spec/"));
 }

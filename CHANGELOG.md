@@ -25,6 +25,13 @@
 - The error JS MISSING: a template of a package imports a module that is no file of the package, at the import line.
 - The error NPM DEP: a component file of a package imports an npm package that the app did not install.
 - A template can use a component template of a package by its tag: `import charts.Bars`, then `<Bars />`. Before, boink also imported a template `Bars` beside it and stopped with NAME TAKEN.
+### boink test on the web
+
+- `boink test --host=web` runs the specs in headless Chromium, on tests/spec/web.roc of the checkout. boink builds the app (the check flavor; `--flavor=release` for the release build) and serves it with its dev server in test mode: no dev client, and the test clock and the other test scripts by the words of the page URL. The app server of `Build.roc` runs behind it, so a `(page ...)` spec of a server-rendered app works. The browser comes from `BOINK_SPEC_BROWSER_DIR`, else from the cache of boink, which `--install-browser` fills. [Test an app](docs/GUIDE.md#test-an-app).
+- `boink test` also checks the server file of `Build.roc` after the `expect`s.
+- The web spec runner takes `--at-base`: the app is at the base URL, not at `/NAME/`.
+- Fixed: a `role` locator on a page with a `<section>` crashed the native spec runner (the region role asked for the name, which asked for the role). `boink test` reported it as a runner that did not end in time; a crash now gives its exit code (128 and the signal).
+
 ### boink test on Blitz and DVUI
 
 - `boink test --host=blitz` and `--host=dvui` run the specs on the spec drivers of those platforms, with no window. A spec with no `(app ...)` of the host's kind tests the app under test. [Test an app](docs/GUIDE.md#test-an-app).
