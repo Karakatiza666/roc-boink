@@ -2187,6 +2187,11 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
         if (arg === 'online') return follow(() => navigator.onLine, [[window, 'online'], [window, 'offline']]);
         if (arg === 'visible') return follow(() => document.visibilityState === 'visible', [[document, 'visibilitychange']]);
         return follow(() => document.hasFocus(), [[window, 'focus'], [window, 'blur']]);
+      // `<boink:region>`: region.js sends the formats and gives its stop function.
+      case 'boink:core.Region': {
+        const stop = streams('region', 0, go);
+        return () => stop.then((f) => f.call?.());
+      }
       // The frame clock (`Html.on_frame`, docs/ANIMATION_DESIGN.md 5.4, 8.7): on each animation
       // frame while the node is mounted, the frame time in ms (the rAF time stamp). After its
       // UNSUB (also one in the update that this frame's handler makes) no frame is asked for.
@@ -2815,7 +2820,7 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
     let rtext = '';
     let rnum = 0;
     try {
-      if (k > 77 && k < 80 || k > 104) [status, rtext = '', body = new Uint8Array(), rnum = 0] = await Promise.race([streams(k > 229 ? 'effects' : k > 159 ? 'media' : k > 139 ? 'jobs' : k > 119 ? 'gpu' : k > 104 ? 'stream' : 'locks', k, num, text, c, t, ac), stop.then(() => [2])]);
+      if (k > 77 && k < 80 || k > 104) [status, rtext = '', body = new Uint8Array(), rnum = 0] = await Promise.race([streams(k === 200 ? 'region' : k > 229 ? 'effects' : k > 159 ? 'media' : k > 139 ? 'jobs' : k > 119 ? 'gpu' : k > 104 ? 'stream' : 'locks', k, num, text, c, t, ac), stop.then(() => [2])]);
       else if (k === 2) await Promise.race([sleep(num), stop]);
       else if (k === 3) {
         if (!budgetLeft()) await Promise.race([sleep(0), stop]);

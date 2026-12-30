@@ -323,6 +323,18 @@ const cases = {
     await is('40rem', text(page, '#wide'), 'wide');
   },
 
+  async region() {
+    // The browser's first language is the region.
+    const page = await open({ init: "window.lang = 'en-US'; Object.defineProperty(navigator, 'language', { get: () => window.lang });" });
+    await is('the formats at mount', text(page, '#formats'), 'en_US 1,234.57 May 3, 2028 2:05 PM');
+    await page.click('#ask-region');
+    await is('a task reads them', text(page, '#asked-region'), 'en_US 1,234,567');
+    await page.evaluate(() => ((window.lang = 'de-DE'), dispatchEvent(new Event('languagechange'))));
+    await is('a change of the language', text(page, '#formats'), 'de_DE 1.234,57 03.05.2028 14:05');
+    await page.click('#ask-region');
+    await is('and a task reads them', text(page, '#asked-region'), 'de_DE 1.234.567');
+  },
+
   async 'ports-init'() {
     const page = await open();
     const sent = (name) => () => page.evaluate((name) => document.body.dataset[name], name);

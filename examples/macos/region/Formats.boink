@@ -1,0 +1,51 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+import core.Region
+import core.Writer
+
+# The formats of the user's region: `<boink:region>` tells the model at mount, then on each change
+# of the settings; `Ask` reads it once in a task. The values are fixed, so only the region moves.
+Model : { region : Region, reports : I64, asked : Str, on : Bool }
+
+ask! : Io({}), Writer(Str) => Try({}, [Canceled])
+ask! = |io, w| {
+	region = Region.current!(io)
+	w.write!(|_| "asked ${Region.id(region)} ${Region.integer(region, -1234567)}")
+	Ok({})
+}
+
+numbers : Region -> Str
+numbers = |r| "${Region.number(r, 1234.567, 2)} | ${Region.percent(r, 0.256, 1)} | ${Region.bytes(r, 3470000)}"
+
+dates : Region -> Str
+dates = |r| {
+	day = { year: 2028, month: 5, day: 3 }
+	"${Region.date(r, day, Short)} | ${Region.date(r, day, Medium)} | ${Region.time(r, { hour: 14, minute: 5 })}"
+}
+
+# 2023-11-14 22:13:20 UTC.
+local : Region -> Str
+local = |r| {
+	at = Region.local(r, 1700000000000)
+	"${Region.date(r, { year: at.year, month: at.month, day: at.day }, Short)} ${Region.time(r, { hour: at.hour, minute: at.minute })}"
+}
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { region: Region.default, reports: 0, asked: "not asked", on: Bool.True }
+</script>
+
+<vstack spacing={12} padding={All(20)}>
+	{#if on}
+		<boink:region on={|r| region = r; reports = reports + 1} />
+	{/if}
+	<text text-style={LargeTitle}>{Region.id(region)}: {reports} reports</text>
+	<text>{numbers(region)}</text>
+	<text>{dates(region)}</text>
+	<text>{local(region)}</text>
+	<text>{asked}</text>
+	<hstack spacing={8}>
+		<button onclick={|_, ctx| ctx.at(asked).run!(ask!)}>Ask</button>
+		<button onclick={|_| on = !on}>Watch</button>
+	</hstack>
+</vstack>

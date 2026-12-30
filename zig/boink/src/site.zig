@@ -67,7 +67,7 @@ pub const boink_dir = "_boink";
 const shell_dir = "_boink_shell/";
 
 /// The add-ons a platform's `www/` may have, by the name the runtime asks for.
-pub const addon_names = [_][]const u8{ "router", "pointer", "stream", "locks", "gpu", "jobs", "game", "render", "controls", "observe", "media", "pages", "effects", "js" };
+pub const addon_names = [_][]const u8{ "router", "pointer", "stream", "locks", "gpu", "jobs", "game", "render", "controls", "observe", "media", "region", "pages", "effects", "js" };
 
 /// The text of kind 120 (`open_mark` in packages/core/GpuDevice.roc): a wasm that holds it can
 /// open the GPU device. Only then does a site get the add-on `gpu` (gpu.js, about 13 KB), so an
@@ -93,11 +93,15 @@ const controls_mark = "boink:core.Controls";
 /// The same for `media` (media.js): the text that core Media sends with its kinds.
 const media_mark = "boink:core.Media";
 
+/// The same for `region` (region.js): the text of `Region.current!` and the SUB kind of
+/// `<boink:region>` (packages/core/Region.roc, packages/html/boink.zon).
+const region_mark = "boink:core.Region";
+
 /// The same for `effects` (effects.js): the text of the calls of core Js. Only then does the boot
 /// have the table of the effect modules (`fx`).
 const effects_mark = "boink:core.Js";
 
-/// `in` with the add-ons that its wasm can ask for: `gpu`, `game`, `render`, `jobs`, `controls` and `media` only with their mark in the wasm.
+/// `in` with the add-ons that its wasm can ask for: `region`, `effects`, `gpu`, `game`, `render`, `jobs`, `controls` and `media` only with their mark in the wasm.
 /// `pages` (pages.js) is for a site with `.export` whose boot has the option `pages`. `js` (js.js) is for an
 /// app that uses a component of a `.js` file, and the boot loads it (`startJs`).
 fn usedAddons(a: Allocator, io: Io, in: Input) !Input {
@@ -105,6 +109,7 @@ fn usedAddons(a: Allocator, io: Io, in: Input) !Input {
     const components = try usedComponents(a, io, in);
     const gpu = std.mem.indexOf(u8, in.wasm, gpu_mark) != null or std.mem.indexOf(u8, in.wasm, game_mark) != null;
     for (in.platform.addons) |ad| {
+        if (std.mem.eql(u8, ad.name, "region") and std.mem.indexOf(u8, in.wasm, region_mark) == null) continue;
         const used = if (std.mem.eql(u8, ad.name, "gpu") or std.mem.eql(u8, ad.name, "game")) gpu else if (std.mem.eql(u8, ad.name, "render")) std.mem.indexOf(u8, in.wasm, render_mark) != null else if (std.mem.eql(u8, ad.name, "effects")) std.mem.indexOf(u8, in.wasm, effects_mark) != null else if (std.mem.eql(u8, ad.name, "controls")) std.mem.indexOf(u8, in.wasm, controls_mark) != null else if (std.mem.eql(u8, ad.name, "media")) std.mem.indexOf(u8, in.wasm, media_mark) != null else if (std.mem.eql(u8, ad.name, "jobs")) std.mem.indexOf(u8, in.wasm, jobs_mark) != null else if (std.mem.eql(u8, ad.name, "pages")) try pagesOf(a, in) != null else if (std.mem.eql(u8, ad.name, "js")) components.len > 0 else true;
         if (used) try keep.append(a, ad);
     }
@@ -1899,6 +1904,23 @@ test "site: the add-on controls only when the wasm holds the mark of core Contro
     const read = try make(a, std.testing.io, in);
     try std.testing.expect(std.mem.indexOf(u8, try listOf(a, read.files), "_boink/controls.") != null);
     try std.testing.expect(std.mem.indexOf(u8, fileOf(read.files, "_boink/boot.js"), "controls: () => import('./controls.") != null);
+}
+
+test "site: the add-on region only when the wasm holds the mark of core Region" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var in = testIn(null, .{});
+    in.wasm = "wasm bytes";
+    in.platform = .{
+        .runtime = "export async function mount(o) {\n  return o;\n}\n",
+        .addons = &.{.{ .name = "region", .text = "export function region() {}\n" }},
+    };
+    const without = try make(a, std.testing.io, in);
+    try std.testing.expect(std.mem.indexOf(u8, try listOf(a, without.files), "_boink/region.") == null);
+    in.wasm = "wasm boink:core.Region bytes";
+    const with = try make(a, std.testing.io, in);
+    try std.testing.expect(std.mem.indexOf(u8, fileOf(with.files, "_boink/boot.js"), "region: () => import('./region.") != null);
 }
 
 test "site: js.js and the component files that the wasm uses, and the messages of a platform and a file that cannot" {

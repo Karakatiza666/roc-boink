@@ -342,8 +342,18 @@ extension StepRun {
         let head = String(name.prefix { $0 != " " })
         guard StepRun.hostEvents.contains(head) else { throw fail("the test host has no event \"\(head)\"") }
         if head == "media" { try mediaEvent(data) }
+        if head == "region" { try regionEvent(data) }
         if head == "notification-click" { clickEvent(data) }
         if head == "notification-permission" { try permissionEvent(data) }
+    }
+
+    /// `host-event "region" "ID"`: the user picks another region (engine/svc_region.zig).
+    func regionEvent(_ id: String) throws {
+        probe.reset()
+        let bytes = Array(id.utf8)
+        let known = bytes.withUnsafeBufferPointer { boink_engine_test_region($0.baseAddress, $0.count) }
+        guard known else { throw fail("the test host has no region \"\(id)\"") }
+        host.drain()
     }
 
     /// `host-event "notification-click" "ID"` or `"ID\tACTION"`: the user clicks the

@@ -152,8 +152,13 @@ Region :: {
 
 	## The region now. `Region.default` on a host that does not report one.
 	current! : Io(s) => Region
-	current! = |io| of_answer(io.op!(200, 0, "", []))
+	current! = |io| of_answer(io.op!(200, 0, mark, []))
 }
+
+# The text of kind 200: `boink build` gives a site region.js only when its wasm holds it (site.zig
+# `region_mark`; the SUB kind of `<boink:region>` is the same text).
+mark : Str
+mark = "boink:core.Region"
 
 of_answer : Io.Answer -> Region
 of_answer = |a| if (a.status == 200) Region.of_text(a.text) else Region.default
