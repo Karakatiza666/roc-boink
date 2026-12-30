@@ -720,13 +720,19 @@ pub fn build(b: *std.Build) void {
     }
 
     // Browser suite (headless Chromium): tests/e2e/ and examples/*/tests/.
-    b.step("e2e-web", "Run the Boink browser suite").dependOn(&addWebE2e(b, roc, opt, e2e_web_port, web_apps_step, null).step);
+    const e2e_web = addWebE2e(b, roc, opt, e2e_web_port, web_apps_step, null);
+    // tests/boink/site_export and other apps of the suite have plugins and `.export` in their Build.roc.
+    e2e_web.step.dependOn(plugin_host_step);
+    e2e_web.step.dependOn(export_host_step);
+    b.step("e2e-web", "Run the Boink browser suite").dependOn(&e2e_web.step);
     // The same suite in seven parts of about equal time (tests/e2e/parts.txt; the list of
     // scripts/e2e-web-parts.sh), each a CI step under about 300 s on a loaded machine (CI5).
     // By hand, run them one at a time or give each its own -De2e-web-port.
     for ([_][]const u8{ "1", "2", "3", "4", "5", "6", "7" }) |part| {
-        b.step(b.fmt("e2e-web-{s}", .{part}), b.fmt("Run part {s} of the Boink browser suite (tests/e2e/parts.txt)", .{part}))
-            .dependOn(&addWebE2e(b, roc, opt, e2e_web_port, if (prebuilt_apps) null else web_apps_step, part).step);
+        const run = addWebE2e(b, roc, opt, e2e_web_port, if (prebuilt_apps) null else web_apps_step, part);
+        run.step.dependOn(plugin_host_step);
+        run.step.dependOn(export_host_step);
+        b.step(b.fmt("e2e-web-{s}", .{part}), b.fmt("Run part {s} of the Boink browser suite (tests/e2e/parts.txt)", .{part})).dependOn(&run.step);
     }
     {
         // GPU compute on the web (docs/design/gpu-worker-design.md 10.1): examples/gpu_l3 on gpu.js in
