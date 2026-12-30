@@ -1050,6 +1050,8 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
         .{ .name = "frame-nolib", .module = "Game", .dir = "tests/macos/frame" },
         // R4b: the labeled refresh of the frame loop.
         .{ .name = "frame-write", .module = "Game", .dir = "tests/macos/frame_write" },
+        // A handler and a refresh of the frame loop wake a task in `io.when!`.
+        .{ .name = "frame-when", .module = "Game", .dir = "tests/macos/frame_when" },
         // An L3 app with no `.boink` (MP1: the misplaced item action's report line).
         .{ .name = "misplaced", .module = "", .dir = "tests/macos/misplaced" },
         .{ .name = "do_quiet", .module = "DoQuiet", .dir = "tests/macos/do_quiet" },

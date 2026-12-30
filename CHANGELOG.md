@@ -2,6 +2,7 @@
 
 ### Fixed
 
+- macOS, iOS and Android: `io.when!` did not wake after a write of a handler or a refresh of the frame loop, only after a write of a task. It now wakes after each of them, as on the web.
 - A few kilobytes of damaged or hostile MessagePack, as a stored value or an answer of a server, could make a decode ask for gigabytes of memory or overflow the stack. It is now an error. A decode of long lists takes up to three times as long.
 - A frame loop on macOS or Android with a GPU slower than the display showed each picture later than the one before. A refresh is now skipped while two command lists wait for the GPU thread.
 - DVUI: the first `boink build` of an app with a GPU canvas and a plugin or a template did not end: the second build, on the GPU platform, waited for the lock of the first.
