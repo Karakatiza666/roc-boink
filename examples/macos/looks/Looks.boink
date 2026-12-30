@@ -35,4 +35,12 @@ init! = |_args, _ctx| { lifted: Bool.False, name: "" }
 	<link id="guide" href="https://example.com" tint={Purple}>Guide</link>
 	<slider id="level" aria-label="Level" min={0} max={10} value={5} tint={Red} />
 	<checkbox id="lift" title="Lift the card" tint={Teal} bind:checked={lifted} />
+	<!-- A scroll area scrolls along its `axis`; `Both` keeps the stack's natural size. -->
+	<scroll id="board" axis={Both} opening-width={320} opening-height={96}>
+		<hstack spacing={8}>
+			<text>One</text>
+			<text>Two</text>
+			<text>Three</text>
+		</hstack>
+	</scroll>
 </vstack>

@@ -93,6 +93,10 @@ Mac :: [].{
 	## system font.
 	Face : [System, Packaged(Str)]
 
+	## The axes a `scroll` area scrolls along: `Vertical` (a vertical stack), `Horizontal`
+	## (a horizontal stack), or `Both` (the stack keeps its natural width and height).
+	ScrollAxis : [Vertical, Horizontal, Both]
+
 	## What text does when it does not fit its width.
 	TextOverflow : [Clip, TruncateHead, TruncateMiddle, TruncateTail, Wrap, WrapUpTo(U32)]
 
@@ -489,6 +493,8 @@ Mac :: [].{
 		accepts_spacing = |_| {}
 		accepts_opening : Scroll -> {}
 		accepts_opening = |_| {}
+		accepts_axis : Scroll -> {}
+		accepts_axis = |_| {}
 	}
 
 	## The marker of `list`: a view-based NSTableView.
@@ -647,7 +653,7 @@ Mac :: [].{
 	box : List(Mac.Prop(s, Mac.Surface)), View(s) -> View(s)
 	box = |props, child| View.node("box", flat(props), [child])
 
-	## An NSScrollView around a vertical stack.
+	## An NSScrollView around a stack along its `axis` (vertical by default).
 	scroll : List(Mac.Prop(s, Mac.Scroll)), List(View(s)) -> View(s)
 	scroll = |props, children| View.node("scroll", flat(props), children)
 
@@ -802,6 +808,14 @@ Mac :: [].{
 	## The height a scroll area or list asks for until the window has been sized.
 	opening_height : U32 -> Mac.Prop(s, w) where [w.accepts_opening : w -> {}]
 	opening_height = |n| Mac.Prop.static("opening-height", n.to_str())
+
+	## The width a scroll area asks for until the window has been sized.
+	opening_width : U32 -> Mac.Prop(s, w) where [w.accepts_opening : w -> {}]
+	opening_width = |n| Mac.Prop.static("opening-width", n.to_str())
+
+	## The axes a scroll area scrolls along (`Vertical` is the default).
+	axis : Mac.ScrollAxis -> Mac.Prop(s, w) where [w.accepts_axis : w -> {}]
+	axis = |a| Mac.Prop.static("axis", Mac.scroll_axis_word(a))
 
 	# --- Props: text ---
 
@@ -1017,6 +1031,14 @@ Mac :: [].{
 		match look {
 			Standard => "standard"
 			Fixed(points) => points.to_str()
+		}
+
+	scroll_axis_word : Mac.ScrollAxis -> Str
+	scroll_axis_word = |a|
+		match a {
+			Vertical => "vertical"
+			Horizontal => "horizontal"
+			Both => "both"
 		}
 
 	weight_word : Mac.Weight -> Str
@@ -1860,6 +1882,21 @@ expect {
 		],
 	)
 	View.render(view, {}) == "<scroll opening-height=\"240\"><list><row><image symbol=\"star.fill\" scale=\"large\"></image></row></list><asset-image asset=\"logo.png\" scaling=\"fit\" aria-label=\"Logo\"></asset-image><dropdown choices=\"A\nB\" value=\"B\"></dropdown><progress indeterminate=\"\" value=\"1\"></progress><shortcut keys=\"cmd+k\"></shortcut></scroll>"
+}
+
+# The scroll axes: the words, and a scroll area with an axis and a width.
+expect {
+	actual = [Mac.scroll_axis_word(Vertical), Mac.scroll_axis_word(Horizontal), Mac.scroll_axis_word(Both)]
+	actual == ["vertical", "horizontal", "both"]
+}
+
+expect {
+	view : View({})
+	view = Mac.scroll(
+		[Mac.axis(Both), Mac.opening_width(480), Mac.opening_height(240)],
+		[Mac.image("star.fill", [])],
+	)
+	View.render(view, {}) == "<scroll axis=\"both\" opening-width=\"480\" opening-height=\"240\"><image symbol=\"star.fill\"></image></scroll>"
 }
 
 # --- each_lazy: the table form (WN) ---

@@ -15,32 +15,49 @@ class Box: NSScrollView {
     var settled = false
 }
 
-/// `ui-scroll`: a vertical stack in a vertically scrolling view.
+/// `ui-scroll`: a stack in a scrolling view along its `axis`: `vertical` (the default), a
+/// `horizontal` row, or `both`, where the stack keeps its natural size and the view scrolls
+/// either way.
 final class ScrollBox: Box {
     let stack = NSStackView()
 
-    init() {
+    init(axis: String) {
         super.init(frame: .zero)
-        hasVerticalScroller = true
+        let horizontal = axis == "horizontal"
+        let both = axis == "both"
+        hasVerticalScroller = !horizontal
+        hasHorizontalScroller = horizontal || both
         autohidesScrollers = true
         drawsBackground = false
         let document = FlippedView()
         document.translatesAutoresizingMaskIntoConstraints = false
-        stack.orientation = .vertical
-        stack.alignment = .leading
+        stack.orientation = horizontal ? .horizontal : .vertical
+        stack.alignment = horizontal ? .centerY : .leading
         stack.translatesAutoresizingMaskIntoConstraints = false
         document.addSubview(stack)
         documentView = document
         appkitCount("constraints", 6)
-        NSLayoutConstraint.activate([
+        var pins = [
             stack.topAnchor.constraint(equalTo: document.topAnchor),
             stack.leadingAnchor.constraint(equalTo: document.leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: document.trailingAnchor),
             stack.bottomAnchor.constraint(equalTo: document.bottomAnchor),
             document.topAnchor.constraint(equalTo: contentView.topAnchor),
             document.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            document.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-        ])
+        ]
+        if both {
+            // The document is at least as big as the view, and as big as the stack when the stack is bigger.
+            let wide = document.trailingAnchor.constraint(greaterThanOrEqualTo: contentView.trailingAnchor)
+            let tall = document.bottomAnchor.constraint(greaterThanOrEqualTo: contentView.bottomAnchor)
+            wide.priority = .init(750)
+            tall.priority = .init(750)
+            pins += [wide, tall]
+        } else if horizontal {
+            pins.append(document.bottomAnchor.constraint(equalTo: contentView.bottomAnchor))
+        } else {
+            pins.append(document.trailingAnchor.constraint(equalTo: contentView.trailingAnchor))
+        }
+        NSLayoutConstraint.activate(pins)
     }
 
     required init?(coder: NSCoder) { fatal("ScrollBox is not archived") }
@@ -216,7 +233,7 @@ extension Host {
         case "ui-box":
             view = Surface()
         case "ui-scroll":
-            let box = ScrollBox()
+            let box = ScrollBox(axis: n.attrs["axis"] ?? "vertical")  // `axis` is static: the view is made with it
             box.setContentHuggingPriority(.init(1), for: .vertical)
             view = box
         case "ui-list":
@@ -460,6 +477,8 @@ extension Host {
             configure(box.stack, n)
         case (let box as Box, "opening-height"):
             setSize(box, "opening", value.map { Host.points($0, name) }, priority: .init(box.settled ? 49 : 300))
+        case (let box as Box, "opening-width"):
+            setSize(box, "width-opening", value.map { Host.points($0, name) }, priority: .init(box.settled ? 49 : 300))
         // Secure fields (Fields.swift)
         case (_, "secure"):
             (n.view as? SecureField)?.setSecure(value == "true", of: n, in: self)
@@ -1136,6 +1155,7 @@ extension Host {
         for box in unsettled {
             box.settled = true
             constraints[ObjectIdentifier(box)]?["opening"]?.priority = .init(49)
+            constraints[ObjectIdentifier(box)]?["width-opening"]?.priority = .init(49)
         }
     }
 
