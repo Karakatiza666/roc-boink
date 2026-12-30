@@ -464,8 +464,9 @@ Io(s) :: {
 	## `stdio` standard input and output and `exit!`, `files` the file system and
 	## picked files, `storage` local and session storage, `processes` child
 	## processes, `desktop` the clipboard, the microphone and camera, sounds, opening
-	## URLs, notifications, environment variables. Time, random bytes, digests, the model
-	## and starting tasks are always allowed.
+	## URLs, notifications, environment variables. JS effects (`Js`) can do anything, so
+	## they need all six. Time, random bytes, digests, the model and starting tasks are
+	## always allowed.
 	Allow : { net : Bool, stdio : Bool, files : Bool, storage : Bool, processes : Bool, desktop : Bool }
 
 	## An `Io` that can do only what `allow` says: a denied operation answers
@@ -487,6 +488,20 @@ Io(s) :: {
 	}
 
 	# ------------------------------------------------------------ tests
+
+	## For core `Js.faked`: an `Io` that answers an operation with `answer` where it gives one,
+	## and sends it to the host where it gives `Err(Pass)`. The tasks it starts do the same.
+	intercept : Io(s), (U32, U64, Str -> Try(Io.Answer, [Pass])) -> Io(s)
+	intercept = |io, answer| {
+		call!: |kind, n, text, bytes|
+			match answer(kind, n, text) {
+				Ok(a) => a
+				Err(Pass) => (io.call!)(kind, n, text, bytes)
+			},
+		write!: io.write!,
+		model!: io.model!,
+		start!: |key, child!| (io.start!)(key, |c| child!(Io.intercept(c, answer))),
+	}
 
 	## For tests, with no host: HTTP answers from `script` (first entry with
 	## the method and URL; `Network("no script entry")` when none), sleeps and
@@ -548,8 +563,8 @@ finish! = |io, result|
 # transfers) and 210 to 213 (TCP) net; 10, 11, 15 stdio; 30 to 39, 80 to 89, 166 (the
 # waveform of a file), 190 to 198 (folders) and 220 to 226 (SQLite) files; 70 to 79
 # storage; 40 to 47, 160 to 179 (media, but 168, the permission state) and 180 to 188
-# desktop; 50 to 59 processes; the rest (time, keys, the model, tasks, workers, the
-# region) always.
+# desktop; 50 to 59 processes; 230 to 239 (JS effects) all six groups; the rest (time,
+# keys, the model, tasks, workers, the region) always.
 allowed : Io.Allow, U32 -> Bool
 allowed = |allow, kind|
 	if kind == 1 or (kind >= 19 and kind <= 28) or (kind >= 105 and kind <= 109) or (kind >= 210 and kind <= 213) {
@@ -564,6 +579,8 @@ allowed = |allow, kind|
 		allow.desktop
 	} else if kind >= 50 and kind <= 59 {
 		allow.processes
+	} else if kind >= 230 and kind <= 239 {
+		allow.net and allow.stdio and allow.files and allow.storage and allow.processes and allow.desktop
 	} else {
 		Bool.True
 	}

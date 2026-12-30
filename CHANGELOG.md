@@ -1,5 +1,10 @@
 ## Unreleased
 
+### Core API: JS effects
+
+- New in core `Js`: typed endpoints that a JS file beside the Roc module implements (`Js.call`, `Js.events`), with `ask!`, `task`, `fire!`, `listen!`, `next!`, `Js.Handle`, typed errors and fakes (`Js.faked`, `Js.faked_await`). `Io.restrict` passes them only when all six groups are true. This change adds the Roc half; the web runtime and the build check follow. [JavaScript effects](site/content/web/javascript-effects.md).
+- `Await.port_call!` is deprecated in 0.0.10 and will be removed in 0.0.11. Use `Js.call`.
+
 ### Core API: clipboard, camera and microphone, random bytes, digests
 
 - New core modules `Clipboard` (`text!`, `set_text!`, `copy!`, `paste!`), `Media` (streams, recordings, photos, waveforms, sounds, permissions, devices) and `Hmac` (`sign!`, `same`), one API for all platforms. A host that cannot do a call answers with a reason. [Clipboard](site/content/boink/clipboard.md), [Media](site/content/boink/media.md).

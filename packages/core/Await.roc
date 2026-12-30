@@ -50,6 +50,14 @@ Await :: { wait! : U32, U64, Str, Str, List(U8) => { status : U16, body : List(U
 			},
 	}
 
+	## The answer of a wait of kind 100 + k as `Io.of_task` unpacks it: the body, the text, the
+	## number (8 bytes) and the text length (4 bytes), little endian. For core `Js.faked_await`.
+	packed : U16, List(U8), Str, U64 -> { status : U16, body : List(U8) }
+	packed = |status, body, text, num| {
+		t = text.to_utf8()
+		{ status, body: body.concat(t).concat(le_bytes(num, 8)).concat(le_bytes(t.len(), 4)) }
+	}
+
 	## One wait by kind (`wait!`), for core `Io.of_task`.
 	op! : Await, U32, U64, Str, Str, List(U8) => { status : U16, body : List(U8) }
 	op! = |aw, kind, n, a, b, c| (aw.wait!)(kind, n, a, b, c)
@@ -77,6 +85,10 @@ Await :: { wait! : U32, U64, Str, Str, List(U8) => { status : U16, body : List(U
 	current_url! : Await => Str
 	current_url! = |aw| Str.from_utf8_lossy((aw.wait!)(6, 0, "", "", []).body)
 
+	## Deprecated in 0.0.10, removed in 0.0.11: declare the call with `Js.call` in a module
+	## with a JS file (site/content/web/javascript-effects.md). It has types, an `Io` form,
+	## cancel and typed errors.
+	##
 	## Call the JS handler of port `name` (`app.onPortCall(name, f)`) with
 	## `value` and wait for its reply. `f` can give a promise.
 	## `NoReply`: no handler, or it failed.
@@ -104,25 +116,27 @@ io_answer = |kind, text, script|
 	if kind == 1 {
 		first = text.split_on("\n").first() ?? ""
 		match script.find_first(|e| "${e.method} ${e.url}" == first) {
-			Ok(e) => packed(e.status, e.body.to_utf8(), "")
-			Err(_) => packed(0, [], "no script entry")
+			Ok(e) => Await.packed(e.status, e.body.to_utf8(), "", 0)
+			Err(_) => Await.packed(0, [], "no script entry", 0)
 		}
 	} else if kind == 13 {
-		packed(2, [], "")
+		Await.packed(2, [], "", 0)
 	} else if kind == 10 {
-		packed(0, [], "")
+		Await.packed(0, [], "", 0)
 	} else {
-		packed(200, [], "")
+		Await.packed(200, [], "", 0)
 	}
 
-# An `Io` answer as `Io.of_task` unpacks it: the body, the text, the number (8 bytes, 0)
-# and the text length (4 bytes), little endian.
-packed : U16, List(U8), Str -> { status : U16, body : List(U8) }
-packed = |status, body, text| {
-	t = text.to_utf8()
-	n = t.len()
-	len = [n, n // 256, n // 65536, n // 16777216].map(|x| (x % 256).to_u8_wrap())
-	{ status, body: body.concat(t).concat([0, 0, 0, 0, 0, 0, 0, 0]).concat(len) }
+# `count` little-endian bytes of `n`.
+le_bytes : U64, U64 -> List(U8)
+le_bytes = |n, count| {
+	var $rest = n
+	var $out = []
+	while $out.len() < count {
+		$out = $out.append(($rest % 256).to_u8_wrap())
+		$rest = $rest // 256
+	}
+	$out
 }
 
 # The script key of a wait: (method, URL).
