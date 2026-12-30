@@ -3,6 +3,10 @@
 ### Web: JS effects run
 
 - The web runtime runs JS effects in tasks: `ask!`, `task`, `fire!`, `listen!`, `next!`, `stop!` and `Js.free!`. The new add-on `effects.js` (release asset `roc-boink-effects.js`) loads only for an app that calls a JS effect, and each effect module loads at its first call. A cancel aborts `fx.signal`. Handles and streams end with the scope that got them. [JavaScript effects](site/content/web/javascript-effects.md#write-the-javascript).
+### JS effects in packages
+
+- A package can hold effect modules (`Maps.roc` with `Maps.js`). boink copies it and puts its key before each name of the copy (`maps/Maps.geocode`). The site file is `_boink/fx/<key>-<Module>.<hash>.js`. [GUIDE](docs/GUIDE.md#share-components-in-a-package).
+- `boink dev` serves the effect files at `_boink/js/fx-modules/`, so a package with the key `fx` has no clash.
 
 ### Web: `ports.js` before `init!`, and warnings in dev and check builds
 

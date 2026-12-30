@@ -89,6 +89,7 @@ const mainm = @import("main.zig");
 const bundlem = @import("bundle.zig");
 const npmm = @import("npm.zig");
 const pkgfilem = @import("pkgfile.zig");
+const jsfxm = @import("jsfx.zig");
 const sitem = @import("site.zig");
 const devremote = @import("devremote.zig");
 const devserve = @import("devserve.zig");
@@ -1203,8 +1204,8 @@ pub fn watchOf(a: std.mem.Allocator, io: Io, app_dir: []const u8, stage_dir: []c
     var w: Watch = .{};
     const cwd = Io.Dir.cwd();
     var code: std.ArrayList([]const u8) = .empty;
-    // The files of each local package with templates in the app header (GM1): boink copies
-    // it into the app's copy, so a change there is a new build.
+    // The files of each local package that boink copies into the app's copy (templates, GM1;
+    // JS effects, jsfx.zig), so a change there is a new build.
     const app_file = try std.fmt.allocPrint(a, "{s}.roc", .{std.fs.path.basename(stage_dir)});
     // A package's own packages too (a worklist, each header file once).
     var todo: std.ArrayList([2][]const u8) = .empty; // directory, header file
@@ -1224,14 +1225,12 @@ pub fn watchOf(a: std.mem.Allocator, io: Io, app_dir: []const u8, stage_dir: []c
             var d = cwd.openDir(io, dir, .{ .iterate = true }) catch continue;
             defer d.close(io);
             var files: std.ArrayList([]const u8) = .empty;
-            var templates = false;
             var it = d.iterate();
             while (try it.next(io)) |e| {
                 if (e.kind != .file or e.name[0] == '.') continue;
-                if (std.mem.endsWith(u8, e.name, ".boink")) templates = true;
                 try files.append(a, try std.fs.path.join(a, &.{ dir, e.name }));
             }
-            if (templates) {
+            if (try jsfxm.isCopiedPackage(a, io, dir)) {
                 try code.appendSlice(a, files.items);
                 try todo.append(a, .{ dir, std.fs.path.basename(loc) });
             }

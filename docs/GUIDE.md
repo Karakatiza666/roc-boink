@@ -3013,7 +3013,7 @@ export default (node, { data }) => {
 
 ## Share components in a package
 
-A Roc package can hold `.boink` templates. boink compiles them for the app's target at each build. One package serves every platform.
+A Roc package can hold `.boink` templates. boink compiles them for the app's target at each build. One package serves every platform. A package can also hold [JS effects](#js-effects), which run on the web only.
 
 ```
 charts/
@@ -3054,6 +3054,16 @@ A component file of a package works as one of the app ([JavaScript components](#
 | In the site of `boink build` | `_boink/Chart.<hash>.js` | `_boink/charts-Chart.<hash>.js`. A package of a package: `_boink/charts-ui-Chart.<hash>.js` |
 | In `boink dev` | `_boink/js/Chart.js` | `_boink/js/charts/Chart.js` |
 | npm packages | The app installs them | The app installs them too. A package's file that imports one the app does not have gives NPM DEP, with the line to add |
+
+A package can also hold a [JS effect](#js-effects) module: `Maps.roc` with `Js.call("Maps.geocode")`, and `Maps.js` beside it. boink copies a package with effect declarations too, with or without templates. In the copy, it puts the key of the package before each name. The source does not change.
+
+| Part | The app | The package `maps` |
+|---|---|---|
+| The name in the source | `Maps.geocode` | `Maps.geocode`. Two packages and the app can each have a `Maps` |
+| The name in the copy, in a spec and in a message of the running app | `Maps.geocode` | `maps/Maps.geocode`. A package of a package: `maps/ui/Maps.geocode` |
+| In the site of `boink build` | `_boink/fx/Maps.<hash>.js` | `_boink/fx/maps-Maps.<hash>.js` |
+| Build check | `JS EFFECT FILE`, `EXPORT` and the others | The same, with the path of the package |
+| npm packages | The app installs them | The app installs them too (NPM DEP) |
 
 To make a release, run `boink bundle` in the package folder, or `boink bundle charts` from outside it. Put the archive that it writes on a web server: its URL is the package's version.
 

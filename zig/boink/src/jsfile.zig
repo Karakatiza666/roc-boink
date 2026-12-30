@@ -101,6 +101,12 @@ pub fn devStem(a: Allocator, p: Place) ![]const u8 {
     return std.fmt.allocPrint(a, "{s}/{s}", .{ p.key, p.name });
 }
 
+/// The directory of the effect modules (jsfx.zig) below `_boink/`, or below `_boink/js/` of
+/// `boink dev`. There the keys of packages are directories too, and no key has a `-`.
+pub fn fxDir(dev: bool) []const u8 {
+    return if (dev) "fx-modules" else "fx";
+}
+
 /// The extensions of a component file.
 pub const extensions = [_][]const u8{ ".js", ".ts" };
 
