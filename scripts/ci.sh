@@ -24,6 +24,7 @@
 #                      zig/boink sources with its own `--dep`/`-M` list, and every module that
 #                      zig/boink/src imports by name is in that list
 #                      and tests/ci/roc_cache_test.sh: the keyed Roc cache of scripts/roc-env.sh can take new packages
+#                      and tests/ci/oom_count_test.sh: a memory kill of an earlier program is not one of the job
 #   package-toml       scripts/package-toml.py --self-test (its mutants), then scripts/package-toml.py: the
 #                      package.toml of every release bundle is good TOML with the keys of Talon
 #                      (docs/RELEASING.md "package.toml"), a second of time
@@ -915,7 +916,7 @@ fi
 Z=("$ZIG" build -Droc="$ROC")
 [ -n "$JOBS" ] && Z+=(-j"$JOBS")
 
-capped boink-build bash -c 'bash tests/ci/boink_build_test.sh && bash tests/ci/gate_fixes_test.sh && bash tests/ci/roc_cache_test.sh'
+capped boink-build bash -c 'bash tests/ci/boink_build_test.sh && bash tests/ci/gate_fixes_test.sh && bash tests/ci/roc_cache_test.sh && bash tests/ci/oom_count_test.sh'
 capped_jobs package-toml "python3 -I scripts/package-toml.py --self-test" "python3 -I scripts/package-toml.py" "python3 -I scripts/check-mutants.py" "python3 -I scripts/roc-hazards.py --self-test" "python3 -I scripts/roc-hazards.py" "bash scripts/no-node-check.sh"
 capped tutorial env ROC="$ROC" scripts/tutorial-check.sh web
 capped tutorial-desktop env ROC="$ROC" scripts/tutorial-check.sh blitz
