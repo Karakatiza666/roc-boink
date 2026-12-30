@@ -15,6 +15,9 @@
 ### Host library: SQLite
 
 - New `hostlib/sqlite` for the native hosts: on Apple it loads the system `libsqlite3.dylib` at the first open; on Linux and Windows it links the SQLite amalgamation 3.55.0 (a lazy dependency with a pinned hash). Each database has its own thread, a transaction lock, a cache of 64 statements and pages of 1000 rows or 1 MiB. The engines use it in later steps (core `Sqlite`, kinds 220 to 226). Test: `zig build hostlib-sqlite-test`. [hostlib](hostlib/README.md).
+### Templates: specs
+
+- Every template of `boink new` has a spec in `specs/`: `counter.scm` (the counter templates) and `routes.scm` (the routed templates). `boink test` runs it on the native host. [Test an app](docs/GUIDE.md#test-an-app).
 
 ### Core API: JS effects
 
