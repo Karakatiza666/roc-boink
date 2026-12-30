@@ -537,8 +537,8 @@ const Dev = struct {
     stopped: bool = false,
     /// The host shows a failed build's report.
     failed: bool = false,
-    /// How often roc crashed with its cache in this session (main.zig `spawnAgain`).
-    cache_crashes: u32 = 0,
+    /// How often roc crashed in a build of this session and ran again (main.zig `spawnAgain`).
+    roc_crashes: u32 = 0,
     /// Level-2 changes sent.
     markups: u32 = 0,
     /// Why the last good build has no `keep` (`readNokeep`).
@@ -855,11 +855,12 @@ const Dev = struct {
         return d.post(.{ .fail = text });
     }
 
-    /// Say how often roc crashed with its cache, when `report` has such a crash.
+    /// Say how often roc crashed in this session, when `report` tells a repeat.
     fn countCrash(d: *Dev, report: []const u8) !void {
-        if (std.mem.indexOf(u8, report, mainm.cache_crash) == null) return;
-        d.cache_crashes += 1;
-        try say(d.io, "boink dev: roc crashed with its cache, {d} times in this session. A run without the cache followed\n", .{d.cache_crashes});
+        const n = std.mem.count(u8, report, mainm.crash_repeat);
+        if (n == 0) return;
+        d.roc_crashes += @intCast(n);
+        try say(d.io, "boink dev: roc crashed and ran again, {d} times in this session\n", .{d.roc_crashes});
     }
 
     /// The report of a good build. A clean one says nothing; one with warnings goes to the terminal.

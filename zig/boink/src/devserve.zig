@@ -1075,10 +1075,12 @@ test "the assets of the app and of its plugins, and the wasm files of an add-on"
     f.s = try Server.start(testing.allocator, tio, .{ .port = 0, .www = try f.path("www"), .out = try f.path("built/app/web"), .dir = try f.path("dir"), .ping_ms = 1000, .log = f.log });
     try f.write("built/app/assets/c.pack", "plugin");
     try f.write("www/assets/img/b.png", "www");
+    try f.write("built/app.live/assets/Yard.rows", "value");
     try f.write("dir/audio.mixer.wasm", "mixer");
     try testing.expectEqualStrings("app", (try f.get("/assets/a.ogg")).body);
     try testing.expectEqualStrings("www", (try f.get("/assets/img/b.png")).body);
     try testing.expectEqualStrings("plugin", (try f.get("/assets/c.pack")).body);
+    try testing.expectEqualStrings("value", (try f.get("/assets/Yard.rows")).body);
     try testing.expectEqualStrings("mixer", (try f.get("/_boink/audio.mixer.wasm")).body);
     for ([_][]const u8{ "/assets/.env.txt", "/assets/none.ogg", "/assets/../secret.txt", "/_boink/audio.other.wasm" }) |url|
         try testing.expectEqual(404, (try f.get(url)).status);

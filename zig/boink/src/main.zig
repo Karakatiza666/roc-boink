@@ -2632,19 +2632,26 @@ fn runRoc(ctx: *Ctx, roc: []const u8, first: []const u8, sub: []const u8, pass: 
     return spawnRoc(ctx, argv.items);
 }
 
-/// The line of a crash with the cache. `boink dev` counts it.
-pub const cache_crash = "boink: roc crashed with its cache";
+/// The start of the line that tells a repeat after a crash of roc. `boink dev` counts it.
+pub const crash_repeat = "boink: roc crashed, so boink runs it again with ";
 
-/// Runs roc, and once more with no cache when it crashes: a check with the cache can crash where one
-/// without it reports the error of the author (roc-lang/roc #15281), and a dev build can crash after a
-/// change of a constant. `at`: the place of the option, because `argv` can have the arguments of the app.
+/// Runs roc, and after a crash again: first with no cache, because a check with the cache can crash
+/// where one without it reports the error of the author (roc-lang/roc #15281). Then also with one job:
+/// the jobs of a build race on constants (#14541), and one job is several times slower. `at`: the place
+/// of the options, because `argv` can have the arguments of the app.
 fn spawnAgain(ctx: *Ctx, argv: *std.ArrayList([]const u8), at: usize) !?std.process.RunResult {
-    const res = try spawnRoc(ctx, argv.items) orelse return null;
-    if (!rocCrashed(res)) return res;
-    for (argv.items) |x| if (std.mem.eql(u8, x, "--no-cache")) return res;
-    try argv.insert(ctx.a, at, "--no-cache");
-    try Io.File.stderr().writeStreamingAll(ctx.io, cache_crash ++ ", so boink runs it again without the cache\n");
-    return spawnRoc(ctx, argv.items);
+    var res = try spawnRoc(ctx, argv.items) orelse return null;
+    for ([_][]const u8{ "--no-cache", "--jobs=1" }) |option| {
+        if (!rocCrashed(res)) return res;
+        const has = for (argv.items) |x| {
+            if (std.mem.eql(u8, x, option)) break true;
+        } else false;
+        if (has) continue;
+        try argv.insert(ctx.a, at, option);
+        try Io.File.stderr().writeStreamingAll(ctx.io, try textm.print(ctx.a, crash_repeat ++ "{s}\n", .{option}));
+        res = try spawnRoc(ctx, argv.items) orelse return null;
+    }
+    return res;
 }
 
 /// A crash names a line and no file. When there are several modules of plugins and one has an item at such
