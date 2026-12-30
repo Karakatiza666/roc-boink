@@ -81,6 +81,7 @@ class WebSocketsTest {
             val b = input.readUnsignedByte()
             assertTrue("a client masks", b and 0x80 != 0)
             val n = when (b and 0x7f) { 126 -> input.readUnsignedShort(); 127 -> input.readLong().toInt(); else -> b and 0x7f }
+            assertEquals("the shortest form of the length", if (n < 126) n else if (n < 65_536) 126 else 127, b and 0x7f)
             val mask = ByteArray(4).also(input::readFully)
             val body = ByteArray(n).also(input::readFully)
             return first to ByteArray(n) { (body[it].toInt() xor mask[it and 3].toInt()).toByte() }
@@ -309,6 +310,7 @@ class WebSocketsTest {
         val d = client { trustingOther.socketFactory }
         d.open(refusing(secure(other)), scheme = "wss", host = "localhost")
         assertEquals(Sockets.FAILED, next().what)
+        assertEquals("", leaked.poll(10, TimeUnit.SECONDS))
     }
 
     @Test fun `wss refuses a certificate that the system does not trust`() {
@@ -316,12 +318,22 @@ class WebSocketsTest {
         val c = client()
         c.open(refusing(secure(server)), scheme = "wss", host = "localhost")
         assertEquals(Sockets.FAILED, next().what)
+        assertEquals("", leaked.poll(10, TimeUnit.SECONDS))
     }
 
-    /** A server whose clients leave during the TLS handshake. */
+    /** What each server of [refusing] got from its client: "" if nothing after the handshake. */
+    private val leaked = LinkedBlockingQueue<String>()
+
+    /** A server whose clients must leave during the TLS handshake. */
     private fun refusing(server: ServerSocket): Int {
         servers.add(server)
-        thread(isDaemon = true) { try { server.accept().use { it.getInputStream().read() } } catch (_: java.io.IOException) {} }
+        thread(isDaemon = true) {
+            try {
+                server.accept().use { if (it.getInputStream().read() >= 0) leaked.add("the client sent its request") }
+            } catch (_: java.io.IOException) {
+            }
+            leaked.add("")
+        }
         return server.localPort
     }
 }
