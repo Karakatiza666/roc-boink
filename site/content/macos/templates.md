@@ -38,11 +38,12 @@ The root is one element, usually a stack. There is no `<window>` element, becaus
 
 ## Attributes
 
-Attributes with braces take Roc values, and the compiler checks their types. Every element has `width`, `height`, `squeeze` and `id`.
+Attributes with braces take Roc values, and the compiler checks their types. Every element has `width`, `height`, `squeeze`, `id` and `tooltip`.
 
 | Attribute | Values |
 |---|---|
 | `width`, `height` | `Auto`, `Fill`, `Fixed(n)`, `AtLeast(n)`, `AtMost(n)`, `FillAtLeast(n)` |
+| `tooltip` | A string: the hover tip of the element (`toolTip`). `""` is none |
 | `padding` | `All(n)`, `Axes({ horizontal, vertical })` |
 | `spacing`, `radius` | A number of points |
 | `align` | In a `vstack`: `Leading`, `Center`, `Trailing`, `Fill`. In an `hstack`: `Top`, `Center`, `Bottom`, `FirstBaseline`, `Fill` |
