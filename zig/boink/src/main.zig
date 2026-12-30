@@ -57,6 +57,7 @@ const stagem = @import("stage.zig");
 const routesm = @import("routes.zig");
 const staticm = @import("static.zig");
 const bundlem = @import("bundle.zig");
+const jsfilem = @import("jsfile.zig");
 const pkgbundlem = @import("pkgbundle.zig");
 const npmm = @import("npm.zig");
 const pkgfilem = @import("pkgfile.zig");
@@ -165,12 +166,16 @@ const Ctx = struct {
     app_dir: ?[]const u8 = null,
     /// A compile printed NEAR NAME: `boink check` exits 2.
     near_name: bool = false,
-    /// The component files that the templates use (jsfile.zig), for `boink check`.
+    /// The component files that the templates use (jsfile.zig), from the app directory, for `boink check`.
     js_files: std.ArrayList([]const u8) = .empty,
     /// The files of npm packages that the templates name (pkgfile.zig); null: none so far.
     npm: ?*pkgfilem.Store = null,
     /// The templates that compile are of a package with templates (GM1).
     in_package: bool = false,
+    /// The key path (`charts`, `charts/ui`) and the copy directory (from the app directory) of that
+    /// package, for its JS files (jsfile.zig `Place`); empty for the app.
+    pkg_key: []const u8 = "",
+    pkg_copy: []const u8 = "",
     /// `roc` and the app directory, for the download of a URL package that is not in roc's
     /// cache (`templatePackages`); null: nothing is downloaded.
     fetch: ?struct { roc: []const u8, app_dir: []const u8 } = null,
@@ -995,7 +1000,7 @@ fn compileText(ctx: *Ctx, src: []const u8, path: []const u8, dir: []const u8, ex
     defer if (ctx.npm) |s| {
         _ = s.take();
     };
-    const r = gen.compile(ctx.a, src, .{ .npm = npm, .file = base, .module = module, .explain = explain, .schema = sc, .comps = comps, .js = .{ .a = ctx.a, .io = ctx.io, .dir = dir, .used = &ctx.js_files }, .upstream = if (up) |u| u.map else null, .route = ctx.route, .file_prefix = try filePrefix(ctx, base), .output = if (ctx.browser) .browser else .whole, .static = try staticsOf(ctx, module, src), .static_html = ctx.parts_html, .app_uses = if (own) app_files.uses() else null }, &d) catch |e| switch (e) {
+    const r = gen.compile(ctx.a, src, .{ .npm = npm, .file = base, .module = module, .explain = explain, .schema = sc, .comps = comps, .js = .{ .a = ctx.a, .io = ctx.io, .dir = dir, .key = ctx.pkg_key, .copy_dir = ctx.pkg_copy, .used = &ctx.js_files }, .upstream = if (up) |u| u.map else null, .route = ctx.route, .file_prefix = try filePrefix(ctx, base), .output = if (ctx.browser) .browser else .whole, .static = try staticsOf(ctx, module, src), .static_html = ctx.parts_html, .app_uses = if (own) app_files.uses() else null }, &d) catch |e| switch (e) {
         error.Reported => {
             try ctx.err.appendSlice(ctx.a, d.out.items);
             return null;
@@ -2097,8 +2102,12 @@ fn writeDevSite(ctx: *Ctx, dir: []const u8, plan: SitePlan) !u8 {
     // The app may have its own icon now.
     for (sitem.icon_names) |icon| cwd.deleteFile(ctx.io, try std.fs.path.join(ctx.a, &.{ site, icon })) catch {};
     for (made.files) |f| {
-        if (std.mem.eql(u8, f.path, "index.html") or std.mem.eql(u8, f.path, "_boink/boot.js") or sitem.isIcon(f.path) or std.mem.startsWith(u8, f.path, sitem.dev_js_dir ++ "/"))
-            try cwd.writeFile(ctx.io, .{ .sub_path = try std.fs.path.join(ctx.a, &.{ site, f.path }), .data = f.data });
+        if (std.mem.eql(u8, f.path, "index.html") or std.mem.eql(u8, f.path, "_boink/boot.js") or sitem.isIcon(f.path) or std.mem.startsWith(u8, f.path, sitem.dev_js_dir ++ "/")) {
+            const path = try std.fs.path.join(ctx.a, &.{ site, f.path });
+            // A component of a package is in `_boink/js/<key>/`.
+            try cwd.createDirPath(ctx.io, std.fs.path.dirname(path).?);
+            try cwd.writeFile(ctx.io, .{ .sub_path = path, .data = f.data });
+        }
     }
     const pages_dir = try std.fs.path.join(ctx.a, &.{ site, "pages" });
     if (pages) |x| {
@@ -3063,6 +3072,7 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
         if (ctx.live) ctx.statics = null;
     }
     const told = ctx.err.items.len;
+    if (at != null) try copyPackageJs(ctx, app_dir, dir, &keep);
     for (boinks) |f| {
         const r = try compileFile(ctx, f) orelse {
             failed = true;
@@ -3224,6 +3234,14 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
             const in_package = ctx.in_package;
             ctx.in_package = true;
             defer ctx.in_package = in_package;
+            const outer_key = ctx.pkg_key;
+            const outer_copy = ctx.pkg_copy;
+            ctx.pkg_key = if (at == null) pk.key else try std.fmt.allocPrint(ctx.a, "{s}/{s}", .{ outer_key, pk.key });
+            ctx.pkg_copy = if (at == null) try jsfilem.copyDir(ctx.a, own, pk.key) else try std.fmt.allocPrint(ctx.a, "{s}/pkg/{s}", .{ outer_copy, pk.key });
+            defer {
+                ctx.pkg_key = outer_key;
+                ctx.pkg_copy = outer_copy;
+            }
             const child = try stageAt(ctx, pk.dir, pk.key, pk_boinks.items, &.{}, null, .{
                 .dir = sub,
                 .prefix = child_prefix,
@@ -3289,6 +3307,22 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
     for (old.items) |n| out_dir.deleteFile(io, n) catch {};
     st.pkgs = pkg_stages.items;
     return st;
+}
+
+/// The JS, TypeScript and CSS files of a package with templates into its copy (`dir`), where the site
+/// and esbuild read them inside the app directory (jsfile.zig "the JS files of packages").
+fn copyPackageJs(ctx: *Ctx, pkg_dir: []const u8, dir: []const u8, keep: *std.StringHashMapUnmanaged(void)) !void {
+    var d = try Io.Dir.cwd().openDir(ctx.io, pkg_dir, .{ .iterate = true });
+    defer d.close(ctx.io);
+    var it = d.iterate();
+    while (try it.next(ctx.io)) |e| {
+        if (!(e.kind == .file or e.kind == .sym_link)) continue;
+        const ext = std.fs.path.extension(e.name);
+        if (!(std.mem.eql(u8, ext, ".js") or std.mem.eql(u8, ext, ".ts") or std.mem.eql(u8, ext, ".css"))) continue;
+        const name = try ctx.a.dupe(u8, e.name);
+        try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, name }), try d.readFileAlloc(ctx.io, name, ctx.a, .limited(16 << 20)));
+        try keep.put(ctx.a, name, {});
+    }
 }
 
 fn hashTypes(text: []const u8) u64 {
@@ -4538,6 +4572,8 @@ test {
     _ = @import("migrate.zig");
     _ = @import("retag.zig");
     _ = jsstripm;
+    _ = jsfilem;
+    _ = bundlem;
     _ = keepm;
     _ = @import("typewalk.zig");
     _ = labelsm;

@@ -11,6 +11,7 @@
 //! | `<base>/_boink/runtime.js`           | the server directory's runtime.js with the keep line       |
 //! | `<base>/_boink/boot.js`, `app.wasm`  | `<out>/site/_boink/boot.js`, `<out>/app.wasm`              |
 //! | `<base>/_boink/js/<file>`            | `<out>/site/_boink/js/<file>`: the components of the app   |
+//! | `<base>/_boink/js/<key>/<file>`      | the same, of the package `<key>` (`a/b` when nested; jsfile.zig) |
 //! | `<base>/_boink/<add-on>.js`          | the server directory's add-on (site.zig `addon_names`)     |
 //! | `<base>/_boink/<file>`               | `<out>/site/packages/_boink/<file>`: of an npm package     |
 //! | `<base>/<path>`                      | a file of the app's www/; else the shell for a path with no file extension |
@@ -411,7 +412,7 @@ const Exchange = struct {
             if (eql(name, "app.wasm")) return x.fileOr404(try x.join(&.{ x.s.opts.out, "app.wasm" }), "application/wasm", true);
             if (std.mem.startsWith(u8, name, "js/")) {
                 const js_file = name["js/".len..];
-                if (!segmentOk(js_file, builtin.os.tag == .windows) or std.mem.indexOfScalar(u8, js_file, '/') != null) return x.notFound();
+                if (!jsPathOk(js_file, builtin.os.tag == .windows)) return x.notFound();
                 return x.fileOr404(try x.join(&.{ x.s.opts.out, "site", sitem.dev_js_dir, js_file }), mimeType(js_file), false);
             }
             for (sitem.addon_names) |addon| {
@@ -762,6 +763,18 @@ fn segmentOk(seg: []const u8, windows: bool) bool {
             (std.ascii.eqlIgnoreCase(stem[0..3], "COM") or std.ascii.eqlIgnoreCase(stem[0..3], "LPT"))) return false;
     }
     return true;
+}
+
+/// `path` below `_boink/js/` is a file of the site: `Chart.js`, or the key path of a package before it
+/// (`charts/ui/Chart.js`), whose parts are Roc names.
+fn jsPathOk(path: []const u8, windows: bool) bool {
+    const slash = std.mem.lastIndexOfScalar(u8, path, '/') orelse return segmentOk(path, windows);
+    var keys = std.mem.splitScalar(u8, path[0..slash], '/');
+    while (keys.next()) |k| {
+        if (k.len == 0 or !std.ascii.isLower(k[0])) return false;
+        for (k) |c| if (!(std.ascii.isAlphanumeric(c) or c == '_')) return false;
+    }
+    return segmentOk(path[slash + 1 ..], windows);
 }
 
 /// The file of www/ for the URL path `rest` (it starts with /), relative to www/, or null.
@@ -1520,9 +1533,15 @@ test "runtime.js gets the keep line; the add-ons, the boot and dev.js" {
     try testing.expectEqualStrings("chart", (try f.get("/_boink/js/Chart.js?v=12ab34cd")).body);
     try f.write("out/site/_boink/js/Chart.css", "css");
     try testing.expect((try f.get("/_boink/js/Chart.css")).has("content-type: text/css"));
+    // A component of a package, nested too.
+    try f.write("out/site/_boink/js/charts/Chart.js", "charts chart");
+    try testing.expectEqualStrings("charts chart", (try f.get("/_boink/js/charts/Chart.js?v=12ab34cd")).body);
+    try f.write("out/site/_boink/js/charts/ui_2/Chart.js", "ui chart");
+    try testing.expectEqualStrings("ui chart", (try f.get("/_boink/js/charts/ui_2/Chart.js")).body);
     try f.write("out/site/_boink/js/.x", "hidden");
-    try f.write("out/site/_boink/js/a/b.js", "deep");
-    for ([_][]const u8{ "/_boink/js/None.js", "/_boink/js/%2e%2e/boot.js", "/_boink/js/..%2fboot.js", "/_boink/js/boot.js", "/_boink/js/.x", "/_boink/js/a/b.js", "/_boink/js/" }) |p| try testing.expectEqual(404, (try f.get(p)).status);
+    try f.write("out/site/_boink/js/A/b.js", "deep");
+    try f.write("out/site/_boink/js/charts/.x", "hidden");
+    for ([_][]const u8{ "/_boink/js/None.js", "/_boink/js/%2e%2e/boot.js", "/_boink/js/..%2fboot.js", "/_boink/js/boot.js", "/_boink/js/.x", "/_boink/js/A/b.js", "/_boink/js/charts/.x", "/_boink/js/charts//Chart.js", "/_boink/js/../boot.js", "/_boink/js/charts/", "/_boink/js/" }) |p| try testing.expectEqual(404, (try f.get(p)).status);
     try testing.expectEqualStrings("client", (try f.get("/__boink/dev.js?build=0")).body);
     try testing.expectEqualStrings("boot", (try f.get("/_boink/boot.js")).body);
     for ([_][]const u8{ "/_boink/other.js", "/_boink/gpu.js", "/_boink/nope" }) |p| try testing.expectEqual(404, (try f.get(p)).status);

@@ -1,5 +1,12 @@
 ## Unreleased
 
+### Added
+
+- A `.js` or `.ts` component file of a Boink package works, in a local package and in a URL package. The site has it as `_boink/<key>-<Name>.<hash>.js`, and `boink dev` serves it at `_boink/js/<key>/<Name>.js`. Two packages can each have a file of one name. The error JS PACKAGE is removed. [GUIDE](docs/GUIDE.md#share-components-in-a-package).
+- The error JS MISSING: a template of a package imports a module that is no file of the package, at the import line.
+- The error NPM DEP: a component file of a package imports an npm package that the app did not install.
+- A template can use a component template of a package by its tag: `import charts.Bars`, then `<Bars />`. Before, boink also imported a template `Bars` beside it and stopped with NAME TAKEN.
+
 ### Core API: clipboard, camera and microphone, random bytes, digests
 
 - New core modules `Clipboard` (`text!`, `set_text!`, `copy!`, `paste!`), `Media` (streams, recordings, photos, waveforms, sounds, permissions, devices) and `Hmac` (`sign!`, `same`), one API for all platforms. A host that cannot do a call answers with a reason. [Clipboard](site/content/boink/clipboard.md), [Media](site/content/boink/media.md).
