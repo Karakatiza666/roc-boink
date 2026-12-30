@@ -1188,6 +1188,8 @@ pub const blitz: Schema = blk: {
     for (html.subs) |x| {
         // A media query of any text needs the CSS engine of a browser (`refused_subs` below).
         if (eql(x.word(), "match")) continue;
+        // No region formats in the Blitz host yet (`refused_subs` below).
+        if (eql(x.word(), "region")) continue;
         var k = x;
         // Only the router's port: the name is one of the words, which add no value.
         if (eql(x.word(), "port")) {
@@ -1220,6 +1222,7 @@ pub const blitz: Schema = blk: {
     const subs = kept[0..n_kept].*;
     s.subs = &subs;
     s.refused_subs = html.refused_subs ++ &[_]RefusedSub{
+        .{ .kind = "region", .doc = "the Blitz host does not report the user's region yet. `Region.current!` gives `Region.default` there." },
         .{ .kind = "match", .doc = "a media query of any text needs the CSS engine of a browser. Blitz reads the features of `<boink:media>`; keep a width in the model from `onsize` when the web has it." },
     };
     // No ResizeObserver and no IntersectionObserver in the Blitz host yet (web-apis 3.1.4).
@@ -1972,8 +1975,8 @@ test "schema: target selection from the platform line (D6)" {
     for ([_]*const Schema{ &dvui, &mobile, &android, &ios, &macos }) |t| try std.testing.expect(t.refusedDirective("play") == null and t.directive("play") != null);
     // RT5: the port stays, for the router's name only.
     try std.testing.expect(blitz.sub("port").?.check == .words and eql(blitz.sub("port").?.words[0].name, "boink.nav") and html.sub("port").?.check == .any);
-    // Blitz refuses `<boink:match>` (web-apis 3.1.4).
-    try std.testing.expectEqual(html.subs.len, blitz.subs.len + 1);
+    // Blitz refuses `<boink:match>` (web-apis 3.1.4) and `<boink:region>`.
+    try std.testing.expectEqual(html.subs.len, blitz.subs.len + 2);
     try std.testing.expect(targets[0] == &html);
 }
 

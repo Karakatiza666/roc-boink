@@ -604,6 +604,9 @@
         // The title of the window or document: the text of the element, with holes; the last mounted
         // one shows (`View.title`).
         .{ .kind = "title", .order = 8, .text = true, .doc = "the window title: text with holes, the last mounted shows" },
+        // The formats of the user's region (core `Region`), at mount and on each change. The kind
+        // is also the text that makes `boink build` put region.js in a site (site.zig).
+        .{ .kind = "boink:core.Region", .tag = "region", .order = 13, .value = "Region.of_text({ev})", .value_type = "Region", .import = "import core.Region", .doc = "the formats of the user's region (numbers, sizes, dates), at mount and on each change: on" },
         // ST8: the stored model value (`View.persist`).
         .{ .kind = "persist", .order = 10, .persist = true, .value_type = "Stored.Problem", .doc = "keep a model value stored: stored={Stored key}, bind:value={path}, onproblem={|p| ...}; reads at mount, stores each change" },
         .{

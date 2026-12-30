@@ -193,6 +193,12 @@ extension Host {
                 #endif
                 break
             }
+            if regions.removeValue(forKey: Host.sourceKey(op.block, op.c)) != nil {
+                #if BOINK_TEST
+                fakeClock?.subs -= 1
+                #endif
+                break
+            }
             if media.removeValue(forKey: Host.sourceKey(op.block, op.c)) != nil || storageSubs.removeValue(forKey: Host.sourceKey(op.block, op.c)) != nil {
                 #if BOINK_TEST
                 fakeClock?.subs -= 1
@@ -531,6 +537,13 @@ extension Host {
             // `FEATURE\nVALUE...`: the only feature is `prefers-color-scheme` (the schema checks).
             guard arg.split(separator: "\n").first == "prefers-color-scheme" else { fatal("media: the feature of \(arg) is not one this host knows") }
             media[Host.sourceKey(block, index)] = ""
+            #if BOINK_TEST
+            fakeClock?.subs += 1
+            #endif
+            return
+        }
+        if kind == RegionFormats.subKind {
+            regions[Host.sourceKey(block, index)] = ""
             #if BOINK_TEST
             fakeClock?.subs += 1
             #endif

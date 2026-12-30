@@ -580,6 +580,13 @@ const Every = struct { block: u64, index: u32, period: i64, due: i64 };
 /// last (dark, or in the background), null before its first report.
 const Media = struct { block: u64, index: u32, app_state: bool, last: ?bool = null };
 
+/// A `<boink:region>` subscription (kind `boink:core.Region`). `told` is the wire it was told last
+/// (engine/svc_region.zig), null before its first report.
+const RegionSub = struct { block: u64, index: u32, told: ?[*]const u8 = null };
+
+extern fn boink_engine_test_region(id: [*]const u8, len: usize) bool;
+extern fn boink_engine_test_region_wire(len: *usize) [*]const u8;
+
 /// A `title` subscription (`<boink:title>`, RT10): the text it sets; the last mounted one is the
 /// window's title.
 const TitleSub = struct { block: u64, index: u32, text: []u8, alive: bool = true };
@@ -622,6 +629,7 @@ const Sink = struct {
     /// The `media` subscriptions, and whether the system appearance is dark (`BOINK_APPEARANCE`,
     /// the `scheme` step).
     medias: std.ArrayList(Media) = .empty,
+    regions: std.ArrayList(RegionSub) = .empty,
     /// The mounted `title` subscriptions in SUB order.
     titles: std.ArrayList(TitleSub) = .empty,
     /// The title that stopped last in this batch keeps its place: the title that starts next takes it.
@@ -807,6 +815,7 @@ const Sink = struct {
         // Last: the `media` reports of the batch's new subscriptions and of a changed appearance
         // (each is a turn of its own, with its own sync).
         defer s.reportMedia();
+        defer s.reportRegions();
         defer s.settleSurfaces();
         defer if (s.anim_on) s.afterBatch();
         var rn: usize = 0;
@@ -843,6 +852,30 @@ const Sink = struct {
                 i = 0;
             } else {
                 _ = s.medias.orderedRemove(i);
+            }
+        }
+    }
+
+    /// Tell each `<boink:region>` subscription the region when it differs from what it was told
+    /// last (the first time always). A subscription whose block is gone is dropped.
+    fn reportRegions(s: *Sink) void {
+        var i: usize = 0;
+        while (i < s.regions.items.len) {
+            const r = s.regions.items[i];
+            var len: usize = 0;
+            const wire = boink_engine_test_region_wire(&len);
+            if (r.told == wire) {
+                i += 1;
+                continue;
+            }
+            s.regions.items[i].told = wire;
+            if (boink_engine_fire(r.block, r.index, wire, len) != 0) {
+                s.calls += boink_engine_test_calls();
+                // As `reportMedia`: the turn's sync may have changed the list.
+                s.sync();
+                i = 0;
+            } else {
+                _ = s.regions.orderedRemove(i);
             }
         }
     }
@@ -939,7 +972,9 @@ const Sink = struct {
             ops.SUB => {
                 s.subs += 1;
                 const kind = S.s1(arena, op);
-                if (std.mem.eql(u8, kind, "media")) {
+                if (std.mem.eql(u8, kind, "boink:core.Region")) {
+                    s.regions.append(gpa, .{ .block = op.block, .index = op.c }) catch oom();
+                } else if (std.mem.eql(u8, kind, "media")) {
                     s.medias.append(gpa, .{ .block = op.block, .index = op.c, .app_state = std.mem.startsWith(u8, S.s2(arena, op), "app-state\n") }) catch oom();
                 } else if (std.mem.eql(u8, kind, "title")) {
                     const t: TitleSub = .{ .block = op.block, .index = op.c, .text = gpa.dupe(u8, S.s2(arena, op)) catch oom() };
@@ -974,6 +1009,10 @@ const Sink = struct {
             },
             ops.UNSUB => {
                 s.subs -= 1;
+                for (s.regions.items, 0..) |r, i| if (r.block == op.block and r.index == op.c) {
+                    _ = s.regions.orderedRemove(i);
+                    break;
+                };
                 for (s.medias.items, 0..) |m, i| if (m.block == op.block and m.index == op.c) {
                     _ = s.medias.orderedRemove(i);
                     break;
@@ -3957,6 +3996,14 @@ fn hostEvent(s: *Sink, name: []const u8, data: []const u8) Bad!void {
         if (std.mem.eql(u8, head, known)) break;
     } else return failf("the test host has no event \"{s}\"", .{head});
     if (std.mem.eql(u8, head, "media")) return mediaEvent(s, data);
+    if (std.mem.eql(u8, head, "region")) return regionEvent(s, data);
+}
+
+/// `host-event "region" "ID"`: the user picks another region (engine/svc_region.zig).
+fn regionEvent(s: *Sink, id: []const u8) Bad!void {
+    s.resetCounts();
+    if (!boink_engine_test_region(id.ptr, id.len)) return failf("the test host has no region \"{s}\"", .{id});
+    s.reportRegions();
 }
 
 /// `host-event "media" "FEATURE VALUE"`: a change of a system setting.

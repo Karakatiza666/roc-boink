@@ -1,5 +1,11 @@
 ## Unreleased
 
+### Region formats on macOS and the web
+
+- New template element `<boink:region on={|r| ...} />` on macOS and the web: the `Region` of the user, at mount and on each change of the settings. Blitz refuses it.
+- macOS and the web now report the region to `Region.current!`. The web gets the add-on `region.js`, only in a site of an app that uses `Region`. [Region formats](site/content/boink/region.md).
+- The Linux test host has three regions (`en_US`, `de_DE`, `ja_JP`) and the spec step `(host-event "region" "de_DE")`.
+
 ### Web: shortcuts, clicks outside, window paths, status and media queries
 
 - The web runtime runs `<boink:key event="shortcut">`, `|outside` on `onpointerdown` and `onclick`, a path on `<boink:window>` (`on|data.text`), the document events of `<boink:window>`, `<boink:status>` and `<boink:match>`. [Web events](site/content/web/events.md).

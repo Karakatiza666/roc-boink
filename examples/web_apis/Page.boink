@@ -4,6 +4,8 @@ import core.Ctx
 import core.Hmac
 import core.Http
 import core.Io
+import core.Region
+import core.Writer
 import html.Html
 
 # One field for each output that the test reads, and `file` the id of the picked file
@@ -37,6 +39,8 @@ Model : {
 	visible : Bool,
 	focused : Bool,
 	wide : Bool,
+	region : Region,
+	asked_region : Str,
 }
 
 init! : Str, Ctx(Model) => Model
@@ -69,6 +73,8 @@ init! = |_flags, _ctx| {
 	visible: Bool.False,
 	focused: Bool.False,
 	wide: Bool.False,
+	region: Region.default,
+	asked_region: "",
 }
 
 # ---- clipboard ----
@@ -182,6 +188,12 @@ stream! = |req, io| {
 	io.write!(|m| { ..m, answer: answer })
 	Ok({})
 }
+ask_region! : Io({}), Writer(Str) => Try({}, [Canceled])
+ask_region! = |io, w| {
+	region = Region.current!(io)
+	w.write!(|_| "${Region.id(region)} ${Region.integer(region, 1234567)}")
+	Ok({})
+}
 </script>
 
 <main>
@@ -283,5 +295,11 @@ stream! = |req, io| {
 	<section id="match">
 		<boink:match query="(min-width: 40rem)" on={|on| wide = on} />
 		<p id="wide">{if wide "wide" else "narrow"}</p>
+	</section>
+	<section id="region">
+		<boink:region on={|r| region = r} />
+		<p id="formats">{Region.id(region)} {Region.number(region, 1234.567, 2)} {Region.date(region, { year: 2028, month: 5, day: 3 }, Medium)} {Region.time(region, { hour: 14, minute: 5 })}</p>
+		<button id="ask-region" onclick={|_, ctx| ctx.at(asked_region).run!(ask_region!)}>Ask</button>
+		<p id="asked-region">{asked_region}</p>
 	</section>
 </main>

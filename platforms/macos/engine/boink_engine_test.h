@@ -23,6 +23,12 @@ uint64_t boink_engine_test_check_ns(void);
 /* The task trace since the last call (lines `  @MS tN ...`), valid until the next entry. */
 const uint8_t *boink_engine_test_trace(size_t *len);
 
+/* The region fixtures of a test build (svc_region.zig): `host-event "region" ID` picks `en_US`
+ * (the start), `de_DE` or `ja_JP`; false for another ID. */
+_Bool boink_engine_test_region(const uint8_t *id, size_t len);
+/* The wire of the region now, for `<boink:region>`. */
+const uint8_t *boink_engine_test_region_wire(size_t *len);
+
 /* Live tasks. */
 uint32_t boink_engine_test_tasks(void);
 

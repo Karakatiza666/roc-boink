@@ -424,6 +424,8 @@ final class Host: NSObject, NSTextFieldDelegate {
     /// The `media` subscriptions by SUB block and index (`prefers-color-scheme`, step M20a): the
     /// appearance each was told last (empty: not yet), and the observer of the app's appearance.
     var media: [SourceKey: String] = [:]
+    /// The `<boink:region>` subscriptions, each with the region it was told last (Region.swift).
+    var regions: [SourceKey: String] = [:]
     /// The `storage` subscriptions by SUB block and index (`View.persist`: `AREA\tKEY`). Another
     /// process's change of the suite fires those of its keys (`reportStorage`, Files.swift); the
     /// process's own writes fire none.
@@ -482,6 +484,7 @@ final class Host: NSObject, NSTextFieldDelegate {
         appearanceObserver = NSApp?.observe(\.effectiveAppearance) { [weak self] _, _ in
             DispatchQueue.main.async { self?.drain() }
         }
+        watchRegion()
         // ST9: the local store is the defaults' dictionary, and another process may write it.
         // KVO of the key, not `UserDefaults.didChangeNotification`: that notification is posted
         // only for changes made in this process, synchronously on the writing thread (inside
@@ -585,6 +588,7 @@ final class Host: NSObject, NSTextFieldDelegate {
         timers.removeAll()
         sources.removeAll()
         media.removeAll()
+        regions.removeAll()
         if started {
             // The unmount's records are not applied: the window is going.
             boink_engine_ops_clear()
@@ -622,6 +626,7 @@ final class Host: NSObject, NSTextFieldDelegate {
             }
             // After the events: a new `media` subscription, or a change of the appearance.
             if !applying && !halted { reportMedia() }
+            if !applying && !halted { reportRegions() }
             if !applying && !halted && engineDepth == 0 && storageDirty { reportStorage() }
         } while !queued.isEmpty && !halted
         // After the events: the pointer lock that `ctx.unlock_pointer!()` asked to end.
