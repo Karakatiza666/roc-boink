@@ -45,6 +45,9 @@ fn watch(_: ?*anyopaque, ev: [*c]c.SDL_Event) callconv(.c) bool {
         c.SDL_EVENT_KEY_DOWN, c.SDL_EVENT_KEY_UP => controls.stamp(.key, onTaskClock(e.common.timestamp)),
         c.SDL_EVENT_MOUSE_BUTTON_DOWN, c.SDL_EVENT_MOUSE_BUTTON_UP => controls.stamp(.button, onTaskClock(e.common.timestamp)),
         c.SDL_EVENT_KEYMAP_CHANGED => controls.devices.labels +%= 1,
+        // Not `pointerLeave`: DVUI gives the moves of the frame after this.
+        c.SDL_EVENT_WINDOW_MOUSE_ENTER => controls.devices.outside = false,
+        c.SDL_EVENT_WINDOW_MOUSE_LEAVE => controls.devices.outside = true,
         c.SDL_EVENT_FINGER_DOWN, c.SDL_EVENT_FINGER_MOTION, c.SDL_EVENT_FINGER_UP, c.SDL_EVENT_FINGER_CANCELED => finger(e.type, e.tfinger),
         else => {},
     }

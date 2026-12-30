@@ -29,7 +29,7 @@ import Io
 ## | 16, 17 | pointer x, y (F32, device pixels) |
 ## | 18, 19 | mouse motion dx, dy (F32, CSS pixels) |
 ## | 20, 21 | mouse buttons held, pressed (bits in the order of `Button`) |
-## | 22 | bit 0 pointer locked, bit 1 focused, bit 2 a touch device, bits 8 to 15 a count that changes with the key labels |
+## | 22 | bit 0 pointer locked, bit 1 focused, bit 2 a touch device, bit 3 the pointer is over the window, bits 8 to 15 a count that changes with the key labels |
 ## | 23 to 26 | keys released |
 ## | 27 | mouse buttons released |
 ## | 28 to 30 | wheel dx, dy (F32, CSS pixels), zoom (F32, log2 of the scale) |
@@ -237,6 +237,11 @@ Controls :: { g0 : Eight, g1 : Eight, g2 : Eight, g3 : Eight, g4 : Eight, g5 : E
 	## Whether the pointer lock holds the mouse (`onpointerdown|lock`).
 	pointer_locked : Controls -> Bool
 	pointer_locked = |c| c.word(22).bitwise_and(1) != 0
+
+	## Whether the pointer is over the window, so that `pointer` is where it is now. False after
+	## it left, and after a finger went up.
+	pointer_over : Controls -> Bool
+	pointer_over = |c| c.word(22).bitwise_and(8) != 0
 
 	## Whether the window has the focus. A host that sends no focus gives False.
 	focused : Controls -> Bool

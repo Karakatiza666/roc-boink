@@ -664,7 +664,7 @@ impl State {
             f[14 + i] = w;
         }
         f[30..36].copy_from_slice(&[x.to_bits(), y.to_bits(), dx.to_bits(), dy.to_bits(), s.held, clicked]);
-        f[FLAGS] = u32::from(locked) | if s.blurred { 0 } else { 2 } | ((s.label_count & 255) << 8);
+        f[FLAGS] = u32::from(locked) | if s.blurred { 0 } else { 2 } | if s.seen { 8 } else { 0 } | ((s.label_count & 255) << 8);
         f[SURFACE..SURFACE + 3].copy_from_slice(&[width, height, scale.to_bits()]);
         f[VIRTUAL] = s.virtual_down();
         f[ROTATION..ROTATION + 2].copy_from_slice(&[s.rotation.0.to_bits(), s.rotation.1.to_bits()]);
