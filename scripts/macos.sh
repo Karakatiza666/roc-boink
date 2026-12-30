@@ -63,8 +63,11 @@
 #                                      pasteboard, the control's value and the model's), the transcript
 #                                      into .tmp/macos/APP.edit.out, diffed against tests/macos/
 #                                      edit-NAME.out (a Mac-only golden: the Linux test host has no menu)
+#   scripts/macos.sh menus APP         the standard menu bar: as `edit`, on tests/macos/
+#                                      menus-NAME.steps (the step `menu-bar`, test/Menus.swift), against
+#                                      tests/macos/menus-NAME.out (a Mac-only golden)
 #   scripts/macos.sh edit-mutant APP   the mutant of `edit`: the test host's Swift compiled again
-#                                      without the Edit menu (App.swift less its `menu.addItem(
+#                                      without the Edit menu (Menus.swift less its `bar.addItem(
 #                                      editMenuItem())` line), put in a copy of libhost.a, APP linked
 #                                      with it into .tmp/macos/APP.no-edit-menu (libhost.a is put back),
 #                                      and its edit steps run there: they must fail at a key
@@ -563,20 +566,20 @@ show_err() { # file what
 	sed -n '1,100s/^/  /p' "$1"
 }
 
-# The Edit menu (item 1): a Mac-only golden.
-edit() { # app
-	local app=$1 name=$1 code=0
-	local steps=tests/macos/edit-$name.steps golden=tests/macos/edit-$name.out out=$OUT/$1.edit.out
+# The Edit menu (`edit`, item 1) and the menu bar (`menus`): Mac-only goldens.
+menu_golden() { # edit|menus app
+	local kind=$1 app=$2 name=$2 code=0
+	local steps=tests/macos/$kind-$name.steps golden=tests/macos/$kind-$name.out out=$OUT/$2.$1.out
 	[ -f "$steps" ] && [ -f "$golden" ] || { echo "macos: no $steps or $golden" >&2; return 1; }
 	run_steps "$app" "$ROOT/$steps" "$out" || code=$?
-	echo "macos: edit $app: exit $code, transcript $out ($(wc -l < "$out" | tr -d ' ') lines)"
-	show_err "$OUT/$app.edit.err" "edit $app"
+	echo "macos: $kind $app: exit $code, transcript $out ($(wc -l < "$out" | tr -d ' ') lines)"
+	show_err "$OUT/$app.$kind.err" "$kind $app"
 	if ! diff -u "$golden" "$out"; then
-		echo "macos: FAIL edit $app: the transcript differs from $golden"
+		echo "macos: FAIL $kind $app: the transcript differs from $golden"
 		return 1
 	fi
-	[ "$code" -eq 0 ] || { echo "macos: FAIL edit $app: exit $code"; return 1; }
-	echo "macos: edit $app: pass (the transcript equals $golden)"
+	[ "$code" -eq 0 ] || { echo "macos: FAIL $kind $app: exit $code"; return 1; }
+	echo "macos: $kind $app: pass (the transcript equals $golden)"
 }
 
 # The mutant of `edit`: the test host without the Edit menu must fail the edit steps.
@@ -621,7 +624,7 @@ mutant_exe() {
 edit_mutant() { # app
 	local app=$1 name=$1 exe=$ROOT/$OUT/$1.no-edit-menu code=0
 	[ -f "tests/macos/edit-$name.steps" ] || { echo "macos: no tests/macos/edit-$name.steps" >&2; return 1; }
-	mutant_exe "$app" App.swift 'menu.addItem(editMenuItem())' 1 "$exe" || return 1
+	mutant_exe "$app" Menus.swift 'bar.addItem(editMenuItem())' 1 "$exe" || return 1
 	code=0
 	BOINK_EXE=$exe run_steps "$app" "$ROOT/tests/macos/edit-$name.steps" "$OUT/$app.mutant.out" || code=$?
 	show_err "$OUT/$app.mutant.err" "edit-mutant $app"
@@ -1046,11 +1049,11 @@ checks() { # gated|report list
 		[ -n "$kind" ] || continue
 		for app in $(apps_of "$word"); do
 			case $tier/$kind in
-			gated/edit | gated/edit-mutant | gated/ax | gated/ax-mutant | gated/window | gated/tab | gated/tab-mutant | gated/pin-mutant | gated/fade-in-mutant | gated/reduce-motion-mutant | gated/swap-reduce-mutant | gated/swap-edge-mutant | gated/disclose-layout-mutant | gated/spring-mutant | gated/play-reduce-mutant) todo+=("$kind $app") ;;
+			gated/edit | gated/edit-mutant | gated/menus | gated/ax | gated/ax-mutant | gated/window | gated/tab | gated/tab-mutant | gated/pin-mutant | gated/fade-in-mutant | gated/reduce-motion-mutant | gated/swap-reduce-mutant | gated/swap-edge-mutant | gated/disclose-layout-mutant | gated/spring-mutant | gated/play-reduce-mutant) todo+=("$kind $app") ;;
 			report/shot) todo+=("shot $app") ;;
 			report/window) todo+=("window-report $app") ;;
 			report/keys) todo+=("keys $app") ;;
-			gated/shot | gated/keys | report/edit | report/edit-mutant | report/ax | report/ax-mutant | report/tab | report/tab-mutant | report/pin-mutant | report/fade-in-mutant | report/reduce-motion-mutant | report/swap-reduce-mutant | report/swap-edge-mutant | report/disclose-layout-mutant | report/spring-mutant | report/play-reduce-mutant) ;;
+			gated/shot | gated/keys | report/edit | report/edit-mutant | report/menus | report/ax | report/ax-mutant | report/tab | report/tab-mutant | report/pin-mutant | report/fade-in-mutant | report/reduce-motion-mutant | report/swap-reduce-mutant | report/swap-edge-mutant | report/disclose-layout-mutant | report/spring-mutant | report/play-reduce-mutant) ;;
 			*) echo "macos: FAIL checks: unknown line '$kind $word'"; fails=$((fails + 1)) ;;
 			esac
 		done
@@ -1329,7 +1332,8 @@ app) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh app APP" >&2; exit 2; }; ap
 live) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh live APP" >&2; exit 2; }; live "$2" ;;
 timing) [ $# -eq 3 ] || { echo "usage: scripts/macos.sh timing APP FLAGS" >&2; exit 2; }; timing "$2" "$3" ;;
 spec) [ $# -eq 3 ] || { echo "usage: scripts/macos.sh spec APP SPEC" >&2; exit 2; }; spec "$2" "$3" ;;
-edit) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh edit APP" >&2; exit 2; }; edit "$2" ;;
+edit) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh edit APP" >&2; exit 2; }; menu_golden edit "$2" ;;
+menus) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh menus APP" >&2; exit 2; }; menu_golden menus "$2" ;;
 edit-mutant) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh edit-mutant APP" >&2; exit 2; }; edit_mutant "$2" ;;
 ax) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh ax APP" >&2; exit 2; }; ax "$2" ;;
 ax-mutant) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh ax-mutant APP" >&2; exit 2; }; ax_mutant "$2" ;;

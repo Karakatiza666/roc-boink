@@ -1,0 +1,7 @@
+── ● UNKNOWN ATTRIBUTE ── Bad.boink:7:13
+
+7 | 	<text-area secure bind:value={text} />
+    	           ^
+
+`secure` is not an attribute of `<text-area>` in the macos target.
+

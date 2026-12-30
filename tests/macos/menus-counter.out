@@ -1,0 +1,37 @@
+> start
+= TEMPLATE 1 PROTO 10 ATTRDEF 7 HANDLER 3 CLONE 1 TEXT 1 ATTR 7 | views 6 calls 8 blocks 1
+> key-window
+window key
+> menu-bar
+menu "counter"
+  item "About counter"
+  separator
+  menu "Services"
+  separator
+  item "Hide counter" cmd+h
+  item "Hide Others" option+cmd+h
+  item "Show All"
+  separator
+  item "Quit counter" cmd+q
+menu "File"
+  item "Close Window" cmd+w enabled
+menu "Edit"
+  item "Undo" cmd+z disabled
+  item "Redo" shift+cmd+z disabled
+  separator
+  item "Cut" cmd+x disabled
+  item "Copy" cmd+c disabled
+  item "Paste" cmd+v disabled
+  item "Delete" disabled
+  item "Select All" cmd+a disabled
+menu "View"
+  item "Enter Full Screen" ctrl+cmd+f enabled
+menu "Go"
+  item "Back" cmd+[ disabled
+  item "Forward" cmd+] disabled
+menu "Window"
+  item "Minimize" cmd+m enabled
+  item "Zoom" enabled
+  separator
+  item "Bring All to Front"
+menu "Help"

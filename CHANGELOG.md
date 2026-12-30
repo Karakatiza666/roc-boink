@@ -17,6 +17,15 @@
 ### Added
 
 - `Build.roc` has the fields `server` (the module `plugin.Server`: `Server.roc`, `.answers`, `.env`, `.output`) and `apps`, with the errors SERVER FILE, SERVER PATH and PROJECT APP. boink reads and checks them; no command uses them in this change. [GUIDE](docs/GUIDE.md#the-server-and-the-apps-of-a-project).
+### macOS
+
+- `platforms/macos/UPSTREAM.md` names a second upstream commit, roc-native-macos `0039172` (release 0.1.0, 2026-12-28) beside `1b4142f`; a taken file's header may name either, and `scripts/macos-upstream-check.sh` fails on any other commit.
+### Added
+
+- macOS: `<text-field>` has `secure` (no value, or a `Bool` in braces, so a "Show password" box needs no `{#if}`) and `autofill` (`Mac.Autofill`), as on mobile. A secure field's text is masked in the transcript of the Swift step mode. Example: `examples/macos/controls`.
+### Added
+
+- `core.Input` has `SortEvent`, `Reorder`, `apply_reorder`, `Size`, `TextSelection` and `Places`, and `core.Lazy` has `pick`. `Dvui.SortEvent` is now `Input.SortEvent` (the same record), and `Dvui.reorder_data` gives the `Input.Reorder` of a `<reorder>`. [GUIDE](docs/GUIDE.md#events).
 
 ### Fixed
 
@@ -63,6 +72,8 @@
 ### New
 
 - `boink dev`, web: the dev server can stand in front of the app's own server (step WT-D1 of the full-stack dev loop; `boink dev` starts the server in a later step). It sends the server every path, or the paths under some prefixes, and keeps `/__boink/*` and `<base>/_boink/*`. Answers stream as they come, a WebSocket is a tunnel, and an HTML answer of the server gets the dev client. A compressed HTML answer passes as it is, with one line in the terminal. While the server starts or restarts, a request waits for at most 20 s, then gets a 502 page that loads again when the server is ready.
+- macOS: every app has the standard menu bar: App, File, Edit, View, Go, Window and Help, with Command-W, Command-M, Command-H, About, Services, Hide Others and full screen. Before, it had Quit, Edit and Go only. [Menu bar](site/content/macos/menus.md).
+- macOS: `tooltip` is an attribute of every element, the hover tip (`toolTip`); `Mac.tooltip` is its prop.
 - `boink bundle app.roc`, on a Mac, builds an app of the macOS platform and writes it as `NAME.app`, with `Info.plist`, the icon, the assets, the GPU libraries of a GPU app and an ad-hoc signature, or your own with `--sign`. It does not notarize. Tested on Linux with stand-ins for `codesign`, `sips` and `iconutil`, and in CI on a Mac with the real tools. [GUIDE](docs/GUIDE.md#a-macos-app-bundle)
 - DVUI test scripts: `key NAME` on the headless host runs the `<boink:key>` shortcuts and `keydown` handlers, as in a window. Before, it knew only `key enter`, as a submit.
 - DVUI: `onrange` of a lazy list runs when the list is empty, with `start`, `end` and `len` of 0, as on the web and on Blitz.

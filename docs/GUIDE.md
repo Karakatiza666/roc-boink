@@ -1635,6 +1635,18 @@ A handler is `on<event>={...}` in a template, or `Html.on_pointer(kind, k)` and 
 
 `Input.PointerEvent` has `x`, `y`, `local` (the point and the box of the element whose handler runs), `movement`, `button`, `buttons`, `mods`, `kind` (`Mouse`, `Pen`, `Touch`, `Keyboard`), `id`, `is_primary`, `clicks`, `time`, `pressure`, `tangential_pressure`, `tilt`, `twist`, `contact`, `samples` and `predicted`. `dblclick` is `click` with `e.clicks == 2`. `mouse*` and `touch*` names are errors with the pointer event as the fix: on a touch screen a handler of both would run twice. `Input.Pointers` keeps the fingers that are down and gives pinch, rotation and pan in plain Roc.
 
+`core.Input` also has types for parameters that are not about a pointer. All platforms share them.
+
+| Type or function | Value |
+|---|---|
+| `Input.SortEvent` | `{ column : U64, direction : [Asc, Desc] }`, a click on a column header. `Dvui.SortEvent` is the same type |
+| `Input.Reorder` | `{ from : List(U64), to : U64 }`, a drag of rows: the places dragged, and the place before which they go, both before the move. `Dvui.reorder_data(text)` gives it for a DVUI `<reorder>` |
+| `Input.apply_reorder(list, r)` | the list after the drag |
+| `Input.Size` | `{ width : F64, height : F64 }`, the size of an element |
+| `Input.TextSelection` | `{ start : U64, end : U64 }`, in Unicode scalar values |
+| `Input.Places` | `List(U64)`, the places of selected rows, from 0 |
+| `Lazy.pick(list, places)` | the items at those places, also of rows that a lazy list did not mount |
+
 | Modifier | On | Meaning |
 |---|---|---|
 | `\|prevent`, `\|stop` | any handler | Prevent the default action; stop the event from reaching handlers above. `onwheel\|prevent` stops the scroll, and `oncontextmenu\|prevent` hides the menu |

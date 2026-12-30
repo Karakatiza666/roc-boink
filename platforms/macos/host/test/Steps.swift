@@ -145,7 +145,7 @@ final class StepRun {
     static let appkitCounters = ["makeView", "constraints", "insertRows", "removeRows", "moveRow", "reload", "stringValue", "insertAnimated", "removeAnimated", "rowsChanged", "fadeInMarked", "finishWindowed", "animatedChangeNone", "noneDelta", "noneMarks", "noneFadedOut", "insertFade", "insertSlideUp", "insertSlideDown", "insertSlideLeft", "insertSlideRight", "insertGap", "removeFade", "removeSlideUp", "removeSlideDown", "removeSlideLeft", "removeSlideRight", "removeGap", "transitionFade", "transitionPush", "transitionMoveIn", "transitionReveal", "transitionFromLeft", "transitionFromRight", "transitionFromTop", "transitionFromBottom", "swapLayerFlipped", "swapViewFlipped", "discloseShow", "discloseHide", "discloseNeighbours", "springPlay", "playStart"]
     static let maxFires = 10_000
     /// The Mac-only steps, which print their own lines and no `=` line.
-    static let quietVerbs = quietEditVerbs.union(windowVerbs).union(axVerbs).union(["undoprobe", "tabprobe", "tabpass", "taborder"])
+    static let quietVerbs = quietEditVerbs.union(windowVerbs).union(axVerbs).union(menuVerbs).union(["undoprobe", "tabprobe", "tabpass", "taborder"])
 
     let host: Host
     let out = Transcript()
@@ -214,7 +214,7 @@ final class StepRun {
                 out.line("FAIL: more than \(StepRun.maxSteps) steps")
                 return 2
             }
-            out.line("> \(line)")
+            echo(line)
             probe.reset()
             do {
                 let w = try StepRun.words(line)
@@ -232,6 +232,44 @@ final class StepRun {
             }
         }
         return 0
+    }
+
+    // MARK: Secure fields
+
+    /// The text of a field with a `secure` attribute never goes into the transcript: a bullet
+    /// for each character, also while `secure={Bool}` is false.
+    func masked(_ n: Node, _ value: String) -> String {
+        n.attrs["secure"] == nil ? value : String(repeating: "\u{2022}", count: value.count)
+    }
+
+    /// The step line as the transcript has it: the text typed or sent into a secure field is
+    /// masked.
+    private func echo(_ line: String) {
+        guard let w = try? StepRun.words(line), ["type", "fill", "send"].contains(w.first ?? ""),
+            w.count >= 3, let data = w.last, StepRun.isQuoted(data),
+            let n = fieldOfStep(w), n.attrs["secure"] != nil
+        else {
+            out.line("> \(line)")
+            return
+        }
+        out.put("> ")
+        for word in w.dropLast() {
+            if StepRun.isQuoted(word) { out.quoted(StepRun.unquoted(word)) } else { out.put(word) }
+            out.put(" ")
+        }
+        out.quoted(masked(n, StepRun.unquoted(data)))
+        out.put("\n")
+    }
+
+    /// The node of a `type`, `fill` or `send EVENT` step's locator, or nil when the locator does
+    /// not match one node: the step then fails and says so.
+    private func fieldOfStep(_ w: [String]) -> Node? {
+        let start = w[0] == "send" ? 2 : 1
+        guard start < w.count - 1, let at = try? stepLocator(w[start..<(w.count - 1)]) else { return nil }
+        var found: [Node] = []
+        findAll(host.root, at.tag, at.text, &found)
+        if let k = at.nth { return k < found.count ? found[k] : nil }
+        return found.count == 1 ? found[0] : nil
     }
 
     // MARK: Words
@@ -307,7 +345,7 @@ final class StepRun {
                 out.put(" :" + d.name)
                 if d.code == UInt32(BOINK_ATTR_BOOL) { continue }
                 out.put(" ")
-                out.quoted(value)
+                out.quoted(d.name == "value" ? masked(n, value) : value)
             }
         }
         let inlineOnly = !n.children.contains { $0.name != nil }
@@ -365,8 +403,8 @@ final class StepRun {
         for child in n.children { findAll(child, tag, text, &found) }
     }
 
-    /// The locator at `w`: TAG ["TEXT"] [@N]. The node, and the words it used.
-    func locate(_ w: ArraySlice<String>) throws -> (Node, Int) {
+    /// The words of a locator at `w`: TAG ["TEXT"] [@N], and how many it used.
+    private func stepLocator(_ w: ArraySlice<String>) throws -> (tag: String, text: String?, nth: Int?, used: Int) {
         guard let first = w.first, !StepRun.isQuoted(first) else { throw Stop.bad }
         var used = 1
         var tag = first
@@ -388,6 +426,12 @@ final class StepRun {
                 }
             }
         }
+        return (tag, text, nth, used)
+    }
+
+    /// The locator at `w`: the node, and the words it used.
+    func locate(_ w: ArraySlice<String>) throws -> (Node, Int) {
+        let (tag, text, nth, used) = try stepLocator(w)
         var found: [Node] = []
         findAll(host.root, tag, text, &found)
         if let k = nth {
@@ -601,6 +645,8 @@ final class StepRun {
         default:
             // type, select, caret, and the Edit menu: the field editor (Editing.swift).
             if try editStep(w) { return }
+            // The menu bar (Menus.swift).
+            if try menuStep(w) { return }
             // The window (Window.swift) and its accessibility tree (Accessibility.swift).
             if try windowStep(w) { return }
             if try axStep(w) { return }
