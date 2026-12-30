@@ -244,6 +244,7 @@ license_files() {
 	fix_stb "$dir/THIRD_PARTY_LICENSES.md"
 	target_licenses "$dir"
 	accesskit_licenses "$dir"
+	small python3 -I scripts/app-notices.py --stage dvui "$dir" || exit 1
 }
 
 # target_licenses DIR: the sections of the targets besides Linux that the stage DIR holds (before the

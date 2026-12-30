@@ -572,7 +572,7 @@ PY
 		exe=$w/gpu/$t/gpuapp
 		mkdir -p "${exe%/*}"
 		if (cd "$w/gpu" && "${renv[@]}" "$BOINK" build --roc=roc --opt=speed --target="$t" --output="$exe" gpuapp.roc > "$exe.log" 2>&1) &&
-			cmp -s "$dir/gpu/$t/$lib" "${exe%/*}/$lib" && cmp -s "$dir/gpu/wgpu-native.md" "${exe%/*}/wgpu-native.md"; then
+			cmp -s "$dir/gpu/$t/$lib" "${exe%/*}/$lib" && cmp -s "$dir/gpu/wgpu-native.md" "${exe%/*}/licenses/wgpu-native.md"; then
 			echo "[release-dvui] GPU app for $t: boink build picked gpu.roc; wgpu-native and its license list are beside it"
 		else
 			bad "boink build of a GPU app for $t"

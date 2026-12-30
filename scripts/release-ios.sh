@@ -95,6 +95,7 @@ stage_platform() {
 	cp scripts/ios.sh "$top/ios/"
 	cp platforms/macos/engine/boink_engine.h platforms/macos/engine/module.modulemap packages/mobile/boink_mobile.h "$top/ios/include/"
 	cp $HOST_SRC/Live/Info.plist $HOST_SRC/Live/Libraries.c $HOST_SRC/Live/AudioSession.h $HOST_SRC/Live/AudioSession.m "$top/ios/app/"
+	cp platforms/ios/NOTICES.md "$top/ios/app/licenses/boink.md"
 	cp hostlib/media/PACKS-LICENSES.md "$top/ios/app/licenses/boink-packs.md"
 	cp hostlib/media/AUDIO-LICENSES.md "$top/ios/app/licenses/boink-audio.md"
 	cp hostlib/opus/LICENSE.md "$top/ios/app/licenses/boink-opus.md"
@@ -142,6 +143,7 @@ check_stage() {
 	for f in Libraries.c AudioSession.h AudioSession.m; do
 		cmp -s $HOST_SRC/Live/$f "$top/ios/app/$f" || no "the stage has no ios/app/$f, or another one"
 	done
+	cmp -s platforms/ios/NOTICES.md "$top/ios/app/licenses/boink.md" || no "the stage has no ios/app/licenses/boink.md, or another text"
 	cmp -s hostlib/media/PACKS-LICENSES.md "$top/ios/app/licenses/boink-packs.md" || no "the stage has no ios/app/licenses/boink-packs.md, or another text"
 	cmp -s hostlib/media/AUDIO-LICENSES.md "$top/ios/app/licenses/boink-audio.md" || no "the stage has no ios/app/licenses/boink-audio.md, or another text"
 	cmp -s hostlib/opus/LICENSE.md "$top/ios/app/licenses/boink-opus.md" || no "the stage has no ios/app/licenses/boink-opus.md, or another text"

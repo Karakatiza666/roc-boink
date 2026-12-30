@@ -242,6 +242,7 @@ blitz_stage() { # STAGE CORE_URL
 	done
 	media_libs "$st" $BLITZ_TARGETS
 	python3 -I scripts/blitz-licenses.py --bundle "$st" || die "the license files of the Blitz bundle"
+	python3 -I scripts/app-notices.py --stage blitz "$st" || die "the notices of the Blitz bundle"
 	stage_template blitz "$st"
 }
 # The app that check_platform builds: its body under header-blitz.roc.

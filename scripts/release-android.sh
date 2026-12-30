@@ -51,7 +51,7 @@ android_stage_platform() {
 	rm -rf "$st"
 	# roc bundle needs targets/ (an Archive target has no input file but the app).
 	mkdir -p "$st/android/engine" "$st/android/include" "$st/targets"
-	cp $pf/main.roc $pf/Host.roc $pf/Worker.roc $pf/LICENSE-APACHE $pf/THIRD_PARTY_LICENSES.md $pf/UPSTREAM.md "$st/"
+	cp $pf/main.roc $pf/Host.roc $pf/Worker.roc $pf/LICENSE-APACHE $pf/THIRD_PARTY_LICENSES.md $pf/NOTICES.md $pf/UPSTREAM.md "$st/"
 	replace "$st/main.roc" 'core: "../../packages/core/main.roc",' "core: \"$core_url\","
 	cp $pf/apk.sh $pf/settings.gradle.kts $pf/gradle.properties "$st/android/"
 	cp $pf/engine/libboink_app.map "$st/android/engine/"
@@ -94,7 +94,7 @@ android_stage_check() {
 	grep -qF "core: \"$core_url\"," "$st/main.roc" || { echo "release-android: $st/main.roc does not name core by $core_url" >&2; bad=1; }
 	[ -s "$st/LICENSE" ] || { echo "release-android: no LICENSE in $st" >&2; bad=1; }
 	if [ "$3" = platform ]; then
-		for f in THIRD_PARTY_NOTICES.md LICENSE-APACHE THIRD_PARTY_LICENSES.md UPSTREAM.md licenses/android-ndk/README.md licenses/android-ndk/bionic-crt-BSD-2-Clause.txt android/apk.sh android/engine/libboink_app.map android/settings.gradle.kts android/host/app/build.gradle.kts android/host/app/src/main/AndroidManifest.xml android/include/boink_engine.h android/wgpu/THIRD_PARTY_LICENSES.md android/media/PACKS-LICENSES.md android/media/AUDIO-LICENSES.md android/media/OPUS-LICENSE.md template/app.roc; do
+		for f in THIRD_PARTY_NOTICES.md NOTICES.md LICENSE-APACHE THIRD_PARTY_LICENSES.md UPSTREAM.md licenses/android-ndk/README.md licenses/android-ndk/bionic-crt-BSD-2-Clause.txt android/apk.sh android/engine/libboink_app.map android/settings.gradle.kts android/host/app/build.gradle.kts android/host/app/src/main/AndroidManifest.xml android/include/boink_engine.h android/wgpu/THIRD_PARTY_LICENSES.md android/media/PACKS-LICENSES.md android/media/AUDIO-LICENSES.md android/media/OPUS-LICENSE.md template/app.roc; do
 			[ -s "$st/$f" ] || { echo "release-android: no $f in $st" >&2; bad=1; }
 		done
 		# GPUREL2: each license text that wgpu-native's list names is in the list, in full.
