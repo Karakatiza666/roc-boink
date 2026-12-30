@@ -1,0 +1,354 @@
+import devmode.DevMode
+import game.Reload
+import input.Actions
+import rb.Game
+import rb.Store
+import rocco.Kit
+import msgpack.MsgPack
+import save.Save
+import scene.Level
+import scene.Ref
+import scene.Thing
+
+## A game that goes on after a change of its level or its code in `boink dev`.
+##
+##     live = Live.level({
+##         data: "Yard.rows",
+##         level: |w| w.level,
+##         start: |level, old| { ..new_world({}), level, sim: level.add_plain(..).0 },
+##         enter: place,
+##         things: [Live.things(World.crates, |c| c.row, |c, row| { ..c, row })],
+##         sections: |{}| [Save.store3("crates", 64, World.crates)],
+##         rejoin: |{}| [],
+##     })
+##
+## The world holds the level (`w.level`), and the game reads it only there. `Yard.built` stands at
+## one place in the app, where the first world gets it. Then a changed value in `Yard.rocl` needs no
+## build: the running game takes the new rows. An entity that stands for a thing keeps the row
+## number of the thing. After a change:
+##
+## | Thing | In the game |
+## | --- | --- |
+## | `Plain`, such as a wall | is that of the new level (`start`) |
+## | has the same place, name, kind, body and look as before | its entity goes on from its state |
+## | one of these changed, or the thing is new | enters as at the start of the game (`enter`) |
+## | is not in the level any more | its entity goes, with no event |
+##
+## The kind of the level needs three derived methods:
+##
+##     Kind := [Start, Crate({ hp : U32 })].{
+##         is_eq : _
+##         encoder_for : _
+##         parser_for : _
+##     }
+##
+## An entity that was gone before the change, such as a taken coin, stays gone.
+Live :: [].{
+
+	## The entities of a store that stand for things of the level. Make it with `things`.
+	Things(w) :: { renew : w, List(Try(U64, [Gone])) -> w }
+
+	## `row`: the number of the row of an entity, as `Level.Row` has it. `with_row`: the entity
+	## with another number, because a level that gets or loses a thing numbers its rows again.
+	things : Game.Lens(w, Store(e), List(Try(U64, [Gone])), {}), (e -> U64), (e, U64 -> e) -> Live.Things(w)
+	things = |lens, row, with_row| {
+		renew: |w, numbers| lens(
+			w,
+			numbers,
+			|store, now| {
+				left = store.drop_if(|e| new_number(now, row(e)).is_err())
+				(left.each(now, |e, new| with_row(e, new_number(new, row(e)) ?? row(e))), {})
+			},
+		).0,
+	}
+
+	## `data`: the file with the rows, `Yard.rows` for `Yard.rocl`.
+	##
+	## `start`: a world with this level and its static bodies, and with no entity. A game that lets
+	## its rows enter in steps counts them as done. The second argument is the world that the game
+	## had. Only a physics world in a worker or on the GPU needs it (`Sim.backend_of`).
+	##
+	## `enter`: puts one thing into the game, the same function as at the start of the game.
+	##
+	## `sections`: what goes on, as in a save. The level is no part of it, and neither is the state
+	## of a physics world: the entities get new bodies where they are. `rejoin`: as in
+	## `Reload.game`, the joints between the entities that go on.
+	Config(w, k, ev, c) : {
+		data : Str,
+		level : w -> Level.Built(k),
+		start : Level.Built(k), w -> w,
+		enter : Game.World(w, ev, c), Level.Row(k), Level.Built(k) -> Game.World(w, ev, c),
+		things : List(Live.Things(w)),
+		sections : {} -> List(Save.Section(w)),
+		rejoin : {} -> List(Reload.Rejoin(w, ev, c)),
+	}
+
+	level : Live.Config(w, k, ev, c) -> [Off, On(Kit.LivePart(w, a, ev, c))]
+		where [
+			k.is_eq : k, k -> Bool,
+			k.MsgPack.Encodable([]),
+			k.MsgPack.Parseable(MsgPack.Err),
+			ev.MsgPack.Encodable([]),
+			ev.MsgPack.Parseable(MsgPack.Err),
+		]
+	level = |config| DevMode.only(|{}| part(config))
+}
+
+part : Live.Config(w, k, ev, c) -> Kit.LivePart(w, a, ev, c)
+	where [
+		k.is_eq : k, k -> Bool,
+		k.MsgPack.Encodable([]),
+		k.MsgPack.Parseable(MsgPack.Err),
+		ev.MsgPack.Encodable([]),
+		ev.MsgPack.Parseable(MsgPack.Err),
+	]
+part = |config| {
+	kept_rows = Save.part("live.rows", |w| (config.level)(w).rows(), |w, _| Ok(w))
+	{
+		data: config.data,
+		save: |game| Save.write_game((config.sections)({}).append(kept_rows), game),
+		# `game` is new, so it has the level of this build.
+		load: |game, file| {
+			old = Save.read([Save.part("live.rows", |r| r, |_, r| Ok(r))], [], file) ? why
+			renewed(config, game, { old, built: (config.level)(game.user), file })
+		},
+		take: |game, bytes| {
+			rows = Save.read([Save.part("rows", |r| r, |_, r| Ok(r))], [], bytes) ? why
+			built = Level.of_rows(rows) ? |Bad(text)| text
+			# Before the first step nothing of the level is in the game.
+			old = if (Game.tick(game) == 0) [] else (config.level)(game.user).rows()
+			renewed(config, game, { old, built, file: Save.write_game((config.sections)({}), game) })
+		},
+	}
+}
+
+# The game with the level `built` and the entities of `file`, whose level had the rows `old`.
+renewed : Live.Config(w, k, ev, c), Game.State(w, Actions(a), ev, c), { old : List(Level.Row(k)), built : Level.Built(k), file : List(U8) } -> Try(Game.State(w, Actions(a), ev, c), Str)
+	where [
+		k.is_eq : k, k -> Bool,
+		k.MsgPack.Encodable([]),
+		k.MsgPack.Parseable(MsgPack.Err),
+		ev.MsgPack.Encodable([]),
+		ev.MsgPack.Parseable(MsgPack.Err),
+	]
+renewed = |config, running, { old, built, file }| {
+	{ numbers, entering } = matched(old, built.rows())
+	loaded = Reload.game(
+		running,
+		{
+			fresh: |{}| (config.start)(built, running.user),
+			read: |base| Save.read_game((config.sections)({}), base, file).map_ok(|s| Game.between(s, |g| g.edit(|w| config.things.fold(w, |acc, t| (t.renew)(acc, numbers))))),
+			rejoin: (config.rejoin)({}),
+		},
+	) ? why
+	Ok(Game.between(loaded, |g| entering.fold(g, |acc, first| built.enter(acc, { first, count: 1 }, config.enter).0)))
+}
+
+why : Save.Error -> Str
+why = |e|
+	match e {
+		NotASave => "it is no save file"
+		Damaged(text) => text
+	}
+
+new_number : List(Try(U64, [Gone])), U64 -> Try(U64, [Gone])
+new_number = |numbers, row| numbers.get(row) ?? Err(Gone)
+
+# `numbers`: the new number of each old row that has the same content in the new level. `entering`:
+# the new rows of things with a kind that no old row matches.
+matched : List(Level.Row(k)), List(Level.Row(k)) -> { numbers : List(Try(U64, [Gone])), entering : List(U64) }
+	where [k.is_eq : k, k -> Bool]
+matched = |old_rows, new_rows| {
+	old = old_rows.map(content)
+	done = new_rows.fold(
+		{ numbers: List.repeat(Err(Gone), old.len()), entering: [], next: 0 },
+		|{ numbers, entering, next }, row|
+			match same(old, numbers, content(row), next, old.len()) {
+				Ok(at) => { numbers: numbers.set(at, Ok(row.number)) ?? [], entering, next: at + 1 }
+				Err(None) => {
+					is_plain = match row.kind {
+						Plain => True
+						Kind(_) => False
+					}
+					{ numbers, entering: if (is_plain) entering else entering.append(row.number), next }
+				}
+			},
+	)
+	{ numbers: done.numbers, entering: done.entering }
+}
+
+# What of a row makes it another thing. The number and the line also change when another thing does.
+Content(k) : { kind : [Plain, Kind(k)], rest : List(U8) }
+
+content : Level.Row(k) -> Content(k)
+content = |{ at, name, kind, body, look, .. }| { kind, rest: MsgPack.encode({ at, name, body, look }) }
+
+# The first old row from `at` on, and around the end, that is as `row` and that no new row has. Most
+# rows are in the same order, so the search starts after the last match.
+same : List(Content(k)), List(Try(U64, [Gone])), Content(k), U64, U64 -> Try(U64, [None])
+	where [k.is_eq : k, k -> Bool]
+same = |old, numbers, row, at, left|
+	if left == 0 {
+		Err(None)
+	} else {
+		i = if (at >= old.len()) 0 else at
+		match (old.get(i), numbers.get(i)) {
+			(Ok(was), Ok(Err(Gone))) if was.rest == row.rest and same_kind(was.kind, row.kind) => Ok(i)
+			_ => same(old, numbers, row, i + 1, left - 1)
+		}
+	}
+
+same_kind : [Plain, Kind(k)], [Plain, Kind(k)] -> Bool
+	where [k.is_eq : k, k -> Bool]
+same_kind = |a, b|
+	match (a, b) {
+		(Plain, Plain) => True
+		(Kind(x), Kind(y)) => x == y
+		_ => False
+	}
+
+# ------------------------------------------------------------ tests
+
+# A world of crates, a player that is one value, and a number that no section names.
+Chest := { at : Store.Pose3, hp : U32, row : U64 }.{
+	encoder_for : _
+	parser_for : _
+
+	pose3 : Chest -> Store.Pose3
+	pose3 = |b| b.at
+}
+
+TestKind := [Start, Crate({ hp : U32 }), Guard({ to : Ref })].{
+	is_eq : _
+	encoder_for : _
+	parser_for : _
+}
+
+TestWorld : { boxes : Store(Chest), player : F32, loot : U64, starts : U64, level : Level.Built(TestKind) }
+
+TestEvent : [NoEvent]
+
+TestKey := [NoKey].{
+	index : TestKey -> U64
+	index = |_| 0
+}
+
+TestState : Game.State(TestWorld, Actions(TestKey), TestEvent, [NoCue])
+
+boxes : Game.Lens(TestWorld, Store(Chest), b, c)
+boxes = |w, b, f| {
+	(a, c) = f(w.boxes, b)
+	({ ..w, boxes: a }, c)
+}
+
+test_enter : Game.World(TestWorld, TestEvent, [NoCue]), Level.Row(TestKind), Level.Built(TestKind) -> Game.World(TestWorld, TestEvent, [NoCue])
+test_enter = |g, row, _|
+	match row.kind {
+		Kind(Start) => g.edit(|w| { ..w, player: row.at.x })
+		Kind(Crate({ hp })) => g.spawn3(boxes, { at: row.at, hp, row: row.number })
+		_ => g
+	}
+
+test_config : {} -> Live.Config(TestWorld, TestKind, TestEvent, [NoCue])
+test_config = |{}| {
+	data: "Yard.rows",
+	level: |w| w.level,
+	start: |built, old| { boxes: Store.with_capacity3(4), player: 0, loot: 0, starts: old.starts + 1, level: built },
+	enter: test_enter,
+	things: [Live.things(boxes, |b| b.row, |b, row| { ..b, row })],
+	sections: |{}| [Save.store3("boxes", 4, boxes), Save.part("player", |w| w.player, |w, player| Ok({ ..w, player })), Save.part("loot", |w| w.loot, |w, loot| Ok({ ..w, loot }))],
+	rejoin: |{}| [],
+}
+
+wall : F32 -> Thing(TestKind)
+wall = |x| Thing.wall(1, 1, 1).at(x, 0, 0)
+
+crate : F32, U32 -> Thing(TestKind)
+crate = |x, health| Thing.spawn(TestKind.Crate({ hp: health })).at(x, 0, 0)
+
+start_at : F32 -> Thing(TestKind)
+start_at = |x| Thing.spawn(TestKind.Start).at(x, 0, 0)
+
+test_level : List(Thing(TestKind)) -> Level.Built(TestKind)
+test_level = |list| Level.new({}).things(list).build()
+
+rows_file : Level.Built(TestKind) -> List(U8)
+rows_file = |built| Save.write([Save.part("rows", |r| r, |_, r| Ok(r))], built.rows())
+
+# A game of this level after some play: each box is 10 to the right and has lost 1 hp.
+played : List(Thing(TestKind)) -> TestState
+played = |list| {
+	built = test_level(list)
+	rules = { step_ns: 1, max_steps: 1, events: 4, cues: { room: 1, window: 0 }, stores: [], phases: [], huds: [], merge: |a, _| a }
+	new = Game.start(rules, { boxes: Store.with_capacity3(4), player: 0, loot: 0, starts: 1, level: built })
+	first_step = Game.load(new, Game.kept(new), 1)
+	Game.between(
+		first_step,
+		|g| built.enter_all(g, test_enter).edit(|w| { ..w, player: w.player + 100, loot: 7, boxes: w.boxes.each({}, |b, _| { ..b, at: { ..b.at, x: b.at.x + 10 }, hp: b.hp - 1 }) }),
+	)
+}
+
+# The boxes as (x, hp, row), the player, the loot, and how many worlds were made.
+seen : Try(TestState, Str) -> Try({ boxes : List((F32, U32, U64)), player : F32, loot : U64, starts : U64, sum : F32 }, Str)
+seen = |done| done.map_ok(|{ user: w, .. }| { boxes: w.boxes.fold([], |l, _, b| l.append((b.at.x, b.hp, b.row))), player: w.player, loot: w.loot, starts: w.starts, sum: w.level.rows().fold(0, |sum, row| sum + row.at.x) })
+
+taken : List(Thing(TestKind)), List(Thing(TestKind)) -> Try({ boxes : List((F32, U32, U64)), player : F32, loot : U64, starts : U64, sum : F32 }, Str)
+taken = |old, new| seen((part(test_config({})).take)(played(old), rows_file(test_level(new))))
+
+# A moved wall: all entities and the player go on.
+expect taken([wall(0), start_at(1), crate(2, 9)], [wall(5), start_at(1), crate(2, 9)]) == Ok({ boxes: [(12, 8, 2)], player: 101, loot: 7, starts: 2, sum: 8 })
+
+# A new wall before them: they have other row numbers.
+expect taken([start_at(1), crate(2, 9), crate(3, 9)], [wall(0), start_at(1), crate(2, 9), crate(3, 9)]) == Ok({ boxes: [(12, 8, 2), (13, 8, 3)], player: 101, loot: 7, starts: 2, sum: 6 })
+
+# The place or the kind of a crate changed: only this one starts again.
+expect taken([start_at(1), crate(2, 9), crate(3, 9)], [start_at(1), crate(4, 9), crate(3, 9)]) == Ok({ boxes: [(13, 8, 2), (4, 9, 1)], player: 101, loot: 7, starts: 2, sum: 8 })
+expect taken([start_at(1), crate(2, 9)], [start_at(1), crate(2, 5)]) == Ok({ boxes: [(2, 5, 1)], player: 101, loot: 7, starts: 2, sum: 3 })
+
+# The start of the player moved.
+expect taken([start_at(1), crate(2, 9)], [start_at(50), crate(2, 9)]) == Ok({ boxes: [(12, 8, 1)], player: 50, loot: 7, starts: 2, sum: 52 })
+
+# A crate is gone, one is new, and two that are the same count apart.
+expect taken([crate(2, 9), crate(3, 9)], [crate(3, 9)]) == Ok({ boxes: [(13, 8, 0)], player: 100, loot: 7, starts: 2, sum: 3 })
+expect taken([crate(2, 9)], [crate(2, 9), crate(2, 9)]) == Ok({ boxes: [(12, 8, 0), (2, 9, 1)], player: 100, loot: 7, starts: 2, sum: 4 })
+expect taken([crate(2, 9), crate(3, 9)], [crate(3, 9), crate(2, 9)]) == Ok({ boxes: [(12, 8, 1), (13, 8, 0)], player: 100, loot: 7, starts: 2, sum: 5 })
+
+# Before the first step all things of the new level enter.
+expect {
+	new = Game.load(played([]), Game.kept(played([])), 0)
+	seen((part(test_config({})).take)(Game.between(new, |g| g.edit(|w| { ..w, level: test_level([crate(2, 9)]) })), rows_file(test_level([crate(2, 9), crate(3, 9)])))) == Ok({ boxes: [(2, 9, 0), (3, 9, 1)], player: 100, loot: 7, starts: 2, sum: 5 })
+}
+
+# An entity that was gone stays gone.
+expect {
+	list = [crate(2, 9), crate(3, 9)]
+	one_left = Game.between(played(list), |g| g.edit(|w| { ..w, boxes: w.boxes.drop_if(|b| b.row == 0) }))
+	seen((part(test_config({})).take)(one_left, rows_file(test_level(list.append(wall(0)))))) == Ok({ boxes: [(13, 8, 1)], player: 100, loot: 7, starts: 2, sum: 5 })
+}
+
+# A ref in a kind has the row of its target, which is no change of the thing itself.
+expect {
+	lamp = Ref.of("lamp")
+	guarded = |walls| Level.new({}).things(walls.concat([crate(2, 9).named(lamp), Thing.spawn(TestKind.Guard({ to: lamp }))])).build().resolve(
+		|kind, ref| match kind {
+			Guard({ to }) => Guard({ to: ref(to) })
+			_ => kind
+		},
+	).rows()
+	matched(guarded([]), guarded([wall(0)])) == { numbers: [Ok(1), Ok(2)], entering: [] }
+}
+
+# Over a build: the new game has the level of the build, and the file has the old rows.
+expect {
+	live = part(test_config({}))
+	file = (live.save)(played([crate(2, 9), crate(3, 9)]))
+	seen((live.load)(played([wall(0), crate(3, 9), crate(6, 9)]), file)) == Ok({ boxes: [(13, 8, 1), (6, 9, 2)], player: 100, loot: 7, starts: 2, sum: 9 })
+}
+
+# A file that does not fit changes nothing.
+expect (part(test_config({})).load)(played([crate(2, 9)]), [1, 2, 3]).map_ok(|_| {}) == Err("it is no save file")
+expect (part(test_config({})).take)(played([crate(2, 9)]), rows_file(test_level([])).drop_last(1)).map_ok(|_| {}).is_err()
+expect {
+	bad = Save.write([Save.part("rows", |r| r, |_, r| Ok(r))], test_level([crate(2, 9)]).rows().map(|r| { ..r, number: 4 }))
+	(part(test_config({})).take)(played([crate(2, 9)]), bad).map_ok(|_| {}) == Err("row 0 has the number 4")
+}
