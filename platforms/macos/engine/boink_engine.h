@@ -352,6 +352,11 @@ void boink_engine_save_done(uint32_t id, uint16_t status, const uint8_t *where, 
  * empty, 5 denied, 3 not here (`text` why). An answer for a call nobody waits for is dropped. */
 void boink_engine_clipboard_done(uint32_t id, uint16_t status, const uint8_t *text, size_t text_len);
 
+/* The later answer of desktop call `id` (boink_host_desktop returned 0), on the main thread,
+ * outside the engine, as a turn of its own: status 200 done or granted, 5 denied, 6 failed
+ * (`text` the reason), 7 (of 182) not asked. An answer for a call nobody waits for is dropped. */
+void boink_engine_desktop_done(uint32_t id, uint16_t status, const uint8_t *text, size_t text_len);
+
 /* The later answer of folder call `id` (boink_host_folder returned 0), on the main thread,
  * outside the engine, as a turn of its own: status 200 and the folder's path, 7 the user
  * dismissed the panel, 6 it failed (`text` the reason). */
@@ -434,9 +439,10 @@ void boink_host_save(uint32_t id, const uint8_t *name, size_t name_len, const ui
 /* A desktop request (design 0010): `kind` 45 opens `text` (a URL or a file path, borrowed for
  * the call) in its default app. 180 to 182 post, cancel and ask the permission of a notification
  * (the `text` of core `Notify`). Gives the status of the answer: 200 done, 3 not here, 5 denied,
- * 6 failed, 7 (of 182) not asked. Called on the main thread, from a task, on the main stack.
- * macOS; a test build never calls it. */
-uint32_t boink_host_desktop(uint32_t kind, const uint8_t *text, size_t len);
+ * 6 failed, 7 (of 182) not asked; or 0 (180 and 182 only: the system answers later), and then
+ * the host calls boink_engine_desktop_done(id, ...). Called on the main thread, from a task, on
+ * the main stack. macOS; a test build calls it only for a `notify-permission` answer `ask`. */
+uint32_t boink_host_desktop(uint32_t id, uint32_t kind, const uint8_t *text, size_t len);
 
 /* The app asks for the pointer (Ctx.release_pointer!, say kind 13; Ctx.unlock_pointer!, say kind
  * 14): `what` 1 lets the pointer `id` go (a capture of `|capture` ends, no event), 2 ends the pointer

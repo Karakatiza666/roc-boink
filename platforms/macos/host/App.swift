@@ -147,6 +147,7 @@ struct Main {
         app.setActivationPolicy(.regular)
         stopIfSandboxIsMissing()
         let delegate = AppDelegate()
+        installNotificationDelegate()
         Menus.installStandardBar(delegate: delegate)
         app.delegate = delegate
         app.run()

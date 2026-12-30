@@ -1,9 +1,22 @@
 ; Core Notify (design 0010 3.4): a denied permission, a post for a time with two actions, a
 ; cancel, and clicks. A click before `<boink:notification>` mounts is kept and delivered once.
+; `ask`: the system asks the user, and the post waits for the answer.
 (test "Reminders: permission, post, cancel and clicks"
   (setup
     (app "examples/macos/reminders/app.roc" macos))
   (steps
+    (host-answer "notify-permission" "ask")
+    (click (role button :name "Remind"))
+    (expect-visible (text "none"))
+    (expect-host)
+    (host-event "notification-permission" "granted")
+    (expect-visible (text "posted"))
+    (expect-host "notify tea \"Tea\" body \"The tea is ready.\" at 1700000600000 sound actions snooze,done")
+    (host-answer "notify-permission" "ask")
+    (click (role button :name "Remind"))
+    (host-event "notification-permission" "denied")
+    (expect-visible (text "denied"))
+    (expect-host)
     (host-answer "notify-permission" "denied")
     (click (role button :name "Remind"))
     (expect-visible (text "denied"))

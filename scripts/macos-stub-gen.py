@@ -57,6 +57,7 @@ ROOTS = [
     ("Foundation.tbd", "System/Library/Frameworks/Foundation.framework/Foundation.tbd"),
     ("QuartzCore.tbd", "System/Library/Frameworks/QuartzCore.framework/QuartzCore.tbd"),
     ("AppKit.tbd", "System/Library/Frameworks/AppKit.framework/AppKit.tbd"),
+    ("UserNotifications.tbd", "System/Library/Frameworks/UserNotifications.framework/UserNotifications.tbd"),
 ]
 TARGETS = {"arm64-macos", "arm64e-macos"}
 # Names a generated libSystem.tbd always has: the link needs them though no object references them

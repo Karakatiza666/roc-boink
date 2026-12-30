@@ -56,7 +56,7 @@ const DEFINED = [_][]const u8{
     "boink_engine_storage_put", "boink_engine_storage_adopt", "boink_engine_storage_changed", "boink_engine_file_add",         "boink_engine_save_done",
     "roc_dev",                  "boink_engine_dev_on",        "boink_engine_dev_poll",        "boink_engine_dev_save",         "boink_engine_dev_place",
     "boink_engine_dev_error",   "boink_engine_frame_state",   "boink_engine_frame_vsync",     "boink_engine_frame_visible",    "boink_engine_clipboard_done",
-    "boink_engine_folder_done", "roc_grants",                 "boink_engine_element_refused", "boink_engine_redirect_allowed", "boink_engine_granted_origins",
+    "boink_engine_folder_done", "boink_engine_desktop_done",    "roc_grants",                 "boink_engine_element_refused", "boink_engine_redirect_allowed", "boink_engine_granted_origins",
 };
 
 const Syms = struct {
