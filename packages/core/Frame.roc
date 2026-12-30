@@ -223,7 +223,10 @@ Frame :: [].{
 	## `mail` of the next turn, where `Arrivals.told` reads it, and an idle loop runs a turn for it. So
 	## it is input as a key is: a `Tape` has it, and a replay needs no page. A text that is sent before
 	## the first turn can be lost.
-	tell! : Ctx(s), Str => {}
+	##
+	## A component has no `Ctx`. It counts what it asks for, and an effect sends it:
+	## `<boink:effect do={|c| Frame.tell!(c, asked.text)} key={asked.n.to_str()} />`.
+	tell! : c, Str => {} where [c.port_send! : c, Str, Str => {}]
 	tell! = |ctx, text| ctx.port_send!("boink.tell", text)
 
 	## A frame loop over the part `w` of the model.

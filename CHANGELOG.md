@@ -11,6 +11,7 @@ Games of [rocconstein](https://github.com/Karakatiza666/rocconstein) on Boink.
 - `pf.WebSocket` on Android and iOS, with the API that it has on the web and DVUI. An app that opens no connection has neither the client nor the connections of the engine.
 - A web page of a game preloads the add-ons of its load and the index of its asset packs.
 - `rocco`: `RoccoAssets.To` has an optional `open!`, for a tool that loads the packs of another app.
+- `Frame.tell!` takes a `Cmd` too, so a component sends a text to the game with `<boink:effect do>`.
 - `rocco`: the function `view` of `Kit.Spec` runs once in each frame, for what one player sees and does with no step, such as a camera and a selection.
 - `core.Controls.pointer_over` says whether the pointer of a mouse is over the window. On the web, the secondary button on the canvas of a game opens no menu of the browser.
 - Level files: the package `rocl` reads a `.rocl` file, with an edit that reads only the items that it changes, and makes its Roc module. The plugin `plugins/rocl` does this in a build.
