@@ -4,6 +4,9 @@
 
 - New core `Grant` and an optional `grants` field in `App`: the services that an app may use (`Grant.http`, `files`, `paths`, `clipboard`, `notifications`, `open_urls`, `open_files`, `processes`, `tcp`, `sqlite`, `env`, `print`, `microphone`, `camera`, `js`). `Grant.check` finds a list that is not valid, and `Grant.guard` limits a host call to the list: a call without its grant answers `not granted: Grant.NAME`. An app without `grants` can do everything, as before. The platforms use the check and the guard in a later step. [Grants](site/content/boink/grants.md).
 - New `Io.kind_group` and `Io.Group`: the group of an operation kind, which `Io.restrict` and `Grant.guard` share.
+### Core API: SQLite
+
+- New core `Sqlite`: `open!`, `exec!`, `query!` with typed rows, `each!` by pages, `transaction!`, `migrate!` and `close!` (kinds 220 to 226). Every host answers `NotHere` until its engine has SQLite (later steps). [SQLite](site/content/boink/sqlite.md).
 
 ### Core API: Os and Process
 
