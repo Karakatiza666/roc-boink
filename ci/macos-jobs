@@ -197,6 +197,10 @@ spec nav history
 spec menus context
 spec menus keys
 spec menus menus
+spec nav leave
+spec nav quit-free
+spec windows close
+spec windows quit
 timings
 edit todos
 edit-mutant todos

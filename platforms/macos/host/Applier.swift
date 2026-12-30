@@ -486,6 +486,7 @@ extension Host {
             markChildren(parent)
         }
         syncWindows()
+        showEdited()
         presentLostTexts()
     }
 
@@ -595,9 +596,9 @@ extension Host {
             return
         }
         if kind == "leave" {
-            // An L3 `View.leave` (RT11): not on macOS yet (0.0.5: windowShouldClose,
-            // applicationShouldTerminate, isDocumentEdited, holding); the template element is
-            // refused by the schema. The host keeps no source for it.
+            // `<boink:leave>` (RT11): the engine counts the mounted guards (engine/nav.zig); the
+            // main window's edited dot (`showEdited`) and its close and Quit read the count
+            // (Windows.swift). The host keeps no source for it.
             #if BOINK_TEST
             fakeClock?.subs += 1
             #endif

@@ -398,6 +398,13 @@ final class Host: NSObject, NSTextFieldDelegate {
     var compositions: [ObjectIdentifier: TextEditing] = [:]
     /// The recovery sheets of removed fields that composed, in order (TextEditing.swift).
     var lostTexts: [LostText] = []
+    /// The close guard and the quit (Windows.swift, engine/lifecycle.zig): the sheet "Discard
+    /// unsaved changes?" while it is open; the windows the quit under way asked, by page
+    /// (`BOINK_WIN_ASKED`, `_DISCARDED`), nil with no quit under way; and whether the user
+    /// discarded the changes of a closed window, so the quit that follows holds nothing.
+    var question: DiscardQuestion?
+    var quitMarks: [ObjectIdentifier: UInt32]?
+    var leavingFree = false
     /// Upstream hook for benchmark counters; always nil here (see `appkitCount`).
     let bench: Bench? = nil
     /// The local monitor of key downs (`listenForShortcuts`, Shortcuts.swift), and the number
@@ -476,6 +483,10 @@ final class Host: NSObject, NSTextFieldDelegate {
     /// The step mode's record counts and fake clock (test/Steps.swift); nil otherwise.
     var probe: Probe?
     var fakeClock: FakeClock?
+    /// A spec run takes the quit's answer and the close of a window after Discard
+    /// (Windows.swift), so that the run goes on.
+    var takeQuitReply: ((Bool) -> Void)?
+    var takeDiscardedClose: ((Page) -> Void)?
     #endif
 
     init(window: NSWindow) {

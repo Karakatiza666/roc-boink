@@ -323,6 +323,71 @@ extension StepRun {
         return true
     }
 
+    /// `close-window`: the close button of the main window (Windows.swift `closeAsked`, MS-L1).
+    /// A close that would end the app ends the spec's app instead (`expect-quit done`); the
+    /// window stays.
+    func closeWindowStep() throws {
+        if quitState == "done" { throw fail("the app has ended") }
+        if host.question != nil { throw fail("the sheet \"\(DiscardQuestion.message)\" is open") }
+        probe.reset()
+        host.takeDiscardedClose = { [weak self] _ in self?.appEnded() }
+        if host.closeAsked(host.main) {
+            appEnded()
+            return
+        }
+        closeHeld = true
+        host.drain()
+        settleSheets()
+    }
+
+    /// `quit`: Mod+Q (App.swift `applicationShouldTerminate`). The spec takes the answer that
+    /// AppKit would get.
+    func quitStep() throws {
+        if quitState == "done" { throw fail("the app has ended") }
+        if quitState == "waiting" { throw fail("a quit is under way") }
+        probe.reset()
+        host.takeQuitReply = { [weak self] done in self?.quitState = done ? "done" : "canceled" }
+        if host.lostTextsKeepApp() {
+            quitState = "canceled"
+            return
+        }
+        quitState = "waiting"
+        switch host.quitAsked() {
+        case .terminateNow: quitState = "done"
+        case .terminateCancel: quitState = "canceled"
+        default: settleSheets()
+        }
+    }
+
+    /// `answer-question "Discard"` or `"Cancel"`: a button of the sheet "Discard unsaved changes?".
+    func answerQuestion(_ title: String) throws {
+        guard let question = host.question else { throw fail("no question is open") }
+        guard let button = question.button(title) else { throw fail("the question has the buttons Discard and Cancel, not \"\(title)\"") }
+        probe.reset()
+        button.performClick(nil)
+        settleSheets()
+    }
+
+    /// The close of the main window, or a close after Discard, ends the app.
+    private func appEnded() {
+        closeHeld = false
+        quitState = "done"
+    }
+
+    /// Passes of the run loop until the Discard sheet is on the screen, or no sheet is open and
+    /// no quit is under way: the answers of a sheet and the steps of a quit run between turns
+    /// (Windows.swift).
+    private func settleSheets() {
+        for _ in 0..<50 {
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
+            if let question = host.question {
+                if question.alert.window.isVisible { return }
+            } else if host.quitMarks == nil {
+                return
+            }
+        }
+    }
+
     /// A `lost text "..."` line for each new recovery sheet, as the Linux test host prints.
     func recordLostTexts() {
         for lost in host.lostTexts where !lost.recorded {
@@ -623,6 +688,27 @@ extension StepRun {
             dump(host.root, 0)
             out.put("\n")
             out.moveToStderr(from: before)
+            return
+        case "close-window":
+            guard rest.isEmpty else { throw Stop.bad }
+            try closeWindowStep()
+            return
+        case "expect-held":
+            guard rest.count == 1 else { throw Stop.bad }
+            let got = closeHeld ? "close" : "none"
+            if got != (try text1(rest, 0)) { throw fail("the outcome is \"\(got)\"") }
+            return
+        case "quit":
+            guard rest.isEmpty else { throw Stop.bad }
+            try quitStep()
+            return
+        case "answer-question":
+            guard rest.count == 1 else { throw Stop.bad }
+            try answerQuestion(try text1(rest, 0))
+            return
+        case "expect-quit":
+            guard rest.count == 1 else { throw Stop.bad }
+            if quitState != rest[0] { throw fail("the quit is \(quitState)") }
             return
         case "expect-leaving":
             guard rest.count == 1 else { throw Stop.bad }

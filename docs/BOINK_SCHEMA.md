@@ -1667,9 +1667,9 @@ Three entries of the core schema (`packages/core/boink.zon`, `subs`) are element
 |---|---|
 | LEAVE HOLDS | `holds` is not `Path`, `Query` or `Fragment` written as it is (a hole, a string, another word) |
 | PERSIST | `<boink:persist>` has children, lacks `stored`, `bind:value` or `onproblem`, has another attribute, is in an `{#each}`, the content of a component use or a part of an `{#await}`; `stored` reads the model or a local name; `bind:value` is not a model path; `onproblem` takes a `Ctx` |
-| SUBSCRIPTION | `when` is missing or is not an expression; another attribute on `<boink:leave>`; the kind on a target that refuses it (macOS and DVUI: the message gives the `doc` of the refusing entry as the reason) |
+| SUBSCRIPTION | `when` is missing or is not an expression; another attribute on `<boink:leave>`; the kind on a target that refuses it (the message gives the `doc` of the refusing entry as the reason) |
 
-A frontend refuses an included kind with an entry of its own in `subs` that has only a `kind` and a `doc` (macOS and DVUI do so for `leave`). The host counts the mounted guards of each level, so no Roc runs on a navigation ([docs/GUIDE.md](GUIDE.md) "Routing"). The web host is `router.js` with `runtime.js`; Blitz has its own count and the close dialog.
+A frontend refuses an included kind with an entry of its own in `subs` that has only a `kind` and a `doc`. The host counts the mounted guards of each level, so no Roc runs on a navigation ([docs/GUIDE.md](GUIDE.md) "Routing"). The web host is `router.js` with `runtime.js`; Blitz has its own count and the close dialog.
 
 ## 30. Nesting rules: schema field `nest`
 

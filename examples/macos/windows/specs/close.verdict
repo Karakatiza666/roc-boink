@@ -1,0 +1,12 @@
+test "Windows: a close request is the app's"
+ok 1 close-window
+ok 2 expect-held "close"
+ok 3 expect-visible text "Close requests: 1, quit requests: 0"
+ok 4 fill label "Note" "Milk"
+ok 5 close-window
+ok 6 expect-held "close"
+ok 7 expect-visible text "Close requests: 2, quit requests: 0"
+ok 8 expect-count role window "Untitled" 1
+ok 9 expect-quit none
+ok 10 expect-law
+passed 10 of 10
