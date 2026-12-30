@@ -162,6 +162,10 @@ Step := [
 	Quit,
 	AnswerQuestion(Str),
 	ExpectQuit(Str),
+
+	## MS-H1: a click on the Dock icon, and the app that stays with no window in sight.
+	Reopen,
+	ExpectRunning,
 	WorkerPool(U64),
 	AwaitWork,
 	ExpectWorkers(List({ name : Str, count : U64 })),
@@ -813,7 +817,7 @@ Step := [
 			ExpectRect(_) => Bool.True
 			Menu(_) | ContextMenu(_, _) | MenuButton(_, _) | ExpectMenuItem(_) => Bool.True
 			# The close guard and the quit (MS-L1): the close of the main window and its outcome.
-			CloseWindow | ExpectHeld(_) | Quit | AnswerQuestion(_) | ExpectQuit(_) => Bool.True
+			CloseWindow | ExpectHeld(_) | Quit | AnswerQuestion(_) | ExpectQuit(_) | Reopen | ExpectRunning => Bool.True
 			WorkerPool(_) | AwaitWork | ExpectWorkers(_) => Bool.True
 			Files(_) | Drop(_) | Reload | ExpectStorage(_, _) | ExpectNoStorage(_) | ExpectSaved(_, _) => Bool.True
 			# The router's history (RT6): the host keeps its stack (`engine/nav.zig`).
@@ -993,6 +997,8 @@ Step := [
 			Quit => "quit"
 			AnswerQuestion(_) => "answer-question"
 			ExpectQuit(_) => "expect-quit"
+			Reopen => "reopen"
+			ExpectRunning => "expect-running"
 			WorkerPool(_) => "worker-pool"
 			AwaitWork => "await-work"
 			ExpectWorkers(_) => "expect-workers"
@@ -1168,7 +1174,7 @@ Step := [
 		}
 
 	host_steps : List(Str)
-	host_steps = ["ime", "drag", "screenshot", "mark", "delta", "bench", "labels", "slide", "dump", "expect-anim", "expect-leaving", "expect-rows", "expect-views", "expect-appkit", "frame", "step-source", "expect-surfaces", "expect-scene", "menu", "context-menu", "menu-button", "expect-menu-item", "quit", "answer-question", "expect-quit", "worker-pool", "await-work", "expect-workers", "host", "dispatch"]
+	host_steps = ["ime", "drag", "screenshot", "mark", "delta", "bench", "labels", "slide", "dump", "expect-anim", "expect-leaving", "expect-rows", "expect-views", "expect-appkit", "frame", "step-source", "expect-surfaces", "expect-scene", "menu", "context-menu", "menu-button", "expect-menu-item", "quit", "answer-question", "expect-quit", "reopen", "expect-running", "worker-pool", "await-work", "expect-workers", "host", "dispatch"]
 
 	## The host lines the web runner reads (`(only web (host ...))`): the test hooks of
 	## the old tests/e2e/parity.mjs that no other runner has. `resub` replays, in one
@@ -2793,6 +2799,9 @@ Step := [
 			arity: Exactly(1),
 			parse: |c| Step.choice(c, "quit state", ["none", "waiting", "canceled", "done"].map(|w| (w, w))).map_ok(|(w, c1)| (ExpectQuit(w), c1)),
 		},
+		# Keep running (macOS step MS-H1): a click on the Dock icon, the app still runs.
+		{ name: "reopen", arity: Exactly(0), parse: Step.bare(Reopen) },
+		{ name: "expect-running", arity: Exactly(0), parse: Step.bare(ExpectRunning) },
 		# Workers (macOS step M18, upstream's steps): the pool size, the wait for every job
 		# in flight, and the pool's counts.
 		{
@@ -3567,6 +3576,7 @@ expect steps_of("(test \"s\" (steps (only macos (menu \"File\" \"New Note\") (co
 
 ## The quit (MS-L1): host steps of the macOS runner; `close-window` and `expect-held` are core.
 expect steps_of("(test \"s\" (steps (close-window) (expect-held \"close\") (only macos (quit) (answer-question \"Discard\") (expect-quit done))))") == [CloseWindow, ExpectHeld("close"), Quit, AnswerQuestion("Discard"), ExpectQuit("done")]
+expect steps_of("(test \"s\" (steps (only macos (reopen) (expect-running))))") == [Reopen, ExpectRunning]
 
 expect steps_of("(test \"s\" (steps (only macos (frame 100) (step-source \"synthetic.wave\" 2) (expect-surfaces 1 1 100) (expect-scene (css \"surface\") \"(save) (restore)\"))))") == [Frame(100), StepSource({ source: "synthetic.wave", count: 2 }), ExpectSurfaces({ shown: 1, ticking: 1, time: 100 }), ExpectScene({ by: Css("surface"), nth: Unique }, "(save) (restore)")]
 

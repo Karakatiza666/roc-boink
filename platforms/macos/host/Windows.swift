@@ -107,7 +107,7 @@ extension Host {
         }
         for n in live where page(of: n) == nil { openPage(n) }
         for page in pages { showCloseButton(page) }
-        if hadWindows && pages.isEmpty { endApp() }
+        if hadWindows && pages.isEmpty && !keepsRunning() { endApp() }
     }
 
     static let shortcutName = elementName("shortcut")
@@ -198,7 +198,11 @@ extension Host {
             window.backgroundColor = value.map(Host.color) ?? .windowBackgroundColor
         case "visible":
             guard page.opened else { return }
-            if value == "false" { window.orderOut(nil) } else { show(page) }
+            guard value == "false" else { return show(page) }
+            // A recovery sheet holds a quit: it would be out of sight with the window, so it is
+            // shown again elsewhere (`presentLostTexts`).
+            lostTextsLeave(window)
+            window.orderOut(nil)
         case "edited":
             window.isDocumentEdited = value == "true"
         case "size", "min-size", "max-size":
@@ -426,6 +430,7 @@ extension Host {
         if let n = page.node {
             if n.listeners["close"] != nil { flags |= UInt32(BOINK_WIN_ONCLOSE) }
             if n.attrs["edited"] == "true" { flags |= UInt32(BOINK_WIN_EDITED) }
+            if n.attrs["visible"] == "false" { flags |= UInt32(BOINK_WIN_HIDDEN) }
         }
         // A sheet: a `<dialog>` or `<sheet>`, the app's file panel, a recovery sheet or the
         // Discard question.
@@ -513,6 +518,8 @@ extension Host {
             }
             return nil
         default:
+            // CANCEL: the window that holds the quit comes into sight, also a hidden one.
+            show(all[Int(index)])
             return false
         }
     }
@@ -557,5 +564,29 @@ extension Host {
         guard let listener = n.listeners[type], let block = route(n) else { return }
         queued.append((block, listener.handler, Array(text.utf8)))
         DispatchQueue.main.async { [weak self] in self?.drain() }
+    }
+}
+
+// MARK: - Keep running and reopen (design 0010 mac-shell 3.10, step MS-H1)
+
+extension Host {
+    var hasWindowInSight: Bool { windowPages.contains { $0.window.isVisible } }
+
+    /// Whether the app stays with no window in sight (`boink_engine_keep_running`).
+    func keepsRunning() -> Bool {
+        let flags = windowPages.enumerated().map { windowFlags($0.element, main: $0.offset == 0) }
+        return flags.withUnsafeBufferPointer { boink_engine_keep_running($0.baseAddress, $0.count, 0, hasDockIcon ? 1 : 0) } != 0
+    }
+
+    /// A click on the Dock icon, or a second open of the app: each `<boink:window
+    /// event="reopen">` hears it, one turn each. A subscription whose block is gone is dropped.
+    func reopen() {
+        let data = Array("reopen".utf8)
+        for key in reopenSubs where !halted && reopenSubs.contains(key) {
+            let block = key.block, index = key.index
+            let ran = turn(.timer) { data.withUnsafeBufferPointer { boink_engine_fire(block, index, $0.baseAddress, $0.count) } }
+            if ran == 0 { reopenSubs.removeAll { $0 == key } }
+        }
+        drain()
     }
 }

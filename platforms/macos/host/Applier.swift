@@ -213,6 +213,13 @@ extension Host {
                 #endif
                 break
             }
+            if let i = reopenSubs.firstIndex(of: Host.sourceKey(op.block, op.c)) {
+                reopenSubs.remove(at: i)
+                #if BOINK_TEST
+                fakeClock?.subs -= 1
+                #endif
+                break
+            }
             if media.removeValue(forKey: Host.sourceKey(op.block, op.c)) != nil || storageSubs.removeValue(forKey: Host.sourceKey(op.block, op.c)) != nil {
                 #if BOINK_TEST
                 fakeClock?.subs -= 1
@@ -369,6 +376,7 @@ extension Host {
             if n.name == Host.menuBarName { menusDirty = true }
             if n.name == Host.popoverName { addPopover(n) }
             if n.name == Host.toolbarName { addToolbar(n) }
+            if n.name == Host.panesName { addPanes(n) }
             // The windows of one template element (one `{#each}`) share a tab group (Windows.swift).
             if n.name == Host.windowName { n.tabGroup = "boink-window-\(op.a)-\(i)" }
             n.id = h
@@ -499,6 +507,7 @@ extension Host {
             markChildren(parent)
         }
         syncWindows()
+        syncPanes()
         syncToolbars()
         showEdited()
         presentLostTexts()
@@ -599,6 +608,15 @@ extension Host {
         if kind == "notification" {
             // `<boink:notification>`: `drain` gives it the kept clicks (Notify.swift).
             clickSubs.append(Host.sourceKey(block, index))
+            #if BOINK_TEST
+            fakeClock?.subs += 1
+            #endif
+            return
+        }
+        if kind == "window" {
+            // `<boink:window event="reopen">`, the only event (the schema checks): App.swift
+            // fires it (`reopen`).
+            reopenSubs.append(Host.sourceKey(block, index))
             #if BOINK_TEST
             fakeClock?.subs += 1
             #endif

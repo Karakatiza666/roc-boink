@@ -485,7 +485,7 @@ export fn boink_engine_nav_url(len: *usize) callconv(.c) [*]const u8 {
     len.* = u.len;
     return u.ptr;
 }
-/// The close guard and the quit (mac-shell 3.9, `lifecycle.zig`): pure decisions on the flags
+/// The close guard, the quit and keep running (mac-shell 3.9 and 3.10, `lifecycle.zig`): pure decisions on the flags
 /// of the windows (`BOINK_WIN_*`) and the count of mounted leave guards.
 export fn boink_engine_leave_guards() callconv(.c) u32 {
     return nav.guards();
@@ -499,6 +499,10 @@ export fn boink_engine_quit_step(windows: ?[*]const u32, n: usize, guards: u32, 
     const step = lifecycle.quitStep(list, guards, &at);
     index.* = @intCast(at);
     return @backingInt(step);
+}
+export fn boink_engine_keep_running(windows: ?[*]const u32, n: usize, status_items: u32, dock_icon: u32) callconv(.c) u32 {
+    const list: []const u32 = if (n == 0) &.{} else windows.?[0..n];
+    return @intFromBool(lifecycle.keepRunning(list, status_items, dock_icon != 0));
 }
 export fn boink_engine_ask(from: *u32, to: *u32, text: *[*]const u8, len: *usize) callconv(.c) u32 {
     const a = nav.ask();

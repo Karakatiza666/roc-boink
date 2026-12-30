@@ -133,6 +133,13 @@
         .{ .name = "toolbar-search", .attrs = .{ "key", "value", "placeholder", "aria-label" }, .doc = "an NSSearchToolbarItem (at most one in a toolbar); sends input, and submit on Return; turns on Edit > Find..." },
         .{ .name = "toolbar-space", .attrs = .{"kind"}, .doc = "a gap of a toolbar, or the edge of a pane" },
         .{ .name = "toolbar-toggle", .attrs = .{"pane"}, .doc = "AppKit's button that shows and hides a pane" },
+        // MS-SP1 (design 0010 mac-shell 3.13): split views. A `split` is an NSSplitView of its
+        // two children; `panes` makes its window's content an NSSplitViewController with a
+        // sidebar, the content and an inspector.
+        .{ .name = "split", .attrs = .{ "axis", "divider", "remember", "first-size" }, .doc = "an NSSplitView of exactly two children, which the user resizes by its divider" },
+        .{ .name = "panes", .attrs = .{"remember"}, .doc = "an NSSplitViewController: its `sidebar`, its other children as the content (a vertical stack), its `inspector`; the one view of its window" },
+        .{ .name = "sidebar", .attrs = .{ "min-width", "max-width", "opening" }, .doc = "the sidebar pane of its `panes`, its children laid out as a vertical stack" },
+        .{ .name = "inspector", .attrs = .{ "min-width", "max-width", "opening" }, .doc = "the inspector pane of its `panes`, its children laid out as a vertical stack" },
         .{ .name = "popover", .attrs = .{ "edge", "aria-label" }, .doc = "an NSPopover at the element around it, while mounted; its children are its content (a vertical stack); sends close (Escape, a click outside)" },
     },
     // MS-W1: the top-level elements of an app (docs/BOINK_SCHEMA.md 31). A template with several
@@ -166,6 +173,10 @@
         .{ .tag = "toolbar-search", .parents = .{"toolbar"}, .doc = "A toolbar search is an item of a toolbar." },
         .{ .tag = "toolbar-space", .parents = .{"toolbar"}, .doc = "A toolbar space is an item of a toolbar." },
         .{ .tag = "toolbar-toggle", .parents = .{"toolbar"}, .doc = "A toolbar toggle is an item of a toolbar." },
+        // MS-SP1: a sidebar and an inspector are panes of a `panes`, which is on a window.
+        .{ .tag = "panes", .not_within = .{ "panes", "split", "sheet", "popover" }, .count = .{ .tag = "sidebar", .min = 0, .max = 1 }, .doc = "A panes element is the one view of its window, with at most one sidebar and one inspector." },
+        .{ .tag = "sidebar", .parents = .{"panes"}, .doc = "A sidebar is a pane of a panes element." },
+        .{ .tag = "inspector", .parents = .{"panes"}, .doc = "An inspector is a pane of a panes element." },
     },
     // The frame: every element (upstream `frame_attrs`).
     .attributes = .{ "width", "height", "squeeze", "id", "tooltip" },
@@ -776,6 +787,13 @@
         .{ .name = "display", .tag = "toolbar", .value = "Mac.toolbar_display_word({value})", .module = "macos.Mac", .words = .{ "standard", "icon-only", "icon-and-label", "label-only" }, .doc = "Mac.ToolbarDisplay: Standard, IconOnly, IconAndLabel, LabelOnly" },
         .{ .name = "kind", .tag = "toolbar-space", .value = "Mac.toolbar_space_word({value})", .module = "macos.Mac", .words = .{ "fixed", "flexible", "sidebar-edge", "inspector-edge" }, .doc = "Mac.ToolbarSpace: Fixed, Flexible, SidebarEdge, InspectorEdge" },
         .{ .name = "pane", .tag = "toolbar-toggle", .value = "Mac.pane_word({value})", .module = "macos.Mac", .words = .{ "sidebar", "inspector" }, .doc = "Mac.Pane: Sidebar, Inspector" },
+        // MS-SP1: a split's axis, divider and opening size, and the widths and opening state of a pane.
+        .{ .name = "axis", .tag = "split", .value = "Mac.split_axis_word({value})", .module = "macos.Mac", .words = .{ "side-by-side", "stacked" }, .doc = "Mac.SplitAxis: SideBySide, Stacked" },
+        .{ .name = "divider", .tag = "split", .value = "Mac.divider_word({value})", .module = "macos.Mac", .words = .{ "thin", "thick", "pane-splitter" }, .doc = "Mac.Divider: Thin, Thick, PaneSplitter" },
+        .{ .name = "first-size", .tag = "split", .value = "U32.to_str({value})", .doc = "U32, points: the opening size of the first pane along the axis" },
+        .{ .name = "min-width", .value = "U32.to_str({value})", .doc = "U32, points: the smallest width the user can give the pane" },
+        .{ .name = "max-width", .value = "U32.to_str({value})", .doc = "U32, points: the largest width the user can give the pane" },
+        .{ .name = "opening", .value = "Mac.pane_opening_word({value})", .module = "macos.Mac", .words = .{ "shown", "collapsed" }, .doc = "Mac.PaneOpening: Shown, Collapsed: whether the pane shows when its window opens (Shown)" },
         // C4: the shortcuts of a `shortcut` element (docs/BOINK_SCHEMA.md 21.2).
         .{ .name = "keys", .value = "Mac.keys_word({value})", .module = "macos.Mac", .doc = "List(Mac.Shortcut): Cmd(N), CmdShift(Z), Plain(Escape), With([Control, Option], K)" },
     },
@@ -805,6 +823,9 @@
         // The title of the window or document: the text of the element, with holes; the last mounted
         // one shows (`View.title`).
         .{ .kind = "title", .order = 8, .text = true, .doc = "the window title: text with holes, the last mounted shows" },
+        // MS-H1 (design 0010 mac-shell 3.10): the app's own events. `reopen`: a click on the Dock
+        // icon or a second open of the running app.
+        .{ .kind = "window", .order = 3, .arg = "event", .check = .words, .words = .{.{ .name = "reopen", .values = .{} }}, .event = .arg, .doc = "an app event (reopen: a click on the Dock icon, or a second open): event, on" },
         // The formats of the user's region (core `Region`), at mount and on each change. The kind
         // is also the text that makes `boink build` put region.js in a site (site.zig).
         .{ .kind = "boink:core.Region", .tag = "region", .order = 14, .value = "Region.of_text({ev})", .value_type = "Region", .import = "import core.Region", .doc = "the formats of the user's region (numbers, sizes, dates), at mount and on each change: on" },

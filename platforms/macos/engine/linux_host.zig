@@ -48,6 +48,10 @@
 //!                                order (MS-L1, MS-W2; `boink_engine_close_action`): prints
 //!                                `close: event`, `close: ask "Discard unsaved changes?"` or
 //!                                `close: the app ends`; a window with no close button fails
+//!     reopen                     a click on the Dock icon (MS-H1): `<boink:window
+//!                                event="reopen">` hears it
+//!     expect-running             the app has not ended, and it has a window in sight or stays
+//!                                without one (a hidden window)
 //!     windows                    the windows in mount order (MS-W2): `window N "TITLE"` and the
 //!                                words `main`, `key`, `closable`, `edited`, `hidden`. A window
 //!                                that opens, or that `ctx.focus!` reaches, is the key window
@@ -191,6 +195,7 @@ extern fn boink_engine_nav_url(len: *usize) [*]const u8;
 extern fn boink_engine_nav_back() u32;
 extern fn boink_engine_leave_guards() u32;
 extern fn boink_engine_close_action(window: u32, guards: u32) u32;
+extern fn boink_engine_keep_running(windows: [*]const u32, n: usize, status_items: u32, dock_icon: u32) u32;
 extern fn boink_engine_quit_step(windows: [*]const u32, n: usize, guards: u32, index: *u32) u32;
 extern fn boink_engine_nav_tab(k: u32) u32;
 extern fn boink_engine_ask(from: *u32, to: *u32, text: *[*]const u8, len: *usize) u32;
@@ -647,6 +652,7 @@ extern fn boink_engine_test_region_wire(len: *usize) [*]const u8;
 
 /// A `notification` subscription (`<boink:notification>`, core `Notify`).
 const ClickSub = struct { block: u64, index: u32 };
+const ReopenSub = struct { block: u64, index: u32 };
 
 /// A `paste` or `open` subscription (`<boink:paste>`, `<boink:open>`).
 const FileSub = struct { block: u64, index: u32 };
@@ -707,6 +713,8 @@ const Sink = struct {
     /// The `notification` subscriptions, and the data (`ID\x00ACTION`) of the clicks not
     /// yet delivered.
     click_subs: std.ArrayList(ClickSub) = .empty,
+    /// The `<boink:window event="reopen">` subscriptions, which the step `reopen` fires.
+    reopen_subs: std.ArrayList(ReopenSub) = .empty,
     clicks: std.ArrayList([]u8) = .empty,
     /// The `paste` subscriptions in SUB order (the newest gets a paste), the `open`
     /// subscriptions, and the setup files opened while none is mounted.
@@ -754,6 +762,9 @@ const Sink = struct {
     raised: std.ArrayList([2]u32) = .empty,
     /// A `window` was mounted: the app ends when the last one goes (`syncWindows`).
     had_windows: bool = false,
+    /// The `sidebar` and `inspector` elements (handle, gen) and whether each is collapsed now:
+    /// its `opening` at the mount, then each toggle (MS-SP1, `syncPanes`).
+    pane_states: std.ArrayList(PaneState) = .empty,
     /// The close guard and the quit (MS-L1, lifecycle.zig): the host's sheet "Discard unsaved
     /// changes?" while it is open, the windows the quit under way asked, and the quit's state.
     question: ?Question = null,
@@ -937,6 +948,7 @@ const Sink = struct {
         boink_engine_ops_clear();
         syncModals(s);
         syncWindows(s);
+        syncPanes(s);
         syncToolbars(s);
         // Last: the `media` reports of the batch's new subscriptions and of a changed appearance
         // (each is a turn of its own, with its own sync).
@@ -1150,6 +1162,9 @@ const Sink = struct {
                     s.medias.append(gpa, .{ .block = op.block, .index = op.c, .app_state = std.mem.startsWith(u8, S.s2(arena, op), "app-state\n") }) catch oom();
                 } else if (std.mem.eql(u8, kind, "notification")) {
                     s.click_subs.append(gpa, .{ .block = op.block, .index = op.c }) catch oom();
+                } else if (std.mem.eql(u8, kind, "window")) {
+                    // The only event is `reopen` (the schema checks).
+                    s.reopen_subs.append(gpa, .{ .block = op.block, .index = op.c }) catch oom();
                 } else if (std.mem.eql(u8, kind, "paste") or std.mem.eql(u8, kind, "open")) {
                     const paste = std.mem.eql(u8, kind, "paste");
                     const element = if (paste) "boink:paste" else "boink:open";
@@ -1201,6 +1216,10 @@ const Sink = struct {
                 }
                 for (s.click_subs.items, 0..) |c, i| if (c.block == op.block and c.index == op.c) {
                     _ = s.click_subs.orderedRemove(i);
+                    break;
+                };
+                for (s.reopen_subs.items, 0..) |r, i| if (r.block == op.block and r.index == op.c) {
+                    _ = s.reopen_subs.orderedRemove(i);
                     break;
                 };
                 for (s.medias.items, 0..) |m, i| if (m.block == op.block and m.index == op.c) {
@@ -2754,6 +2773,9 @@ fn keyBars(s: *Sink, bars: *std.ArrayList(u32)) void {
 fn chooseInBar(s: *Sink, path: []const []const u8) Bad!void {
     // Edit > Find... is the host's own item, there while a toolbar has a search field.
     if (path.len == 2 and std.mem.eql(u8, path[0], "Edit") and std.mem.eql(u8, path[1], "Find...")) return findInToolbar(s);
+    // View > Show Sidebar and the other pane items are the host's, there while the key window
+    // has the pane (MS-SP1).
+    if (try togglePaneInBar(s, path)) return;
     var bars: std.ArrayList(u32) = .empty;
     defer bars.deinit(gpa);
     keyBars(s, &bars);
@@ -3990,6 +4012,159 @@ fn printToolbarItem(s: *Sink, h: u32) void {
     }
 }
 
+// Split views and panes (MS-SP1, design 0010 mac-shell 3.13). The Swift host makes an
+// NSSplitView of each `split` and an NSSplitViewController of each `panes` (Panes.swift); here
+// the batch's end checks their children as it does, `split` prints the splits, `panes` the panes
+// of each window, and `menu "View" "Hide Sidebar"` (or Show, or Inspector) toggles a pane of the
+// key window.
+
+const PaneState = struct { pane: [2]u32, collapsed: bool };
+
+/// The element children of `h` that have a view in its place (Hover.swift `shownNode`).
+fn viewKids(s: *Sink, h: u32, out: *std.ArrayList(u32)) void {
+    for (s.node(h).kids.items) |k| {
+        const n = s.node(k);
+        if (n.kind != ops.PROTO_ELEMENT or isModal(n) or isPopover(n) or holdsMenu(n.name)) continue;
+        if (std.mem.eql(u8, n.name, "menu-button")) {
+            out.append(gpa, k) catch oom();
+            continue;
+        }
+        var viewless = false;
+        for ([_][]const u8{ "window", "menu-item", "toolbar", "sidebar", "inspector" }) |t| viewless = viewless or std.mem.eql(u8, n.name, t);
+        if (!viewless) out.append(gpa, k) catch oom();
+    }
+}
+
+fn paneFatal(comptime f: []const u8, args: anytype) void {
+    var buf: [200]u8 = undefined;
+    const message = std.fmt.bufPrint(&buf, f, args) catch unreachable;
+    boink_host_fatal(message.ptr, message.len);
+}
+
+/// The batch's end (Panes.swift `syncPanes`): a `split` has exactly two views; a `panes` is
+/// the one view of its window or of the app, with at most one sidebar and one inspector; each
+/// new pane is collapsed as its `opening` says.
+fn syncPanes(s: *Sink) void {
+    var found: std.ArrayList(u32) = .empty;
+    defer found.deinit(gpa);
+    var kids: std.ArrayList(u32) = .empty;
+    defer kids.deinit(gpa);
+    s.findAll(0, "split", null, &found);
+    for (found.items) |h| {
+        kids.clearRetainingCapacity();
+        viewKids(s, h, &kids);
+        if (kids.items.len != 2) paneFatal("<split> has {d} children: it takes exactly two (put more in a stack)", .{kids.items.len});
+    }
+    found.clearRetainingCapacity();
+    s.findAll(0, "panes", null, &found);
+    for (found.items) |h| {
+        const parent = s.node(h).parent;
+        if (parent != 0 and !isWindow(s.node(parent))) paneFatal("<panes> is in a <{s}>: it is the one view of a <window> or of the app", .{s.node(parent).name});
+        kids.clearRetainingCapacity();
+        viewKids(s, parent, &kids);
+        for (kids.items) |k| if (k != h and !std.mem.eql(u8, s.node(k).name, "shortcut")) paneFatal("<{s}> is beside a <panes>: a <panes> is the one view of its window", .{s.node(k).name});
+        for ([_][]const u8{ "sidebar", "inspector" }) |pane| {
+            var count: usize = 0;
+            for (s.node(h).kids.items) |k| {
+                if (s.node(k).kind == ops.PROTO_ELEMENT and std.mem.eql(u8, s.node(k).name, pane)) count += 1;
+            }
+            if (count > 1) paneFatal("<panes> has {d} <{s}> children: it takes at most one", .{ count, pane });
+        }
+    }
+    var k = s.pane_states.items.len;
+    while (k > 0) {
+        k -= 1;
+        if (!alive(s, s.pane_states.items[k].pane)) _ = s.pane_states.orderedRemove(k);
+    }
+    for ([_][]const u8{ "sidebar", "inspector" }) |pane| {
+        found.clearRetainingCapacity();
+        s.findAll(0, pane, null, &found);
+        for (found.items) |h| {
+            if (paneState(s, h) != null) continue;
+            const collapsed = std.mem.eql(u8, Sink.attrOf(s.node(h), "opening") orelse "shown", "collapsed");
+            s.pane_states.append(gpa, .{ .pane = .{ h, s.node(h).gen }, .collapsed = collapsed }) catch oom();
+        }
+    }
+}
+
+fn paneState(s: *Sink, h: u32) ?*PaneState {
+    for (s.pane_states.items) |*p| if (p.pane[0] == h and p.pane[1] == s.node(h).gen) return p;
+    return null;
+}
+
+/// The `panes` of window `w` (0: the implicit window), or NONE.
+fn panesOf(s: *Sink, w: u32) u32 {
+    for (s.node(w).kids.items) |k| {
+        const n = s.node(k);
+        if (n.kind == ops.PROTO_ELEMENT and std.mem.eql(u8, n.name, "panes")) return k;
+    }
+    return NONE;
+}
+
+/// The `sidebar` or `inspector` (`pane`) of the panes `p`, or NONE.
+fn paneOf(s: *Sink, p: u32, pane: []const u8) u32 {
+    for (s.node(p).kids.items) |k| {
+        const n = s.node(k);
+        if (n.kind == ops.PROTO_ELEMENT and std.mem.eql(u8, n.name, pane)) return k;
+    }
+    return NONE;
+}
+
+/// `split`: each split in the tree's order, with its axis, its divider and the size of its
+/// first pane: its `first-size` (the Swift host measures it), or `auto` without one.
+fn printSplits(s: *Sink) void {
+    var found: std.ArrayList(u32) = .empty;
+    defer found.deinit(gpa);
+    s.findAll(0, "split", null, &found);
+    for (found.items, 0..) |h, i| {
+        const n = s.node(h);
+        print("split {d} axis {s} divider {s} first {s}\n", .{ i, Sink.attrOf(n, "axis") orelse "side-by-side", Sink.attrOf(n, "divider") orelse "thin", Sink.attrOf(n, "first-size") orelse "auto" });
+    }
+}
+
+/// `panes`: the panes of each window in mount order, with each side pane shown or collapsed.
+fn printPanes(s: *Sink) void {
+    var windows: std.ArrayList(u32) = .empty;
+    defer windows.deinit(gpa);
+    windowList(s, &windows);
+    for (windows.items, 0..) |w, i| {
+        const p = panesOf(s, w);
+        if (p == NONE) continue;
+        print("panes window {d}", .{i});
+        for ([_][]const u8{ "sidebar", "inspector" }) |pane| {
+            const h = paneOf(s, p, pane);
+            if (h == NONE) continue;
+            const collapsed = if (paneState(s, h)) |st| st.collapsed else false;
+            print(" {s} {s}", .{ pane, if (collapsed) "collapsed" else "shown" });
+        }
+        put("\n");
+    }
+}
+
+/// `menu "View" "Hide Sidebar"` and the other three: the items of the View menu while the key
+/// window has that pane, titled by its state now (Panes.swift `validatePaneItem`); false for
+/// another path.
+fn togglePaneInBar(s: *Sink, path: []const []const u8) Bad!bool {
+    if (path.len != 2 or !std.mem.eql(u8, path[0], "View")) return false;
+    const items = [_]struct { title: []const u8, pane: []const u8, collapsed: bool }{
+        .{ .title = "Show Sidebar", .pane = "sidebar", .collapsed = true },
+        .{ .title = "Hide Sidebar", .pane = "sidebar", .collapsed = false },
+        .{ .title = "Show Inspector", .pane = "inspector", .collapsed = true },
+        .{ .title = "Hide Inspector", .pane = "inspector", .collapsed = false },
+    };
+    for (items) |item| {
+        if (!std.mem.eql(u8, path[1], item.title)) continue;
+        const p = panesOf(s, keyWindow(s));
+        const h = if (p == NONE) NONE else paneOf(s, p, item.pane);
+        const state = if (h == NONE) null else paneState(s, h);
+        const st = state orelse return failf("no item \"{s}\" in the menu", .{item.title});
+        if (st.collapsed != item.collapsed) return failf("no item \"{s}\" in the menu", .{item.title});
+        st.collapsed = !st.collapsed;
+        return true;
+    }
+    return false;
+}
+
 /// The elements with no view that may be outside every window.
 const viewless_tops = [_][]const u8{ "window", "app", "menu-bar", "shortcut", "dialog", "sheet" };
 
@@ -4043,6 +4218,7 @@ fn windowFlags(s: *Sink, h: u32, is_main: bool) u32 {
     if (s.question) |q| if (std.meta.eql(q.window, id)) {
         flags |= lifecycle.WIN_ASKING;
     };
+    if (!isVisible(s, h)) flags |= lifecycle.WIN_HIDDEN;
     if (headModal(s, h) != NONE) flags |= lifecycle.WIN_ASKING;
     for (s.quit_marks.items) |m| if (std.meta.eql(m.window, id)) {
         flags |= m.flags;
@@ -4142,6 +4318,8 @@ fn stepQuit(s: *Sink) Bad!void {
             },
             .cancel => {
                 lifeLine("quit: canceled\n");
+                // The host shows the window that holds the quit.
+                if (h != 0) raise(s, h);
                 s.quit = .canceled;
                 return;
             },
@@ -4184,6 +4362,48 @@ fn answerQuestion(s: *Sink, title: []const u8) Bad!void {
         s.close_held = false;
         s.quit = .done;
     }
+}
+
+// ---------------------------------------------------------------------------
+// Keep running and reopen (MS-H1, App.swift; lifecycle.zig decides)
+// ---------------------------------------------------------------------------
+
+/// A click on the Dock icon (`applicationShouldHandleReopen`): each `reopen` subscription
+/// hears it, one turn each. A subscription whose block is gone is dropped.
+fn reopen(s: *Sink) void {
+    var i: usize = 0;
+    while (i < s.reopen_subs.items.len) {
+        const sub = s.reopen_subs.items[i];
+        const data = "reopen";
+        if (boink_engine_fire(sub.block, sub.index, data.ptr, data.len) == 0) {
+            _ = s.reopen_subs.orderedRemove(i);
+            continue;
+        }
+        s.calls += boink_engine_test_calls();
+        s.sync();
+        i += 1;
+    }
+}
+
+fn hasWindowInSight(s: *Sink) bool {
+    var list: std.ArrayList(u32) = .empty;
+    defer list.deinit(gpa);
+    windowList(s, &list);
+    for (list.items) |h| if (isVisible(s, h)) return true;
+    return false;
+}
+
+/// `expect-running`: the app has not ended, and it has a window in sight or is one that stays
+/// without (`boink_engine_keep_running`; a test host has a Dock icon and no status item).
+fn expectRunning(s: *Sink) Bad!void {
+    if (s.quit == .done) return failf("the app has ended", .{});
+    var list: std.ArrayList(u32) = .empty;
+    defer list.deinit(gpa);
+    windowList(s, &list);
+    var flags: std.ArrayList(u32) = .empty;
+    defer flags.deinit(gpa);
+    for (list.items, 0..) |h, i| flags.append(gpa, windowFlags(s, h, i == 0)) catch oom();
+    if (!hasWindowInSight(s) and boink_engine_keep_running(flags.items.ptr, flags.items.len, 0, 1) == 0) return failf("no window is in sight and nothing keeps the app", .{});
 }
 
 // ---------------------------------------------------------------------------
@@ -4596,6 +4816,14 @@ fn stepAct(s: *Sink, w: []const []const u8) Bad!void {
         // MS-TB1: the toolbars of the windows.
         if (w.len != 1) return error.BadStep;
         printToolbars(s);
+    } else if (eq(u8, verb, "split")) {
+        // MS-SP1: the split views.
+        if (w.len != 1) return error.BadStep;
+        printSplits(s);
+    } else if (eq(u8, verb, "panes")) {
+        // MS-SP1: the panes of the windows.
+        if (w.len != 1) return error.BadStep;
+        printPanes(s);
     } else if (eq(u8, verb, "quit")) {
         if (w.len != 1) return error.BadStep;
         try startQuit(s);
@@ -4708,7 +4936,7 @@ fn devLoop(s: *Sink, ms: i64) void {
 
 /// The steps that change nothing and have no `=` line.
 fn quietStep(verb: []const u8) bool {
-    for ([_][]const u8{ "dump", "render", "select", "caret", "windows", "toolbar", "dev", "local-storage", "session-storage", "expect-storage", "expect-no-storage" }) |q| if (std.mem.eql(u8, verb, q)) return true;
+    for ([_][]const u8{ "dump", "render", "select", "caret", "windows", "toolbar", "split", "panes", "dev", "local-storage", "session-storage", "expect-storage", "expect-no-storage" }) |q| if (std.mem.eql(u8, verb, q)) return true;
     return false;
 }
 
@@ -5228,6 +5456,16 @@ fn specAct(s: *Sink, w: []const []const u8) Bad!void {
         if (s.quit != want) return failf("the quit is {s}", .{@tagName(s.quit)});
         return;
     }
+    if (eq(u8, verb, "reopen")) {
+        if (rest.len != 0) return error.BadStep;
+        if (s.quit == .done) return failf("the app has ended", .{});
+        s.resetCounts();
+        return reopen(s);
+    }
+    if (eq(u8, verb, "expect-running")) {
+        if (rest.len != 0) return error.BadStep;
+        return expectRunning(s);
+    }
     // Menus (MS-M2): `menu "TITLE"... "ITEM"` chooses an item of the menu bar;
     // `expect-menu-item STATE "TITLE"... "ITEM"` reads one.
     if (eq(u8, verb, "menu")) {
@@ -5571,6 +5809,9 @@ fn openEvent(s: *Sink, data: []const u8) Bad!void {
     }
     s.resetCounts();
     s.deliverOpens();
+    // As App.swift `openFiles`: with no window in sight and no `open` subscription, `reopen`
+    // lets the app mount one.
+    if (s.open_subs.items.len == 0 and !hasWindowInSight(s)) reopen(s);
 }
 
 /// The events a host can send (`host-event`). A NAME may carry a channel after a space.

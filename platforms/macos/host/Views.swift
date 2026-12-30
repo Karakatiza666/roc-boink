@@ -372,6 +372,11 @@ extension Host {
         case "ui-popover":
             // Its content; the NSPopover comes at the batch's end (Popovers.swift).
             view = makePopoverStack()
+        case "ui-split":
+            view = makeSplit()  // Panes.swift
+        case "ui-panes", "ui-sidebar", "ui-inspector":
+            // Stacks; the window's split view controller comes at the batch's end (Panes.swift).
+            view = makePaneStack(n)
         default:
             fatal("<\(name)> is not a native element this host knows")
         }
@@ -439,6 +444,8 @@ extension Host {
         }
         // A popover's edge is read when it shows (Popovers.swift).
         if n.name == Host.popoverName, name == "edge" { return }
+        // Split views and panes (Panes.swift).
+        if applyPaneAttr(n, name, value) { return }
         // Switches, steppers and a slider's `step` (Choices.swift).
         if applyChoiceAttr(n, name, value) { return }
         // Date, time and color pickers (Pickers.swift).
@@ -1145,7 +1152,7 @@ extension Host {
                 // What the content needs, measured on the page's document
                 // alone; the window gives it that, within the room its screen
                 // has, and the page scrolls what does not fit.
-                let fit = page.document.fittingSize
+                let fit = panesFit(page, page.document.fittingSize)
                 let current = content.frame.size
                 let size: NSSize
                 if isWindow {
@@ -1190,6 +1197,11 @@ extension Host {
             if layoutPass(child, &unsettled) { any = true }
         }
         if let tabs = n.view as? TabsView { fitTabs(tabs, n) }
+        // A split takes the slack of its stack, as a scroll area does (Panes.swift).
+        if let split = n.view as? SplitBox {
+            split.measure()
+            any = true
+        }
         if let stack = n.view as? NSStackView, (n.attrs["distribution"] ?? "gravity") == "gravity" {
             // A child that fills along the stack (a spacer, or a `fill`
             // width in a horizontal stack, height in a vertical one) takes
@@ -1211,8 +1223,10 @@ extension Host {
         switch owner.view {
         case let stack as NSStackView:
             // A window's or sheet's root stack stretches its children across it, as the
-            // implicit window's.
-            arrange(stack, owner, fillAll: owner.name == Host.windowName || owner.name == Host.sheetName)
+            // implicit window's, and so do the stacks of the panes (Panes.swift).
+            arrange(stack, owner, fillAll: owner.name == Host.windowName || owner.name == Host.sheetName || owner.name == Host.panesName || Host.isSidePane(owner))
+        case let split as SplitBox:
+            holdSplit(split, owner)
         case let box as ScrollBox:
             arrange(box.stack, owner, fillAll: true)
         case let box as ListBox:

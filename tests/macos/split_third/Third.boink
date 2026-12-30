@@ -1,0 +1,19 @@
+<script lang="roc">
+import core.Ctx
+
+# MS-SP1 on the Linux test host. The split's children are an `{#each}`, so boink cannot count
+# them: Add gives the split a third child, and the host stops (tests/macos/split_third.steps).
+Model : { panes : List(Str) }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { panes: ["First", "Second"] }
+</script>
+
+<vstack>
+	<button onclick={|_| panes = panes.append("Third")}>Add</button>
+	<split>
+		{#each panes as pane (pane)}
+			<text>{pane}</text>
+		{/each}
+	</split>
+</vstack>

@@ -3,6 +3,12 @@
 ### macOS: form grid
 
 - New `<form-grid>` with `<form-row>` children: the rows of a form in an NSGridView, with the labels trailing and the fields leading. A `<form-row>` outside a `<form-grid>` is a boink error. [Templates](site/content/macos/templates.md).
+### macOS: keep running, hidden windows, reopen
+
+- A macOS app keeps running with no window in sight while a hidden `<window>` is mounted or the app has no Dock icon (`MacBundle.dock_icon(Bool.False)`, which now also removes the Dock icon while the app runs). `<boink:window event="reopen">` hears a click on the Dock icon. Spec steps `reopen` and `expect-running`. A quit that a sheet on a hidden window holds now shows that window. [Menu bar apps](site/content/macos/menu-bar-apps.md).
+### macOS: split views and panes
+
+- New elements `<split>` (two views with a divider that the user drags) and `<panes>` with `<sidebar>` and `<inspector>` (the side panes of a window, an NSSplitViewController). View > Show Sidebar and Show Inspector, the `<toolbar-toggle>` items and a drag of the edge show and hide the panes; `remember` keeps the divider, the widths and the collapsed panes. New types `Mac.SplitAxis`, `Mac.Divider`, `Mac.PaneOpening`. Example: `examples/macos/panes`. [Split views and panes](site/content/macos/panes.md).
 
 ### macOS: toolbar
 

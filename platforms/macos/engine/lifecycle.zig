@@ -1,4 +1,5 @@
-//! The close guard and the quit of the macOS platform (design 0010 mac-shell 3.9, step MS-L1):
+//! The close guard, the quit (design 0010 mac-shell 3.9, step MS-L1) and keep running
+//! (3.10, step MS-H1) of the macOS platform:
 //! pure decisions, so the Swift host and the Linux test host follow the same rules. A host
 //! gives the state of each window as flag bits (`WIN_*`, `BOINK_WIN_*` of boink_engine.h) and
 //! the count of mounted leave guards (`<boink:leave>`, which marks the main window edited).
@@ -7,6 +8,8 @@
 //! (`closeAction`). A quit (Mod+Q, the Dock menu, log out) is a sequence: the host calls
 //! `quitStep` before it answers `applicationShouldTerminate`, and again after each turn that
 //! can change the answer, until the step is `done` or `cancel`.
+//!
+//! When the last window in sight goes, the host asks `keepRunning` whether the app stays.
 const std = @import("std");
 
 /// The window has an `onclose` handler: the app decides each close.
@@ -23,6 +26,9 @@ pub const WIN_ASKING: u32 = 16;
 pub const WIN_ASKED: u32 = 32;
 /// The user chose Discard on the window's sheet in this quit: it counts as not edited.
 pub const WIN_DISCARDED: u32 = 64;
+/// The window's `visible` is false: it is mounted and off the screen. A window that the user
+/// closed is not hidden.
+pub const WIN_HIDDEN: u32 = 128;
 
 /// What the host does with one close request.
 pub const CloseAction = enum(u32) {
@@ -44,7 +50,8 @@ pub const QuitStep = enum(u32) {
     ask = 2,
     /// The window that was asked has a sheet, a dialog or a panel open: wait until it ends.
     wait = 3,
-    /// The quit stops: `reply(toApplicationShouldTerminate: false)`.
+    /// The quit stops: `reply(toApplicationShouldTerminate: false)`. The window that holds
+    /// it comes into sight, also a hidden one.
     cancel = 4,
 };
 
@@ -73,7 +80,8 @@ fn rank(w: u32) u2 {
     return 2;
 }
 
-/// `windows` in mount order. `index` is the window of an `event`, `ask` or `wait` step.
+/// `windows` in mount order. `index` is the window of an `event`, `ask`, `wait` or `cancel`
+/// step.
 pub fn quitStep(windows: []const u32, guards: u32, index: *usize) QuitStep {
     // The window asked last: it holds the quit while it asks, and ends it when its changes
     // stay (the app kept them, or the user chose Cancel).
@@ -83,7 +91,10 @@ pub fn quitStep(windows: []const u32, guards: u32, index: *usize) QuitStep {
             index.* = i;
             return .wait;
         }
-        if (isEdited(w, guards)) return .cancel;
+        if (isEdited(w, guards)) {
+            index.* = i;
+            return .cancel;
+        }
     }
     for (0..3) |r| {
         for (windows, 0..) |w, i| {
@@ -96,6 +107,14 @@ pub fn quitStep(windows: []const u32, guards: u32, index: *usize) QuitStep {
         }
     }
     return .done;
+}
+
+/// Whether the app stays when it has no window in sight: a hidden `<window>` can come back,
+/// a status item holds its menu, and an app with no Dock icon lives in the menu bar.
+pub fn keepRunning(windows: []const u32, status_items: u32, has_dock_icon: bool) bool {
+    if (status_items > 0 or !has_dock_icon) return true;
+    for (windows) |w| if (has(w, WIN_HIDDEN)) return true;
+    return false;
 }
 
 // ---------------------------------------------------------------------------
@@ -160,8 +179,8 @@ test "quit: an asked window that is no longer edited lets the next step come" {
 }
 
 test "quit: an asked window that is still edited cancels" {
-    try expectStep(.cancel, null, &.{WIN_MAIN | WIN_ONCLOSE | WIN_EDITED | WIN_ASKED}, 0);
-    try expectStep(.cancel, null, &.{ WIN_MAIN | WIN_ASKED, WIN_EDITED }, 1);
+    try expectStep(.cancel, 0, &.{WIN_MAIN | WIN_ONCLOSE | WIN_EDITED | WIN_ASKED}, 0);
+    try expectStep(.cancel, 1, &.{ WIN_MAIN, WIN_EDITED | WIN_ASKED }, 0);
 }
 
 test "quit: an asked window with a sheet, a dialog or a panel open waits" {
@@ -176,7 +195,9 @@ test "quit: Discard counts the window as not edited for this quit" {
 }
 
 test "quit: the host cannot ask over an open sheet, so it cancels" {
-    try expectStep(.cancel, null, &.{WIN_MAIN | WIN_EDITED | WIN_ASKING}, 0);
+    try expectStep(.cancel, 0, &.{WIN_MAIN | WIN_EDITED | WIN_ASKING}, 0);
+    // The window that holds the quit, so the host can show a hidden one with its sheet.
+    try expectStep(.cancel, 1, &.{ WIN_MAIN, WIN_EDITED | WIN_HIDDEN | WIN_ASKING }, 0);
     // The app answers a close itself, also with a sheet open.
     try expectStep(.event, 0, &.{WIN_MAIN | WIN_ONCLOSE | WIN_EDITED | WIN_ASKING}, 0);
 }
@@ -186,4 +207,20 @@ test "quit: a guard asks the main window last" {
     try expectStep(.event, 1, &.{ WIN_MAIN, WIN_EDITED | WIN_ONCLOSE }, 1);
     try expectStep(.ask, 0, &.{ WIN_MAIN, WIN_ONCLOSE | WIN_ASKED }, 1);
     try expectStep(.done, null, &.{ WIN_ONCLOSE, WIN_ONCLOSE }, 1);
+}
+
+test "keep running: a hidden window keeps the app" {
+    try testing.expect(keepRunning(&.{WIN_MAIN | WIN_HIDDEN}, 0, true));
+    try testing.expect(keepRunning(&.{ WIN_MAIN | WIN_KEY, WIN_HIDDEN }, 0, true));
+}
+
+test "keep running: a status item or no Dock icon keeps the app with no window" {
+    try testing.expect(keepRunning(&.{}, 1, true));
+    try testing.expect(keepRunning(&.{}, 0, false));
+    try testing.expect(keepRunning(&.{WIN_MAIN}, 2, true));
+}
+
+test "keep running: otherwise the app ends with its last window" {
+    try testing.expect(!keepRunning(&.{}, 0, true));
+    try testing.expect(!keepRunning(&.{ WIN_MAIN | WIN_KEY, WIN_EDITED | WIN_ONCLOSE }, 0, true));
 }

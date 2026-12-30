@@ -107,6 +107,8 @@ extension Host {
         if Host.isMenuElement(n) { return nil }
         // Nor is a dialog or a sheet (Dialogs.swift), or a toolbar (Toolbar.swift).
         if Host.isModal(n) || Host.isToolbarPart(n) { return nil }
+        // Nor is a side pane of a `panes` (Panes.swift).
+        if Host.isSidePane(n) { return nil }
         guard n.name == "ui-hover" else { return n }
         return n.children.lazy.filter { $0.name != nil }.compactMap(self.shownNode).first
     }
