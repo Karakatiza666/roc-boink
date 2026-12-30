@@ -74,6 +74,14 @@ const fixed_headers = [_]std.http.Header{
     .{ .name = "x-content-type-options", .value = "nosniff" },
 };
 
+/// `boink dev --stdio`: the messages go to standard output.
+pub var to_stdout = false;
+
+/// Where the messages of `boink dev` go.
+pub fn terminal() Io.File {
+    return if (to_stdout) Io.File.stdout() else Io.File.stderr();
+}
+
 const start_line = "  guarded(() => x.start(fp, fl, hydrating));\n";
 const keep_put =
     "  // boink dev (D4d): the model the last page saved, for keep.load in start; not in a restart after a trap (KT6).\n" ++
@@ -234,7 +242,7 @@ pub const Server = struct {
 
     fn say(s: *Server, comptime fmt: []const u8, args: anytype) void {
         var buf: [1024]u8 = undefined;
-        var w = (s.opts.log orelse Io.File.stderr()).writerStreaming(s.io, &buf);
+        var w = (s.opts.log orelse terminal()).writerStreaming(s.io, &buf);
         w.interface.print(fmt, args) catch return;
         w.interface.flush() catch {};
     }

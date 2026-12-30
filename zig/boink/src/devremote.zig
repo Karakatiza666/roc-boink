@@ -1056,7 +1056,7 @@ fn lastLine(text: []const u8) []const u8 {
 
 fn say(io: Io, comptime fmt: []const u8, args: anytype) !void {
     var buf: [4096]u8 = undefined;
-    var w = Io.File.stderr().writerStreaming(io, &buf);
+    var w = @import("devserve.zig").terminal().writerStreaming(io, &buf);
     try w.interface.print(fmt, args);
     try w.interface.flush();
 }
