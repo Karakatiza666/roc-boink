@@ -395,6 +395,13 @@ void boink_engine_desktop_done(uint32_t id, uint16_t status, const uint8_t *text
  * dismissed the panel, 6 it failed (`text` the reason). */
 void boink_engine_folder_done(uint32_t id, uint16_t status, const uint8_t *text, size_t text_len);
 
+/* The later answer of media call `id` (boink_host_media returned 0), on the main thread, outside
+ * the engine, as a turn of its own: the status of the kind (200, 2 canceled, 3 not here, 4 no such
+ * capture or device, 5 denied, 6 failed), `num` the capture or recording id of 160 and 162, and
+ * `data`: the text of the answer, or the bytes of 166 (a peak per bucket) and 169 (the device
+ * lines). An answer for a call nobody waits for is dropped. */
+void boink_engine_media_done(uint32_t id, uint16_t status, uint64_t num, const uint8_t *data, size_t data_len);
+
 /* Dev mode (`boink dev`, engine/dev.zig): on only in a dev build of the app run with
  * BOINK_DEV_STATE set. boink_engine_dev_on gives 1 when it is on (after boink_engine_start).
  * Call boink_engine_dev_poll on the main thread, outside the engine, every 50 ms: 0 nothing,
@@ -509,6 +516,29 @@ uint32_t boink_host_folder(uint32_t id, uint32_t op, const uint8_t *text, size_t
  * (Android, iOS) returns 0. */
 uint32_t boink_host_clipboard(uint32_t id, uint32_t op, const uint8_t *text, size_t text_len, const uint8_t **out,
                               size_t *out_len);
+
+/* Media (core Media, kinds 160 to 169 of docs/gpu/DESIGN.md 5.3; `text` borrowed for the call):
+ *   160 open a capture, `text` AUDIO\tCAMERA\tDEVICE: num the capture id (below 2^61), data
+ *       WIDTH\tHEIGHT (0\t0 for audio only); 5 denied, 4 no such device
+ *   161 the next level of capture `num`, about 50 ms later: data the RMS, 0 to 1, as a decimal
+ *   162 record capture `num` into the file at the path `text` (its extension the type): num the
+ *       recording id (below 2^61); 6 a recording of the capture is under way
+ *   163 finish recording `num`: data MS\tSIZE\tPATH
+ *   164 close capture `num` (also at the end of its scope; no answer is read)
+ *   165 a JPEG of capture `num` into the file at the path `text`: data MS\tSIZE\tPATH (MS 0)
+ *   166 `num` peaks (0 to 255) of the audio file at the path `text`: data a byte each; 6 not audio
+ *   167 play the sound at the URL `text` until its end: 200; 6 failed
+ *   168 the permission of `text` (microphone, camera): 200 and granted, denied, prompt or unknown
+ *   169 the devices: data lines KIND\tID\tLABEL (mic, camera)
+ *   1   the engine waits no more for call `num`: a sound stops, an open closes its capture
+ *   2   drop recording `num` (the end of its scope) and its file
+ * An unknown capture or recording is 4 with data `capture N` or `recording N`. Answer at once with
+ * a status (*out and *out_len the text, valid until the next call), or return 0 and answer later
+ * with boink_engine_media_done(id, ...); 1, 2 and 164 return at once. Called on the main thread,
+ * from a task, on the main stack. macOS; a test build's engine answers from a stub and never
+ * calls it. */
+uint32_t boink_host_media(uint32_t id, uint32_t kind, uint64_t num, const uint8_t *text, size_t len,
+                          const uint8_t **out, size_t *out_len);
 
 #ifdef __cplusplus
 }

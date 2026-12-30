@@ -34,6 +34,7 @@ const ops = @import("ops.zig");
 const tasks = @import("tasks.zig");
 const svc_desktop = @import("svc_desktop.zig");
 const svc_folders = @import("svc_folders.zig");
+const svc_media = @import("svc_media.zig");
 const spec_host = @import("spec_host.zig");
 const nav = @import("nav.zig");
 const lifecycle = @import("lifecycle.zig");
@@ -705,6 +706,13 @@ export fn boink_engine_desktop_done(id: u32, status: u16, text_ptr: ?[*]const u8
 /// folder's path), 7 the user dismissed the panel, 6 failed (`text` why).
 export fn boink_engine_folder_done(id: u32, status: u16, text_ptr: ?[*]const u8, text_len: usize) callconv(.c) void {
     svc_folders.hostDone(id, status, bytes(text_ptr, text_len));
+}
+
+/// The later answer of media call `id` of `boink_host_media` (main thread): the status, `num`
+/// (a capture or recording id), and `data` (the text, or the bytes of a waveform or the device
+/// lines).
+export fn boink_engine_media_done(id: u32, status: u16, num: u64, data_ptr: ?[*]const u8, data_len: usize) callconv(.c) void {
+    svc_media.hostDone(id, status, num, bytes(data_ptr, data_len));
 }
 
 /// `Host.dev!`: the app is a dev build (`boink dev`); dev mode turns on when

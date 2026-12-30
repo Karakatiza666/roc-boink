@@ -285,6 +285,13 @@ export fn boink_host_desktop(id: u32, kind: u32, _: [*]const u8, _: usize) u32 {
     return 0;
 }
 
+/// Media (kinds 160 to 169): a test run's engine answers from its stub (`svc_media.zig`: the
+/// captures, levels, recordings and their files, the permission), the same on both spec runners,
+/// so this entry is never reached.
+export fn boink_host_media(_: u32, _: u32, _: u64, _: [*]const u8, _: usize, _: *?[*]const u8, _: *usize) u32 {
+    std.process.exit(3);
+}
+
 /// Folder panels and bookmarks (kinds 190 and 195 to 197): no panel here, and a folder's
 /// bookmark is its path. The tokens stay until `forget!`, also over a `reload`.
 var BOOKMARKS: std.ArrayList([]const u8) = .empty;
