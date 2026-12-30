@@ -106,6 +106,22 @@ With `sandbox` in `Build.roc`, the app runs in the App Sandbox of macOS. It can 
 
 `boink run`, `boink build`, `boink dev` and `boink test` run the program outside the sandbox. Try a sandboxed app from its `.app`. A sandboxed app keeps its storage in its own container, so it does not see the storage of a run outside the sandbox.
 
+### The grants of the app
+
+For an app with [grants](/docs/boink/grants), `boink bundle` compares `sandbox` with the grants and the services of the program. An entitlement that a grant needs and `sandbox` does not list is an error. An entitlement that no grant needs gives a warning. An app without `grants` has no check.
+
+| Grant or call | Entitlement |
+|---|---|
+| `Grant.http`, `Grant.tcp` | `Network` |
+| `Grant.files` | `PickedFiles` or `PickedFilesReadOnly`. An app that saves files must list `PickedFiles`: the check does not see that the app writes |
+| `Files.remember!` | `RememberedFiles` |
+| `Grant.print` | `Printing` |
+| `Grant.camera` | `Camera` |
+| `Grant.microphone` | `Microphone` |
+| `Grant.processes` | None. A sandboxed app cannot start programs, so `sandbox` with this grant is an error |
+
+The other grants need no entitlement.
+
 ## Signature and notarization
 
 An ad-hoc signature is good for your own Mac. To give the app to others, you need a Developer ID Application certificate, and Apple must notarize the app. With `--sign` the command signs for that, with the hardened runtime and a timestamp. With `--notarize` it also has the app notarized:

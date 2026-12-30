@@ -2,11 +2,16 @@
 
 ### Core API: grants
 
-- New core `Grant` and an optional `grants` field in `App`: the services that an app may use (`Grant.http`, `files`, `paths`, `clipboard`, `notifications`, `open_urls`, `open_files`, `processes`, `tcp`, `sqlite`, `env`, `print`, `microphone`, `camera`, `js`). `Grant.check` finds a list that is not valid, and `Grant.guard` limits a host call to the list: a call without its grant answers `not granted: Grant.NAME`. An app without `grants` can do everything, as before. The platforms use the check and the guard in a later step. [Grants](site/content/boink/grants.md).
+- New core `Grant` and an optional `grants` field in `App`: the services that an app may use (`Grant.http`, `files`, `paths`, `clipboard`, `notifications`, `open_urls`, `open_files`, `processes`, `tcp`, `sqlite`, `env`, `print`, `microphone`, `camera`, `js`). `Grant.check` finds a list that is not valid, and `Grant.guard` limits a host call to the list: a call without its grant answers `not granted: Grant.NAME`. An app without `grants` can do everything, as before. [Grants](site/content/boink/grants.md).
+- Every platform (web, Blitz, DVUI, macOS, iOS, Android) checks `grants` before `init!` and stops with the reason, and refuses a host call without its grant. Opening a picked file as an SQLite database needs `Grant.files` with `Grant.sqlite`.
+- macOS: `<file-button>` and `<drop-zone>` stop an app whose grants lack `Grant.files`, an HTTP redirect to an origin that is not granted fails, and a granted `http://` origin with no App Transport Security exception is logged at the start.
+- `Os.open!` and `Os.env!` (also `pf.Desktop`) have a new error, `NotGranted`. An exhaustive `match` on their errors needs a branch for it.
 - New `Io.kind_group` and `Io.Group`: the group of an operation kind, which `Io.restrict` and `Grant.guard` share.
 ### Core API: SQLite
 
 - New core `Sqlite`: `open!`, `exec!`, `query!` with typed rows, `each!` by pages, `transaction!`, `migrate!` and `close!` (kinds 220 to 226). Every host answers `NotHere` until its engine has SQLite (later steps). [SQLite](site/content/boink/sqlite.md).
+- `boink build` and `boink bundle` stop when an app with `grants` uses a service without its grant. A web build stops when the app uses `Sqlite`, `Tcp`, `Process` or `Files.remember!`, which the web does not have.
+- `boink bundle` checks `sandbox` of `MacBundle` against the grants: a needed entitlement that is not listed is an error, and a listed one that no grant needs is a warning. `Grant.processes` with `sandbox` is an error.
 
 ### Core API: Os and Process
 
@@ -29,6 +34,11 @@
 
 - `boink test --host=blitz` and `--host=dvui` run the specs on the spec drivers of those platforms, with no window. A spec with no `(app ...)` of the host's kind tests the app under test. [Test an app](docs/GUIDE.md#test-an-app).
 - Fixed: `boink build` of a DVUI template app that uses core `GpuDevice` waited for ever for its own stage lock.
+### macOS: files off the main thread, processes, open, environment
+
+- The engine reads and hashes a picked file, and copies it for `save_copy!`, on a background thread, so a large file no longer stops the window.
+- The `Io` kinds of `pf.Process` (50 to 56), of open (45) and of an environment variable (47) now work on macOS, with the answers that Blitz and DVUI give. The core modules `Os` and `Process` come in a later change.
+- Specs of the macOS runner: `(host-answer "file-on-disk" "")` picks a real file, and `open` requests are recorded for `expect-host`. [BOINK_SPECS](docs/BOINK_SPECS.md#613-built-the-macos-runner).
 
 ### Core API: JS effects
 

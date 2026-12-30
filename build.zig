@@ -957,7 +957,7 @@ fn addMacosEngine(b: *std.Build) void {
     turn.stdio = .inherit;
     test_step.dependOn(&turn.step);
     var last: ?*std.Build.Step = null;
-    for ([_][]const u8{ "platforms/macos/engine/ops.zig", "platforms/macos/engine/nav.zig", "platforms/macos/engine/storage_sync.zig", "platforms/macos/engine/adapter_test.zig", "platforms/macos/engine/anim_eval.zig", "platforms/macos/engine/scene_eval.zig", "platforms/macos/engine/frame.zig" }) |f| {
+    for ([_][]const u8{ "platforms/macos/engine/ops.zig", "platforms/macos/engine/nav.zig", "platforms/macos/engine/grants.zig", "platforms/macos/engine/storage_sync.zig", "platforms/macos/engine/adapter_test.zig", "platforms/macos/engine/anim_eval.zig", "platforms/macos/engine/scene_eval.zig", "platforms/macos/engine/frame.zig" }) |f| {
         const mod = b.createModule(.{
             .root_source_file = b.path(f),
             .target = b.graph.host,
@@ -2384,8 +2384,9 @@ fn macosEngineLib(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std
             .root_source_file = b.path(if (test_entries) "platforms/macos/engine/test_root.zig" else "platforms/macos/engine/root.zig"),
             .target = target,
             .optimize = optimize,
-            // libSystem on macOS (the scheduler's clock, the fiber stacks, the guard's signals).
-            .link_libc = target.result.os.tag.isDarwin(),
+            // libSystem on macOS (the scheduler's clock, the fiber stacks, the guard's signals), and
+            // libc on the build machine's library for the IO pool (`getenv`, `environ`).
+            .link_libc = target.result.os.tag.isDarwin() or target.result.os.tag == .linux,
             .imports = &.{
                 .{ .name = "boink_engine", .module = b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig"), .target = target, .optimize = optimize }) },
                 .{ .name = "sched", .module = macosSched(b, target, optimize) },
@@ -2596,6 +2597,8 @@ fn gpuLib(b: *std.Build, target: std.Build.ResolvedTarget, linkage: std.builtin.
 /// `m`: over `m`'s own scheduler module, so the job threads and the tasks share one stack guard.
 fn addJobs(b: *std.Build, m: *std.Build.Module) void {
     const sched = m.import_table.get("sched").?;
+    // The IO pool of the adapter (svc_io.zig), the module instance of the scheduler.
+    m.addImport("hostio", sched.import_table.get("hostio").?);
     m.addImport("jobs", b.createModule(.{
         .root_source_file = b.path("hostlib/jobs/jobs.zig"),
         .target = m.resolved_target,

@@ -312,6 +312,14 @@ extension Host {
 
     // MARK: Structure
 
+    /// An element that takes files stops the app at its mount when the app has grants without
+    /// `Grant.files`. `name` is the mirror's `ui-` name.
+    private func requireGrants(_ name: String) {
+        let element = String(name.dropFirst(3))
+        let refused = Array(element.utf8).withUnsafeBufferPointer { boink_engine_element_refused($0.baseAddress, $0.count) }
+        if refused != 0 { fatal("<\(element)> needs Grant.files in the grants of the app") }
+    }
+
     /// CLONE: the nodes `base ..< base + n` of the template's protos, with their static
     /// attributes and listeners; the top-level ones go before node `before` (or last in
     /// the root). No view yet (C1: `finishBatch`).
@@ -326,6 +334,7 @@ extension Host {
             let n: Node
             switch p.kind {
             case UInt32(BOINK_PROTO_ELEMENT):
+                requireGrants(p.name)
                 n = Node(.element(p.name))
                 n.defs = p.defs
                 n.attrs = p.statics
