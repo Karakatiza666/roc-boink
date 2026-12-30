@@ -57,10 +57,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// the link; AppKit may call `application(_:open:)` before `applicationDidFinishLaunching`).
     var launchRoute: String?
 
+    /// Files that Finder or the Dock opens with the app, for `<boink:open>` (Paste.swift).
+    private func openFiles(_ urls: [URL]) {
+        keepOpenedURLs(urls)
+        host?.drain()
+    }
+
     /// A link of the app's URL scheme (`CFBundleURLTypes`): at the start it is the route the app
     /// opens at, while it runs a push of the host's own. macOS keeps one instance itself.
     func application(_ application: NSApplication, open urls: [URL]) {
-        for url in urls {
+        openFiles(urls.filter(\.isFileURL))
+        for url in urls where !url.isFileURL {
             guard let route = Deeplink.route(url.absoluteString) else { continue }
             if let host { host.deepLink(route) } else { launchRoute = route }
         }

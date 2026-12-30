@@ -783,5 +783,11 @@
         // The click on a notification of core `Notify` (design 0010 3.4). A click that came
         // before the first one mounted is kept by the host and delivered then.
         .{ .kind = "notification", .order = 12, .value = "Notify.response({ev})", .value_type = "Notify.Response", .import = "import core.Notify", .doc = "the click on a notification or on one of its actions: on" },
+        // A paste that no text field takes (design 0010 3.5): files, a picture (as a file) or a
+        // text. The newest mounted one gets it (host/Paste.swift).
+        .{ .kind = "paste", .order = 15, .value = "Files.pasted({ev})", .value_type = "Files.Pasted", .import = "import core.Files", .doc = "a paste that no text field takes, of files, a picture or a text: on" },
+        // The files that Finder or the Dock opens with the app. The host keeps those that come
+        // before the first one mounted (host/Paste.swift).
+        .{ .kind = "open", .order = 16, .value = "Ctx.picked({ev})", .value_type = "{ files : List(Ctx.FileInfo), refused : U64 }", .import = "import core.Ctx", .doc = "the files opened from Finder or dropped on the Dock icon: on" },
     },
 }

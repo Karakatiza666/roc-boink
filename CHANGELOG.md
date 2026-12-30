@@ -10,6 +10,9 @@
 - `design` has `Rounded` and `Serif`, and `button`, `link` and `text-field` take it too.
 - `face={Packaged("Name")}` shows text in a font file of the app's `assets/fonts/`. The macOS platform links `CoreText`.
 - `design={MonospacedDigits}` on a `text-area` now makes only the digits monospaced, as it does on a `text`.
+### macOS: paste and open from Finder
+
+- New `<boink:paste on={|p| ...} />`: a paste that no text field takes, of files, a picture (as `Pasted picture.png`) or a text (`Files.Pasted`). New `<boink:open on={|got| ...} />`: the files that Finder or the Dock opens with the app, also those opened before it mounts. Both need `Grant.files` when the app has `grants`. Blitz, DVUI and mobile refuse both; the web refuses `<boink:open>`. Example: `examples/macos/paste_board`. [Files](site/content/boink/files.md).
 
 ### macOS: dialogs and sheets
 

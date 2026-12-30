@@ -88,7 +88,7 @@ init! = |_args, _ctx| { count: 0, over: False, last: "" }
 
 ## System events
 
-`<boink:title>`, `<boink:every>`, `<boink:media>` (`prefers-color-scheme` only), `<boink:effect>` and `<boink:persist>` work on macOS. `<boink:window>`, `<boink:frame>` and `<boink:leave>` do not. `<boink:port>` compiles, but nothing sends to it.
+`<boink:paste>` and `<boink:open>` give a paste that no text field takes, and the files opened from Finder ([files](/docs/boink/files)). `<boink:title>`, `<boink:every>`, `<boink:media>` (`prefers-color-scheme` only), `<boink:effect>` and `<boink:persist>` work on macOS. `<boink:window>`, `<boink:frame>` and `<boink:leave>` do not. `<boink:port>` compiles, but nothing sends to it.
 
 The app has the [standard menu bar](/docs/macos/menus). A template cannot add menus.
 

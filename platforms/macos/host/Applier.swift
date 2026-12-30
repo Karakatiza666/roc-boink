@@ -200,6 +200,12 @@ extension Host {
                 #endif
                 break
             }
+            if removeFileSub(Host.sourceKey(op.block, op.c)) {
+                #if BOINK_TEST
+                fakeClock?.subs -= 1
+                #endif
+                break
+            }
             if let i = clickSubs.firstIndex(of: Host.sourceKey(op.block, op.c)) {
                 clickSubs.remove(at: i)
                 #if BOINK_TEST
@@ -327,9 +333,8 @@ extension Host {
     // MARK: Structure
 
     /// An element that takes files stops the app at its mount when the app has grants without
-    /// `Grant.files`. `name` is the mirror's `ui-` name.
-    private func requireGrants(_ name: String) {
-        let element = String(name.dropFirst(3))
+    /// `Grant.files`. `element` is the schema's name.
+    func requireFilesGrant(_ element: String) {
         let refused = Array(element.utf8).withUnsafeBufferPointer { boink_engine_element_refused($0.baseAddress, $0.count) }
         if refused != 0 { fatal("<\(element)> needs Grant.files in the grants of the app") }
     }
@@ -348,7 +353,7 @@ extension Host {
             let n: Node
             switch p.kind {
             case UInt32(BOINK_PROTO_ELEMENT):
-                requireGrants(p.name)
+                requireFilesGrant(String(p.name.dropFirst(3)))
                 n = Node(.element(p.name))
                 n.defs = p.defs
                 n.attrs = p.statics
@@ -576,6 +581,13 @@ extension Host {
             // handler that sent the command (engine/nav.zig); the host has no source to start.
             // A lazy each's range handler (WN) is the same: the list fires it itself, with the
             // index its LAZY record gives (Lists.swift `report`).
+            #if BOINK_TEST
+            fakeClock?.subs += 1
+            #endif
+            return
+        }
+        if kind == "paste" || kind == "open" {
+            addFileSub(kind, Host.sourceKey(block, index))
             #if BOINK_TEST
             fakeClock?.subs += 1
             #endif
