@@ -141,12 +141,25 @@ pub fn addDev(a: std.mem.Allocator, src: []const u8, dev: []const u8, gen: bool,
 
 /// A hash of the type definitions of a module (top-level lines that start with an
 /// upper-case letter, with their indented lines): `Model` and the types it names.
-/// The same hash, the same codec verdict, so roc is not asked twice.
+/// The same hash, the same codec verdict, so roc is not asked twice. A value inside a type
+/// (`Yard :: [].{ .. }` holds a whole level) is left out, because it changes no codec.
 pub fn typesHash(h: *std.hash.Wyhash, src: []const u8) void {
     var in_type = false;
+    var value: ?usize = null; // the indentation of the value that the lines belong to
     var lines = std.mem.splitScalar(u8, src, '\n');
     while (lines.next()) |l| {
-        if (l.len > 0 and !std.ascii.isWhitespace(l[0])) in_type = std.ascii.isUpper(l[0]);
+        const text = std.mem.trimStart(u8, l, " \t");
+        if (text.len == 0) continue;
+        const indent = l.len - text.len;
+        if (indent == 0) in_type = std.ascii.isUpper(l[0]);
+        if (value) |v| if (indent > v) continue;
+        value = null;
+        var end: usize = 0;
+        while (end < text.len and isIdent(text[end])) end += 1;
+        if (end > 0 and std.mem.startsWith(u8, text[end..], " =") and !std.mem.startsWith(u8, text[end..], " ==")) {
+            value = indent;
+            continue;
+        }
         if (in_type) {
             h.update(l);
             h.update("\n");
@@ -271,6 +284,24 @@ test "defines finds a top-level name only" {
     try std.testing.expect(defines("x\nkeep = 1\n", "keep"));
     try std.testing.expect(defines("keep : Ctx.Keep(Model)\n", "keep"));
     try std.testing.expect(!defines("keeper = 1\n  keep = 2\n", "keep"));
+}
+
+test "typesHash: a value inside a type does not count, a type there does" {
+    const level = "Yard :: [].{\n\tKind := [Lamp, Crate({ hp : U32 })].{\n\t\tencoder_for : _\n\t}\n\n\tyard : Level(Kind)\n\tyard = {\n\t\tvar $p1 = Level.new({})\n\t\t$p1 = $p1.own(17, Thing.wall(1, 2, 3))\n\t}\n\n\tMore : U8\n}\n\nview = 1\n";
+    const same = [_][2][]const u8{ .{ "1, 2, 3", "1, 2, 4" }, .{ "own(17", "own(18" }, .{ "view = 1", "view = 2" }, .{ "\n\n\tyard :", "\n\n\n\tyard :" } };
+    const other = [_][2][]const u8{ .{ "hp : U32", "hp : U8" }, .{ "encoder_for : _", "parser_for : _" }, .{ "More : U8", "More : U16" }, .{ "yard : Level(Kind)", "yard : Level(More)" } };
+    for (same) |c| try std.testing.expectEqual(try hashWith(level, .{ "Yard", "Yard" }), try hashWith(level, c));
+    for (other) |c| try std.testing.expect(try hashWith(level, .{ "Yard", "Yard" }) != try hashWith(level, c));
+}
+
+/// The hash of `src` with the second text of `c` in place of the first.
+fn hashWith(src: []const u8, c: [2][]const u8) !u64 {
+    try std.testing.expect(std.mem.indexOf(u8, src, c[0]) != null);
+    const text = try std.mem.replaceOwned(u8, std.testing.allocator, src, c[0], c[1]);
+    defer std.testing.allocator.free(text);
+    var h = std.hash.Wyhash.init(0);
+    typesHash(&h, text);
+    return h.final();
 }
 
 test "verdict: errors in the added lines name the type" {

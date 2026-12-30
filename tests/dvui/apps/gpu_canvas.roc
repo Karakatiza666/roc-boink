@@ -14,13 +14,14 @@ import dvui.Dvui
 
 # A `<canvas gpu>` on the desktop (tests/dvui/gpu/run.sh): a button runs a kernel into the
 # surface and calls `frame!`. The DVUI GPU host draws the surface's texture in DVUI's pass,
-# under the canvas's shapes; the plain window host has no GPU and answers `Unsupported`.
-Model : { frames : U64, log : Str }
+# under the canvas's shapes. Escape takes the canvas away and brings it back. The plain window
+# host has no GPU and answers `Unsupported`.
+Model : { frames : U64, is_hidden : Bool, log : Str }
 
 main = App.{ init!, view }
 
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { frames: 0, log: "" }
+init! = |_args, _ctx| { frames: 0, is_hidden: False, log: "" }
 
 # Red by x, green by y, blue from the kernel.
 paint : Str -> Gpu.Kernel
@@ -88,10 +89,14 @@ view =
 			Dvui.column(
 				[Dvui.width(Fill), Dvui.height(Fill), Dvui.pad(8), Dvui.gap(6)],
 				[
-					Dvui.canvas(
-						[Dvui.id("pic"), Dvui.gpu("pic"), Dvui.width(Px(200)), Dvui.height(Px(100))],
-						|_| [Rect({ x: 10, y: 10, w: 40, h: 20, fill: Token(Primary) })],
+					Dvui.show(
+						|m| !m.is_hidden,
+						Dvui.canvas(
+							[Dvui.id("pic"), Dvui.gpu("pic"), Dvui.width(Px(200)), Dvui.height(Px(100))],
+							|_| [Rect({ x: 10, y: 10, w: 40, h: 20, fill: Token(Primary) })],
+						),
 					),
+					Dvui.shortcut([], Escape, |m| { ..m, is_hidden: !m.is_hidden }),
 					Dvui.row([Dvui.gap(6)], [button("paint", "0.0"), button("blue", "1.0")]),
 					Dvui.label([Dvui.id("log")], [Dvui.text_of(|m| m.log)]),
 				],

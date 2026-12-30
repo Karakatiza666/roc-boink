@@ -42,7 +42,8 @@
 //! (`n<handle>`, from the last frame). An event step waits until the loop is quiet (the
 //! frame asked for no other frame, no task runnable; with a frame subscription, two frames
 //! with no work but its ticks, no task runnable) and must make its node's widget
-//! dispatch the event. Implies `BOINK_CHECK=1`. Lines (the script language of
+//! dispatch the event. Implies `BOINK_CHECK=1`, unless `BOINK_CHECK=0` is set: the law renders
+//! the whole view in each turn, so a script that measures time runs without it. Lines (the script language of
 //! `script.zig` where they overlap; `# ` comments, "quoted" tokens, `@n` picks):
 //!
 //!     click SEL [@n]  toggle SEL [@n]  type SEL "text" [@n]  submit SEL [@n]
@@ -120,6 +121,7 @@ const checks = @import("checks.zig");
 const windows = @import("windows.zig");
 /// Slider points, file drops (batch 3B).
 const widgets = @import("widgets.zig");
+const picture = @import("picture.zig");
 /// The clipboard and the file choosers for tasks (batch 3C).
 const oshooks = @import("oshooks_sdl.zig");
 /// Window focus, appearance and quit subscriptions (widgets 3).
@@ -621,7 +623,7 @@ fn readOsMotion() void {
 }
 
 /// Widgets 3: the app is about to end (`reason`: `system`, `window`): every `on_quit`
-/// runs once (its write is applied; tasks it starts are canceled by the exit as any).
+/// runs once. Its write is applied; a task that it starts takes its first step in `tasks.shutdown`.
 fn quitSubs(reason: []const u8) void {
     if (st.quit_sent) return;
     st.quit_sent = true;
@@ -704,7 +706,7 @@ pub fn run(args_in: []const []const u8) u8 {
     }
     const video = chooseVideo();
     st = .{ .tree = Tree.init(gpa) catch oom() };
-    st.check = envOn("BOINK_CHECK") or input_path != null;
+    st.check = if (envStr("BOINK_CHECK") == null) input_path != null else envOn("BOINK_CHECK");
     st.log_dispatch = envOn("BOINK_LOG_DISPATCH");
     // Widgets 3: a scripted run is focused unless its `window_focus` says otherwise (the
     // dispatch log must not depend on where the desktop's focus is).
@@ -747,6 +749,7 @@ pub fn run(args_in: []const []const u8) u8 {
     if (comptime gpu_host) {
         Sdl.check = st.check;
         if (Sdl.startGpu(title, latency, &tasks.gpuBoot)) |code| return code;
+        if (Sdl.maxTextureSide()) |side| picture.max_side = @min(picture.max_side, side);
     }
     st.back = Sdl.initWindow(.{
         .io = st.threaded.io(),
@@ -1939,6 +1942,6 @@ const Input = struct {
     /// At the end of the run: the whole dispatch log and the result line.
     fn finish(in: *Input) void {
         say("dispatch log ({d} records):\n{s}", .{ in.events, in.all_log.items });
-        say("{s}: {d} events, law after every turn and handler; {d} action(s) retried (widget not visible yet)\n", .{ if (in.failed) "FAILED" else "passed", in.events, in.retries });
+        say("{s}: {d} events, {s}; {d} action(s) retried (widget not visible yet)\n", .{ if (in.failed) "FAILED" else "passed", in.events, if (st.check) "law after every turn and handler" else "no law (BOINK_CHECK=0)", in.retries });
     }
 };

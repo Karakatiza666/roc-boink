@@ -954,10 +954,29 @@ fn printReal(stream: stdio_mod.Stream, text: []const u8) void {
     s.print(stream, text) catch std.debug.print("{s}\n", .{text});
 }
 
-/// R17: cancel every task, run the loop until they have ended (at most 2 s: their
-/// defers apply), then flush standard output and error and stop the IO threads.
+/// Run turns until each task that exists now has taken its first step. A handler's `ctx.store!`
+/// is a task whose first step is the store, so the exit keeps it. Runnable tasks resume first in,
+/// first out, and each turn resumes at least one: the number of turns has a bound.
+fn beginAll() void {
+    const newest = serial;
+    while (hasUnbegun(newest)) realTurn(0);
+}
+
+/// Whether a task up to the serial number `newest` has not taken its first step.
+fn hasUnbegun(newest: u32) bool {
+    for (live.items) |i| {
+        if (i.serial > newest or i.canceled) continue;
+        const t = sched.get(i.id) orelse continue;
+        if (!t.has_stack) return true;
+    }
+    return false;
+}
+
+/// R17: every task takes its first step, then cancel every task, run the loop until they have
+/// ended (at most 2 s: their defers apply), then flush standard output and error and stop the IO threads.
 /// True when no task and no fiber stack is left.
 fn shutdownReal() bool {
+    beginAll();
     if (live.items.len > 0) note("exit: cancel {d} task(s)", .{live.items.len});
     for (live.items) |i| cancelTask(i, "exit");
     const until = roc.sched.now() + EXIT_NS;
@@ -2923,9 +2942,12 @@ fn gpuWaitReply(wait_ms: u64) u32 {
 /// The surface `name` is laid out at `w` x `h` device pixels (`what` 0, or 1 a new size), or it
 /// went (2). The walk calls it for a canvas with a `gpu` name; the spec host by `gpu-surface`.
 pub fn gpuSurface(name: []const u8, w: u32, h: u32, what: u32) void {
+    // `name` can be this one (`gpuFrameEnd`), so it stays until the end.
+    var known: ?[]const u8 = null;
+    defer if (known) |k| gpa.free(k);
     if (what == 2) {
         for (gpu_known.items, 0..) |k, n| if (std.mem.eql(u8, k.name, name)) {
-            gpa.free(k.name);
+            known = k.name;
             _ = gpu_known.swapRemove(n);
             break;
         };
@@ -2940,6 +2962,10 @@ pub fn gpuSurface(name: []const u8, w: u32, h: u32, what: u32) void {
             found = true;
         };
         if (!found) gpu_known.append(gpa, .{ .name = gpa.dupe(u8, name) catch oom(), .w = w, .h = h }) catch oom();
+        // An idle loop drew its last frame in the old size.
+        if (gameSurface()) |mine| if (std.mem.eql(u8, mine, name) and !gpuMutant("dvui-frame-size-ignored")) {
+            game.idle_epoch = null;
+        };
     }
     // No service yet: `gpuService` sends the known surfaces when it starts.
     if (comptime gpu_none) return;

@@ -128,7 +128,7 @@ pub fn labelsChanged() void {
 /// system took it, and the loop stops until the next one.
 pub fn surface(name: []const u8, w: u32, h: u32, what: u32) void {
     if (!m.needs_surface or !std.mem.eql(u8, name, surface_name)) return;
-    m.surface = if (what == 2 or (what == 0 and (w == 0 or h == 0))) null else .{ .width = w, .height = h };
+    m.sized(if (what == 2 or (what == 0 and (w == 0 or h == 0))) null else .{ .width = w, .height = h });
 }
 
 fn wrote() void {

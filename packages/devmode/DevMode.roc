@@ -8,4 +8,13 @@ DevMode :: [].{
 	## its first state, and `changed!` gets the paths of each change.
 	watch_assets! : Io(s), Str, (Io(s) => st), (Io(s), List(Str), st => st) => {}
 	watch_assets! = |_, _, _, _| {}
+
+	## `f!({})` in `boink dev` only.
+	run! : ({} => {}) => {}
+	run! = |_| {}
+
+	## `make({})` in `boink dev`, and `Off` in a release build, which then leaves the code of
+	## `make` out.
+	only : ({} -> a) -> [Off, On(a)]
+	only = |_| Off
 }

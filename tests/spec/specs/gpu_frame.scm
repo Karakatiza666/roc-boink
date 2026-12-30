@@ -103,12 +103,18 @@
     (advance 100)
     (click (css "#show"))
     (expect-text (css "#shown") "v18 a6 40x20 gap 96:")
+    ; a new size of the surface is one more turn too; the turn before it is of the click
+    (advance 100)
+    (only dvui (host gpu-surface pic 60 30))
+    (advance 100)
+    (click (css "#show"))
+    (expect-text (css "#shown") "v20 a6 60x30 gap 96:")
     ; the surface goes: no turn
     (click (css "#idle"))
     (only dvui (host gpu-surface pic gone))
     (advance 100)
     (click (css "#show"))
-    (expect-text (css "#shown") "v18 a6 40x20 gap 96:")
+    (expect-text (css "#shown") "v20 a6 60x30 gap 96:")
     ; kinds 136 and 137 from a task
     (click (css "#submit"))
     (until 20000 (expect-text (css "#done") "ready | submit 7=42@0; bindings 8 or more"))

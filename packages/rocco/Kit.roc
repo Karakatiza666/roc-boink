@@ -192,6 +192,7 @@ Kit(w, a, ev, c) := {
 		contexts ?: Mapper(a), Controls -> Mapper(a),
 		room ?: { models : U64, voices : U64 },
 		stream ?: { cells : Cells.Config, zone : w -> Zone, seed ?: w -> U64, from : Kit.CellSource(Kit(w, a, ev, c)), ground ?: Kit.GroundPart(Kit(w, a, ev, c)) },
+		live ?: [Off, On(Kit.LivePart(w, a, ev, c))],
 	}
 
 	# The compiler leaves code out only when the functions of a missing field are all that call it.
@@ -302,6 +303,31 @@ Kit(w, a, ev, c) := {
 	## character has a picture, such as the ink "tiny" of `Book.tiny`.
 	debug : Debug.Spec(w), Book.InkId -> Kit.DebugPart(w, a, ev, c)
 	debug = |tools, ink| { tools, ink, new: Debug.new, turn: debug_turn, lines: Debug.lines, paint: Draw.paint, text: Debug.paint }
+
+	## How a game goes on after a change while `boink dev` runs. Make it with `Live.level` of the
+	## package `live`. `save` and `load` take the game over a new build (`Kit.keep`). `take` puts
+	## a new level into the game that runs: the file `data` of `assets/` has it, and an empty file
+	## means that the level of the build is the newest.
+	LivePart(w, a, ev, c) : {
+		data : Str,
+		save : Game.State(w, Actions(a), ev, c) -> List(U8),
+		load : Game.State(w, Actions(a), ev, c), List(U8) -> Try(Game.State(w, Actions(a), ev, c), Str),
+		take : Game.State(w, Actions(a), ev, c), List(U8) -> Try(Game.State(w, Actions(a), ev, c), Str),
+	}
+
+	## The field `keep` of `App`: `boink dev` builds a change, and the game goes on from where it
+	## was. It needs `live` in the spec. The other parts of the model start as new. Give it a name
+	## of its own with a type, as `loop`, and a release build has no byte of it:
+	##
+	##     keep : Ctx.Keep(Model)
+	##     keep = Kit.keep(spec, kit)
+	keep : Kit.Spec(w, a, ev, c), Lens(m, Kit(w, a, ev, c)) -> Ctx.Keep(m)
+	keep = |spec, lens|
+		# With this branch a release build has no code of `keep_of`.
+		match DevMode.only(|{}| keep_of(spec, lens)) {
+			On(made) => made
+			Off => { save: |_| Err(""), load: |_, _| Err("") }
+		}
 
 	## The code for a game with no GPU. Such a game steps as with a GPU and draws nothing, so its
 	## state is the same. It loads no models, packs, texts or audio, and `fault` says why.
@@ -456,9 +482,18 @@ Kit(w, a, ev, c) := {
 	load! = |io, spec|
 		match first_load!(io, spec) {
 			Ok(loaded) => {
+				# The first step sees the newest level.
+				match spec.?live {
+					Ok(On(part)) => DevMode.run!(|{}| take_level!(io, spec, part))
+					_ => {}
+				}
 				io.write!(|k| { ..k, status: Ready })
 				match (spec.?packs, loaded) {
 					(Ok(part), Drawn) => (part.later!)(io)
+					_ => {}
+				}
+				match spec.?live {
+					Ok(On(part)) => watch_level!(io, spec, part)
 					_ => {}
 				}
 				Ok({})
@@ -1077,6 +1112,90 @@ kept_packs = |why| "the new assets do not fit, the old ones stay: ${why}"
 
 reload_key : Str
 reload_key = "rocco.Kit.reload"
+
+# In `boink dev`: take the level of the file `part.data` after each change. A level that does not fit
+# leaves the game as it is, and `fault` tells why.
+watch_level! : Io(Kit(w, a, ev, c)), Kit.Spec(w, a, ev, c), Kit.LivePart(w, a, ev, c) => {}
+watch_level! = |io, spec, part|
+	DevMode.watch_assets!(
+		io,
+		level_key,
+		|_| {},
+		|own, paths, _| if (paths.contains(part.data)) take_level!(own, spec, part) else {},
+	)
+
+take_level! : Io(Kit(w, a, ev, c)), Kit.Spec(w, a, ev, c), Kit.LivePart(w, a, ev, c) => {}
+take_level! = |io, spec, part|
+	match RoccoAssets.file!(io, part.data) {
+		Ok([]) => {}
+		Ok(bytes) =>
+			io.write!(
+				|k|
+					match Kit.reload(k, spec, |game| (part.take)(game, bytes)) {
+						Ok(next) => if (k.fault.starts_with(old_level)) { ..next, fault: "" } else next
+						Err(why) => { ..k, fault: "${old_level}${why}" }
+					},
+			)
+		Err(why) => io.write!(|k| { ..k, fault: why })
+	}
+
+old_level : Str
+old_level = "the new level does not fit, the old one stays: "
+
+level_key : Str
+level_key = "rocco.Kit.level"
+
+keep_of : Kit.Spec(w, a, ev, c), Lens(m, Kit(w, a, ev, c)) -> Ctx.Keep(m)
+keep_of = |spec, lens| {
+	rest = without_lists(spec)
+	{
+		save: |m| {
+			k = lens.read(m)
+			match rest.?live {
+				Ok(On(part)) if Game.tick(k.game) > 0 => Ok(hex((part.save)(k.game)))
+				Ok(On(_)) => Err("the game has not started")
+				_ => Err(no_live)
+			}
+		},
+		load: |text, fresh|
+			match (rest.?live, rest.?open!) {
+				(Ok(On(_)), Ok(_)) => Err("`open!` makes the world of this game, so it starts again")
+				(Ok(On(part)), _) => {
+					bytes = of_hex(text) ? |_| "the text is damaged"
+					k = Kit.reload(lens.read(fresh), rest, |game| (part.load)(game, bytes))?
+					Ok(lens.put(fresh, k))
+				}
+				_ => Err(no_live)
+			},
+	}
+}
+
+no_live : Str
+no_live = "the spec of the Kit has no `live`"
+
+hex : List(U8) -> Str
+hex = |bytes| {
+	digits = "0123456789abcdef".to_utf8()
+	digit = |n| digits.get(n.to_u64()) ?? '0'
+	Str.from_utf8_lossy(bytes.fold(List.with_capacity(2 * bytes.len()), |out, b| out.append(digit(b // 16)).append(digit(b % 16))))
+}
+
+of_hex : Str -> Try(List(U8), [NotHex])
+of_hex = |text| {
+	digits = text.to_utf8()
+	value = |at|
+		match digits.get(at) {
+			Ok(b) if b >= '0' and b <= '9' => Ok(b - '0')
+			Ok(b) if b >= 'a' and b <= 'f' => Ok(b - 'a' + 10)
+			_ => Err(NotHex)
+		}
+	bytes_from : List(U8), U64 -> Try(List(U8), [NotHex])
+	bytes_from = |out, at| if (at >= digits.len()) Ok(out) else bytes_from(out.append(value(at)? * 16 + value(at + 1)?), at + 2)
+	bytes_from(List.with_capacity(digits.len() // 2), 0)
+}
+
+expect of_hex(hex([0, 9, 10, 255])) == Ok([0, 9, 10, 255]) and hex([0, 171]) == "00ab"
+expect of_hex("abc") == Err(NotHex) and of_hex("0G") == Err(NotHex)
 
 jobs_key : Str
 jobs_key = "rocco.Kit.jobs"

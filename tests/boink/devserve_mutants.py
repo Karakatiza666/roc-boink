@@ -28,7 +28,8 @@ muts = [
     ("hello-state: hello sends build 0", 'const hello = try event(s.gpa, "hello", s.state);', 'const hello = try event(s.gpa, "hello", State{ .@"error" = s.state.@"error", .specs = s.state.specs, .nokeep = s.state.nokeep });'),
     ("reload-clears: a reload keeps the old error", "                s.state.nokeep = nokeep;\n                s.clearError();\n", "                s.state.nokeep = nokeep;\n"),
     ("reload-specs: a reload of the same build loses its markup", "if (s.state.build != r.build) s.clearSpecs();", "s.clearSpecs();"),
-    ("assets: the assets of plugins are not found", "for ([_][]const u8{ x.s.opts.www, x.s.opts.out }) |beside|", "for ([_][]const u8{x.s.opts.www}) |beside|"),
+    ("assets: the assets of plugins are not found", '".", stage_dir, try', '".", try'),
+    ("live: a value with no build is not found", ", try livem.liveDir(x.a, stage_dir) })", " })"),
     ("addon-parts: the wasm files of an add-on are not found", "for (sitem.addon_parts) |part| if (eql(name, part))", "for (sitem.addon_parts) |part| if (eql(name, part) and name.len == 0)"),
     ("range: a range gets the whole file", "part = parseRange(r, size);", "part = if (r.len == 0) parseRange(r, size) else .whole;"),
 ]
@@ -56,6 +57,8 @@ def main():
     os.makedirs(d)
     with open(os.path.join(d, "site.zig"), "w", encoding="utf-8") as h:
         h.writelines(names)
+    for name in ("live.zig", "text.zig"):
+        shutil.copy(os.path.join("zig/boink/src", name), d)
     ok, out = run(zig, d, src)
     if not ok:
         print("the unit tests fail with no mutant:\n" + out[-3000:])

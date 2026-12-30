@@ -34,8 +34,9 @@ pub const Result = struct {
     /// The mean of the worst three bands. A treble that is missing shows here.
     band: f64,
 
-    /// One number from the three. It puts the ten pairs of the conformance test of ViSQOL in the order of their
-    /// scores there: 0.2 to 0.5 for a score of 4.7, 0.8 for 4.5, 1.0 to 1.3 for 4.3, 2.5 for 2.4 and 6 for 1.4.
+    /// One number from the three. It puts nine of the ten pairs of the conformance test of ViSQOL in the order of their
+    /// scores there: 0 to 0.3 for a score of 4.7, 0.9 for 4.4, 1.2 for 4.2, 2.1 for 2.4 and 6.4 for 1.4. The glockenspiel
+    /// without its highest treble has 2.1 and a score of 4.3: that loss counts more here.
     pub fn total(r: Result) f64 {
         return @max(r.mean, r.worst / 2, r.band / 2.5);
     }
@@ -79,12 +80,14 @@ fn withWindow(gpa: Allocator, source: []const i16, decoded: []const i16, channel
             w.levels(decoded, channels, c, at, &b);
             var hidden: [max_bands]f64 = undefined;
             const n = w.bands;
-            for (hidden[0..n], w.quiet[0..n], after[0..n]) |*h, q, t| h.* = @max(q, t);
-            for (0..n) |k| hidden[k] = @max(hidden[k], a[k] - hidden_db);
+            for (hidden[0..n], after[0..n], a[0..n]) |*h, t, x| h.* = @max(t, x - hidden_db);
             for (1..n) |k| hidden[k] = @max(hidden[k], hidden[k - 1] - up_db);
             for (1..n) |k| hidden[n - 1 - k] = @max(hidden[n - 1 - k], hidden[n - k] - down_db);
             const decay = after_db_ms * 1000 * @as(f64, @floatFromInt(hop)) / rate_f;
             for (after[0..n], hidden[0..n]) |*t, h| t.* = h - decay;
+            // Only a sound hides its neighbours, and the threshold of hearing does not. It is so high at 20 kHz that it would hide
+            // the treble below.
+            for (hidden[0..n], w.quiet[0..n]) |*h, q| h.* = @max(h.*, q);
             var sum: f64 = 0;
             var heard: f64 = 0;
             for (0..n) |k| {

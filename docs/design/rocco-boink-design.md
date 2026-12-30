@@ -718,16 +718,27 @@ Decision: an app that does not use an API carries no code of its host part. The 
 
 ### 4.3 Hosts
 
-| Host | Games | Notes |
-| --- | --- | --- |
-| Web (WebGPU) | yes | records tapes |
-| Blitz (Linux, macOS, Windows) | yes | no `GpuDevice` without an adapter: `NoGpu` |
-| DVUI (Linux, macOS, Windows) | yes | a window app of `boink build` or `boink dev` |
-| macOS | yes | a Mac virtual machine ran `dots` and `cove` in CI |
-| iOS | yes | tried in the simulator only |
-| Android | yes | verified on a phone |
+| Host | GPU | Games | Not possible on this host |
+| --- | --- | --- | --- |
+| Web | WebGPU | run, record and replay tapes | a browser with no WebGPU gives `Unsupported` |
+| Blitz (Linux, macOS, Windows) | the device of the window | run, replay tapes | recording a tape, picked files (an upload request of a file fails), changed assets in `boink dev` |
+| DVUI (Linux, macOS, Windows) | a window app of `boink build` or `boink dev`, or a `--headless` tool | run, replay tapes | recording a tape, `TextRaster` on macOS and Windows |
+| macOS | Metal, with `libboink_gpu` | run, replay tapes | recording a tape, changed assets in `boink dev` |
+| iOS | Metal, linked into the app | run, replay tapes | recording a tape, the rotation sensor, hover, the wheel, pointer lock, key labels, focus moves to text fields and pickers, `boink dev --host=ios` passes no assets |
+| Android | Vulkan, linked into the app | run, replay tapes | recording a tape, `boink dev` passes no assets to `apk.sh` |
 
-A host with a GPU thread skips a refresh while two command lists wait, so that a slow GPU does not add input lag.
+| Host | Verified on | Not verified |
+| --- | --- | --- |
+| Web | Chromium with SwiftShader and with an AMD GPU, Chrome on a Pixel 8 Pro. Opus sounds in Chromium, Firefox and WebKit | Safari, Firefox for Android, a real gamepad, sound by ear |
+| Blitz | Linux with no window, on SwiftShader | a window on a screen, macOS, Windows, a real gamepad, sound by ear |
+| DVUI | Linux under Xvfb and with no window, the device sound measured | a window on a real screen, macOS and Windows as game hosts, a real gamepad or touch screen, sound by ear |
+| macOS | macOS 15 and 26 in virtual machines of CI, with `dots` and `cove` | a real GPU, more than 60 frames a second, a real gamepad, pointer lock in a game, sound by ear |
+| iOS | the simulator of CI, with a test game | any iPhone: fingers, gamepads, haptics, keyboard, 120 Hz, a phone call, memory limits, indirect draws. `dots` and `cove` have not run |
+| Android | a Pixel 8 Pro with `dots` and `cove`, at 60 and 120 frames a second | a phone call, split screen, the screen lock, a gamepad, other devices, sound by ear |
+
+A host with a GPU thread (macOS, iOS, Android) skips a refresh while two command lists wait, so that a slow GPU does not add input lag. macOS, iOS and Android report the fact `touch-first` or `pointer-lock` to core `Facts`, and a game on a phone starts with touch controls.
+
+The GPU, media, pack, audio and Opus code are separate libraries (`libboink_gpu`, `libboink_media`, `libboink_packs`, `libboink_audio`, `libboink_opus`). An app gets only the libraries that it uses.
 
 ### 4.4 Level files and editors
 

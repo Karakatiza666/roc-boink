@@ -31,14 +31,16 @@ import Io
 ## ## Play
 ##
 ## The spec hosts play a tape (`host tape play` on the web, `BOINK_TAPE` elsewhere). They say which turn
-## differs first, and whether the build of the game or an asset is not that of the recording. `fold`
-## here gives the turns to a test that has no host.
+## differs first, and whether an asset is not that of the recording. The web refuses a tape that
+## another build of the game recorded on the web. `fold` here gives the turns to a test that has no
+## host.
 ##
 ## ## The layout
 ##
 ## `v` is an unsigned LEB128 number of at most 10 bytes, `str` a `v` byte count and the bytes in UTF-8.
-## The head: "tape", the word 2 (the contract), `str` host, `str` code (the hash of the program,
-## compared on the same host only), `v` holds (1 keys, 2 texts, 4 answers), `str` flags of the page.
+## The head: "tape", the word 2 (the contract), `str` host, `str` code (the build of the
+## program, compared on the same host only: "app:" and the hash of the wasm of the game), `v` holds
+## (1 keys, 2 texts, 4 answers), `str` flags of the page.
 ## Then records, each with a first byte:
 ##
 ## | Byte | Record | Then |

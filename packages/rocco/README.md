@@ -55,11 +55,32 @@ A part of `Kit` that a game can do without is a field of the spec, and the field
 | `ground: Kit.ground(conf)` in `stream` | draws the cells as land (`terrain`), with `s.terrain()` in `show`. `s.height_at(x, z)` gives the height of the ground, `Pending` where it is not loaded, and `Empty` outside the world | `s.terrain()` stops the game with a message |
 | `font_files: Book.file_sheet` | has fonts from files | such a font gives `Failed` with the line to add |
 | `debug: Kit.debug(tools, ink)` | has the panel of the package `debug`: the counters of a turn, numbers of the world, knobs, the phase that allocates. `k.with_panel(Debug.toggle)` opens it, and `show` asks `s.debugs(0)` whether to draw the first group | no panel. `s.debugs` is False |
+| `live: Live.level({ .. })` | goes on after a change of its level or its code in `boink dev`, see below | the game starts again after each build |
 | `no_gpu: Kit.run_without_gpu` | also runs with no GPU, for tests and servers: it steps as with a GPU, draws nothing and loads no models, packs, texts or audio. `fault` says why | `Failed` |
 
-In `boink dev`, a game with `packs` loads a changed pack in place, and the game goes on (packages/devmode: a release build has no byte of this). On the web, the page loads again when the game cannot take a change in place: a change of the images of a pack (those that `words` takes are on the pages of the book), or of a skeleton or a socket. A line of `boink dev` names the pack and the reason. It also loads again when a change makes a build, such as a new or a removed name. A desktop app starts again in the same cases. The model is kept when `boink dev` can keep it; a game with `Kit` has no codec for that, so it starts again. The files of `assets/` that are not in a pack are for the app to watch (`Asset.changed!`).
+In `boink dev`, a game with `packs` loads a changed pack in place, and the game goes on (packages/devmode: a release build has no byte of this). On the web, the page loads again when the game cannot take a change in place: a change of the images of a pack (those that `words` takes are on the pages of the book), or of a skeleton or a socket. A line of `boink dev` names the pack and the reason. It also loads again when a change makes a build, such as a new or a removed name. A desktop app starts again in the same cases. After a build the game starts again, or goes on with `live`. The files of `assets/` that are not in a pack are for the app to watch (`Asset.changed!`).
 
 The parts that each turn writes (the input, the sounds, the rumble, the picture, the models and the cells) are together in one place, `Held`, which a turn does not allocate again. So they add nothing to the bytes of a turn, whether a game uses them or not. A game reads `k.pads_lost()` and `k.installed()` from them, and changes the input with `Kit.input`.
+
+### A game that goes on while you change it
+
+`Live.level` of the package [`live`](../live/Live.roc) names what of the world goes on, as the sections of a save do. A release build has no byte of it. [tests/live/yard](../../tests/live/yard/Place.roc) is a whole game. It needs these parts:
+
+| Part | Why |
+| --- | --- |
+| `live: Live.level({ data: "Yard.rows", .. })` in the spec | the level of `Yard.rocl` and the state of the game |
+| `keep = Kit.keep(spec, kit)`, with the type `Ctx.Keep(Model)`, in `App.{ .. }` | the game goes on after a build. If the state does not fit the new types, the game starts again, and the console says why |
+| the level in the world (`w.level`), and `Yard.built` at one place of the app | the running game can take another level |
+| `is_eq : _`, `encoder_for : _` and `parser_for : _` in the kind of the level | the rows go to the game as bytes |
+
+| Change | In the running game |
+| --- | --- |
+| a value in `Yard.rocl`, on the web | no build. The new walls are there, and each thing that did not change goes on from its state. A thing whose own place, kind, body or look changed enters again |
+| a value in `Yard.rocl`, on the desktop | a build, then the same |
+| a type in `Yard.rocl`, or code | a build. The game goes on |
+| a second use of `Yard.built`, or a use of another value of `Yard` | each change of a value is a build, because this code has the old value. A line of `boink dev` says so |
+
+A game with `open!` starts again after a build, because `open!` makes its world. Without a build it goes on.
 
 ### Keys that the player changes
 

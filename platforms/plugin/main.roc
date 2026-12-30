@@ -12,10 +12,10 @@ platform ""
 		"roc_plugin_main": main_for_host!,
 	}
 	hosted {
-		"roc_read_line": Host.read_line!,
-		"roc_write_line": Host.write_line!,
 		"roc_read_bytes": Host.read_bytes!,
+		"roc_read_line": Host.read_line!,
 		"roc_write_bytes": Host.write_bytes!,
+		"roc_write_line": Host.write_line!,
 	}
 	targets: {
 		inputs_dir: "targets/",
@@ -214,25 +214,23 @@ configure = |line| {
 							match start(env) {
 								Ok(s) => {
 									$started = $started.append(s)
-									$infos = $infos.append(
-										{
-											name: s.name,
-											version: s.version,
-											kind: "roc",
-											claims: s.config.claims,
-											virtual: s.config.virtual,
-											folders: s.config.?folders ?? [],
-											sources: match s.config.?sources {
-												Ok(x) => { folders: x.folders, extensions: x.extensions, split: split_text(x.split) }
-												Err(_) => other_info.sources
-											},
-											tools: s.config.?tools ?? [],
-											hooks: s.hooks,
-											path: "",
-											sha256: "",
-											options: "",
+									$infos = $infos.append({
+										name: s.name,
+										version: s.version,
+										kind: "roc",
+										claims: s.config.claims,
+										virtual: s.config.virtual,
+										folders: s.config.?folders ?? [],
+										sources: match s.config.?sources {
+											Ok(x) => { folders: x.folders, extensions: x.extensions, split: split_text(x.split) }
+											Err(_) => other_info.sources
 										},
-									)
+										tools: s.config.?tools ?? [],
+										hooks: s.hooks,
+										path: "",
+										sha256: "",
+										options: "",
+									})
 								}
 								Err(text) => {
 									$error = Encoding.Json.to_str({ ok: Bool.False, plugin: name, error: text })
@@ -416,16 +414,14 @@ emitted : Try(Emitted, List(Diag)) -> WithBytes
 emitted = |got|
 	match got {
 		Ok(out) => {
-			line: Encoding.Json.to_str(
-				{
-					ok: Bool.True,
-					files: out.files.map(|f| f.path),
-					modules: out.modules,
-					facts: out.?facts ?? "",
-					diags: diag_infos(out.?diags ?? []),
-					blobs: out.files.map(|f| f.bytes.len()),
-				},
-			),
+			line: Encoding.Json.to_str({
+				ok: Bool.True,
+				files: out.files.map(|f| f.path),
+				modules: out.modules,
+				facts: out.?facts ?? "",
+				diags: diag_infos(out.?diags ?? []),
+				blobs: out.files.map(|f| f.bytes.len()),
+			}),
 			blobs: out.files.map(|f| f.bytes),
 		}
 		Err(diags) => without_bytes(refused(diags))
@@ -475,11 +471,11 @@ reply = |file, got|
 				lines,
 				|acc, x| "${acc}a ${x.out_line.to_str()} ${x.out_col.to_str()} ${x.src_line.to_str()} ${x.src_col.to_str()}\n",
 			)
-			Encoding.Json.to_str({ ok: Bool.True, kind, text: out.text, runs, deps: out.deps, diags: diag_infos(out.?diags ?? []) })
+			Encoding.Json.to_str({ ok: Bool.True, kind, text: out.text, runs, deps: out.deps, diags: diag_infos(out.?diags ?? []), data: out.?data ?? { name: "", file: "", program: "", key: "" } })
 		}
 		Err(diags) => refused(diags)
 	}
 
-expect reply("P.up", Ok({ kind: Boink, text: "<p>A</p>", runs: [{ out_line: 1, out_col: 4, src_line: 1, src_col: 1, len: 1 }], anchors: [{ out_line: 1, out_col: 1, src_line: 1, src_col: 1 }], deps: ["a.txt"] })) == "{\"deps\":[\"a.txt\"],\"diags\":[],\"kind\":\"boink\",\"ok\":true,\"runs\":\"# source P.up\\n1 4 1 1 1\\na 1 1 1 1\\n\",\"text\":\"<p>A</p>\"}"
+expect reply("P.up", Ok({ kind: Boink, text: "<p>A</p>", runs: [{ out_line: 1, out_col: 4, src_line: 1, src_col: 1, len: 1 }], anchors: [{ out_line: 1, out_col: 1, src_line: 1, src_col: 1 }], deps: ["a.txt"] })) == "{\"data\":{\"file\":\"\",\"key\":\"\",\"name\":\"\",\"program\":\"\"},\"deps\":[\"a.txt\"],\"diags\":[],\"kind\":\"boink\",\"ok\":true,\"runs\":\"# source P.up\\n1 4 1 1 1\\na 1 1 1 1\\n\",\"text\":\"<p>A</p>\"}"
 expect reply("P.up", Err([{ line: 2, col: 3, title: "EMPTY", text: "x" }])) == "{\"diags\":[{\"col\":3,\"file\":\"\",\"line\":2,\"severity\":\"error\",\"text\":\"x\",\"title\":\"EMPTY\"}],\"ok\":false}"
 expect refused([{ line: 1, col: 1, title: "T", text: "x", severity: Warning, file: "a/b.txt" }]) == "{\"diags\":[{\"col\":1,\"file\":\"a/b.txt\",\"line\":1,\"severity\":\"warning\",\"text\":\"x\",\"title\":\"T\"}],\"ok\":false}"

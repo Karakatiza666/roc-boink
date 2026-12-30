@@ -15,40 +15,45 @@ import Style
 ## Props chain: `Dvui.pad(16).gap(8).bg(Token(Surface))` is one prop, and so is
 ## `Prop.all([..])`. A prop value is not shared across widget kinds (a
 ## non-function value cannot be polymorphic): share a `Style` instead.
-Prop(s, w) := List(Attr(s)).{
+## `of` holds no value. It is here because a type parameter that its type does not use can crash
+## `--opt=speed` (roc-lang/roc#14731).
+Prop(s, w) := { items : List(Attr(s)), of : [Any, One(w)] }.{
+
+	wrap : List(Attr(s)) -> Prop(s, w)
+	wrap = |items| Prop.({ items, of: Any })
 
 	## The core attributes (what the widget function puts in its node).
 	attrs : Prop(s, w) -> List(Attr(s))
-	attrs = |Prop.(l)| l
+	attrs = |Prop.(p)| p.items
 
 	## No attributes.
 	none : {} -> Prop(s, w)
-	none = |{}| Prop.([])
+	none = |{}| Prop.wrap([])
 
 	one : Attr(s) -> Prop(s, w)
-	one = |a| Prop.([a])
+	one = |a| Prop.wrap([a])
 
 	many : List(Attr(s)) -> Prop(s, w)
-	many = |l| Prop.(l)
+	many = |l| Prop.wrap(l)
 
 	static : Str, Str -> Prop(s, w)
-	static = |n, v| Prop.([Static(n, v)])
+	static = |n, v| Prop.wrap([Static(n, v)])
 
 	## Several props as one (a reusable group): `Prop.all([Dvui.pad(8), Dvui.radius(4)])`.
 	all : List(Prop(s, w)) -> Prop(s, w)
-	all = |ps| Prop.(ps.join_map(|p| p.attrs()))
+	all = |ps| Prop.wrap(ps.join_map(|p| p.attrs()))
 
 	## Both props, in order (also the `+` operator).
 	plus : Prop(s, w), Prop(s, w) -> Prop(s, w)
-	plus = |Prop.(a), Prop.(b)| Prop.(a.concat(b))
+	plus = |a, b| Prop.wrap(a.attrs().concat(b.attrs()))
 
 	## A style's props, static (`Dvui.style`).
 	of_style : Style -> Prop(s, w)
-	of_style = |st| Prop.(st.to_wire().map(|(n, v)| Static(n, v)))
+	of_style = |st| Prop.wrap(st.to_wire().map(|(n, v)| Static(n, v)))
 
 	## A status function's props, sampled once when the view is built (`Dvui.styled`).
 	of_styled : (Style.Status -> Style) -> Prop(s, w)
-	of_styled = |f| Prop.(Style.sampled(f).map(|(n, v)| Static(n, v)))
+	of_styled = |f| Prop.wrap(Style.sampled(f).map(|(n, v)| Static(n, v)))
 
 	# ---- write hints (core `Attr.keeps_items` on each handler) ----
 
@@ -56,7 +61,7 @@ Prop(s, w) := List(Attr(s)).{
 	## removes or moves items): kept items are not compared or refreshed (mode
 	## bit 4). `Dvui.on_submit(|_, m| add(m)).keeps_items()`.
 	keeps_items : Prop(s, w) -> Prop(s, w)
-	keeps_items = |Prop.(l)| Prop.(l.map(|a| a.keeps_items()))
+	keeps_items = |p| Prop.wrap(p.attrs().map(|a| a.keeps_items()))
 
 	## The places a handler writes, as labels (core `Attr.writes`, docs/BOINK_WRITES.md
 	## 3.1): paths of the model split by a space, relative to the `Dvui.scope` around
@@ -66,7 +71,7 @@ Prop(s, w) := List(Attr(s)).{
 	## that the write changed but the labels missed. No `=` labels: the DVUI host has
 	## no edit reports.
 	writes : Prop(s, w), Str -> Prop(s, w)
-	writes = |Prop.(l), labels| Prop.(l.map(|a| a.writes(labels)))
+	writes = |p, labels| Prop.wrap(p.attrs().map(|a| a.writes(labels)))
 
 	# ---- chainable props: each is also a `Dvui` function of the same name ----
 

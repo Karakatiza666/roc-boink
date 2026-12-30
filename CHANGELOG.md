@@ -8,7 +8,11 @@ Games of [rocconstein](https://github.com/Karakatiza666/rocconstein) on Boink.
 - `rocco`: `Kit.rebind` changes the keys of the player, and `Kit.keys`, `listening` and `heard` serve a form for it. `Kit.debug` is a panel with the allocations of each phase, probes and knobs. `Kit.run_without_gpu` steps a game with no GPU. `told` gets the texts of the page (`Frame.tell!`), so a tape starts from the menu. `Show.labels` draws names over heads.
 - `rocco`: a game starts with the small levels of its textures, its loads run side by side, and the large levels follow while it runs. A large level that fails is tried again. `RoccoWorker.close!` stops a physics service.
 - A web page of a game preloads the add-ons of its load and the index of its asset packs.
+- `rocco`: `RoccoAssets.To` has an optional `open!`, for a tool that loads the packs of another app.
 - Level files: the package `rocl` reads a `.rocl` file, with an edit that reads only the items that it changes, and makes its Roc module. The plugin `plugins/rocl` does this in a build.
+- `boink dev` on the web: a game with `live` in its `Kit.Spec` goes on when you change its `.rocl` level. A changed value goes to the running game with no build, and only the things whose rows changed start again. With `keep = Kit.keep(spec, kit)` the game also goes on after a build. The package `live` compares the rows. A release build has no code of it.
+- A crash of an item in a prefab of another `.rocl` file is told at that file.
+- `boink`: when roc crashes in a build, boink runs it again without its cache, then with one job (roc-lang/roc #14541). `boink dev` counts these repeats in its log.
 - The program `rocl` for level files: `rocl check` (also `--json`), `tree`, `diff` by items and their owners, `fmt`, and `eval` for the rows of a level as bytes of the package `save`. It warns of a `turn` before the `at` of a placed prefab. Install it with `roc install rocl URL`.
 - `core.Controls` holds numbers only, and has the gamepads, touches, wheel, key labels and focus of menus. `core` has `Asset`, `Audio`, `Saves`, `TextRaster` and `Facts` on the web, DVUI, Blitz and macOS, and a game loop runs on macOS as on the other hosts.
 - Tapes: `core.Tape` records the frame loop of a web page from its first frame, with the calls of its tasks and the texts of the page. A native program, DVUI, Blitz, macOS, iOS and Android play a tape.
@@ -18,6 +22,12 @@ Games of [rocconstein](https://github.com/Karakatiza666/rocconstein) on Boink.
 
 ### Fixed
 
+- DVUI: a `ctx.store!` in the handler of `<boink:window event="quit">`, or in a click just before the window closes, was often lost, because the exit canceled it before it began. The exit now lets each task begin first, so the value is kept.
+- Plugins: with an absolute path of the plugin platform in `Build.roc`, boink looked for its host at a wrong path and told you to build it. roc's message is now shown: a platform needs a relative path or a URL.
+- DVUI: a label with `padding` and wrapped text could lose its last line, because its height was that of the text in the whole box and not in the box without the padding.
+- DVUI: a BMP with its top row first, or any picture with a side below 0 in its header, stopped the app, and a file of 76 bytes that claimed 480 million pixels took over a minute and 5 GB. On a GPU host, a picture larger than a texture of the GPU, often 8192 or 16384 pixels, made the whole window blank. A BMP with its top row first is now drawn. A picture that cannot be drawn leaves its place empty, with one line on standard error.
+- A frame loop that answered `Idle` did not run when its canvas got another size, so the canvas kept a picture of the old size until the next input. A new size now runs the loop again.
+- Web tapes: in a game with asset packs, the tape had the hash of the decoder of packs and not that of the game, so a replay did not see that another build recorded it. A tape of another build is now refused when the game starts. A tape of an older recorder is refused in such a game too, with the advice to record it again.
 - `.rocl` files: a crash of a constant with a line in its message showed at the definition and not at that line, when roc broke the sentence before the message. An input map had this for each mistake.
 - A task that an item of an `{#each}` over a computed list starts, as `{#each rows(files, picked) as r (r.id)}` with `onclick={|_, ctx| ctx.run!(|io| open!(r.id, io))}`, refreshed only that item after its write, and the other items stayed stale. The same held for an `{#each}` with a pattern. In a page or layout of `routes/` it held for a list with `ctx.at(rows)` in its items. All items now refresh when the write reaches the source of the list.
 - macOS, iOS and Android: `io.when!` did not wake after a write of a handler or a refresh of the frame loop, only after a write of a task. It now wakes after each of them, as on the web.
@@ -25,6 +35,7 @@ Games of [rocconstein](https://github.com/Karakatiza666/rocconstein) on Boink.
 - Web: on a busy page, a vsync turn of `App.game` could have an earlier time than the arrival turn before it. Its `gap_ns` then was a huge number, and an app that added it to a clock stopped with "Integer addition overflowed". The time of a turn now never goes back.
 - Plugins: `boink check` refused an app (PLUGIN PATH) when a string in a plugin's module ended with the word `import`, as a page that shows the word in a code sample. `build` and `dev` passed, as their modules do not have that markup.
 - A frame loop on macOS or Android with a GPU slower than the display showed each picture later than the one before. A refresh is now skipped while two command lists wait for the GPU thread.
+- DVUI: a `<canvas gpu>` that left the page read freed memory, so the app could crash, or show the old picture when the canvas came back.
 - DVUI: a `text_input` or `text_area` with more than 10,000 bytes cut the text at 10,000, and the next edit sent the cut text in `input`, so the app lost the rest. A text of any length now stays whole.
 - On Windows, `boink build` of a site with `.export` did not end after the export program gave the pages: boink waited for the reads of the program before it stopped it. boink now stops the program first. `boink lsp` and the device tools of `boink dev` had the same wait after a time limit.
 - A write of a bind from a node below the top of a recursive snippet in a component did not update the levels above it, and the render law failed.

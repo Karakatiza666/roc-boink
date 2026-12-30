@@ -15,8 +15,9 @@ import RoccoGpu
 RoccoAssets :: [].{
 
 	## Where the loads go. `config` is that of the stage, and `handles` those of `Models`.
-	## `branches` is the place in the model for the loads that run side by side.
-	To(s) : { screen : RoccoGpu.Screen(s), config : Stage.Config, sound : [NoSound, Sound(Audio(s))], handles : Models.Handles, sheet_kit : RoccoAssets.SheetKit, branches : Lens(s, List(RoccoAssets.Branch)) }
+	## `branches` is the place in the model for the loads that run side by side. `open!` opens a file
+	## of a job, `Asset.open!` without it: a tool can load the packs of another app with it.
+	To(s) : { screen : RoccoGpu.Screen(s), config : Stage.Config, sound : [NoSound, Sound(Audio(s))], handles : Models.Handles, sheet_kit : RoccoAssets.SheetKit, branches : Lens(s, List(RoccoAssets.Branch)), open! ?: Io(s), Str => Try(Asset.File, Asset.Error) }
 
 	## `Models.sheet_kit`, or `no_sheets` in a game that draws no models.
 	SheetKit : Stage.Config, Models.Handles, List({ sheet : Library.NewSheet, texture : U64 }), F32 -> Gfx.Kit
@@ -107,7 +108,7 @@ RoccoAssets :: [].{
 		}
 		sheets = $sheets
 		result = match $problem {
-			Ok({}) => with_files!(io, job.files, |files| load!(to, io, sheets, job, files))
+			Ok({}) => with_files!(to, io, job.files, |files| load!(to, io, sheets, job, files))
 			Err(text) => Err(text)
 		}
 		if result.is_err() {
@@ -120,6 +121,7 @@ RoccoAssets :: [].{
 	run_detail! : RoccoAssets.To(s), Io(s), Library.Detail => Try({}, Str)
 	run_detail! = |to, io, job|
 		with_files!(
+			to,
 			io,
 			job.files,
 			|files| uploads!(to, io, "detail ${job.ticket.to_str()} ${job.index.to_str()}", job.sheets, job.files, job.uploads, files),
@@ -185,11 +187,12 @@ misfit = |before, after| {
 NewSheets : List({ sheet : Library.NewSheet, texture : U64 })
 
 # Open the files `paths`, do `work!` with them, and close them.
-with_files! : Io(s), List(Str), (List(Asset.File) => Try(a, Str)) => Try(a, Str)
-with_files! = |io, paths, work!| {
+with_files! : RoccoAssets.To(s), Io(s), List(Str), (List(Asset.File) => Try(a, Str)) => Try(a, Str)
+with_files! = |to, io, paths, work!| {
+	open! = to.?open! ?? Asset.open!
 	var $files = []
 	for path in paths {
-		match Asset.open!(io, path) {
+		match open!(io, path) {
 			Ok(file) => {
 				$files = $files.append(file)
 			}

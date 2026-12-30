@@ -160,6 +160,67 @@ test "each quality keeps its distance, and a better one costs more" {
     try testing.expectEqual(last, (try encode.encode(a, two, 2, 22050, null, .high, .full)).bytes.len);
 }
 
+/// The rate in the slice of `samples`, or null when no setting is near the source.
+fn rateOf(arena: std.mem.Allocator, samples: []const i16, rate: u32) !?u32 {
+    const made = try encode.encode(arena, samples, 1, rate, null, .normal, .full);
+    return if (made.is_near) made.setting.rate else null;
+}
+
+/// `base` with a tone at `hz`. 0 dB is the loudest one.
+fn withTone(arena: std.mem.Allocator, base: []const i16, rate: u32, hz: f64, db: f64) ![]i16 {
+    const out = try arena.dupe(i16, base);
+    for (out, 0..) |*x, i| x.* += @intFromFloat(@round(32767 * std.math.pow(f64, 10, db / 20) * @sin(2 * std.math.pi * hz * @as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(rate)))));
+    return out;
+}
+
+test "a lower rate is only for an empty band" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // Each tone is above the band of all lower rates. An ear hears less there from 10 kHz on, so the last two are louder.
+    for ([_]struct { rate: u32, hz: f64, db: f64, kept: u32 }{
+        .{ .rate = 11_025, .hz = 4_800, .db = -70, .kept = 11_025 },
+        .{ .rate = 22_050, .hz = 9_500, .db = -70, .kept = 22_050 },
+        .{ .rate = 32_000, .hz = 14_500, .db = -30, .kept = 48_000 },
+        .{ .rate = 44_100, .hz = 14_500, .db = -30, .kept = 44_100 },
+    }) |c| {
+        errdefer std.debug.print("rate {d}\n", .{c.rate});
+        const silence = try a.alloc(i16, c.rate);
+        @memset(silence, 0);
+        const bass = try withTone(a, silence, c.rate, 440, -16);
+        try testing.expectEqual(8_000, try rateOf(a, bass, c.rate));
+        try testing.expectEqual(c.kept, try rateOf(a, try withTone(a, bass, c.rate, c.hz, c.db), c.rate));
+    }
+}
+
+test "a missing treble counts the same at each rate" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for ([_]u32{ 32_000, 44_100, 48_000 }) |rate| {
+        errdefer std.debug.print("rate {d}\n", .{rate});
+        const silence = try a.alloc(i16, rate);
+        @memset(silence, 0);
+        const bass = try withTone(a, silence, rate, 440, -16);
+        const d = (try measure.distance(a, try withTone(a, bass, rate, 14_500, -30), bass, 1, rate)).total();
+        errdefer std.debug.print("distance {d}\n", .{d});
+        try expect(d > 1.8);
+    }
+}
+
+test "noise keeps its band, and at 32 kHz it goes to 48 kHz" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for ([_][2]u32{ .{ 11_025, 11_025 }, .{ 22_050, 22_050 }, .{ 32_000, 48_000 }, .{ 44_100, 44_100 } }) |c| {
+        errdefer std.debug.print("rate {d}\n", .{c[0]});
+        var prng: std.Random.DefaultPrng = .init(1);
+        const noise = try a.alloc(i16, c[0]);
+        for (noise) |*x| x.* = prng.random().intRangeAtMost(i16, -5000, 5000);
+        try testing.expectEqual(c[1], try rateOf(a, noise, c[0]));
+    }
+}
+
 test "the measure" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
@@ -194,7 +255,7 @@ test "the same source gives these bytes on each machine" {
     // The lossy source decoders belong to it.
     inline for (.{ "tone.ogg", "long.ogg", "tone.mp3", "low.mp3" }) |name| hash.update(std.mem.sliceAsBytes((try source.read(a, @embedFile(name))).samples));
     // A new version of libopus or of the search changes the number. Then see that the sizes of B14-S are not worse.
-    try testing.expectEqual(2671037208, hash.final());
+    try testing.expectEqual(3599219916, hash.final());
 }
 
 test "a damaged slice gives an error or the right length" {

@@ -4,11 +4,13 @@
 //! | Report | At the file |
 //! | --- | --- |
 //! | a constant crashed, and the message has `line N` | the report is at line N |
+//! | the same, and several files have an item at line N | a second check with `mark` in the modules tells the file |
 //! | other constants crashed with the same message | those reports go (`sameCrash`) |
 //! | `to_thing_part` is missing at a call that the plugin wrote | HINT: the item cannot be owned by a `Thing` |
 //! | `named` or `own` is missing at such a call | HINT: the item cannot have a name, or own items |
 //! | the type of such a call never resolved | the report goes when there is another error (main.zig `unresolvedToo`) |
 const std = @import("std");
+const textm = @import("text.zig");
 
 const told = "The crash happened ";
 /// The end of the last line before the message of a crash. A blank line follows. roc writes `with
@@ -17,21 +19,53 @@ const told_end = "message:";
 
 /// The sentence of a crash that is told at the line that its message names.
 pub const item_crashed = "This item crashed when the build ran this definition:";
+/// The same for a definition in a Roc file of the app.
+pub const item_crashed_app = "This item crashed when the build ran this definition of the app:";
 
 /// Each constant that uses a value crashes with it, and roc reports all of them with one message.
-/// The report at the item stays, and the others are `gone`.
+/// The first report at the item stays, and the others are `gone`. A definition in the module of a plugin
+/// comes before one of the app, which only uses it.
 pub fn sameCrash(blocks: []const []const u8, gone: []bool) void {
-    for (blocks, gone) |b, g| {
-        if (g or std.mem.indexOf(u8, b, item_crashed) == null) continue;
+    for ([_][]const u8{ item_crashed, item_crashed_app }) |sentence| keepFirst(blocks, gone, sentence);
+}
+
+fn keepFirst(blocks: []const []const u8, gone: []bool, sentence: []const u8) void {
+    for (blocks, 0..) |b, i| {
+        if (gone[i] or std.mem.indexOf(u8, b, sentence) == null) continue;
         const message = crashMessage(b) orelse continue;
-        for (blocks, gone) |other, *o| {
-            if (std.mem.indexOf(u8, other, item_crashed) != null) continue;
-            if (std.mem.eql(u8, message, crashMessage(other) orelse continue)) o.* = true;
+        for (blocks, gone, 0..) |other, *o, n| {
+            if (n != i and std.mem.eql(u8, message, crashMessage(other) orelse continue)) o.* = true;
         }
     }
 }
 
-fn crashMessage(block: []const u8) ?[]const u8 {
+/// The message of a crash and the module, such as `Yard.roc`, whose line it names.
+pub const Told = struct { message: []const u8, module: []const u8 };
+
+/// A line number of module `n` (from 1) in the second check: `n` times this, and the line.
+const mark_unit = 1_000_000;
+
+/// The start of the call for an item of line `line`.
+pub fn itemCall(a: std.mem.Allocator, line: u32) ![]u8 {
+    return textm.print(a, ".own({d}, ", .{line});
+}
+
+/// `text`, a module of a plugin, with the calls for the items of `line` marked as those of module `n`.
+pub fn mark(a: std.mem.Allocator, text: []const u8, line: u32, n: u32) ![]u8 {
+    return std.mem.replaceOwned(u8, a, text, try itemCall(a, line), try itemCall(a, n * mark_unit + line));
+}
+
+/// Reads a crash of the second check: the number of its module, and the message as it is with no mark.
+/// Null: the message names no marked line.
+pub fn unmark(a: std.mem.Allocator, body: []const []const u8) !?struct { n: u32, message: []const u8 } {
+    const marked = crashLine(body) orelse return null;
+    if (marked < mark_unit) return null;
+    const message = crashMessage(try std.mem.join(a, "\n", body)) orelse return null;
+    const line = try textm.print(a, "line {d}", .{marked % mark_unit});
+    return .{ .n = marked / mark_unit, .message = try std.mem.replaceOwned(u8, a, message, try textm.print(a, "line {d}", .{marked}), line) };
+}
+
+pub fn crashMessage(block: []const u8) ?[]const u8 {
     const at = std.mem.indexOf(u8, block, told) orelse return null;
     const end = std.mem.indexOfPos(u8, block, at, told_end ++ "\n\n") orelse return null;
     return std.mem.trim(u8, block[end + told_end.len ..], " \r\n");
@@ -117,6 +151,20 @@ test "crashLine: the line in the message, not the place in the module" {
     try std.testing.expectEqual(@as(?usize, 1), crashText(&.{ "a", place }));
 }
 
+test "mark and unmark: the file of a crash" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const text = "$p1 = $p1.own(18, x(18, 2))\n$p1 = $p1.own(180, y)\n";
+    try std.testing.expectEqualStrings("$p1 = $p1.own(2000018, x(18, 2))\n$p1 = $p1.own(180, y)\n", try mark(a, text, 18, 2));
+    const place = "The crash happened in the module Thing (line 215, column 60), with this message:";
+    const got = (try unmark(a, &.{ "", place, "", "    `b` (line 2000018): no, 18", "" })).?;
+    try std.testing.expectEqual(@as(u32, 2), got.n);
+    try std.testing.expectEqualStrings("`b` (line 18): no, 18", got.message);
+    try std.testing.expect(try unmark(a, &.{ place, "    `b` (line 18): no" }) == null);
+    try std.testing.expect(try unmark(a, &.{"line 2000018"}) == null);
+}
+
 test "sameCrash: only the reports with the message of an item" {
     const item = "── ✗ compile time crash ── Y.rocl:20:2\n\n" ++ item_crashed ++ "\n\nThe crash happened here, with this message:\n\n    line 20: no\n\n";
     const use = "── ✗ compile time crash ── app.roc:3:1\n\nThe crash happened with this message:\n\n    line 20: no\n";
@@ -133,6 +181,14 @@ test "sameCrash: only the reports with the message of an item" {
     gone = @splat(false);
     sameCrash(&.{ broken, item, other, plain }, &gone);
     try std.testing.expectEqualSlices(bool, &.{ true, false, false, false }, &gone);
+    gone = @splat(false);
+    sameCrash(&.{ item, use, item, other }, &gone);
+    try std.testing.expectEqualSlices(bool, &.{ false, true, true, false }, &gone);
+    gone = @splat(false);
+    // The definition in the module of the plugin is the one that stays, in any order.
+    const of_app = "── ✗ compile time crash ── Y.rocl:20:2\n\n" ++ item_crashed_app ++ "\n\nThe crash happened with this message:\n\n    line 20: no\n";
+    sameCrash(&.{ of_app, item, of_app, other }, &gone);
+    try std.testing.expectEqualSlices(bool, &.{ true, false, true, false }, &gone);
     gone = @splat(false);
     sameCrash(&.{ use, use, other, plain }, &gone);
     try std.testing.expectEqualSlices(bool, &.{ false, false, false, false }, &gone);

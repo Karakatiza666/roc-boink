@@ -1,0 +1,141 @@
+// tests/live/yard under `boink dev` in headless Chromium: the running game takes a changed level.
+//   node tests/live/live.mjs BOINK ROC [PORT]     PW names Playwright (tests/live/run.sh)
+//
+// The game has no GPU here. It steps and draws nothing, and the page has the state as text.
+//
+// | Change | Expected |
+// | --- | --- |
+// | the table under a crate goes down, in Yard.rocl | no build. The same page goes on, and the crate falls to the table |
+// | the start of the other crate | no build. This crate falls from its new start, and the first one stays |
+// | one more crate, and one goes | no build. The new one falls, the other one is gone |
+// | a size is negative | a build that fails at Yard.rocl:LINE. The game goes on |
+// | the size is right again | a build. The game goes on, because its state goes over the build |
+// | the page loads again after a change with no build | the level is the newest |
+// | the kind of the level gets a tag | a build, and a line says why |
+// | Place.roc uses `Yard.built` twice | a changed value needs a build, and a line says why |
+// | an entity gets another type | the game starts again, and a line says why |
+//
+// The times from the save to the new state in the page go to stdout.
+import { spawn } from 'node:child_process';
+import { cpSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { loadavg } from 'node:os';
+import path from 'node:path';
+
+const root = path.resolve(import.meta.dirname, '../..');
+const [boink, roc] = process.argv.slice(2, 4).map((p) => path.resolve(p));
+const port = process.argv[4] ?? '8957';
+const { browserEnv } = await import(path.join(root, 'scripts/browser-env.mjs'));
+const { chromium } = await import(process.env.PW);
+// As deep as tests/live/yard, because the headers have relative paths.
+const app = path.join(root, '.tmp/live/yard');
+rmSync(app, { recursive: true, force: true });
+cpSync(path.join(root, 'tests/live/yard'), app, { recursive: true, filter: (p) => !p.includes('.boink') });
+const file = (name) => {
+  const at = path.join(app, name);
+  let text = readFileSync(at, 'utf8');
+  return (from, to) => {
+    if (!text.includes(from)) throw new Error(`${name} has no ${from}`);
+    text = text.replace(from, to);
+    writeFileSync(at, text);
+    return Date.now();
+  };
+};
+const level = file('Yard.rocl');
+const place = file('Place.roc');
+
+let fails = 0;
+const check = (ok, what) => {
+  console.log(`${ok ? 'PASS' : 'FAIL'} ${what}`);
+  if (!ok) fails++;
+};
+const until = async (probe, ms) => {
+  for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 20))) if (await probe()) return true;
+  return false;
+};
+
+let log = '';
+const dev = spawn(boink, ['dev', `--roc=${roc}`, `--port=${port}`, '--max-seconds=900', path.join(app, 'app.roc')], { cwd: root });
+for (const out of [dev.stdout, dev.stderr]) out.on('data', (d) => (log += d));
+const builds = () => [...log.matchAll(/build (\d+) (ok|failed) in (\d+) ms/g)].length;
+const browser = await chromium.launch({ env: browserEnv() });
+try {
+  check(await until(() => builds() === 1, 600000), 'the first build');
+  const page = await browser.newPage();
+  page.on('console', (m) => (log += `page: ${m.text()}\n`));
+  await page.goto(`http://localhost:${port}/`);
+  // The text of Place.status: the steps, and x and y of each crate in tenths.
+  const seen = async () => {
+    const text = (await page.evaluate(() => document.getElementById('status')?.textContent).catch(() => '')) ?? '';
+    const [, state, fault, steps, crates] = /^(\S+) fault=(.*) steps=(\d+) crates=(.*)$/.exec(text) ?? [];
+    return { text, state, fault, steps: Number(steps), crates: (crates ?? '').split(' ').filter(Boolean).map((c) => c.split(',').map(Number)).sort(([a], [b]) => a - b) };
+  };
+  const at = (crates, wanted) => crates.length === wanted.length && wanted.every(([x, y], i) => Math.abs(crates[i][0] - x) <= 1 && Math.abs(crates[i][1] - y) <= 1);
+  const rests = async (wanted, ms, what) => {
+    const ok = await until(async () => at((await seen()).crates, wanted), ms);
+    check(ok, `${what}: ${(await seen()).text}`);
+  };
+  const mark = () => page.evaluate(() => (window.same = true));
+  const same = () => page.evaluate(() => window.same === true).catch(() => false);
+
+  await rests([[-30, 19], [30, 4]], 120000, 'the crates lie on the table and on the floor');
+  await mark();
+  const before = await seen();
+
+  const values = async (what, saved, changed) => {
+    const old = builds();
+    const ok = await until(async () => changed(await seen()), 60000);
+    const ms = Date.now() - saved;
+    check(ok && builds() === old && (await same()), `${what}: no build, the same page: ${(await seen()).text}`);
+    const own = [...log.matchAll(/values with no build in (\d+) ms/g)].at(-1)?.[1];
+    console.log(`live: ${what}: ${ms} ms from the save to the page, ${own} ms of it without a build in boink dev, load ${loadavg()[0].toFixed(0)}`);
+  };
+  let saved = level('at(-3, 1, 0)', 'at(-3, 0.5, 0)');
+  await values('the table goes down', saved, (s) => s.crates[0]?.[1] < 18);
+  await rests([[-30, 14], [30, 4]], 10000, 'the first crate fell to the table, and the other one stayed');
+  check((await seen()).steps > before.steps, 'the steps go on');
+
+  saved = level('at(3, 4, 0)', 'at(4, 6, 0)');
+  await values('the start of a crate', saved, (s) => s.crates.some(([x, y]) => x === 40 && y > 10));
+  await rests([[-30, 14], [40, 4]], 10000, 'only this crate fell again');
+
+  saved = level('\tThing.prop(Box({ hx: 0.4, hy: 0.4, hz: 0.4 })).at(-3, 4, 0).is(Kind.Crate)\n', '\tThing.prop(Box({ hx: 0.4, hy: 0.4, hz: 0.4 })).at(0, 4, 0).is(Kind.Crate)\n');
+  await values('one crate goes, and one comes', saved, (s) => s.crates.some(([x]) => x === 0) && !s.crates.some(([x]) => x === -30));
+  await rests([[0, 4], [40, 4]], 10000, 'the new crate fell');
+  const steps = (await seen()).steps;
+
+  let old = builds();
+  level('wall(1, 0.5, 1)', 'wall(1, -0.5, 1)');
+  check((await until(() => builds() === old + 1, 300000)) && /Yard\.rocl:13:2/.test(log), 'a wrong size is an error at Yard.rocl:13');
+  check((await same()) && (await seen()).state === 'ready', 'the page goes on');
+  level('wall(1, -0.5, 1)', 'wall(1, 0.5, 1)');
+  check(await until(async () => builds() === old + 2 && !(await same()) && (await seen()).state === 'ready', 300000), 'the repaired file builds');
+  check((await seen()).steps > steps, `the steps go on after the build: ${(await seen()).text}`);
+  await rests([[0, 4], [40, 4]], 10000, 'the crates are where they were');
+
+  await mark();
+  saved = level('at(4, 6, 0)', 'at(2, 6, 0)');
+  await values('a value after that build', saved, (s) => s.crates.some(([x]) => x === 20));
+  await page.reload();
+  await rests([[0, 4], [20, 4]], 60000, 'a page that loads again has the newest level');
+
+  old = builds();
+  level('Kind := [Crate]', 'Kind := [Crate, Lamp]');
+  check((await until(() => builds() === old + 1, 300000)) && log.includes('a build, because a type of Yard.rocl changed'), 'a new tag of the kind needs a build, and a line says so');
+
+  place('level.add_plain(sim).0', '(if (level.len() == 99) Yard.built else level).add_plain(sim).0');
+  check(await until(() => builds() === old + 2, 300000), 'the change of Place.roc builds');
+  level('at(2, 6, 0)', 'at(1.5, 6, 0)');
+  check((await until(() => builds() === old + 3, 300000)) && log.includes('a build, because the app has `Yard.built` at 2 places'), 'a second use of Yard.built needs a build, and a line says so');
+
+  await until(async () => (await seen()).steps > 60, 60000);
+  const lines = log.length;
+  place('look : Look, row : U64 }', 'look : Look, row : U64, hp : U8 }');
+  place('look, row: row.number }', 'look, row: row.number, hp: 1 }');
+  check(await until(() => /not kept: /.test(log.slice(lines)), 300000), `a crate of another type starts the game again: ${/not kept: .*/.exec(log.slice(lines))?.[0]}`);
+  check(await until(async () => (await seen()).state === 'ready' && (await seen()).crates.length === 2, 60000), `and the new game runs: ${(await seen()).text}`);
+} finally {
+  await browser.close();
+  dev.kill('SIGTERM');
+}
+if (fails) console.log(log);
+process.exit(fails ? 1 : 0);

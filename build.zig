@@ -1129,6 +1129,7 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
         // The devices, files, sounds, saves and text of the engine, without and with libboink_media.
         .{ .name = "devices-nolib", .module = "Devices", .dir = "tests/macos/devices" },
         .{ .name = "devices", .module = "Devices", .dir = "tests/macos/devices", .media = true },
+        .{ .name = "saves_only", .module = "Saver", .dir = "tests/macos/saves_only", .media = true },
         // An L3 app with no `.boink` (MP1: the misplaced item action's report line).
         .{ .name = "misplaced", .module = "", .dir = "tests/macos/misplaced" },
         .{ .name = "do_quiet", .module = "DoQuiet", .dir = "tests/macos/do_quiet" },
@@ -2682,7 +2683,7 @@ fn addFrameTest(b: *std.Build, parent: *std.Build.Step) void {
     const tape = b.createModule(.{ .root_source_file = b.path("hostlib/tape/tape.zig"), .target = b.graph.host });
     tape.addAnonymousImport("tapes", .{ .root_source_file = b.path("tests/unit/tapes/tapes.zig") });
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "hostlib-tape", .root_module = tape })).step);
-    for ([_][]const []const u8{ &.{ "python3", "-I", "tests/unit/tapes/make.py", "--check" }, &.{ "node", "tests/unit/tapes/read.mjs" } }) |argv| {
+    for ([_][]const []const u8{ &.{ "python3", "-I", "tests/unit/tapes/make.py", "--check" }, &.{ "node", "tests/unit/tapes/read.mjs" }, &.{ "node", "tests/unit/tapes/code.mjs" } }) |argv| {
         const run = b.addSystemCommand(argv);
         run.has_side_effects = true;
         step.dependOn(&run.step);
@@ -3392,8 +3393,13 @@ fn addDvui(b: *std.Build, roc: []const u8) DvuiOptions {
         },
     }) }));
     game_unit.has_side_effects = true;
-    const game_step = b.step("dvui-test-game", "Part of dvui-test-engine: the unit tests of the DVUI frame loop (game.zig, controls.zig in platforms/dvui/host)");
-    for ([_]*std.Build.Step{ &game_unit.step, &controls_unit.step }) |s| game_step.dependOn(s);
+    // The headers of pictures from outside an app (picture.zig).
+    const picture_unit = b.addRunArtifact(b.addTest(.{ .name = "dvui-picture", .root_module = b.createModule(.{
+        .root_source_file = b.path("platforms/dvui/host/picture.zig"),
+        .target = b.graph.host,
+    }) }));
+    const game_step = b.step("dvui-test-game", "Part of dvui-test-engine: the unit tests of the DVUI frame loop and of picture headers (game.zig, controls.zig, picture.zig in platforms/dvui/host)");
+    for ([_]*std.Build.Step{ &game_unit.step, &controls_unit.step, &picture_unit.step }) |s| game_step.dependOn(s);
     engine_step.dependOn(game_step);
     const host_obj = b.addObject(.{ .name = "dvui-host", .root_module = b.createModule(.{
         .root_source_file = b.path("platforms/dvui/host/main.zig"),
@@ -3697,6 +3703,7 @@ fn addDvuiGpuWindow(b: *std.Build, roc: []const u8, with_dvui: bool, target: std
         .{ "canvas", "tests/dvui/apps/gpu_canvas.roc", false },
         .{ "plain-canvas", "tests/dvui/apps/gpu_canvas.roc", true },
         .{ "loop", "tests/dvui/apps/gpu_loop.roc", false },
+        .{ "odd-images", "tests/dvui/apps/odd_images.roc", false },
     }) |a| {
         const host_lib = if (a[2]) plain.lib else g.lib;
         const host_sdl = if (a[2]) plain.sdl else g.sdl;
@@ -3720,7 +3727,8 @@ fn addDvuiGpuWindow(b: *std.Build, roc: []const u8, with_dvui: bool, target: std
         }
         cc.addArgs(&.{ "-lm", "-ldl", "-lpthread" });
     }
-    for ([_][]const u8{ "run.sh", "counter.txt", "windows.txt", "canvas.txt", "loop.txt", "loop.png", "plain.txt", "fail.txt", "pngdiff.py", "counter.png", "counter-2.png", "windows.png", "canvas.png", "canvas-2.png" }) |f| run.addFileInput(b.path(b.fmt("tests/dvui/gpu/{s}", .{f})));
+    for ([_][]const u8{ "run.sh", "counter.txt", "windows.txt", "canvas.txt", "loop.txt", "loop.png", "plain.txt", "fail.txt", "pngdiff.py", "counter.png", "counter-2.png", "windows.png", "canvas.png", "canvas-2.png", "canvas-3.png" }) |f| run.addFileInput(b.path(b.fmt("tests/dvui/gpu/{s}", .{f})));
+    run.addFileInput(b.path("tests/dvui/window/odd-images.sh"));
     run.addFileInput(b.path("tests/gpu/x11.sh"));
     if (b.graph.environ_map.get("VK_ICD_FILENAMES") == null and b.graph.environ_map.get("VK_DRIVER_FILES") == null) {
         if (swiftshaderIcd(b)) |icd| run.setEnvironmentVariable("VK_ICD_FILENAMES", icd);
@@ -4701,8 +4709,26 @@ fn addDvuiWindow(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.Bu
         pictures.stdio = .inherit;
         walk_step.dependOn(&pictures.step);
 
+        // A store that a handler starts just before the exit is in the file.
+        const quitstore = link.app(b, roc, "offscreen", .{ .name = "quitstore", .src = "tests/dvui/apps/quitstore.roc" }, host_lib, sdl, ft_lib, ak_lib, editor.build);
+        const kept = b.addSystemCommand(&.{ "sh", "tests/dvui/window/quitstore.sh" });
+        kept.addFileArg(quitstore.exe);
+        kept.addFileInput(b.path("tests/dvui/window/quitstore.sh"));
+        kept.has_side_effects = true;
+        kept.stdio = .inherit;
+        walk_step.dependOn(&kept.step);
+
+        // Pictures with odd headers do not stop the app.
+        const odd_app = link.app(b, roc, "offscreen", .{ .name = "odd_images", .src = "tests/dvui/apps/odd_images.roc" }, host_lib, sdl, ft_lib, ak_lib, quitstore.build);
+        const odd = b.addSystemCommand(&.{ "sh", "tests/dvui/window/odd-images.sh" });
+        odd.addFileArg(odd_app.exe);
+        odd.addFileInput(b.path("tests/dvui/window/odd-images.sh"));
+        odd.has_side_effects = true;
+        odd.stdio = .inherit;
+        walk_step.dependOn(&odd.step);
+
         // A frame loop's changes of the mixer are heard: a sound device of ALSA that a meter reads.
-        const mixer = link.app(b, roc, "offscreen", .{ .name = "mixer", .src = "tests/dvui/apps/mixer.roc" }, host_lib, sdl, ft_lib, ak_lib, editor.build);
+        const mixer = link.app(b, roc, "offscreen", .{ .name = "mixer", .src = "tests/dvui/apps/mixer.roc" }, host_lib, sdl, ft_lib, ak_lib, odd_app.build);
         if (mediaBesideParts(b, target)) |media| {
             const heard = b.addSystemCommand(&.{"env"});
             heard.addPrefixedFileArg("BOINK_MEDIA_LIB=", media);
