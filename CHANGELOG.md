@@ -23,6 +23,7 @@ Games of [rocconstein](https://github.com/Karakatiza666/rocconstein) on Boink.
 ### Fixed
 
 - DVUI: a `ctx.store!` in the handler of `<boink:window event="quit">`, or in a click just before the window closes, was often lost, because the exit canceled it before it began. The exit now lets each task begin first, so the value is kept.
+- Plugins: with an absolute path of the plugin platform in `Build.roc`, boink looked for its host at a wrong path and told you to build it. roc's message is now shown: a platform needs a relative path or a URL.
 - DVUI: a frame loop that answered `Idle` did not run when its canvas got another size in the same moment, so the canvas kept a picture of the old size until the next input. A new size now runs the loop again.
 - Web tapes: in a game with asset packs, the tape had the hash of the decoder of packs and not that of the game, so a replay did not see that another build recorded it. A tape of another build is now refused when the game starts. A tape of an older recorder is refused in such a game too, with the advice to record it again.
 - `.rocl` files: a crash of a constant with a line in its message showed at the definition and not at that line, when roc broke the sentence before the message. An input map had this for each mistake.
