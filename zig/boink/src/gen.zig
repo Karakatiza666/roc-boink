@@ -17534,7 +17534,7 @@ pub const Gen = struct {
             if (!inList(imports.items, im)) try imports.append(a, im);
         };
         if (g.awaits.items.len > 0) for ([_][]const u8{ "import core.Ctx", "import core.Io" }) |im| if (!inList(imports.items, im)) try imports.append(a, im);
-        for (g.imports.items) |im| if (!inList(imports.items, im) and !importsFromPackage(imports.items, im)) try imports.append(a, im);
+        for (g.imports.items) |im| if (!inList(imports.items, im) and !importsFromPackage(infos, im)) try imports.append(a, im);
         // The op list names `Ctx` and `Template`; the view lowering writes none (step DL).
         if (!g.viewLowering()) for ([_][]const u8{ "import core.Ctx", "import core.Template" }) |im| if (!inList(imports.items, im)) try imports.append(a, im);
         try checkImportNames(g.opts.module, imports.items, g.src, g.diag);
@@ -19744,16 +19744,17 @@ fn checkModuleName(module: []const u8, diag: *Diag) E!void {
 }
 
 /// `import Chart`, of the use `<Chart>`, where the script has `import charts.Chart`: the template is
-/// the package's (web-tooling 3.2.3), and the module name in the code is the same.
-fn importsFromPackage(imports: []const []const u8, im: []const u8) bool {
+/// the package's (web-tooling 3.2.3), and the module name in the code is the same. Only the
+/// script's imports say that: `core`, and the imports that boink adds, have no templates.
+fn importsFromPackage(infos: []const parse.ScriptInfo, im: []const u8) bool {
     const name = im["import ".len..];
     if (std.mem.indexOfScalar(u8, name, '.') != null) return false;
-    for (imports) |other| {
-        if (!std.mem.startsWith(u8, other, "import ")) continue;
+    for (infos) |inf| for (inf.imports) |other| {
         const path = std.mem.trim(u8, other["import ".len..], " \t");
+        if (std.mem.startsWith(u8, path, "core.")) continue;
         const dot = std.mem.lastIndexOfScalar(u8, path, '.') orelse continue;
         if (std.mem.eql(u8, path[dot + 1 ..], name)) return true;
-    }
+    };
     return false;
 }
 

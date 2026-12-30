@@ -1,5 +1,9 @@
 ## Unreleased
 
+### Fixes
+
+- A template beside yours whose name is the last part of a module that boink imports (`Io` and `core.Io`) is `NAME TAKEN` again. boink no longer drops its import without a message.
+
 ### Web: `onsize` and `onvisible` run
 
 - The web runtime runs `onsize` and `onvisible` with the new add-on `observe.js` (release asset `roc-boink-observe.js`), which loads at the first such handler. One `ResizeObserver` and one `IntersectionObserver` serve the page. [Events](site/content/web/events.md).
