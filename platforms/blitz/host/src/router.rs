@@ -584,44 +584,48 @@ fn shortcut_matches(keys: &str, data: &str) -> bool {
     if flags & 15 != modifiers {
         return false;
     }
-    let punctuation = match want {
-        "minus" => Some("Minus"),
-        "equal" => Some("Equal"),
-        "comma" => Some("Comma"),
-        "period" => Some("Period"),
-        "slash" => Some("Slash"),
-        "semicolon" => Some("Semicolon"),
-        "quote" => Some("Quote"),
-        "backquote" => Some("Backquote"),
-        "backslash" => Some("Backslash"),
-        "bracket_left" => Some("BracketLeft"),
-        "bracket_right" => Some("BracketRight"),
+    key_word(key, code, has("alt")) == want
+}
+
+/// The key of a key event as shortcut.zig names it (`runtime.js` `keyWord`): a Latin letter by
+/// the key it types; a digit, space and punctuation by `code`, so on every layout.
+fn key_word(key: &str, code: &str, alt: bool) -> String {
+    if let [l] = key.as_bytes() {
+        if l.is_ascii_alphabetic() {
+            return key.to_ascii_lowercase();
+        }
+    }
+    if let Some(digit) = code.strip_prefix("Digit").filter(|d| d.len() == 1) {
+        return digit.to_string();
+    }
+    let by_code = match code {
+        "Space" => Some("space"),
+        "Minus" => Some("minus"),
+        "Equal" => Some("equal"),
+        "Comma" => Some("comma"),
+        "Period" => Some("period"),
+        "Slash" => Some("slash"),
+        "Semicolon" => Some("semicolon"),
+        "Quote" => Some("quote"),
+        "Backquote" => Some("backquote"),
+        "Backslash" => Some("backslash"),
+        "BracketLeft" => Some("bracket_left"),
+        "BracketRight" => Some("bracket_right"),
         _ => None,
     };
-    if let Some(name) = punctuation {
-        return code == name;
+    if let Some(word) = by_code {
+        return word.to_string();
     }
-    match want.as_bytes() {
-        [d] if d.is_ascii_digit() => code.strip_prefix("Digit") == Some(want),
-        [l] if l.is_ascii_lowercase() => {
-            // Alt alone types another character on macOS: the US letter of `code` then.
-            let us = code.strip_prefix("Key").is_some_and(|c| c.eq_ignore_ascii_case(want));
-            key.eq_ignore_ascii_case(want) || (has("alt") && !key.is_ascii() && us)
-        }
-        _ => {
-            let name = match want {
-                "space" => " ",
-                "page_up" => "PageUp",
-                "page_down" => "PageDown",
-                "up" => "ArrowUp",
-                "down" => "ArrowDown",
-                "left" => "ArrowLeft",
-                "right" => "ArrowRight",
-                // `enter`, `escape`, `tab`, `f1`...: the W3C name, whatever its case.
-                other => other,
-            };
-            key.eq_ignore_ascii_case(name)
-        }
+    // Alt (Option on a Mac) types another character: the letter is that of `code`.
+    if let Some(letter) = code.strip_prefix("Key").filter(|l| alt && l.len() == 1) {
+        return letter.to_ascii_lowercase();
+    }
+    // The W3C name: `ArrowUp` is `up`, `PageDown` is `page_down`, `Escape` is `escape`.
+    let name = key.strip_prefix("Arrow").unwrap_or(key);
+    match name {
+        "PageUp" => "page_up".to_string(),
+        "PageDown" => "page_down".to_string(),
+        _ => name.to_ascii_lowercase(),
     }
 }
 
@@ -887,6 +891,8 @@ mod tests {
             ("mod+q", "a", Code::KeyQ, primary, false),
             ("mod+s", "ы", Code::KeyS, primary, true),
             ("alt+k", "˚", Code::KeyK, alt, true),
+            // A dead key of Option on a Mac.
+            ("alt+e", "Dead", Code::KeyE, alt, true),
             ("k", "л", Code::KeyK, Modifiers::empty(), false),
             // Digits and punctuation go by `code`, on every layout.
             ("mod+1", "&", Code::Digit1, primary, true),
@@ -894,6 +900,9 @@ mod tests {
             ("mod+minus", "ß", Code::Minus, primary, true),
             ("mod+bracket_left", "ü", Code::BracketLeft, primary, true),
             ("mod+slash", "/", Code::Minus, primary, false),
+            // AZERTY: the key at `Semicolon` types `m`, which is what matches.
+            ("mod+m", "m", Code::Semicolon, primary, true),
+            ("mod+semicolon", "m", Code::Semicolon, primary, false),
             ("escape", "Escape", Code::Escape, Modifiers::empty(), true),
             ("shift+tab", "Tab", Code::Tab, shift, true),
             ("space", " ", Code::Space, Modifiers::empty(), true),
