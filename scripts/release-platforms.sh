@@ -79,6 +79,11 @@
 #       tests/release/dvui_dev_url_test.sh on it (boink new, then boink dev on a script: build 1,
 #       a markup swap with no build, a build that keeps the model). After `scripts/release-dvui.sh
 #       build` and `scripts/release-tools.sh build-one x86_64-linux`.
+#   ROCCONSTEIN_URLS=FILE scripts/release-platforms.sh games RELEASE_DIR [PART...]
+#       X4: a user who has no checkout makes a game. A copy of RELEASE_DIR gets roc-boink-blitz
+#       and the DVUI bundles (x64glibc only), the plugin bundles, the headers of a game, the
+#       x86_64-linux boink archive and boink-sound; then tests/release/games/run.sh on it. After
+#       the builds of blitz-dev and dvui-dev, `zig build media-libs` and `zig build sound-tools`.
 #   scripts/release-platforms.sh fetch RELEASE_DIR
 #       into the Roc cache of the caller's HOME (XDG_CACHE_HOME): every bundle of RELEASE_DIR,
 #       from a local server, by its kind. Then an app that names the release URLs builds with
@@ -120,6 +125,8 @@ case $roc in /*) ;; *) roc=$ROOT/$roc ;; esac
 . scripts/release-boink-tool.sh
 # shellcheck source=scripts/release-android.sh
 . scripts/release-android.sh
+# shellcheck source=scripts/release-game.sh
+. scripts/release-game.sh
 WORK=$ROOT/.tmp/release-platforms
 PLATFORMS="blitz"
 # The parts with build steps but no platform function set: the plugin host, boink and the
@@ -213,27 +220,6 @@ blitz_host_of() { # roc target -> the built host
 	esac
 }
 
-# The libraries of hostlib/media and hostlib/opus of each target in media/T/, where `boink build` takes it from (media.zig).
-blitz_media() { # STAGE TARGET...
-	local st=$1 t lib part
-	shift
-	for t in "$@"; do
-		case $t in
-		x64glibc) lib=x86_64-linux/libboink_media.so ;;
-		arm64glibc) lib=aarch64-linux/libboink_media.so ;;
-		x64mingw) lib=x86_64-windows/boink_media.dll ;;
-		*) die "no libboink_media for $t" ;;
-		esac
-		mkdir -p "$st/media/$t"
-		cp "zig-out/media/$lib" "$st/media/$t/" || die "no libboink_media of $t (zig build media-libs)"
-		for part in packs audio opus; do
-			cp "zig-out/media/${lib/boink_media/boink_$part}" "$st/media/$t/" || die "no libboink_$part of $t (zig build media-libs)"
-		done
-	done
-	cp hostlib/media/PACKS-LICENSES.md hostlib/media/AUDIO-LICENSES.md "$st/media/"
-	cp hostlib/opus/LICENSE.md "$st/media/OPUS-LICENSE.md"
-}
-
 blitz_stage() { # STAGE CORE_URL
 	local st=$1 core_url=$2 mods f t lib
 	mods=$(git ls-files -- ":(glob)$BLITZ_PF/*.roc")
@@ -254,7 +240,7 @@ blitz_stage() { # STAGE CORE_URL
 		scripts/package-blitz.sh strip-archive "$st/targets/$t" || die "the link inputs of $t were not normalized"
 		echo "[release-platforms] blitz $t: libhost.a $(stat -c %s "$st/targets/$t/libhost.a") B (stripped, $(stat -c %s "$lib") B before), the C runtime files $(du -sb --exclude=libhost.a "$st/targets/$t" | cut -f1) B" >&2
 	done
-	blitz_media "$st" $BLITZ_TARGETS
+	media_libs "$st" $BLITZ_TARGETS
 	python3 -I scripts/blitz-licenses.py --bundle "$st" || die "the license files of the Blitz bundle"
 	stage_template blitz "$st"
 }
@@ -418,6 +404,14 @@ open(os.path.join(rel, "urls.txt"), "w").write("\n".join(urls) + "\n")
 PY
 }
 
+# engine_urls RELEASE_DIR: the urls.txt of the rocconstein release that the bundle rocco of
+# RELEASE_DIR names, from ROCCONSTEIN_URLS as for scripts/release.sh. Empty when it has no rocco.
+engine_urls() {
+	grep -q '^rocco ' "$1/urls.txt" || return 0
+	[ -f "${ROCCONSTEIN_URLS:-}" ] || die "ROCCONSTEIN_URLS is not set to a file: $1 has the bundle rocco, so give the urls.txt that scripts/release.sh got, with its manifest.json beside it"
+	echo "$ROCCONSTEIN_URLS"
+}
+
 sums() { (cd "$1" && find . -type f ! -name SHA256SUMS -printf '%P\n' | LC_ALL=C sort | xargs -d '\n' sha256sum > SHA256SUMS); }
 
 release() { # VERSION [RELEASE_DIR]
@@ -470,6 +464,9 @@ release() { # VERSION [RELEASE_DIR]
 	# The plugin platform and its API package (release-plugin.sh), then the boink archives
 	# (release-tools.sh: manifest.json rows only).
 	release_plugin "$version" "$base"
+	local engine
+	engine=$(engine_urls "$rel")
+	release_plugins "$version" "$base" "$engine"
 	release_tools "$version" "$rel" "$base"
 	release_vscode "$version" "$rel" "$base"
 	# The boink tool platform and the app that Talon builds (release-boink-tool.sh).
@@ -478,8 +475,9 @@ release() { # VERSION [RELEASE_DIR]
 	release_dvui "$version" "$rel"
 	# The Android platform and its package (release-android.sh, PLAN.md A8).
 	release_android "$version" "$rel"
+	[ -z "$engine" ] || game_headers "$rel" "$engine"
 	sums "$rel"
-	echo "[release-platforms] $rel: $(echo $PLATFORMS | sed 's/[^ ]*/roc-boink-&/g') roc-boink-plugin roc-boink-plugin-api roc-boink-dvui-platform roc-boink-dvui roc-boink-tool roc-boink-android roc-boink-mobile in manifest.json, urls.txt and SHA256SUMS; the boink archives and the boink app bundle in manifest.json and SHA256SUMS" >&2
+	echo "[release-platforms] $rel: $(echo $PLATFORMS | sed 's/[^ ]*/roc-boink-&/g') roc-boink-plugin roc-boink-plugin-api plugin-markdown plugin-rocl ${engine:+plugin-assets }roc-boink-dvui-platform roc-boink-dvui roc-boink-tool roc-boink-android roc-boink-mobile in manifest.json, urls.txt and SHA256SUMS; the boink archives and the boink app bundle in manifest.json and SHA256SUMS" >&2
 }
 TAB=$'\t'
 one_core_header() { # HEADER CORE_URL
@@ -656,77 +654,93 @@ new_check() {
 	return $rc
 }
 
-# blitz_dev RELEASE_DIR: `boink dev` on a Blitz app from a release-shaped bundle (BD1). A copy
-# of RELEASE_DIR (a release of scripts/release.sh: core, html, manifest.json, urls.txt) gets
-# roc-boink-blitz staged as `VERSION` stages it, with the x64glibc host only (the host step of
-# scripts/package-blitz.sh), and boink-VERSION-x86_64-linux.tar.gz (tools_stage, tools_tar; the
-# binary of `scripts/release-tools.sh build-one x86_64-linux`). Then
-# tests/release/blitz_dev_url_test.sh on the copy: `boink new --platform=blitz`, then `boink dev`,
-# with no checkout reachable.
-blitz_dev() {
-	local src w rel version urls base core_url st file
-	src=$(cd "$1" && pwd)
-	w=$WORK/blitz-dev
+# test_release NAME RELEASE_DIR: a copy of RELEASE_DIR (a release of scripts/release.sh) to add
+# bundles for x86_64 Linux to: $rel in $w, with its $version and $base, the $stage and $home of
+# release-lib.sh, and a local server.
+test_release() {
+	local src urls core_url
+	src=$(cd "$2" && pwd)
+	w=$WORK/$1
 	rel=$w/rel
 	rm -rf "$w"
-	mkdir -p "$w"
+	mkdir -p "$w/stage"
 	cp -r "$src" "$rel"
 	version=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' "$rel/manifest.json") || die "no version in $rel/manifest.json"
 	urls=$(manifest_urls "$rel" "$version") || exit 1
 	base=$(sed -n 1p <<< "$urls")
-	core_url=$(sed -n 2p <<< "$urls")
 	stage=$w/stage new=$rel home=$w/home
-	mkdir -p "$stage"
 	new_home "$home"
 	serve_pid=
 	trap '[ -z "$serve_pid" ] || kill "$serve_pid" 2> /dev/null || true' EXIT
 	serve_dir "$rel" "$stage"
+	core_url=$(sed -n 2p <<< "$urls")
 	fetch "$home" "$stage" "${core_url##*/}" package || die "cannot fetch ${core_url##*/} from the local server"
-	kill "$serve_pid" 2> /dev/null || true
-	wait "$serve_pid" 2> /dev/null || true
-	serve_pid=
-	st=$stage/roc-boink-blitz
+}
+
+# add_test_blitz: roc-boink-blitz, staged as `VERSION` stages it, with the x64glibc host only.
+add_test_blitz() {
+	local core_url st=$stage/roc-boink-blitz file
+	core_url=$(url_of roc-boink-core "$rel")
 	mkdir -p "$st"
 	BLITZ_TARGETS=x64glibc blitz_stage "$st" "$core_url"
 	one_core "$st" "$core_url" || die "the stage of blitz has a second core"
 	blitz_verify "$st" || die "the license files of the stage of blitz"
 	file=$(bundle roc-boink-blitz)
 	add_row "$rel" roc-boink-blitz "$file" "$base/$file" "$stage"
-	tools_stage x86_64-linux "$w/tools"
-	tools_tar "$w/tools" "$rel/boink-$version-x86_64-linux.tar.gz"
-	echo "[release-platforms] blitz-dev: $file ($(stat -c %s "$rel/$file") B, x64glibc only) and boink-$version-x86_64-linux.tar.gz in $rel" >&2
-	bash tests/release/blitz_dev_url_test.sh "$rel" "$w/test"
 }
 
-# dvui_dev RELEASE_DIR: `boink dev` on a DVUI app from release-shaped bundles (D3). A copy of
-# RELEASE_DIR (scripts/release.sh's: core, html, manifest.json, urls.txt) gets roc-boink-dvui and
-# roc-boink-dvui-platform (release_dvui, scripts/release-dvui.sh; the hosts of `scripts/release-dvui.sh
-# build`) and boink-VERSION-x86_64-linux.tar.gz; then tests/release/dvui_dev_url_test.sh on the copy:
-# `boink new --platform=dvui`, then `boink dev` on a script, with no checkout reachable.
-dvui_dev() {
-	local src w rel version
-	src=$(cd "$1" && pwd)
-	w=$WORK/dvui-dev
-	rel=$w/rel
-	rm -rf "$w"
-	mkdir -p "$w"
-	cp -r "$src" "$rel"
-	version=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' "$rel/manifest.json") || die "no version in $rel/manifest.json"
-	stage=$w/stage home=$w/home
-	mkdir -p "$stage"
-	new_home "$home"
-	serve_pid=
-	trap '[ -z "$serve_pid" ] || kill "$serve_pid" 2> /dev/null || true' EXIT
-	serve_dir "$rel" "$stage"
-	# A test of boink dev on Linux: arm64mac only when the Mac job's directory is given.
+# add_test_dvui: the DVUI bundles. arm64mac only when the Mac job's directory is given.
+add_test_dvui() {
 	[ -n "${DVUI_MAC_TARGETS:-}" ] || export DVUI_NO_MAC=1
 	release_dvui "$version" "$rel"
+}
+
+# test_release_ready: the boink archive of x86_64-linux, then the server stops.
+test_release_ready() {
+	tools_stage x86_64-linux "$w/tools"
+	tools_tar "$w/tools" "$rel/boink-$version-x86_64-linux.tar.gz"
 	kill "$serve_pid" 2> /dev/null || true
 	wait "$serve_pid" 2> /dev/null || true
 	serve_pid=
-	tools_stage x86_64-linux "$w/tools"
-	tools_tar "$w/tools" "$rel/boink-$version-x86_64-linux.tar.gz"
+}
+
+# blitz_dev RELEASE_DIR: `boink dev` on a Blitz app from a release-shaped bundle (BD1), with no
+# checkout reachable.
+blitz_dev() {
+	local w rel version base
+	test_release blitz-dev "$1"
+	add_test_blitz
+	test_release_ready
+	bash tests/release/blitz_dev_url_test.sh "$rel" "$w/test"
+}
+
+# dvui_dev RELEASE_DIR: the same for a DVUI app (D3).
+dvui_dev() {
+	local w rel version base
+	test_release dvui-dev "$1"
+	add_test_dvui
+	test_release_ready
 	bash tests/release/dvui_dev_url_test.sh "$rel" "$w/test"
+}
+
+# games RELEASE_DIR [GAME...]: what a user does who has no checkout, for games, on the web, Blitz and
+# DVUI (tests/release/games/run.sh).
+games() {
+	local w rel version base engine
+	engine=$(engine_urls "$1")
+	[ -n "$engine" ] || die "games: $1 has no rocco (ROCCONSTEIN_URLS=none)"
+	test_release games "$1"
+	add_test_blitz
+	dvui_test_targets=x64glibc add_test_dvui
+	release_plugin "$version" "$base"
+	release_plugins "$version" "$base" "$engine"
+	game_headers "$rel" "$engine"
+	sound_pinned zig-out/sound/x86_64-linux/boink-sound x86_64-linux || die "no boink-sound of the pins (tools/zig/zig build sound-tools)"
+	install -m 0755 zig-out/sound/x86_64-linux/boink-sound "$rel/boink-sound-$version-x86_64-linux"
+	test_release_ready
+	sums "$rel"
+	shift
+	bash tests/release/games/run.sh "$rel" "$(dirname "$engine")" "$w/test" "$@"
 }
 
 cmd=${1:-}
@@ -748,6 +762,7 @@ build)
 check) shift; check "$@" ;;
 blitz-dev) [ $# -eq 2 ] && [ -f "$2/manifest.json" ] || die "blitz-dev RELEASE_DIR (a release of scripts/release.sh)"; blitz_dev "$2" ;;
 dvui-dev) [ $# -eq 2 ] && [ -f "$2/manifest.json" ] || die "dvui-dev RELEASE_DIR (a release of scripts/release.sh)"; dvui_dev "$2" ;;
+games) [ $# -ge 2 ] && [ -f "$2/manifest.json" ] || die "games RELEASE_DIR [PART...] (a release of scripts/release.sh)"; shift; games "$@" ;;
 fetch)
 	[ $# -eq 2 ] && [ -f "$2/urls.txt" ] || die "fetch RELEASE_DIR (a directory with urls.txt)"
 	rel=$(cd "$2" && pwd)

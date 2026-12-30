@@ -1,0 +1,22 @@
+description = "Boink plugin for .md files: a Markdown file becomes a template, with Mermaid diagrams"
+tags = ["boink", "plugin", "markdown", "mermaid"]
+license = "UPL-1.0"
+docs = "https://github.com/Karakatiza666/roc-boink/tree/master/plugins/markdown"
+examples = '''
+`Post.md` beside the app file is the component `Post` of a template.
+
+```roc
+app [build] {
+	pf: platform "<roc-boink-plugin URL>",
+	plugin: "<roc-boink-plugin-api URL>",
+	markdown: "<this package's URL>",
+}
+
+import markdown.Markdown
+import plugin.BoinkPlugin
+import plugin.Build
+
+build : Build
+build = Build.{ plugins: [BoinkPlugin.use(Markdown.plugin, {})] }
+```
+'''
