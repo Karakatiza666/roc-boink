@@ -8,7 +8,7 @@
 // | @acme/private  | needs the login of the home directory, `secret`                                     |
 // | esbuild        | the real one, for a component file that imports                                     |
 //
-// <work dir>/requests gets one line for each archive. While <work dir>/changed exists, each archive has other
+// <work dir>/requests.txt gets one line for each archive. While <work dir>/changed exists, each archive has other
 // bytes, and the hashes that the registry gives fit them.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -68,7 +68,7 @@ createServer((req, res) => {
 	if (!found || (version && !found[version])) return send(404, 'application/json', '{"error":"not found"}');
 	if (name === '@acme/private' && req.headers.authorization !== 'Bearer secret') return send(401, 'application/json', '{"error":"login needed"}');
 	if (version) {
-		appendFileSync(join(work, 'requests'), `${name} ${version}\n`);
+		appendFileSync(join(work, 'requests.txt'), `${name} ${version}\n`);
 		return send(200, 'application/octet-stream', found[version].archives[which]);
 	}
 	const versions = {}, time = {};
