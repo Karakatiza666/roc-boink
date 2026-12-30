@@ -21,212 +21,130 @@ MsgPackLimit := [].{
 	is_long = |entries| entries > max_unchecked
 
 	## A long list or dict of the input. `cuts` has the offset of the first entry of each chunk,
-	## and `end` is the offset after the last entry. `parent` is the index of the long one around
-	## it, in its chunk `parent_chunk`, or `none`.
-	Long : {
-		head : U64,
-		is_map : Bool,
-		entries : U64,
-		cuts : List(U64),
-		end : U64,
-		parent : U64,
-		parent_chunk : U64,
-	}
+	## and `end` is the offset after the last entry.
+	Long : { head : U64, is_map : Bool, entries : U64, cuts : List(U64), end : U64 }
 
 	## `parse(bytes)`, but input whose long list or dict has a bad entry is refused first. The
 	## error's offset is where that list or dict starts.
 	decode : List(U8), (List(U8) -> Try(a, MsgPack.Err)) -> Try(a, MsgPack.Err)
-	decode = |bytes, parse|
-		if !has_long(bytes) {
-			parse(bytes)
-		} else {
-			# Bytes that are not MessagePack, as the declared-count form of boink 0.0.7, have no
-			# entry offsets to cut at, so they are refused when a header declares a long count.
-			longs = walk(bytes) ? |BadToken(at)| InvalidMsgPack(at)
-			var $i = 0
-			for long in longs {
-				for chunk in 0.U64..<long.cuts.len() {
-					doc = cut(bytes, longs, chosen(longs, $i, chunk), 0, bytes.len(), [])
-					if parse(doc).is_err() {
-						return Err(InvalidMsgPack(long.head))
-					}
-				}
-				$i = $i + 1
+	decode = |bytes, parse| {
+		docs = copies(bytes)?
+		# One call of `parse` for the copies and for the input, so an app holds the parser once.
+		var $i = 0
+		while Bool.True {
+			next = docs.get($i) ?? { doc: bytes, head: 0 }
+			result = parse(next.doc)
+			if $i == docs.len() {
+				return result
 			}
-			parse(bytes)
+			if result.is_err() {
+				return Err(InvalidMsgPack(next.head))
+			}
+			$i = $i + 1
 		}
+	}
+
+	## The copies of `bytes` that check the chunks of its long lists and dicts, each with the
+	## offset of its long one. No long one, no copy.
+	copies : List(U8) -> Try(List({ doc : List(U8), head : U64 }), MsgPack.Err)
+	copies = |bytes| {
+		longs = find_long(bytes)?
+		var $docs = []
+		for long in longs {
+			for chunk in 0.U64..<long.cuts.len() {
+				doc = cut(bytes, longs, long.head, chunk, 0, bytes.len(), [])
+				$docs = $docs.append({ doc, head: long.head })
+			}
+		}
+		Ok($docs)
+	}
 
 	## The value or header that starts at `at`. `next` is the offset after it, and for a list or a
 	## dict (`is_map`) the offset of its first entry.
-	token : List(U8), U64 -> Try({ next : U64, entries : U64, is_map : Bool }, [BadToken(U64)])
+	token : List(U8), U64 -> Try({ next : U64, entries : U64, is_map : Bool }, MsgPack.Err)
 	token = |bytes, at| {
-		b = bytes.get(at) ? |_| BadToken(at)
-		be = |width| MsgPack.be_in(bytes, at + 1, width).map_err(|_| BadToken(at))
-		leaf = |size| Ok({ next: at + size, entries: 0, is_map: Bool.False })
-		list = |size, entries| Ok({ next: at + size, entries, is_map: Bool.False })
-		map = |size, entries| Ok({ next: at + size, entries, is_map: Bool.True })
-		found =
-			if b < 0x80 or b >= 0xe0 or b == 0xc0 or b == 0xc2 or b == 0xc3 {
-				leaf(1)
-			} else if b < 0x90 {
-				map(1, (b - 0x80).to_u64())
-			} else if b < 0xa0 {
-				list(1, (b - 0x90).to_u64())
-			} else if b < 0xc0 {
-				leaf(1 + (b - 0xa0).to_u64())
-			} else if b == 0xc4 or b == 0xd9 {
-				leaf(2 + be(1)?)
-			} else if b == 0xc5 or b == 0xda {
-				leaf(3 + be(2)?)
-			} else if b == 0xc6 or b == 0xdb {
-				leaf(5 + be(4)?)
-			} else if b == 0xc7 {
-				leaf(3 + be(1)?)
-			} else if b == 0xc8 {
-				leaf(4 + be(2)?)
-			} else if b == 0xc9 {
-				leaf(6 + be(4)?)
-			} else if b == 0xca or b == 0xce or b == 0xd2 {
-				leaf(5)
-			} else if b == 0xcb or b == 0xcf or b == 0xd3 {
-				leaf(9)
-			} else if b == 0xcc or b == 0xd0 {
-				leaf(2)
-			} else if b == 0xcd or b == 0xd1 {
-				leaf(3)
-			} else if b >= 0xd4 and b <= 0xd8 {
-				leaf(2 + (1.U64).shl_wrap(b - 0xd4))
-			} else if b == 0xdc {
-				list(3, be(2)?)
-			} else if b == 0xdd {
-				list(5, be(4)?)
-			} else if b == 0xde {
-				map(3, be(2)?)
-			} else if b == 0xdf {
-				map(5, be(4)?)
-			} else {
-				Err(BadToken(at))
-			}
-		t = found?
-		if (t.next > bytes.len()) Err(BadToken(at)) else Ok(t)
-	}
-
-	## Whether a header declares a long count. The read stops at the first byte that is not
-	## MessagePack, where the parser stops too.
-	has_long : List(U8) -> Bool
-	has_long = |bytes| {
-		var $at = 0
-		while $at < bytes.len() {
-			t = match token(bytes, $at) {
-				Ok(found) => found
-				Err(_) => return Bool.False
-			}
-			if is_long(t.entries) {
-				return Bool.True
-			}
-			$at = t.next
+		b = MsgPack.byte_at(bytes, at)?
+		is_map = (b >= 0x80 and b < 0x90) or b == 0xde or b == 0xdf
+		if is_map or (b >= 0x90 and b < 0xa0) or b == 0xdc or b == 0xdd {
+			header =
+				if is_map {
+					MsgPack.len_in(bytes, at, 0x80, 0x0f, 0, 0xde, 0xdf)?
+				} else {
+					MsgPack.len_in(bytes, at, 0x90, 0x0f, 0, 0xdc, 0xdd)?
+				}
+			Ok({ next: header.rest, entries: header.len, is_map })
+		} else {
+			Ok({ next: MsgPack.skip_value(bytes, at)?, entries: 0, is_map })
 		}
-		Bool.False
 	}
 
-	## The long lists and dicts of one MessagePack value that fills `bytes`, each before the ones
-	## inside it.
-	walk : List(U8) -> Try(List(MsgPackLimit.Long), [BadToken(U64)])
-	walk = |bytes| {
-		none = U64.highest
+	## The long lists and dicts of `bytes`, each before the ones inside it. Bytes that are not
+	## one MessagePack value, as the declared-count form of boink 0.0.7, have no entry offsets
+	## to cut at, so they are an error when a header declares a long count. Without one, the
+	## parser judges them.
+	find_long : List(U8) -> Try(List(MsgPackLimit.Long), MsgPack.Err)
+	find_long = |bytes| {
 		var $longs = []
-		# One frame for each open list or dict: the values left in it, its index in `$longs` if it
-		# is long, and the index of the nearest long one at or around it.
-		var $stack = [{ left: 1, total: 1, long: none, within: none }]
 		var $at = 0
-		while !$stack.is_empty() {
-			top = $stack.len() - 1
-			frame = $stack.get(top) ?? { left: 0, total: 0, long: none, within: none }
-			if frame.left == 0 {
-				$stack = $stack.drop_last(1)
-				if frame.long != none {
-					end = $at
-					$longs = $longs.update(frame.long, |l| { ..l, end }) ?? $longs
-				}
-			} else {
-				if frame.long != none {
-					read = frame.total - frame.left
-					values_per_chunk = max_unchecked * (frame.total // entries_of($longs, frame.long))
-					if read % values_per_chunk == 0 {
-						cut_at = $at
-						$longs = $longs.update(frame.long, |l| { ..l, cuts: l.cuts.append(cut_at) }) ?? $longs
-					}
-				}
-				$stack = $stack.set(top, { ..frame, left: frame.left - 1 }) ?? $stack
-				t = token(bytes, $at)?
-				if t.entries > 0 {
-					values = if (t.is_map) 2 * t.entries else t.entries
-					var $long = none
+		# The read of headers stops at the first byte that is not MessagePack, where the parser
+		# stops too.
+		while $at < bytes.len() {
+			match token(bytes, $at) {
+				Ok(t) => {
 					if is_long(t.entries) {
-						$long = $longs.len()
-						parent_chunk =
-							match $longs.get(frame.within) {
-								Ok(parent) => parent.cuts.len() - 1
-								Err(_) => 0
+						var $end = t.next
+						var $cuts = []
+						for entry in 0.U64..<t.entries {
+							if entry % max_unchecked == 0 {
+								$cuts = $cuts.append($end)
 							}
-						$longs = $longs.append({ head: $at, is_map: t.is_map, entries: t.entries, cuts: [], end: 0, parent: frame.within, parent_chunk })
+							$end = MsgPack.skip_value(bytes, $end)?
+							if t.is_map {
+								$end = MsgPack.skip_value(bytes, $end)?
+							}
+						}
+						$longs = $longs.append({ head: $at, is_map: t.is_map, entries: t.entries, cuts: $cuts, end: $end })
 					}
-					within = if ($long == none) frame.within else $long
-					$stack = $stack.append({ left: values, total: values, long: $long, within })
-				}
-				$at = t.next
-			}
-		}
-		if ($at == bytes.len()) Ok($longs) else Err(BadToken($at))
-	}
-
-	entries_of : List(MsgPackLimit.Long), U64 -> U64
-	entries_of = |longs, i|
-		match longs.get(i) {
-			Ok(l) => l.entries
-			Err(_) => 1
-		}
-
-	## The chunk of each long list or dict in the copy that checks chunk `chunk` of the one at `i`:
-	## the ones around it keep the chunk that holds it, and all others keep their first.
-	chosen : List(MsgPackLimit.Long), U64, U64 -> List(U64)
-	chosen = |longs, i, chunk| {
-		var $chosen = List.repeat(0, longs.len())
-		var $i = i
-		var $chunk = chunk
-		while $i < longs.len() {
-			$chosen = $chosen.set($i, $chunk) ?? $chosen
-			match longs.get($i) {
-				Ok(l) => {
-					$i = l.parent
-					$chunk = l.parent_chunk
+					$at = t.next
 				}
 				Err(_) => break
 			}
 		}
-		$chosen
+		if !$longs.is_empty() {
+			end = MsgPack.skip_value(bytes, 0)?
+			if end != bytes.len() {
+				return Err(InvalidMsgPack(end))
+			}
+		}
+		Ok($longs)
 	}
 
 	## Appends to `out` the bytes from `from` to `to`, with each long list or dict in them cut to
-	## its chunk in `chosen`.
-	cut : List(U8), List(MsgPackLimit.Long), List(U64), U64, U64, List(U8) -> List(U8)
-	cut = |bytes, longs, chosen_chunks, from, to, out| {
+	## one chunk: the one at `target` to its chunk `target_chunk`, the ones around it to the
+	## chunk that holds it, and all others to their first.
+	cut : List(U8), List(MsgPackLimit.Long), U64, U64, U64, U64, List(U8) -> List(U8)
+	cut = |bytes, longs, target, target_chunk, from, to, out| {
 		var $out = out
 		var $at = from
-		var $i = 0
 		for long in longs {
 			# A long one before `$at` is inside one that is already copied.
 			if long.head >= $at and long.head < to {
-				chunk = chosen_chunks.get($i) ?? 0
+				chunk =
+					if long.head == target {
+						target_chunk
+					} else if long.head < target and target < long.end {
+						long.cuts.count_if(|first| first <= target) - 1
+					} else {
+						0
+					}
 				first = long.cuts.get(chunk) ?? long.end
 				last = long.cuts.get(chunk + 1) ?? long.end
 				count = (long.entries - chunk * max_unchecked).min(max_unchecked)
 				$out = $out.concat(bytes.sublist({ start: $at, len: long.head - $at }))
 				$out = MsgPack.be_out($out.append(if (long.is_map) 0xdf else 0xdd), count, 4)
-				$out = cut(bytes, longs, chosen_chunks, first, last, $out)
+				$out = cut(bytes, longs, target, target_chunk, first, last, $out)
 				$at = long.end
 			}
-			$i = $i + 1
 		}
 		$out.concat(bytes.sublist({ start: $at, len: to - $at }))
 	}
@@ -321,23 +239,18 @@ expect MsgPackLimit.decode(array32(65537, [1, 2]), parse_bytes_list) == Err(Inva
 
 expect MsgPackLimit.decode(MsgPack.encode(List.repeat(1.U8, 65537)).append(1), parse_bytes_list) == Err(InvalidMsgPack(65542))
 
-# `token` ends each kind of value where the parser's skip does. The bytes after the first make
-# each length small. 0xC1 is not MessagePack.
-expect indexes(256).all(
-	|first| {
-		bytes = List.repeat(0, 3).prepend(first.to_u8_wrap()).concat(List.repeat(0, 70000))
-		skipped = MsgPack.skip_value(bytes, 0)
-		var $at = 0
-		var $left = 1
-		while $left > 0 {
-			match MsgPackLimit.token(bytes, $at) {
-				Ok(t) => {
-					$left = $left - 1 + (if (t.is_map) 2 * t.entries else t.entries)
-					$at = t.next
-				}
-				Err(_) => return skipped.is_err()
-			}
-		}
-		skipped == Ok($at)
-	},
-)
+# A long list is found inside each form of list and dict: here inside a list of 16 lists and a
+# dict of 16 entries, whose headers hold their count in 2 bytes.
+expect {
+	bytes = [0xdc, 0, 16].concat(List.repeat(0x90, 15)).concat(nils(65537))
+	MsgPackLimit.decode(bytes, parse_nested) == Err(InvalidMsgPack(18))
+}
+
+parse_lists_by_key : List(U8) -> Try(Dict(U8, List(U8)), MsgPack.Err)
+parse_lists_by_key = |bytes| MsgPack.parse(bytes)
+
+expect {
+	others = indexes(15).fold([0xde, 0, 16], |out, key| out.append(key.to_u8_wrap()).append(0x90))
+	bytes = others.append(15).concat(nils(65537))
+	MsgPackLimit.decode(bytes, parse_lists_by_key) == Err(InvalidMsgPack(34))
+}

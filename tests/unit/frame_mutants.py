@@ -157,13 +157,13 @@ muts = [
     ("limit: no list is long", L, "entries > max_unchecked\n", "entries > 4294967295\n"),
     ("limit: a list of the limit is long", L, "entries > max_unchecked\n", "entries >= max_unchecked\n"),
     ("limit: only the first chunk", L, "0.U64..<long.cuts.len()", "0.U64..<1"),
-    ("limit: a bad entry passes", L, "if parse(doc).is_err() {", "if parse(doc).is_err() and long.head > 4294967295 {"),
+    ("limit: a bad entry passes", L, "if result.is_err() {", "if result.is_err() and next.head > 4294967295 {"),
     ("limit: a chunk takes all entries", L, ".min(max_unchecked)", ""),
-    ("limit: the list around keeps its first chunk", L, "$i = l.parent\n", "$i = longs.len()\n"),
-    ("limit: trailing bytes pass", L, "if ($at == bytes.len()) Ok($longs) else", "if (Bool.True) Ok($longs) else"),
-    ("limit: a dict's values are not walked", L, "values = if (t.is_map) 2 * t.entries else t.entries", "values = t.entries"),
+    ("limit: the list around keeps its first chunk", L, "long.head < target and target < long.end", "long.head > target"),
+    ("limit: trailing bytes pass", L, "if end != bytes.len() {", "if end > bytes.len() {"),
+    ("limit: a dict's values are not walked", L, "if t.is_map {", "if t.is_map and t.entries == 0 {"),
     ("limit: a long dict gets a list header", L, "if (long.is_map) 0xdf else 0xdd", "0xdd"),
-    ("token: a str8 one byte short", L, "leaf(2 + be(1)?)", "leaf(1 + be(1)?)"),
+    ("limit: a map16 header is skipped whole", L, "b == 0xde or b == 0xdf\n", "b == 0xdf\n"),
 ]
 work = os.path.join(".tmp", "frame-mutants")
 killed = 0
