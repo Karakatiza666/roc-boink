@@ -316,14 +316,12 @@ The rule's limit: a deep link whose last segment has a dot (`/users/a.b`) is a 4
 
 ## 3. SSR with hydration
 
-Example: `examples/ssr`. The server renders each page from the request, and the browser adopts the server's nodes instead of making new ones (hydration). The app is a routed app (`routes/`): the same generated `Route` and `Routes` modules run in the web client and in the basic-webserver server. `boink build` of the client writes the site ([Release build](#release-build-any-static-host)); the server splices each render into the site's `index.html`.
+Example: `examples/ssr`. The server renders each page from the request, and the browser adopts the server's nodes instead of making new ones (hydration). The app is a routed app (`routes/`): the same generated `Route` and `Routes` modules run in the web client and in the basic-webserver server. The server makes each page with `Ssr` of the `html` package ([Ssr](#ssr-the-module)). `boink build` of the client writes the site ([Release build](#release-build-any-static-host)); the server splices each render into the site's `index.html`.
 
 ```
 examples/ssr/
   app.roc            web client: init! = |flags, ctx| Routes.init!(flags, ctx); view, ops
   server.roc         basic-webserver app: request -> status -> flags -> model -> Html.render -> page
-  Shell.roc          the page around the render: the title, the flags element, the CSP
-  Percent.roc        percent-decoding of the path and query (the same on both sides)
   routes/            Layout.boink (header, counter, {#await}), Page.boink, items/[n=U64]/, greet/,
                      login/, account/ (guarded), [...path]/ (the not-found page)
   client/check-hook.js  the test hook of the check flavor (added to dist/ by the script)
@@ -350,7 +348,23 @@ boink build --opt=speed --output=build/ssr/server examples/ssr/server.roc
 BOINK_WWW=build/ssr/release/dist PORT=8080 build/ssr/server
 ```
 
-One server binary serves either flavor: `BOINK_WWW` (default `dist`) names the site it serves. The server reads `dist/index.html` at start (it must have a `<title>`, a `</head>` and an empty `<div id="app"></div>`: `Shell.fits`) and serves `dist/_boink/` at `/_boink/*`: the hashed files for a year, `boot.js` with revalidation. The server never knows the hashed names; they are in the shell. The router add-on (`_boink/router.<hash>.js`) is in the site, and the boot loads it, so the page needs no `addons` of its own. The check flavor adds `client/check-hook.js` and `check-repairs.js` to `_boink/` and a script tag for the hook before the boot. `.boink/` in `.gitignore` keeps the copies out of git.
+One server binary serves either flavor: `BOINK_WWW` (default `dist`) names the site it serves. The server reads `dist/index.html` at start (it must have a `<title>`, a `</head>` and an empty `<div id="app"></div>`: `Ssr.fits`) and serves `dist/_boink/` at `/_boink/*`: the hashed files for a year, `boot.js` with revalidation. The server never knows the hashed names; they are in the shell. The router add-on (`_boink/router.<hash>.js`) is in the site, and the boot loads it, so the page needs no `addons` of its own. The check flavor adds `client/check-hook.js` and `check-repairs.js` to `_boink/` and a script tag for the hook before the boot. `.boink/` in `.gitignore` keeps the copies out of git.
+
+### Ssr, the module
+
+`import html.Ssr`. It is pure Roc with no platform, so it works on any server platform. The client can import it too.
+
+| Name | What it gives |
+|---|---|
+| `Ssr.fits(shell)` | Whether `shell` has the `<title>`, the `</head>` and the empty `<div id="app"></div>` that `page` fills |
+| `Ssr.page(shell, body, title, head, flags)` | The page: `title` (escaped), `head` at the end of `<head>`, the flags element, and `body` in `#app` |
+| `Ssr.csp` | The `Content-Security-Policy` of the page |
+| `Ssr.decode_path(path)` | A raw path, percent-decoded. `+` stays a plus |
+| `Ssr.decode_query(query, name)` | The decoded value of the first `name=value` pair of a raw query, or `""`. `+` is a space |
+| `Ssr.check_size(flags)`, `Ssr.flags_limit` | `Err(FlagsTooBig(n))` for flags over 64 KiB |
+| `Ssr.script_json(text)`, `Ssr.escape_text(text)` | The escapes of a JSON string in a `<script>` element and of element text |
+
+To put a value into a URL, use `Router.encode_segment` of `core`.
 
 ### Per request
 
@@ -361,13 +375,13 @@ reply_for = |shell, raw_path, raw_query| {
 	if trimmed != raw_path {
 		return Ok(Moved(308, if (raw_query == "") trimmed else "${trimmed}?${raw_query}"))
 	}
-	flags = Shell.check_size("${url}\n0\n${motd}")?
+	flags = Ssr.check_size("${url}\n0\n${motd}")?
 	model = Routes.start(flags)
 	match Routes.verdict(model) {
 		Redirect(r) => Ok(Moved(302, Route.href(r)))
 		Show => {
 			status = match Route.parse(url) { Path(_) => 404, _ => 200 }
-			Ok(Page(status, Shell.page(shell, Html.render(Routes.view, model), Html.title_of(Routes.view, model), Html.head_of(Routes.view, model), flags)))
+			Ok(Page(status, Ssr.page(shell, Html.render(Routes.view, model), Html.title_of(Routes.view, model), Html.head_of(Routes.view, model), flags)))
 		}
 	}
 }
@@ -377,7 +391,7 @@ reply_for = |shell, raw_path, raw_query| {
 2. A guard may refuse the page: `Routes.verdict(model)` is `Redirect(route)` and the answer is a 302 to `Route.href(route)`. The body of a refused page is never rendered.
 3. `Html.render(Routes.view, model)` is the body, with the hydration markers. `Html.title_of(Routes.view, model)` is the title that the browser would show (the last `<boink:title>` that the render shows).
 4. `Html.head_of(Routes.view, model)` is the `<meta>` and `<link>` elements of the page's `<boink:head>`s, escaped, `""` with none ([GUIDE](GUIDE.md)).
-5. `Shell.page(shell, body, title, head, flags)` makes the page from `dist/index.html`, with `head` at the end of its `<head>`:
+5. `Ssr.page(shell, body, title, head, flags)` makes the page from `dist/index.html`, with `head` at the end of its `<head>`:
 
 ```html
 <!DOCTYPE html>
@@ -407,7 +421,7 @@ A static host cannot know whether `/items/x` is a page. The server can, because 
 | Flags over 64 KiB | 500 and a log line |
 | A method other than `GET` or `HEAD` | 405 with `Allow: GET, HEAD` |
 
-The title is the page's: a page with `<boink:title>Items {n}</boink:title>` gives `<title>Items 3</title>` in the server's page. `Shell.with_title` escapes it (`&`, `<`, `>`), because it can hold what the request gave. The router in the browser then keeps the title of the page that is shown.
+The title is the page's: a page with `<boink:title>Items {n}</boink:title>` gives `<title>Items 3</title>` in the server's page. `Ssr.page` escapes it (`&`, `<`, `>`), because it can hold what the request gave. The router in the browser then keeps the title of the page that is shown.
 
 ### The flags
 
@@ -419,7 +433,7 @@ The title is the page's: a page with `<boink:title>Items {n}</boink:title>` give
 | Cap the encoded flags. The example: 64 KiB, over it 500 and a log line. The host caps the request head at 32 KiB, so only data the server adds can pass the cap: bound that data | The data is sent twice, in the flags and in the HTML |
 | The same `core` path or URL in the app and the server | One nominal `View` type |
 
-The escape, from `examples/ssr/Shell.roc`:
+The escape, from `packages/html/Ssr.roc`:
 
 ```roc
 script_json : Str -> Str
@@ -501,7 +515,7 @@ Request data reaches the page only through `Html.render` and the flags element.
 
 ### CSP
 
-The example sends `Content-Security-Policy: script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'` with every page. `'wasm-unsafe-eval'` lets the browser compile `app.wasm`. The page has no inline script: the boot is the file `_boink/boot.js` that `boink build` writes (the test hook is a file too, in the check flavor only), and the flags element is a JSON data block, which the browser does not run. `Shell.csp` has the policy; a CSP header should match the meta tag that the shell has (a meta tag cannot carry `frame-ancestors` or `sandbox`). An app with `core.Worker` jobs adds `worker-src blob:` to its header.
+The example sends `Content-Security-Policy: script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'` with every page. `'wasm-unsafe-eval'` lets the browser compile `app.wasm`. The page has no inline script: the boot is the file `_boink/boot.js` that `boink build` writes (the test hook is a file too, in the check flavor only), and the flags element is a JSON data block, which the browser does not run. `Ssr.csp` has the policy; a CSP header should match the meta tag that the shell has (a meta tag cannot carry `frame-ancestors` or `sandbox`). An app with `core.Worker` jobs adds `worker-src blob:` to its header.
 
 A routed app has one inline style attribute: its router root is `<div style="display: contents">`, so that the root layout's element is a child of `#app` for the app's CSS. A policy with no `style-src`, or with `style-src 'unsafe-inline'`, needs nothing. A policy with a strict `style-src` (or `default-src 'self'`) blocks an inline style attribute: add the hash of its value to the directive of the table:
 

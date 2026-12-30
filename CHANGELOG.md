@@ -6,6 +6,10 @@
 - New: `Io.random_bytes!`, `Ctx.random_bytes!`, `Io.uuid!`, `Io.digest!`, `Io.to_hex`, `Io.digest_file_range!`, `Ctx.digest_file_range!` and `Http.file_part_body` (an upload of a part of a picked file).
 - `Io.restrict`: the media operations are in the `desktop` group; the waveform of a file is in `files`.
 
+### Added
+
+- `html` package: the module `Ssr` for server-side rendering, with `Ssr.fits`, `page`, `csp`, `decode_path`, `decode_query`, `check_size`, `flags_limit`, `script_json` and `escape_text`. `examples/ssr` uses it; its `Shell.roc` and `Percent.roc` are removed. [RECIPES](docs/RECIPES.md#ssr-the-module).
+
 ### Fixed
 
 - Web: on a busy page, a vsync turn of `App.game` could have an earlier time than the arrival turn before it. Its `gap_ns` then was a huge number, and an app that added it to a clock stopped with "Integer addition overflowed". The time of a turn now never goes back.
@@ -117,6 +121,7 @@
 - DVUI: the four lists of `Frame.Raw` (`fixed`, `readbacks`, `events`, `mail`) are kept in blocks that are Roc list allocations and lent to `roc_frame` with no copy; a block is used again when Roc did not keep it. A turn makes no new list for them, and readbacks and mail have one copy less on the way to Roc.
 - `tests/gpu/mutants.py` skips only on the line of a test with no adapter (`SKIP: no GPU adapter here`), not on any skip; before, the skip line of the start test on a hardware adapter skipped all mutants. `BOINK_GPU_MUTANTS=A:B` runs a part of the list. New mutants for the staging ring and the held lists.
 - DVUI: the status 3 text of a missing GPU library is `core GpuDevice: the boink_gpu library is not in this app` on every OS. Before, it had the file name, which is different on each OS.
+
 ### Mandelbrot
 
 - `examples/mandelbrot` and `examples/blitz/mandelbrot` name the released bundles of 0.0.9, and so does `packages/mandelbrot` its `core`, so `boink dev app.roc` of the released boink runs them. The tests build them on the source tree: `scripts/source-deps.sh` also reads the headers of the local packages of an app.
