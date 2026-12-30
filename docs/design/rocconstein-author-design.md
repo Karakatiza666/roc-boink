@@ -752,7 +752,7 @@ Play mode copies each frame from the GPU to shared memory and back. A prototype 
 | Delay against a window of its own | 0 or 1 refresh | 0 or 1 refresh |
 
 - The extra refresh comes from the order of the two frames, not from the copy. If the IDE starts its frame before the frame of the game is there, the panel shows that frame one refresh later. If the IDE waits up to 9 ms for it, there is no extra refresh.
-- The IDE draws its whole window for each frame of the game, which takes about 16 % of a processor core.
+- The IDE draws its whole window for each frame of the game, which takes 17 to 21 % of a processor core.
 - A shared texture saves less than 2 ms. It needs new functions in `wgpu-native` for Vulkan and Direct3D, because it gives native handles only on Metal. So play mode uses shared memory.
 
 The next step is a command of the IDE that starts and stops `boink dev`, before play mode. A game in its own window has no extra delay. On the web, that window also shows a changed value of a level with no build. Play mode needs a build for the desktop, where each change is a build.
