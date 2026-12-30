@@ -14,7 +14,7 @@
 #           Host.roc, Worker.roc, LICENSE-UPL (Live/Http.swift), THIRD_PARTY_LICENSES.md, UPSTREAM.md
 #           ios/ios.sh          scripts/ios.sh, which in a bundle has only `link` (it needs Xcode and boink)
 #           ios/lib/ios-arm64-simulator/, ios/lib/ios-arm64/   libboink_host.a (the prebuilt Swift host), libboink_engine.a,
-#                               libboink_anim.a, and for the apps that use them libboink_media.a, libboink_audio.a, libboink_opus.a and libboink_gpu.a (ios.sh downloads libwgpu_native.a);
+#                               libboink_anim.a, and for the apps that use them libboink_media.a, libboink_packs.a, libboink_audio.a, libboink_opus.a and libboink_gpu.a (ios.sh downloads libwgpu_native.a);
 #                               no debug info
 #           ios/include/        boink_engine.h, boink_mobile.h, module.modulemap
 #           ios/app/            Info.plist, Assets.xcassets, Libraries.c and AudioSession.{h,m} of the app, licenses/ of the libraries that only some apps have
@@ -95,7 +95,7 @@ stage_platform() {
 	cp scripts/ios.sh "$top/ios/"
 	cp platforms/macos/engine/boink_engine.h platforms/macos/engine/module.modulemap packages/mobile/boink_mobile.h "$top/ios/include/"
 	cp $HOST_SRC/Live/Info.plist $HOST_SRC/Live/Libraries.c $HOST_SRC/Live/AudioSession.h $HOST_SRC/Live/AudioSession.m "$top/ios/app/"
-	cp hostlib/media/LICENSES.md "$top/ios/app/licenses/boink-media.md"
+	cp hostlib/media/PACKS-LICENSES.md "$top/ios/app/licenses/boink-packs.md"
 	cp hostlib/media/AUDIO-LICENSES.md "$top/ios/app/licenses/boink-audio.md"
 	cp hostlib/opus/LICENSE.md "$top/ios/app/licenses/boink-opus.md"
 	cp "$gpu/wgpu-native.md" "$top/ios/app/licenses/" || die "no $gpu/wgpu-native.md (scripts/release-ios.sh build)"
@@ -104,7 +104,7 @@ stage_platform() {
 		slice_dirs $s
 		mkdir -p "$top/ios/lib/$DIR"
 		for f in "${IOS_HOST_DIR:-$ROOT/.tmp/ios/live}/$s/libboink_host.a" "zig-out/ios/lib/$DIR/libboink_engine.a" "zig-out/anim/$ANIM/libboink_anim.a" \
-			"zig-out/ios/lib/$DIR/libboink_media.a" "zig-out/ios/lib/$DIR/libboink_audio.a" "zig-out/ios/lib/$DIR/libboink_opus.a" "$gpu/lib/$DIR/libboink_gpu.a"; do
+			"zig-out/ios/lib/$DIR/libboink_media.a" "zig-out/ios/lib/$DIR/libboink_packs.a" "zig-out/ios/lib/$DIR/libboink_audio.a" "zig-out/ios/lib/$DIR/libboink_opus.a" "$gpu/lib/$DIR/libboink_gpu.a"; do
 			[ -f "$f" ] || die "no $f (scripts/release-ios.sh build)"
 			cp "$f" "$top/ios/lib/$DIR/"
 		done
@@ -142,7 +142,7 @@ check_stage() {
 	for f in Libraries.c AudioSession.h AudioSession.m; do
 		cmp -s $HOST_SRC/Live/$f "$top/ios/app/$f" || no "the stage has no ios/app/$f, or another one"
 	done
-	cmp -s hostlib/media/LICENSES.md "$top/ios/app/licenses/boink-media.md" || no "the stage has no ios/app/licenses/boink-media.md, or another text"
+	cmp -s hostlib/media/PACKS-LICENSES.md "$top/ios/app/licenses/boink-packs.md" || no "the stage has no ios/app/licenses/boink-packs.md, or another text"
 	cmp -s hostlib/media/AUDIO-LICENSES.md "$top/ios/app/licenses/boink-audio.md" || no "the stage has no ios/app/licenses/boink-audio.md, or another text"
 	cmp -s hostlib/opus/LICENSE.md "$top/ios/app/licenses/boink-opus.md" || no "the stage has no ios/app/licenses/boink-opus.md, or another text"
 	python3 -I scripts/wgpu_notices.py check "$top/ios/app/licenses/wgpu-native.md" >&2 || no "the stage's list of the licenses of wgpu-native is not whole"
@@ -159,7 +159,7 @@ check_stage() {
 	[ -z "$(find "$top" -name '*wgpu_native*')" ] || no "the stage has wgpu-native, which only an app with the GPU needs (34 MB)"
 	for s in sim device; do
 		slice_dirs $s
-		for f in libboink_host.a libboink_engine.a libboink_anim.a libboink_media.a libboink_audio.a libboink_opus.a libboink_gpu.a; do
+		for f in libboink_host.a libboink_engine.a libboink_anim.a libboink_media.a libboink_packs.a libboink_audio.a libboink_opus.a libboink_gpu.a; do
 			f=ios/lib/$DIR/$f
 			if [ ! -s "$top/$f" ]; then
 				no "the stage has no $f"

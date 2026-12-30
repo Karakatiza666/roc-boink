@@ -5,7 +5,7 @@
 //!   zig build frame-test  hostlib/frame and game.js on the shared vectors of a frame loop (tests/unit)
 //!   zig build media-test  the unit tests of hostlib/media; -Dmedia-fuzz=N for longer fuzz runs
 //!   zig build pack-test   the codecs of asset packs (hostlib/pack), native and on wasm (node); -Dpack-fuzz=N for longer fuzz runs
-//!   zig build media-libs  libboink_media (files, pictures and saves of the native hosts), libboink_audio and libboink_opus for each target, into zig-out/media/
+//!   zig build media-libs  the libraries of files, saves, packs and sounds (hostlib/media, hostlib/opus) for each target, into zig-out/media/
 //!   zig build web-apps  build every app of examples/ to wasm into build/<opt>/
 //!   zig build web-apps-1..3  a third of them each (ci.sh's steps apps-1..3); web-apps-stamp after them
 //!   zig build release   bundle roc-boink-core (packages/core), roc-boink-html (packages/html) and
@@ -1152,7 +1152,7 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
     for (apps) |app| {
         if (only.len > 0 and !std.mem.eql(u8, only, app.name)) continue;
         // Null until miniaudio is fetched: the build runs again then.
-        const media = if (app.media) mediaBesideAudio(b, linux) orelse continue else null;
+        const media = if (app.media) mediaBesideParts(b, linux) orelse continue else null;
         const dir = if (app.dir.len > 0) app.dir else b.fmt("examples/macos/{s}", .{app.name});
         const build_app = if (app.roc)
             b.addSystemCommand(&.{ roc, "build", roc_lower, "--no-cache", "-j1", "--target=x64glibc", "--opt=speed" })
@@ -1308,17 +1308,17 @@ fn addMacosGpu(b: *std.Build) void {
 }
 
 /// `zig build macos-media` installs what an app that uses core Asset, Audio, Saves or TextRaster needs beside
-/// it into zig-out/media/aarch64-macos: libboink_media.dylib, libboink_audio.dylib and libboink_opus.dylib (cross built
-/// from anywhere) and the licence texts of what is in the first two.
+/// it into zig-out/media/aarch64-macos: the libraries of `hostMediaLibs` (cross built from anywhere) and the licence texts
+/// of those in hostlib/media.
 fn addMacosMedia(b: *std.Build) void {
-    const step = b.step("macos-media", "Build libboink_media.dylib, libboink_audio.dylib and libboink_opus.dylib (aarch64-macos) and install them with their licence texts into zig-out/media/aarch64-macos/");
+    const step = b.step("macos-media", "Build libboink_media.dylib, libboink_packs.dylib, libboink_audio.dylib and libboink_opus.dylib (aarch64-macos) and install them with their licence texts into zig-out/media/aarch64-macos/");
     const target = b.resolveTargetQuery(.{ .cpu_arch = .aarch64, .os_tag = .macos, .os_version_min = .{ .semver = .{ .major = 15, .minor = 0, .patch = 0 } } });
     const dir: std.Build.InstallDir = .{ .custom = "media/aarch64-macos" };
     for (hostMediaLibs(b, target, .dynamic, null)) |made| {
         const lib = made orelse return;
         step.dependOn(&b.addInstallFileWithDir(lib.getEmittedBin(), dir, lib.out_filename).step);
     }
-    for ([_][]const u8{ "LICENSES.md", "AUDIO-LICENSES.md" }) |name| step.dependOn(&b.addInstallFileWithDir(b.path(b.fmt("hostlib/media/{s}", .{name})), dir, name).step);
+    for ([_][]const u8{ "PACKS-LICENSES.md", "AUDIO-LICENSES.md" }) |name| step.dependOn(&b.addInstallFileWithDir(b.path(b.fmt("hostlib/media/{s}", .{name})), dir, name).step);
 }
 
 /// `zig build -Dgpu ios-wgpu` installs the static wgpu-native of the pinned iOS zips beside the engine
@@ -1902,7 +1902,7 @@ fn addAndroidApk(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void {
     run.stdio = .inherit;
     step.dependOn(&run.step);
     // The link kit of the roc-boink-android bundle (scripts/release-android.sh): both archives per ABI.
-    const release = b.step("android-release", "Install the release files of the roc-boink-android bundle: zig-out/android/<abi>/lib/libboink_engine.a, libboink_jni.a, libboink_media.a, libboink_audio.a and libboink_opus.a (arm64-v8a, x86_64; needs the NDK), and zig-out/android/include/boink_engine.h; with -Dgpu also <abi>/lib/libboink_gpu.a and zig-out/android/wgpu/ (libwgpu_native.so and its licenses; needs cargo)");
+    const release = b.step("android-release", "Install the release files of the roc-boink-android bundle: zig-out/android/<abi>/lib/libboink_engine.a, libboink_jni.a, libboink_media.a, libboink_packs.a, libboink_audio.a and libboink_opus.a (arm64-v8a, x86_64; needs the NDK), and zig-out/android/include/boink_engine.h; with -Dgpu also <abi>/lib/libboink_gpu.a and zig-out/android/wgpu/ (libwgpu_native.so and its licenses; needs cargo)");
     release.dependOn(&b.addInstallFileWithDir(dir.path(b, "boink_engine.h"), .{ .custom = "android/include" }, "boink_engine.h").step);
     std.Io.Dir.accessAbsolute(b.graph.io, sysroot, .{}) catch {
         run.addArg("none");
@@ -1941,7 +1941,7 @@ fn addAndroidApk(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void {
         release.dependOn(&b.addInstallFileWithDir(jni_a, lib_dir, "libboink_jni.a").step);
         // Files, sounds, saves and texts, for an app that uses them (apk.sh).
         const libs = hostMediaLibs(b, target, .static, sysroot);
-        if (libs[0] != null and libs[1] != null and libs[2] != null) {
+        if (std.mem.indexOfScalar(?*std.Build.Step.Compile, &libs, null) == null) {
             const link = b.addSystemCommand(&.{"tests/android/media_link.sh"});
             link.addFileArg(b.path("platforms/android/apk.sh"));
             link.addArgs(&.{ ndk, x.abi });
@@ -2474,13 +2474,13 @@ fn nmOptions(b: *std.Build, platform: u32) *std.Build.Step.Options {
 // ==================================================================== iOS (docs/MOBILE_DEV_DESIGN.md 3)
 //   zig build ios-engine   the macOS engine adapter for iOS into zig-out/ios/lib/<slice>/libboink_engine.a
 //                          (ios-arm64-simulator, ios-arm64) and its headers into zig-out/ios/include/,
-//                          with libboink_media.a, libboink_audio.a and libboink_opus.a, which ios.sh links into an app that needs them;
+//                          with libboink_media.a, libboink_packs.a, libboink_audio.a and libboink_opus.a, which ios.sh links into an app that needs them;
 //                          each library's symbols and platform checked (nm_check.zig)
 //   zig build ios-archive  examples/ios/counter as the arm64mac and x64glibc archives, checked
 //                          (tests/ios/archive.py), and the arm64mac one marked for the simulator
 //                          and for a device with `boink ios-retag` (debug and speed builds)
 fn addIosEngine(b: *std.Build) void {
-    const step = b.step("ios-engine", "Build the engine, libboink_media.a, libboink_audio.a and libboink_opus.a for the iOS simulator and iOS devices into zig-out/ios/lib/<slice>/, and check the symbols of the engine");
+    const step = b.step("ios-engine", "Build the engine, libboink_media.a, libboink_packs.a, libboink_audio.a and libboink_opus.a for the iOS simulator and iOS devices into zig-out/ios/lib/<slice>/, and check the symbols of the engine");
     step.dependOn(&b.addInstallFile(b.path("platforms/macos/engine/boink_engine.h"), "ios/include/boink_engine.h").step);
     step.dependOn(&b.addInstallFile(b.path("platforms/macos/engine/module.modulemap"), "ios/include/module.modulemap").step);
     step.dependOn(&b.addInstallFile(b.path("packages/mobile/boink_mobile.h"), "ios/include/boink_mobile.h").step);
@@ -2786,6 +2786,7 @@ fn addSoundTool(b: *std.Build, parent: *std.Build.Step) void {
         const run = b.addRunArtifact(pair);
         for (hostMediaLibs(b, b.graph.host, .dynamic, null)) |lib| run.addArtifactArg(lib orelse return);
         run.addFileArg(sound.addOutputFileArg("tone"));
+        run.addFileArg(b.path("hostlib/media/testdata/ramp.png"));
         step.dependOn(&run.step);
     }
     parent.dependOn(step);
@@ -2823,7 +2824,7 @@ fn addMediaTest(b: *std.Build, parent: *std.Build.Step) void {
         step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = module })).step);
     }
     for ([_][]const u8{ "media", "audio", "image_test", "saves_test" }) |name| {
-        const module = mediaModule(b, name, &.{ .media, .audio }, b.graph.host, .Debug, null) orelse return;
+        const module = mediaModule(b, name, &.{ .media, .packs, .audio }, b.graph.host, .Debug, null) orelse return;
         module.addOptions("options", options);
         const run = b.addRunArtifact(b.addTest(.{ .name = b.fmt("media-{s}", .{name}), .root_module = module }));
         step.dependOn(&run.step);
@@ -2831,10 +2832,10 @@ fn addMediaTest(b: *std.Build, parent: *std.Build.Step) void {
     parent.dependOn(step);
 }
 
-const HostLibrary = enum { media, audio };
+const HostLibrary = enum { media, packs, audio };
 
-/// A module over a part of hostlib/media, with its C code: `media` has files, pictures and saves, and `audio` has the
-/// mixer, the device and the decoders of sounds. `sysroot`: the NDK's, for Android. Null until miniaudio is fetched.
+/// A module over a part of hostlib/media, with its C code: `media` has files, uploads and saves, `packs`
+/// has the decoders of packs and pictures, and `audio` has the mixer, the device and the decoders of sounds. `sysroot`: the NDK's, for Android. Null until miniaudio is fetched.
 fn mediaModule(b: *std.Build, root: []const u8, parts: []const HostLibrary, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, sysroot: ?[]const u8) ?*std.Build.Module {
     const t = target.result;
     const strip: ?bool = if (std.mem.endsWith(u8, root, "export")) true else null;
@@ -2862,11 +2863,15 @@ fn mediaModule(b: *std.Build, root: []const u8, parts: []const HostLibrary, targ
     const linked = t.abi.isAndroid() or t.os.tag == .ios;
     for (parts) |part| switch (part) {
         .media => {
+            // For its numbers and sizes. The decoders are in the part `packs`.
+            module.addImport("pack", make(b, "../pack/pack", target, .ReleaseSafe, strip));
+            if (linked) for ([_][]const u8{ "audio", "packs" }) |x| module.addCSourceFile(.{ .file = b.path(b.fmt("hostlib/media/{s}_none.c", .{x})), .flags = flags });
+        },
+        .packs => {
             // The decoders have only integer loops, which are too slow in a debug build. ReleaseSafe keeps the checks.
             module.addImport("pack", make(b, "../pack/pack", target, .ReleaseSafe, strip));
             module.addIncludePath(b.dependency("stb", .{}).path("."));
             module.addCSourceFile(.{ .file = b.path("hostlib/media/image.c"), .flags = flags });
-            if (linked) module.addCSourceFile(.{ .file = b.path("hostlib/media/audio_none.c"), .flags = flags });
         },
         .audio => {
             const decode = make(b, "decode", target, optimize, strip);
@@ -2885,7 +2890,7 @@ fn mediaModule(b: *std.Build, root: []const u8, parts: []const HostLibrary, targ
     return module;
 }
 
-/// `libboink_media` of one target: files, pictures and saves behind the table `boink_media_api` (hostlib/media/api.zig).
+/// `libboink_media` of one target: files, uploads and saves behind the table `boink_media_api` (hostlib/media/api.zig).
 /// A host takes it only into an app that uses core `Asset`, `TextRaster`, `Audio` or `Saves`. `.static` for Android and
 /// iOS, `.dynamic` for the hosts that load it.
 fn mediaLib(b: *std.Build, target: std.Build.ResolvedTarget, linkage: std.builtin.LinkMode, sysroot: ?[]const u8) ?*std.Build.Step.Compile {
@@ -2898,16 +2903,23 @@ fn audioLib(b: *std.Build, target: std.Build.ResolvedTarget, linkage: std.builti
     return hostLib(b, "boink_audio", mediaModule(b, "audio_export", &.{.audio}, target, .ReleaseSafe, sysroot) orelse return null, linkage);
 }
 
-/// The libraries of hostlib/media and hostlib/opus for one target. A null is not fetched yet.
-fn hostMediaLibs(b: *std.Build, target: std.Build.ResolvedTarget, linkage: std.builtin.LinkMode, sysroot: ?[]const u8) [3]?*std.Build.Step.Compile {
-    return .{ mediaLib(b, target, linkage, sysroot), audioLib(b, target, linkage, sysroot), opusLib(b, target, linkage, sysroot) };
+/// `libboink_packs`, which `libboink_media` finds in an app that calls `Asset.open!` (hostlib/media/packs_api.zig).
+fn packsLib(b: *std.Build, target: std.Build.ResolvedTarget, linkage: std.builtin.LinkMode, sysroot: ?[]const u8) ?*std.Build.Step.Compile {
+    return hostLib(b, "boink_packs", mediaModule(b, "packs_export", &.{.packs}, target, .ReleaseSafe, sysroot) orelse return null, linkage);
 }
 
-/// `libboink_media` in a folder with `libboink_audio`, for the tests of a host.
-fn mediaBesideAudio(b: *std.Build, target: std.Build.ResolvedTarget) ?std.Build.LazyPath {
+/// The libraries of hostlib/media and hostlib/opus for one target. A null is not fetched yet.
+fn hostMediaLibs(b: *std.Build, target: std.Build.ResolvedTarget, linkage: std.builtin.LinkMode, sysroot: ?[]const u8) [4]?*std.Build.Step.Compile {
+    return .{ mediaLib(b, target, linkage, sysroot), packsLib(b, target, linkage, sysroot), audioLib(b, target, linkage, sysroot), opusLib(b, target, linkage, sysroot) };
+}
+
+/// `libboink_media` in a folder with `libboink_packs` and `libboink_audio`, for the tests of a host.
+fn mediaBesideParts(b: *std.Build, target: std.Build.ResolvedTarget) ?std.Build.LazyPath {
     const folder = b.addWriteFiles();
-    const audio = audioLib(b, target, .dynamic, null) orelse return null;
-    _ = folder.addCopyFile(audio.getEmittedBin(), audio.out_filename);
+    for ([_]?*std.Build.Step.Compile{ packsLib(b, target, .dynamic, null), audioLib(b, target, .dynamic, null) }) |made| {
+        const part = made orelse return null;
+        _ = folder.addCopyFile(part.getEmittedBin(), part.out_filename);
+    }
     const media = mediaLib(b, target, .dynamic, null) orelse return null;
     return folder.addCopyFile(media.getEmittedBin(), media.out_filename);
 }
@@ -2944,9 +2956,9 @@ fn hostLib(b: *std.Build, name: []const u8, module: *std.Build.Module, linkage: 
     return lib;
 }
 
-/// `libboink_media`, `libboink_audio` and `libboink_opus` for each target of the native hosts, into zig-out/media/NAME/.
+/// The libraries of `hostMediaLibs` for each target of the native hosts, into zig-out/media/NAME/.
 fn addMediaLibs(b: *std.Build) void {
-    const step = b.step("media-libs", "Build libboink_media, libboink_audio and libboink_opus for each target of the native hosts into zig-out/media/ (Android needs the NDK, and is skipped without it)");
+    const step = b.step("media-libs", "Build libboink_media, libboink_packs, libboink_audio and libboink_opus for each target of the native hosts into zig-out/media/ (Android needs the NDK, and is skipped without it)");
     const ndk = b.graph.environ_map.get("ANDROID_NDK_HOME") orelse "/opt/android-sdk/ndk/27.2.12479018";
     const sysroot = b.fmt("{s}/toolchains/llvm/prebuilt/linux-x86_64/sysroot", .{ndk});
     const has_ndk = !std.meta.isError(std.Io.Dir.accessAbsolute(b.graph.io, sysroot, .{}));
@@ -4691,7 +4703,7 @@ fn addDvuiWindow(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.Bu
 
         // A frame loop's changes of the mixer are heard: a sound device of ALSA that a meter reads.
         const mixer = link.app(b, roc, "offscreen", .{ .name = "mixer", .src = "tests/dvui/apps/mixer.roc" }, host_lib, sdl, ft_lib, ak_lib, editor.build);
-        if (mediaBesideAudio(b, target)) |media| {
+        if (mediaBesideParts(b, target)) |media| {
             const heard = b.addSystemCommand(&.{"env"});
             heard.addPrefixedFileArg("BOINK_MEDIA_LIB=", media);
             heard.addArgs(&.{ "python3", "-I" });

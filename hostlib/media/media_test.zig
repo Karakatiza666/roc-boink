@@ -8,6 +8,7 @@ const files = @import("files.zig");
 const pack = @import("pack");
 const sys = @import("sys.zig");
 const audio_api = @import("audio_api.zig");
+const packs_api = @import("packs_api.zig");
 const Audio = @import("audio.zig").Audio;
 const Service = media.Service;
 const Answer = media.Answer;
@@ -28,6 +29,10 @@ fn noAudio() ?*const audio_api.Api {
     return null;
 }
 
+fn noPacks() ?*const packs_api.Api {
+    return null;
+}
+
 /// A host with a folder of files and a folder for saves.
 const Host = struct {
     tmp: testing.TmpDir,
@@ -36,9 +41,10 @@ const Host = struct {
     s: *Service,
     wakes: std.atomic.Value(u32) = .init(0),
 
-    const Setup = struct { paced: bool = false, saves: bool = true, assets: bool = true, audio: bool = true };
+    const Setup = struct { paced: bool = false, saves: bool = true, assets: bool = true, audio: bool = true, packs: bool = true };
 
     fn init(setup: Setup) !*Host {
+        files.findPacks = if (setup.packs) &files.packsOfTest else &noPacks;
         const h = try gpa.create(Host);
         h.* = .{ .tmp = testing.tmpDir(.{}), .assets = undefined, .saves = undefined, .s = undefined };
         const io = testing.io;
@@ -332,6 +338,20 @@ test "an app without libboink_audio has files, pictures and saves, and says what
     h.s.hide(true);
     h.s.systemAudio(0);
     try testing.expectEqual([5]u32{ 0, 0, 0, 0, 0 }, h.s.audioState(1));
+    try h.expect(200, "", 159, 1, "a\tmark", "one");
+}
+
+test "an app without libboink_packs has files, sounds and saves, and says what a picture needs" {
+    const h = try Host.init(.{ .packs = false });
+    defer h.deinit();
+    const f = try h.open("art/ramp.png");
+    const slice = std.fmt.comptimePrint("0 {d} {d} ", .{ ramp.len, ramp.len });
+    try h.expect(3, "no libboink_packs", 144, f, slice ++ "picture", "");
+    try h.expect(3, "no libboink_packs", 144, f, slice ++ "packed", "");
+    const a = try h.call(144, f, slice ++ "raw", "");
+    defer a.deinit();
+    try testing.expectEqualStrings(ramp, a.body);
+    try h.expect(200, "", 153, 0, "mark", quiet_bus);
     try h.expect(200, "", 159, 1, "a\tmark", "one");
 }
 

@@ -71,8 +71,8 @@
             .hash = "N-V-__8AAHFeDABci6USlFReVHj3bS2vtGKu0_cPf1IHRZvI",
             .lazy = true,
         },
-        // The C decoders of hostlib/media (hostlib/media/LICENSES.md, AUDIO-LICENSES.md), for the web platform's
-        // audio.decode.wasm and for libboink_media and libboink_audio of the native hosts. stb is a commit of its branch `dev`.
+        // The C decoders of hostlib/media (hostlib/media/PACKS-LICENSES.md, AUDIO-LICENSES.md), for the web platform's
+        // audio.decode.wasm and for libboink_packs and libboink_audio of the native hosts. stb is a commit of its branch `dev`.
         .stb = .{
             .url = "https://github.com/nothings/stb/archive/142a31d651b375e93e1c43db82b1c9b49d59c126.tar.gz",
             .hash = "N-V-__8AAHWSVQBN50M4y88RbCJ3mgp3bOQF-lI35J-VNST7",

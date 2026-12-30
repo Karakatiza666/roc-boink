@@ -219,6 +219,7 @@ MEDIA_MARKS='boink:core.Asset.open!.media
 boink:core.TextRaster.media
 boink:core.Audio.open!.media
 boink:core.Saves.libmedia'
+PACKS_MARK='boink:core.Asset.open!.media'
 AUDIO_MARK='boink:core.Audio.open!.media'
 GPU_MARK='boink:core.GpuDevice.open!'
 
@@ -273,7 +274,7 @@ notice() {
 
 # link SLICE APP_A OUT.app [options]: the app bundle of a Roc app.
 link() {
-	local which=${1:-} app_a=${2:-} out=${3:-} id=dev.boink.app name="" sign="" version=1.0 build=1 scheme="" icon="" launch_image="" files="" orientation=all fullscreen="" audio="" opus="" png assets host engine anim tmp libs
+	local which=${1:-} app_a=${2:-} out=${3:-} id=dev.boink.app name="" sign="" version=1.0 build=1 scheme="" icon="" launch_image="" files="" orientation=all fullscreen="" packs="" audio="" opus="" png assets host engine anim tmp libs
 	local defines=() extra=()
 	[ -n "$which" ] && [ -f "$app_a" ] && [ -n "$out" ] || { echo "ios link: usage: link sim|device APP_A OUT.app [--bundle-id ID] [--name NAME] [--version V] [--build N] [--sign IDENTITY] [--scheme SCHEME] [--icon PNG] [--launch-image PNG] [--assets DIR] [--orientation landscape|portrait|all] [--fullscreen] (APP_A: boink build --target=arm64mac)" >&2; exit 2; }
 	shift 3
@@ -326,6 +327,10 @@ link() {
 			library IOS_AUDIO_LIB "$libs/libboink_audio.a" "zig build ios-engine"
 			defines+=(-DBOINK_AUDIO) extra+=(-Xlinker -u -Xlinker _boink_audio_api "$LIBRARY" -framework AVFAudio) audio=1
 		fi
+		if grep -aqF "$PACKS_MARK" "$app_a"; then
+			library IOS_PACKS_LIB "$libs/libboink_packs.a" "zig build ios-engine"
+			packs=1 extra+=(-Xlinker -u -Xlinker _boink_packs_api "$LIBRARY")
+		fi
 		library IOS_MEDIA_LIB "$libs/libboink_media.a" "zig build ios-engine"
 		defines+=(-DBOINK_MEDIA) extra+=("$LIBRARY")
 	fi
@@ -350,7 +355,7 @@ link() {
 	# The host has `main` (@main): force_load takes all of it; the engine and the parser give what the app and the host use.
 	xcrun --sdk "$SDK" swiftc -target "$TARGET" -Xlinker -force_load -Xlinker "$host" "$tmp/libraries.o" "$tmp/app.a" "$engine" "$anim" \
 		${extra[@]+"${extra[@]}"} -Xlinker -dead_strip -o "$out/$name"
-	case " ${defines[*]-} " in *" -DBOINK_MEDIA "*) notice "$out" boink-media.md hostlib/media/LICENSES.md ;; esac
+	[ -z "$packs" ] || notice "$out" boink-packs.md hostlib/media/PACKS-LICENSES.md
 	[ -z "$audio" ] || notice "$out" boink-audio.md hostlib/media/AUDIO-LICENSES.md
 	[ -z "$opus" ] || notice "$out" boink-opus.md hostlib/opus/LICENSE.md
 	case " ${defines[*]-} " in *" -DBOINK_GPU "*) notice "$out" wgpu-native.md zig-out/ios/wgpu-native.md ;; esac

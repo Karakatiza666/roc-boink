@@ -1,6 +1,7 @@
 //! The files that a native app needs beside its program: `libboink_media` (core `Asset`, `TextRaster`, `Audio` and
-//! `Saves`; hostlib/media), `libboink_audio` for an app that calls `Audio.open!`, `libboink_opus` when the assets of such
-//! an app have Opus sounds, the license list of each, the assets, and for Blitz its `www/`. `boink bundle` moves them to
+//! `Saves`; hostlib/media), `libboink_packs` for an app that calls `Asset.open!`, `libboink_audio` for one that calls
+//! `Audio.open!`, `libboink_opus` when the assets of such an app have Opus sounds, the license list of each of the last
+//! three, the assets, and for Blitz its `www/`. `boink bundle` moves them to
 //! their places in a .app. The hosts look beside the program: the libraries by their file names, `assets/` and `www/`. An
 //! app without one of these gets nothing of it.
 //!
@@ -13,21 +14,24 @@ const stage = @import("stage.zig");
 
 /// The texts that core sends with the calls of the libraries. Each is too long for a small string,
 /// so a program holds it when it can make the call, and only then.
+const packs_mark = "boink:core.Asset.open!.media";
 const audio_mark = "boink:core.Audio.open!.media";
-const marks = [_][]const u8{ "boink:core.Asset.open!.media", "boink:core.TextRaster.media", audio_mark, "boink:core.Saves.libmedia" };
+const marks = [_][]const u8{ packs_mark, "boink:core.TextRaster.media", audio_mark, "boink:core.Saves.libmedia" };
 
 /// The first bytes of an Opus sound in an asset pack (hostlib/opus/slice.zig).
 pub const opus_mark = "\x8eBkOpus\x01";
 
-/// The libraries, in the order in which each needs the one before it.
+/// `libboink_media` finds `packs` and `audio`, and `libboink_audio` finds `opus`.
 pub const Part = enum {
     media,
+    packs,
     audio,
     opus,
 
-    /// The license list beside the program.
-    pub fn notices(p: Part) []const u8 {
+    /// The license list beside the program. `libboink_media` has only our own code.
+    pub fn notices(p: Part) ?[]const u8 {
         return switch (p) {
+            .media => null,
             inline else => |x| "boink-" ++ @tagName(x) ++ ".md",
         };
     }
@@ -35,7 +39,8 @@ pub const Part = enum {
     /// The license list in `media/` of a platform.
     fn bundled(p: Part) []const u8 {
         return switch (p) {
-            .media => "LICENSES.md",
+            .media => "",
+            .packs => "PACKS-LICENSES.md",
             .audio => "AUDIO-LICENSES.md",
             .opus => "OPUS-LICENSE.md",
         };
@@ -44,7 +49,8 @@ pub const Part = enum {
     /// The license list of a checkout, from the folder of a platform.
     fn inRepo(p: Part) []const u8 {
         return switch (p) {
-            .media => "../../hostlib/media/LICENSES.md",
+            .media => "",
+            .packs => "../../hostlib/media/PACKS-LICENSES.md",
             .audio => "../../hostlib/media/AUDIO-LICENSES.md",
             .opus => "../../hostlib/opus/LICENSE.md",
         };
@@ -54,6 +60,7 @@ pub const Part = enum {
     pub fn use(p: Part) []const u8 {
         return switch (p) {
             .media => "uses core Asset, TextRaster, Audio or Saves",
+            .packs => "calls Asset.open!",
             .audio => "calls Audio.open!",
             .opus => "has Opus sounds",
         };
@@ -94,6 +101,10 @@ pub fn library(target: []const u8) ?Library {
 pub fn needsLibrary(data: []const u8) bool {
     for (marks) |m| if (std.mem.indexOf(u8, data, m) != null) return true;
     return false;
+}
+
+pub fn opensAssets(data: []const u8) bool {
+    return std.mem.indexOf(u8, data, packs_mark) != null;
 }
 
 pub fn opensAudio(data: []const u8) bool {
@@ -147,17 +158,18 @@ pub fn ship(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, o
         const own = try std.fs.path.join(a, &.{ app_dir, "assets" });
         const made = try std.fs.path.join(a, &.{ app_dir, ".boink", std.fs.path.stem(o.app), "assets" });
         var parts: Parts = .initOne(.media);
+        if (opensAssets(data)) parts.insert(.packs);
         if (opensAudio(data)) {
             parts.insert(.audio);
             if (try hasOpus(a, io, own) or try hasOpus(a, io, made)) parts.insert(.opus);
         }
         for (std.enums.values(Part)) |p| {
-            const files = [_]struct { from: []const u8, name: []const u8 }{
+            const files = [_]struct { from: []const u8, name: ?[]const u8 }{
                 .{ .from = try std.fs.path.join(a, &.{ from.libs, from.lib.file(p) }), .name = from.lib.file(p) },
                 .{ .from = from.texts.get(p), .name = p.notices() },
             };
             for (files) |f| {
-                const beside = try std.fs.path.join(a, &.{ to, f.name });
+                const beside = try std.fs.path.join(a, &.{ to, f.name orelse continue });
                 // Those of the build before go away.
                 if (!parts.contains(p)) cwd.deleteFile(io, beside) catch {} else replace(io, f.from, beside) catch |e| switch (e) {
                     error.FileNotFound => {
@@ -314,7 +326,8 @@ const TestTree = struct {
         for ([_][]const u8{ "pf/media/x64glibc", "app/www/img", "app/.boink/a/assets", "out" }) |d| try tmp.dir.createDirPath(io, d);
         for ([_][2][]const u8{
             .{ "pf/media/x64glibc/libboink_media.so", "lib" },
-            .{ "pf/media/LICENSES.md", "licenses" },
+            .{ "pf/media/x64glibc/libboink_packs.so", "decoders" },
+            .{ "pf/media/PACKS-LICENSES.md", "packs licenses" },
             .{ "pf/media/x64glibc/libboink_audio.so", "mixer" },
             .{ "pf/media/AUDIO-LICENSES.md", "audio licenses" },
             .{ "pf/media/x64glibc/libboink_opus.so", "decoder" },
@@ -341,7 +354,7 @@ fn has(tmp: *std.testing.TmpDir, path: []const u8) bool {
     return true;
 }
 
-test "ship: the library, the licenses, the assets and www/ beside a program that uses them" {
+test "ship: the library, the assets and www/ beside a program that uses them" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -351,7 +364,7 @@ test "ship: the library, the licenses, the assets and www/ beside a program that
     const r = try ship(a, std.testing.io, &t.env, t.o);
     try std.testing.expectEqualStrings(t.o.exe, r.library.?);
     try std.testing.expect(r.missing == null and !r.split_assets);
-    for ([_][]const u8{ "out/libboink_media.so", "out/boink-media.md", "out/assets/x.pack", "out/www/a.css", "out/www/img/i.png" }) |p| try std.testing.expect(has(&tmp, p));
+    for ([_][]const u8{ "out/libboink_media.so", "out/assets/x.pack", "out/www/a.css", "out/www/img/i.png" }) |p| try std.testing.expect(has(&tmp, p));
     try std.testing.expect(!has(&tmp, "out/www/index.html"));
 }
 
@@ -404,10 +417,10 @@ test "ship: the decoder of Opus sounds only when a file of the assets has one" {
     try std.testing.expect(r.missing_part == .opus and std.mem.endsWith(u8, r.missing.?, "libboink_opus.so"));
     // An app with files and without a mixer has no decoder either.
     try writeProgram(&tmp, marks[0]);
-    try std.testing.expect(Parts.initOne(.media).eql((try ship(a, io, &t.env, t.o)).parts) and !has(&tmp, files[0]));
+    try std.testing.expect(Parts.initMany(&.{ .media, .packs }).eql((try ship(a, io, &t.env, t.o)).parts) and !has(&tmp, files[0]));
 }
 
-test "ship: the mixer only beside a program that opens it" {
+test "ship: the mixer and the decoders of packs each only beside a program that opens them" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -415,22 +428,31 @@ test "ship: the mixer only beside a program that opens it" {
     defer tmp.cleanup();
     var t = try TestTree.init(a, &tmp, true);
     // The second program is built over the first one, and so on.
-    for ([_][]const u8{ audio_mark, marks[0], marks[1], audio_mark, marks[3] }) |mark| {
-        try writeProgram(&tmp, mark);
-        const want = std.mem.eql(u8, mark, audio_mark);
+    for ([_]struct { []const u8, Parts }{
+        .{ audio_mark, .initMany(&.{ .media, .audio }) },
+        .{ packs_mark, .initMany(&.{ .media, .packs }) },
+        .{ marks[1], .initOne(.media) },
+        .{ packs_mark ++ audio_mark, .initMany(&.{ .media, .packs, .audio }) },
+        .{ marks[3], .initOne(.media) },
+    }) |case| {
+        try writeProgram(&tmp, case[0]);
         const r = try ship(a, std.testing.io, &t.env, t.o);
-        try std.testing.expect(r.missing == null and r.parts.contains(.media) and !r.parts.contains(.opus));
-        try std.testing.expectEqual(want, r.parts.contains(.audio));
-        for ([_][]const u8{ "out/libboink_audio.so", "out/boink-audio.md" }) |f| try std.testing.expectEqual(want, has(&tmp, f));
-        try std.testing.expect(has(&tmp, "out/libboink_media.so") and has(&tmp, "out/boink-media.md"));
+        try std.testing.expect(r.missing == null and case[1].eql(r.parts));
+        for (std.enums.values(Part)) |p| {
+            const files = [_]?[]const u8{ library("x64glibc").?.file(p), p.notices() };
+            for (files) |f| try std.testing.expectEqual(case[1].contains(p), has(&tmp, try std.fs.path.join(a, &.{ "out", f orelse continue })));
+        }
     }
-    try writeProgram(&tmp, audio_mark);
-    try tmp.dir.deleteFile(std.testing.io, "pf/media/AUDIO-LICENSES.md");
-    const r = try ship(a, std.testing.io, &t.env, t.o);
-    try std.testing.expect(r.missing_part == .audio and std.mem.endsWith(u8, r.missing.?, "AUDIO-LICENSES.md"));
+    try std.testing.expect(!has(&tmp, "out/boink-media.md"));
+    for ([_]struct { Part, []const u8, []const u8 }{ .{ .audio, audio_mark, "AUDIO-LICENSES.md" }, .{ .packs, packs_mark, "PACKS-LICENSES.md" } }) |case| {
+        try writeProgram(&tmp, case[1]);
+        try tmp.dir.deleteFile(std.testing.io, try std.fs.path.join(a, &.{ "pf/media", case[2] }));
+        const r = try ship(a, std.testing.io, &t.env, t.o);
+        try std.testing.expect(r.missing_part == case[0] and std.mem.endsWith(u8, r.missing.?, case[2]));
+    }
 }
 
-test "ship: the macOS library beside a program, and nothing beside an archive" {
+test "ship: the macOS libraries beside a program, and nothing beside an archive" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -440,14 +462,14 @@ test "ship: the macOS library beside a program, and nothing beside an archive" {
     t.o.target = "arm64mac";
     t.o.www = false;
     try tmp.dir.createDirPath(std.testing.io, "pf/media/arm64mac");
-    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "pf/media/arm64mac/libboink_media.dylib", .data = "lib" });
+    for ([_][]const u8{ "media", "packs" }) |p| try tmp.dir.writeFile(std.testing.io, .{ .sub_path = try std.mem.print(try a.alloc(u8, 100), "pf/media/arm64mac/libboink_{s}.dylib", .{p}), .data = "lib" });
     try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "out/a", .data = "!<arch>\n" ++ marks[0] });
     var r = try ship(a, std.testing.io, &t.env, t.o);
     try std.testing.expect(r.library == null and r.missing == null and !has(&tmp, "out/assets"));
     try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "out/a", .data = "\xcf\xfa\xed\xfe" ++ marks[0] });
     r = try ship(a, std.testing.io, &t.env, t.o);
     try std.testing.expect(r.library != null);
-    for ([_][]const u8{ "out/libboink_media.dylib", "out/boink-media.md", "out/assets/x.pack" }) |p| try std.testing.expect(has(&tmp, p));
+    for ([_][]const u8{ "out/libboink_media.dylib", "out/libboink_packs.dylib", "out/boink-packs.md", "out/assets/x.pack" }) |p| try std.testing.expect(has(&tmp, p));
 }
 
 test "ship: in the app's folder nothing is copied over the sources, and two asset folders are told" {

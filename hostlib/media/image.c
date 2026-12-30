@@ -1,4 +1,4 @@
-// stb_image (MIT or public domain) behind image.zig, for PNG and JPEG. LICENSES.md has its version and
+// stb_image (MIT or public domain) behind image.zig, for PNG and JPEG. PACKS-LICENSES.md has its version and
 // text. image.zig checks the size of a picture first, so the limits here are a second line only.
 #include <stdlib.h>
 #include <string.h>

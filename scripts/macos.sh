@@ -157,8 +157,8 @@
 #                                      a picture that moves, also after another window covered it, and
 #                                      an end by Cmd+Q and by the button of the last window
 #   An app that uses core Asset, Audio, Saves or TextRaster gets libboink_media.dylib (MEDIA_DIR) into
-#   Contents/Frameworks at `bundle`, and its licence texts into Resources/boink-media.md. One that opens
-#   the mixer gets libboink_audio.dylib and boink-audio.md too
+#   Contents/Frameworks at `bundle`. One that opens assets gets libboink_packs.dylib and boink-packs.md too,
+#   and one that opens the mixer libboink_audio.dylib and boink-audio.md
 #   scripts/macos.sh info-plist NAME [SCHEME]   the Info.plist of NAME.app on standard output
 #   scripts/macos.sh info-plist-check  the goldens of tests/macos/info/ (no Mac needed)
 #   scripts/macos.sh src-check         each app built by name is an app of platforms/macos, and the
@@ -1163,13 +1163,13 @@ bundle() { # app
 		cp "$lic" "$dir/Contents/Resources/wgpu-native.md"
 	fi
 	if uses_media "$exe"; then
-		local texts=${MEDIA_DIR:-zig-out/media}/aarch64-macos/LICENSES.md
-		[ -f "$texts" ] || { echo "macos: $app uses the media library: no $texts (zig build macos-media, or MEDIA_DIR)" >&2; return 1; }
-		media_libs "$dir/Contents/Frameworks"
-		cp "$texts" "$dir/Contents/Resources/boink-media.md"
+		local texts=${MEDIA_DIR:-zig-out/media}/aarch64-macos
+		media_libs "$dir/Contents/Frameworks" || return 1
+		if opens_assets "$exe"; then
+			packs_lib "$dir/Contents/Frameworks" && cp "$texts/PACKS-LICENSES.md" "$dir/Contents/Resources/boink-packs.md" || return 1
+		fi
 		if opens_audio "$exe"; then
-			audio_lib "$dir/Contents/Frameworks"
-			cp "$(dirname "$texts")/AUDIO-LICENSES.md" "$dir/Contents/Resources/boink-audio.md"
+			audio_lib "$dir/Contents/Frameworks" && cp "$texts/AUDIO-LICENSES.md" "$dir/Contents/Resources/boink-audio.md" || return 1
 		fi
 	fi
 	# The icon: the sizes of an .iconset from the 1024 px PNG, then iconutil.
@@ -1333,6 +1333,7 @@ gpu_run() { # what exe steps
 
 # An app that uses core Asset, Audio, Saves or TextRaster holds a mark of each (as zig/boink/src/media.zig).
 uses_media() { grep -aqE 'boink:core\.((Asset|Audio)\.open!\.media|Saves\.libmedia|TextRaster\.media)' "$1"; }
+opens_assets() { grep -aqF 'boink:core.Asset.open!.media' "$1"; }
 opens_audio() { grep -aqF 'boink:core.Audio.open!.media' "$1"; }
 
 # The games of the rocconstein checkout ENGINE as apps of the Mac, each with the files of
@@ -1521,6 +1522,7 @@ game_again() { # game
 
 # The libraries of `zig build macos-media`, signed, into DIR.
 media_libs() { media_lib "$1" libboink_media.dylib; }
+packs_lib() { media_lib "$1" libboink_packs.dylib; }
 audio_lib() { media_lib "$1" libboink_audio.dylib; }
 media_lib() { # dir file
 	local from=${MEDIA_DIR:-zig-out/media}/aarch64-macos f=$2
@@ -1538,9 +1540,10 @@ media() {
 	build counter
 	if uses_media "$ROOT/$OUT/counter"; then echo "macos: FAIL media: counter has a mark of the media library"; return 1; fi
 	# After both builds: `boink build` may put the library beside its program.
-	rm -f "$OUT"/libboink_media.dylib "$OUT"/libboink_audio.dylib
+	rm -f "$OUT"/libboink_media.dylib "$OUT"/libboink_packs.dylib "$OUT"/libboink_audio.dylib
 	media_run nolib "$exe" devices-nolib
 	media_libs "$ROOT/$OUT"
+	packs_lib "$ROOT/$OUT"
 	audio_lib "$ROOT/$OUT"
 	media_run beside "$exe" devices
 	media_run mac "$exe" devices-mac
@@ -1550,12 +1553,13 @@ media() {
 	line=$(grep -o 'sound [0-9]* on port [0-9]*' "$OUT/media-sound.out" || echo 'no sound')
 	echo "macos: media: real device (reported): exit $code, $line"
 	show_err "$OUT/media-sound.err" "media sound"
-	rm -f "$OUT"/libboink_media.dylib "$OUT"/libboink_audio.dylib
+	rm -f "$OUT"/libboink_media.dylib "$OUT"/libboink_packs.dylib "$OUT"/libboink_audio.dylib
 	# In Contents/Frameworks, as in a bundle.
 	rm -rf "${app:?}"
 	mkdir -p "$app/Contents/MacOS"
 	cp "$exe" "$app/Contents/MacOS/devices"
 	media_libs "$app/Contents/Frameworks"
+	packs_lib "$app/Contents/Frameworks"
 	audio_lib "$app/Contents/Frameworks"
 	media_run frameworks "$app/Contents/MacOS/devices" devices
 	echo "macos: media: pass"
@@ -1588,6 +1592,7 @@ media_stubbed() (
 	rm -rf "$OUT"
 	mkdir -p "$OUT"
 	media_libs() { mkdir -p "$1"; : > "$1/libboink_media.dylib"; }
+	packs_lib() { : > "$1/libboink_packs.dylib"; }
 	audio_lib() { : > "$1/libboink_audio.dylib"; }
 	build() { : > "$OUT/$1"; media_libs "$OUT"; }
 	uses_media() { [ "$(basename "$1")" = devices ]; }
