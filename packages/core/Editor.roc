@@ -82,6 +82,25 @@ Editor :: [].{
 		{ at: start, removed: slice(old, start, a.len() - $same), added: slice(new, start, b.len() - $same) }
 	}
 
+	## Two edits as one, when the second goes on where the first ended: letters up to the end of
+	## a word, or letters deleted one after the other. `History` joins its steps with it.
+	## `Apart`: they are two steps.
+	join : Editor.Edit, Editor.Edit -> Try(Editor.Edit, [Apart])
+	join = |a, b| {
+		typed = a.removed == "" and b.removed == "" and b.at == a.at + a.added.count_utf8_bytes()
+		backspaced = a.added == "" and b.added == "" and b.at + b.removed.count_utf8_bytes() == a.at
+		deleted = a.added == "" and b.added == "" and b.at == a.at
+		if typed and !(ends_word(a.added) and !ends_word(b.added)) and !b.added.contains("\n") {
+			Ok({ ..a, added: a.added.concat(b.added) })
+		} else if backspaced {
+			Ok({ at: b.at, removed: b.removed.concat(a.removed), added: "" })
+		} else if deleted {
+			Ok({ ..a, removed: a.removed.concat(b.removed) })
+		} else {
+			Err(Apart)
+		}
+	}
+
 	## The steps of undo and redo. It does not hold the text.
 	History :: { past : List(Editor.Edit), future : List(Editor.Edit), open : Bool }.{
 
@@ -96,7 +115,7 @@ Editor :: [].{
 				return h
 			}
 			joined = match h.past.last() {
-				Ok(last) if h.open => join(last, edit)
+				Ok(last) if h.open => Editor.join(last, edit)
 				_ => Err(Apart)
 			}
 			match joined {
@@ -145,23 +164,6 @@ after : Editor.Edit -> Editor.Selection
 after = |edit| {
 	caret = edit.at + edit.added.count_utf8_bytes()
 	{ anchor: caret, caret }
-}
-
-# Two edits as one step of undo, when the second goes on where the first ended.
-join : Editor.Edit, Editor.Edit -> Try(Editor.Edit, [Apart])
-join = |a, b| {
-	typed = a.removed == "" and b.removed == "" and b.at == a.at + a.added.count_utf8_bytes()
-	backspaced = a.added == "" and b.added == "" and b.at + b.removed.count_utf8_bytes() == a.at
-	deleted = a.added == "" and b.added == "" and b.at == a.at
-	if typed and !(ends_word(a.added) and !ends_word(b.added)) and !b.added.contains("\n") {
-		Ok({ ..a, added: a.added.concat(b.added) })
-	} else if backspaced {
-		Ok({ at: b.at, removed: b.removed.concat(a.removed), added: "" })
-	} else if deleted {
-		Ok({ ..a, removed: a.removed.concat(b.removed) })
-	} else {
-		Err(Apart)
-	}
 }
 
 ends_word : Str -> Bool
