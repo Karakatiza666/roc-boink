@@ -1,0 +1,160 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+import core.Tcp
+
+# A line chat over TCP (core `Tcp`): the session task sends each message of `outbox` as a line
+# and reads one line back. `bye` makes the server close the connection. The connection belongs
+# to the task that opened it, so it closes when the task ends or is canceled (`Disconnect`).
+Model : {
+	port : Str,
+	draft : Str,
+	outbox : List(Str),
+	lines : List({ id : U64, text : Str }),
+	status : Str,
+	kept : [NoConn, Kept(Tcp.Conn)],
+}
+
+describe : Tcp.ReadErr -> Str
+describe = |e|
+	match e {
+		Eof => "closed by the server"
+		NotGranted => "not granted"
+		NotHere(why) => why
+		Refused(_) => "refused"
+		Timeout => "timed out"
+		Tls(why) => "TLS: ${why}"
+		Closed => "closed"
+		Failed(why) => why
+		Canceled => "canceled"
+	}
+
+connect! : Io(Model) => Try(Tcp.Conn, Tcp.Err)
+connect! = |io| {
+	port = U16.from_str(io.read!(|m| m.port)) ?? 0
+	Tcp.connect!(io, { host: "127.0.0.1", port })
+}
+
+add! : Io(Model), Str => {}
+add! = |io, text| io.write!(|m| { ..m, lines: m.lines.append({ id: m.lines.len(), text }) })
+
+set_status! : Io(Model), Str => {}
+set_status! = |io, status| io.write!(|m| { ..m, status })
+
+# Send each message of the outbox and read the reply, until the server ends the stream.
+follow! : Io(Model), Tcp.Conn => Try({}, Tcp.ReadErr)
+follow! = |io, conn| {
+	message = io.when!(|m| m.outbox.first()).map_err(|_| Canceled)?
+	io.write!(|m| { ..m, outbox: m.outbox.drop_first(1) })
+	Tcp.write!(conn, io, "${message}\n".to_utf8()).map_err(|_| Closed)?
+	add!(io, Tcp.read_line!(conn, io)?)
+	# The server answers `bye` and closes, so the next read ends the stream.
+	if message == "bye" {
+		add!(io, Tcp.read_line!(conn, io)?)
+	}
+	follow!(io, conn)
+}
+
+# The greeting of the server, then the messages.
+talk! : Io(Model), Tcp.Conn => Try({}, Tcp.ReadErr)
+talk! = |io, conn| {
+	add!(io, Tcp.read_line!(conn, io)?)
+	set_status!(io, "connected")
+	follow!(io, conn)
+}
+
+chat! : Io(Model) => Try({}, [Canceled])
+chat! = |io| {
+	io.write!(|m| { ..m, outbox: [], lines: [], status: "connecting" })
+	match connect!(io) {
+		Ok(conn) =>
+			match talk!(io, conn) {
+				Ok({}) => {}
+				Err(Canceled) => return Err(Canceled)
+				Err(e) => set_status!(io, describe(e))
+			}
+		Err(Canceled) => return Err(Canceled)
+		Err(e) => set_status!(io, describe(connect_error(e)))
+	}
+	Ok({})
+}
+
+connect_error : Tcp.Err -> Tcp.ReadErr
+connect_error = |e|
+	match e {
+		NotGranted => NotGranted
+		NotHere(why) => NotHere(why)
+		Refused(why) => Refused(why)
+		Timeout => Timeout
+		Tls(why) => Tls(why)
+		Closed => Closed
+		Failed(why) => Failed(why)
+		Canceled => Canceled
+	}
+
+disconnect! : Io(Model) => Try({}, [Canceled])
+disconnect! = |io| {
+	set_status!(io, "disconnected")
+	Ok({})
+}
+
+# Read the greeting of the server and end: the connection closes with the task.
+check! : Io(Model) => Try({}, [Canceled])
+check! = |io| {
+	match connect!(io) {
+		Ok(conn) =>
+			match Tcp.read_line!(conn, io) {
+				Ok(greeting) => io.write!(|m| { ..m, status: "server says ${greeting}", kept: Kept(conn) })
+				Err(e) => set_status!(io, describe(e))
+			}
+		Err(e) => set_status!(io, describe(connect_error(e)))
+	}
+	Ok({})
+}
+
+# A connection of an ended task is closed.
+reuse! : Io(Model) => Try({}, [Canceled])
+reuse! = |io| {
+	match io.read!(|m| m.kept) {
+		Kept(conn) =>
+			match Tcp.write!(conn, io, "late\n".to_utf8()) {
+				Ok({}) => set_status!(io, "sent")
+				Err(e) => set_status!(io, describe(connect_error(e)))
+			}
+		NoConn => set_status!(io, "no connection yet")
+	}
+	Ok({})
+}
+
+# Move the typed message to the outbox of the session task.
+send! : Io(Model) => Try({}, [Canceled])
+send! = |io| {
+	io.write!(|m| if m.draft.is_empty() { m } else { { ..m, draft: "", outbox: m.outbox.append(m.draft) } })
+	Ok({})
+}
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { port: "8971", draft: "", outbox: [], lines: [], status: "disconnected", kept: NoConn }
+</script>
+
+<vstack spacing={12} padding={All(20)}>
+	<hstack spacing={8}>
+		<text-field aria-label="Port" bind:value={port} />
+		<button onclick={|_, ctx| ctx.latest!("chat", chat!)}>Connect</button>
+		<button onclick={|_, ctx| ctx.latest!("chat", disconnect!)}>Disconnect</button>
+	</hstack>
+	<text>{status}</text>
+	<vstack spacing={4}>
+		{#each lines as line (line.id)}
+			<text>{line.text}</text>
+		{/each}
+	</vstack>
+	<hstack spacing={8}>
+		<text-field aria-label="Message" bind:value={draft} onsubmit={|_, ctx| ctx.run!(send!)} />
+		<button onclick={|_, ctx| ctx.run!(send!)}>Send</button>
+	</hstack>
+	<hstack spacing={8}>
+		<button onclick={|_, ctx| ctx.run!(check!)}>Check server</button>
+		<button onclick={|_, ctx| ctx.run!(reuse!)}>Use it again</button>
+	</hstack>
+</vstack>

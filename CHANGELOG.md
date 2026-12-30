@@ -19,6 +19,10 @@
 - When the app removes a field while an input method composes in it, the window shows a sheet with the text, with Copy Text and Discard. While it is up, the window does not close and the app does not quit. [Events](site/content/macos/events.md).
 - The Linux test host records it as `lost text "..."`.
 
+### Core API: TCP and TLS
+
+- New core `Tcp`: `connect!` (with `tls` and `timeout_ms`), `read!`, `read_line!`, `write!` and `close!` (kinds 210 to 213). A connection closes with the scope that opened it. The macOS engine answers them; the other hosts answer `NotHere`. [TCP and TLS](site/content/boink/tcp.md).
+- `hostlib/net` has `readLine`: the next line of a connection.
 ### macOS: notifications (core `Notify`)
 
 - `core.Notify` has `post!`, `cancel!` and `permission!` (`Io` kinds 180 to 182), with `Grant.notifications`. `<boink:notification on={|r| ...}>` gives the click on a notification or on one of its actions.

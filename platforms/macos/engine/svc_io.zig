@@ -30,7 +30,8 @@ const gpa = engine.heap;
 
 extern fn boink_host_work_wake() void;
 
-/// A task waiting for a completion: a job's, or the `ready` of a spawned child's pump.
+/// A task waiting for a completion: a job's, the `ready` of a spawned child's pump, or a
+/// request of a service with threads of its own (`svc_sqlite.zig`, `svc_tcp.zig`).
 /// `job`: the job to cancel when the task goes (0: none). `child`: a wait for a child process.
 const Wait = struct { task: TaskId, seq: u32, job: u64 = 0, child: bool = false, done: ?*completion.Completion = null };
 var waits: std.ArrayList(Wait) = .empty;
@@ -142,7 +143,7 @@ pub fn waitReply(ms: u64) u32 {
     }
 }
 
-// ---------------------------------------------------------------- waits of other services (SQLite)
+// ---------------------------------------------------------------- waits of other services (SQLite, TCP)
 
 /// The queue that `deliver` reads, for a service with threads of its own.
 pub fn completions() *completion.Queue {
