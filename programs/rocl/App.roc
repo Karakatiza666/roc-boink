@@ -192,7 +192,8 @@ Output : { stdout : Str, text : Str, is_crash : Bool }
 run_roc! : Str, Str, List(Str) => Try(Output, [NoRoc(Str)])
 run_roc! = |roc, dir, args|
 	match run_once!(roc, dir, args) {
-		Ok(output) if output.is_crash => run_once!(roc, dir, args.take_first(1).append("--no-cache").concat(args.drop_first(1)))
+		# The flags of `check` stand after its name, so the flag goes before the file.
+		Ok(output) if output.is_crash => run_once!(roc, dir, args.drop_last(1).append("--no-cache").concat(args.take_last(1)))
 		other => other
 	}
 
