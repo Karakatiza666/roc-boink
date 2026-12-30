@@ -7,6 +7,7 @@
 ### Core API: SQLite
 
 - New core `Sqlite`: `open!`, `exec!`, `query!` with typed rows, `each!` by pages, `transaction!`, `migrate!` and `close!` (kinds 220 to 226). Every host answers `NotHere` until its engine has SQLite (later steps). [SQLite](site/content/boink/sqlite.md).
+- DVUI has `Sqlite`: the SQLite amalgamation is compiled into the desktop hosts (on macOS the system library is used). `AppData` files are in the data folder of the app. The simulation of specs answers `NotHere`.
 
 ### Core API: Os and Process
 

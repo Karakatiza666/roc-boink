@@ -1352,8 +1352,13 @@ fn hostSqlite(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
 fn sqliteAmalgamation(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) ?*std.Build.Step.Compile {
     const dep = b.lazyDependency("sqlite_amalgamation", .{}) orelse return null;
     const mod = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true, .pic = true });
+    addSqliteSource(dep, mod);
+    return b.addLibrary(.{ .linkage = .static, .name = "sqlite3", .root_module = mod });
+}
+
+fn addSqliteSource(dep: *std.Build.Dependency, mod: *std.Build.Module) void {
     mod.addCSourceFile(.{
-        .file = dep.path("sqlite-amalgamation-3550000/sqlite3.c"),
+        .file = dep.path("sqlite3.c"), // zig strips the folder of the zip
         .flags = &.{
             "-DSQLITE_THREADSAFE=1", // serialized, as the system library of Apple
             "-DSQLITE_DQS=0", // a double-quoted text is a name, never a string
@@ -1364,7 +1369,6 @@ fn sqliteAmalgamation(b: *std.Build, target: std.Build.ResolvedTarget, optimize:
             "-DSQLITE_USE_ALLOCA",
         },
     });
-    return b.addLibrary(.{ .linkage = .static, .name = "sqlite3", .root_module = mod });
 }
 
 // ==================================================================== GPU kinds of the native hosts (GPU13)
@@ -3578,6 +3582,17 @@ fn addTls(b: *std.Build, m: *std.Build.Module) void {
     m.addImport("boink_engine", b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig") }));
     // ST1b: storage and picked files (hostlib/store.zig, the macOS adapter's store).
     m.addImport("store", b.createModule(.{ .root_source_file = b.path("hostlib/store.zig") }));
+    // Core `Sqlite` (hostlib/sqlite), with the host's one `hostio`. Apple loads the system
+    // library; elsewhere the amalgamation is compiled into the host, so no link line names it.
+    m.addImport("hostsqlite", b.createModule(.{
+        .root_source_file = b.path("hostlib/sqlite/sqlite.zig"),
+        .imports = &.{.{ .name = "hostio", .module = m.import_table.get("hostio").? }},
+    }));
+    if (!m.resolved_target.?.result.os.tag.isDarwin()) {
+        if (b.lazyDependency("sqlite_amalgamation", .{})) |dep| addSqliteSource(dep, m);
+        // No UBSan calls in the C code: `zig cc` links the host objects, with no runtime for them.
+        m.sanitize_c = .off;
+    }
     // CSS M3: the Zig port of Taffy (zig/taffy, a path dependency) for `layout: css`.
     m.addImport("taffy", b.dependency("taffy", .{}).module("taffy"));
     // DV3: the router's history (the macOS host's nav.zig, used as it is; docs/DVUI_PARITY_DESIGN.md 4.1).
@@ -3774,6 +3789,8 @@ fn addDvuiTestReal(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTar
         .{ .name = "storeprobe", .src = "tests/dvui/apps/storeprobe.roc" },
         // ST9: two processes on one storage file.
         .{ .name = "storewatch", .src = "tests/dvui/apps/storewatch.roc" },
+        // Core `Sqlite` on the host's SQLite (hostlib/sqlite).
+        .{ .name = "dbprobe", .src = "tests/dvui/apps/dbprobe.roc" },
     };
     const run = b.addSystemCommand(&.{ "sh", "tests/dvui/real/run.sh", roc });
     var last: *std.Build.Step = &host_obj.step;
@@ -3791,7 +3808,7 @@ fn addDvuiTestReal(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTar
         link.addFileArg(if (app.spec) spec_obj.getEmittedBin() else host_obj.getEmittedBin());
         link.addFileArg(app_a);
     }
-    for ([_][]const u8{ "run.sh", "storewatch-a.txt", "storewatch-b.txt", "routes.json", "stdio.in", "stdio.expected", "lines.in", "lines.expected", "tool.in", "tool.expected", "ws_routes.json", "wsprobe.expected", "fsprobe.expected" }) |f|
+    for ([_][]const u8{ "run.sh", "storewatch-a.txt", "storewatch-b.txt", "routes.json", "stdio.in", "stdio.expected", "lines.in", "lines.expected", "tool.in", "tool.expected", "ws_routes.json", "wsprobe.expected", "fsprobe.expected", "dbprobe.expected" }) |f|
         run.addFileInput(b.path(b.fmt("tests/dvui/real/{s}", .{f})));
     for ([_][]const u8{ "dashboard", "search", "uploads", "checks", "signup", "chat", "ticker" }) |f| {
         run.addFileInput(b.path(b.fmt("tests/dvui/real/{s}.scm", .{f})));
