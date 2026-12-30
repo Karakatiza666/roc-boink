@@ -293,3 +293,12 @@ expect {
 	over = RoccoNet.arrive(line, room, mail([gave_up]))
 	!quiet.any and over.any and quiet.world.stage() == Joining and over.world.stage() == Over(LineLost)
 }
+
+# What a room says without a line waits for the next line, and wakes no task until then.
+expect {
+	room = Room.new({ rules: 1 }).enter({ room: "a", how: Join }, { name: "", ready: True, pick: 0 })
+	joined = room.arrive(Relay.welcome({ seat: 0, seats: 2, taken: 1, shut: False, key: List.repeat(9, 16), next: 0 })).hear(1).0.outgoing().0
+	line = { room: |r| r, over_room: |r, f| f(r), frame: |r, _| (r, Speed(100)) }
+	{ asks, .. } = RoccoNet.part(line)
+	!asks(line, joined) and asks(line, joined.say([20])) and !asks(line, joined.line_lost().say([20]))
+}
