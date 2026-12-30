@@ -3088,13 +3088,14 @@ The system can show no feedback: the user can set haptics off, and a tablet ofte
 
 ### A game on Android
 
-A game with `main.game` runs in the same APK as any other Android app. `apk.sh` takes three more variables:
+A game with `main.game` runs in the same APK as any other Android app. `apk.sh` takes four more variables:
 
 | Variable | Value | Default |
 |---|---|---|
 | `ASSETS` | The folder of the files that `Asset.open!` reads. For an app file `app.roc` with plugins this is `.boink/app/assets` after `boink build` | No files |
 | `ORIENTATION` | A value of `android:screenOrientation`, such as `sensorLandscape` | `unspecified` |
 | `FULLSCREEN` | `1` hides the bars of the system, and the game is drawn under the camera too. A swipe from the edge shows the bars for a moment | The bars show |
+| `FRAME_TIMES` | `1` writes the times of the frames to the log, also in a release APK | No report |
 
 ```sh
 boink build --target=arm64glibc --opt=speed --output=game.a app.roc
@@ -3104,6 +3105,19 @@ ASSETS=.boink/app/assets ORIENTATION=sensorLandscape FULLSCREEN=1 sh <platform>/
 An app that reads assets, plays sounds, keeps saves or draws text into images gets the code for this (about 200 KB on arm64). An app that calls `Asset.open!` also gets the decoders of packs, PNG and JPEG (about 230 KB). An app that calls `Audio.open!` also gets the mixer and the decoders of sounds (about 250 KB). Their licenses go to `assets/licenses/` ([The licenses of an app](#the-licenses-of-an-app)). An `<img>` needs none of them. Another app gets nothing of this.
 
 With `FULLSCREEN=1`, a `<gpu-surface>` at the edge of the safe area goes on to the edge of the screen. The other elements of the page stay in the safe area, so no button is under the camera. The space around the page has the `palette` of its root element. What the game draws at the edge of its surface can be under the camera or cut by a round corner: put important text in the page, or away from the edge.
+
+With `FRAME_TIMES=1`, `adb logcat -s BoinkTimes` shows a line every 2 seconds. It has the turns for each second and the refreshes of the display that ran no turn because the GPU thread was behind. Each part has three times in ms: the median, the 90th percentile and the longest.
+
+| Part | What it is |
+|---|---|
+| `turn` | The Roc code of a turn: the steps, the view and the command list |
+| `encode`, `write`, `submit` | The GPU thread with the command list: the commands, the copies of the data, the call of the driver |
+| `acquire` | The wait for the next image of the window. It is long when the GPU is behind |
+| `present` | The copy of the picture to the window |
+| `gpu` | The GPU, from the start of the first pass to the end of the last |
+| `0: 2048x2048 depth` | The GPU, for each render pass in the order of the list. The passes of a phone overlap, so their sum can be more than `gpu` |
+
+A device without GPU timestamps gives no times of the GPU. The report itself costs one query for each pass. An app without `FRAME_TIMES` has no report.
 
 A finger on the `<gpu-surface>` of the game is a touch in `Frame.Input.controls`, and the first finger is the pointer too. `data-control="N"` on an element of the page makes it the virtual button N. When the app goes to the background, the frame loop and the sound stop, and the saves are on the disk before the system can end the app. When the app comes back, the loop goes on with the same surface, also when the screen has another size. A phone call stops the sound until it ends.
 

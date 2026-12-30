@@ -2120,6 +2120,19 @@ const Shown = struct {
     }
 };
 
+test "the work of a frame list: its thread and its time without the wait for the window" {
+    var fake: gpu.FakeSurface = .{ .get_ms = 300 };
+    var w = try Shown.init(&fake) orelse return error.SkipZigTest;
+    const s = w.x.f.s;
+    defer s.stop();
+    try std.testing.expectEqual(0, s.list_work.thread.load(.monotonic));
+    try w.draw(1);
+    const thread = s.list_work.thread.load(.monotonic);
+    try std.testing.expect((thread != 0) == (@import("builtin").os.tag == .linux));
+    const ns = s.list_work.ns.load(.monotonic);
+    try std.testing.expect(ns > 0 and ns < 300 * std.time.ns_per_ms);
+}
+
 test "a frame list presents: once for each list that draws the surface, also with frame!" {
     var fake: gpu.FakeSurface = .{};
     var w = try Shown.init(&fake) orelse return error.SkipZigTest;
@@ -2849,6 +2862,62 @@ test "TimeSections: the time belongs to its section, and no timestamps give no b
     var f: gpu.Answer = .{ .status = 0 };
     defer f.deinit(gpa);
     for (try expectReads(s, &out, 2, &f)) |r| try std.testing.expectEqual(@as(u32, 9), r.status);
+}
+
+/// A `libboink_times` that counts.
+const Counted = struct {
+    var ends: std.EnumArray(gpu.times_api.Part, u32) = .initFill(0);
+    var adds: std.EnumArray(gpu.times_api.Part, u32) = .initFill(0);
+    var passes: [2]gpu.times_api.Pass = @splat(.{});
+
+    fn now() callconv(.c) u64 {
+        return 7;
+    }
+    fn end(part: gpu.times_api.Part, start_ns: u64) callconv(.c) void {
+        std.debug.assert(start_ns == 7);
+        ends.getPtr(part).* += 1;
+    }
+    fn add(part: gpu.times_api.Part, _: u32, _: u64) callconv(.c) void {
+        adds.getPtr(part).* += 1;
+    }
+    fn pass(index: u32, of: gpu.times_api.Pass) callconv(.c) void {
+        passes[index] = of;
+    }
+    fn skipped() callconv(.c) void {}
+    const api: gpu.times_api.Api = .{ .now = &now, .end = &end, .add = &add, .pass = &pass, .skipped = &skipped };
+};
+
+test "the report of times: the parts of a frame list and each of its passes, and no list of a task" {
+    var fake: gpu.FakeSurface = .{};
+    var w = try Shown.init(&fake) orelse return error.SkipZigTest;
+    const s = w.x.f.s;
+    defer s.stop();
+    const timed = try capable(s, "timestamps");
+    gpu.times_api.of_test = &Counted.api;
+    defer gpu.times_api.of_test = null;
+    var task = try w.list(1);
+    defer task.deinit();
+    try ran(w.x.f.submit(&task));
+    try std.testing.expectEqual(0, Counted.ends.get(.encode));
+
+    var l = try w.list(1);
+    defer l.deinit();
+    try w.x.pass(&l, w.x.target, 0, black, 0);
+    try l.rec(0x0102, &.{});
+    try l.write(w.x.f.buf, 0, &.{1});
+    try l.read(w.x.f.buf, 0, 4, 1);
+    try w.send(&l);
+    var frame: gpu.Answer = .{ .status = 0 };
+    defer frame.deinit(gpa);
+    var out: [8]Read = undefined;
+    _ = try expectReads(s, &out, 1, &frame);
+    try std.testing.expect(s.list_work.ns.load(.monotonic) > 0);
+    for ([_]gpu.times_api.Part{ .encode, .submit, .acquire, .present }) |part| try std.testing.expectEqual(1, Counted.ends.get(part));
+    try std.testing.expect(Counted.ends.get(.write) > 0);
+    try std.testing.expectEqual(@as(u32, if (timed) 2 else 0), Counted.adds.get(.pass));
+    try std.testing.expectEqual(@as(u32, @intFromBool(timed)), Counted.adds.get(.gpu));
+    try std.testing.expectEqual(gpu.times_api.Pass{ .width = 8, .height = 4, .has_color = true }, Counted.passes[0]);
+    try std.testing.expect(Counted.passes[1].width != 0);
 }
 
 test "follow!: the size, the handle and a bind group stay right through a resize" {

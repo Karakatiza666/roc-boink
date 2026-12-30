@@ -35,6 +35,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const table = @import("table.zig");
 const bindcache = @import("bindcache.zig");
+pub const times_api = @import("times_api.zig");
 pub const commands = @import("commands.zig");
 pub const c = @import("wgpu_c");
 
@@ -67,6 +68,8 @@ pub const Native = union(enum) {
 pub const FakeSurface = struct {
     pub const Get = enum { ok, timeout, outdated, lost };
     script: []const Get = &.{},
+    /// How long each get waits.
+    get_ms: u64 = 0,
     gets: u32 = 0,
     presents: u32 = 0,
     configures: u32 = 0,
@@ -322,6 +325,18 @@ const Job = struct {
     held: ?Held = null,
 };
 
+/// How long the GPU thread worked for the last frame list, without the wait for the window, and the thread (Linux
+/// and Android; 0 before the first list and elsewhere).
+pub const ListWork = struct {
+    ns: std.atomic.Value(u64) = .init(0),
+    thread: std.atomic.Value(i32) = .init(0),
+
+    fn done(w: *ListWork, ns: u64) void {
+        w.ns.store(ns, .monotonic);
+        if (builtin.os.tag == .linux) w.thread.store(@bitCast(std.os.linux.gettid()), .monotonic);
+    }
+};
+
 pub const Service = struct {
     gpa: std.mem.Allocator,
     opts: Options,
@@ -348,6 +363,7 @@ pub const Service = struct {
     /// `Frame.Raw`, the contract word first).
     arrivals: std.ArrayList(u8) = .empty,
     events: std.ArrayList(u8) = .empty,
+    list_work: ListWork = .{},
     /// The submissions of command lists so far (tests: the split of R13).
     submits: u64 = 0,
     /// The `screen` requests (read-backs of a surface for display); 0 in the DVUI GPU host.
@@ -1490,6 +1506,8 @@ const Gpu = struct {
     payload_now: u64 = 0,
     chunks_made_now: u32 = 0,
     ring_miss_now: bool = false,
+    /// The wait for the window in the frame list that runs.
+    acquire_ns: u64 = 0,
     /// The last list went to the GPU, and the submission found no error.
     submitted_now: bool = false,
     known: std.StringHashMapUnmanaged(Known) = .empty,
@@ -1668,8 +1686,11 @@ const Gpu = struct {
             .frame_list => {
                 g.framed = true;
                 // A list that the service copied (`frameListGated`) counts that copy.
+                const start_ns = monoNs();
+                g.acquire_ns = 0;
                 _ = g.runList(j.body, j.num, 0, j.arrival, null, if (j.held == null) j.body.len else 0);
                 g.presentListed();
+                g.s.list_work.done(monoNs() - start_ns -| g.acquire_ns);
             },
             .hold => g.hold = j.w != 0,
             .sleep, .latch => {},
@@ -2508,7 +2529,10 @@ const Gpu = struct {
             }
             return g.reject(f, frame_no, ticket, &reads);
         }
-        return g.encode(list, frame_no, ticket, &reads, send, plan);
+        const times = if (ticket == 0) times_api.api() else null;
+        const start_ns = times_api.start(times);
+        defer times_api.end(times, .encode, start_ns);
+        return g.encode(list, frame_no, ticket, &reads, send, plan, times);
     }
 
     /// The counts of the list that ran (`ListStats`).
@@ -3066,7 +3090,7 @@ const Gpu = struct {
     /// Encode and submit a checked list. A frame list ends its first submission after its last
     /// `ReadBuffer` (R13), so the map does not wait for the work that follows.
     /// One walk of the list: `plan` (from `check`) gives the split, the reads and the upload size.
-    fn encode(g: *Gpu, list: []const u8, frame_no: u64, ticket: u64, reads: *std.ArrayList(Pending), send: ?u64, plan: Plan) ?Answer {
+    fn encode(g: *Gpu, list: []const u8, frame_no: u64, ticket: u64, reads: *std.ArrayList(Pending), send: ?u64, plan: Plan, clock: ?*const times_api.Api) ?Answer {
         const oom = "out of memory";
         var bytes: u64 = 0;
         for (reads.items) |*x| {
@@ -3075,7 +3099,8 @@ const Gpu = struct {
             bytes += (commands.pad4(x.len) + 7) & ~@as(u64, 7);
         }
         // `TimeSections`: the timestamps go into the slab behind the reads, each pass a pair.
-        const sections: ?Times = if (plan.timed) g.sectionTimes(plan.passes) else null;
+        const timed = plan.timed or (clock != null and plan.passes > 0);
+        const sections: ?Times = if (timed) g.sectionTimes(plan.passes) else null;
         const n_timed: u32 = if (sections) |t| @min(plan.passes, t.passes) else 0;
         var spans: std.ArrayList(u32) = .empty;
         defer spans.deinit(g.s.gpa);
@@ -3086,7 +3111,7 @@ const Gpu = struct {
             x.len = plan.sections * 8;
         };
         // The timestamps of a timed list come at its end, so it has no split.
-        const split: ?u32 = if (!plan.timed and ticket == 0 and plan.last_read != null and plan.last_read.? < plan.last_work) plan.last_read else null;
+        const split: ?u32 = if (!timed and ticket == 0 and plan.last_read != null and plan.last_read.? < plan.last_work) plan.last_read else null;
 
         const times: ?Times = if (send != null) g.times else null;
         const timing: u64 = if (times != null) time_bytes else 0;
@@ -3155,6 +3180,8 @@ const Gpu = struct {
                     const to = g.bufferOf(w.buffer).?.b;
                     g.payload_now += w.data.len;
                     g.copied_now += w.data.len;
+                    const write_ns = times_api.start(clock);
+                    defer times_api.end(clock, .write, write_ns);
                     if (chunk) |ch| {
                         @memcpy(ch.ptr.?[@intCast(up_at)..][0..w.data.len], w.data);
                         @memset(ch.ptr.?[@intCast(up_at + w.data.len)..@intCast(up_at + n)], 0);
@@ -3211,6 +3238,10 @@ const Gpu = struct {
                         const why = std.fmt.bufPrint(&text, "command {d}: " ++ Mismatch.fmt, .{r.index} ++ m.args()) catch &text;
                         g.report(commands.pass_invalid, 0, why);
                     } else {
+                        if (clock) |t| {
+                            const size = to.color orelse to.depth.?;
+                            t.pass(@intCast(spans.items.len), .{ .width = size.w, .height = size.h, .has_color = to.color != null, .has_depth = to.depth != null });
+                        }
                         var stamps: c.WGPUPassTimestampWrites = undefined;
                         draw = g.beginDraw(enc, b, to, nextSpan(sections, &spans, n_timed, section - 1, &stamps));
                         for ([_]?Attached{ to.color, to.resolve }) |a| switch (g.handles.getAny((a orelse continue).id).?.obj) {
@@ -3320,16 +3351,20 @@ const Gpu = struct {
             return g.reject(f, frame_no, ticket, reads);
         }
         // The payloads through the queue, and the chunk unmapped: before the submission that reads them.
+        const flush_ns = times_api.start(clock);
         g.flushQueued();
         if (chunk) |ch| {
             lib.wgpuBufferUnmap(ch.buf);
             ch.ptr = null;
         }
+        times_api.end(clock, .write, flush_ns);
+        const submit_ns = times_api.start(clock);
         if (first != null) lib.wgpuQueueSubmit(g.queue, 1, &first) else lib.wgpuQueueSubmit(g.queue, 1, &last);
         const at = monoNs();
         const used = @max(bytes + timing, 4);
         if (slab) |s| g.mapSlab(s, used);
         if (first != null) lib.wgpuQueueSubmit(g.queue, 1, &last);
+        times_api.end(clock, .submit, submit_ns);
         // The chunk is free again when its map after this submission comes back.
         if (chunk) |ch| recycleChunk(ch);
         g.submitted_now = scoped or !g.sink.hit;
@@ -3437,6 +3472,21 @@ const Gpu = struct {
         return commands.putReadback(out, g.s.gpa, r.tag, r.stamp, b.frame, 200, std.mem.sliceAsBytes(ns));
     }
 
+    /// The times of the passes of a frame list.
+    fn reportPasses(g: *Gpu, t: *const times_api.Api, b: Batch, mapped: []const u8) void {
+        if (mapped.len == 0 or b.spans.sections.len == 0) return;
+        const pairs = mapped[@intCast(b.spans.at)..];
+        var first: u64 = std.math.maxInt(u64);
+        var last: u64 = 0;
+        for (0..b.spans.sections.len) |i| {
+            const pair = pairs[i * time_bytes ..][0..time_bytes];
+            first = @min(first, std.mem.readInt(u64, pair[0..8], .little));
+            last = @max(last, std.mem.readInt(u64, pair[8..16], .little));
+            t.add(.pass, @intCast(i), g.nsOf(ticksOf(pair)));
+        }
+        t.add(.gpu, 0, g.nsOf(last -| first));
+    }
+
     fn deliver(g: *Gpu, b: Batch) void {
         defer g.freeBatch(b);
         var mapped: []const u8 = "";
@@ -3470,6 +3520,7 @@ const Gpu = struct {
         if (b.ticket != 0) return g.s.answer(b.ticket, g.taskAnswer(b, mapped, null));
         g.s.lock.lock();
         defer g.s.lock.unlock();
+        if (times_api.api()) |t| g.reportPasses(t, b, mapped);
         for (b.reads) |r| g.putRead(&g.s.arrivals, b, r, mapped) catch break;
         g.news = g.news or b.reads.len > 0;
         g.s.answers_cv.broadcast();
@@ -4994,13 +5045,20 @@ const Gpu = struct {
         // GetCurrentTexture of an unconfigured surface aborts.
         if (!sf.configured) return .{ .failed = g.cannotPresent(sf) };
         var st = std.mem.zeroes(c.WGPUSurfaceTexture);
+        const clock = times_api.api();
+        const acquire_ns = times_api.start(clock);
+        const wait_ns = monoNs();
         if (sf.fake) |f| g.fakeGet(sf, f, &st) else lib.wgpuSurfaceGetCurrentTexture(sf.wsurf, &st);
+        g.acquire_ns += monoNs() - wait_ns;
+        times_api.end(clock, .acquire, acquire_ns);
         // A release with no present gives the texture back to the surface.
         defer if (st.texture != null) lib.wgpuTextureRelease(st.texture);
         switch (st.status) {
             c.WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal, c.WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal => {
+                const present_ns = times_api.start(clock);
                 if (g.blitTo(sf, st.texture)) |err| return .{ .failed = err };
                 if (sf.fake) |f| f.presents += 1 else _ = lib.wgpuSurfacePresent(sf.wsurf);
+                times_api.end(clock, .present, present_ns);
                 sf.picture = .shown;
                 return .done;
             },
@@ -5017,6 +5075,8 @@ const Gpu = struct {
     fn fakeGet(g: *Gpu, sf: *Surface, f: *FakeSurface, st: *c.WGPUSurfaceTexture) void {
         const got: FakeSurface.Get = if (f.gets < f.script.len) f.script[f.gets] else .ok;
         f.gets += 1;
+        const until_ns = monoNs() + f.get_ms * std.time.ns_per_ms;
+        while (monoNs() < until_ns) std.atomic.spinLoopHint();
         st.status = switch (got) {
             .ok => c.WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal,
             .timeout => c.WGPUSurfaceGetCurrentTextureStatus_Timeout,

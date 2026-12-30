@@ -66,7 +66,7 @@ android_stage_platform() {
 	cp zig-out/android/include/boink_engine.h packages/mobile/boink_mobile.h "$st/android/include/"
 	for abi in $ANDROID_ABIS; do
 		mkdir -p "$st/android/lib/$abi"
-		for f in libboink_engine.a libboink_jni.a libboink_gpu.a libboink_media.a libboink_packs.a libboink_audio.a libboink_opus.a; do
+		for f in libboink_engine.a libboink_jni.a libboink_times.a libboink_gpu.a libboink_media.a libboink_packs.a libboink_audio.a libboink_opus.a; do
 			[ -f "zig-out/android/$abi/lib/$f" ] || die "no zig-out/android/$abi/lib/$f ($(android_steps))"
 			cp "zig-out/android/$abi/lib/$f" "$st/android/lib/$abi/"
 		done
@@ -101,7 +101,7 @@ android_stage_check() {
 		python3 -I scripts/wgpu_notices.py check "$st/android/wgpu/THIRD_PARTY_LICENSES.md" >&2 || bad=1
 		for abi in $ANDROID_ABIS; do
 			[ -s "$st/android/wgpu/$abi/libwgpu_native.so" ] || { echo "release-android: no $st/android/wgpu/$abi/libwgpu_native.so" >&2; bad=1; }
-			for f in libboink_engine.a libboink_jni.a libboink_gpu.a libboink_media.a libboink_packs.a libboink_audio.a libboink_opus.a; do
+			for f in libboink_engine.a libboink_jni.a libboink_times.a libboink_gpu.a libboink_media.a libboink_packs.a libboink_audio.a libboink_opus.a; do
 				f=$st/android/lib/$abi/$f
 				if [ ! -s "$f" ]; then
 					echo "release-android: no $f" >&2

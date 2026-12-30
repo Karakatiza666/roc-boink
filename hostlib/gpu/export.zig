@@ -127,6 +127,12 @@ fn listsWaiting(s: *anyopaque) callconv(.c) u32 {
     return hostOf(s).svc.listsWaiting();
 }
 
+fn listWork(s: *anyopaque, work_ns: *u64) callconv(.c) i32 {
+    const work = &hostOf(s).svc.list_work;
+    work_ns.* = work.ns.load(.monotonic);
+    return work.thread.load(.monotonic);
+}
+
 fn takeFrame(s: *anyopaque, out: *api.Answer) callconv(.c) u32 {
     const a = hostOf(s).svc.takeFrame() orelse return 0;
     out.* = .{ .status = a.status, .text = a.text.ptr, .text_len = a.text.len, .body = a.body.ptr, .body_len = a.body.len };
@@ -188,4 +194,5 @@ pub export const boink_gpu_api: api.Api = .{
     .take_frame = &takeFrame,
     .submit_owned = &submitOwned,
     .lists_waiting = &listsWaiting,
+    .list_work = &listWork,
 };

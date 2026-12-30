@@ -40,6 +40,9 @@
 #                     app with plugins it is .boink/NAME/assets for the app file NAME.roc)
 #   ORIENTATION       landscape, portrait or another value of android:screenOrientation, for `apk`, `release`,
 #                     `bundle` and `assemble`      (default unspecified)
+#   FRAME_TIMES       1: a report of the times of a frame in the log, for `link`, `apk`, `release` and `bundle`: a line with
+#                     the tag BoinkTimes every 2 seconds (hostlib/gpu/times.zig, libboink_times.a beside ENGINE_A or
+#                     TIMES_A). Another app has nothing of it
 #   FULLSCREEN        1: the app hides the bars of the system, and a gpu-surface goes under the camera
 #
 # The app's icon and the image of its launch screen (`apk`, `release`, `bundle` and `assemble`), each a PNG file:
@@ -102,13 +105,19 @@ link() { # ABI ENGINE_A JNI_A APP_A OUT_DIR [GPU_A]
 			fi
 		fi
 	fi
+	times=""
+	if [ "${FRAME_TIMES:-0}" = 1 ]; then
+		times=${TIMES_A:-$(dirname "$2")/libboink_times.a}
+		[ -f "$times" ] || die "FRAME_TIMES=1: no $times (set TIMES_A)"
+		times="-Wl,-u,boink_times_api $times"
+	fi
 	socket=""
 	if opens_socket "$4"; then socket=-Wl,--defsym=boink_use_sockets=boink_jni_sockets; fi
 	# shellcheck disable=SC2086
 	"$BIN/$(triple "$1")$API-clang" -shared -o "$5/libboink_app.so" -Wl,-soname,libboink_app.so \
 		-Wl,-z,defs -Wl,-z,text -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384 \
 		-Wl,--gc-sections -Wl,--version-script="$HERE/engine/libboink_app.map" -Wl,-u,JNI_OnLoad \
-		-Wl,--start-group "$3" "$2" "$4" $gpu $media $socket -Wl,--end-group -llog -lm -ldl
+		-Wl,--start-group "$3" "$2" "$4" $gpu $media $times $socket -Wl,--end-group -llog -lm -ldl
 	"$BIN/llvm-strip" --strip-all -o "$5/stripped/libboink_app.so" "$5/libboink_app.so"
 }
 

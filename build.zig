@@ -1002,7 +1002,7 @@ fn addMacosEngine(b: *std.Build) void {
     turn.stdio = .inherit;
     test_step.dependOn(&turn.step);
     var last: ?*std.Build.Step = null;
-    for ([_][]const u8{ "platforms/macos/engine/ops.zig", "platforms/macos/engine/controls.zig", "platforms/macos/engine/sockets.zig", "platforms/macos/engine/text.zig", "platforms/macos/engine/nav.zig", "platforms/macos/engine/storage_sync.zig", "platforms/macos/engine/adapter_test.zig", "platforms/macos/engine/anim_eval.zig", "platforms/macos/engine/scene_eval.zig", "platforms/macos/engine/frame.zig" }) |f| {
+    for ([_][]const u8{ "platforms/macos/engine/ops.zig", "platforms/macos/engine/controls.zig", "platforms/macos/engine/sockets.zig", "platforms/macos/engine/text.zig", "platforms/macos/engine/nav.zig", "platforms/macos/engine/storage_sync.zig", "platforms/macos/engine/adapter_test.zig", "platforms/macos/engine/anim_eval.zig", "platforms/macos/engine/scene_eval.zig", "platforms/macos/engine/frame.zig", "platforms/macos/engine/work_hint.zig" }) |f| {
         const mod = b.createModule(.{
             .root_source_file = b.path(f),
             .target = b.graph.host,
@@ -1447,6 +1447,9 @@ fn addGpu(b: *std.Build, dvui: DvuiOptions) void {
     const unit_frame = b.addRunArtifact(b.addTest(.{ .name = "gpu-uiframe", .root_module = b.createModule(.{ .root_source_file = b.path("hostlib/gpu/uiframe.zig"), .target = b.graph.host, .optimize = .debug }) }));
     unit_frame.has_side_effects = true;
     step.dependOn(&unit_frame.step);
+    const unit_times = b.addRunArtifact(b.addTest(.{ .name = "gpu-times", .root_module = b.createModule(.{ .root_source_file = b.path("hostlib/gpu/times.zig"), .target = b.graph.host, .optimize = .debug }) }));
+    unit_times.has_side_effects = true;
+    step.dependOn(&unit_times.step);
 
     const lic = b.step("wgpu-licenses", "The license list of wgpu-native v30.0.0-rb.1 (its Cargo.lock, cargo tree) into zig-out/wgpu/THIRD_PARTY_LICENSES.md, then --verify (needs cargo and -Dgpu)");
     // A lazy entry is fetched when the build asks for it, whatever the step: only -Dgpu asks.
@@ -1914,7 +1917,7 @@ fn addAndroidApk(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void {
     run.stdio = .inherit;
     step.dependOn(&run.step);
     // The link kit of the roc-boink-android bundle (scripts/release-android.sh): both archives per ABI.
-    const release = b.step("android-release", "Install the release files of the roc-boink-android bundle: zig-out/android/<abi>/lib/libboink_engine.a, libboink_jni.a, libboink_media.a, libboink_packs.a, libboink_audio.a and libboink_opus.a (arm64-v8a, x86_64; needs the NDK), and zig-out/android/include/boink_engine.h; with -Dgpu also <abi>/lib/libboink_gpu.a and zig-out/android/wgpu/ (libwgpu_native.so and its licenses; needs cargo)");
+    const release = b.step("android-release", "Install the release files of the roc-boink-android bundle: zig-out/android/<abi>/lib/libboink_engine.a, libboink_jni.a, libboink_times.a, libboink_media.a, libboink_packs.a, libboink_audio.a and libboink_opus.a (arm64-v8a, x86_64; needs the NDK), and zig-out/android/include/boink_engine.h; with -Dgpu also <abi>/lib/libboink_gpu.a and zig-out/android/wgpu/ (libwgpu_native.so and its licenses; needs cargo)");
     release.dependOn(&b.addInstallFileWithDir(dir.path(b, "boink_engine.h"), .{ .custom = "android/include" }, "boink_engine.h").step);
     std.Io.Dir.accessAbsolute(b.graph.io, sysroot, .{}) catch {
         run.addArg("none");
@@ -1948,7 +1951,10 @@ fn addAndroidApk(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void {
         run.addFileArg(engine_a);
         run.addFileArg(jni_a);
         run.addFileArg(app_a);
+        const times_a = androidTimesLib(b, target).getEmittedBin();
+        run.addFileArg(times_a);
         const lib_dir: std.Build.InstallDir = .{ .custom = b.fmt("android/{s}/lib", .{x.abi}) };
+        release.dependOn(&b.addInstallFileWithDir(times_a, lib_dir, "libboink_times.a").step);
         release.dependOn(&b.addInstallFileWithDir(engine_a, lib_dir, "libboink_engine.a").step);
         release.dependOn(&b.addInstallFileWithDir(jni_a, lib_dir, "libboink_jni.a").step);
         // Files, sounds, saves and texts, for an app that uses them (apk.sh).
@@ -2589,6 +2595,7 @@ fn macosSched(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
 fn addAndroidGpu(b: *std.Build, m: *std.Build.Module) void {
     m.addImport("gpu_api", b.createModule(.{ .root_source_file = b.path("hostlib/gpu/api.zig"), .target = m.resolved_target, .optimize = m.optimize }));
     m.addImport("gpu_commands", b.createModule(.{ .root_source_file = b.path("hostlib/gpu/commands.zig") }));
+    m.addImport("times_api", b.createModule(.{ .root_source_file = b.path("hostlib/gpu/times_api.zig") }));
     m.addImport("host_frame", hostFrame(b));
     // The C table of `libboink_media`, reached in the same way, and the sheet of core `TextRaster`.
     m.addImport("media_api", b.createModule(.{ .root_source_file = b.path("hostlib/media/api.zig") }));
@@ -3036,6 +3043,25 @@ fn gpuLib(b: *std.Build, target: std.Build.ResolvedTarget, linkage: std.builtin.
             // The C heap, the threads and dlopen.
             .link_libc = if (linkage == .dynamic) true else null,
             .imports = &.{ .{ .name = "gpu", .module = gpu }, .{ .name = "api", .module = api } },
+        }),
+    });
+    lib.link_function_sections = true;
+    lib.link_data_sections = true;
+    return lib;
+}
+
+/// `libboink_times`: the report of the times of a frame, for FRAME_TIMES=1 of platforms/android/apk.sh.
+fn androidTimesLib(b: *std.Build, target: std.Build.ResolvedTarget) *std.Build.Step.Compile {
+    const lib = b.addLibrary(.{
+        .linkage = .static,
+        .name = "boink_times",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("hostlib/gpu/times.zig"),
+            .target = target,
+            .optimize = .ReleaseSafe,
+            .pic = true,
+            .stack_check = false,
+            .strip = true,
         }),
     });
     lib.link_function_sections = true;
