@@ -91,6 +91,7 @@ const usage =
     \\       (--locked: the lock file of the npm packages of Build.roc must fit, for CI)
     \\       boink check|build [--roc=<roc>] [roc options] [Build.roc]
     \\       (a project: Build.roc with `apps`, in the arguments or the working directory: each app, then one site)
+    \\       (dev and test of a project: one dev server with each app under its base; the expects and specs of each app)
     \\       boink test [--host=native|web|blitz|dvui|macos|android] [--spec=GLOB] [--no-specs] [--specs-only] [--bless] [--flavor=check|release] [roc options] [app.roc]
     \\       (the app's expects and the server file of Build.roc, then each specs/*.scm of the app directory on the host; --bless writes NAME.verdict)
     \\       boink test --host=web --install-browser   (the browser of the web specs into boink's cache)
@@ -1630,35 +1631,117 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, all_args: []const [:0]const u8) !u8 {
 /// `boink test`: the app's `expect`s (`roc test` on the staged copy), then its specs on one host
 /// (spectest.zig). The server file of `Build.roc` is checked after the `expect`s. A failed `roc
 /// test` or server check ends it before the specs. The exit code: the specs' when
-/// they do not pass, else roc's (2: it only warned).
+/// they do not pass, else roc's (2: it only warned). In a project of many apps, each app
+/// (`testProject`).
 fn testCmd(ctx: *Ctx, all_args: []const [:0]const u8) !u8 {
-    var parsed = try spectestm.parseArgs(ctx.a, &ctx.err, all_args) orelse return 2;
-    const args = try withApp(ctx, "test", parsed.rest) orelse return 2;
-    if (!parsed.opts.host_given) {
-        const src = Io.Dir.cwd().readFileAlloc(ctx.io, appOf(args), ctx.a, .limited(64 << 20)) catch "";
-        parsed.opts.host = spectestm.defaultHost(src);
+    const parsed = try spectestm.parseArgs(ctx.a, &ctx.err, all_args) orelse return 2;
+    if (try app_pathm.project(ctx.a, ctx.io, Io.Dir.cwd(), "test", appArg(parsed.rest))) |found| {
+        try ctx.err.appendSlice(ctx.a, found.line);
+        flushErr(ctx);
+        return testProject(ctx, found.path, parsed);
     }
-    if (parsed.opts.install_browser) return spectestm.installBrowser(ctx.a, ctx.io, ctx.env);
-    if (parsed.opts.run_specs) if (try spectestm.refusal(ctx.a, parsed.opts.host)) |why| {
-        try ctx.err.print(ctx.a, "boink test: {s}\n", .{why});
-        return 2;
-    };
+    const args = try withApp(ctx, "test", parsed.rest) orelse return 2;
+    var opts = parsed.opts;
+    if (!opts.host_given) opts.host = defaultHostOf(ctx, appOf(args));
+    if (opts.install_browser) return spectestm.installBrowser(ctx.a, ctx.io, ctx.env);
+    if (opts.run_specs and try hostRefused(ctx, opts.host)) return 2;
+    return testApp(ctx, args, opts, null);
+}
+
+fn defaultHostOf(ctx: *Ctx, app: []const u8) spectestm.Host {
+    const src = Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20)) catch "";
+    return spectestm.defaultHost(src);
+}
+
+/// Whether `host` cannot run specs here, after the reason.
+fn hostRefused(ctx: *Ctx, host: spectestm.Host) !bool {
+    const why = try spectestm.refusal(ctx.a, host) orelse return false;
+    try ctx.err.print(ctx.a, "boink test: {s}\n", .{why});
+    return true;
+}
+
+/// The `expect`s and the specs of the app of `args` on `opts.host`. `server`: that of its
+/// project; null: the app's own `Build.roc` names it.
+fn testApp(ctx: *Ctx, args: []const [:0]const u8, opts: spectestm.Options, server: ?spectestm.ProjectServer) !u8 {
     var expects: u8 = 0;
-    if (parsed.opts.run_expects) {
+    if (opts.run_expects) {
         // The server file of `Build.roc` is checked too (web-tooling 3.1.6).
         expects = try checkServer(ctx, args, try rocCmdRun(ctx, "test", args));
         flushErr(ctx);
         if (expects != 0 and expects != 2) return expects;
-        if (!parsed.opts.run_specs) return expects;
+        if (!opts.run_specs) return expects;
         // The builds of the specs are child processes, which stage the same app.
         try releaseStageLocks(ctx.io);
     }
+    const specs = try spectestm.run(ctx.a, ctx.io, ctx.env, .{ .roc = rocOfArgs(ctx, args), .app = appOf(args), .server = server }, opts);
+    return if (specs != 0) specs else expects;
+}
+
+/// The roc of `--roc=`, else `ROC`, else `roc`.
+fn rocOfArgs(ctx: *Ctx, args: []const [:0]const u8) []const u8 {
     var roc: []const u8 = ctx.env.get("ROC") orelse "roc";
     for (args) |x| if (std.mem.startsWith(u8, x, "--roc=")) {
         roc = x["--roc=".len..];
     };
-    const specs = try spectestm.run(ctx.a, ctx.io, ctx.env, .{ .roc = roc, .app = appOf(args) }, parsed.opts);
-    return if (specs != 0) specs else expects;
+    return roc;
+}
+
+/// `boink test` of the project of `build_path` (web-tooling 3.4.2): the `expect`s and the specs of
+/// each app in list order, each on its own default host unless `--host` names one, then a check of
+/// the project's server. Every app runs; the exit code is the worst.
+fn testProject(ctx: *Ctx, build_path: []const u8, parsed: spectestm.Parsed) !u8 {
+    const dir = std.fs.path.dirname(build_path) orelse ".";
+    var roc_args: std.ArrayList([:0]const u8) = .empty;
+    for (parsed.rest) |x| if (!std.mem.eql(u8, x, build_path)) try roc_args.append(ctx.a, x);
+    const opts = parsed.opts;
+    if (opts.host_given and opts.run_specs and try hostRefused(ctx, opts.host)) return 2;
+    const plan = try projectPlan(ctx, rocOfArgs(ctx, roc_args.items), build_path) orelse return 1;
+    flushErr(ctx);
+    const server: ?spectestm.ProjectServer = if (plan.server) |want| .{ .dir = dir, .want = want } else null;
+
+    var worst: u8 = 0;
+    var matched = false;
+    for (plan.apps) |app| {
+        const path = try std.fmt.allocPrintSentinel(ctx.a, "{s}", .{try std.fs.path.join(ctx.a, &.{ dir, app.path })}, 0);
+        if (opts.install_browser) return spectestm.installBrowser(ctx.a, ctx.io, ctx.env);
+        var app_opts = opts;
+        if (!opts.host_given) app_opts.host = defaultHostOf(ctx, path);
+        // `--spec` picks specs across the apps: an app with no match runs its `expect`s only.
+        if (opts.spec_glob != null and opts.run_specs) {
+            if (try spectestm.count(ctx.a, ctx.io, path, app_opts) > 0) matched = true else app_opts.run_specs = false;
+        }
+        if (!app_opts.run_specs and !app_opts.run_expects) continue;
+        if (app_opts.run_specs and try hostRefused(ctx, app_opts.host)) return 2;
+        try Io.File.stdout().writeStreamingAll(ctx.io, try std.fmt.allocPrint(ctx.a, "app: {s}\n", .{app.path}));
+        var args: std.ArrayList([:0]const u8) = .empty;
+        try args.appendSlice(ctx.a, roc_args.items);
+        try args.append(ctx.a, path);
+        var built: ProjectBuild = .{};
+        var app_ctx: Ctx = .{ .a = ctx.a, .io = ctx.io, .env = ctx.env, .target = ctx.target, .project = &built };
+        const code = try testApp(&app_ctx, args.items, app_opts, server);
+        flushErr(&app_ctx);
+        try releaseStageLocks(ctx.io);
+        worst = worseExit(worst, code);
+    }
+    if (opts.spec_glob) |g| if (opts.run_specs and !matched) {
+        try ctx.err.print(ctx.a, "boink test: no spec of an app matches --spec={s}\n", .{g});
+        return 2;
+    };
+    if (opts.run_expects) if (plan.server) |want| {
+        const code = try serverCommand(ctx, "check", roc_args.items, &.{try std.fs.path.join(ctx.a, &.{ dir, want.file })});
+        worst = worseExit(worst, code);
+    };
+    return worst;
+}
+
+/// The worse of two exit codes: a failure is worse than 2 (warnings only), and 2 than 0.
+fn worseExit(a: u8, b: u8) u8 {
+    const rank = struct {
+        fn of(code: u8) u8 {
+            return if (code == 0) 0 else if (code == 2) 1 else 2;
+        }
+    };
+    return if (rank.of(b) > rank.of(a)) b else a;
 }
 
 /// `args` with an app file: as they are when they name one, else with that of the working
@@ -1852,10 +1935,10 @@ fn projectCmd(ctx: *Ctx, sub: []const u8, build_path: []const u8, args: []const 
 
 /// The directory `.boink/<name>/` of a project: its plugin runner, its site manifest and its host
 /// configs. An app of the project directory itself has the stem of its file, never this name.
-const project_name = "project";
+pub const project_name = "project";
 
 /// What the `Build.roc` of a project and those of its apps say, checked. Null after a message.
-const ProjectPlan = struct {
+pub const ProjectPlan = struct {
     apps: []const projectm.App,
     web: pluginm.Web,
     server: ?projectm.Server,
@@ -1931,6 +2014,16 @@ fn projectPlan(ctx: *Ctx, roc: []const u8, build_path: []const u8) !?ProjectPlan
         }
     };
     return .{ .apps = apps.items, .web = loaded.web, .server = loaded.server };
+}
+
+/// `projectPlan` for a caller outside this file (`boink dev`): its messages go to stderr.
+pub fn loadProject(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, roc: []const u8, build_path: []const u8) !?ProjectPlan {
+    var ctx: Ctx = .{ .a = a, .io = io, .env = env };
+    const plan = try projectPlan(&ctx, roc, build_path);
+    flushErr(&ctx);
+    // The builds of the apps are child processes.
+    try releaseStageLocks(io);
+    return plan;
 }
 
 /// `boink check` of an app whose `Build.roc` has `server`: the server file too, after a check of the

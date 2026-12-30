@@ -3373,7 +3373,9 @@ project/
 | `boink build` (or `boink build Build.roc`) | Builds each app in the order of `apps`, one at a time, and writes one site into the `Web.site` directory of the project: each app under its base, the project `www/` at the root. One line for each app (`app: admin/app.roc at /admin (index.html, 404.html)`), then the line of the site and its host configs. Then the server ([The site of a web build](#the-site-of-a-web-build)) |
 | `boink check` | Checks each app, then the server |
 | `boink build shop/app.roc` | One app alone, as before |
-| `boink dev`, `boink test` | Not for a project yet: give the file of one app (`boink dev admin/app.roc`) |
+| `boink dev` (or `boink dev Build.roc`) | One dev server for all apps, on one port ([below](#boink-dev-and-boink-test-of-a-project)) |
+| `boink dev admin/app.roc` | One app alone, as before |
+| `boink test` (or `boink test Build.roc`) | The `expect`s and the specs of each app |
 
 The options of roc go to the build of each app. `--output`, `--headless` and `--export` are for one app, so a project refuses them (exit 2).
 
@@ -3389,6 +3391,20 @@ The site of the project:
 | `.boink/project/hosts/` | `vercel.json` and `firebase.json` with the rules of all apps; `nginx.conf` and `Caddyfile` with a block for each app below `/`, which has its own 404 page |
 
 The paths of the last build are in `.boink/project/site-manifest`. Each app keeps its own storage prefix (`<base>:`).
+
+### `boink dev` and `boink test` of a project
+
+`boink dev` in the project directory serves each app under its base (`http://127.0.0.1:8788/`, `http://127.0.0.1:8788/admin/`). It is for web apps: `--host=web` only.
+
+| What | Detail |
+|---|---|
+| Builds | Each app has its own build directory (`<app dir>/.boink/<app>/`) and its own build number. A change builds the apps whose files changed, one after the other. A change in a shared package builds each app that names it. A line about a build starts with the path of the app (`shop/app.roc: build 2 ok`) |
+| Pages | A page hears only of its app: a reload, a markup change or a build report of `admin` does not touch a page of `shop`. Each app keeps its own model over a reload |
+| Server | The `server` of the project `Build.roc` runs behind the dev server, as for one app ([Run a full-stack app in dev mode](#run-a-full-stack-app-in-dev-mode)). A `Paths` prefix is from the root of the site. It starts again after a build of an app, and after a change in the directory of the server file or in a local package that it names; then the pages of all apps load again. `BOINK_WWW` is the dev site of the app at `/`, else of the first app |
+| Files | `www/` of the project is at the root, beside `www/` of the app at `/`. A change there loads the pages again |
+| Restart | After a change of `apps` or of a base, stop `boink dev` and start it again |
+
+`boink test` runs, for each app in the order of `apps`, its `expect`s and then the specs of its `specs/`, under a line `app: shop/app.roc`. Each app uses the default host of its platform unless `--host` names one. `--spec=GLOB` picks specs from all apps: an app with no match runs only its `expect`s, and no match in any app is exit 2. Then boink checks the server file (not with `--specs-only`). All apps run; the exit code is the worst one. `--host=web` starts the server of the project for each app.
 
 Limit: Netlify and Cloudflare Pages apply a rule only where no file matches. A URL of `/admin` that no route of the admin app has (`/admin/nothing`) can get the rewrite of a route of the app at `/` whose first segment is a parameter (`[lang]/[page]` matches `/admin/nothing`), so the root app shows its not-found page with status 200. nginx and Caddy keep each base apart.
 

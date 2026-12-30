@@ -19,6 +19,8 @@
 //                                  502 page that the dev server gives while it starts or restarts has
 //                                  `down=N` in the URL of this file; it loads again when the number is
 //                                  higher. `hello` has the number too
+// In a project of many apps the URL of this file has `app=NAME`: the page listens to the events of
+// that app only.
 // A page of the app server has `ssr=1` in the URL of this file. When its model is kept, the runtime
 // replaces the server's render (no node matches the kept render): this file says so at level info.
 // Level 3 (D4d, docs/DEV-MODEL-KEEP.md 7.2): when the page goes (a reload after a build, or
@@ -37,10 +39,12 @@ let pages = Number(new URL(import.meta.url).searchParams.get('pages'));
 // The server number of the 502 page (null: not that page), and whether the app server wrote the page.
 const down = new URL(import.meta.url).searchParams.get('down');
 const ssr = new URL(import.meta.url).searchParams.has('ssr');
-const events = new EventSource('/__boink/events');
+// The app of a project of many apps ("": the one app). Its events and its saved state are its own.
+const appName = new URL(import.meta.url).searchParams.get('app') ?? '';
+const events = new EventSource(appName ? `/__boink/events?app=${appName}` : '/__boink/events');
 let seq = 0;
-const KEY = 'boink-dev-keep';
-const LAZY = 'boink-dev-lazy';
+const KEY = appName ? `boink-dev-keep:${appName}` : 'boink-dev-keep';
+const LAZY = appName ? `boink-dev-lazy:${appName}` : 'boink-dev-lazy';
 const boxes = () => [...document.querySelectorAll('[data-boink-lazy]')];
 // Why the running build has no `keep` (from hello: .boink/<app>.keep), "" when it has one.
 let nokeep = null;

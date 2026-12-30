@@ -1,7 +1,7 @@
 # Mutants of zig/boink/src/devserve.zig: each edit must make its unit tests fail. Run by the
 # boink-test step (zig build boink-test); alone:
 #   python3 -I tests/boink/devserve_mutants.py tools/zig/zig
-# Each runs `zig test` on a copy, beside a site.zig and a jsfile.zig that hold only the names it reads
+# Each runs `zig test` on a copy, beside a site.zig and a jsfile.zig that hold only what it reads
 # (seconds).
 # Exits 1 when a mutant survives or does not apply.
 import os, shutil, subprocess, sys
@@ -24,14 +24,16 @@ muts = [
     ("host: the Host check is off", "if (hosts != 1 or !ourHost(x.host.?)) return", "if (false) return"),
     ("host-name: a name that starts like a loopback name is accepted", "eqlIgnoreCase(host[0..end], name)) return true;", "startsWithIgnoreCase(host, name)) return true;"),
     ("origin: a foreign Origin is accepted", 'or !ourHost(o["http://".len..]))', "or false)"),
-    ("keepline: runtime.js has no keep line", "&.{ js[0..at], keep_put, js[at..] }", "&.{ js[0..at], js[at..] }"),
+    ("keepline: runtime.js has no keep line", "&.{ js[0..at], put, js[at..] }", "&.{ js[0..at], put[0..0], js[at..] }"),
     ("keepline-crlf: a CRLF runtime.js gets no keep line", 'std.mem.indexOf(u8, js, std.mem.trimEnd(u8, start_line, "\\n"))', "std.mem.indexOf(u8, js, start_line)"),
     ("hello-state: hello sends build 0", 'const hello = try event(s.gpa, "hello", s.state);', 'const hello = try event(s.gpa, "hello", State{ .@"error" = s.state.@"error", .specs = s.state.specs, .nokeep = s.state.nokeep });'),
     ("reload-clears: a reload keeps the old error", "                s.state.nokeep = nokeep;\n                s.clearError();\n", "                s.state.nokeep = nokeep;\n"),
     ("reload-specs: a reload of the same build loses its markup", "if (s.state.build != r.build) s.clearSpecs();", "s.clearSpecs();"),
     ("range: a range gets the whole file", "part = parseRange(r, size);", "part = if (r.len == 0) parseRange(r, size) else .whole;"),
-    ("proxy-inject: the app server's HTML has no dev client", "and !head.is_compressed and fits and !x.s.opts.testing) return injectClient", "and !head.is_compressed and fits and false) return injectClient"),
+    ("proxy-inject: the app server's HTML has no dev client", "and fits and !x.s.opts.testing) return injectClient", "and fits and false) return injectClient"),
     ("proxy-hold: a request does not wait for the app server", "const port = try waitForUpstreamPort(s, deadline) orelse return null;", "const port = s.upstream_port orelse return null;"),
+    ("mount-base: the longest base does not win", "if (base.len > best_len and", "if (best_len == 0 and"),
+    ("mount-post: a message of the front server does not reach the apps", "for (s.mounts.items) |app| try app.post(msg);", ""),
     ("proxy-prefix: the prefix rule is inverted", "if (underPrefix(url, prefix)) break true;", "if (!underPrefix(url, prefix)) break true;"),
 ]
 
@@ -52,17 +54,16 @@ def main():
     with open("zig/boink/src/devserve.zig", encoding="utf-8") as h:
         src = h.read()
     with open("zig/boink/src/site.zig", encoding="utf-8") as h:
-        names = [l for l in h if l.startswith(("pub const addon_names ", "pub const icon_names ", "pub const boink_dir ", "pub const dev_js_dir ", "pub const dev_npm_dir ", "pub const dev_css_dir "))]
+        names = [l for l in h if l.startswith(("pub const addon_names ", "pub const icon_names ", "pub const boink_dir ", "pub const dev_js_dir ", "pub const dev_css_dir ", "pub const dev_npm_dir "))]
     d = os.path.abspath(".tmp/mut/devserve")
     shutil.rmtree(d, ignore_errors=True)
     os.makedirs(d)
     with open(os.path.join(d, "site.zig"), "w", encoding="utf-8") as h:
         h.writelines(names)
     with open("zig/boink/src/jsfile.zig", encoding="utf-8") as h:
-        js = h.read()
-    at = js.index("pub fn fxDir(")
+        fx_dir = h.read().split("pub fn fxDir", 1)[1].split("\n}\n", 1)[0]
     with open(os.path.join(d, "jsfile.zig"), "w", encoding="utf-8") as h:
-        h.write(js[at:js.index("\n}\n", at) + 3])
+        h.write("pub fn fxDir" + fx_dir + "\n}\n")
     ok, out = run(zig, d, src)
     if not ok:
         print("the unit tests fail with no mutant:\n" + out[-3000:])
