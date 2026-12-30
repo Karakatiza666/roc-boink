@@ -1,7 +1,7 @@
 #!/bin/sh
 # Pictures with the headers that no picture tool writes (tests/dvui/apps/odd_images.roc): the app
 # goes on, and the rest of the window is drawn. No display (SDL offscreen).
-# Usage: odd-images.sh <odd_images app>, on the host `window` or `window-gpu`.
+# Usage: odd-images.sh <odd_images app> [PICTURE...]   PICTURE: also not drawn on this host.
 #
 # | Pictures | Check |
 # | --- | --- |
@@ -9,6 +9,7 @@
 # | a side of 0 or below, more than the limit, a cut BMP, no picture | the same screenshot as with no bytes, one line on standard error |
 # | huge-png, which has a header and no pixels | the app goes on |
 APP=$(realpath "$1")
+shift
 DIR=$(mktemp -d "${TMPDIR:-/tmp}/odd-images.XXXXXX")
 trap 'rm -rf "$DIR"' EXIT
 fails=0
@@ -32,11 +33,11 @@ cmp -s "$DIR/none.png" "$DIR/bottom-up.png" && fail "bottom-up: the picture does
 show top-down
 cmp -s "$DIR/bottom-up.png" "$DIR/top-down.png" || fail "top-down: not as bottom-up"
 show huge-png
-for name in top-down-cut height-0 width-0 height-min width-min wide tall tall-top-down huge-bmp past-png text; do
+for name in top-down-cut height-0 width-0 height-min width-min wide tall tall-top-down huge-bmp past-png text "$@"; do
 	show $name
 	cmp -s "$DIR/none.png" "$DIR/$name.png" || fail "$name: the rest of the window differs"
 	lines=$(grep -c '^\[host\] the picture "odd" is not drawn: ' "$DIR/$name.log")
 	[ "$lines" = 1 ] || fail "$name: $lines lines on standard error, want 1"
 done
-[ $fails = 0 ] && echo "PASS odd-images: 15 pictures"
+[ $fails = 0 ] && echo "PASS odd-images: $((15 + $#)) pictures"
 exit $fails
