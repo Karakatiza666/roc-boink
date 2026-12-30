@@ -345,6 +345,10 @@ pub const Sub = struct {
     /// `bind:value={path}` and `onproblem={|p| ...}` (`value_type`: `Stored.Problem`). It lowers to a plain
     /// view, `View.persist(key, <lens of the path>, <the handler>)`, not to a `Sub`.
     persist: bool = false,
+    /// `<boink:listen>` (JS effects): `to={events}`, `args={a}`, `on`, `onfail`, `onend`. It
+    /// lowers to a `js` subscription whose act decodes each event with `read` (`{to}` is the
+    /// endpoint of `to`).
+    stream: bool = false,
     /// DV9 (`<boink:key>`): the key names of a shortcut (shortcut.zig); not empty makes the
     /// kind a key subscription, `event="keydown"` or `event="shortcut" keys="ctrl+s"`.
     key_names: []const []const u8 = &.{},
@@ -1188,6 +1192,8 @@ pub const blitz: Schema = blk: {
     for (html.subs) |x| {
         // A media query of any text needs the CSS engine of a browser (`refused_subs` below).
         if (eql(x.word(), "match")) continue;
+        // JS runs on the web only (`refused_subs` below).
+        if (eql(x.word(), "listen")) continue;
         var k = x;
         // Only the router's port: the name is one of the words, which add no value.
         if (eql(x.word(), "port")) {
@@ -1221,6 +1227,7 @@ pub const blitz: Schema = blk: {
     s.subs = &subs;
     s.refused_subs = html.refused_subs ++ &[_]RefusedSub{
         .{ .kind = "match", .doc = "a media query of any text needs the CSS engine of a browser. Blitz reads the features of `<boink:media>`; keep a width in the model from `onsize` when the web has it." },
+        .{ .kind = "listen", .doc = "it runs JS effects, which only the web has." },
     };
     // No ResizeObserver and no IntersectionObserver in the Blitz host yet (web-apis 3.1.4).
     var events: [html.events.len][]const u8 = undefined;
@@ -1973,7 +1980,7 @@ test "schema: target selection from the platform line (D6)" {
     // RT5: the port stays, for the router's name only.
     try std.testing.expect(blitz.sub("port").?.check == .words and eql(blitz.sub("port").?.words[0].name, "boink.nav") and html.sub("port").?.check == .any);
     // Blitz refuses `<boink:match>` (web-apis 3.1.4).
-    try std.testing.expectEqual(html.subs.len, blitz.subs.len + 1);
+    try std.testing.expectEqual(html.subs.len, blitz.subs.len + 2); // `match` and `listen`
     try std.testing.expect(targets[0] == &html);
 }
 

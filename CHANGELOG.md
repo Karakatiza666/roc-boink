@@ -16,6 +16,9 @@
 
 - Blitz runs `<boink:key event="shortcut">`, the `|outside` handlers, and `<boink:status of="focused|visible">`.
 - `Io.random_bytes!`, the digest of a part of a picked file, and `Http.file_body` and `file_part_body` (the Blitz host refused `file_body` before). The media kinds (160 to 179) answer "not on Blitz". [Blitz keyboard](site/content/blitz/keyboard.md), [Blitz system](site/content/blitz/system.md).
+### JS effects: `<boink:listen>`
+
+- A template can listen to a `Js.Events` stream: `<boink:listen to={Maps.moves} args={{ map }} on={|v| ...} onfail={...} onend={...} />`. It stops with its block and starts again when `args` change. The web only; the other targets refuse the tag. The web runtime runs it in a later step. [JavaScript effects](site/content/web/javascript-effects.md#listen-from-a-template).
 
 ### Web: shortcuts, clicks outside, window paths, status and media queries
 

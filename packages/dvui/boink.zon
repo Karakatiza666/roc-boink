@@ -38,6 +38,7 @@
         .{ .name = "visible", .use = "DVUI sends no event when an element comes into view. A lazy list (`{#each ... lazy}`) draws only the rows in view." },
     },
     .refused_subs = .{
+        .{ .kind = "listen", .doc = "it runs JS effects, which only the web has." },
         .{ .kind = "match", .doc = "a media query needs the CSS engine of a browser. DVUI reads the features of `<boink:media>`." },
     },
     // The lazy list: the host walks the rows in view of the scroll area and sizes the rest from the
