@@ -28,6 +28,8 @@ Open the address that `boink dev` prints, which is `http://127.0.0.1:8788/` when
 
 For an app with URL routing, run `boink new my-site --routes`. Each directory in `routes/` that has a `Page.boink` is then a page. See [Routing](/docs/boink/routing).
 
+For pages that a server renders, run `boink new my-site --ssr`. It writes `server.roc` on basic-webserver and a `Build.roc` that names it, so `boink dev` runs both and `boink build` writes the server to `build/server`.
+
 ## Look inside
 
 | File | What it is |

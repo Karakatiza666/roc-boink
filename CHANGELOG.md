@@ -1,5 +1,10 @@
 ## Unreleased
 
+### `boink new --ssr`
+
+- `boink new <dir> --ssr` writes a server-rendered web app: `app.roc`, `server.roc` on basic-webserver (with `Ssr` of the `html` package), a `Build.roc` that names the server, `routes/` and a spec. `boink dev` runs client and server, and `boink build` writes `build/server`.
+- A release's `urls.txt` has two new rows, `basic-webserver` and `http`, for the header of `server.roc`.
+
 ### Web: `onsize` and `onvisible` run
 
 - The web runtime runs `onsize` and `onvisible` with the new add-on `observe.js` (release asset `roc-boink-observe.js`), which loads at the first such handler. One `ResizeObserver` and one `IntersectionObserver` serve the page. [Events](site/content/web/events.md).

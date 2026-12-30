@@ -3266,6 +3266,28 @@ boink's dev server sends no `Cross-Origin-Opener-Policy` and no `Cross-Origin-Em
 
 ## Run a full-stack app in dev mode
 
+### Start a server-rendered app
+
+```sh
+boink new my-app --ssr
+cd my-app
+boink dev app.roc
+```
+
+`--ssr` writes a web app whose pages a server renders (`--platform=web` only; it includes `--routes`):
+
+| File | What it is |
+|---|---|
+| `app.roc` | The browser half. It takes over the nodes that the server sent |
+| `server.roc` | The server, on basic-webserver. It renders each page with `Ssr` of the `html` package, and answers 404 for the not-found page |
+| `Build.roc` | Names `server.roc`, so `boink dev` runs it and `boink build` writes it to `build/server` |
+| `routes/` | The pages and the layout |
+| `specs/home.scm` | A spec of the routes. It runs on the native host with no server |
+
+For production, run `boink build app.roc`, then `BOINK_WWW=dist build/server`. The server reads `HOST`, `PORT` and `BOINK_WWW`. It serves `_boink/`, `favicon.svg` and `favicon.ico`: add the other files of `www/` to `site_files` in `server.roc`.
+
+### The server of an app
+
 An app can have its own server program: a Roc app file in the app directory, on any platform (basic-webserver, basic-cli or your own). Name it in `Build.roc` with the field `server` ([The server and the apps of a project](#the-server-and-the-apps-of-a-project)):
 
 ```roc
@@ -3402,7 +3424,7 @@ boink test --specs-only --bless  # write the golden NAME.verdict beside each spe
 | 1 | An `expect` or a spec fails. A failed `roc test` stops the command before the specs |
 | 2 | A bad command line, a host that cannot run here, or no spec that matches `--spec` |
 
-Every template of `boink new` has a spec in `specs/`: the counter has `specs/counter.scm`, and the routed templates (`--routes`) have `specs/routes.scm`. `boink test` runs it on the native host, so a new web app passes at once; a new macOS app runs it with `boink test --host=macos`. Its spec names no app: the app is the one of the app directory.
+Every template of `boink new` has a spec in `specs/`: the counter has `specs/counter.scm`, the routed templates (`--routes`) have `specs/routes.scm`, and the server-rendered one (`--ssr`) has `specs/home.scm`. `boink test` runs it on the native host, so a new web app passes at once; a new macOS app runs it with `boink test --host=macos`. Its spec names no app: the app is the one of the app directory.
 
 A spec, `specs/counter.scm`, for the counter of `boink new`:
 

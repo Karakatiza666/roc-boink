@@ -59,7 +59,7 @@ Every file goes into `dist/VERSION/`, and from there to the release page. A rele
 | The nine add-ons of the runtime (`roc-boink-router.js` to `roc-boink-controls.js`), for a hand-written page: its mount option `addons` names them. All are stripped of comments like the runtime; the bundle `roc-boink-web` holds them in `www/` too, and `boink build` takes them from there for each site. The table below says what loads each | `scripts/release.sh` |
 | `manifest.json`: version, commit, Roc version, base URL, and the name, hash, file, URL, sha256 and size of every bundle, the runtime and the archives | `scripts/release.sh`; the platform and tools steps add their rows |
 | `manifest-macos.json`: the same for the macOS half (core, appkit and the macOS platform) | `scripts/release-macos.sh bundle VERSION` on the Mac; it lands in `dist/macos-VERSION/` and is copied (section 3) |
-| `urls.txt`: one line for each bundle that an app header names, the name then the URL | `scripts/release.sh`; the platform steps add their rows |
+| `urls.txt`: one line for each bundle that an app header names, the name then the URL. Two more rows are not bundles of this release: `basic-webserver` (the pin of `scripts/e2e-deploy.sh`) and `http` (the URL of `examples/ssr/server.roc`), for the server of `boink new --ssr`. The release checks do not serve or fetch them | `scripts/release.sh`; the platform steps add their rows |
 | `SHA256SUMS`: the checksum of every other file | `scripts/release.sh`; each later step makes it again |
 | `header.roc`: the header of a web app, hand-written or with templates (each header file ends with `roc: "<.roc-version>"`; `scripts/release.sh` fails when the compiler is another nightly) | `scripts/release.sh` |
 | `header-blitz.roc`: the header of a Blitz app | `scripts/release-platforms.sh VERSION` |
@@ -199,13 +199,15 @@ The convention, for a tool that makes apps (for example Talon). Each rule is bin
 
 | Rule | Meaning |
 |---|---|
-| 1. Placeholders only in the header | A placeholder `{{KEY}}` is only the whole string of an `app.roc` header entry, for example `pf: platform "{{roc-boink-web}}"` or `core: "{{roc-boink-core}}"`. No other file (`Counter.boink` and others) and no other part of `app.roc` has a placeholder. The header stays Roc that parses. |
+| 1. Placeholders only in a header | A placeholder `{{KEY}}` is only the whole string of an entry of the app header of `app.roc`, `server.roc` or `Build.roc`, for example `pf: platform "{{roc-boink-web}}"` or `core: "{{roc-boink-core}}"`. No other file (`Counter.boink` and others) and no other part of these files has a placeholder. The header stays Roc that parses. |
 | 2. No `roc:` entry | No template header has a `roc:` entry. The tool that makes the app writes the Roc pin itself (`boink new` adds `roc: "<.roc-version>"` as the last header entry). |
-| 3. KEY is the asset name | KEY is the asset file name without `-<hash>.tar.zst`: `roc-boink-web-<hash>.tar.zst` gives `{{roc-boink-web}}`. It is the first column of `urls.txt`, or `name` in `manifest-macos.json`. |
+| 3. KEY is the asset name | KEY is the asset file name without `-<hash>.tar.zst`: `roc-boink-web-<hash>.tar.zst` gives `{{roc-boink-web}}`. It is the first column of `urls.txt`, or `name` in `manifest-macos.json`. The two rows of packages from roc-lang (`basic-webserver`, `http`) are the exception: their URL is a release of roc-lang. |
 | 4. The same release | A placeholder is the URL of a bundle of the same release as the template. An unknown KEY is an error: a tool must not write a file with a placeholder left in it. |
 | 5. No filled URLs | No template file has a URL (`https://`) or an asset name (`-<hash>.tar.zst`), so the bundle hash does not depend on the hashes of the other bundles. |
 
 The app is the template with each placeholder replaced, and nothing else.
+
+The template `web-ssr` (`boink new --ssr`) is in no platform bundle: it needs `server.roc` and `Build.roc` too.
 
 `boink new` is the reference consumer. It embeds `templates/new/` at build time, downloads `urls.txt` (or `manifest-macos.json`) of its own version from the release, and fills the placeholders.
 
