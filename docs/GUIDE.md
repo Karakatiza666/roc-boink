@@ -10,6 +10,7 @@ The features of Boink beyond the first app, one section each: shared state, task
 - [Shared state](#shared-state)
 - [Tasks](#tasks)
 - [Effects: `<boink:effect>`](#effects-boinkeffect)
+- [JS effects](#js-effects)
 - [GPU compute and workers](#gpu-compute-and-workers)
 - [Games with rocconstein](#games-with-rocconstein)
 - [HTTP](#http)
@@ -273,6 +274,7 @@ Use an effect only when nothing else fits:
 | A timer, a window event | `<boink:every>`, `<boink:window>` |
 | The window title | `<boink:title>` |
 | `<meta>` and `<link>` of a rendered page | `<boink:head>` |
+| A third-party JS SDK or library | [A JS effect module](#js-effects) |
 | A socket, a stream, a loop, a system outside the model | `<boink:effect run>` |
 | Tell the outside about a change (focus, port, analytics) | `<boink:effect do>` |
 
@@ -423,6 +425,10 @@ A bind and a prop can be one place in the parent (`bind:result={x} query={x}`). 
 | Recursive part | No effect in the body of a recursive part. Put it in a component that the part uses |
 | The value of a `run` | It is the value at the start of the task. A later write starts a new task, or read it through a writer |
 | Removing its own block | An effect in `{#if phase == Checking}` that writes `phase` removes itself: that write lands, and the task is canceled there. Make such a write the last step |
+
+## JS effects
+
+A JS effect is a Roc module that declares typed endpoints (`Js.call("Pdf.text")`, `Js.events`), and a `.js` file with the same name beside it that implements them. Roc asks, and the JS answers with a typed value or a typed error. It runs on the web only: a build for another platform of an app that imports such a module stops with `JS EFFECT PLATFORM`. Use the built-in form for HTTP, storage, timers, the clipboard and media. The page [JavaScript effects](../site/content/web/javascript-effects.md) has the API, the types, the build check and the tests.
 
 ## GPU compute and workers
 

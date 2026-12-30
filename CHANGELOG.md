@@ -23,6 +23,11 @@
 
 - A function component takes handlers: `on<name>={|v| ...}` or `{|v, ctx| ...}` runs when the file calls `send({ name: v })`. A name has a bind or a handler, not both (`COMPONENT EVENT`). Before, `on<event>` on a function component was an error. [JavaScript components](site/content/web/javascript-components.md#events-of-a-function-component).
 
+### JS effects: build check and site
+
+- `boink check` and `boink build` check each `Js.call` and `Js.events` against the `.js` or `.ts` file beside the Roc module: `JS EFFECT NAME`, `FILE`, `EXPORT`, and the warnings `DEFAULT` and `BUILTIN` (`// boink-allow:`). [JavaScript effects](site/content/web/javascript-effects.md#the-build-check).
+- A web site has the effect files in `_boink/fx/` and the boot option `fx` when the app calls one.
+- A build or check for Blitz, DVUI, macOS, Android or iOS of an app that imports an effect module fails with `JS EFFECT PLATFORM`.
 ### Core API: grants
 
 - New core `Grant` and an optional `grants` field in `App`: the services that an app may use (`Grant.http`, `files`, `paths`, `clipboard`, `notifications`, `open_urls`, `open_files`, `processes`, `tcp`, `sqlite`, `env`, `print`, `microphone`, `camera`, `js`). `Grant.check` finds a list that is not valid, and `Grant.guard` limits a host call to the list: a call without its grant answers `not granted: Grant.NAME`. An app without `grants` can do everything, as before. [Grants](site/content/boink/grants.md).

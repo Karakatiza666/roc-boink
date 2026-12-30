@@ -92,6 +92,27 @@ The error of a call is `[Canceled, Failed(e), JsErr(Js.Problem)]`. `Failed(e)` i
 
 `Io.restrict` lets JS effects through only when all six groups of `Io.Allow` are true, because JavaScript can do anything.
 
+## The build check
+
+`boink check` and `boink build` read each `Js.call` and `Js.events` in the `.roc` files and `<script>` blocks of the app. The JavaScript of a module `Pdf` is `Pdf.js` or `Pdf.ts` beside the Roc file that declares the endpoint. Each endpoint is a named export of that file: `export function text`, `export async function text`, `export const text` or `export { a as text }`.
+
+| Message | Cause |
+|---|---|
+| `JS EFFECT NAME` | The name is not a literal `"Module.export"`, or one module name has two files |
+| `JS EFFECT FILE` | There is no `Pdf.js` or `Pdf.ts` beside the Roc file |
+| `JS EFFECT EXPORT` | The file has no export of that name. The message lists the exports |
+| `JS EFFECT DEFAULT` (warning) | The file has a default export. It is not used |
+| `JS EFFECT BUILTIN` (warning) | The file uses a browser API that core has, such as `fetch` or `localStorage`. The message names the core form |
+| `JS EFFECT PLATFORM` | A build or check for Blitz, DVUI, macOS, Android or iOS, and the app imports a module that declares an effect. The message names the chain of imports |
+
+If an SDK needs a browser API, write the name after `boink-allow:` on the line:
+
+```js
+const res = await fetch(url, { signal: fx.signal }); // boink-allow: fetch
+```
+
+`boink build` puts the files of the effect modules in `_boink/fx/` when the app calls one. They load at their first call. They can import npm packages and share code with [JavaScript components](/docs/web/javascript-components). An app of one file (`Web.single`) cannot have JS effects.
+
 ## Test without JavaScript
 
 `Js.faked(io, fakes)` gives an `Io` whose JS calls answer from a list. `Js.faked_await(aw, fakes)` does the same for `TestHost.run_task!` and `settle!`. An endpoint with no fake gives `Missing`.
