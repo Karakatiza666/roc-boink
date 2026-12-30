@@ -275,8 +275,8 @@ export fn realloc_counts() u32 {
             const r = alloc.rocAlloc(64, alignment);
             if (r == 0) return 3;
             var got: u32 = 0;
-            for (0..9) |k| if (alloc.isDataStart(alloc.spanOf(r), r + 4 * k)) {
-                got |= @as(u32, 1) << @intCast(k);
+            for (0..9) |word| if (alloc.isDataStart(alloc.spanOf(r), r + 4 * word)) {
+                got |= @as(u32, 1) << @intCast(word);
             };
             alloc.hostDealloc(r);
             if (got != want) return 11;
