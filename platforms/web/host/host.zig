@@ -788,7 +788,7 @@ fn gameCall(p: usize) callconv(.c) usize {
     if (counted and drew) STATS.refreshed();
     const told = counted and E.REPORT.items.len > 0;
     GAME_EPOCH = E.EPOCH;
-    GAME_OUT = .{ @intCast(@intFromPtr(c.ptr)), @intCast(c.len), @intFromBool(r.out.run == .@"continue"), @intFromBool(r.out.on_arrival), @intFromBool(drew or told) };
+    GAME_OUT = .{ @intCast(@intFromPtr(c.ptr)), @intCast(c.len), @intFromBool(r.out.run != .idle), @intFromBool(r.out.on_arrival), @intFromBool(drew or told) };
     return @intFromPtr(&GAME_OUT);
 }
 

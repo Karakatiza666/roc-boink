@@ -741,10 +741,10 @@ export fn boink_engine_frame_label(label: [*]const u8, len: usize) void {
 }
 
 /// After a turn: 1 when the view refreshed (ops in the buffer) or a check found a stale hole.
-export fn boink_engine_frame_write(changed: u64, now_ns: u64, every_ns: u64, idle: bool) bool {
+export fn boink_engine_frame_write(changed: u64, now_ns: u64, every_ns: u64, at_once: bool) bool {
     enter("boink_engine_frame_write");
     defer leave();
-    return E.frameTurn(changed, now_ns, every_ns, idle);
+    return E.frameTurn(changed, now_ns, every_ns, at_once);
 }
 
 /// The view is behind the writes of the frames (no render law until the next refresh).

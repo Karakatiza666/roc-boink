@@ -670,6 +670,7 @@ if [ $mutant = 1 ]; then
 	if [ "$host" = dvui ]; then
 		kill_host_mutant tests/spec/specs/frame_write.scm dvui-frame-no-refresh "no labeled refresh after a turn" '^fail [0-9]* advance ' "at the first turn" || exit 1
 		kill_host_mutant tests/spec/specs/frame_tell.scm dvui-tell-dropped "a text of the page that the frame loop does not get" '^fail [0-9]* expect-text' "at the first text" || exit 1
+		kill_host_mutant tests/spec/specs/frame_wake.scm dvui-wake-late "a \`Wake\` that waits for the next refresh" '^fail [0-9]* expect-text css "#heard"' "at the text of the task" || exit 1
 	fi
 	# The state lists and the counters of a turn and of a service step (perf-010 T4 to T6): a step
 	# that keeps a second holder of its list copies the list at each turn or message.
@@ -849,6 +850,7 @@ if [ $mutant = 1 ]; then
 		kill_host_mutant tests/spec/specs/frame_write.scm game-no-refresh "no labeled refresh after a turn" '^fail [0-9]* advance ' "at the first turn" || exit 1
 		kill_host_mutant tests/blitz/specs/frame_size.scm game-size-ignored "a new size leaves the frame loop idle" '^fail [0-9]* expect-text' "at the new size" || exit 1
 		kill_host_mutant tests/spec/specs/frame_tell.scm tell-dropped "a text of the page that the frame loop does not get" '^fail [0-9]* expect-text' "at the first text" || exit 1
+		kill_host_mutant tests/spec/specs/frame_wake.scm game-wake-late "a \`Wake\` that waits for the next refresh" '^fail [0-9]* expect-text css "#heard"' "at the text of the task" || exit 1
 		# The services (jobs/services.rs, game.rs): the Blitz twins of the DVUI mutants above.
 		f=tests/spec/specs/service_frame.scm
 		kill_host_mutant $f service-no-post "the posts of a frame not sent" '^fail [0-9]* expect-text' "at the first answer" || exit 1

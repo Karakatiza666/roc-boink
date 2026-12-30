@@ -308,7 +308,7 @@ fn call(raw: @typeInfo(@TypeOf(abi.roc_frame)).@"fn".param_types[1].?, turn: Giv
     const idle = r.out.run == .idle;
     m.done(idle, r.out.on_arrival);
     // The ops of the refresh are in the batch of this entry, which the host applies.
-    _ = A.E.frameTurn(r.out.changed, turn.now_ns, ui_every_ns, idle);
+    _ = A.E.frameTurn(r.out.changed, turn.now_ns, ui_every_ns, r.out.run != .@"continue");
 }
 
 const no_gpu = "frame: core GpuDevice is not in this app (libboink_gpu), so no command list runs";
