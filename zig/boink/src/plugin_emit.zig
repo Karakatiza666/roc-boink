@@ -25,6 +25,7 @@ const plugin_diagm = @import("plugin_diag.zig");
 const plugin_pathm = @import("plugin_path.zig");
 const pluginm = @import("plugin.zig");
 const runnerm = @import("runner.zig");
+const sortm = @import("sort.zig");
 
 /// The record of the files of `assets/`. It is not in `plugins/`, where each directory has the
 /// name of a plugin. The cleanup of the copy (main.zig) leaves it.
@@ -682,18 +683,10 @@ fn split(a: std.mem.Allocator, s: pluginm.Sources, files: []const Source) ![]con
     }
     const out = try a.alloc(Batch, by.count());
     for (by.keys(), by.values(), out) |name, list, *batch| {
-        std.mem.sort(Source, list.items, {}, struct {
-            fn less(_: void, x: Source, y: Source) bool {
-                return std.mem.lessThan(u8, x.path, y.path);
-            }
-        }.less);
+        sortm.unique(Source, "path", list.items);
         batch.* = .{ .name = name, .files = list.items };
     }
-    std.mem.sort(Batch, out, {}, struct {
-        fn less(_: void, x: Batch, y: Batch) bool {
-            return std.mem.lessThan(u8, x.name, y.name);
-        }
-    }.less);
+    sortm.unique(Batch, "name", out);
     return out;
 }
 

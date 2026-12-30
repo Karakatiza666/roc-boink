@@ -1591,7 +1591,7 @@ pub fn summary(a: Allocator, app: App, r: Result, gzip: usize) E![]const u8 {
         if (f.in_text > 4096) try big.append(a, @intCast(i));
     }
     try o.print(a, "wasm: {d} kB gzip; {d} kB of {d} kB of text is in it\n", .{ kB(gzip), kB(in), kB(all) });
-    std.mem.sort(u32, big.items, r, struct {
+    std.sort.insertion(u32, big.items, r, struct {
         fn lt(res: Result, x: u32, y: u32) bool {
             return res.files[x].in_text > res.files[y].in_text;
         }

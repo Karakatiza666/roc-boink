@@ -11798,7 +11798,7 @@ pub const Gen = struct {
         for (g.load_rows) |x| try rows.append(g.a, .{ .pos = x.pos, .kind = x.kind, .what = x.what, .deps = 0, .text = x.text });
         // PU1 (docs/SCRIPT_MODULE_DESIGN.md 3.1): a known name of the `<script>` is public.
         for (g.priv_defs, g.moved) |d, m| if (m) try rows.append(g.a, .{ .pos = d.head, .kind = "public", .what = d.name, .deps = 0, .text = try g.print("known: {s}", .{g.role.label()}) });
-        std.mem.sort(Row, rows.items, {}, struct {
+        std.sort.insertion(Row, rows.items, {}, struct {
             fn lt(_: void, x: Row, y: Row) bool {
                 return x.pos < y.pos;
             }

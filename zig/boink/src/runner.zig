@@ -1080,7 +1080,7 @@ pub fn pinSites(a: std.mem.Allocator, src: []const u8) ![]const PinSite {
         try out.append(a, .{ .path = body[path[0]..path[1]], .sha_start = at + sha[0], .sha_end = at + sha[1] });
     }
     try toolSites(a, src, &out);
-    std.mem.sort(PinSite, out.items, {}, struct {
+    std.sort.insertion(PinSite, out.items, {}, struct {
         fn less(_: void, x: PinSite, y: PinSite) bool {
             return x.sha_start < y.sha_start;
         }
