@@ -621,15 +621,13 @@ fn readOsMotion() void {
 }
 
 /// Widgets 3: the app is about to end (`reason`: `system`, `window`): every `on_quit`
-/// runs once. Its write is applied, and a task that it starts runs up to its first wait, so that
-/// `ctx.store!` keeps its value; then the exit cancels it as any.
+/// runs once. Its write is applied; a task that it starts takes its first step in `tasks.shutdown`.
 fn quitSubs(reason: []const u8) void {
     if (st.quit_sent) return;
     st.quit_sent = true;
     if (widgets3.quitSubs(&st.walker, reason) == 0) return;
     if (st.walker.dispatchQueued(E) > 0) {
         tasks.afterHandlers();
-        tasks.realTurn(0);
         takeChecks();
     }
     if (st.input) |in| in.collect();
