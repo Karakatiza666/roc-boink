@@ -3707,7 +3707,7 @@ An output path outside the app directory, the app directory itself, or inside `.
 
 ### The server and the apps of a project
 
-`Build.roc` can name a server program of the app (`server`, the module `plugin.Server`) and the app files of a project of many apps (`apps`). `boink dev` builds and runs the server ([Run a full-stack app in dev mode](#run-a-full-stack-app-in-dev-mode)). No command builds the apps as one site yet.
+`Build.roc` can name a server program of the app (`server`, the module `plugin.Server`) and the app files of a project of many apps (`apps`). `boink dev` builds and runs the server ([Run a full-stack app in dev mode](#run-a-full-stack-app-in-dev-mode)), and `boink build` and `boink check` build and check it ([The site of a web build](#the-site-of-a-web-build)). No command builds the apps as one site yet.
 
 ```roc
 build : Build
@@ -3729,7 +3729,18 @@ Each entry of `apps` is a Roc app file inside the directory of `Build.roc`, not 
 
 ### The site of a web build
 
-`boink build app.roc` of a web app (without `--output`) builds the wasm (`--target=wasm32`, `--wasm-stack-size=1048576` and `--opt=size` unless you give them) and writes a site into the directory of `Web.site`, with one summary line (`site: dist/ (index.html, 3 static pages, 404.html)`). Any static host serves it. The table is a build without export; what `.export` changes: [Static export](#static-export).
+`boink build app.roc` of a web app (without `--output`) builds the wasm (`--target=wasm32`, `--wasm-stack-size=1048576` and `--opt=size` unless you give them) and writes a site into the directory of `Web.site`, with one summary line (`site: dist/ (index.html, 3 static pages, 404.html)`). Any static host serves it.
+
+When `Build.roc` names a `server` ([The server and the apps of a project](#the-server-and-the-apps-of-a-project)):
+
+| Command | What it does with the server |
+|---|---|
+| `boink build` that writes a site | After the site, builds the server with `boink build` into the file of `.output` and adds the line `server: build/server (server.roc)` |
+| `boink check` | After the check of the app, checks the server file too |
+
+The server build has `--opt=speed`. Each `--server-opt=<roc option>` goes to the server build only, for example `--server-opt=--target=x64musl`, or `--server-opt=--opt=size` to replace `--opt=speed`. Of the other options, the server takes `--roc=`, `--no-cache` and `-j`. With `--output`, `boink build` writes only the program of the app, not the server.
+
+The table is a build without export; what `.export` changes: [Static export](#static-export).
 
 | File | What it is |
 |---|---|

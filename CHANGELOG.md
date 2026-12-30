@@ -13,6 +13,7 @@
 - `MacBundle.sandbox([...])` in `Build.roc`: `boink bundle` signs the `.app` with the entitlements of the list, and the app stops at its start when its signature lost the sandbox. [Bundle](site/content/macos/bundle.md#app-sandbox).
 ### Added
 
+- `boink build` of a web app whose `Build.roc` has `server` writes the server program at `.output` after the site, with `--opt=speed` or the `--server-opt=` options. `boink check` checks the server file too. [GUIDE](docs/GUIDE.md#the-site-of-a-web-build).
 - `boink dev` runs the app's own server: the `server` of `Build.roc`. boink builds it, starts it on a free port with `HOST`, `PORT`, `BOINK_WWW`, `BOINK_DEV` and the `.env` pairs, waits until it accepts connections and sends requests to it. A change builds the server again and starts it; its output comes with the prefix `server:`. Markup swap and model keep stay. [GUIDE](docs/GUIDE.md#run-a-full-stack-app-in-dev-mode).
 
 ### Core API: clipboard, camera and microphone, random bytes, digests

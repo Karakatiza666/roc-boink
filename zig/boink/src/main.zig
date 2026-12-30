@@ -55,6 +55,8 @@ const pluginm = @import("plugin.zig");
 const plugin_pathm = @import("plugin_path.zig");
 const foldersm = @import("folders.zig");
 const runnerm = @import("runner.zig");
+const projectm = @import("project.zig");
+const appserverm = @import("appserver.zig");
 const stagem = @import("stage.zig");
 const routesm = @import("routes.zig");
 const staticm = @import("static.zig");
@@ -82,7 +84,7 @@ pub const parse = @import("parse.zig");
 
 const usage =
     "usage: " ++ @import("new.zig").usage_line ++ "\n" ++
-    \\       boink check|build|test|run [--roc=<roc>] [--target=<target>] [--locked] [roc options] [app.roc] [app args]
+    \\       boink check|build|test|run [--roc=<roc>] [--target=<target>] [--locked] [--server-opt=<roc option>] [roc options] [app.roc] [app args]
     \\       (check, build, test, run, dev and site: without app.roc in the arguments, app.roc of the working directory)
     \\       (--locked: the lock file of the npm packages of Build.roc must fit, for CI)
     \\       boink test [--host=native] [--spec=GLOB] [--no-specs] [--specs-only] [--bless] [roc options] [app.roc]
@@ -131,6 +133,11 @@ const Ctx = struct {
     web: pluginm.Web = .{},
     /// `Build.roc` has the field `npm`: boink installs the packages of the app.
     build_npm: bool = false,
+    /// The `server` of the app's `Build.roc`: `boink build` and `boink check` build and check
+    /// its program too.
+    server: ?projectm.Server = null,
+    /// `boink build --server-opt=<roc option>`: the options of the server build.
+    server_opts: []const []const u8 = &.{},
     /// `--verify-plugins`: each transform runs twice, with no cache, and the outputs must be
     /// the same (design 6).
     verify_plugins: bool = false,
@@ -559,6 +566,7 @@ fn setBuild(ctx: *Ctx, loaded: runnerm.Loaded) void {
     ctx.web_known = true;
     if (loaded.web.exports) ctx.exports = true;
     ctx.build_npm = loaded.npm != null;
+    ctx.server = loaded.server;
 }
 
 /// The app being checked, for NEAR NAME (near.zig `belongs`): none when its file is a package.
@@ -1532,12 +1540,24 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, all_args: []const [:0]const u8) !u8 {
     // `--url-scheme=NAME` (RT13) is boink's: roc never sees it; the registration file follows
     // a build that made the executable.
     var scheme: ?[]const u8 = null;
+    var server_opts: std.ArrayList([]const u8) = .empty;
     var kept: std.ArrayList([:0]const u8) = .empty;
     for (all_args) |x| {
         if (std.mem.startsWith(u8, x, "--url-scheme=")) {
             scheme = x["--url-scheme=".len..];
+        } else if (std.mem.startsWith(u8, x, "--server-opt=")) {
+            try server_opts.append(ctx.a, x["--server-opt=".len..]);
         } else try kept.append(ctx.a, x);
     }
+    if (server_opts.items.len > 0 and !std.mem.eql(u8, sub, "build")) {
+        try ctx.err.print(ctx.a, "boink: --server-opt is an option of boink build (the build of the app's server)\n", .{});
+        return 2;
+    }
+    for (server_opts.items) |o| if (!std.mem.startsWith(u8, o, "-")) {
+        try ctx.err.print(ctx.a, "boink: --server-opt={s}: give a roc option, such as --server-opt=--opt=size\n", .{o});
+        return 2;
+    };
+    ctx.server_opts = server_opts.items;
     if (scheme != null and !std.mem.eql(u8, sub, "build")) {
         try ctx.err.print(ctx.a, "boink: --url-scheme is an option of boink build (the registration of the app's executable)\n", .{});
         return 2;
@@ -1670,6 +1690,7 @@ fn writeUrlScheme(ctx: *Ctx, code: u8, args: []const [:0]const u8, app_path: []c
 }
 
 fn rocCmdBuild(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
+    if (std.mem.eql(u8, sub, "check")) return checkServer(ctx, args, try rocCmdRun(ctx, sub, args));
     if (!std.mem.eql(u8, sub, "build")) return rocCmdRun(ctx, sub, args);
     const plan = try sitePlan(ctx, args) orelse {
         if (try dvuiGpu(ctx, args)) |code| return code;
@@ -1693,7 +1714,56 @@ fn rocCmdBuild(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     }
     // `boink dev` writes the pages next (`boink site --dev`).
     if (plan.dev) return if (ctx.exporting == null or try endExport(ctx, true) != null) code else 1;
-    return try writeSite(ctx, plan, code);
+    return buildServer(ctx, plan, try writeSite(ctx, plan, code));
+}
+
+/// `boink check` of an app whose `Build.roc` has `server`: the server file too, after a check of the
+/// app with no error. `code`: the app's exit.
+fn checkServer(ctx: *Ctx, args: []const [:0]const u8, code: u8) !u8 {
+    const server = ctx.server orelse return code;
+    if (code != 0 and code != 2) return code;
+    const app = appOf(args);
+    const file = try std.fs.path.join(ctx.a, &.{ std.fs.path.dirname(app) orelse ".", server.file });
+    // The server file has the same `Build.roc` beside it: its own check ends here.
+    const here = try std.process.currentPathAlloc(ctx.io, ctx.a);
+    if (std.mem.eql(u8, try std.fs.path.resolve(ctx.a, &.{ here, app }), try std.fs.path.resolve(ctx.a, &.{ here, file }))) return code;
+    const server_code = try serverCommand(ctx, "check", args, &.{file});
+    return if (server_code != 0) server_code else code;
+}
+
+/// `boink build` of a web app whose `Build.roc` has `server`, after its site: the server program at
+/// `.output`, with `--opt=speed` unless a `--server-opt=` names another, and one line of the
+/// summary. `code`: the site's exit.
+fn buildServer(ctx: *Ctx, plan: SitePlan, code: u8) !u8 {
+    const server = ctx.server orelse return code;
+    if (code != 0 and code != 2) return code;
+    const output = try std.fs.path.join(ctx.a, &.{ plan.app_dir, server.output });
+    try Io.Dir.cwd().createDirPath(ctx.io, std.fs.path.dirname(output) orelse ".");
+    var argv: std.ArrayList([]const u8) = .empty;
+    for (ctx.server_opts) |o| {
+        if (std.mem.startsWith(u8, o, "--opt")) break;
+    } else try argv.append(ctx.a, "--opt=speed");
+    try argv.appendSlice(ctx.a, ctx.server_opts);
+    try argv.append(ctx.a, try std.fmt.allocPrint(ctx.a, "--output={s}", .{output}));
+    try argv.append(ctx.a, try std.fs.path.join(ctx.a, &.{ plan.app_dir, server.file }));
+    const server_code = try serverCommand(ctx, "build", plan.args, argv.items);
+    if (server_code != 0 and server_code != 2) return server_code;
+    try Io.File.stdout().writeStreamingAll(ctx.io, try std.fmt.allocPrint(ctx.a, "server: {s} ({s})\n", .{ if (std.mem.startsWith(u8, output, "./")) output[2..] else output, server.file }));
+    return if (server_code != 0) server_code else code;
+}
+
+/// `boink SUB` of the server file as a process of its own, with the terminal: the options of the
+/// app's command `args` that a server takes (appserver.zig `buildOptions`), then `rest`.
+fn serverCommand(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8, rest: []const []const u8) !u8 {
+    const pass = try ctx.a.alloc([]const u8, args.len);
+    for (args, pass) |x, *p| p.* = x;
+    var argv: std.ArrayList([]const u8) = .empty;
+    try argv.appendSlice(ctx.a, &.{ try std.process.executablePathAlloc(ctx.io, ctx.a), sub });
+    try argv.appendSlice(ctx.a, try appserverm.buildOptions(ctx.a, pass));
+    try argv.appendSlice(ctx.a, rest);
+    // The child stages an app of the same directory.
+    try releaseStageLocks(ctx.io);
+    return spawnInherit(ctx, argv.items);
 }
 
 /// `boink build` of a DVUI window app: on the GPU platform when the program uses core
