@@ -1,5 +1,9 @@
 ## Unreleased
 
+### macOS: system accessibility settings
+
+- `<boink:media>` has four new features on macOS: `prefers-reduced-motion`, `prefers-contrast`, `prefers-reduced-transparency` and `inverted-colors`. Each reports at once when the user changes it in System Settings. The web schema has `inverted-colors` too. Spec step `host-event "media" "prefers-contrast more"`. Example: `examples/macos/appearance`. [Media](site/content/boink/boink-media.md).
+
 ### macOS: drag a file out
 
 - New `<drag-source file={handle}>`: the user drags the file of a handle (picked, or made by `Files.make!`) to Finder or another app. `ondragged` runs when the drop ended in another place. It needs `Grant.files`. Spec step `host-event "drag-out"`. Example: `examples/macos/file_inspector`. [Files](site/content/boink/files.md).

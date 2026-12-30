@@ -522,7 +522,8 @@ extension StepRun {
         host.desktopDone(heldQuestions.removeFirst(), data == "granted" ? 200 : 5, "")
     }
 
-    /// `host-event "media" "FEATURE VALUE"`: a change of a system setting.
+    /// `host-event "media" "FEATURE VALUE"`: a change of a system setting. The accessibility
+    /// features take their keyword from the host's override (Host.mediaWord), as on the Linux host.
     func mediaEvent(_ data: String) throws {
         probe.reset()
         switch data {
@@ -532,6 +533,13 @@ extension StepRun {
         case "prefers-reduced-motion reduce", "prefers-reduced-motion no-preference":
             host.anim.reduceOverride = data.hasSuffix(" reduce")
             host.anim.reduceChanged()
+            host.drain()
+        case "prefers-contrast more", "prefers-contrast no-preference",
+             "prefers-reduced-transparency reduce", "prefers-reduced-transparency no-preference",
+             "inverted-colors inverted", "inverted-colors none":
+            let parts = data.split(separator: " ", maxSplits: 1).map(String.init)
+            host.mediaOverride[parts[0]] = parts[1]
+            host.drain()
         default:
             throw fail("the test host has no media setting \"\(data)\"")
         }

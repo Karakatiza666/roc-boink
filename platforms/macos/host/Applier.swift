@@ -577,9 +577,13 @@ extension Host {
     /// an `every` source runs on the fake clock, on `advance` (the Linux test host's rule).
     private func subscribe(_ block: UInt64, _ index: UInt32, _ kind: String, _ arg: String) {
         if kind == "media" {
-            // `FEATURE\nVALUE...`: the only feature is `prefers-color-scheme` (the schema checks).
-            guard arg.split(separator: "\n").first == "prefers-color-scheme" else { fatal("media: the feature of \(arg) is not one this host knows") }
-            media[Host.sourceKey(block, index)] = ""
+            // `FEATURE\nVALUE...`: the schema checks the feature (prefers-color-scheme, or one of the
+            // accessibility features of Host.mediaWord).
+            let feature = String(arg.split(separator: "\n", maxSplits: 1).first ?? "")
+            guard ["prefers-color-scheme", "prefers-reduced-motion", "prefers-contrast", "prefers-reduced-transparency", "inverted-colors"].contains(feature) else {
+                fatal("media: the feature of \(arg) is not one this host knows")
+            }
+            media[Host.sourceKey(block, index)] = Host.MediaSub(feature: feature, told: "")
             #if BOINK_TEST
             fakeClock?.subs += 1
             #endif
