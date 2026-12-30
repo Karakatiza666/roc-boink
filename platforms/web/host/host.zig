@@ -1284,8 +1284,8 @@ fn noWait(kind: u32) bool {
     const k = kind -% 100;
     if (k < 64) return NO_WAIT >> @intCast(k) & 1 != 0;
     // GPU free 127, Worker submit 140, cancel 142 and service close 151 (docs/design/gpu-worker-design.md 6.5);
-    // JS handle free 231 and stream stop 234 (core `Js`).
-    if (k == 127 or k == 140 or k == 142 or k == 151 or k == 231 or k == 234) return true;
+    // announce 188 (core `Os.announce!`), JS handle free 231 and stream stop 234 (core `Js`).
+    if (k == 127 or k == 140 or k == 142 or k == 151 or k == 188 or k == 231 or k == 234) return true;
     return k < 96 and NO_WAIT_HI >> @intCast(k - 64) & 1 != 0;
 }
 

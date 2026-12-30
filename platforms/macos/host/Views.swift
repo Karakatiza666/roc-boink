@@ -404,6 +404,8 @@ extension Host {
         case "fill", "border", "radius", "color", "tint", "shadow", "material", "gradient": return true
         // A name or a tooltip is not drawn at all.
         case "aria-label", "tooltip": return true
+        // Read when the text changes (`announceIfLive`).
+        case "aria-live": return true
         // The invalid look is a border and a flag (FM11).
         case "invalid": return true
         // A drawing surface's scene and look redraw it alone (Drawing.swift).
@@ -1262,10 +1264,19 @@ extension Host {
             setTitleDisplay(button, owner.attrs["title-display"] ?? "visible")
         case let label as NSTextField where !label.isEditable:
             appkitCount("stringValue")
+            announceIfLive(label, owner)
             label.stringValue = owner.textContent
         default:
             break
         }
+    }
+
+    /// Announce the new text of a `<text aria-live>` before the label takes it. A label that is
+    /// not in a window yet is new: its first text is not a change, as for a web live region.
+    private func announceIfLive(_ label: NSTextField, _ n: Node) {
+        guard let mode = n.attrs["aria-live"], mode != "off", label.window != nil else { return }
+        let text = n.textContent
+        if !text.isEmpty && text != label.stringValue { announce(text, mode: mode) }
     }
 
     /// Make `stack`'s arranged views exactly its node's children's views,

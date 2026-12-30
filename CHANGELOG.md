@@ -1,5 +1,10 @@
 ## Unreleased
 
+### Announce to the screen reader on macOS and the web
+
+- `Os.announce!(io, text, Polite)` now says `text`: with VoiceOver on macOS, with a hidden live region on the web. Other platforms: no effect yet. [System calls](site/content/boink/system.md).
+- The macOS `<text>` element takes `aria-live` (`polite`, `assertive`, `off`), and `Mac.text` takes `Mac.aria_live`: VoiceOver says the new text when it changes. [Templates](site/content/macos/templates.md). Spec step `expect-host "announce polite \"TEXT\""`.
+
 ### macOS: form grid
 
 - New `<form-grid>` with `<form-row>` children: the rows of a form in an NSGridView, with the labels trailing and the fields leading. A `<form-row>` outside a `<form-grid>` is a boink error. [Templates](site/content/macos/templates.md).

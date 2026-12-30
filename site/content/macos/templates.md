@@ -153,6 +153,15 @@ A `stepper` has no text of its own, so put a `text` beside it and give it an `ar
 
 Each radio has a `value`, and `bind:group` writes the picked one, so `size` can be a tag union. Checkboxes with `bind:group` share a `List`: each box adds or drops its `value`, in the order of the boxes. An `aria-label` on a `vstack` or `hstack` names the group for VoiceOver.
 
+### Live text
+
+```boink
+<text aria-live="polite">{status}</text>
+<text aria-live="assertive">{problem}</text>
+```
+
+VoiceOver says the new text of a `text` with `aria-live` when the text changes. `polite` waits for the speech in progress, `assertive` interrupts it, and `off` (or no attribute) says nothing. As on the web, the first text of a new element is not a change, and an empty text says nothing. To say a text that no view shows, use [`Os.announce!`](/docs/boink/system).
+
 ### Search field and combo box
 
 ```boink
