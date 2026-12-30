@@ -16,6 +16,7 @@
 //! The output of a tool is in `.boink/plugin-ops/<key>`, which the copies of the app share. Its key
 //! has the `sha256` of the tool, the arguments and the input. For `pluginm.pack_tool` it has the version of
 //! the encoders in place of the `sha256`, so a change of `Build.roc` does not encode again.
+//! `boink-sound` is a program of its own, which sound_tool.zig finds or downloads.
 
 const std = @import("std");
 const Io = std.Io;

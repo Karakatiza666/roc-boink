@@ -1,5 +1,5 @@
 //! Finds `boink-sound`, the Opus encoder for the sounds of asset packs (hostlib/opus/main.zig). It is a program of its
-//! own, because it is as large as a third of boink and most apps have no sounds. boink runs only the file with the
+//! own, because it has about 1 MB and most apps have no sounds. boink runs only the file with the
 //! `sha256` in hostlib/opus/pins.zon: the one beside boink, the one in the cache, or a download into the cache from the
 //! release of this boink. A dev build runs the file beside it with any hash.
 const std = @import("std");
