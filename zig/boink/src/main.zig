@@ -89,6 +89,8 @@ const usage =
     \\       boink check|build|test|run [--roc=<roc>] [--target=<target>] [--locked] [--server-opt=<roc option>] [roc options] [app.roc] [app args]
     \\       (check, build, test, run, dev and site: without app.roc in the arguments, app.roc of the working directory)
     \\       (--locked: the lock file of the npm packages of Build.roc must fit, for CI)
+    \\       boink check|build [--roc=<roc>] [roc options] [Build.roc]
+    \\       (a project: Build.roc with `apps`, in the arguments or the working directory: each app, then one site)
     \\       boink test [--host=native|web|blitz|dvui|macos|android] [--spec=GLOB] [--no-specs] [--specs-only] [--bless] [--flavor=check|release] [roc options] [app.roc]
     \\       (the app's expects and the server file of Build.roc, then each specs/*.scm of the app directory on the host; --bless writes NAME.verdict)
     \\       boink test --host=web --install-browser   (the browser of the web specs into boink's cache)
@@ -141,6 +143,9 @@ const Ctx = struct {
     server: ?projectm.Server = null,
     /// `boink build --server-opt=<roc option>`: the options of the server build.
     server_opts: []const []const u8 = &.{},
+    /// The build of one app of a project (`projectCmd`): its site goes here, not to its own `Web`
+    /// directory, and the project builds the server.
+    project: ?*ProjectBuild = null,
     /// `--verify-plugins`: each transform runs twice, with no cache, and the outputs must be
     /// the same (design 6).
     verify_plugins: bool = false,
@@ -1583,6 +1588,17 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, all_args: []const [:0]const u8) !u8 {
         try ctx.err.print(ctx.a, "boink: --url-scheme={s}: {s}\n", .{ s, why });
         return 2;
     };
+    if (std.mem.eql(u8, sub, "build") or std.mem.eql(u8, sub, "check")) {
+        if (try app_pathm.project(ctx.a, ctx.io, Io.Dir.cwd(), sub, appArg(kept.items))) |found| {
+            if (scheme != null) {
+                try ctx.err.print(ctx.a, "boink: --url-scheme is an option of the build of one desktop app, not of a project\n", .{});
+                return 2;
+            }
+            try ctx.err.appendSlice(ctx.a, found.line);
+            flushErr(ctx);
+            return projectCmd(ctx, sub, found.path, kept.items);
+        }
+    }
     const args = try withApp(ctx, sub, kept.items) orelse return 2;
     const url_scheme = scheme orelse return rocCmdBuild(ctx, sub, args);
     const app_path = appOf(args);
@@ -1772,9 +1788,156 @@ fn rocCmdBuild(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     return buildServer(ctx, plan, try writeSite(ctx, plan, code));
 }
 
+/// The apps of a project that `boink build` built, and the path in `apps` of the one that builds.
+const ProjectBuild = struct {
+    apps: std.ArrayList(sitem.ProjectApp) = .empty,
+    current: []const u8 = "",
+};
+
+/// `boink build` and `boink check` of a project (web-tooling 3.4.2): the `Build.roc` at `build_path`
+/// names `apps`. Each app builds (or checks) in list order, one at a time, as `boink build <app>` would,
+/// with the roc options of `args`. `build` then writes their sites as one, each under its base (site.zig
+/// `mergeProject`), into the project's `Web` directory, and builds the project's server. `check` checks
+/// the server.
+fn projectCmd(ctx: *Ctx, sub: []const u8, build_path: []const u8, args: []const [:0]const u8) !u8 {
+    const dir = std.fs.path.dirname(build_path) orelse ".";
+    // The options of each app: all of the arguments but the project file.
+    var opts: std.ArrayList([:0]const u8) = .empty;
+    var roc: []const u8 = ctx.env.get("ROC") orelse "roc";
+    for (args) |x| {
+        if (std.mem.eql(u8, x, build_path)) continue;
+        if (std.mem.startsWith(u8, x, "--roc=")) roc = x["--roc=".len..];
+        const site_option = std.mem.startsWith(u8, x, "--output") or std.mem.eql(u8, x, "-o") or std.mem.eql(u8, x, "--headless") or std.mem.eql(u8, x, "--export") or std.mem.eql(u8, x, "--dev-keep");
+        if (site_option) {
+            try ctx.err.print(ctx.a, "boink {s}: `{s}` is an option of one app; a project writes the site of all of its apps (GUIDE, Many apps in one project)\n", .{ sub, x });
+            return 2;
+        }
+        try opts.append(ctx.a, x);
+    }
+    const plan = try projectPlan(ctx, roc, build_path) orelse return 1;
+    flushErr(ctx);
+
+    var built: ProjectBuild = .{};
+    var worst: u8 = 0;
+    for (plan.apps) |app| {
+        // Each app has a context of its own, as a `boink build <app>` of its own has.
+        var app_ctx: Ctx = .{ .a = ctx.a, .io = ctx.io, .env = ctx.env, .target = ctx.target, .project = &built };
+        built.current = app.path;
+        var app_args: std.ArrayList([:0]const u8) = .empty;
+        try app_args.appendSlice(ctx.a, opts.items);
+        try app_args.append(ctx.a, try std.fmt.allocPrintSentinel(ctx.a, "{s}", .{try std.fs.path.join(ctx.a, &.{ dir, app.path })}, 0));
+        const code = try rocCmdBuild(&app_ctx, sub, app_args.items);
+        flushErr(&app_ctx);
+        try releaseStageLocks(ctx.io);
+        if (code != 0 and code != 2) return code;
+        worst = @max(worst, code);
+    }
+    if (std.mem.eql(u8, sub, "check")) {
+        const server = plan.server orelse return worst;
+        const code = try serverCommand(ctx, "check", opts.items, &.{try std.fs.path.join(ctx.a, &.{ dir, server.file })});
+        return if (code != 0) code else worst;
+    }
+
+    const made = try sitem.mergeProject(ctx.a, ctx.io, .{ .dir = dir, .site_path = plan.web.path, .apps = built.apps.items });
+    try ctx.err.appendSlice(ctx.a, made.messages);
+    if (made.errors > 0) return 1;
+    try writeOutput(ctx, dir, plan.web.path, project_name, made.files);
+    flushErr(ctx);
+    const hosts_dir = try sitem.hostsPath(ctx.a, dir, project_name);
+    try sitem.writeHosts(ctx.a, ctx.io, hosts_dir, made.hosts);
+    try Io.File.stdout().writeStreamingAll(ctx.io, try sitem.projectSummary(ctx.a, try std.fs.path.join(ctx.a, &.{ dir, plan.web.path }), hosts_dir, built.apps.items, made));
+    ctx.server = plan.server;
+    return buildServer(ctx, .{ .args = opts.items, .app = build_path, .app_dir = dir, .wasm = "", .check = false }, worst);
+}
+
+/// The directory `.boink/<name>/` of a project: its plugin runner, its site manifest and its host
+/// configs. An app of the project directory itself has the stem of its file, never this name.
+const project_name = "project";
+
+/// What the `Build.roc` of a project and those of its apps say, checked. Null after a message.
+const ProjectPlan = struct {
+    apps: []const projectm.App,
+    web: pluginm.Web,
+    server: ?projectm.Server,
+};
+
+/// The plan of the project of `build_path`: its `apps`, `web` and `server`, and of each app its base
+/// from its own `Build.roc`. Each app is a web app of `Web.site`, with no server of its own (PROJECT APP,
+/// PROJECT SERVER), on a base of its own (PROJECT BASE); no prefix of the server's `Paths` is one of
+/// boink's under a base (SERVER PATH).
+fn projectPlan(ctx: *Ctx, roc: []const u8, build_path: []const u8) !?ProjectPlan {
+    const dir = std.fs.path.dirname(build_path) orelse ".";
+    const src = Io.Dir.cwd().readFileAlloc(ctx.io, build_path, ctx.a, .limited(16 << 20)) catch {
+        try ctx.err.print(ctx.a, "boink: cannot read {s}\n", .{build_path});
+        return null;
+    };
+    const loaded = try runnerm.load(ctx.a, ctx.io, &ctx.err, .{
+        .roc = roc,
+        .app_dir = dir,
+        .name = project_name,
+        .schema = schemam.html.name,
+        .limits = pluginLimits(ctx),
+        .env = ctx.env,
+    }) orelse return null;
+    loaded.finish();
+    const apps_at = runnerm.fieldAt(src, "apps:");
+    var d: diagm.Diag = .{ .gpa = ctx.a, .file = build_path, .src = src };
+    if (loaded.apps.len == 0) {
+        try ctx.err.print(ctx.a, "boink: {s} names no apps: give `apps` a list of app files, or build one app\n", .{build_path});
+        return null;
+    }
+    const here = try std.process.currentPathAlloc(ctx.io, ctx.a);
+    const dir_abs = try std.fs.path.resolve(ctx.a, &.{ here, dir });
+    var apps: std.ArrayList(projectm.App) = .empty;
+    for (loaded.apps) |path| {
+        const file = try std.fs.path.join(ctx.a, &.{ dir, path });
+        const app_src = Io.Dir.cwd().readFileAlloc(ctx.io, file, ctx.a, .limited(64 << 20)) catch "";
+        if (!sitem.isWeb(app_src)) {
+            if (d.report(apps_at, "PROJECT APP", "The app `{s}` is not a web app. A project writes one site, so each of its apps is a web app.", .{path}) == error.OutOfMemory) return error.OutOfMemory;
+            try ctx.err.appendSlice(ctx.a, d.out.items);
+            return null;
+        }
+        const app_dir = std.fs.path.dirname(file) orelse ".";
+        // An app beside the project file has the project's `Build.roc` as its own.
+        const web, const has_server = if (std.mem.eql(u8, try std.fs.path.resolve(ctx.a, &.{ here, app_dir }), dir_abs)) .{ loaded.web, false } else blk: {
+            const own = try runnerm.load(ctx.a, ctx.io, &ctx.err, .{
+                .roc = roc,
+                .app_dir = app_dir,
+                .name = std.fs.path.stem(file),
+                .schema = schemam.html.name,
+                .limits = pluginLimits(ctx),
+                .env = ctx.env,
+            }) orelse return null;
+            own.finish();
+            break :blk .{ own.web, own.server != null };
+        };
+        if (web.shape == .single) {
+            if (d.report(apps_at, "PROJECT APP", "The app `{s}` is one file (`Web.single`). A project puts the site of each app under its base: give it `Web.site(...)`.", .{path}) == error.OutOfMemory) return error.OutOfMemory;
+            try ctx.err.appendSlice(ctx.a, d.out.items);
+            return null;
+        }
+        try apps.append(ctx.a, .{ .path = path, .base = web.base, .has_server = has_server });
+    }
+    if (try projectm.appsProblem(ctx.a, apps.items)) |p| {
+        if (d.report(apps_at, p.title, "{s}", .{p.text}) == error.OutOfMemory) return error.OutOfMemory;
+        try ctx.err.appendSlice(ctx.a, d.out.items);
+        return null;
+    }
+    if (loaded.server) |server| if (server.prefixes) |prefixes| for (prefixes) |prefix| for (apps.items) |app| {
+        if (try projectm.prefixProblem(ctx.a, prefix, app.base)) |msg| {
+            if (d.report(runnerm.fieldAt(src, "server:"), "SERVER PATH", "{s} (`{s}` is at `{s}`)", .{ msg, app.path, app.base }) == error.OutOfMemory) return error.OutOfMemory;
+            try ctx.err.appendSlice(ctx.a, d.out.items);
+            return null;
+        }
+    };
+    return .{ .apps = apps.items, .web = loaded.web, .server = loaded.server };
+}
+
 /// `boink check` of an app whose `Build.roc` has `server`: the server file too, after a check of the
 /// app with no error. `code`: the app's exit.
 fn checkServer(ctx: *Ctx, args: []const [:0]const u8, code: u8) !u8 {
+    // The server of a project is the project's (`projectCmd`).
+    if (ctx.project != null) return code;
     const server = ctx.server orelse return code;
     if (code != 0 and code != 2) return code;
     const app = appOf(args);
@@ -1790,6 +1953,7 @@ fn checkServer(ctx: *Ctx, args: []const [:0]const u8, code: u8) !u8 {
 /// `.output`, with `--opt=speed` unless a `--server-opt=` names another, and one line of the
 /// summary. `code`: the site's exit.
 fn buildServer(ctx: *Ctx, plan: SitePlan, code: u8) !u8 {
+    if (ctx.project != null) return code;
     const server = ctx.server orelse return code;
     if (code != 0 and code != 2) return code;
     const output = try std.fs.path.join(ctx.a, &.{ plan.app_dir, server.output });
@@ -2106,6 +2270,13 @@ fn writeSite(ctx: *Ctx, plan: SitePlan, code: u8) !u8 {
     const made = try sitem.make(ctx.a, ctx.io, input);
     try ctx.err.appendSlice(ctx.a, made.messages);
     if (made.errors > 0) return 1;
+    if (ctx.project) |p| {
+        // The project writes the sites of its apps as one.
+        try p.apps.append(ctx.a, .{ .path = p.current, .base = ctx.web.base, .made = made });
+        flushErr(ctx);
+        try Io.File.stdout().writeStreamingAll(ctx.io, try sitem.appLine(ctx.a, p.current, ctx.web.base, made));
+        return code;
+    }
     const out_dir = try std.fs.path.join(ctx.a, &.{ plan.app_dir, ctx.web.path });
     try writeOutput(ctx, plan.app_dir, ctx.web.path, name, made.files);
     flushErr(ctx);

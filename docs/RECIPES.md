@@ -26,7 +26,7 @@ All commands run from the repo root after `scripts/fetch-tools.sh` ([Setup](DEVE
 | [7. macOS](#7-macos) | a native window (AppKit) | none | macos, core, macos vocabulary |
 | [8. Tests: TestHost and specs](#8-tests-testhost-and-specs) | none (a model) | none, or a test server | core; the spec runners |
 
-Pages with their text in the HTML and no server: [A site on GitHub Pages](#a-site-on-github-pages). Hosting a server of recipe 2 or 3: [Hosting](#hosting). Putting a site on a static host: [Deploy a site](#deploy-a-site). One file: [One HTML file](#one-html-file). Using the release bundles instead of this checkout: [Outside this repo](#outside-this-repo).
+Pages with their text in the HTML and no server: [A site on GitHub Pages](#a-site-on-github-pages). Hosting a server of recipe 2 or 3: [Hosting](#hosting). Putting a site on a static host: [Deploy a site](#deploy-a-site). Many apps in one site (a shop at `/`, its admin at `/admin`): [A site of many apps](#a-site-of-many-apps). One file: [One HTML file](#one-html-file). Using the release bundles instead of this checkout: [Outside this repo](#outside-this-repo).
 
 ## 1. SPA on the web platform
 
@@ -1619,6 +1619,65 @@ CloudFront in front of the bucket can turn every 404 into `index.html` with stat
 | Hash URLs | `.urls(Hash)` writes no rewrite rule. `404.html`, `_headers` and `.nojekyll` are still written |
 | Your own rules | A file `www/_redirects` (also `_headers`, `.htaccess`, `staticwebapp.config.json`) is WEB CLASH, because one of the two rule sets would win silently. Put your rules in `www/hosts/<name>`: boink writes them before its own (the JSON is merged, your `routes` first). A root catch-all that is content (a CMS) is one such line: `/docs/*  /docs/  200` in `www/hosts/_redirects`. Any other file in `www/hosts/`, or a JSON that does not parse, is WEB HOSTS |
 | `file://` | A site does not run from a file: the browser blocks module scripts and `fetch` of `file:` URLs. Use [one HTML file](#one-html-file) |
+
+## A site of many apps
+
+A shop at `/` and its admin pages at `/admin`, as two bundles in one site and one deploy. They share components through a local package. The rules: [GUIDE, Many apps in one project](GUIDE.md#many-apps-in-one-project).
+
+### The files
+
+```
+project/
+  Build.roc           apps: ["shop/app.roc", "admin/app.roc"], web: Web.site("dist")
+  shared/main.roc     package [Card] { core: ..., html: ... }
+  shared/Card.boink
+  www/robots.txt
+  shop/app.roc        shared: "../shared/main.roc" in its header; base / (no Build.roc)
+  shop/routes/
+  admin/app.roc       shared: "../shared/main.roc" in its header
+  admin/Build.roc     Build.{ web: Web.site("dist").base("/admin") }
+  admin/routes/
+```
+
+```roc
+# project/Build.roc
+app [build] {
+	pf: platform "{{roc-boink-plugin}}",
+	plugin: "{{roc-boink-plugin-api}}",
+}
+
+import plugin.Build
+import plugin.Web
+
+build : Build
+build = Build.{
+	apps: ["shop/app.roc", "admin/app.roc"],
+	web: Web.site("dist"),
+}
+```
+
+### Build and deploy
+
+1. In `project/`, run `boink build`. Each app builds, then the site:
+
+```
+app: shop/app.roc at / (index.html, 1 static page, 404.html; 200 rewrites for posts/[id=U64])
+app: admin/app.roc at /admin (index.html, 404.html; 200 rewrites for users/[id=U64])
+site: dist/ (2 apps: / and /admin)
+hosts: dist/_redirects, dist/_headers, dist/staticwebapp.config.json, dist/.htaccess, dist/.nojekyll
+merge: .boink/project/hosts/{vercel.json,firebase.json,nginx.conf,Caddyfile} (see RECIPES "Deploy a site")
+```
+
+2. Deploy `dist/` at the domain root, as in [Deploy a site](#deploy-a-site). The host configs are at the root of `dist/` already, so there is no `move` note for `/admin`. For Vercel, Firebase, nginx or Caddy, merge the files of `.boink/project/hosts/`.
+3. Check the answers of each app: `/` and `/admin`, a URL with a parameter of each (`/posts/7`, `/admin/users/7`), and `/nope` and `/admin/nope` (404, with the 404 page of that app).
+
+| Check | Why |
+|---|---|
+| `/admin/users/7` gets the admin shell | The rules of `/admin` come before those of `/` |
+| `/admin/nope` gets `admin/404.html` on nginx and Caddy | Each app below `/` has a block with its own 404 page. Netlify, Cloudflare, Azure and Vercel answer `/404.html`, that of the app at `/` |
+| A change of `shared/Card.boink` | Run `boink build` again: each app that names the package builds again |
+
+An app builds alone too: `boink build admin/app.roc` writes `admin/dist/` with base `/admin`, for a deploy of the admin pages only.
 
 ## One HTML file
 

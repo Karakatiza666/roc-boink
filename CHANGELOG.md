@@ -7,6 +7,9 @@
 
 - `boink new <dir> --ssr` writes a server-rendered web app: `app.roc`, `server.roc` on basic-webserver (with `Ssr` of the `html` package), a `Build.roc` that names the server, `routes/` and a spec. `boink dev` runs client and server, and `boink build` writes `build/server`.
 - A release's `urls.txt` has two new rows, `basic-webserver` and `http`, for the header of `server.roc`.
+### Many apps in one project
+
+- `boink build` in a directory whose `Build.roc` has `apps` (or `boink build Build.roc`) builds each app in list order and writes one site: each app under its base, the project `www/` at the root, and one set of host configs (`_redirects`, `_headers`, `staticwebapp.config.json`, `.htaccess`, and `.boink/project/hosts/`) with the rules of the longer bases first. Then the project's server. `boink check` checks each app and the server. Errors PROJECT BASE, PROJECT APP, PROJECT SERVER. [Many apps in one project](docs/GUIDE.md#many-apps-in-one-project), [A site of many apps](docs/RECIPES.md#a-site-of-many-apps).
 
 ### Web: `onsize` and `onvisible` run
 

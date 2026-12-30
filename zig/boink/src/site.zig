@@ -480,6 +480,8 @@ pub const Made = struct {
     sitemap: bool = false,
     /// The files of npm packages, and those of `www/` that name one: `boink dev` serves them from here.
     npm: []const []const u8 = &.{},
+    /// What the host configs were made of: a project merges them (`mergeProject`).
+    host_input: hostsm.Input = .{},
 };
 
 const Maker = struct {
@@ -727,10 +729,11 @@ pub fn make(a: Allocator, io: Io, all: Input) !Made {
     try m.put(try std.fmt.allocPrint(a, "{s}/{s}", .{ boink_dir, wasm_name }), in.wasm, "");
     for (in.platform.addons, addon_files.items) |ad, name| try m.put(try std.fmt.allocPrint(a, "{s}/{s}", .{ boink_dir, name.text }), ad.text, "");
     var hosts_made: hostsm.Out = .{};
+    var host_input: hostsm.Input = .{};
     {
         var hashed_files: std.ArrayList([]const u8) = .empty;
         for (m.files.items) |f| if (std.mem.startsWith(u8, f.path, boink_dir ++ "/") and !std.mem.eql(u8, f.path, boink_dir ++ "/boot.js")) try hashed_files.append(a, f.path);
-        hosts_made = try hostsm.make(a, .{
+        host_input = .{
             .base = in.web.base,
             .hash = in.web.urls == .hash,
             .site_path = in.web.path,
@@ -740,7 +743,8 @@ pub fn make(a: Allocator, io: Io, all: Input) !Made {
             .shell = if (in.exported != null and dynamics.items.len > 0) shell_dir else "",
             .hashed = hashed_files.items,
             .app = m.app_hosts,
-        });
+        };
+        hosts_made = try hostsm.make(a, host_input);
         if (hosts_made.azure_error) |why| try m.fail(try std.fs.path.join(a, &.{ www_dir, "hosts", "staticwebapp.config.json" }), "WEB HOSTS", "{s}: boink merges its routes into it.", .{why});
         for (hosts_made.site) |f| try m.put(f.path, f.data, "");
     }
@@ -770,6 +774,7 @@ pub fn make(a: Allocator, io: Io, all: Input) !Made {
         .notes = if (own_sitemap) try std.mem.concat(a, []const u8, &.{ hosts_made.notes, &.{"the site has your www/sitemap.xml; boink wrote none"} }) else hosts_made.notes,
         .sitemap = sitemap,
         .host_files = host_files.items,
+        .host_input = host_input,
     };
 }
 
@@ -1547,6 +1552,36 @@ pub fn summary(a: Allocator, out_dir: []const u8, hosts_dir: []const u8, made: M
     const dir = if (std.mem.startsWith(u8, out_dir, "./")) out_dir[2..] else out_dir;
     var o: std.ArrayList(u8) = .empty;
     try o.print(a, "site: {s}/ (", .{dir});
+    try contents(a, &o, made);
+    try o.appendSlice(a, ")\n");
+    try hostLines(a, &o, dir, hosts_dir, made);
+    return o.items;
+}
+
+/// The line of an app in the build of a project (`projectSummary` follows the apps):
+/// `app: admin/app.roc at /admin (index.html, 404.html)`.
+pub fn appLine(a: Allocator, path: []const u8, base: []const u8, made: Made) ![]const u8 {
+    var o: std.ArrayList(u8) = .empty;
+    try o.print(a, "app: {s} at {s} (", .{ path, base });
+    try contents(a, &o, made);
+    try o.appendSlice(a, ")\n");
+    return o.items;
+}
+
+/// The summary of the site of a project: `site: dist/ (2 apps: / and /admin)`, then the lines of the
+/// host configs as `summary` has them.
+pub fn projectSummary(a: Allocator, out_dir: []const u8, hosts_dir: []const u8, apps: []const ProjectApp, made: Made) ![]const u8 {
+    const dir = if (std.mem.startsWith(u8, out_dir, "./")) out_dir[2..] else out_dir;
+    var o: std.ArrayList(u8) = .empty;
+    try o.print(a, "site: {s}/ ({d} app{s}: ", .{ dir, apps.len, if (apps.len == 1) "" else "s" });
+    for (apps, 0..) |x, k| try o.print(a, "{s}{s}", .{ if (k == 0) "" else if (k + 1 == apps.len) " and " else ", ", x.base });
+    try o.appendSlice(a, ")\n");
+    try hostLines(a, &o, dir, hosts_dir, made);
+    return o.items;
+}
+
+/// What is inside the parentheses of the line of a site.
+fn contents(a: Allocator, o: *std.ArrayList(u8), made: Made) !void {
     if (made.exported) {
         try o.print(a, "{d} page{s} rendered, ", .{ made.pages, if (made.pages == 1) "" else "s" });
     } else try o.appendSlice(a, "index.html, ");
@@ -1557,7 +1592,10 @@ pub fn summary(a: Allocator, out_dir: []const u8, hosts_dir: []const u8, made: M
         try o.appendSlice(a, "; 200 rewrites for ");
         for (made.rewrites, 0..) |r, k| try o.print(a, "{s}{s}", .{ if (k == 0) "" else ", ", r });
     }
-    try o.appendSlice(a, ")\n");
+}
+
+/// The pages that are not rendered, the host configs written, the files to merge and what a host cannot do.
+fn hostLines(a: Allocator, o: *std.ArrayList(u8), dir: []const u8, hosts_dir: []const u8, made: Made) !void {
     const most = 12;
     for (made.unrendered[0..@min(most, made.unrendered.len)]) |u| try o.print(a, "not rendered: {s}\n", .{u});
     if (made.unrendered.len > most) try o.print(a, "not rendered: {d} more\n", .{made.unrendered.len - most});
@@ -1569,7 +1607,99 @@ pub fn summary(a: Allocator, out_dir: []const u8, hosts_dir: []const u8, made: M
     for (made.hosts, 0..) |f, k| try o.print(a, "{s}{s}", .{ if (k == 0) "" else ",", f.path });
     try o.appendSlice(a, "} (see RECIPES \"Deploy a site\")\n");
     for (made.notes) |n| try o.print(a, "note: {s}\n", .{n});
-    return o.items;
+}
+
+// ---- a project of many apps (web-tooling 3.4) ----
+
+/// One app of a project, built: its path in `apps`, its base, and its site.
+pub const ProjectApp = struct { path: []const u8, base: []const u8, made: Made };
+
+pub const Project = struct {
+    /// The project directory (that of its `Build.roc`), and the path of its site from there.
+    dir: []const u8,
+    site_path: []const u8,
+    apps: []const ProjectApp,
+};
+
+/// The 404 page of a project with no app at `/` and no `www/404.html`.
+const plain_404 =
+    \\<!DOCTYPE html>
+    \\<html lang="en">
+    \\<head>
+    \\<meta charset="utf-8">
+    \\<meta name="viewport" content="width=device-width, initial-scale=1">
+    \\<title>Not found</title>
+    \\</head>
+    \\<body><h1>Not found</h1><p>No page has this address.</p></body>
+    \\</html>
+    \\
+;
+
+/// The site of a project: the files of each app under its base, the project's `www/` at the root, and
+/// one set of host configs for all (hosts.zig `makeMany`; the project's `www/hosts/` rules first).
+/// Two files at one path are WEB CLASH. `.errors > 0` writes nothing.
+pub fn mergeProject(a: Allocator, io: Io, in: Project) !Made {
+    var m: Maker = try .of(a, io, .{ .app_dir = in.dir, .name = "", .wasm = "", .platform = .{ .runtime = "" } }, .site);
+    var template: ?[]const u8 = null;
+    var www: std.ArrayList(File) = .empty;
+    const www_dir = try std.fs.path.join(a, &.{ in.dir, "www" });
+    try walkWww(&m, www_dir, "", &template, &www);
+    // At the root of a project `www/index.html` is a page like any: no app has it as its shell.
+    if (template) |t| try www.append(a, .{ .path = "index.html", .data = t });
+
+    var owners: std.StringHashMapUnmanaged([]const u8) = .empty;
+    var inputs: std.ArrayList(hostsm.Input) = .empty;
+    var has_root = false;
+    for (in.apps) |app| {
+        const root = std.mem.eql(u8, app.base, "/");
+        if (root) has_root = true;
+        for (app.made.files) |f| {
+            // The root of the site has the merged host configs; the `.htaccess` of another app stays
+            // in the directory of its base, where Apache reads it.
+            if (isHostName(f.path) and (root or !std.mem.eql(u8, f.path, ".htaccess"))) continue;
+            if (std.mem.eql(u8, f.path, ".nojekyll")) continue;
+            const path = if (root) f.path else try bundlem.cat(a, &.{ app.base[1..], "/", f.path });
+            try putOwned(&m, &owners, path, f.data, try std.fmt.allocPrint(a, "the app `{s}`", .{app.path}));
+        }
+        try inputs.append(a, app.made.host_input);
+    }
+    const own_404 = for (www.items) |f| {
+        if (std.mem.eql(u8, f.path, "404.html")) break true;
+    } else false;
+    if (!has_root and !own_404) try putOwned(&m, &owners, "404.html", plain_404, "boink");
+    const hosts_made = try hostsm.makeMany(a, inputs.items, m.app_hosts, in.site_path);
+    if (hosts_made.azure_error) |why| try m.fail(try std.fs.path.join(a, &.{ www_dir, "hosts", "staticwebapp.config.json" }), "WEB HOSTS", "{s}: boink merges the routes of the apps into it.", .{why});
+    for (hosts_made.site) |f| try putOwned(&m, &owners, f.path, f.data, "boink");
+    for (www.items) |f| try putOwned(&m, &owners, f.path, f.data, try std.fmt.allocPrint(a, "`{s}`", .{try std.fs.path.join(a, &.{ www_dir, f.path })}));
+    if (m.errors > 0) return .{ .messages = m.out.items, .errors = m.errors };
+    std.mem.sort(File, m.files.items, {}, struct {
+        fn lt(_: void, x: File, y: File) bool {
+            return std.mem.lessThan(u8, x.path, y.path);
+        }
+    }.lt);
+    var host_files: std.ArrayList([]const u8) = .empty;
+    for (hosts_made.site) |f| try host_files.append(a, f.path);
+    const project = try a.alloc(File, hosts_made.project.len);
+    for (hosts_made.project, project) |h, *f| f.* = .{ .path = h.path, .data = h.data };
+    return .{
+        .files = m.files.items,
+        .messages = m.out.items,
+        .hosts = project,
+        .rewrites = hosts_made.rewrites,
+        .notes = hosts_made.notes,
+        .host_files = host_files.items,
+    };
+}
+
+/// `path` of the site of a project, written by `owner`; WEB CLASH when another wrote it.
+fn putOwned(m: *Maker, owners: *std.StringHashMapUnmanaged([]const u8), path: []const u8, data: []const u8, owner: []const u8) !void {
+    if (owners.get(path)) |first| {
+        try m.fail(path, "WEB CLASH", "{s} and {s} both write `{s}` in the site of the project. Give the apps bases that do not cross a page, or rename the file.", .{ first, owner, path });
+        return;
+    }
+    try owners.put(m.a, path, owner);
+    try m.names.put(m.a, path, {});
+    try m.files.append(m.a, .{ .path = path, .data = data });
 }
 
 /// The host configs that the user merges: `.boink/<app>/hosts/`, written again by each build.
@@ -2226,4 +2356,52 @@ test "site: effects: the `fx` table and effects.js only with the mark of core Js
     try std.testing.expectEqual(@as(u32, 1), bad.errors);
     try std.testing.expectEqual(@as(usize, 0), bad.files.len);
     try std.testing.expect(std.mem.indexOf(u8, bad.messages, "JS EFFECT EXPORT") != null);
+}
+
+test "project site: each app under its base, one set of host configs at the root, a clash of two apps" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var shop_in = testIn(&.{ "/about", "/admin2" }, .{});
+    shop_in.wasm = "shop wasm";
+    const shop = try make(a, io, shop_in);
+    const admin = try make(a, io, testIn(&.{"/users"}, .{ .base = "/admin" }));
+    try std.testing.expectEqual(@as(u32, 0), shop.errors + admin.errors);
+    const both = try mergeProject(a, io, .{ .dir = "/nonexistent-boink-project", .site_path = "dist", .apps = &.{
+        .{ .path = "shop/app.roc", .base = "/", .made = shop },
+        .{ .path = "admin/app.roc", .base = "/admin", .made = admin },
+    } });
+    try std.testing.expectEqual(@as(u32, 0), both.errors);
+    const list = try listOf(a, both.files);
+    for ([_][]const u8{ "index.html\n", "about.html\n", "404.html\n", "admin/index.html\n", "admin/users.html\n", "admin/404.html\n", "admin/.htaccess\n", "_headers\n", "staticwebapp.config.json\n", ".htaccess\n", ".nojekyll\n" }) |want| {
+        if (std.mem.indexOf(u8, list, want) == null) {
+            std.debug.print("no {s} in:\n{s}", .{ want, list });
+            return error.TestUnexpectedResult;
+        }
+    }
+    // An app's own host configs are merged, not copied below its base.
+    for ([_][]const u8{ "admin/_headers\n", "admin/_redirects\n", "admin/staticwebapp.config.json\n", "admin/.nojekyll\n" }) |gone| try std.testing.expect(std.mem.indexOf(u8, list, gone) == null);
+    try std.testing.expectEqualStrings(fileOf(shop.files, "index.html"), fileOf(both.files, "index.html"));
+    try std.testing.expectEqualStrings(fileOf(admin.files, "index.html"), fileOf(both.files, "admin/index.html"));
+    const hd = fileOf(both.files, "_headers");
+    try std.testing.expect(std.mem.indexOf(u8, hd, "/admin/_boink/boot.js\n").? < std.mem.indexOf(u8, hd, "\n/_boink/boot.js\n").?);
+    try std.testing.expectEqual(@as(usize, 4), both.hosts.len);
+    const text = try projectSummary(a, "./dist", ".boink/project/hosts", &.{ .{ .path = "shop/app.roc", .base = "/", .made = shop }, .{ .path = "admin/app.roc", .base = "/admin", .made = admin } }, both);
+    try std.testing.expect(std.mem.startsWith(u8, text, "site: dist/ (2 apps: / and /admin)\nhosts: dist/_headers, "));
+    try std.testing.expectEqualStrings("app: admin/app.roc at /admin (index.html, 1 static page, 404.html)\n", try appLine(a, "admin/app.roc", "/admin", admin));
+
+    // No app at `/`: boink's 404 page.
+    const alone = try mergeProject(a, io, .{ .dir = "/nonexistent-boink-project", .site_path = "dist", .apps = &.{.{ .path = "admin/app.roc", .base = "/admin", .made = admin }} });
+    try std.testing.expect(std.mem.indexOf(u8, fileOf(alone.files, "404.html"), "<title>Not found</title>") != null);
+
+    // The static route `/admin` of the app at `/` and the app at `/admin` both write `admin/index.html`.
+    const clash_in = testIn(&.{"/admin"}, .{});
+    const clash = try mergeProject(a, io, .{ .dir = "/nonexistent-boink-project", .site_path = "dist", .apps = &.{
+        .{ .path = "shop/app.roc", .base = "/", .made = try make(a, io, clash_in) },
+        .{ .path = "admin/app.roc", .base = "/admin", .made = admin },
+    } });
+    try std.testing.expectEqual(@as(u32, 1), clash.errors);
+    try std.testing.expect(std.mem.indexOf(u8, clash.messages, "WEB CLASH") != null);
+    try std.testing.expect(std.mem.indexOf(u8, clash.messages, "the app `shop/app.roc` and the app `admin/app.roc` both write `admin/index.html`") != null);
 }
