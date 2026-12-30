@@ -217,40 +217,78 @@ pub fn headless(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Ma
 }
 
 /// The `--replace-dep` words of `boink dev` for the packages that do work only there: each
-/// `.../devmode/main.roc` that has an `on/main.roc` beside it is built from that one
-/// (packages/devmode). `replaced` are the `--replace-dep` words that the build has already.
-/// It reads the headers of the app and of its local packages: no roc runs, so a dev build does
-/// not pay for it. A `devmode` that only a URL package names is not found.
-pub fn devMode(a: std.mem.Allocator, io: Io, app: []const u8, replaced: []const []const u8) ![]const []const u8 {
+/// `devmode` is built from the `on/main.roc` in its folder (packages/devmode). It is the path
+/// `.../devmode/main.roc`, or the URL of the bundle `roc-boink-devmode`. `replaced` are the
+/// `--replace-dep` words that the build has already. It reads the headers of the app and of its
+/// packages. roc runs only to download a URL package that is not in its cache.
+pub fn devMode(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, roc: []const u8, app: []const u8, replaced: []const []const u8) ![]const []const u8 {
     const cwd = try std.process.currentPathAlloc(io, a);
-    var files: std.ArrayList([]const u8) = .empty;
-    try files.append(a, try std.fs.path.resolveAlloc(a, &.{ cwd, app }));
+    const app_file = try std.fs.path.resolveAlloc(a, &.{ cwd, app });
+    // `name`: how roc knows the package, its path or its URL.
+    const Package = struct { name: []const u8, file: []const u8 };
+    var packages: std.ArrayList(Package) = .empty;
+    try packages.append(a, .{ .name = app_file, .file = app_file });
     var words: std.ArrayList([]const u8) = .empty;
     var i: usize = 0;
-    while (i < files.items.len) : (i += 1) {
-        const file = files.items[i];
-        const dir = std.fs.path.dirname(file) orelse continue;
-        if (std.mem.eql(u8, std.fs.path.basename(file), "main.roc") and std.mem.eql(u8, std.fs.path.basename(dir), "devmode")) {
+    while (i < packages.items.len) : (i += 1) {
+        const package = packages.items[i];
+        const dir = std.fs.path.dirname(package.file) orelse continue;
+        if (isDevMode(package.name)) {
             const new = try std.fs.path.join(a, &.{ dir, "on", "main.roc" });
-            if (exists(io, new)) try words.appendSlice(a, &.{ "--replace-dep", file, new });
+            if (exists(io, new)) try words.appendSlice(a, &.{ "--replace-dep", package.name, new });
         }
-        const src = Io.Dir.cwd().readFileAlloc(io, file, a, .limited(64 << 20)) catch continue;
-        next: for (try localDeps(a, src)) |declared| {
-            var dep = try std.fs.path.resolveAlloc(a, &.{ dir, declared });
-            var k: usize = 0;
-            while (k + 2 < replaced.len) : (k += 3) {
-                if (std.mem.eql(u8, dep, try std.fs.path.resolveAlloc(a, &.{ cwd, replaced[k + 1] })))
-                    dep = try std.fs.path.resolveAlloc(a, &.{ cwd, replaced[k + 2] });
+        const src = Io.Dir.cwd().readFileAlloc(io, package.file, a, .limited(64 << 20)) catch continue;
+        const deps = try packageDeps(a, src);
+        try download(a, io, env, roc, std.fs.path.dirname(app_file).?, deps);
+        next: for (deps) |declared| {
+            var dep: Package = undefined;
+            if (isUrl(declared)) {
+                const cache = try cacheDir(a, env, urlHash(declared) orelse continue) orelse continue;
+                dep = .{ .name = declared, .file = try std.fs.path.join(a, &.{ cache, "main.roc" }) };
+            } else {
+                var file = try std.fs.path.resolveAlloc(a, &.{ dir, declared });
+                var k: usize = 0;
+                while (k + 2 < replaced.len) : (k += 3) {
+                    if (std.mem.eql(u8, file, try std.fs.path.resolveAlloc(a, &.{ cwd, replaced[k + 1] })))
+                        file = try std.fs.path.resolveAlloc(a, &.{ cwd, replaced[k + 2] });
+                }
+                dep = .{ .name = file, .file = file };
             }
-            for (files.items) |f| if (std.mem.eql(u8, f, dep)) continue :next;
-            try files.append(a, dep);
+            for (packages.items) |known| if (std.mem.eql(u8, known.file, dep.file)) continue :next;
+            try packages.append(a, dep);
         }
     }
     return words.items;
 }
 
-/// The local `.roc` paths in the header of an app or a package.
-fn localDeps(a: std.mem.Allocator, src: []const u8) ![]const []const u8 {
+/// `name` is the path or the URL of a `devmode` package.
+fn isDevMode(name: []const u8) bool {
+    if (isUrl(name)) return std.mem.startsWith(u8, std.fs.path.basenamePosix(name), "roc-boink-devmode-");
+    const dir = std.fs.path.dirname(name) orelse return false;
+    return std.mem.eql(u8, std.fs.path.basename(name), "main.roc") and std.mem.eql(u8, std.fs.path.basename(dir), "devmode");
+}
+
+/// Downloads those of the URL packages `deps` that are not in roc's cache, with the packages that
+/// they name. A failed download has no message here: the build that follows gives the one of roc.
+fn download(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, roc: []const u8, app_dir: []const u8, deps: []const []const u8) !void {
+    var header: std.ArrayList(u8) = .empty;
+    for (deps, 0..) |dep, i| {
+        if (!isUrl(dep)) continue;
+        const cache = try cacheDir(a, env, urlHash(dep) orelse continue) orelse continue;
+        if (!exists(io, try std.fs.path.join(a, &.{ cache, "main.roc" }))) try header.print(a, "\tp{d}: \"{s}\",\n", .{ i, dep });
+    }
+    if (header.items.len == 0) return;
+    const top = try std.fs.path.join(a, &.{ app_dir, ".boink" });
+    try Io.Dir.cwd().createDirPath(io, top);
+    const file = try std.fs.path.join(a, &.{ top, "package-deps.roc" });
+    try Io.Dir.cwd().writeFile(io, .{ .sub_path = file, .data = try std.fmt.allocPrint(a, "package [] {{\n{s}}}\n", .{header.items}) });
+    _ = std.process.run(a, io, .{ .argv = &.{ roc, "deps", file } }) catch {};
+    Io.Dir.cwd().deleteFile(io, file) catch {};
+}
+
+/// The packages in the header of an app or a package: `.roc` paths and bundle URLs, but no URL of a
+/// platform.
+fn packageDeps(a: std.mem.Allocator, src: []const u8) ![]const []const u8 {
     var out: std.ArrayList([]const u8) = .empty;
     const h = headerRecord(src) orelse return out.items;
     var p = h[0];
@@ -258,8 +296,9 @@ fn localDeps(a: std.mem.Allocator, src: []const u8) ![]const []const u8 {
         '#' => p = std.mem.indexOfScalarPos(u8, src, p, '\n') orelse src.len,
         '"' => {
             const end = std.mem.indexOfScalarPos(u8, src, p + 1, '"') orelse break;
-            const path = src[p + 1 .. end];
-            if (std.mem.endsWith(u8, path, ".roc") and std.mem.indexOf(u8, path, "://") == null) try out.append(a, path);
+            const dep = src[p + 1 .. end];
+            const is_platform = std.mem.endsWith(u8, std.mem.trimEnd(u8, src[0..p], " "), "platform");
+            if (if (isUrl(dep)) !is_platform else std.mem.endsWith(u8, dep, ".roc")) try out.append(a, dep);
             p = end;
         },
         else => {},
@@ -267,14 +306,23 @@ fn localDeps(a: std.mem.Allocator, src: []const u8) ![]const []const u8 {
     return out.items;
 }
 
-test "localDeps: the paths of the header, without URLs, comments and the code" {
+test "packageDeps: the paths and the URLs of the header, without a URL platform, comments and the code" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
-    const src = "## \"c.roc\"\napp [main] {\n\tpf: platform \"../p/main.roc\",\n\t# x: \"no.roc\",\n\tdevmode: \"../devmode/main.roc\",\n\tu: \"https://h/r/x.roc\",\n\troc: \"nightly\",\n}\n\nmain = \"code.roc\"\n";
-    const deps = try localDeps(arena.allocator(), src);
-    try std.testing.expectEqual(2, deps.len);
+    const src = "## \"c.roc\"\napp [main] {\n\tpf: platform \"../p/main.roc\",\n\t# x: \"no.roc\",\n\tdevmode: \"../devmode/main.roc\",\n\tu: \"https://h/r/x-Ab3.tar.zst\",\n\troc: \"nightly\",\n}\n\nmain = \"code.roc\"\n";
+    const deps = try packageDeps(arena.allocator(), src);
+    try std.testing.expectEqual(3, deps.len);
     try std.testing.expectEqualStrings("../p/main.roc", deps[0]);
     try std.testing.expectEqualStrings("../devmode/main.roc", deps[1]);
+    try std.testing.expectEqualStrings("https://h/r/x-Ab3.tar.zst", deps[2]);
+    try std.testing.expectEqual(0, (try packageDeps(arena.allocator(), "app [main] {\n\tpf: platform \"https://h/r/x-Ab3.tar.zst\",\n}\n")).len);
+}
+
+test "isDevMode: the folder devmode and the bundle roc-boink-devmode" {
+    try std.testing.expect(isDevMode("/p/packages/devmode/main.roc"));
+    try std.testing.expect(!isDevMode("/p/packages/core/main.roc"));
+    try std.testing.expect(isDevMode("https://h/r/roc-boink-devmode-Ab3.tar.zst"));
+    try std.testing.expect(!isDevMode("https://h/r/roc-boink-core-Ab3.tar.zst"));
 }
 
 test "urlHash: the name before the last dash and the extension go" {
