@@ -347,6 +347,11 @@ uint32_t boink_engine_file_add(const uint8_t *path, size_t path_len, const uint8
  * The tasks run before it returns. */
 void boink_engine_save_done(uint32_t id, uint16_t status, const uint8_t *where, size_t where_len);
 
+/* The later answer of clipboard call `id` (boink_host_clipboard returned 0), on the main thread,
+ * outside the engine, as a turn of its own: status 200 (a read: `text` the clipboard's text), 7
+ * empty, 5 denied, 3 not here (`text` why). An answer for a call nobody waits for is dropped. */
+void boink_engine_clipboard_done(uint32_t id, uint16_t status, const uint8_t *text, size_t text_len);
+
 /* Dev mode (`boink dev`, engine/dev.zig): on only in a dev build of the app run with
  * BOINK_DEV_STATE set. boink_engine_dev_on gives 1 when it is on (after boink_engine_start).
  * Call boink_engine_dev_poll on the main thread, outside the engine, every 50 ms: 0 nothing,
@@ -416,6 +421,15 @@ void boink_host_save(uint32_t id, const uint8_t *name, size_t name_len, const ui
  * lock (`id` 0). Called on the main thread, inside the handler's turn: set the state only, and send
  * the `lock` event after the turn. */
 void boink_host_pointer(uint32_t what, uint64_t id);
+
+/* The clipboard (core Clipboard: kind 40 reads, Clipboard.text!; kind 41 writes, set_text!): `op` 0
+ * reads the plain text, 1 writes `text` (borrowed for the call). Answer at once with a status: 200
+ * (a read sets *out and *out_len to the text, valid until the next call), 7 empty, 5 denied, 3 not
+ * here (*out the reason). Or return 0 and answer later with boink_engine_clipboard_done(id, ...).
+ * Called on the main thread, from a task's fiber: a host that cannot run its clipboard there
+ * (Android's JNI, UIKit) returns 0. */
+uint32_t boink_host_clipboard(uint32_t id, uint32_t op, const uint8_t *text, size_t text_len, const uint8_t **out,
+                              size_t *out_len);
 
 #ifdef __cplusplus
 }

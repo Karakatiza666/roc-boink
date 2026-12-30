@@ -1,12 +1,36 @@
 <script lang="roc">
 import core.Ctx
+import core.Clipboard
+import core.Io
+import core.Writer
 import mobile.Mobile
 
 # The phone effects of `Mobile` and the `app-state` media feature, for tests/android/phone.steps and the items phone-* of tests/android/device.py.
-Model : { note : Str, pasted : Str, states : Str, watch : Bool }
+# `Paste` reads the clipboard of core `Clipboard` (kind 40), which `Mobile.copy!` writes (kind 41). `Probe` runs the kinds of
+# design 0010 web-apis 3.1 that answer at once: random bytes (kind 4, at most 65536) and a media kind (161, not here: 3).
+Model : { note : Str, pasted : Str, states : Str, watch : Bool, probe : Str }
 
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { note: "boink note: two\nlines", pasted: "", states: "", watch: Bool.True }
+init! = |_args, _ctx| { note: "boink note: two\nlines", pasted: "", states: "", watch: Bool.True, probe: "" }
+
+pasted_text : Try(Str, Clipboard.Problem) -> Str
+pasted_text = |r|
+	match r {
+		Ok(text) => text
+		Err(Empty) => "(empty)"
+		Err(_) => "(failed)"
+	}
+
+probe! : Io({}), Writer(Str) => Try({}, [Canceled])
+probe! = |io, w| {
+	a = io.random_bytes!(32)
+	b = io.random_bytes!(32)
+	big = io.op!(4, 65537, "", []).status
+	media = io.op!(161, 1, "", []).status
+	differ = if (a != b) "yes" else "no"
+	w.write!(|_| "random ${a.len().to_str()} differ ${differ} big ${big.to_str()} media ${media.to_str()}")
+	Ok({})
+}
 </script>
 
 <column spacing={4} padding={All(8)} width={Fill}>
@@ -21,8 +45,11 @@ init! = |_args, _ctx| { note: "boink note: two\nlines", pasted: "", states: "", 
 		Mobile.haptic!(ctx, Success)
 	}}>Both</button>
 	<button onclick={|_| watch = !watch}>Watch</button>
+	<button onclick={|_, ctx| Clipboard.paste!(ctx, |r| |m| { ..m, pasted: pasted_text(r) })}>Paste</button>
+	<button onclick={|_, ctx| ctx.at(probe).run!(probe!)}>Probe</button>
 	<text-field id="pasted" bind:value={pasted} />
 	<text>states {states}</text>
+	<text>probe {probe}</text>
 	{#if watch}
 		<boink:media feature="app-state" on={|s| states = "${states}${s};"} />
 	{/if}

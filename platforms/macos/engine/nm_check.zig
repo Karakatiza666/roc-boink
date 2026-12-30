@@ -18,7 +18,7 @@ const opts = @import("opts");
 /// The entry points of the Roc app the library calls.
 const ROC_ENTRIES = [_][]const u8{ "roc_frame", "roc_frame_spec", "roc_init", "roc_view", "roc_render", "roc_inspect", "roc_job", "roc_service", "roc_fork_join", "roc_kernel", "roc_keep_save", "roc_keep_load", "roc_drop_hole", "roc_drop_diff", "roc_drop_keys", "roc_drop_model", "roc_drop_str" };
 /// The host callbacks (Swift, T14).
-const HOST_CALLBACKS = [_][]const u8{ "boink_host_fatal", "boink_host_log", "boink_host_now", "boink_host_http_start", "boink_host_http_cancel", "boink_host_work_wake", "boink_host_storage_write", "boink_host_save", "boink_host_pointer", "boink_host_frame_now" };
+const HOST_CALLBACKS = [_][]const u8{ "boink_host_fatal", "boink_host_log", "boink_host_now", "boink_host_http_start", "boink_host_http_cancel", "boink_host_work_wake", "boink_host_storage_write", "boink_host_save", "boink_host_pointer", "boink_host_frame_now", "boink_host_clipboard" };
 /// libSystem: the heap of the Roc runtime and the engine (libsystem_malloc), the memory
 /// functions Zig emits (libsystem_platform), the stack protector (libsystem_c); for the
 /// task scheduler (M9): the fiber stacks (`mmap`, `mprotect`, `madvise`, `munmap`,
@@ -29,14 +29,15 @@ const HOST_CALLBACKS = [_][]const u8{ "boink_host_fatal", "boink_host_log", "boi
 /// a picked path (`open`, `pread`, `close`), the lock files of `io.exclusive!` (ST10: `open`, `flock`, `mkdir`, `close`) and a test run's `BOINK_SAVE_DIR` (`fopen`,
 /// `fwrite`, `fclose`); `memset_pattern16`, which LLVM may emit for a fill of a repeated
 /// 16-byte value on Darwin (libsystem_platform, in libSystem.tbd); for the GPU kinds (GPU15):
-/// the loader of `libboink_gpu.dylib` (`dlopen`, `dlsym`) and the answer wait.
+/// the loader of `libboink_gpu.dylib` (`dlopen`, `dlsym`) and the answer wait; for random
+/// bytes (kind 4): `arc4random_buf`.
 const LIBSYSTEM = [_][]const u8{
     "malloc",            "free",                 "realloc",                   "memcpy",         "memmove",            "memset",               "bzero",             "__stack_chk_fail",       "__stack_chk_guard",
     "mmap",              "mprotect",             "madvise",                   "munmap",         "__error",            "sigaction",            "sigaltstack",       "write",                  "_exit",
     "clock_gettime",     "_tlv_bootstrap",       "pthread_create",            "pthread_detach", "pthread_mutex_lock", "pthread_mutex_unlock", "pthread_cond_wait", "pthread_cond_timedwait", "pthread_cond_signal",
     "pthread_attr_init", "pthread_attr_destroy", "pthread_attr_setstacksize", "pthread_kill",   "pthread_self",       "sysconf",              "getenv",            "open",                   "pread",
     "close",             "flock",                "mkdir",                     "fopen",          "fwrite",             "fclose",               "memset_pattern16",  "pthread_cond_broadcast", "dlopen",
-    "dlsym",
+    "dlsym",             "arc4random_buf",
 };
 /// Defined by the library.
 const DEFINED = [_][]const u8{
@@ -49,7 +50,7 @@ const DEFINED = [_][]const u8{
     "roc_cancel_key",           "roc_settle",                 "roc_work",                     "roc_work_take",              "boink_engine_work_done",
     "boink_engine_storage_put", "boink_engine_storage_adopt", "boink_engine_storage_changed", "boink_engine_file_add",      "boink_engine_save_done",
     "roc_dev",                  "boink_engine_dev_on",        "boink_engine_dev_poll",        "boink_engine_dev_save",      "boink_engine_dev_place",
-    "boink_engine_dev_error",   "boink_engine_frame_state",   "boink_engine_frame_vsync",     "boink_engine_frame_visible",
+    "boink_engine_dev_error",   "boink_engine_frame_state",   "boink_engine_frame_vsync",     "boink_engine_frame_visible", "boink_engine_clipboard_done",
 };
 
 const Syms = struct {
