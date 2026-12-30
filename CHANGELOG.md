@@ -1,5 +1,10 @@
 ## Unreleased
 
+### Core API: Os and Process
+
+- New core `Os`: `open!` opens a URL or a file in its default program, `env!` reads an environment variable, and `announce!` says a text with the screen reader (kinds 45, 47 and 188). [System calls](site/content/boink/system.md).
+- `Process` moves from the Blitz and DVUI platforms to core, with the same calls and kinds (50 to 56). `pf.Process` and the `open!` and `env!` of `pf.Desktop` pass the calls on to core. They are deprecated in 0.0.10 and go in 0.0.11.
+
 ### Core API: JS effects
 
 - New in core `Js`: typed endpoints that a JS file beside the Roc module implements (`Js.call`, `Js.events`), with `ask!`, `task`, `fire!`, `listen!`, `next!`, `Js.Handle`, typed errors and fakes (`Js.faked`, `Js.faked_await`). `Io.restrict` passes them only when all six groups are true. This change adds the Roc half; the web runtime and the build check follow. [JavaScript effects](site/content/web/javascript-effects.md).
