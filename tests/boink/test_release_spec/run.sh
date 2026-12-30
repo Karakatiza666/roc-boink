@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# `boink test` of an app on a release URL (WT-T6, zig/boink/src/specrelease.zig): a local stage
-# build of the spec assets (scripts/release-spec.sh) into a small release directory, served on
-# 127.0.0.1 (a port of 8900-8999), and the web template (templates/new/web, specs/counter.scm)
-# whose header names that server. Only roc, boink and zig, and the system's curl, tar and gzip,
+# `boink test` of an app on a release URL (WT-T6 and WT-T8, zig/boink/src/specrelease.zig): a
+# local stage build of the spec assets (scripts/release-spec.sh, SPEC_HOSTS=dvui) into a small
+# release directory, served on 127.0.0.1 (a port of 8900-8999), and the web and DVUI templates
+# (templates/new/web and dvui, specs/counter.scm) whose headers name that server. Only roc, boink and zig, and the system's curl, tar and gzip,
 # on PATH, a new HOME (roc's and boink's caches).
-# The release directory holds what the native host needs: roc-boink-core and roc-boink-html
-# (bundled here as scripts/release.sh bundles them), roc-boink-spec-platform and the spec archive
-# of this system (scripts/release-spec.sh). roc-boink-web is a name only: roc does not read the
-# platform that `--replace-dep` replaces, so its file is not there.
+# The release directory holds what the native and dvui hosts need: roc-boink-core,
+# roc-boink-html and roc-boink-dvui (bundled here as scripts/release.sh bundles them),
+# roc-boink-spec-platform, the web spec archive of this system and boink-spec-dvui-x86_64-linux
+# (scripts/release-spec.sh). roc-boink-web and roc-boink-dvui-platform are names only: roc does
+# not read the platform that `--replace-dep` replaces, so their files are not there.
 # | Case      | Run                                                | Want                                                        |
 # |-----------|----------------------------------------------------|-------------------------------------------------------------|
 # | assets    | scripts/release-spec.sh VERSION DIR                | the bundle and archive, their urls.txt, manifest and SHA256SUMS rows |
@@ -15,6 +16,9 @@
 # | tools     | boink test --host=web                              | the archive downloaded, checked and unpacked; then it stops: no web bundle |
 # | tampered  | --host=web, SHA256SUMS with another sum            | exit 2; "not the pinned"; nothing unpacked                  |
 # | no-row    | another release with no roc-boink-spec-platform row | exit 1; "has no spec platform"                             |
+# | dvui      | boink test --specs-only of the DVUI template (its default host dvui) | exit 0; counter.scm passes on the archive's platform and host.o, the emit tool of the web archive |
+# | dvui-tampered | the DVUI template, SHA256SUMS with another sum of the dvui archive | exit 2; "not the pinned"; nothing unpacked             |
+# | dvui-no-row | the DVUI template, SHA256SUMS with no line of the dvui archive | exit 2; "has no boink-spec-dvui-x86_64-linux.tar.gz"      |
 # Usage: run.sh <boink> <roc> <work dir> (from the repo root). ZIG: tools/zig/zig.
 set -u
 boink=$1 roc=$2 work=$3
@@ -68,8 +72,14 @@ base=http://127.0.0.1:$port
 	trap 'kill $serve_pid' EXIT
 	fetch "$home" "$stage" "$core" package
 	html=$(bundle roc-boink-html)
-	printf 'roc-boink-core %s/%s\nroc-boink-html %s/%s\nroc-boink-web %s/roc-boink-web-6x7K92Jb2rHE9oVei1DSqTwfjNm9UBwzF2ewEkpBKH63.tar.zst\n' "$base" "$core" "$base" "$html" "$base" >"$new/urls.txt"
-	python3 -I - "$new" "$base" "$core" "$html" <<'PY'
+	mkdir "$stage/roc-boink-dvui"
+	cp packages/dvui/*.roc "$stage/roc-boink-dvui/"
+	notices "$stage/roc-boink-dvui" --only
+	replace "$stage/roc-boink-dvui/main.roc" 'core: "../core/main.roc"' "core: \"$base/$core\""
+	dvui=$(bundle roc-boink-dvui)
+	printf 'roc-boink-core %s/%s\nroc-boink-html %s/%s\nroc-boink-web %s/roc-boink-web-6x7K92Jb2rHE9oVei1DSqTwfjNm9UBwzF2ewEkpBKH63.tar.zst\nroc-boink-dvui %s/%s\nroc-boink-dvui-platform %s/roc-boink-dvui-platform-6x7K92Jb2rHE9oVei1DSqTwfjNm9UBwzF2ewEkpBKH63.tar.zst\n' \
+		"$base" "$core" "$base" "$html" "$base" "$base" "$dvui" "$base" >"$new/urls.txt"
+	python3 -I - "$new" "$base" "$core" "$html" "$dvui" <<'PY'
 import hashlib, json, os, sys
 new, base, *files = sys.argv[1:]
 rows = []
@@ -81,13 +91,15 @@ PY
 ) >"$work/dist.log" 2>&1 || { tail -30 "$work/dist.log"; bad "the release directory of core and html"; exit 1; }
 
 # assets: the local stage build of the spec assets.
-(cd "$root" && SPEC_SYSTEMS=$sys ZIG=$zig ROC=$roc timeout 1800 scripts/release-spec.sh 0.0.0 "$work/dist") >"$work/spec.log" 2>&1
+(cd "$root" && SPEC_SYSTEMS=$sys SPEC_HOSTS=dvui ZIG=$zig ROC=$roc timeout 1800 scripts/release-spec.sh 0.0.0 "$work/dist") >"$work/spec.log" 2>&1
 rc=$?
 spec=$(sed -n 's|^roc-boink-spec-platform .*/||p' "$work/dist/urls.txt")
 if [ $rc = 0 ] && [ -n "$spec" ] && [ -f "$work/dist/$spec" ] && [ -f "$work/dist/boink-spec-web-$sys.tar.gz" ] \
 	&& grep -q "  boink-spec-web-$sys.tar.gz\$" "$work/dist/SHA256SUMS" && grep -q '"kind": "spec"' "$work/dist/manifest.json" \
+	&& grep -q "  boink-spec-dvui-x86_64-linux.tar.gz\$" "$work/dist/SHA256SUMS" && grep -q '"name": "boink-spec-dvui-x86_64-linux"' "$work/dist/manifest.json" \
 	&& grep -q '\[release-spec\] ok' "$work/spec.log"; then
-	ok "assets: $spec and boink-spec-web-$sys.tar.gz, with their rows"
+	ok "assets: $spec, boink-spec-web-$sys.tar.gz and boink-spec-dvui-x86_64-linux.tar.gz, with their rows"
+	grep '^\[release-spec\] boink-spec-' "$work/spec.log"
 else
 	tail -30 "$work/spec.log"
 	bad "assets (exit $rc)"
@@ -99,12 +111,16 @@ server=$!
 trap 'kill $server 2>/dev/null' EXIT
 for _ in $(seq 50); do (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null && break; sleep 0.1; done
 
-# app DIR WEB_URL: the web template in DIR, its header on the release of WEB_URL.
+# app DIR PLATFORM_URL [TEMPLATE]: the template (default web) in DIR, its header on the release
+# of PLATFORM_URL.
 app() {
+	local t=${3:-web} u
 	mkdir -p "$1"
-	cp -r "$root/templates/new/web/." "$1/"
-	sed -i -e "s|{{roc-boink-web}}|$2|" -e "s|{{roc-boink-core}}|$(sed -n 's/^roc-boink-core //p' "$work/dist/urls.txt")|" \
-		-e "s|{{roc-boink-html}}|$(sed -n 's/^roc-boink-html //p' "$work/dist/urls.txt")|" "$1/app.roc"
+	cp -r "$root/templates/new/$t/." "$1/"
+	sed -i -e "s|{{roc-boink-web}}|$2|" -e "s|{{roc-boink-dvui-platform}}|$2|" "$1/app.roc"
+	for u in core html dvui; do
+		sed -i "s|{{roc-boink-$u}}|$(sed -n "s/^roc-boink-$u //p" "$work/dist/urls.txt")|" "$1/app.roc"
+	done
 }
 # user NAME DIR ARGS...: boink test in DIR as a user runs it; output in $work/NAME.out, exit in $rc.
 user() {
@@ -164,6 +180,52 @@ if [ $rc = 1 ] && has no-row "has no spec platform"; then
 else
 	show no-row
 	bad "no-row (exit $rc)"
+fi
+
+# dvui: the DVUI template on the release of roc-boink-dvui-platform; plain `boink test` picks the
+# dvui host (DECISIONS #31). --specs-only: `roc test` would read the platform, which this
+# release has not.
+dvui_pf=$(sed -n 's/^roc-boink-dvui-platform //p' "$work/dist/urls.txt")
+dvui_sum=$(sed -n "s/  boink-spec-dvui-x86_64-linux.tar.gz\$//p" "$work/dist/SHA256SUMS")
+app "$work/app-d" "$dvui_pf" dvui
+user dvui "$work/app-d" --specs-only app.roc
+if [ $rc = 0 ] && has dvui "specs (dvui): counter.scm  passed" && has dvui "specs (dvui): 1 of 1 passed" \
+	&& [ -f "$work/home/.cache/boink/spec/tools/$dvui_sum/host.o" ] && ! has dvui "building the dvui spec host"; then
+	ok "dvui: counter.scm passes on the release's dvui spec archive"
+else
+	show dvui
+	bad "dvui (exit $rc)"
+fi
+
+# release DIR SUMS_FILTER: a release directory DIR (a new dvui-platform hash: a new release) with
+# urls.txt and SHA256SUMS through the sed program SUMS_FILTER, and the archives.
+release() {
+	mkdir -p "$work/dist/$1"
+	cp "$work/dist/urls.txt" "$work/dist"/boink-spec-*.tar.gz "$work/dist/$1/"
+	sed "$2" "$work/dist/SHA256SUMS" >"$work/dist/$1/SHA256SUMS"
+}
+zeros=$(printf '0%.0s' $(seq 64))
+
+# dvui-tampered: the dvui archive has another sum in SHA256SUMS.
+release dt "s/^$dvui_sum /$zeros /"
+app "$work/app-dt" "$base/dt/roc-boink-dvui-platform-6x7K92Jb2rHE9oVei1DSqTwfjNm9UBwzF2ewEkpBKH66.tar.zst" dvui
+user dvui-tampered "$work/app-dt" --specs-only app.roc
+if [ $rc = 2 ] && has dvui-tampered "not the pinned" && [ ! -e "$work/home/.cache/boink/spec/tools/$zeros" ]; then
+	ok "dvui-tampered: a dvui archive with another SHA-256 is not used"
+else
+	show dvui-tampered
+	bad "dvui-tampered (exit $rc)"
+fi
+
+# dvui-no-row: SHA256SUMS has no line of the dvui archive.
+release dn "/  boink-spec-dvui-/d"
+app "$work/app-dn" "$base/dn/roc-boink-dvui-platform-6x7K92Jb2rHE9oVei1DSqTwfjNm9UBwzF2ewEkpBKH67.tar.zst" dvui
+user dvui-no-row "$work/app-dn" --specs-only app.roc
+if [ $rc = 2 ] && has dvui-no-row "has no boink-spec-dvui-x86_64-linux.tar.gz"; then
+	ok "dvui-no-row: a release with no dvui archive says so"
+else
+	show dvui-no-row
+	bad "dvui-no-row (exit $rc)"
 fi
 
 exit $fail

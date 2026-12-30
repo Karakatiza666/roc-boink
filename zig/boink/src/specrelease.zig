@@ -1,4 +1,4 @@
-//! The spec stages of a release for `boink test` (web-tooling 3.3.3, WT-T6), and the pinned
+//! The spec stages of a release for `boink test` (web-tooling 3.3.3, WT-T6 and WT-T8), and the pinned
 //! browser of the web specs.
 //!
 //! An app that names its platform by a release URL `<dir>/roc-boink-<name>-<hash>.tar.zst`
@@ -9,6 +9,7 @@
 //! |---|---|---|
 //! | The spec platform (`--host=native`) | `roc-boink-spec-platform-<hash>.tar.zst` | its row in `<dir>/urls.txt`; roc downloads it into its package cache (stage.zig `cached`) |
 //! | The web runner and the emit tool | `boink-spec-web-<system>.tar.gz` | its line in `<dir>/SHA256SUMS`; checked and unpacked into `<cache>/boink/spec/tools/<sha256>/` |
+//! | The spec host of blitz, dvui, macos (the Linux test host) and android (`spec_hosts`, WT-T8) | `boink-spec-<host>-x86_64-linux.tar.gz` | the same |
 //!
 //! boink downloads `urls.txt` and `SHA256SUMS` once for each platform bundle, into
 //! `<cache>/boink/spec/release/<bundle hash>/` (the bundle hash names one release).
@@ -43,11 +44,11 @@ fn systemName(os: std.Target.Os.Tag, arch: std.Target.Cpu.Arch) ?[]const u8 {
 /// The bundle name of the spec platform, the first column of its row in `urls.txt`.
 pub const spec_platform_name = "roc-boink-spec-platform";
 
-/// The file of the spec archive of `sys`: the web runner (`bin/web`), the emit tool
-/// (`bin/emit`), the test scripts of the web page (`www/`) and the CDP helper of the runner
-/// (`tests/spec/cdp.mjs`).
-pub fn toolsFile(a: std.mem.Allocator, sys: []const u8) ![]const u8 {
-    return std.fmt.allocPrint(a, "boink-spec-web-{s}.tar.gz", .{sys});
+/// The file of the spec archive of `part` for `sys`. `web`: the web runner (`bin/web`), the
+/// emit tool (`bin/emit`), the test scripts of the web page (`www/`) and the CDP helper of the
+/// runner (`tests/spec/cdp.mjs`). A host of `spec_hosts`: its platform and host.
+pub fn archiveFile(a: std.mem.Allocator, part: []const u8, sys: []const u8) ![]const u8 {
+    return std.fmt.allocPrint(a, "boink-spec-{s}-{s}.tar.gz", .{ part, sys });
 }
 
 /// `<XDG_CACHE_HOME or HOME/.cache>/boink`; null when neither is set.
@@ -120,28 +121,63 @@ fn sumOf(text: []const u8, file: []const u8) ?[]const u8 {
     return null;
 }
 
-/// The unpacked spec archive of this system from the release of the web bundle `pf_url`:
-/// `<cache>/boink/spec/tools/<sha256>/`, downloaded and checked against the release's
-/// SHA256SUMS the first time.
+/// The unpacked web spec archive of this system from the release of the bundle `pf_url`.
 pub fn tools(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, pf_url: []const u8) !Got {
-    const sys = system orelse return .{ .fail = "the release has no web spec runner for this system (x86_64 Linux and arm64 macOS only)" };
-    const file = try toolsFile(a, sys);
+    return archive(a, io, env, pf_url, "web", "bin/web");
+}
+
+/// The spec hosts of the window and phone platforms that a release has (WT-T8): one archive
+/// `boink-spec-<host>-<system>.tar.gz` each, only for x86_64 Linux. It holds `platform/`, the
+/// platform to build the app on (the modules, core by its release URL, only the target
+/// x64glibc; blitz: with the spec host in `targets/x64glibc/`), and the host that boink links
+/// the app's archive with (`link`; none for blitz, whose platform links it). The emit tool is
+/// the one of the web archive (`tools`).
+pub const SpecHost = struct { name: []const u8, link: ?[]const u8 };
+
+pub const spec_hosts = [_]SpecHost{
+    .{ .name = "blitz", .link = null },
+    .{ .name = "dvui", .link = "host.o" },
+    .{ .name = "macos", .link = "libhost.a" },
+    .{ .name = "android", .link = "libhost.a" },
+};
+
+/// The row of `spec_hosts` named `name`; null for a host with no release archive.
+pub fn specHost(name: []const u8) ?SpecHost {
+    for (spec_hosts) |h| if (std.mem.eql(u8, h.name, name)) return h;
+    return null;
+}
+
+/// The unpacked archive of the spec host `name` (a row of `spec_hosts`) of this system, from
+/// the release of the bundle `pf_url`.
+pub fn hostStage(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, pf_url: []const u8, name: []const u8) !Got {
+    return archive(a, io, env, pf_url, name, "platform/main.roc");
+}
+
+/// The unpacked spec archive `boink-spec-<part>-<system>.tar.gz` of this system from the
+/// release of the bundle `pf_url`: `<cache>/boink/spec/tools/<sha256>/`, downloaded and checked
+/// against the release's SHA256SUMS the first time. `marker`: a file of the archive that tells
+/// that it is unpacked.
+fn archive(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, pf_url: []const u8, part: []const u8, marker: []const u8) !Got {
+    const sys = system orelse return .{ .fail = try std.fmt.allocPrint(a, "the release has no {s} spec archive for this system", .{part}) };
+    const file = try archiveFile(a, part, sys);
     const sums = switch (try releaseFile(a, io, env, pf_url, "SHA256SUMS")) {
         .ok => |p| p,
         .fail => |why| return .{ .fail = why },
     };
     const sum = sumOf(try Io.Dir.cwd().readFileAlloc(io, sums, a, .limited(1 << 20)), file) orelse
-        return .{ .fail = try std.fmt.allocPrint(a, "the release of {s} has no {s} (no line in {s}): its web specs run on a Boink checkout only", .{ pf_url, file, sums }) };
+        return .{ .fail = try std.fmt.allocPrint(a, "the release of {s} has no {s} (no line in {s}): its {s} specs run on a Boink checkout only", .{ pf_url, file, sums, part }) };
     const cache = (try boinkCache(a, env)).?;
     const dir = try std.fs.path.join(a, &.{ cache, "spec", "tools", sum });
-    if (exists(io, try std.fs.path.join(a, &.{ dir, "bin", "web" }))) return .{ .ok = dir };
-    const archive = try std.mem.concat(a, u8, &.{ dir, ".tar.gz" });
-    if (try fetchPinned(a, io, .{ .url = try std.mem.concat(a, u8, &.{ releaseDir(pf_url), file }), .sha256 = sum }, archive)) |why| return .{ .fail = why };
-    const part = try std.mem.concat(a, u8, &.{ dir, ".part" });
-    Io.Dir.cwd().deleteTree(io, part) catch {};
-    if (try unpack(a, io, archive, part, .tar)) |why| return .{ .fail = why };
+    if (exists(io, try std.fs.path.join(a, &.{ dir, marker }))) return .{ .ok = dir };
+    const download_path = try std.mem.concat(a, u8, &.{ dir, ".tar.gz" });
+    if (try fetchPinned(a, io, .{ .url = try std.mem.concat(a, u8, &.{ releaseDir(pf_url), file }), .sha256 = sum }, download_path)) |why| return .{ .fail = why };
+    const part_dir = try std.mem.concat(a, u8, &.{ dir, ".part" });
+    Io.Dir.cwd().deleteTree(io, part_dir) catch {};
+    if (try unpack(a, io, download_path, part_dir, .tar)) |why| return .{ .fail = why };
+    if (!exists(io, try std.fs.path.join(a, &.{ part_dir, marker })))
+        return .{ .fail = try std.fmt.allocPrint(a, "{s} of the release of {s} has no {s}", .{ file, pf_url, marker }) };
     Io.Dir.cwd().deleteTree(io, dir) catch {};
-    try Io.Dir.cwd().rename(part, Io.Dir.cwd(), dir, io);
+    try Io.Dir.cwd().rename(part_dir, Io.Dir.cwd(), dir, io);
     return .{ .ok = dir };
 }
 
@@ -344,4 +380,18 @@ test "specrelease browser_pins: each system of a spec archive has full pins" {
     try std.testing.expect(pinsOf("x86_64-windows") == null);
     try std.testing.expectEqualStrings("x86_64-linux", systemName(.linux, .x86_64).?);
     try std.testing.expect(systemName(.linux, .aarch64) == null);
+}
+
+test "specrelease spec_hosts: the archive and the link input of each host" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try std.testing.expectEqualStrings("boink-spec-dvui-x86_64-linux.tar.gz", try archiveFile(a, "dvui", "x86_64-linux"));
+    try std.testing.expectEqualStrings("boink-spec-web-aarch64-macos.tar.gz", try archiveFile(a, "web", "aarch64-macos"));
+    try std.testing.expectEqualStrings("host.o", specHost("dvui").?.link.?);
+    try std.testing.expectEqualStrings("libhost.a", specHost("macos").?.link.?);
+    try std.testing.expectEqualStrings("libhost.a", specHost("android").?.link.?);
+    try std.testing.expect(specHost("blitz").?.link == null);
+    try std.testing.expect(specHost("web") == null);
+    try std.testing.expect(specHost("ios") == null);
 }

@@ -3533,8 +3533,8 @@ specs (native): 1 of 1 passed
 | Item | `--host=blitz` | `--host=dvui` |
 |---|---|---|
 | Where it runs | x86_64 Linux | x86_64 Linux |
-| Which apps | Apps on the web or Blitz platform of a Boink checkout | Apps on the DVUI platform of a Boink checkout |
-| What it needs | `cargo` (`scripts/blitz.sh spec-host` builds the host; the first build takes long) | zig (`zig build spec-dvui-host` builds the host) |
+| Which apps | Apps on the web or Blitz platform of a Boink checkout, or on the release URL of `roc-boink-web` or `roc-boink-blitz` | Apps on the DVUI platform of a Boink checkout, or on the release URL of `roc-boink-dvui-platform` |
+| What it needs | Of a checkout: `cargo` (`scripts/blitz.sh spec-host` builds the host; the first build takes long). Of a release: curl | zig (of a checkout, `zig build spec-dvui-host` builds the host; a release has it built), and for a release curl |
 | Its files | `.boink/test/blitz/` in the app directory | `.boink/test/dvui/` in the app directory |
 | Time limit | 60 s for each spec | 60 s for each spec |
 
@@ -3543,8 +3543,8 @@ specs (native): 1 of 1 passed
 | Item | On x86_64 Linux | On an arm64 Mac |
 |---|---|---|
 | What runs the spec | The Linux test host: the engine of the macOS platform with a recording sink, no AppKit | The Swift test host, on AppKit views |
-| Which apps | Apps on the macOS platform of a Boink checkout | The same |
-| What it needs | zig (`zig build macos-linux` builds the host) | zig and Xcode (`scripts/macos.sh host test` builds the host), and a window server |
+| Which apps | Apps on the macOS platform of a Boink checkout, or on the release URL of `roc-boink-macos` | Apps on the macOS platform of a Boink checkout |
+| What it needs | zig (of a checkout, `zig build macos-linux` builds the host; a release has it built), and for a release curl | zig and Xcode (`scripts/macos.sh host test` builds the host), and a window server |
 | Its files | `.boink/test/macos/` in the app directory | The same |
 | Time limit | 60 s for each spec | 120 s for each spec |
 | What it does not run | `test-id` locators, checks of a served page, `wait` and `until`, `expect-react` | The same |
@@ -3558,15 +3558,15 @@ On a Mac the test host replaces the host library of the checkout's macOS platfor
 | Item | Detail |
 |---|---|
 | Where it runs | x86_64 Linux |
-| Which apps | Apps on the Android platform of a Boink checkout |
-| What it needs | zig (`zig build android-linux` builds the host) |
+| Which apps | Apps on the Android platform of a Boink checkout, or on the release URL of `roc-boink-android` |
+| What it needs | zig (of a checkout, `zig build android-linux` builds the host; a release has it built), and for a release curl |
 | Its files | `.boink/test/android/` in the app directory |
 | Time limit | 60 s for each spec |
 | What it does not run | The steps that the macOS host does not run (`test-id` locators, checks of a served page, `wait` and `until`, `expect-react`), `:kind touch` and `long-press` (its pointer is a mouse or a pen), `expect-appkit` |
 
 Use `(only android ...)` for steps that only this host runs.
 
-A release has the spec stages of web apps only (the native and web hosts). An app that names the release URL of the Blitz, DVUI, macOS or Android platform can use only `--no-specs`.
+For an app on a release URL, the Blitz, DVUI, macOS and Android hosts come from the same release, beside the platform bundle: the archive `boink-spec-HOST-x86_64-linux.tar.gz` (the platform to build the app on, and the built host) and the emit tool of `boink-spec-web-x86_64-linux.tar.gz`. boink checks each archive against the release's `SHA256SUMS` and unpacks it into `~/.cache/boink/spec/tools/SHA256/`. These archives are for x86_64 Linux only. On a Mac, the macOS host of a release URL refuses: the Swift test host is in a checkout only.
 
 ### The web host
 

@@ -18,6 +18,9 @@
 //! host with the Android engine root (`zig build android-linux`). `web` serves the app's web build
 //! with boink's dev server in test mode (and the app server of `Build.roc`) and runs
 //! tests/spec/web.roc on each spec, in headless Chromium (`Web`). `ios` refuses with exit 2.
+//! For an app on a release URL, the hosts come from the release (specrelease.zig): native, the
+//! bundle roc-boink-spec-platform; web, the web spec archive; blitz, dvui, macos (on Linux) and
+//! android, the host's spec archive and the web archive's emit tool (`driverSource`).
 //!
 //! The author path rule: `(app "PATH")` is a path from the app directory, and a spec with no
 //! `(app ...)` of the host's vocabulary (`dvui`, `macos`, `android`, else html) tests the app under test. (The repo runners read the same
@@ -323,14 +326,14 @@ const Runner = union(enum) {
         return switch (host) {
             .native => .{ .native = .{ .a = a, .io = io, .env = env, .roc = roc, .work = work } },
             .blitz, .dvui, .macos, .android => {
-                const root = switch (try checkoutRoot(a, io, app)) {
-                    .dir => |d| d,
+                const from = switch (try driverSource(a, io, env, host, app)) {
+                    .ok => |f| f,
                     .fail => |why| {
                         try out.say("boink test: {s}\n", .{why});
                         return error.HostRefused;
                     },
                 };
-                const driver: Driver = .{ .a = a, .io = io, .env = env, .host = host, .roc = roc, .work = work, .root = root };
+                const driver: Driver = .{ .a = a, .io = io, .env = env, .host = host, .roc = roc, .work = work, .from = from };
                 return switch (host) {
                     .blitz => .{ .blitz = driver },
                     .dvui => .{ .dvui = driver },
@@ -376,6 +379,58 @@ const Runner = union(enum) {
 
 const Root = union(enum) { dir: []const u8, fail: []const u8 };
 
+/// Where the spec host of a `Driver` comes from: a Boink checkout, or the release of the app's
+/// platform URL.
+const Source = union(enum) {
+    /// The checkout's root: the spec drivers, tests/spec/emit.roc and the host builds.
+    checkout: []const u8,
+    release: Release,
+};
+
+/// The spec stage of a host from a release (specrelease.zig `hostStage`, WT-T8).
+const Release = struct {
+    /// The app's platform URL, which the build replaces by `platform`.
+    url: []const u8,
+    /// `platform/main.roc` of the host's archive.
+    platform: []const u8,
+    /// The host that the app's archive is linked with; null for blitz (the platform links it).
+    link: ?[]const u8,
+    /// The emit tool of the web archive (`bin/emit`).
+    emit: []const u8,
+};
+
+/// The spec stage of `host` for `app`: from the checkout of its platform path (`checkoutRoot`),
+/// or, for a release URL, the host's archive and the web archive's emit tool, downloaded beside
+/// the bundle (specrelease.zig).
+fn driverSource(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, host: Host, app: []const u8) !union(enum) { ok: Source, fail: []const u8 } {
+    const src = Io.Dir.cwd().readFileAlloc(io, app, a, .limited(64 << 20)) catch |e|
+        return .{ .fail = try std.fmt.allocPrint(a, "cannot read {s}: {s}", .{ app, @errorName(e) }) };
+    const pf = stage.platformString(src) orelse
+        return .{ .fail = try std.fmt.allocPrint(a, "{s} names no platform", .{app}) };
+    if (!stage.isUrl(pf)) return switch (try checkoutRoot(a, io, app)) {
+        .dir => |d| .{ .ok = .{ .checkout = d } },
+        .fail => |why| .{ .fail = why },
+    };
+    // A release has the Linux test host of macOS only; the Swift test host is a checkout's.
+    if (host == .macos and builtin.os.tag == .macos)
+        return .{ .fail = try std.fmt.allocPrint(a, "the release bundle {s} has the Linux test host of macOS only; on a Mac, the specs run on the macOS platform of a Boink checkout", .{pf}) };
+    const row = specrelease.specHost(@tagName(host)).?;
+    const dir = switch (try specrelease.hostStage(a, io, env, pf, row.name)) {
+        .ok => |d| d,
+        .fail => |why| return .{ .fail = why },
+    };
+    const tools_dir = switch (try specrelease.tools(a, io, env, pf)) {
+        .ok => |d| d,
+        .fail => |why| return .{ .fail = why },
+    };
+    return .{ .ok = .{ .release = .{
+        .url = pf,
+        .platform = try std.fs.path.join(a, &.{ dir, "platform", "main.roc" }),
+        .link = if (row.link) |l| try std.fs.path.join(a, &.{ dir, l }) else null,
+        .emit = try std.fs.path.join(a, &.{ tools_dir, "bin", "emit" }),
+    } } };
+}
+
 /// The Boink checkout of the platform that `app` names by path (`<root>/platforms/NAME/FILE`),
 /// where the spec drivers and tests/spec/emit.roc are.
 fn checkoutRoot(a: std.mem.Allocator, io: Io, app: []const u8) !Root {
@@ -383,7 +438,7 @@ fn checkoutRoot(a: std.mem.Allocator, io: Io, app: []const u8) !Root {
         return .{ .fail = try std.fmt.allocPrint(a, "cannot read {s}: {s}", .{ app, @errorName(e) }) };
     const pf = stage.platformString(src) orelse
         return .{ .fail = try std.fmt.allocPrint(a, "{s} names no platform", .{app}) };
-    if (stage.isUrl(pf)) return .{ .fail = try std.fmt.allocPrint(a, "the release bundle {s} has no spec stage for this host yet; a release has the stages of web apps (--host=native and --host=web), and the other hosts run on a platform of a Boink checkout", .{pf}) };
+    if (stage.isUrl(pf)) return .{ .fail = try std.fmt.allocPrint(a, "{s} is a release URL, not a platform of a Boink checkout", .{pf}) };
     const platform = try platformPath(a, io, app, pf);
     const root = try std.fs.path.resolveAlloc(a, &.{ platform, "..", "..", ".." });
     const emit = try std.fs.path.join(a, &.{ root, "tests", "spec", "emit.roc" });
@@ -408,8 +463,8 @@ const Driver = struct {
     roc: []const u8,
     /// `<app dir>/.boink/test/<host>`: the programs, emit and its lines.
     work: []const u8,
-    /// The Boink checkout.
-    root: []const u8,
+    /// The checkout or the release of the host.
+    from: Source,
     /// The built emit tool; `failed` after the reason, so it is not built again.
     emit: Made = .unmade,
     /// What the builds link with: blitz, the spec platform; dvui, the spec host object; macos
@@ -454,11 +509,15 @@ const Driver = struct {
             .failed => return null,
             .unmade => {},
         }
+        const root = switch (d.from) {
+            .checkout => |r| r,
+            .release => |r| return r.emit,
+        };
         const a = d.a;
         try Io.Dir.cwd().createDirPath(d.io, d.work);
         const exe = try std.fs.path.join(a, &.{ d.work, "emit" });
         Io.Dir.cwd().deleteFile(d.io, exe) catch {};
-        const source = try std.fs.path.join(a, &.{ d.root, "tests", "spec", "emit.roc" });
+        const source = try std.fs.path.join(a, &.{ root, "tests", "spec", "emit.roc" });
         const output = try std.fmt.allocPrint(a, "--output={s}", .{exe});
         const built = try runTool(a, d.io, &.{ d.roc, "build", "--specialize=yes", output, source }, host_seconds);
         if (!exists(d.io, exe)) {
@@ -471,29 +530,33 @@ const Driver = struct {
         return exe;
     }
 
-    /// The spec platform (blitz) or spec host object (dvui) of the checkout; null after the
-    /// reason.
+    /// The spec platform (blitz), spec host object (dvui) or test host library (macos,
+    /// android) of the checkout, built once, or of the release; null after the reason.
     fn specHost(d: *Driver) !?[]const u8 {
         switch (d.spec_host) {
             .path => |p| return p,
             .failed => return null,
             .unmade => {},
         }
+        const root = switch (d.from) {
+            .checkout => |r| r,
+            .release => |r| return r.link orelse r.platform,
+        };
         const a = d.a;
         var out: Out = .{ .io = d.io };
-        try out.say("boink test: building the {s} spec host of {s}\n", .{ @tagName(d.host), d.root });
+        try out.say("boink test: building the {s} spec host of {s}\n", .{ @tagName(d.host), root });
         const argv: []const []const u8 = switch (d.host) {
-            .blitz => &.{ try std.fs.path.join(a, &.{ d.root, "scripts", "blitz.sh" }), "spec-host" },
-            .macos => try d.macosHostCommand(),
-            .android => &.{ zigFor(a, d.io, d.env, d.root), "build", "--build-file", try std.fs.path.join(a, &.{ d.root, "build.zig" }), "android-linux" },
-            else => &.{ zigFor(a, d.io, d.env, d.root), "build", "--build-file", try std.fs.path.join(a, &.{ d.root, "build.zig" }), "spec-dvui-host" },
+            .blitz => &.{ try std.fs.path.join(a, &.{ root, "scripts", "blitz.sh" }), "spec-host" },
+            .macos => try macosHostCommand(a, d.io, d.env, root),
+            .android => &.{ zigFor(a, d.io, d.env, root), "build", "--build-file", try std.fs.path.join(a, &.{ root, "build.zig" }), "android-linux" },
+            else => &.{ zigFor(a, d.io, d.env, root), "build", "--build-file", try std.fs.path.join(a, &.{ root, "build.zig" }), "spec-dvui-host" },
         };
         const made = try runTool(a, d.io, argv, host_seconds);
         const path = switch (d.host) {
             .blitz => std.mem.trim(u8, made.stdout, " \r\n"),
-            .macos => try std.fs.path.join(a, &.{ d.root, macos_host_library }),
-            .android => try std.fs.path.join(a, &.{ d.root, android_host_library }),
-            else => try std.fs.path.join(a, &.{ d.root, "zig-out", "spec-dvui", "host.o" }),
+            .macos => try std.fs.path.join(a, &.{ root, macos_host_library }),
+            .android => try std.fs.path.join(a, &.{ root, android_host_library }),
+            else => try std.fs.path.join(a, &.{ root, "zig-out", "spec-dvui", "host.o" }),
         };
         if (made.code != 0 or !exists(d.io, path)) {
             d.spec_host = .failed;
@@ -515,12 +578,11 @@ const Driver = struct {
     const android_host_library = "zig-out/android-linux/libhost.a";
 
     /// The command that makes `macos_host_library`.
-    fn macosHostCommand(d: *Driver) ![]const []const u8 {
-        const a = d.a;
+    fn macosHostCommand(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, root: []const u8) ![]const []const u8 {
         const argv: []const []const u8 = if (builtin.os.tag == .macos)
-            &.{ try std.fs.path.join(a, &.{ d.root, "scripts", "macos.sh" }), "host", "test" }
+            &.{ try std.fs.path.join(a, &.{ root, "scripts", "macos.sh" }), "host", "test" }
         else
-            &.{ zigFor(a, d.io, d.env, d.root), "build", "--build-file", try std.fs.path.join(a, &.{ d.root, "build.zig" }), "macos-linux" };
+            &.{ zigFor(a, io, env, root), "build", "--build-file", try std.fs.path.join(a, &.{ root, "build.zig" }), "macos-linux" };
         return a.dupe([]const u8, argv);
     }
 
@@ -566,7 +628,13 @@ const Driver = struct {
         });
         if (links_archive) try argv.append(a, "--target=x64glibc");
         // On a Mac the macOS platform links the test host itself (targets/arm64mac).
-        if (d.host == .blitz) try argv.appendSlice(a, &.{ "--replace-dep", try platformPath(a, d.io, app, stage.platformString(src).?), host });
+        // The platform in place of the app's: the spec platform of a checkout's blitz, or the
+        // platform of a release's host archive (each host).
+        const replacement: ?[2][]const u8 = switch (d.from) {
+            .release => |r| .{ r.url, r.platform },
+            .checkout => if (d.host == .blitz) .{ try platformPath(a, d.io, app, stage.platformString(src).?), host } else null,
+        };
+        if (replacement) |r| try argv.appendSlice(a, &.{ "--replace-dep", r[0], r[1] });
         try argv.append(a, app);
         const built = try runTool(a, d.io, argv.items, host_seconds);
         if (!exists(d.io, output)) {
@@ -574,7 +642,10 @@ const Driver = struct {
             return null;
         }
         if (links_archive) {
-            const zig = zigFor(a, d.io, d.env, d.root);
+            const zig = zigFor(a, d.io, d.env, switch (d.from) {
+                .checkout => |r| r,
+                .release => null,
+            });
             const link: []const []const u8 = if (d.host == .dvui)
                 &.{ zig, "cc", "-o", exe, host, output, "-lm" }
             else
@@ -635,10 +706,11 @@ const Driver = struct {
     }
 };
 
-/// Zig for the checkout at `root`: ZIG, else its `tools/zig/zig`, else zig.
-fn zigFor(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, root: []const u8) []const u8 {
+/// Zig for the checkout at `root`: ZIG, else its `tools/zig/zig`, else zig. With no checkout
+/// (a release), ZIG, else zig.
+fn zigFor(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, root: ?[]const u8) []const u8 {
     if (env.get("ZIG")) |z| if (z.len > 0) return z;
-    const local = std.fs.path.join(a, &.{ root, "tools", "zig", "zig" }) catch return "zig";
+    const local = std.fs.path.join(a, &.{ root orelse return "zig", "tools", "zig", "zig" }) catch return "zig";
     return if (exists(io, local)) local else "zig";
 }
 
@@ -1317,7 +1389,7 @@ fn runToolIn(a: std.mem.Allocator, io: Io, argv: []const []const u8, seconds: i6
     // A crash is no time limit: 128 + the signal, as a shell gives it.
     const code: ?u8 = switch (term) {
         .exited => |c| c,
-        .signal => |sig| 128 +| @as(u8, @truncate(@intFromEnum(sig))),
+        .signal => |sig| 128 +| @as(u8, @truncate(@backingInt(sig))),
         .stopped, .unknown => null,
     };
     return .{ .stdout = stdout, .stderr = stderr, .code = code };
@@ -1361,7 +1433,7 @@ test "spectest refusal: android runs where the Linux test host runs; ios is refu
     try std.testing.expect(std.mem.indexOf(u8, (try refusal(a, .ios)).?, "no spec host for ios") != null);
 }
 
-test "spectest checkoutRoot: the checkout of a path platform; a URL or another platform is refused" {
+test "spectest checkoutRoot: the checkout of a path platform; a URL or another platform is not one" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -1377,7 +1449,7 @@ test "spectest checkoutRoot: the checkout of a path platform; a URL or another p
     try tmp.dir.writeFile(io, .{ .sub_path = "tests/spec/emit.roc", .data = "" });
     try std.testing.expect(std.mem.endsWith(u8, (try checkoutRoot(a, io, app)).dir, &tmp.sub_path));
     try tmp.dir.writeFile(io, .{ .sub_path = "app.roc", .data = try std.fmt.allocPrint(a, header, .{"https://h/roc-boink-dvui-platform-Ab3.tar.zst"}) });
-    try std.testing.expect(std.mem.indexOf(u8, (try checkoutRoot(a, io, app)).fail, "has no spec stage for this host yet") != null);
+    try std.testing.expect(std.mem.indexOf(u8, (try checkoutRoot(a, io, app)).fail, "is a release URL") != null);
 }
 
 test "spectest macosHostRunsOn: x86_64 Linux and arm64 Mac only" {
@@ -1468,4 +1540,38 @@ test "spectest defaultHost: the host of the app's platform; native for a web app
     };
     for (cases) |c| try std.testing.expectEqual(c.host, defaultHost(try std.fmt.bufPrint(&buf, header, .{c.platform})));
     try std.testing.expectEqual(Host.native, defaultHost("no header"));
+}
+
+test "spectest driverSource: a release URL takes the host's archive and the emit tool of the web archive" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    const dir = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const cwd = try std.process.currentPathAlloc(io, a);
+    const cache = try std.fs.path.join(a, &.{ cwd, dir, "cache" });
+    var env: std.process.Environ.Map = .init(a);
+    try env.put("XDG_CACHE_HOME", cache);
+    const app = try std.fs.path.join(a, &.{ dir, "app.roc" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "app.roc", .data = "app [main] { pf: platform \"http://127.0.0.1:1/r/roc-boink-dvui-platform-Ab3.tar.zst\" }\n" });
+    // The release's SHA256SUMS, as boink keeps it, and the two archives as unpacked: no download.
+    const host_sum = "1111111111111111111111111111111111111111111111111111111111111111";
+    const web_sum = "2222222222222222222222222222222222222222222222222222222222222222";
+    const sys = specrelease.system orelse return error.SkipZigTest;
+    try tmp.dir.createDirPath(io, "cache/boink/spec/release/Ab3");
+    try tmp.dir.writeFile(io, .{ .sub_path = "cache/boink/spec/release/Ab3/SHA256SUMS", .data = try std.fmt.allocPrint(a, "{s}  boink-spec-dvui-{s}.tar.gz\n{s}  boink-spec-web-{s}.tar.gz\n", .{ host_sum, sys, web_sum, sys }) });
+    try tmp.dir.createDirPath(io, "cache/boink/spec/tools/" ++ host_sum ++ "/platform");
+    try tmp.dir.writeFile(io, .{ .sub_path = "cache/boink/spec/tools/" ++ host_sum ++ "/platform/main.roc", .data = "" });
+    try tmp.dir.createDirPath(io, "cache/boink/spec/tools/" ++ web_sum ++ "/bin");
+    try tmp.dir.writeFile(io, .{ .sub_path = "cache/boink/spec/tools/" ++ web_sum ++ "/bin/web", .data = "" });
+    const got = (try driverSource(a, io, &env, .dvui, app)).ok.release;
+    try std.testing.expectEqualStrings("http://127.0.0.1:1/r/roc-boink-dvui-platform-Ab3.tar.zst", got.url);
+    try std.testing.expectEqualStrings(try std.fs.path.join(a, &.{ cache, "boink", "spec", "tools", host_sum, "platform", "main.roc" }), got.platform);
+    try std.testing.expectEqualStrings(try std.fs.path.join(a, &.{ cache, "boink", "spec", "tools", host_sum, "host.o" }), got.link.?);
+    try std.testing.expectEqualStrings(try std.fs.path.join(a, &.{ cache, "boink", "spec", "tools", web_sum, "bin", "emit" }), got.emit);
+    // A release with no archive of the host says so, with no download.
+    const why = (try driverSource(a, io, &env, .android, app)).fail;
+    try std.testing.expect(std.mem.indexOf(u8, why, try std.fmt.allocPrint(a, "has no boink-spec-android-{s}.tar.gz", .{sys})) != null);
 }

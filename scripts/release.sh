@@ -70,7 +70,9 @@
 # release URLs, and scripts/release-stages.sh: apps on the one web URL built release with
 # plain roc (the size and sections of the path build) and check and dev with boink (the build
 # with the replacement given by hand), and the spec stages: `boink test` of the web template on
-# roc-boink-spec-platform and the web spec archives of scripts/release-spec.sh. Upload the files
+# roc-boink-spec-platform and the web spec archives of scripts/release-spec.sh (which also makes
+# the spec host archives of Blitz, DVUI, macOS and Android; the blitz one runs
+# `scripts/blitz.sh spec-host`, cargo). Upload the files
 # of out_dir to base_url.
 #
 # Needs the hosts and boink: run `tools/zig/zig build` first (`zig build release` does it).
@@ -427,8 +429,9 @@ http=$(grep -o 'https://github.com/roc-lang/http/[^"]*' examples/ssr/server.roc)
 printf 'basic-webserver %s\nhttp %s\n' "$webserver" "$http" >>"$new/urls.txt"
 (cd "$new" && find . -type f ! -name SHA256SUMS -printf '%P\n' | LC_ALL=C sort | xargs -d '\n' sha256sum >SHA256SUMS)
 
-# The spec stages of web apps (scripts/release-spec.sh): roc-boink-spec-platform (its urls.txt row
-# after roc-boink-web) and the web spec archives; SHA256SUMS is made again.
+# The spec stages (scripts/release-spec.sh): roc-boink-spec-platform (its urls.txt row after
+# roc-boink-web), the web spec archives and the spec host archives of the other platforms;
+# SHA256SUMS is made again.
 . scripts/release-spec.sh
 release_spec "$version" "$new"
 
