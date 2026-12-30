@@ -52,6 +52,8 @@ grep -qaF "$mark" "$work/kit-dev.wasm" || { tail -20 "$work/kit-dev.txt" >&2; ec
 # A game without `troops` in its spec has no shader of a crowd.
 for app in app cove_app; do
 	! grep -qaF 'fn vertex_troop' "$work/kit-$app.wasm" || { echo "rocco-web: kit/$app.roc has the shaders of troops" >&2; bad=1; }
+	# One without `net` has no line to a relay.
+	! grep -qaF 'the game left the room of the relay' "$work/kit-$app.wasm" || { echo "rocco-web: kit/$app.roc has the code of net" >&2; bad=1; }
 done
 timeout 300 "$node" tests/rocco/kit/web.mjs "$work/kit-app.wasm" "$work/kit-cove_app.wasm" "$work/packs.txt" || bad=1
 
