@@ -50,6 +50,7 @@
 //!   zig build -Dgpu gpu-present-x11  the DVUI present thread on an X11 window of an Xvfb (a real swapchain)
 //!   zig build -Dgpu wgpu-licenses  the license list of wgpu-native (scripts/wgpu-licenses.py, needs cargo) into zig-out/wgpu/THIRD_PARTY_LICENSES.md
 //!   zig build anim-test  the animation specs of the mobile hosts (hostlib/anim) and their vectors (tests/mobile/anim); compiled for iOS and Android
+//!   zig build hostlib-sqlite-test  SQLite of the native hosts (hostlib/sqlite) on the amalgamation (fetched once, about 3 MB); compiled for macOS (system library)
 //!   zig build ios-engine  the engine for the iOS simulator and iOS devices into zig-out/ios/, symbols checked
 //!   zig build ios-archive  examples/ios/counter as iOS and Linux archives, marked with `boink ios-retag`, checked (tests/ios/archive.py)
 //!   zig build ios-release-test  the roc-boink-ios release bundle on Linux, with fake host libraries and a fake xcrun (scripts/release-ios.sh self-test)
@@ -914,6 +915,7 @@ pub fn build(b: *std.Build) void {
     addTailwind(b);
     addMacosEngine(b);
     addAnim(b);
+    addSqlite(b);
     addGpu(b, dvui);
     addIosCore(b);
     addIosEngine(b);
@@ -1295,6 +1297,72 @@ fn addAnim(b: *std.Build) void {
         step.dependOn(&b.addInstallFile(lib.getEmittedBin(), b.fmt("anim/{s}/libboink_anim.a", .{x[0]})).step);
     }
     step.dependOn(&b.addInstallFile(b.path("hostlib/anim/boink_anim.h"), "anim/include/boink_anim.h").step);
+}
+
+// ==================================================================== SQLite of the native hosts (design 0010, MV-SV21)
+//   zig build hostlib-sqlite-test  hostlib/sqlite on the SQLite amalgamation (the lazy dependency
+//                                  sqlite_amalgamation, fetched only by this step and by hosts that
+//                                  link it): the wire, a thread per database, pages, the lock, the
+//                                  cache, cancels; then sqlite.zig compiled for aarch64-macos, where
+//                                  it loads the system library instead
+fn addSqlite(b: *std.Build) void {
+    const step = b.step("hostlib-sqlite-test", "SQLite of the native hosts (hostlib/sqlite) on the amalgamation; compiled for macOS (system library)");
+    const host = b.graph.host;
+    const amalgamation = sqliteAmalgamation(b, host, .Debug) orelse return;
+    const mod = b.createModule(.{
+        .root_source_file = b.path("hostlib/sqlite/sqlite_test.zig"),
+        .target = host,
+        .optimize = .Debug,
+        .link_libc = true,
+        .imports = &.{.{ .name = "hostsqlite", .module = hostSqlite(b, host, .Debug) }},
+    });
+    mod.linkLibrary(amalgamation);
+    const run = b.addRunArtifact(b.addTest(.{ .name = "hostlib-sqlite", .root_module = mod }));
+    run.has_side_effects = true;
+    step.dependOn(&run.step);
+    // The Apple path (dlopen of the system library) compiles; only the Mac runner runs it.
+    const mac = b.resolveTargetQuery(std.Target.Query.parse(.{ .arch_os_abi = "aarch64-macos" }) catch unreachable);
+    const mac_obj = b.addObject(.{ .name = "hostlib-sqlite-macos", .root_module = b.createModule(.{
+        .root_source_file = b.path("hostlib/sqlite/compile_check.zig"),
+        .target = mac,
+        .optimize = .ReleaseSafe,
+        .link_libc = true,
+        .imports = &.{.{ .name = "hostsqlite", .module = hostSqlite(b, mac, .ReleaseSafe) }},
+    }) });
+    step.dependOn(&mac_obj.step);
+}
+
+/// Module `hostsqlite` (hostlib/sqlite). On a non-Apple target the host must also link
+/// `sqliteAmalgamation`.
+fn hostSqlite(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Module {
+    return b.createModule(.{
+        .root_source_file = b.path("hostlib/sqlite/sqlite.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "hostio", .module = hostIo(b, target, optimize) }},
+    });
+}
+
+/// The SQLite amalgamation (public domain) as a static library, for hosts on targets without
+/// a system SQLite that hostlib/sqlite loads (Linux, Windows, later Android). Null until the
+/// lazy dependency is fetched (zig fetches it and runs the build again).
+fn sqliteAmalgamation(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) ?*std.Build.Step.Compile {
+    const dep = b.lazyDependency("sqlite_amalgamation", .{}) orelse return null;
+    const mod = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true, .pic = true });
+    mod.addCSourceFile(.{
+        .file = dep.path("sqlite-amalgamation-3550000/sqlite3.c"),
+        .flags = &.{
+            "-DSQLITE_THREADSAFE=1", // serialized, as the system library of Apple
+            "-DSQLITE_DQS=0", // a double-quoted text is a name, never a string
+            "-DSQLITE_DEFAULT_MEMSTATUS=0",
+            "-DSQLITE_OMIT_LOAD_EXTENSION", // no dlopen of extension files
+            "-DSQLITE_OMIT_SHARED_CACHE",
+            "-DSQLITE_LIKE_DOESNT_MATCH_BLOBS",
+            "-DSQLITE_USE_ALLOCA",
+        },
+    });
+    return b.addLibrary(.{ .linkage = .static, .name = "sqlite3", .root_module = mod });
 }
 
 // ==================================================================== GPU kinds of the native hosts (GPU13)
