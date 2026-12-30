@@ -666,7 +666,7 @@ final class Host: NSObject, NSTextFieldDelegate {
             if let id = d.id, nodes[id] === d { nodes.removeValue(forKey: id) }
             if let v = d.view {
                 byView.removeValue(forKey: ObjectIdentifier(v))
-                if let inner = (v as? NSScrollView)?.documentView ?? (v as? SecureField)?.field { byView.removeValue(forKey: ObjectIdentifier(inner)) }
+                if let inner = (v as? NSScrollView)?.documentView ?? (v as? SecureField)?.field ?? (v as? SwitchRow)?.toggle { byView.removeValue(forKey: ObjectIdentifier(inner)) }
                 constraints.removeValue(forKey: ObjectIdentifier(v))
                 framedViews.remove(ObjectIdentifier(v))
                 v.removeFromSuperview()

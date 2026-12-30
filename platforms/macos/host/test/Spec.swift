@@ -63,6 +63,8 @@ extension StepRun {
         case "checkbox": return ["checkbox"]
         case "textbox": return ["text-field", "text-area"]
         case "slider": return ["slider"]
+        case "switch": return ["switch"]
+        case "spinbutton": return ["stepper"]
         case "combobox", "listbox": return ["dropdown"]
         case "radiogroup", "tablist": return ["segmented"]
         case "progressbar": return ["progress"]
@@ -109,8 +111,9 @@ extension StepRun {
     /// (checkbox) and enabled state (not the text area: its NSTextView answers AXEnabled false
     /// while it takes text) come from the element. The node's attributes are only the Linux
     /// test host's model of them. The other tags are read from the node.
-    static let axTags: Set<String> = ["button", "file-button", "checkbox", "text-field", "text-area", "slider", "dropdown", "segmented"]
-    static let axValueTags: Set<String> = ["text-field", "text-area", "slider", "dropdown", "segmented"]
+    static let axTags: Set<String> = ["button", "file-button", "checkbox", "switch", "text-field", "text-area", "slider", "stepper", "dropdown", "segmented"]
+    static let axValueTags: Set<String> = ["text-field", "text-area", "slider", "stepper", "dropdown", "segmented"]
+    static let checkableTags: Set<String> = ["checkbox", "switch"]
 
     /// The AX roles (as the `ax` tree prints them) of a spec role, for the tags of `axTags`.
     static func axRoles(_ role: String) -> Set<String> {
@@ -119,6 +122,8 @@ extension StepRun {
         case "checkbox": return ["checkbox"]
         case "textbox": return ["textfield", "textarea"]
         case "slider": return ["slider"]
+        case "switch": return ["checkbox", "switch"]
+        case "spinbutton": return ["incrementor"]
         case "combobox", "listbox": return ["popupbutton", "combobox"]
         case "radiogroup", "tablist": return ["radiogroup", "tabgroup"]
         default: return []
@@ -130,7 +135,7 @@ extension StepRun {
     /// tree descends (a single-celled control's cell); a text area's is its text view's. Nil:
     /// a tag not in `axTags`, or no element.
     func axElement(_ n: Node) -> NSAccessibilityProtocol? {
-        guard StepRun.axTags.contains(StepRun.tag(n)), var view = n.view else { return nil }
+        guard StepRun.axTags.contains(StepRun.tag(n)), var view = n.control else { return nil }
         if StepRun.tag(n) == "text-area", let text = (view as? NSScrollView)?.documentView { view = text }
         if view.isAccessibilityElement() { return view }
         var found: [NSAccessibilityProtocol] = []
@@ -616,8 +621,8 @@ extension StepRun {
             let want = args[0] == "true"
             let tag = StepRun.tag(n)
             var got = verb == "expect-checked" ? checked(n) : n.attrs["enabled"] == "false"
-            // A checkbox's AX value is 1 when it is on; a control's AXEnabled (not a text area's).
-            if StepRun.axTags.contains(tag), verb == "expect-checked" ? tag == "checkbox" : tag != "text-area" {
+            // A checkbox's or switch's AX value is 1 when it is on; a control's AXEnabled (not a text area's).
+            if StepRun.axTags.contains(tag), verb == "expect-checked" ? StepRun.checkableTags.contains(tag) : tag != "text-area" {
                 guard let e = axElement(n) else { throw fail("\(tag) has no accessibility element") }
                 got = verb == "expect-checked" ? StepRun.axText(e.accessibilityValue()) == "1" : !e.isAccessibilityEnabled()
             }
@@ -715,7 +720,7 @@ extension StepRun {
             guard args.count == 1, var v = Double(args[0]) else { throw Stop.bad }
             if let slider = n.view as? NSSlider {
                 slider.doubleValue = v
-                v = min(max(slider.doubleValue, slider.minValue), slider.maxValue)
+                v = host.onScale(slider.doubleValue, slider, n)
             }
             try send(n, "input", String(Int(v.rounded())))
         case "check", "uncheck":

@@ -4,14 +4,19 @@ import macos.Mac
 
 # The controls of the macOS schema. A static value is written into the markup, a value in
 # braces is a hole typed by its `Mac.*_word` encoder.
-Model : { user : Str, password : Str, hidden : Bool, hint : Mac.Autofill }
+Model : { user : Str, password : Str, hidden : Bool, hint : Mac.Autofill, on : Bool, copies : I64, level : I64 }
 
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { user: "", password: "", hidden: Bool.True, hint: Password }
+init! = |_args, _ctx| { user: "", password: "", hidden: Bool.True, hint: Password, on: Bool.False, copies: 1, level: 0 }
 </script>
 
 <vstack>
 	<text-field autofill="username" bind:value={user} />
 	<text-field secure autofill={Password} bind:value={password} />
 	<text-field secure={hidden} autofill={hint} maxlength={20} bind:value={password} />
+	<switch title="Wi-Fi" bind:checked={on} />
+	<switch title="Slow" checked={hidden} enabled={on} size={Small} aria-label="Slow mode" />
+	<stepper min={0} max={10} step={2} wraps value={copies} />
+	<stepper aria-label="Copies" bind:value={copies} />
+	<slider min={0} max={100} step={5} bind:value={level} />
 </vstack>

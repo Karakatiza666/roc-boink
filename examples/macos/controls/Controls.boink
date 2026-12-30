@@ -1,10 +1,10 @@
 <script lang="roc">
 import core.Ctx
 
-Model : { user : Str, password : Str, new_password : Str, show : Bool }
+Model : { user : Str, password : Str, new_password : Str, show : Bool, wifi : Bool, copies : I64, level : I64 }
 
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { user: "", password: "", new_password: "", show: Bool.False }
+init! = |_args, _ctx| { user: "", password: "", new_password: "", show: Bool.False, wifi: Bool.False, copies: 1, level: 40 }
 </script>
 
 <vstack spacing={8} padding={All(16)} align={Fill} width={AtLeast(320)}>
@@ -17,4 +17,15 @@ init! = |_args, _ctx| { user: "", password: "", new_password: "", show: Bool.Fal
 	<text>User is {user}</text>
 	<text>Password is {password}</text>
 	<text>New password is {new_password}</text>
+
+	<switch title="Wi-Fi" bind:checked={wifi} />
+	{#if wifi}<text>Wi-Fi is on</text>{:else}<text>Wi-Fi is off</text>{/if}
+	<!-- A stepper has no text of its own, so a `text` beside it shows the number. -->
+	<hstack>
+		<text>Copies: {copies}</text>
+		<stepper aria-label="Copies" min={1} max={10} step={1} bind:value={copies} />
+	</hstack>
+	<!-- `step`: the slider takes only the values 0, 5, 10, ... -->
+	<slider aria-label="Level" min={0} max={100} step={5} bind:value={level} />
+	<text>Level is {level}</text>
 </vstack>

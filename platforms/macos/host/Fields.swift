@@ -64,8 +64,9 @@ final class SecureField: NSView {
 }
 
 extension Node {
-    /// The view that is the element: the field inside a `SecureField`, else `view`.
-    var control: NSView? { (view as? SecureField)?.field ?? view }
+    /// The view that is the element: the field inside a `SecureField`, the switch of a `SwitchRow`,
+    /// else `view`.
+    var control: NSView? { (view as? SecureField)?.field ?? (view as? SwitchRow)?.toggle ?? view }
 }
 
 extension Host {

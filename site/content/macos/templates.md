@@ -32,7 +32,7 @@ The root is one element, usually a stack. There is no `<window>` element, becaus
 | Layout | `vstack`, `hstack`, `form`, `box`, `scroll`, `divider`, `spacer`, `overlay` |
 | Lists | `list`, `row` |
 | Text and pictures | `text`, `image` (an SF Symbol), `asset-image` |
-| Controls | `button`, `text-field`, `text-area`, `checkbox`, `slider`, `dropdown`, `segmented`, `progress` |
+| Controls | `button`, `text-field`, `text-area`, `checkbox`, `switch`, `stepper`, `slider`, `dropdown`, `segmented`, `progress` |
 | Files | `file-button`, `drop-zone` |
 | Other | `shortcut`, `hover`, `surface` (drawing), `gpu-surface` |
 
@@ -51,6 +51,8 @@ Attributes with braces take Roc values, and the compiler checks their types. Eve
 | `color`, `fill` | System colors such as `Label`, `SecondaryLabel`, `Accent`, or `Adaptive({ light, dark })` |
 | `secure` | On a `text-field`: no value, or a `Bool` in braces. The text is hidden |
 | `autofill` | On a `text-field`: `Username`, `Password`, `NewPassword`, `OneTimeCode`, `Email`, `Name`, `Phone` |
+| `min`, `max`, `step` | On a `slider` and a `stepper`: whole numbers. A `slider` with a `step` takes only the values `min`, `min` + `step`, ... |
+| `wraps` | On a `stepper`, no value: past `max` comes `min` |
 
 ### Passwords
 
@@ -62,14 +64,27 @@ Attributes with braces take Roc values, and the compiler checks their types. Eve
 
 `secure` with no value makes a secure field. `secure={Bool}` hides or shows the text of one field. The text, the caret and the focus stay. The names are those of the [mobile](/docs/mobile/controls) `text-field`.
 
+### Switch and stepper
+
+```boink
+<switch title="Wi-Fi" bind:checked={wifi} />
+<hstack>
+	<text>Copies: {copies}</text>
+	<stepper aria-label="Copies" min={1} max={10} step={1} bind:value={copies} />
+</hstack>
+<slider aria-label="Level" min={0} max={100} step={5} bind:value={level} />
+```
+
+A `stepper` has no text of its own, so put a `text` beside it and give it an `aria-label`. A `switch` takes its name from its `title`.
+
 ## Binds
 
 | Bind | Elements | Type of the field |
 |---|---|---|
 | `bind:value` | `text-field`, `text-area` | `Str` |
-| `bind:value` | `slider` | A number type |
+| `bind:value` | `slider`, `stepper` | A number type |
 | `bind:value` | `dropdown`, `segmented` | `Str`, the title. With `values={list}` beside `choices`, another type |
-| `bind:checked` | `checkbox` | `Bool` |
+| `bind:checked` | `checkbox`, `switch` | `Bool` |
 
 There is no `bind:group`. For one choice of several, use `segmented` or `dropdown`.
 

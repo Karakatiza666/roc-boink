@@ -1,0 +1,15 @@
+test "Controls: stepper and slider step"
+ok 1 expect-attr role spinbutton "Copies" "step" "1"
+ok 2 expect-value role spinbutton "Copies" "1"
+ok 3 fill role spinbutton "Copies" "4"
+ok 4 expect-value role spinbutton "Copies" "4"
+ok 5 expect-visible text "Copies: 4"
+ok 6 slide role slider "Level" 13
+ok 7 expect-value role slider "Level" "15"
+ok 8 expect-visible text "Level is 15"
+ok 9 slide role slider "Level" 12
+ok 10 expect-value role slider "Level" "10"
+ok 11 slide role slider "Level" 120
+ok 12 expect-value role slider "Level" "100"
+ok 13 expect-law
+passed 13 of 13

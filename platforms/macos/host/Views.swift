@@ -239,6 +239,10 @@ extension Host {
             let slider = NSSlider(value: 0, minValue: 0, maxValue: 100, target: self, action: #selector(slid(_:)))
             slider.isContinuous = true
             view = slider
+        case "ui-switch":
+            view = makeSwitch(n)  // Choices.swift
+        case "ui-stepper":
+            view = makeStepper()
         case "ui-dropdown":
             let popup = NSPopUpButton(frame: .zero, pullsDown: false)
             popup.target = self
@@ -335,6 +339,8 @@ extension Host {
     func applyAttr(_ n: Node, _ name: String, _ value: String?) {
         // Drawing surfaces and overlays (Drawing.swift).
         if applyDrawingAttr(n, name, value) { return }
+        // Switches, steppers and a slider's `step` (Choices.swift).
+        if applyChoiceAttr(n, name, value) { return }
         // A `secure={Bool}` field is a container (Fields.swift): the frame is the container's,
         // every other attribute is the field's in it.
         let view = ["width", "height", "squeeze"].contains(name) ? n.view : n.control
@@ -530,9 +536,11 @@ extension Host {
         // pop-up's choices select its value again.
         case (let slider as NSSlider, "min"):
             slider.minValue = Double(value ?? "") ?? 0
+            setTicks(slider, n)
             applyAttr(n, "value", n.attrs["value"])
         case (let slider as NSSlider, "max"):
             slider.maxValue = Double(value ?? "") ?? 100
+            setTicks(slider, n)
             applyAttr(n, "value", n.attrs["value"])
         case (let slider as NSSlider, "value"):
             let v = Double(value ?? "") ?? 0
@@ -1131,7 +1139,7 @@ extension Host {
 
     @objc func slid(_ sender: NSSlider) {
         guard let n = byView[ObjectIdentifier(sender)] else { return }
-        dispatch("input", at: n, text: String(Int(sender.doubleValue.rounded())))
+        dispatch("input", at: n, text: String(Int(onScale(sender.doubleValue, sender, n).rounded())))
     }
 
     @objc func chose(_ sender: NSPopUpButton) {
