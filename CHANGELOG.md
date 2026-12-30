@@ -4,6 +4,7 @@
 
 - New core modules `Clipboard` (`text!`, `set_text!`, `copy!`, `paste!`), `Media` (streams, recordings, photos, waveforms, sounds, permissions, devices) and `Hmac` (`sign!`, `same`), one API for all platforms. A host that cannot do a call answers with a reason. [Clipboard](site/content/boink/clipboard.md), [Media](site/content/boink/media.md).
 - New: `Io.random_bytes!`, `Ctx.random_bytes!`, `Io.uuid!`, `Io.digest!`, `Io.to_hex`, `Io.digest_file_range!`, `Ctx.digest_file_range!` and `Http.file_part_body` (an upload of a part of a picked file).
+- Web: the clipboard, the random bytes, the digest of a part of a file and the upload of a part of a file work. [Clipboard](site/content/boink/clipboard.md).
 - `Io.restrict`: the media operations are in the `desktop` group; the waveform of a file is in `files`.
 
 ### Added
@@ -31,6 +32,10 @@
 ### Added
 
 - `core.Input` has `SortEvent`, `Reorder`, `apply_reorder`, `Size`, `TextSelection` and `Places`, and `core.Lazy` has `pick`. `Dvui.SortEvent` is now `Input.SortEvent` (the same record), and `Dvui.reorder_data` gives the `Input.Reorder` of a `<reorder>`. [GUIDE](docs/GUIDE.md#events).
+- `boink bundle` in a package folder, or `boink bundle <dir>`, makes the archive of a release: it checks the package, then packs its `.roc`, `.boink`, `.js`, `.ts`, `.css` files and `package.toml`, with the compiled modules that `roc bundle` needs. [GUIDE](docs/GUIDE.md#share-components-in-a-package).
+### Added
+
+- Web and Blitz templates have `<boink:key>`: `event="keydown"` and `event="keyup"` give an `Html.KeyEvent`, and `event="shortcut" keys="mod+k, mod+shift+p"` takes a list of shortcuts, with the attribute `repeat`. One grammar of shortcuts for every target: `mod` is Command on Apple and Control elsewhere, and names are case-insensitive. On DVUI, `keys` takes `mod` too. [web events](site/content/web/events.md).
 
 ### Fixed
 
@@ -79,6 +84,7 @@
 - `boink dev`, web: the dev server can stand in front of the app's own server (step WT-D1 of the full-stack dev loop; `boink dev` starts the server in a later step). It sends the server every path, or the paths under some prefixes, and keeps `/__boink/*` and `<base>/_boink/*`. Answers stream as they come, a WebSocket is a tunnel, and an HTML answer of the server gets the dev client. A compressed HTML answer passes as it is, with one line in the terminal. While the server starts or restarts, a request waits for at most 20 s, then gets a 502 page that loads again when the server is ready.
 - macOS: every app has the standard menu bar: App, File, Edit, View, Go, Window and Help, with Command-W, Command-M, Command-H, About, Services, Hide Others and full screen. Before, it had Quit, Edit and Go only. [Menu bar](site/content/macos/menus.md).
 - macOS: `tooltip` is an attribute of every element, the hover tip (`toolTip`); `Mac.tooltip` is its prop.
+- Web: a file `ports.js` (or `ports.ts`) beside `app.roc` holds the handlers of the app's outgoing ports. `boink build` and `boink dev` import it in the boot and give it to `mount`. boink checks it: a port name that the app sends and the file does not export is the error PORT HANDLER, and `boink.nav` cannot be exported. [boink:port](site/content/web/boink-port.md).
 - `boink bundle app.roc`, on a Mac, builds an app of the macOS platform and writes it as `NAME.app`, with `Info.plist`, the icon, the assets, the GPU libraries of a GPU app and an ad-hoc signature, or your own with `--sign`. It does not notarize. Tested on Linux with stand-ins for `codesign`, `sips` and `iconutil`, and in CI on a Mac with the real tools. [GUIDE](docs/GUIDE.md#a-macos-app-bundle)
 - DVUI test scripts: `key NAME` on the headless host runs the `<boink:key>` shortcuts and `keydown` handlers, as in a window. Before, it knew only `key enter`, as a submit.
 - DVUI: `onrange` of a lazy list runs when the list is empty, with `start`, `end` and `len` of 0, as on the web and on Blitz.

@@ -1721,6 +1721,18 @@ Not provided: `Touch.rotationAngle` and the Safari `gesture*` events (use `Input
 
 macOS, Android and iOS have no window events: the element is the error `SUBSCRIPTION`. In L3 on DVUI, `Dvui.on_window_focus`, `Dvui.on_appearance`, `Dvui.on_quit` and `Dvui.on_files_dropped` give typed values, and `Dvui.on_resize` gives the size of the window, which has no template form.
 
+### Keys
+
+`<boink:key>` takes the keys of the whole page (web, Blitz) or of the window (DVUI), whatever has the focus. It is mounted and unmounted with its block.
+
+| Form | Web, Blitz | DVUI |
+|---|---|---|
+| `event="keydown"` | `on` gets an `Html.KeyEvent`, as `Html.on_key_down` | `on` gets a `Dvui.KeyEvent` |
+| `event="keyup"` | `on` gets an `Html.KeyEvent` | no |
+| `event="shortcut" keys="mod+k, mod+shift+p"` | A list of shortcuts, with `repeat` for key repeats. `on` gets the shortcut | One shortcut. `on` gets the keys text |
+
+A shortcut is modifiers (`mod`, `ctrl`, `cmd`, `alt`, `shift`) and one key, with `+` between them. `mod` is Command on Apple and Control elsewhere. The site docs have the list of keys: [web events](../site/content/web/events.md).
+
 ### Keys on DVUI
 
 A DVUI template takes keys with `<boink:key>`. `event="keydown"` gets each key that no widget took, as `Dvui.on_key_down`; its `on` gets a `Dvui.KeyEvent` (`key`, `ctrl`, `shift` and so on). `event="shortcut"` takes one shortcut in `keys`, as `Dvui.shortcut`; its `on` gets the keys text. The element is mounted and unmounted with its block, so a shortcut can be there for one part of the window only.
@@ -2975,7 +2987,6 @@ A Roc package can hold `.boink` templates. boink compiles them for the app's tar
 charts/
   main.roc          package [Chart] { core: "<roc-boink-core URL>", html: "<roc-boink-html URL>" }
   Chart.boink       a component
-  Chart.roc         empty, for `roc bundle` only
   package.toml      optional: boink = "0.0.10"
 ```
 
@@ -2998,10 +3009,21 @@ import charts.Chart
 | Files | All in the root of the package, beside `main.roc` |
 | Where boink copies it | `.boink/<app>/pkg/<key>/`. `<key>` is the name in the header |
 | URL package | boink reads it from roc's package cache. When it is not there, boink runs `roc deps` |
-| `roc bundle` | It needs a file for each exposed module. Add an empty `Chart.roc` (`Chart :: [].{}`) beside `Chart.boink`. boink replaces it with the compiled template |
 | Core | The package and the app must name the same `core`. Else the build stops with CORE MISMATCH |
 | Newer boink | With `boink = "<version>"` in `package.toml`, an older boink warns PACKAGE BOINK |
 | JavaScript components | A component file of a package does not work yet (JS PACKAGE) |
+
+To make a release, run `boink bundle` in the package folder, or `boink bundle charts` from outside it. Put the archive that it writes on a web server: its URL is the package's version.
+
+| `boink bundle` | Detail |
+|---|---|
+| Check first | `boink check` of the package, for the html target or for `--target=<name>`. An error stops it |
+| Files of the archive | Each `.roc`, `.boink`, `.js`, `.ts`, `.css` file and `package.toml` in the root of the package. Not `Build.roc`, and no subfolders |
+| Compiled templates | `roc bundle` needs a `.roc` file for each exposed module, so the archive holds the compiled `Chart.roc` of each `Chart.boink`. boink compiles the templates again for each app. You do not write these files |
+| Dependencies | Name `core`, `html` and other packages by URL: `roc bundle` refuses a path out of the package |
+| Output | The archive in the working folder, or in `--output-dir=DIR`. boink prints its path |
+
+`boink bundle` of a macOS app is [another command](#a-macos-app-bundle). boink packs a package when you give a folder or a `.roc` file with a `package` header, or when the working folder has no `app.roc` and its `main.roc` is a package.
 
 ## A view built from data (`{@render e}`)
 

@@ -822,6 +822,26 @@
             },
             .doc = "a media feature (prefers-color-scheme, ...): feature, on",
         },
+        // The keys of the page (`Html.keyboard`) and shortcuts (zig/boink/src/shortcut.zig).
+        .{
+            .kind = "key",
+            .order = 4,
+            .arg = "event",
+            .value = "Html.key_data({ev})",
+            .value_type = "Html.KeyEvent",
+            .import = "import html.Html",
+            .key_events = .{ "keydown", "keyup", "shortcut" },
+            .key_list = true,
+            .key_names = .{
+                "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u",
+                "v", "w", "x", "y", "z", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "f1", "f2", "f3", "f4", "f5",
+                "f6", "f7", "f8", "f9", "f10", "f11", "f12", "enter", "escape", "space", "tab", "backspace", "delete",
+                "insert", "home", "end", "page_up", "page_down", "up", "down", "left", "right", "minus", "equal",
+                "comma", "period", "slash", "semicolon", "quote", "backquote", "backslash", "bracket_left",
+                "bracket_right",
+            },
+            .doc = "keys: event=keydown or keyup (on gets an Html.KeyEvent) or event=shortcut with keys=\"mod+k, mod+shift+p\" and repeat",
+        },
         // The frame clock (docs/ANIMATION_DESIGN.md 3.4, 5.4, 8.7; `Html.on_frame`): the handler
         // runs on each frame while the node is mounted; `event` is the frame time in ms.
         .{

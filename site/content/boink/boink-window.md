@@ -60,6 +60,6 @@ On DVUI the events are these:
 | `files` | The paths of files dropped on the window, one on each line |
 | `quit` | `"window"` or `"system"`, when the app is about to end |
 
-For keys on DVUI, use [`<boink:key>`](/docs/dvui/keys). For the color scheme on every platform, use [`<boink:media>`](/docs/boink/boink-media).
+For keys and shortcuts, use `<boink:key>` ([web](/docs/web/events), [DVUI](/docs/dvui/keys)). For the color scheme on every platform, use [`<boink:media>`](/docs/boink/boink-media).
 
 A server render and a static export listen to nothing.

@@ -31,6 +31,46 @@ init! = |_args, _ctx| { saved: 0, last: "" }
 
 `mods.primary` is Command on a Mac and Control elsewhere, so one shortcut works everywhere. With Control or Command down, letters are lower case, also from a Cyrillic or Greek layout. While an input method composes, no handler gets its keys.
 
+## Keys of the page and shortcuts
+
+`<boink:key>` takes the keys of the whole page, whatever has the focus. It draws nothing and has no children. It listens while its block is mounted.
+
+| Form | When `on` runs | What `on` gets |
+|---|---|---|
+| `event="keydown"` | For each key that goes down | The key event, as `onkeydown` |
+| `event="keyup"` | For each key that goes up | The key event |
+| `event="shortcut" keys="mod+k, mod+shift+p"` | For one of these shortcuts | The shortcut, a `Str`, such as `"mod+shift+p"` |
+
+```boink Shortcuts.boink
+<script lang="roc">
+Model : { last : Str, open : Bool }
+
+init! = |_args, _ctx| { last: "", open: False }
+</script>
+
+<main>
+	<boink:key event="keyup" on={|e| last = e.key} />
+	<boink:key event="shortcut" keys="mod+k, mod+shift+p" on={|_| open = !open} />
+	{#if open}
+		<boink:key event="shortcut" keys="escape" on={|_| open = False} />
+		<p>Last key: {last}</p>
+	{/if}
+</main>
+```
+
+A shortcut prevents the default action of the browser. A key repeat does not run it, unless the element has `repeat`. A shortcut with no `mod`, `ctrl`, `cmd` or `alt` does not run while a text field, a text area or an editable element has the focus.
+
+### The keys of a shortcut
+
+`keys` is a fixed text. A shortcut is modifiers and one key, with `+` between them. Commas split several shortcuts. Case is free: `Mod+K` is `mod+k`. A wrong name is an error.
+
+| Part | Words |
+|---|---|
+| Modifiers, each one time, in any order | `mod` (Command on Apple, Control elsewhere), `ctrl` (the Control key), `cmd` or `meta` (Command on Apple, the Windows or Super key elsewhere), `alt` (Option on Apple), `shift` |
+| One key | `a` to `z`, `0` to `9`, `f1` to `f12`, `enter`, `escape`, `space`, `tab`, `backspace`, `delete`, `insert`, `home`, `end`, `page_up`, `page_down`, `up`, `down`, `left`, `right`, `minus`, `equal`, `comma`, `period`, `slash`, `semicolon`, `quote`, `backquote`, `backslash`, `bracket_left`, `bracket_right` |
+
+`mod` with `ctrl` or `cmd` is an error, because they are one key on some systems. `on` gets the shortcut in its standard form: lower case, with the modifiers in the order `mod`, `ctrl`, `cmd`, `alt`, `shift`.
+
 ## The whole window
 
 [`<boink:window>`](/docs/boink/boink-window) listens on the window, whatever has the focus. For a key event its handler gets only the key's name as a `Str`. For other events it gets `""`.

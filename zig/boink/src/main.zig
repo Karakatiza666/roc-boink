@@ -22,6 +22,7 @@
 //!       `forApp`, `forFile`; docs/BOINK_SCHEMA.md 17.1). For check, build, test and run, a
 //!       value that is not a boink target is roc's (`--target=x64glibc`).
 //!   boink bundle [bundle options] [build options] [app.roc]   the .app of a macOS app (macapp.zig)
+//!   boink bundle [--output-dir=DIR] [package dir]   the archive of a package with templates (pkgbundle.zig)
 //!   boink new <dir> [--platform=<name>] [--urls=<file>]   a new app from a template (new.zig)
 //!   boink lsp                                the language server on stdio (lsp.zig, 12.2)
 //!   boink strip-js IN OUT                    IN without its comments to OUT (jsstrip.zig)
@@ -56,9 +57,12 @@ const stagem = @import("stage.zig");
 const routesm = @import("routes.zig");
 const staticm = @import("static.zig");
 const bundlem = @import("bundle.zig");
+const pkgbundlem = @import("pkgbundle.zig");
 const npmm = @import("npm.zig");
 const pkgfilem = @import("pkgfile.zig");
 const sitem = @import("site.zig");
+const portsm = @import("ports.zig");
+const jsfilem = @import("jsfile.zig");
 const exportm = @import("export.zig");
 const rebuild = @import("rebuild.zig");
 const statichtml = @import("statichtml.zig");
@@ -97,6 +101,8 @@ const usage =
     \\       boink plugin pin [app.roc]
     \\       boink bundle [--name=NAME] [--id=ID] [--icon=PNG] [--version=V] [--build=N] [--url-scheme=SCHEME] [--sign=IDENTITY] [--roc=<roc>] [roc options] [app.roc]
     \\       (on macOS: builds a macOS app and writes NAME.app, signed ad hoc without --sign)
+    \\       boink bundle [--output-dir=DIR] [--roc=<roc>] [check options] [package dir]
+    \\       (a package with templates: boink check, then the archive of its release URL, whose name it prints)
     \\       boink ios-retag sim|device APP.a   (mark the arm64mac archive of an app for iOS, in place)
     \\       boink strip-js IN OUT   (write the JavaScript file IN without its comments to OUT)
     \\       boink flavor --platform=web --axes=release [-o out.roc] main.roc
@@ -322,6 +328,9 @@ fn run(ctx: *Ctx, args: []const [:0]const u8) !u8 {
         if (std.mem.eql(u8, cmd, sub)) return rocCmd(ctx, sub, args[2..]);
     }
     if (std.mem.eql(u8, cmd, "bundle")) {
+        if (try pkgbundlem.packageEntry(ctx.a, ctx.io, Io.Dir.cwd(), args[2..])) |entry| {
+            return pkgbundlem.main(ctx.a, ctx.io, ctx.env, entry, args[2..]);
+        }
         const rest = try withApp(ctx, cmd, args[2..]) orelse return 2;
         flushErr(ctx);
         return macappm.main(ctx.a, ctx.io, ctx.env, appOf(rest), rest);
@@ -2317,7 +2326,9 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
         var argv = try rocArgv(ctx, roc, sub);
         try argv.appendSlice(ctx.a, pass.items);
         try argv.appendSlice(ctx.a, tail);
-        return spawnInherit(ctx, argv.items);
+        const code = try spawnInherit(ctx, argv.items);
+        if (std.mem.eql(u8, sub, "check") and (code == 0 or code == 2) and !try checkPorts(ctx, app, app_dir)) return 1;
+        return code;
     }
 
     // The target: `--target=`, else the platform line of the app.
@@ -2385,6 +2396,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     // The mistake of a NEAR NAME is silent, so `boink check` fails (docs/SCRIPT_MODULE_DESIGN.md
     // 3.4); `build` and `dev` go on.
     if (std.mem.eql(u8, sub, "check") and code == 0 and ctx.near_name) return 2;
+    if (std.mem.eql(u8, sub, "check") and (code == 0 or code == 2) and !try checkPorts(ctx, app, app_dir)) return 1;
     if (std.mem.eql(u8, sub, "check") and (code == 0 or code == 2) and ctx.js_files.items.len > 0 and try bundlem.hasTool(ctx.a, ctx.io, app_dir, ctx.build_npm)) {
         const b = try bundlem.run(ctx.a, ctx.io, .{ .app_dir = app_dir, .name = std.fs.path.stem(app), .files = ctx.js_files.items, .mode = .check, .npm = ctx.build_npm });
         try Io.File.stderr().writeStreamingAll(ctx.io, b.messages);
@@ -2402,6 +2414,18 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     try run_argv.appendSlice(ctx.a, pass.items);
     try run_argv.appendSlice(ctx.a, tail);
     return spawnInherit(ctx, run_argv.items);
+}
+
+/// `boink check` of a web app with `ports.js` (ports.zig): tells its messages, and adds it to the
+/// files that esbuild checks when it imports something. False: it has an error.
+fn checkPorts(ctx: *Ctx, app: []const u8, app_dir: []const u8) !bool {
+    const app_src = Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20)) catch return true;
+    if (!sitem.isWeb(app_src)) return true;
+    const ports = try portsm.find(ctx.a, ctx.io, app_dir) orelse return true;
+    if (try jsfilem.needsBundle(ctx.a, ports.file, ports.text)) try ctx.js_files.append(ctx.a, ports.file);
+    const said = try portsm.check(ctx.a, ctx.io, app_dir, ctx.web.path, ports);
+    try Io.File.stderr().writeStreamingAll(ctx.io, said.text);
+    return said.errors == 0;
 }
 
 /// Files from the disk for the type walk (typewalk.zig `Loader`).
@@ -4509,8 +4533,10 @@ test {
     _ = routesm;
     _ = @import("scope.zig");
     _ = @import("schema.zig");
+    _ = @import("shortcut.zig");
     _ = @import("dev.zig");
     _ = @import("macapp.zig");
+    _ = @import("pkgbundle.zig");
     _ = @import("flavor.zig");
     _ = @import("stage.zig");
     _ = @import("static.zig");
@@ -4519,6 +4545,7 @@ test {
     _ = rebuild;
     _ = @import("sitemap.zig");
     _ = @import("site.zig");
+    _ = @import("ports.zig");
     _ = @import("hosts.zig");
     _ = @import("urlscheme.zig");
     _ = @import("pkgfile.zig");

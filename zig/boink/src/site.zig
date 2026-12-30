@@ -44,6 +44,7 @@ const std = @import("std");
 const sortm = @import("sort.zig");
 const bundlem = @import("bundle.zig");
 const jsfilem = @import("jsfile.zig");
+const portsm = @import("ports.zig");
 const pkgfilem = @import("pkgfile.zig");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
@@ -65,7 +66,7 @@ pub const boink_dir = "_boink";
 const shell_dir = "_boink_shell/";
 
 /// The add-ons a platform's `www/` may have, by the name the runtime asks for.
-pub const addon_names = [_][]const u8{ "router", "pointer", "stream", "locks", "gpu", "jobs", "game", "render", "controls", "pages", "js" };
+pub const addon_names = [_][]const u8{ "router", "pointer", "stream", "locks", "gpu", "jobs", "game", "render", "controls", "observe", "media", "pages", "js" };
 
 /// The text of kind 120 (`open_mark` in packages/core/GpuDevice.roc): a wasm that holds it can
 /// open the GPU device. Only then does a site get the add-on `gpu` (gpu.js, about 13 KB), so an
@@ -88,7 +89,10 @@ const render_mark = "boink:core.Render";
 /// in packages/core/Controls.roc), so only an app that reads one has it.
 const controls_mark = "boink:core.Controls";
 
-/// `in` with the add-ons that its wasm can ask for: `gpu`, `game`, `render`, `jobs` and `controls` only with their mark in the wasm.
+/// The same for `media` (media.js): the text that core Media sends with its kinds.
+const media_mark = "boink:core.Media";
+
+/// `in` with the add-ons that its wasm can ask for: `gpu`, `game`, `render`, `jobs`, `controls` and `media` only with their mark in the wasm.
 /// `pages` (pages.js) is for a site with `.export` whose boot has the option `pages`. `js` (js.js) is for an
 /// app that uses a component of a `.js` file, and the boot loads it (`startJs`).
 fn usedAddons(a: Allocator, io: Io, in: Input) !Input {
@@ -96,12 +100,13 @@ fn usedAddons(a: Allocator, io: Io, in: Input) !Input {
     const components = try usedComponents(a, io, in);
     const gpu = std.mem.indexOf(u8, in.wasm, gpu_mark) != null or std.mem.indexOf(u8, in.wasm, game_mark) != null;
     for (in.platform.addons) |ad| {
-        const used = if (std.mem.eql(u8, ad.name, "gpu") or std.mem.eql(u8, ad.name, "game")) gpu else if (std.mem.eql(u8, ad.name, "render")) std.mem.indexOf(u8, in.wasm, render_mark) != null else if (std.mem.eql(u8, ad.name, "controls")) std.mem.indexOf(u8, in.wasm, controls_mark) != null else if (std.mem.eql(u8, ad.name, "jobs")) std.mem.indexOf(u8, in.wasm, jobs_mark) != null else if (std.mem.eql(u8, ad.name, "pages")) try pagesOf(a, in) != null else if (std.mem.eql(u8, ad.name, "js")) components.len > 0 else true;
+        const used = if (std.mem.eql(u8, ad.name, "gpu") or std.mem.eql(u8, ad.name, "game")) gpu else if (std.mem.eql(u8, ad.name, "render")) std.mem.indexOf(u8, in.wasm, render_mark) != null else if (std.mem.eql(u8, ad.name, "controls")) std.mem.indexOf(u8, in.wasm, controls_mark) != null else if (std.mem.eql(u8, ad.name, "media")) std.mem.indexOf(u8, in.wasm, media_mark) != null else if (std.mem.eql(u8, ad.name, "jobs")) std.mem.indexOf(u8, in.wasm, jobs_mark) != null else if (std.mem.eql(u8, ad.name, "pages")) try pagesOf(a, in) != null else if (std.mem.eql(u8, ad.name, "js")) components.len > 0 else true;
         if (used) try keep.append(a, ad);
     }
     var out = in;
     out.components = components;
     out.platform.addons = keep.items;
+    if (try portsm.find(a, io, in.app_dir)) |p| out.ports = .{ .name = "ports", .mark = "", .file = p.file, .text = p.text };
     return out;
 }
 
@@ -150,11 +155,27 @@ fn needsBundle(a: Allocator, components: []const Component) !bool {
     return false;
 }
 
-/// Run esbuild on the component files (bundle.zig), all of them, so that a file that two of them import is
+/// The components and then the ports file: what the site holds as JavaScript modules of the app.
+fn appModules(a: Allocator, in: Input) ![]Component {
+    var all: std.ArrayList(Component) = .empty;
+    try all.appendSlice(a, in.components);
+    if (in.ports) |p| try all.append(a, p);
+    return all.items;
+}
+
+/// The messages of the build check of the ports file (ports.zig).
+fn checkPorts(m: *Maker) !void {
+    const p = m.in.ports orelse return;
+    const said = try portsm.check(m.a, m.io, m.in.app_dir, m.in.web.path, .{ .file = p.file, .text = p.text });
+    try m.out.appendSlice(m.a, said.text);
+    m.errors += said.errors;
+}
+
+/// Run esbuild on `modules` (bundle.zig), all of them, so that a file that two of them import is
 /// in the site one time. Null after an error, which `m` has.
-fn bundled(m: *Maker, mode: bundlem.Mode) !?bundlem.Made {
-    const names = try m.a.alloc([]const u8, m.in.components.len);
-    for (m.in.components, names) |c, *n| n.* = c.file;
+fn bundled(m: *Maker, modules: []const Component, mode: bundlem.Mode) !?bundlem.Made {
+    const names = try m.a.alloc([]const u8, modules.len);
+    for (modules, names) |c, *n| n.* = c.file;
     const b = try bundlem.run(m.a, m.io, .{ .app_dir = m.in.app_dir, .name = m.in.name, .files = names, .mode = mode, .npm = m.in.build_npm });
     try m.out.appendSlice(m.a, b.messages);
     m.errors += b.errors;
@@ -173,24 +194,27 @@ fn licensesOf(m: *Maker) !?[]const u8 {
     return l.text;
 }
 
-/// Put the component files into the site and set their URLs. A file that imports nothing goes in as it is,
-/// so an app with only such files needs no esbuild.
+/// Put the component files and the ports file into the site and set their URLs. A file that imports
+/// nothing goes in as it is, so an app with only such files needs no esbuild.
 fn placeComponents(m: *Maker) !void {
     const a = m.a;
     const dir = if (m.in.dev) dev_js_dir else boink_dir;
-    const components = try a.dupe(Component, m.in.components);
-    m.in.components = components;
-    if (!try needsBundle(a, components)) {
-        for (components) |*c| {
+    const modules = try appModules(a, m.in);
+    defer {
+        m.in.components = modules[0..m.in.components.len];
+        if (m.in.ports != null) m.in.ports = modules[modules.len - 1];
+    }
+    if (!try needsBundle(a, modules)) {
+        for (modules) |*c| {
             const name = if (m.in.dev) try std.fmt.allocPrint(a, "{s}.js", .{c.name}) else try hashed(a, c.name, c.text, "js");
             c.js = try componentUrl(m, name, c.text);
             try m.put(try std.fmt.allocPrint(a, "{s}/{s}", .{ dir, name }), c.text, "");
         }
         return;
     }
-    const b = try bundled(m, if (m.in.dev) .dev else .site) orelse return;
+    const b = try bundled(m, modules, if (m.in.dev) .dev else .site) orelse return;
     for (b.files) |f| try m.put(try std.fmt.allocPrint(a, "{s}/{s}", .{ dir, f.path }), f.data, "");
-    for (components, b.entries) |*c, e| {
+    for (modules, b.entries) |*c, e| {
         c.js = try componentUrl(m, e.js, dataOf(b.files, e.js));
         if (e.css) |css| c.css = try componentUrl(m, css, dataOf(b.files, css));
     }
@@ -262,6 +286,8 @@ pub const Input = struct {
     exported: ?*const exportm.Exported = null,
     /// The components of `.js` files that the wasm uses (`usedAddons`).
     components: []const Component = &.{},
+    /// `ports.js` or `ports.ts` of the app (`usedAddons`): the boot gives it to `mount`.
+    ports: ?Component = null,
     /// The files of npm packages that the templates name (pkgfile.zig). Null: none, or `Web.single`,
     /// whose templates have the files themselves.
     npm: ?*pkgfilem.Store = null,
@@ -418,6 +444,7 @@ pub fn checkWww(a: Allocator, io: Io, app_dir: []const u8) !pkgfilem.Store.Messa
 /// The site of `in`: the files and the messages. `.errors > 0` writes nothing.
 pub fn make(a: Allocator, io: Io, all: Input) !Made {
     var m: Maker = try .of(a, io, try usedAddons(a, io, all), .site);
+    try checkPorts(&m);
     try placeComponents(&m);
     const in = m.in;
     const rel = in.statics == null and std.mem.eql(u8, in.web.base, "/");
@@ -788,6 +815,10 @@ fn bootText(a: Allocator, in: Input, prefix: []const u8, rel: bool, runtime_name
     const routed = in.statics != null;
     const hash = in.web.urls == .hash;
     try o.print(a, "import {{ mount }} from '{s}{s}';\n", .{ here, runtime_name });
+    if (in.ports) |p| {
+        try o.print(a, "import * as ports from '{s}{s}';\n", .{ here, p.js });
+        if (p.css) |css| try o.print(a, "document.head.append(Object.assign(document.createElement('link'), {{ rel: 'stylesheet', href: new URL('{s}{s}', import.meta.url) }}));\n", .{ here, css });
+    }
     if (in.exported) |x| {
         try o.appendSlice(a, "const root = document.getElementById('app');\n");
         // ` 404` after the history index: the host has no file for this URL (`exportm.lost_mark`,
@@ -828,6 +859,7 @@ fn bootText(a: Allocator, in: Input, prefix: []const u8, rel: bool, runtime_name
         , .{url});
     }
     try o.print(a, "  check: {s},\n", .{if (in.check) "true" else "false"});
+    try mountOptions(a, &o, in);
     // `<base>:`; the same for every build of the app, whatever the hashes of the files.
     try o.print(a, "  storagePrefix: '{s}:',\n", .{if (hash) "/" else in.web.base});
     const js = addonOf(in.platform, "js");
@@ -841,6 +873,13 @@ fn bootText(a: Allocator, in: Input, prefix: []const u8, rel: bool, runtime_name
     try o.appendSlice(a, "});\n");
     if (js) |k| try startJs(a, &o, in, here, addons[k].text);
     return o.items;
+}
+
+/// The options of `mount` that a site has only in some builds. `warn`: the runtime tells of a
+/// selector with no match and a port with no handler.
+fn mountOptions(a: Allocator, o: *std.ArrayList(u8), in: Input) !void {
+    if (in.ports != null) try o.appendSlice(a, "  ports,\n");
+    if (in.check or in.dev) try o.appendSlice(a, "  warn: true,\n");
 }
 
 // ---- Web.single: one HTML file (RT16c) ----
@@ -1049,14 +1088,19 @@ pub fn makeSingle(a: Allocator, io: Io, all: Input) !Made {
         const file = try std.fmt.allocPrint(a, "{s}.js", .{ad.name});
         if (try stripExports(&m, file, ad.text)) |s| try adds.append(a, s);
     }
+    try checkPorts(&m);
     var bodies: std.ArrayList([]const u8) = .empty;
     var bundle: ?bundlem.Made = null;
-    if (try needsBundle(a, in.components)) {
-        bundle = try bundled(&m, .single);
-        for (in.components) |c| try bodies.append(a, try std.fmt.allocPrint(a, "return " ++ bundlem.single_name ++ ".{s}();\n", .{c.name}));
-    } else for (in.components) |c| {
+    const modules = try appModules(a, in);
+    if (try needsBundle(a, modules)) {
+        bundle = try bundled(&m, modules, .single);
+        for (modules) |c| try bodies.append(a, try std.fmt.allocPrint(a, "return " ++ bundlem.single_name ++ ".{s}();\n", .{c.name}));
+    } else for (modules, 0..) |c, k| {
+        var named: std.ArrayList([]const u8) = .empty;
+        // The ports file has named exports too; a component has its default only.
+        if (k == in.components.len) for (try portsm.exportsOf(a, c.text) orelse &.{}) |x| try named.append(a, x.name);
         var why: []const u8 = "";
-        if (try jsfilem.asBody(a, c.text, &why)) |body| try bodies.append(a, body) else try m.fail(c.file, "WEB SINGLE", "`{s}` cannot go into the one file: {s}.", .{ c.file, why });
+        if (try jsfilem.moduleBody(a, c.text, named.items, &why)) |body| try bodies.append(a, body) else try m.fail(c.file, "WEB SINGLE", "`{s}` cannot go into the one file: {s}.", .{ c.file, why });
     }
     if (in.components.len > 0 and addonOf(in.platform, "js") == null) try m.fail("js.js", "WEB SINGLE", "The web platform of this app has no js.js, which starts the components of `.js` files. Use a newer release of the platform.", .{});
     if (m.errors > 0) return .{ .messages = m.out.items, .errors = m.errors, .sources = m.sources };
@@ -1094,11 +1138,13 @@ pub fn makeSingle(a: Allocator, io: Io, all: Input) !Made {
         try js.appendSlice(a, " };\n  }),\n");
     }
     try js.appendSlice(a, "};\n");
+    // Before the boot, which waits for the ports file.
+    if (bundle) |x| try js.appendSlice(a, dataOf(x.files, bundlem.single_js));
+    if (in.ports != null) try js.print(a, "const ports = await (async () => {{\n{s}}})();\n", .{bodies.items[in.components.len]});
     try js.appendSlice(a, try bootSingle(a, in));
     if (in.components.len > 0) {
-        if (bundle) |x| try js.appendSlice(a, dataOf(x.files, bundlem.single_js));
         try js.appendSlice(a, "(await addons.js()).start(document.getElementById('app'), {\n");
-        for (in.components, bodies.items) |c, body| try js.print(a, "  '{s}': async () => {{\n{s}  }},\n", .{ c.mark, body });
+        for (in.components, bodies.items[0..in.components.len]) |c, body| try js.print(a, "  '{s}': async () => {{\n{s}  }},\n", .{ c.mark, body });
         try js.appendSlice(a, "});\n");
     }
     try js.appendSlice(a, "}\n");
@@ -1162,6 +1208,7 @@ fn bootSingle(a: Allocator, in: Input) ![]const u8 {
         try o.print(a, flags_note ++ "  get flags() {{\n    return `{s}\\n${{history.state?.i ?? 0}}`;\n  }},\n", .{url});
     }
     try o.print(a, "  check: {s},\n", .{if (in.check) "true" else "false"});
+    try mountOptions(a, &o, in);
     // The file's name: Chromium gives every `file:` page one storage, so two files need two prefixes.
     try o.print(a, "  storagePrefix: '{s}:',\n", .{std.fs.path.stem(in.web.path)});
     if (in.platform.addons.len > 0) try o.appendSlice(a, "  addons,\n");
@@ -1720,6 +1767,53 @@ test "site: js.js and the component files that the wasm uses, and the messages o
     in.platform.addons = in.platform.addons[0..1];
     in.web = .{};
     try has((try make(a, io, in)).messages, "The web platform of this app has no js.js", true);
+}
+
+test "site: ports.js goes into the boot with `ports`; `warn` only in check and dev builds; a missing handler stops the site" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "app.roc", .data = "f! = |ctx| ctx.port_send!(\"theme\", \"x\")\n" });
+    var in = testIn(null, .{});
+    in.app_dir = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    in.platform = .{ .runtime = "export async function mount(o) {\n  return o;\n}\n" };
+
+    const plain = fileOf((try make(a, io, in)).files, "_boink/boot.js");
+    for ([_][]const u8{ "ports", "warn" }) |f| try std.testing.expect(std.mem.indexOf(u8, plain, f) == null);
+
+    try tmp.dir.writeFile(io, .{ .sub_path = "ports.js", .data = "export function theme(v) {}\nexport default (app) => {};\n" });
+    const release = try make(a, io, in);
+    const boot = fileOf(release.files, "_boink/boot.js");
+    try std.testing.expect(std.mem.indexOf(u8, boot, "import * as ports from './ports.") != null);
+    try std.testing.expect(std.mem.indexOf(u8, boot, "  ports,\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, boot, "warn") == null);
+    try std.testing.expect(std.mem.indexOf(u8, try listOf(a, release.files), "_boink/ports.") != null);
+
+    in.check = true;
+    try std.testing.expect(std.mem.indexOf(u8, fileOf((try make(a, io, in)).files, "_boink/boot.js"), "  warn: true,\n") != null);
+    in.check = false;
+    in.dev = true;
+    const dev = try make(a, io, in);
+    const dev_boot = fileOf(dev.files, "_boink/boot.js");
+    try std.testing.expect(std.mem.indexOf(u8, dev_boot, "import * as ports from './js/ports.js?v=") != null);
+    try std.testing.expect(std.mem.indexOf(u8, dev_boot, "  warn: true,\n") != null);
+    try std.testing.expect(fileOf(dev.files, "_boink/js/ports.js").len > 0);
+    in.dev = false;
+
+    in.web = .{ .shape = .single, .path = "a.html" };
+    const single = fileOf((try makeSingle(a, io, in)).files, "a.html");
+    try std.testing.expect(std.mem.indexOf(u8, single, "const ports = await (async () => {\nfunction theme(v) {}\nconst boink_default = (app) => {};\n\nreturn { theme, default: boink_default };\n})();\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, single, "  ports,\n") != null);
+    in.web = .{};
+
+    try tmp.dir.writeFile(io, .{ .sub_path = "ports.js", .data = "export function other() {}\n" });
+    const bad = try make(a, io, in);
+    try std.testing.expectEqual(@as(u32, 1), bad.errors);
+    try std.testing.expectEqual(@as(usize, 0), bad.files.len);
+    try std.testing.expect(std.mem.indexOf(u8, bad.messages, "PORT HANDLER") != null);
 }
 
 test "single: an import or an export of another shape is WEB SINGLE; a </script in the text is escaped" {
