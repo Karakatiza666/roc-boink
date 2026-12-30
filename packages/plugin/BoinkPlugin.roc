@@ -73,6 +73,9 @@ BoinkPlugin :: [].{
 	## The tool `boink-pack` is there with no entry in `tools`: the encoders for asset packs. The
 	## first of `args` is the kind. The table of hostlib/pack/tool.zig has the kinds and the form
 	## of their input. In `boink dev` they take less time, and their output is larger.
+	##
+	## The tool `boink-sound` is there too: the Opus encoder for sounds. `args` is the quality:
+	## `low`, `normal`, `high` or `exact`. boink downloads the program at its first run.
 	Op : { tool : Str, args : List(Str), input : List(U8) }
 
 	## What `emit` and `join` give. `files`: the assets of the app. `modules`: Roc modules, by name

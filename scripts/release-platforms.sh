@@ -126,7 +126,7 @@ PLATFORMS="blitz"
 # DVUI hosts (dvui_steps, release-dvui.sh).
 EXTRAS="plugin tools dvui vscode boink-tool android"
 plugin_steps() { echo "tools/zig/zig build plugin-host"; }
-tools_steps() { local t; for t in $TOOLS_TARGETS; do echo "scripts/release-tools.sh build-one $t"; done; }
+tools_steps() { local t; for t in $TOOLS_TARGETS; do echo "scripts/release-tools.sh build-one $t"; done; echo "tools/zig/zig build sound-tools"; }
 
 die() { echo "release-platforms: $*" >&2; exit 1; }
 
@@ -213,7 +213,7 @@ blitz_host_of() { # roc target -> the built host
 	esac
 }
 
-# libboink_media of each target in media/T/, where `boink build` takes it from (media.zig).
+# libboink_media and libboink_opus of each target in media/T/, where `boink build` takes it from (media.zig).
 blitz_media() { # STAGE TARGET...
 	local st=$1 t lib
 	shift
@@ -226,8 +226,10 @@ blitz_media() { # STAGE TARGET...
 		esac
 		mkdir -p "$st/media/$t"
 		cp "zig-out/media/$lib" "$st/media/$t/" || die "no libboink_media of $t (zig build media-libs)"
+		cp "zig-out/media/${lib/boink_media/boink_opus}" "$st/media/$t/" || die "no libboink_opus of $t (zig build media-libs)"
 	done
 	cp hostlib/media/LICENSES.md "$st/media/"
+	cp hostlib/opus/LICENSE.md "$st/media/OPUS-LICENSE.md"
 }
 
 blitz_stage() { # STAGE CORE_URL

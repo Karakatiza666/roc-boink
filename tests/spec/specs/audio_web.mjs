@@ -38,6 +38,11 @@ function wav(rate, frames, bits, sample) {
   return b;
 }
 const files = Object.fromEntries(['tone.ogg', 'tone.mp3', 'long.ogg'].map((f) => [f, readFileSync(media + f)]));
+// An Opus slice of `boink-sound high`: 0.1 s of 660 Hz, 0.2 s of 440 Hz, which is its loop, and 0.1 s of 880 Hz.
+files['loop.slice'] = readFileSync(media + 'loop.slice');
+files['cut.slice'] = files['loop.slice'].subarray(0, -50);
+files['bad.slice'] = Buffer.from(files['loop.slice']);
+files['bad.slice'][900] ^= 1;
 files['tone.wav'] = wav(44100, 17640, 16, (i) => 16384 * Math.sin((2 * Math.PI * 440 * i) / 44100));
 for (const kind of ['ogg', 'mp3', 'wav']) files[`cut.${kind}`] = files[`tone.${kind}`].subarray(0, -50);
 files['text.txt'] = Buffer.from('no sound');
@@ -79,6 +84,8 @@ if (location.search === '?alone') {
   await fetch('/told', { method: 'POST', body: JSON.stringify(told) });
 }`;
 const scripts = { '/_boink/boot.js': inline + steps, '/recorder.js': recorder };
+// What stands before the text of audio.opus.js: another browser. Null: the file is not there.
+let engine = '';
 let told;
 const telling = new Promise((r) => (told = r));
 const asked = [];
@@ -95,6 +102,7 @@ const server = http.createServer((req, res) => {
   if (scripts[p]) return void send('text/javascript', scripts[p]);
   // audio.js under a name that is not its own file, as in a single web file.
   if (p === '/_boink/inlined') return void send('text/javascript', readFileSync(path.join(dir, 'audio.js')));
+  if (p === '/_boink/audio.opus.js') return void (engine === null ? res.writeHead(404).end('no') : send('text/javascript', engine + readFileSync(path.join(dir, 'audio.opus.js'))));
   const file = files[p.replace('/assets/', '')];
   if (file) return void send('application/octet-stream', file);
   try {
@@ -419,6 +427,99 @@ check(alone.opened[0] === 200 && alone.opened[3] === 0x80000001 && alone.again[3
 check(alone.soon > 0.4 && alone.late < 1e-6, `a play just before the start is heard, and one of 600 ms before is not (${f3(alone.soon)}, ${f3(alone.late)})`);
 check(alone.ahead > 0.38 && alone.ahead < 0.4, `a clip whose samples come before the message of the page plays whole (${f3(alone.ahead)} s of 0.4 s are over 0.01)`);
 check(alone.had && !alone.has && alone.state === 'closed', `the end of the app closes the context and the port (${alone.state})`);
+check(errors.length === 0, `no error in the console (${errors.join('; ')})`);
+await t.page.close();
+
+// ---- the Opus slices of asset packs
+
+const opusFiles = () => asked.filter((p) => p.includes('audio.opus')).map((p) => p.slice(8)).join(' ');
+check(opusFiles() === '', `no file for Opus before the first such sound (${opusFiles()})`);
+const noDecoder = 'delete globalThis.AudioDecoder;';
+// Its first 20 ms are missing, as in a decoder that takes them for the delay of the codec.
+const lateDecoder = `{
+  const Real = AudioDecoder;
+  globalThis.AudioDecoder = class {
+    constructor({ output, error }) {
+      let first = true;
+      this.real = new Real({ error, output: (d) => (first ? ((first = false), d.close()) : output(d)) });
+    }
+    get state() { return this.real.state; }
+    get decodeQueueSize() { return this.real.decodeQueueSize; }
+    addEventListener(...a) { this.real.addEventListener(...a); }
+    configure(c) { this.real.configure(c); }
+    decode(c) { this.real.decode(c); }
+    flush() { return this.real.flush(); }
+    close() { this.real.close(); }
+  };
+}`;
+for (const [name, text, wanted] of [
+  ['the decoder of the browser', '', 'audio.opus.js'],
+  ['a browser without a decoder', noDecoder, 'audio.opus.js audio.opus.wasm'],
+  ['a decoder that drops its start', lateDecoder, 'audio.opus.js audio.opus.wasm'],
+]) {
+  t = await open();
+  asked.length = 0;
+  // The first load fails, and the next one tries again.
+  engine = null;
+  const start = await t.page.evaluate(async () => {
+    const h = (await import('/_boink/audio.js')).audio(new Map(), '', document.createElement('div'), null, new AbortController().signal, null, async (_, k, f) => [200, '', new Uint8Array(await (await fetch(`/assets/${f}`)).arrayBuffer())]);
+    await h(153, 0, '', new Uint8Array(), null, new AbortController());
+    const F = (v) => new Uint32Array(new Float32Array([v]).buffer)[0];
+    window.load = async (file, mode) => {
+      const [status, text, , id] = await h(154, file, `0 1 1 raw\t${mode}`, new Uint8Array(), null, new AbortController());
+      return { status, text, id };
+    };
+    // Voice 1, on the left side.
+    window.play = (id, looped, usFrom = 0) => h(156, 0x80000001, '', new Uint8Array(Uint32Array.of(1, 0x00140001, 1, id, 0, looped ? 3 : 2, 0, 0, usFrom, F(1), F(1), 0, 0, 0, 0, 0, 128, F(-1), 0, 0, 0).buffer));
+    window.stop = () => h(156, 0x80000001, '', new Uint8Array(Uint32Array.of(1, 0x00050003, 1, 0, 0, 20).buffer));
+    const none = await load('loop.slice', 1);
+    return none;
+  });
+  check(start.status === 0 && start.text.includes('did not start'), `${name}: a load without audio.opus.js fails (${start.status} ${start.text})`);
+  engine = text;
+  asked.length = 0;
+  for (const [file, what] of [['cut.slice', 'cut off'], ['bad.slice', 'damaged']]) {
+    const bad = await t.page.evaluate((f) => load(f, 1), file);
+    check(bad.status === 9 && bad.text.includes(what), `${name}: ${file} is refused (${bad.status} ${bad.text})`);
+  }
+  await t.page.mouse.click(5, 5);
+  for (const [mode, how] of [[1, 'in memory'], [2, 'as a stream']]) {
+    const clip = await t.page.evaluate((m) => load('loop.slice', m), mode);
+    check(clip.status === 200 && clip.text === '400000000\t1', `${name}, ${how}: the length and the channels (${clip.status} ${clip.text})`);
+    await sleep(200);
+    mark = await t.mark();
+    await t.page.evaluate((id) => play(id, false), clip.id);
+    await sleep(900);
+    h = await t.since(mark);
+    let { from, to } = sounding(h.left);
+    const at = (s, hz) => tone(h.left.subarray(from + Math.round(s * h.rate), from + Math.round((s + 0.05) * h.rate)), hz, h.rate);
+    const parts = [at(0.025, 660), at(0.125, 440), at(0.225, 440), at(0.325, 880)];
+    check(parts.every((a) => Math.abs(a - 0.5) < 0.04) && Math.abs((to - from) / h.rate - 0.4) < 0.004, `${name}, ${how}: all three parts sound once (${parts.map(f3)}, ${f3((to - from) / h.rate)} s)`);
+    mark = await t.mark();
+    await t.page.evaluate((id) => play(id, true), clip.id);
+    await sleep(2500);
+    h = await t.since(mark);
+    from = sounding(h.left).from;
+    const loop = h.left.subarray(from + Math.round(0.125 * h.rate), from + Math.round(2 * h.rate));
+    let weak = 1;
+    for (let i = 0; i + 1200 <= loop.length; i += 1200) weak = Math.min(weak, tone(loop.subarray(i, i + 1200), 440, h.rate));
+    // The slope of the sine changes by 0.0017 a sample.
+    check(weak > 0.46 && bend(loop) < 0.006, `${name}, ${how}: the loop goes on for 9 rounds with no gap and no jump (${f3(weak)}, ${bend(loop).toFixed(4)})`);
+    // A start in the middle of the loop.
+    await t.page.evaluate(() => stop());
+    await sleep(300);
+    mark = await t.mark();
+    await t.page.evaluate((id) => play(id, true, 950000), clip.id);
+    await sleep(700);
+    h = await t.since(mark);
+    from = sounding(h.left).from;
+    check(at(0.02, 440) > 0.46 && at(0.3, 440) > 0.46, `${name}, ${how}: a start after 0.95 s is in the loop (${f3(at(0.02, 440))}, ${f3(at(0.3, 440))})`);
+    await t.page.evaluate(() => stop());
+    await sleep(300);
+  }
+  check(opusFiles() === wanted, `${name}: the files (${opusFiles()})`);
+  await t.page.close();
+}
 check(errors.length === 0, `no error in the console (${errors.join('; ')})`);
 await browser.close();
 server.close();

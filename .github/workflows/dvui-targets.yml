@@ -227,7 +227,7 @@ jobs:
       - name: The DVUI hosts and the boink of each target
         run: |
           set -euo pipefail
-          { scripts/release-dvui.sh steps; for t in x86_64-linux aarch64-linux x86_64-windows aarch64-macos; do echo "scripts/release-tools.sh build-one $t"; done; } | while IFS= read -r line; do
+          { scripts/release-dvui.sh steps; for t in x86_64-linux aarch64-linux x86_64-windows aarch64-macos; do echo "scripts/release-tools.sh build-one $t"; done; echo "tools/zig/zig build sound-tools"; } | while IFS= read -r line; do
             echo "== $line"
             $line
           done 2>&1 | tee .tmp/ci-logs/build.log

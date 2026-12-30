@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # scripts/release-tools.sh on the built binaries (scripts/release-tools.sh build, or build-one
-# for each target): the four boink archives and their checks pass, then five mutants, each on
+# for each target): the four boink archives and their checks pass, then six mutants, each on
 # a copy, must fail the check:
 #   1. the aarch64-macos binary without its LC_CODE_SIGNATURE load command (unsigned);
 #   2. manifest.json without the tool row of aarch64-linux;
 #   3. the x86_64-linux binary with the build machine's path (the repository root) in it;
 #   4. the x86_64-linux binary built without -Dversion (`boink --version` prints `boink dev`);
-#   5. the x86_64-windows binary with an import of another DLL.
+#   5. the x86_64-windows binary with an import of another DLL;
+#   6. a boink-sound that is not the pinned one, in the build and in the release.
 # Each run has a time limit. Run from the repo root: bash tests/release/tools_test.sh
 . scripts/roc-env.sh
 set -euo pipefail
@@ -43,6 +44,9 @@ assert all(r["url"] == "https://example.invalid/tools-test/" + r["file"] for r i
 PY
 for t in x86_64-linux aarch64-linux x86_64-windows aarch64-macos; do
   grep -q " boink-$version-$t.tar.gz\$" "$stage/good/SHA256SUMS" || die "SHA256SUMS has no line of $t"
+done
+for f in x86_64-linux aarch64-linux x86_64-windows.exe aarch64-macos x86_64-macos; do
+  grep -q " boink-sound-$version-$f\$" "$stage/good/SHA256SUMS" || die "SHA256SUMS has no line of boink-sound for $f"
 done
 echo "[tools-test] ok: the four archives, their rows and checks"
 
@@ -105,5 +109,14 @@ PY
 if run mut5 RELEASE_TOOLS_BIN="$stage/bin5"; then die "mutant 5: a boink.exe that imports another DLL passed"; fi
 grep -q 'imports ntdl2.dll' "$stage/mut5.log" || { tail "$stage/mut5.log" >&2; die "mutant 5: no import message"; }
 echo "[tools-test] ok: mutant 5 (boink.exe imports another DLL) fails"
+# 6. Another boink-sound.
+cp -r zig-out/sound "$stage/sound6"
+echo >> "$stage/sound6/aarch64-macos/boink-sound"
+if run mut6 RELEASE_SOUND_BIN="$stage/sound6"; then die "mutant 6: another boink-sound passed"; fi
+cp -r "$stage/good" "$stage/mut6b"
+echo >> "$stage/mut6b/boink-sound-$version-x86_64-windows.exe"
+if timeout 300 bash scripts/release-tools.sh check "$stage/mut6b" > "$stage/mut6b.log" 2>&1; then die "mutant 6: a release with another boink-sound passed"; fi
+for l in mut6 mut6b; do grep -q 'hostlib/opus/pins.zon has' "$stage/$l.log" || { tail "$stage/$l.log" >&2; die "mutant 6: no message of the hash"; }; done
+echo "[tools-test] ok: mutant 6 (a boink-sound that is not the pinned one) fails"
 if [ -n "${TOOLS_TEST_LOGS:-}" ]; then cp "$stage"/*.log "$TOOLS_TEST_LOGS/"; fi
 echo "[tools-test] passed"

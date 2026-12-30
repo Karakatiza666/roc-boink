@@ -26,6 +26,7 @@ const plugin_pathm = @import("plugin_path.zig");
 const pluginm = @import("plugin.zig");
 const runnerm = @import("runner.zig");
 const sortm = @import("sort.zig");
+const sound_toolm = @import("sound_tool.zig");
 
 /// The record of the files of `assets/`. It is not in `plugins/`, where each directory has the
 /// name of a plugin. The cleanup of the copy (main.zig) leaves it.
@@ -127,6 +128,7 @@ const Bake = struct {
     build_src: ?[]const u8 = null,
     /// The version of the encoders of asset packs, once a plugin needs one.
     pack_version: ?[]const u8 = null,
+    sound: ?sound_toolm.Finder = null,
 
     fn path_(b: *Bake, parts: []const []const u8) ![]const u8 {
         return std.fs.path.join(b.a, parts);
@@ -483,9 +485,12 @@ const Bake = struct {
         var started: std.StringHashMapUnmanaged(void) = .empty;
         for (ops, needed.blobs, outputs) |op, input, *output| {
             const packs = std.mem.eql(u8, op.tool, pluginm.pack_tool);
-            const args = if (packs and b.o.quick) try std.mem.concat(arena, []const u8, &.{ op.args, &.{"quick"} }) else op.args;
+            const sounds = std.mem.eql(u8, op.tool, pluginm.sound_tool);
+            const args = if ((packs or sounds) and b.o.quick) try std.mem.concat(arena, []const u8, &.{ op.args, &.{"quick"} }) else op.args;
             const tool: pluginm.Tool = if (packs)
                 .{ .name = op.tool, .path = e.runner, .sha256 = try b.packVersion(e) orelse return null }
+            else if (sounds)
+                .{ .name = op.tool, .path = "", .sha256 = try (try b.soundFinder()).version() }
             else for (e.tools) |t| {
                 if (std.mem.eql(u8, t.name, op.tool)) break t;
             } else {
@@ -501,11 +506,12 @@ const Bake = struct {
             if ((try started.getOrPut(arena, output.*)).found_existing) continue;
             // Another copy of the app may run the same op now.
             const mine = try std.fmt.allocPrint(arena, "{s}.{s}", .{ output.*, std.fs.path.basename(b.o.dir) });
-            const program = if (packs) tool.path else try b.checkedProgram(e, tool) orelse return null;
+            const program = if (packs) tool.path else if (sounds) try b.soundProgram(e) orelse return null else try b.checkedProgram(e, tool) orelse return null;
             try jobs.append(arena, .{
                 .tool = tool.name,
                 .program = program,
                 .packs = packs,
+                .time_ms = if (packs or sounds) b.o.pack_ms else b.o.tool_ms,
                 .args = args,
                 .input = input,
                 .in = try std.fs.path.resolveAlloc(arena, &.{ try std.process.currentPathAlloc(b.io, arena), try std.mem.concat(arena, u8, &.{ mine, ".in" }) }),
@@ -539,6 +545,7 @@ const Bake = struct {
         program: []const u8,
         /// An encoder of the plugin runner, which gets the input in a request.
         packs: bool,
+        time_ms: i64,
         args: []const []const u8,
         input: []const u8,
         in: []const u8,
@@ -556,8 +563,6 @@ const Bake = struct {
         io: Io,
         cwd: []const u8,
         env: *const std.process.Environ.Map,
-        time_ms: i64,
-        pack_ms: i64,
 
         fn worker(w: *Work) Io.Cancelable!void {
             // One process for all encoders of this worker.
@@ -579,7 +584,7 @@ const Bake = struct {
                 try packer.*.?.start(w.a, w.io, job.program);
             }
             const p = &packer.*.?;
-            const output = try p.run(job.args, job.input, w.pack_ms) orelse {
+            const output = try p.run(job.args, job.input, job.time_ms) orelse {
                 defer packer.* = null;
                 p.r.finish();
                 return if (p.err.items.len > 0) p.err.items else "it gave no output";
@@ -601,9 +606,9 @@ const Bake = struct {
                 .environ_map = w.env,
                 .stdout_limit = .limited(1 << 20),
                 .stderr_limit = .limited(1 << 20),
-                .timeout = .{ .duration = .{ .raw = .fromMilliseconds(w.time_ms), .clock = .awake } },
+                .timeout = .{ .duration = .{ .raw = .fromMilliseconds(job.time_ms), .clock = .awake } },
             }) catch |x| switch (x) {
-                error.Timeout => return try std.fmt.allocPrint(w.a, "it did not end within {d} ms", .{w.time_ms}),
+                error.Timeout => return try std.fmt.allocPrint(w.a, "it did not end within {d} ms", .{job.time_ms}),
                 else => return x,
             };
             if (!(res.term == .exited and res.term.exited == 0))
@@ -623,8 +628,6 @@ const Bake = struct {
             .io = b.io,
             .cwd = b.o.dir,
             .env = try runnerm.exeEnv(arena, b.o.env),
-            .time_ms = b.o.tool_ms,
-            .pack_ms = b.o.pack_ms,
         };
         var group: Io.Group = .init;
         const workers = @min(jobs.len, std.Thread.getCpuCount() catch 1);
@@ -637,6 +640,26 @@ const Bake = struct {
             try b.tell(e, "PLUGIN TOOL", "The tool `{s}` of the plugin `{s}` failed (arguments: `{s}`): {s}", .{ job.tool, e.name, try std.mem.join(arena, " ", job.args), why });
         };
         return ok;
+    }
+
+    fn soundFinder(b: *Bake) !*sound_toolm.Finder {
+        if (b.sound == null) {
+            const none = try b.a.create(std.process.Environ.Map);
+            none.* = .init(b.a);
+            b.sound = .{ .a = b.a, .io = b.io, .env = b.o.env orelse none };
+        }
+        return &b.sound.?;
+    }
+
+    /// Null after a message.
+    fn soundProgram(b: *Bake, e: pluginm.Entry) !?[]const u8 {
+        switch (try (try b.soundFinder()).path()) {
+            .path => |p| return try runnerm.spawnPath(b.a, p),
+            .problem => |problem| {
+                try b.tell(e, "SOUND ENCODER", "{s}", .{problem});
+                return null;
+            },
+        }
     }
 
     /// The program of `tool`, checked: its file has the pin, and the app wrote the pin into

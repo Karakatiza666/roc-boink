@@ -282,6 +282,9 @@ pub const Needed = struct { ok: bool, ops: []const Op = &.{}, diags: []const Dia
 /// the runner (hostlib/pack/tool.zig).
 pub const pack_tool = "boink-pack";
 
+/// The other one: the encoder of sounds, a program that boink finds or downloads (sound_tool.zig).
+pub const sound_tool = "boink-sound";
+
 /// A run of an encoder. The host looks for `op` at the start of the line. The input is the one blob, and
 /// so is the output.
 pub const PackRequest = struct { op: []const u8 = "pack", args: []const []const u8, blobs: [1]usize };

@@ -7,6 +7,7 @@
 //! have no checksum, so a change inside them is not found.
 
 const std = @import("std");
+const builtin = @import("builtin");
 pub const opus_api = @import("opus_api.zig");
 
 /// The start of an Opus sound of an asset pack (hostlib/opus/slice.zig).
@@ -154,6 +155,8 @@ fn big32(bytes: []const u8, at: usize) u32 {
 }
 
 fn openOpus(bytes: []const u8) Error!Decoder {
+    // audio.opus.js decodes these on the web.
+    if (builtin.cpu.arch.isWasm()) return error.NoOpus;
     const api = (findOpus orelse return error.NoOpus)() orelse return error.NoOpus;
     var info: opus_api.Info = .{};
     const handle = api.open(bytes.ptr, bytes.len, &info) orelse return switch (info.fault) {

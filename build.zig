@@ -1312,6 +1312,7 @@ fn addMacosMedia(b: *std.Build) void {
     const lib = mediaLib(b, b.resolveTargetQuery(.{ .cpu_arch = .aarch64, .os_tag = .macos, .os_version_min = .{ .semver = .{ .major = 15, .minor = 0, .patch = 0 } } }), .dynamic, null) orelse return;
     const dir: std.Build.InstallDir = .{ .custom = "media/aarch64-macos" };
     step.dependOn(&b.addInstallFileWithDir(lib.getEmittedBin(), dir, "libboink_media.dylib").step);
+    if (opusLib(b, lib.root_module.resolved_target.?, .dynamic, null)) |o| step.dependOn(&b.addInstallFileWithDir(o.getEmittedBin(), dir, "libboink_opus.dylib").step);
     step.dependOn(&b.addInstallFileWithDir(b.path("hostlib/media/LICENSES.md"), dir, "LICENSES.md").step);
 }
 
@@ -1884,7 +1885,8 @@ fn addAndroidDevice(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) voi
 //                          and jni.zig into libboink_app.so (tests/android/elf_gate.py), Gradle
 //                          assembleDebug, the APK checks (tests/android/apk_check.py), the sizes
 //                          (tests/android/apk-sizes.txt), and jni.zig on the real engine and app in
-//                          a JVM (RealEngineTest). No NDK or SDK: skipped (ANDROID_APK_REQUIRED=1 fails)
+//                          a JVM (RealEngineTest); the decoder of Opus sounds in an app
+//                          (tests/android/opus_link.sh). No NDK or SDK: skipped (ANDROID_APK_REQUIRED=1 fails)
 fn addAndroidApk(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void {
     const step = b.step("android-apk", "Link examples/android/counter into libboink_app.so for arm64-v8a and x86_64 with NDK clang, check the ELF files, assemble the debug APK with Gradle and check it offline; the real engine through JNI in a JVM");
     const env = &b.graph.environ_map;
@@ -1933,7 +1935,19 @@ fn addAndroidApk(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void {
         release.dependOn(&b.addInstallFileWithDir(engine_a, lib_dir, "libboink_engine.a").step);
         release.dependOn(&b.addInstallFileWithDir(jni_a, lib_dir, "libboink_jni.a").step);
         // Files, sounds, saves and texts, for an app that uses them (apk.sh).
-        if (mediaLib(b, target, .static, sysroot)) |m| release.dependOn(&b.addInstallFileWithDir(m.getEmittedBin(), lib_dir, "libboink_media.a").step);
+        if (mediaLib(b, target, .static, sysroot)) |m| {
+            release.dependOn(&b.addInstallFileWithDir(m.getEmittedBin(), lib_dir, "libboink_media.a").step);
+            if (opusLib(b, target, .static, sysroot)) |o| {
+                release.dependOn(&b.addInstallFileWithDir(o.getEmittedBin(), lib_dir, "libboink_opus.a").step);
+                const link = b.addSystemCommand(&.{"tests/android/opus_link.sh"});
+                link.addFileArg(b.path("platforms/android/apk.sh"));
+                link.addArgs(&.{ ndk, x.abi });
+                link.addFileArg(m.getEmittedBin());
+                link.addFileArg(o.getEmittedBin());
+                _ = link.addOutputDirectoryArg("work");
+                step.dependOn(&link.step);
+            }
+        }
         // -Dgpu: libboink_gpu.a and wgpu-native for apk.sh (WGPU_DIR is zig-out/android/wgpu).
         if (gpuFlag(b)) {
             if (androidGpuLib(b, target)) |g| release.dependOn(&b.addInstallFileWithDir(g.getEmittedBin(), lib_dir, "libboink_gpu.a").step);
@@ -2475,6 +2489,7 @@ fn addIosEngine(b: *std.Build) void {
         const lib = macosEngineLib(b, target, .safe, false);
         step.dependOn(&b.addInstallFile(lib.getEmittedBin(), b.fmt("ios/lib/{s}/libboink_engine.a", .{x.name})).step);
         if (mediaLib(b, target, .static, null)) |media| step.dependOn(&b.addInstallFile(media.getEmittedBin(), b.fmt("ios/lib/{s}/libboink_media.a", .{x.name})).step);
+        if (opusLib(b, target, .static, null)) |o| step.dependOn(&b.addInstallFile(o.getEmittedBin(), b.fmt("ios/lib/{s}/libboink_opus.a", .{x.name})).step);
         const nm_mod = b.createModule(.{ .root_source_file = b.path("platforms/macos/engine/nm_check.zig"), .target = b.graph.host });
         nm_mod.addAnonymousImport("lib", .{ .root_source_file = lib.getEmittedBin() });
         nm_mod.addOptions("opts", nmOptions(b, x.platform));
@@ -2607,10 +2622,12 @@ fn addAudioWasm(b: *std.Build, place: *std.Build.Step.UpdateSourceFiles) void {
         .cpu_model = .{ .explicit = &std.Target.wasm.cpu.generic },
         .cpu_features_add = std.Target.wasm.featureSet(&.{.simd128}),
     });
-    for ([_][]const u8{ "mixer", "decode" }) |name| {
-        const media = b.createModule(.{ .root_source_file = b.path(b.fmt("hostlib/media/{s}.zig", .{name})), .target = target, .optimize = .ReleaseFast });
-        const root = b.createModule(.{ .root_source_file = b.path(b.fmt("platforms/web/audio/{s}.zig", .{name})), .target = target, .optimize = .ReleaseFast, .strip = true, .link_libc = true });
-        root.addImport(name, media);
+    for ([_][]const u8{ "mixer", "decode", "opus" }) |name| {
+        const is_opus = std.mem.eql(u8, name, "opus");
+        const wrapper = if (is_opus) "decode" else name;
+        const media = b.createModule(.{ .root_source_file = b.path(if (is_opus) "hostlib/opus/web.zig" else b.fmt("hostlib/media/{s}.zig", .{name})), .target = target, .optimize = .ReleaseFast });
+        const root = b.createModule(.{ .root_source_file = b.path(b.fmt("platforms/web/audio/{s}.zig", .{wrapper})), .target = target, .optimize = .ReleaseFast, .strip = true, .link_libc = true });
+        root.addImport(wrapper, media);
         const wasm = b.addExecutable(.{ .name = name, .root_module = root });
         wasm.entry = .disabled;
         wasm.rdynamic = true;
@@ -2621,7 +2638,7 @@ fn addAudioWasm(b: *std.Build, place: *std.Build.Step.UpdateSourceFiles) void {
             wasm.max_memory = 288 << 20;
         } else {
             wasm.stack_size = 1 << 20;
-            addDecoders(b, media);
+            if (is_opus) opus.addDecoder(b, media, opus.Sources.of(b) orelse return) else addDecoders(b, media);
         }
         place.addCopyFileToSource(wasm.getEmittedBin(), b.fmt("platforms/web/www/audio.{s}.wasm", .{name}));
     }
@@ -2728,15 +2745,43 @@ fn addSoundTool(b: *std.Build, parent: *std.Build.Step) void {
     const sources = opus.Sources.of(b) orelse return;
     const dir = b.path("hostlib");
     one.dependOn(&b.addInstallArtifact(soundTool(b, sources, b.graph.host), .{}).step);
+    const pins = b.addExecutable(.{ .name = "sound-pins", .root_module = b.createModule(.{ .root_source_file = b.path("hostlib/opus/pins.zig"), .target = b.graph.host }) });
+    const write = b.addRunArtifact(pins);
+    const check = b.addRunArtifact(pins);
+    for ([_]*std.Build.Step.Run{ write, check }, [_][]const u8{ "write", "check" }) |run, mode| {
+        run.addArg(mode);
+        run.addFileArg(b.path("hostlib/opus/pins.zon"));
+    }
+    const update = b.addUpdateSourceFiles();
+    update.addCopyFileToSource(write.captureStdOut(.{}), "hostlib/opus/pins.zon");
+    b.step("sound-pins", "Write the hashes of the programs of sound-tools into hostlib/opus/pins.zon").dependOn(&update.step);
+    b.step("sound-pins-check", "Check that hostlib/opus/pins.zon has the hashes of the programs of sound-tools").dependOn(&check.step);
     for ([_][]const u8{ "x86_64-linux-musl", "aarch64-linux-musl", "x86_64-windows-gnu", "aarch64-macos.15.0", "x86_64-macos.15.0" }) |triple| {
         const target = b.resolveTargetQuery(std.Target.Query.parse(.{ .arch_os_abi = triple, .cpu_features = "baseline" }) catch @panic(triple));
         const name = b.fmt("{t}-{t}", .{ target.result.cpu.arch, target.result.os.tag });
-        each.dependOn(&b.addInstallArtifact(soundTool(b, sources, target), .{ .dest_dir = .{ .override = .{ .custom = b.fmt("sound/{s}", .{name}) } } }).step);
+        const tool = soundTool(b, sources, target);
+        each.dependOn(&b.addInstallArtifact(tool, .{ .dest_dir = .{ .override = .{ .custom = b.fmt("sound/{s}", .{name}) } } }).step);
+        for ([_]*std.Build.Step.Run{ write, check }) |run| {
+            run.addArg(name);
+            run.addArtifactArg(tool);
+        }
     }
     // ReleaseSafe, because the search is slow in a debug build.
     const tests = opus.encoderModule(b, dir, "opus_test", sources, b.graph.host, .ReleaseSafe);
     for ([_][]const u8{ "tone.ogg", "long.ogg", "tone.mp3", "low.mp3" }) |name| tests.addAnonymousImport(name, .{ .root_source_file = b.path(b.fmt("hostlib/media/testdata/{s}", .{name})) });
+    tests.addAnonymousImport("audio.opus.js", .{ .root_source_file = b.path("platforms/web/www/audio.opus.js") });
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "opus", .root_module = tests })).step);
+    if (b.graph.host.result.os.tag == .linux) {
+        const pair = b.addExecutable(.{ .name = "opus-pair", .root_module = b.createModule(.{ .root_source_file = b.path("hostlib/opus/pair_test.zig"), .target = b.graph.host, .link_libc = true }) });
+        pair.root_module.addImport("media_api", b.createModule(.{ .root_source_file = b.path("hostlib/media/api.zig") }));
+        const sound = b.addRunArtifact(soundTool(b, sources, b.graph.host));
+        sound.addArgs(&.{ "normal", "quick" });
+        sound.addFileArg(b.path("hostlib/media/testdata/tone.ogg"));
+        const run = b.addRunArtifact(pair);
+        for ([_]?*std.Build.Step.Compile{ mediaLib(b, b.graph.host, .dynamic, null), opusLib(b, b.graph.host, .dynamic, null) }) |lib| run.addArtifactArg(lib orelse return);
+        run.addFileArg(sound.addOutputFileArg("tone"));
+        step.dependOn(&run.step);
+    }
     parent.dependOn(step);
 }
 

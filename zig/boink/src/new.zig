@@ -130,7 +130,7 @@ const curl = if (@import("builtin").os.tag == .windows) "curl.exe" else "curl";
 
 /// A base on the local test server: exactly `http://127.0.0.1:` or `http://127.0.0.1/` at the
 /// start, so `http://127.0.0.1.example.com/` is not one (it gets HTTPS only).
-fn localBase(base: []const u8) bool {
+pub fn localBase(base: []const u8) bool {
     return std.mem.startsWith(u8, base, "http://127.0.0.1:") or std.mem.startsWith(u8, base, "http://127.0.0.1/");
 }
 
@@ -146,23 +146,26 @@ test localBase {
 /// test server), a time limit of `fetch_seconds`, the status after the body. curl is on
 /// Windows 10 1803 and later, macOS, and most Linux systems, and uses the certificate store of
 /// the system. std.http.Client would add 640 to 750 KB to boink (BN1 measure), curl 2 KB.
-fn download(a: std.mem.Allocator, io: Io, url: []const u8, local: bool) !?[]const u8 {
+pub fn fetch(a: std.mem.Allocator, io: Io, url: []const u8, local: bool) !Fetched {
     const proto = if (local) "=http,https" else "=https";
     const res = std.process.run(a, io, .{ .argv = &.{ curl, "-fsSL", "--max-time", std.fmt.comptimePrint("{d}", .{fetch_seconds}), "--proto", proto, "--proto-redir", proto, "-w", "\n%{http_code}", url } }) catch |e| {
-        say(io, "boink new: cannot run {s} to download {s} ({s}). curl is part of Windows 10 1803 and later and of macOS; on Linux, install the curl package. Or pass --urls FILE\n", .{ curl, url, @errorName(e) });
-        return null;
+        if (e == error.OutOfMemory) return error.OutOfMemory;
+        return .{ .problem = try std.fmt.allocPrint(a, "cannot run {s} to download {s} ({s}). curl is part of Windows 10 1803 and later and of macOS; on Linux, install the curl package", .{ curl, url, @errorName(e) }) };
     };
     const nl = std.mem.lastIndexOfScalar(u8, res.stdout, '\n') orelse 0;
     const code = std.mem.trim(u8, res.stdout[nl..], "\n");
     const ok = res.term == .exited and res.term.exited == 0;
-    if (ok and code.len == 3 and code[0] == '2') return res.stdout[0..nl];
-    if (std.mem.eql(u8, code, "404")) {
-        say(io, "boink new: {s} is not there (404): the release {s} is not published yet. Pass --urls FILE\n", .{ url, build_info.version });
-    } else if (code.len == 0 or std.mem.eql(u8, code, "000")) {
-        say(io, "boink new: cannot download {s} ({s}): check the network, or pass --urls FILE\n", .{ url, std.mem.trim(u8, res.stderr, " \r\n") });
-    } else say(io, "boink new: {s} answered HTTP {s}: pass --urls FILE\n", .{ url, code });
-    return null;
+    if (ok and code.len == 3 and code[0] == '2') return .{ .body = res.stdout[0..nl] };
+    return .{ .problem = if (std.mem.eql(u8, code, "404"))
+        try std.fmt.allocPrint(a, "{s} is not there (404): the release {s} is not published yet", .{ url, build_info.version })
+    else if (code.len == 0 or std.mem.eql(u8, code, "000"))
+        try std.fmt.allocPrint(a, "cannot download {s} ({s}): check the network", .{ url, std.mem.trim(u8, res.stderr, " \r\n") })
+    else
+        try std.fmt.allocPrint(a, "{s} answered HTTP {s}", .{ url, code }) };
 }
+
+/// The body, or why there is none.
+pub const Fetched = union(enum) { body: []const u8, problem: []const u8 };
 
 /// A downloaded list must be the release's: every URL starts with `prefix` (the GitHub
 /// download URL of this version), so an HTML page or another release never makes a header.
@@ -254,7 +257,13 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
         }
         const base = env.get("BOINK_RELEASE_BASE") orelse release_base;
         source = try std.fmt.allocPrint(a, "{s}{s}{s}/{s}", .{ base, if (std.mem.endsWith(u8, base, "/")) "" else "/", build_info.version, assetOf(platform) });
-        break :blk try download(a, io, source, localBase(base)) orelse return 1;
+        switch (try fetch(a, io, source, localBase(base))) {
+            .body => |body| break :blk body,
+            .problem => |problem| {
+                say(io, "boink new: {s}. Pass --urls FILE\n", .{problem});
+                return 1;
+            },
+        }
     };
     const urls = parseUrls(a, urls_text) catch {
         say(io, "boink new: {s} is not a urls.txt (`name url` lines) or a manifest.json (an error page?): pass --urls FILE\n", .{source});

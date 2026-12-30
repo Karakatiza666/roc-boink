@@ -62,6 +62,7 @@ pub fn addModules(b: *std.Build, m: *std.Build.Module, root: []const u8, version
         .{ "names_table", "hostlib/test/names.txt" },
         .{ "markup_table", "hostlib/test/markup.txt" },
         .{ "static_table", "hostlib/test/static.txt" },
+        .{ "sound_pins", "hostlib/opus/pins.zon" },
         .{ "default_icons", "assets/icons/default_icons.zig" },
     };
     for (modules) |e| m.addAnonymousImport(e[0], .{ .root_source_file = b.path(b.fmt("{s}{s}", .{ root, e[1] })) });

@@ -17,6 +17,8 @@ pub const Info = extern struct {
 /// A decoder belongs to one thread at a time.
 pub const Api = extern struct {
     version: u32 = version,
+    /// apk.sh and ios.sh look for this text in a linked app.
+    mark: [*:0]const u8 = "boink:libboink_opus",
     /// `bytes` must live as long as the decoder, and as those that `again` makes from it.
     open: *const fn (bytes: [*]const u8, len: usize, info: *Info) callconv(.c) ?*anyopaque,
     /// Another decoder at the start of the same sound.
