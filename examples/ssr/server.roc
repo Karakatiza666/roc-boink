@@ -13,18 +13,17 @@ import pf.Sqlite
 import pf.Stderr
 import http.Response
 import html.Html
-import Percent
+import html.Ssr
 import Route
 import Routes
-import Shell
 
 # The server half of the SSR example (docs/BOINK_CONSOLIDATE.md DP1, rt-router.md 9). Per
 # request: `Route.parse` of the URL gives the status (one `match`: 404 for the catch-all page,
 # 308 for a trailing slash, 200 otherwise), the flags string (the URL, the history index and a
 # note), the model of that exact string through `Routes.start` (as the browser builds it), a
-# guard's redirect (302 to `Route.href` of the verdict), Html.render, and the page (Shell) with
+# guard's redirect (302 to `Route.href` of the verdict), Html.render, and the page (`Ssr.page` of the html package) with
 # the title of `Html.title_of`. BOINK_WWW (default dist) is the directory `boink build` wrote
-# (RT16): the page is dist/index.html, read once at start (Shell.page splices the render and
+# (RT16): the page is dist/index.html, read once at start (Ssr.page splices the render and
 # the flags element into it), and the host serves its `_boink/` at /_boink/*: the hashed files
 # (runtime, wasm, add-ons) as immutable (a year), the stable `_boink/boot.js` with revalidation.
 # HOST (default 127.0.0.1; 0.0.0.0 in a container) and PORT (default 8080).
@@ -52,7 +51,7 @@ init! = || {
 	dir = Env.var_str!("BOINK_WWW") ?? "dist"
 	shell =
 		match Path.read_utf8!(Path.utf8("${dir}/index.html")) {
-			Ok(html) if Shell.fits(html) => html
+			Ok(html) if Ssr.fits(html) => html
 			_ => {
 				Stderr.line!("${dir}/index.html (BOINK_WWW) is not a page that boink build wrote: it needs a <title> and an empty <div id=\"app\"></div>") ?? {}
 				return Err(Exit(2))
@@ -114,7 +113,7 @@ greet_delay = 500
 ## The answer of `/api/greet?name=N`, after `greet_delay`: N's greeting count goes up by one.
 greet! : Sqlite.Db, Str => Try(Response.Response, [ServerErr(Str)])
 greet! = |db, query| {
-	name = Percent.param(query, "name")
+	name = Ssr.decode_query(query, "name")
 	if name.count_utf8_bytes() > name_limit {
 		return Ok(text(400, "the name is over ${name_limit.to_str()} bytes\n"))
 	}
@@ -136,7 +135,7 @@ text = |status, body| Response.from_status(status).add_header("Content-Type", "t
 
 ## The note the server adds to every request (the flags after the URL and the history
 ## index, which the root layout's `init` takes). It always holds `</script><!--`, so the
-## page's flags element always carries a `<` and the escape of Shell.script_json is always
+## page's flags element always carries a `<` and the escape of Ssr.script_json is always
 ## needed.
 motd : Str
 motd = "Rendered on the server. A note in the flags must not end their element: </script><!--"
@@ -158,7 +157,7 @@ reply_for = |shell, raw_path, raw_query| {
 	if trimmed != raw_path {
 		return Ok(Moved(308, if (raw_query == "") trimmed else "${trimmed}?${raw_query}"))
 	}
-	flags = Shell.check_size("${url}\n0\n${motd}")?
+	flags = Ssr.check_size("${url}\n0\n${motd}")?
 	model = Routes.start(flags)
 	match Routes.verdict(model) {
 		Redirect(r) => Ok(Moved(302, Route.href(r)))
@@ -168,7 +167,7 @@ reply_for = |shell, raw_path, raw_query| {
 					Path(_) => 404
 					_ => 200
 				}
-			Ok(Page(status, Shell.page(shell, Html.render(Routes.view, model), Html.title_of(Routes.view, model), Html.head_of(Routes.view, model), flags)))
+			Ok(Page(status, Ssr.page(shell, Html.render(Routes.view, model), Html.title_of(Routes.view, model), Html.head_of(Routes.view, model), flags)))
 		}
 	}
 }
@@ -190,13 +189,13 @@ respond! = |request, context| {
 						Server.respond(
 							Response.from_status(status)
 								.add_header("Content-Type", "text/html; charset=utf-8")
-								.add_header("Content-Security-Policy", Shell.csp)
+								.add_header("Content-Security-Policy", Ssr.csp)
 								.with_body(Str.to_utf8(page)),
 						),
 					)
 				Ok(Moved(status, to)) => Ok(Server.respond(Response.from_status(status).add_header("Location", to)))
 				Err(FlagsTooBig(n)) => {
-					Stderr.line!("${path}: the flags are ${n.to_str()} bytes, over the cap of ${Shell.limit.to_str()}") ?? {}
+					Stderr.line!("${path}: the flags are ${n.to_str()} bytes, over the cap of ${Ssr.flags_limit.to_str()}") ?? {}
 					Ok(Server.respond(Response.from_status(500).add_header("Content-Type", "text/plain; charset=utf-8").with_body(Str.to_utf8("flags too big\n"))))
 				}
 			}

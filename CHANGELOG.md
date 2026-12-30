@@ -1,5 +1,9 @@
 ## Unreleased
 
+### Added
+
+- `html` package: the module `Ssr` for server-side rendering, with `Ssr.fits`, `page`, `csp`, `decode_path`, `decode_query`, `check_size`, `flags_limit`, `script_json` and `escape_text`. `examples/ssr` uses it; its `Shell.roc` and `Percent.roc` are removed. [RECIPES](docs/RECIPES.md#ssr-the-module).
+
 ### Fixed
 
 - Web: on a busy page, a vsync turn of `App.game` could have an earlier time than the arrival turn before it. Its `gap_ns` then was a huge number, and an app that added it to a clock stopped with "Integer addition overflowed". The time of a turn now never goes back.
