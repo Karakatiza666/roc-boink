@@ -93,6 +93,7 @@ extension Host {
         for gone in pages where !live.contains(where: { $0 === gone.node }) {
             pages.removeAll { $0 === gone }
             gone.window.delegate = nil
+            lostTextsLeave(gone.window)
             gone.window.close()
         }
         for n in live where page(of: n) == nil { openPage(n) }
@@ -258,8 +259,10 @@ extension Host {
     }
 
     /// The close button, Mod+W or File > Close Window: a `<window>` with `onclose` hears the
-    /// request and stays; one without it, and the implicit window, close.
+    /// request and stays; one without it, and the implicit window, close. A window with a
+    /// recovery sheet stays and hears nothing (TextEditing.swift).
     func closeAsked(_ page: Page) -> Bool {
+        if holdsLostText(page.window) { return false }
         guard let n = page.node, n.listeners["close"] != nil else { return true }
         post("close", at: n, text: "close")
         return false

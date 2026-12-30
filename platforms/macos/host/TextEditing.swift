@@ -223,9 +223,155 @@ extension Host {
         (n.control as? SearchField)?.reported = value
     }
 
+    /// Before the REMOVE of the nodes `gone`: the text of a field in them that composes would
+    /// go with it, so a recovery sheet offers it (`presentLostTexts`). A field with no marked
+    /// text needs none: the app has each key already. A secure field composes nothing on macOS.
+    func keepLostTexts(under gone: [Node]) {
+        for top in gone {
+            top.walk { n in
+                guard composition(of: n) != nil, !(n.control is NSSecureTextField),
+                      let editor = textEditor(of: n), editor.hasMarkedText() else { return }
+                let lost = LostText(editor.string, from: n.view?.window, host: self)
+                compositions.removeValue(forKey: ObjectIdentifier(n))
+                lostTexts.append(lost)
+            }
+        }
+    }
+
+    /// The batch's end, after the windows: show each recovery sheet that is not up, on the
+    /// window that had the field, else on the main window, else on its own.
+    func presentLostTexts() {
+        for lost in lostTexts where !lost.isShown {
+            lost.show(on: [lost.owner, window].compactMap { $0 }.first { $0.isVisible })
+        }
+    }
+
+    /// The window `gone` closes: its sheets are shown again elsewhere (`presentLostTexts`).
+    func lostTextsLeave(_ gone: NSWindow) {
+        for lost in lostTexts where lost.owner === gone { lost.hide(from: gone) }
+    }
+
+    /// The person copied or discarded the text.
+    func lostTextDone(_ lost: LostText) {
+        lostTexts.removeAll { $0 === lost }
+        lost.window.sheetParent?.endSheet(lost.window)
+        lost.window.close()
+    }
+
+    /// The window has a recovery sheet, so it does not close.
+    func holdsLostText(_ window: NSWindow) -> Bool {
+        lostTexts.contains { $0.window.sheetParent === window }
+    }
+
+    /// A quit waits while a text is not copied or discarded: true then, with the sheets in front.
+    func lostTextsKeepApp() -> Bool {
+        if lostTexts.isEmpty { return false }
+        presentLostTexts()
+        NSApp.activate(ignoringOtherApps: true)
+        for lost in lostTexts { (lost.window.sheetParent ?? lost.window).makeKeyAndOrderFront(nil) }
+        return true
+    }
+
     /// The window's first responder is an editor with marked text: its keys are the input
     /// method's.
     func composingKeys() -> Bool {
         [window.firstResponder, NSApp.keyWindow?.firstResponder].contains { ($0 as? NSTextView)?.hasMarkedText() == true }
+    }
+}
+
+// The recovery sheet (design 0010 mac-controls 3.9, step MC-S10), after `host/window/LostEdit.swift`
+// of the same upstream commit.
+
+/// The text of a composition whose field the app removed, in an editable text view on a sheet:
+/// the person goes on in it until they copy or discard it.
+final class LostText: NSObject {
+    static let message = "The text that you were editing is no longer in the window."
+
+    let window = NSWindow(
+        contentRect: NSRect(x: 0, y: 0, width: 460, height: 200),
+        styleMask: [.titled], backing: .buffered, defer: false)
+    let editor: NSTextView
+    let copyButton = NSButton(title: "Copy Text", target: nil, action: nil)
+    let discardButton = NSButton(title: "Discard", target: nil, action: nil)
+    /// The window that had the field; nil once it closed.
+    private(set) weak var owner: NSWindow?
+    private(set) var isShown = false
+    /// The text as it was lost.
+    let text: String
+    #if BOINK_TEST
+    /// A spec run printed its `lost text` line.
+    var recorded = false
+    #endif
+    private weak var host: Host?
+
+    init(_ text: String, from owner: NSWindow?, host: Host) {
+        self.text = text
+        self.owner = owner
+        self.host = host
+        let scroll = NSTextView.scrollableTextView()
+        editor = scroll.documentView as! NSTextView
+        super.init()
+        editor.isRichText = false
+        editor.allowsUndo = true
+        editor.string = text
+        editor.setAccessibilityLabel("Your text")
+        window.isReleasedWhenClosed = false
+
+        arm(copyButton, #selector(copyText), "C")
+        arm(discardButton, #selector(discardText), "d")
+        let buttons = NSStackView(views: [discardButton, copyButton])
+        buttons.orientation = .horizontal
+        buttons.spacing = 8
+        let stack = NSStackView(views: [NSTextField(wrappingLabelWithString: LostText.message), scroll, buttons])
+        stack.orientation = .vertical
+        stack.alignment = .trailing
+        stack.spacing = 12
+        stack.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 20, right: 20)
+        NSLayoutConstraint.activate([
+            scroll.widthAnchor.constraint(equalToConstant: 420),
+            scroll.heightAnchor.constraint(equalToConstant: 96),
+        ])
+        window.contentView = stack
+        window.setContentSize(stack.fittingSize)
+    }
+
+    /// Return and Space belong to the text, so both keys take Command. A button finds Shift only
+    /// in a capital letter, and Command-C must copy what is selected.
+    private func arm(_ button: NSButton, _ action: Selector, _ key: String) {
+        button.target = self
+        button.action = action
+        button.keyEquivalent = key
+        button.keyEquivalentModifierMask = .command
+    }
+
+    func show(on parent: NSWindow?) {
+        isShown = true
+        if let parent {
+            owner = parent
+            parent.beginSheet(window)
+        } else {
+            window.center()
+            if driven { window.orderFrontRegardless() } else { window.makeKeyAndOrderFront(nil) }
+        }
+        window.makeFirstResponder(editor)
+        editor.setSelectedRange(NSRange(location: editor.string.utf16.count, length: 0))
+    }
+
+    func hide(from parent: NSWindow) {
+        parent.endSheet(window)
+        window.orderOut(nil)
+        owner = nil
+        isShown = false
+    }
+
+    /// The sheet has the only copy: it stays when the pasteboard does not take the text.
+    @objc private func copyText() {
+        NSPasteboard.general.clearContents()
+        guard NSPasteboard.general.setString(editor.string, forType: .string) else { return }
+        host?.lostTextDone(self)
+    }
+
+    @objc private func discardText() {
+        host?.lostTextDone(self)
     }
 }

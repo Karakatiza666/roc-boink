@@ -31,6 +31,18 @@ An input method (for example Japanese or Chinese) composes text in a field befor
 | The field goes disabled, or `secure` changes | The composition is committed first. |
 | Return, Escape, Tab during a composition | They go to the input method. Return does not submit. |
 | A `shortcut` key during a composition | It does not match. |
+| The app removes the field during a composition | A recovery sheet offers the text. |
+
+### Recovery sheet
+
+The app can remove a field while the input method composes in it, for example when a task deletes its row. The window then shows a sheet with the whole text of the field, which the person can edit. A field with no composition needs no sheet, because the model has each key.
+
+| Button | Keys | Effect |
+|---|---|---|
+| Copy Text | Shift-Command-C | Puts the text on the pasteboard and closes the sheet. |
+| Discard | Command-D | Drops the text and closes the sheet. |
+
+While the sheet is up, its window does not close and the app does not quit.
 
 ## Shortcuts
 

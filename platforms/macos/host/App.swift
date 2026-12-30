@@ -133,6 +133,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ note: Notification) { host?.stop() }
 }
 
+// The recovery sheet holds a quit (TextEditing.swift).
+extension AppDelegate {
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        host?.lostTextsKeepApp() == true ? .terminateCancel : .terminateNow
+    }
+}
+
 @main
 struct Main {
     static func main() {

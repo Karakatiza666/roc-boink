@@ -228,8 +228,9 @@ if [ $mutant = 1 ]; then
 	# `route-dropped` (the host's own Back, Forward and push reach no engine: a route change is
 	# lost), `focus-last` (a failed submit focuses the last invalid field, not the first) and
 	# `blur-silent` (a field that stops editing sends no `blur`, so it is never touched), and the
-	# input method mutant (MC-S9) `preedit-input` (a preedit sends `input`, so the model has it).
-	for pair in route-dropped:nav:history focus-last:form:invalid blur-silent:form:invalid preedit-input:controls:ime; do
+	# input method mutant (MC-S9) `preedit-input` (a preedit sends `input`, so the model has it) and
+	# the recovery sheet mutant (MC-S10) `lost-silent` (a removed composing field loses its text).
+	for pair in route-dropped:nav:history focus-last:form:invalid blur-silent:form:invalid preedit-input:controls:ime lost-silent:controls:ime; do
 		m=${pair%%:*} rest=${pair#*:}
 		app=examples/macos/${rest%%:*}/app.roc name=${rest#*:}
 		s=examples/macos/${rest%%:*}/specs/$name.scm
