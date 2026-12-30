@@ -559,6 +559,8 @@ export fn boink_engine_work_done() callconv(.c) void {
 /// app at the first GPU kind; iOS has no GPU path (status 3).
 pub const boink_gpu = builtin.os.tag == .macos;
 pub const boink_gpu_load = boink_gpu;
+/// The SQLite kinds (svc_sqlite.zig): the system library, on macOS only.
+pub const boink_sqlite = builtin.os.tag == .macos;
 
 /// A GPU surface element (GPU14; `gpu-surface`, main thread, outside the engine): `what`
 /// 0 laid out with `native` (an ANativeWindow; null: none) at `w` x `h` device pixels, 1 a new

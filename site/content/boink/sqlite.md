@@ -26,7 +26,7 @@ load_notes! = |io| {
 
 | Place | The database |
 |---|---|
-| `AppData(name)` | A file in the folder of the app's data. `name` is a file name, not a path. The file is made when it is missing |
+| `AppData(name)` | A file in the folder of the app's data. `name` is a file name, not a path. The file is made when it is missing. On macOS the folder is `~/Library/Application Support/APP` (in the container of a sandboxed app) |
 | `Picked(id)` | A file that the user picked (`Io.FileInfo.id`) |
 | `Memory` | In memory. It ends with the database |
 

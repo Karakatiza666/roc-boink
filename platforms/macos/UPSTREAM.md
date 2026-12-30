@@ -81,6 +81,7 @@ Not taken from upstream, with no row above: the code is new, in the places where
 | `platforms/macos/host/test/Steps.swift`, `Editing.swift`, `UndoProbe.swift`, `TabProbe.swift`, `Spec.swift` | M2 to M17 | the test build's step mode and spec mode (upstream's counterparts are `Script.swift` and `Spec.swift`, not taken) |
 | `platforms/macos/engine/` | T13, M0 to M18 | the Zig engine adapter and the Linux test host; `scene_eval.zig` has a header line (a port of `Drawing.swift`, row above) |
 | `platforms/macos/Worker.roc` | M18 | the worker API (upstream's `platform/Worker.roc`, not taken) |
+| `platforms/macos/engine/svc_sqlite.zig` | design 0010, MV-SV23 | SQLite (`Io` kinds 220 to 226) on `hostlib/sqlite` with the system `libsqlite3` (upstream has no SQLite) |
 | `packages/macos/MacAnim.roc` | M15 | the animation engine of the macOS schema (no upstream counterpart) |
 
 ## Surface and overlay (step M19): deviations

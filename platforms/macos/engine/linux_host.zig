@@ -102,6 +102,8 @@ pub const boink_test_entries = true;
 /// scripts/android-runtime.sh builds this root for Android, which has no GPU path here.
 pub const boink_gpu = !builtin.abi.isAndroid();
 pub const boink_gpu_load = boink_gpu;
+/// The SQLite kinds, on the amalgamation that build.zig compiles into this host.
+pub const boink_sqlite = true;
 /// The frame loop as on macOS: the steps `frame`, `frame-visible`, `frame-state`, `await-frame`.
 pub const boink_frames = boink_gpu;
 /// Zig panics go to `boink_host_fatal`, as in the Swift library.
