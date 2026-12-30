@@ -1016,7 +1016,7 @@ fn addMacosEngine(b: *std.Build) void {
 // engine, with a recording sink instead of the Swift host).
 //   zig build macos-linux    the host library into zig-out/macos-linux/libhost.a
 //   zig build macos-linux-test
-//                            examples/macos/counter, todos, fade, tasks, about, search, edits, dict, value, rec, loads_box, windows, menus and panes with `boink build
+//                            examples/macos/counter, todos, fade, tasks, about, search, edits, dict, value, rec, loads_box, windows, menus, panes, stopwatch and status_item with `boink build
 //                            --target=x64glibc`, linked with it, each run on its step list
 //                            tests/macos/<app>.steps; the transcript (records by kind, views
 //                            made, hole calls, tree dumps) must equal tests/macos/<app>.out
@@ -1047,7 +1047,7 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
     const install = b.addInstallFileWithDir(host.getEmittedBin(), .{ .custom = "macos-linux" }, "libhost.a");
     b.step("macos-linux", "Build the Linux test host of the macOS platform (the engine adapter with a recording sink) into zig-out/macos-linux/libhost.a").dependOn(&install.step);
 
-    const step = b.step("macos-linux-test", "Build examples/macos/counter, todos, fade, tasks, about, search, edits, dict, value, rec, loads_box, windows, menus and panes for x64glibc with boink, link them with the Linux test host, run tests/macos/<app>.steps and compare with tests/macos/<app>.out");
+    const step = b.step("macos-linux-test", "Build examples/macos/counter, todos, fade, tasks, about, search, edits, dict, value, rec, loads_box, windows, menus, panes, stopwatch and status_item for x64glibc with boink, link them with the Linux test host, run tests/macos/<app>.steps and compare with tests/macos/<app>.out");
     // `roc`: built with roc, not boink; `code`: the exit status the run must give.
     const apps = [_]struct { name: []const u8, module: []const u8, dir: []const u8 = "", roc: bool = false, code: u8 = 0 }{
         .{ .name = "counter", .module = "Counter" },
@@ -1086,6 +1086,9 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
         .{ .name = "frame-nolib", .module = "Game", .dir = "tests/macos/frame" },
         // R4b: the labeled refresh of the frame loop.
         .{ .name = "frame-write", .module = "Game", .dir = "tests/macos/frame_write" },
+        .{ .name = "stopwatch", .module = "Stopwatch" },
+        // MS-SI1: status items with a host stop at the end (two with one key).
+        .{ .name = "status_item", .module = "Status", .dir = "tests/macos/status_item", .code = 3 },
         // An L3 app with no `.boink` (MP1: the misplaced item action's report line).
         .{ .name = "misplaced", .module = "", .dir = "tests/macos/misplaced" },
         .{ .name = "do_quiet", .module = "DoQuiet", .dir = "tests/macos/do_quiet" },

@@ -275,7 +275,7 @@ enum Menus {
     }
 }
 
-/// The menu of a `context-menu` or a `menu-button` element, read from its nodes each time it
+/// The menu of a `context-menu`, a `menu-button` or a `status-item` element, read from its nodes each time it
 /// opens. A button's menu has the button's title as its first item (a pull-down button shows it).
 final class NodeMenu: NSMenu, NSMenuDelegate {
     let node: Node
@@ -316,7 +316,7 @@ extension Host {
     /// The elements that hold menu items: their items are no text of the view around them.
     static func holdsMenu(_ n: Node) -> Bool {
         n.name == menuBarName || n.name == menuName || n.name == contextMenuName || n.name == menuButtonName
-            || n.name == toolbarMenuName
+            || n.name == toolbarMenuName || n.name == statusItemName
     }
 
     /// The elements of a menu, which have no view. A `menu-button` has one.
@@ -479,7 +479,11 @@ extension Host {
         if let action, editing, Menus.editStandards.contains(standard ?? "") {
             NSApp.sendAction(action, to: nil, from: sender)
         } else if let listener = n.listeners["click"], let block = route(n) {
+            windowShown = false
             send(block, listener.handler, [])
+            // A choice in the menu bar's status area leaves the app in the background: a window
+            // that the app then showed comes in front of the other apps.
+            if windowShown && isInStatusItem(n) && !driven { NSApp.activate() }
         } else if let action {
             NSApp.sendAction(action, to: nil, from: sender)
         }

@@ -151,6 +151,9 @@ Step := [
 	Menu(List(Str)),
 	ContextMenu(Loc, List(Str)),
 	MenuButton(Loc, List(Str)),
+	## A choice in the menu of a `<status-item>` (MS-SI1): the item's key, then the path of
+	## titles; with the key alone, a click on an item that has no menu.
+	StatusItem(List(Str)),
 
 	## The state of a menu-bar item: `enabled`, `disabled`, `checked` or `unchecked`.
 	ExpectMenuItem({ state : Str, path : List(Str) }),
@@ -815,7 +818,7 @@ Step := [
 			Frame(_) | StepSource(_) | ExpectSurfaces(_) | ExpectScene(_, _) => Bool.True
 			# The place of an element (MC-S15): the Mac runner alone, the Linux test host has no layout.
 			ExpectRect(_) => Bool.True
-			Menu(_) | ContextMenu(_, _) | MenuButton(_, _) | ExpectMenuItem(_) => Bool.True
+			Menu(_) | ContextMenu(_, _) | MenuButton(_, _) | ExpectMenuItem(_) | StatusItem(_) => Bool.True
 			# The close guard and the quit (MS-L1): the close of the main window and its outcome.
 			CloseWindow | ExpectHeld(_) | Quit | AnswerQuestion(_) | ExpectQuit(_) | Reopen | ExpectRunning => Bool.True
 			WorkerPool(_) | AwaitWork | ExpectWorkers(_) => Bool.True
@@ -993,6 +996,7 @@ Step := [
 			Menu(_) => "menu"
 			ContextMenu(_, _) => "context-menu"
 			MenuButton(_, _) => "menu-button"
+			StatusItem(_) => "status-item"
 			ExpectMenuItem(_) => "expect-menu-item"
 			Quit => "quit"
 			AnswerQuestion(_) => "answer-question"
@@ -1174,7 +1178,7 @@ Step := [
 		}
 
 	host_steps : List(Str)
-	host_steps = ["ime", "drag", "screenshot", "mark", "delta", "bench", "labels", "slide", "dump", "expect-anim", "expect-leaving", "expect-rows", "expect-views", "expect-appkit", "frame", "step-source", "expect-surfaces", "expect-scene", "menu", "context-menu", "menu-button", "expect-menu-item", "quit", "answer-question", "expect-quit", "reopen", "expect-running", "worker-pool", "await-work", "expect-workers", "host", "dispatch"]
+	host_steps = ["ime", "drag", "screenshot", "mark", "delta", "bench", "labels", "slide", "dump", "expect-anim", "expect-leaving", "expect-rows", "expect-views", "expect-appkit", "frame", "step-source", "expect-surfaces", "expect-scene", "menu", "context-menu", "menu-button", "expect-menu-item", "status-item", "quit", "answer-question", "expect-quit", "reopen", "expect-running", "worker-pool", "await-work", "expect-workers", "host", "dispatch"]
 
 	## The host lines the web runner reads (`(only web (host ...))`): the test hooks of
 	## the old tests/e2e/parity.mjs that no other runner has. `resub` replays, in one
@@ -2791,6 +2795,7 @@ Step := [
 				Ok((ExpectMenuItem({ state, path }), c2))
 			},
 		},
+		{ name: "status-item", arity: Between(1, 16), parse: |c| Step.menu_path(c, 1).map_ok(|(path, c1)| (StatusItem(path), c1)) },
 		# The quit (macOS step MS-L1): Mod+Q, the answer of the Discard sheet, the quit's state.
 		{ name: "quit", arity: Exactly(0), parse: Step.bare(Quit) },
 		{ name: "answer-question", arity: Exactly(1), parse: Step.one_text(|t| AnswerQuestion(t), "the title of a button of the question, Discard or Cancel") },
@@ -3573,6 +3578,8 @@ expect steps_of("(test \"s\" (steps (only macos (expect-anim (text \"hi\" :nth 1
 ## Menus (MS-M2): a path of titles in the bar, a context menu and a menu button at an element,
 ## and a menu-bar item's state; each is a host step of the macOS runner.
 expect steps_of("(test \"s\" (steps (only macos (menu \"File\" \"New Note\") (context-menu (text \"A\") \"Delete\") (menu-button (role button :name \"Add\") \"More\" \"Ring\") (expect-menu-item checked \"Note\" \"Sort By\" \"Title\"))))") == [Menu(["File", "New Note"]), ContextMenu({ by: Text("A"), nth: Unique }, ["Delete"]), MenuButton({ by: Role({ role: "button", name: "Add" }), nth: Unique }, ["More", "Ring"]), ExpectMenuItem({ state: "checked", path: ["Note", "Sort By", "Title"] })]
+
+expect steps_of("(test \"s\" (steps (only macos (status-item \"watch\" \"Start\") (status-item \"bare\"))))") == [StatusItem(["watch", "Start"]), StatusItem(["bare"])]
 
 ## The quit (MS-L1): host steps of the macOS runner; `close-window` and `expect-held` are core.
 expect steps_of("(test \"s\" (steps (close-window) (expect-held \"close\") (only macos (quit) (answer-question \"Discard\") (expect-quit done))))") == [CloseWindow, ExpectHeld("close"), Quit, AnswerQuestion("Discard"), ExpectQuit("done")]

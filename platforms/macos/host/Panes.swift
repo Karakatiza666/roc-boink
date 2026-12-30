@@ -22,7 +22,10 @@ final class SplitBox: NSSplitView, NSSplitViewDelegate {
     private(set) var held: [NSView] = []
     /// What each child needs (`measure`): the divider stops there, and the split is never
     /// smaller than both and the divider.
-    private var needs: [NSSize] = [.zero, .zero]
+    /// Two fields, not an array: an array of NSSize needs the CoreGraphics overlay at the link
+    /// (scripts/macos-overlay-check.sh).
+    private var firstNeeds = NSSize.zero
+    private var secondNeeds = NSSize.zero
     private var least = NSSize.zero
     /// `first-size`: the first pane's opening size along the axis, set at the first layout
     /// with room for it (`placed`), unless AppKit restored a remembered divider.
@@ -64,9 +67,10 @@ final class SplitBox: NSSplitView, NSSplitViewDelegate {
 
     /// The layout pass (Views.swift `layoutPass`): what each child needs now.
     func measure() {
-        needs = held.map(\.fittingSize)
-        let along = needs.reduce(dividerThickness) { $0 + (isVertical ? $1.width : $1.height) }
-        let across = needs.map { isVertical ? $0.height : $0.width }.max() ?? 0
+        firstNeeds = held.count > 0 ? held[0].fittingSize : .zero
+        secondNeeds = held.count > 1 ? held[1].fittingSize : .zero
+        let along = dividerThickness + (isVertical ? firstNeeds.width + secondNeeds.width : firstNeeds.height + secondNeeds.height)
+        let across = isVertical ? max(firstNeeds.height, secondNeeds.height) : max(firstNeeds.width, secondNeeds.width)
         let next = isVertical ? NSSize(width: along, height: across) : NSSize(width: across, height: along)
         if next != least {
             least = next
@@ -98,12 +102,12 @@ final class SplitBox: NSSplitView, NSSplitViewDelegate {
 
     // The divider keeps what each child needs on its side.
     func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposed: CGFloat, ofSubviewAt index: Int) -> CGFloat {
-        max(proposed, isVertical ? needs[0].width : needs[0].height)
+        max(proposed, isVertical ? firstNeeds.width : firstNeeds.height)
     }
 
     func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposed: CGFloat, ofSubviewAt index: Int) -> CGFloat {
         let extent = isVertical ? bounds.width : bounds.height
-        return min(proposed, extent - dividerThickness - (isVertical ? needs[1].width : needs[1].height))
+        return min(proposed, extent - dividerThickness - (isVertical ? secondNeeds.width : secondNeeds.height))
     }
 }
 

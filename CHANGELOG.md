@@ -4,6 +4,12 @@
 
 - `Os.announce!(io, text, Polite)` now says `text`: with VoiceOver on macOS, with a hidden live region on the web. Other platforms: no effect yet. [System calls](site/content/boink/system.md).
 - The macOS `<text>` element takes `aria-live` (`polite`, `assertive`, `off`), and `Mac.text` takes `Mac.aria_live`: VoiceOver says the new text when it changes. [Templates](site/content/macos/templates.md). Spec step `expect-host "announce polite \"TEXT\""`.
+### macOS: pictures from user files
+
+- `<asset-image src={url}>` shows a picked, pasted or opened picture file. `url` is the `file://` URL of `Io.file_url!` or `Ctx.file_url!`. In a view: `Mac.src` and `Mac.src_of`. The file inspector example shows image files. [Templates](site/content/macos/templates.md).
+### macOS: status items and the Dock tile
+
+- New `<status-item>`: an item in the menu bar with a menu or a click, which keeps the app running with no window in sight. New `<dock-tile>`: the badge and progress bar of the Dock icon (`Mac.DockProgress`). Spec step `status-item`. A `<toolbar>` outside every window is now on the main window, not a host stop. Example: `examples/macos/stopwatch`. [Menu bar apps](site/content/macos/menu-bar-apps.md).
 
 ### macOS: form grid
 

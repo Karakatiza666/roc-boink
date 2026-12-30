@@ -221,7 +221,7 @@ extension Host {
         // implicit `app` element, which holds the windows (Windows.swift), or a `ui-form-row`,
         // whose cells its grid holds (Layouts.swift).
         guard n.view == nil, let name = n.name, name != "ui-hover", name != Host.appName, !Host.isMenuElement(n),
-              !Host.isDialogPart(n), name != Host.formRowName else { return }
+              !Host.isDialogPart(n), name != Host.formRowName, name != Host.dockTileName else { return }
         let view: NSView
         switch name {
         case "ui-hstack", "ui-vstack", "ui-form", "ui-row":
@@ -550,7 +550,9 @@ extension Host {
                 scale: Host.symbolScale(n.attrs["scale"] ?? "medium"))
         // Asset images (Assets.swift)
         case (let picture as Picture, "asset"):
-            picture.show(value ?? "")
+            picture.show(asset: value ?? "")
+        case (let picture as Picture, "src"):
+            picture.show(src: value ?? "")
         case (let picture as Picture, "scaling"):
             picture.scaling = Host.imageScaling(value ?? "fit")
         case (let picture as Picture, "aria-label"):
