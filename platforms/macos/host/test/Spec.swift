@@ -289,7 +289,7 @@ extension StepRun {
     }
 
     /// The events a host can send (`host-event`). A NAME may carry a channel after a space.
-    static let hostEvents: Set<String> = ["paste-text", "paste-files", "open-files", "notification-click", "region", "media", "quit"]
+    static let hostEvents: Set<String> = ["paste-text", "paste-files", "open-files", "notification-click", "notification-permission", "region", "media", "quit"]
 
     /// `host-event "NAME" "DATA"`: the outside world acts. The service of an event adds what
     /// its subscriptions hear; with none, the event changes nothing.
@@ -297,6 +297,26 @@ extension StepRun {
         let head = String(name.prefix { $0 != " " })
         guard StepRun.hostEvents.contains(head) else { throw fail("the test host has no event \"\(head)\"") }
         if head == "media" { try mediaEvent(data) }
+        if head == "notification-click" { clickEvent(data) }
+        if head == "notification-permission" { try permissionEvent(data) }
+    }
+
+    /// `host-event "notification-click" "ID"` or `"ID\tACTION"`: the user clicks the
+    /// notification `ID`, or its action.
+    func clickEvent(_ data: String) {
+        let parts = data.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false)
+        probe.reset()
+        keepClick(String(parts[0]), parts.count > 1 ? String(parts[1]) : "")
+        host.drain()
+    }
+
+    /// `host-event "notification-permission" "granted|denied"`: the user answers the oldest
+    /// open question of the system.
+    func permissionEvent(_ data: String) throws {
+        guard data == "granted" || data == "denied" else { throw fail("a permission is granted or denied, not \"\(data)\"") }
+        guard !heldQuestions.isEmpty else { throw fail("no notification question is open") }
+        probe.reset()
+        host.desktopDone(heldQuestions.removeFirst(), data == "granted" ? 200 : 5, "")
     }
 
     /// `host-event "media" "FEATURE VALUE"`: a change of a system setting.
@@ -1299,6 +1319,8 @@ extension Host {
         timers.removeAll()
         sources.removeAll()
         media.removeAll()
+        clickSubs.removeAll()
+        heldQuestions.removeAll()
         boink_engine_ops_clear()
         boink_engine_deinit()
         boink_engine_ops_clear()

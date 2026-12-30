@@ -32,6 +32,7 @@ const abi = @import("roc_platform_abi.zig");
 const adapter = @import("adapter.zig");
 const ops = @import("ops.zig");
 const tasks = @import("tasks.zig");
+const svc_desktop = @import("svc_desktop.zig");
 const svc_folders = @import("svc_folders.zig");
 const spec_host = @import("spec_host.zig");
 const nav = @import("nav.zig");
@@ -659,6 +660,12 @@ export fn boink_engine_save_done(id: u32, status: u16, where_ptr: ?[*]const u8, 
 /// run before it returns.
 export fn boink_engine_clipboard_done(id: u32, status: u16, text_ptr: ?[*]const u8, text_len: usize) callconv(.c) void {
     tasks.clipboardDone(id, status, bytes(text_ptr, text_len));
+}
+
+/// The later answer of desktop call `id` of `boink_host_desktop` (main thread): the status of
+/// the notification request (200, 5 denied, 6 failed, 7 not asked), `text` why it failed.
+export fn boink_engine_desktop_done(id: u32, status: u16, text_ptr: ?[*]const u8, text_len: usize) callconv(.c) void {
+    svc_desktop.hostDone(id, status, bytes(text_ptr, text_len));
 }
 
 /// The later answer of folder call `id` of `boink_host_folder` (main thread): 200 (`text` the

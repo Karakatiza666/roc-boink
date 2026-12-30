@@ -56,8 +56,8 @@ A click can come before the element is there, for example when the click starts 
 
 | Platform | Now |
 |---|---|
-| macOS | The calls and the element are in the language. The host does not show notifications yet: `post!` answers `Unsupported` |
+| macOS | All of it, in an app made by `boink bundle`. Without a bundle, a post shows the title and the body at once: `at` and `actions` need the bundle, and no click comes |
 | Blitz | Use [`Desktop.notify!`](/docs/blitz/notifications): a title and a body, and no click |
 | Web, DVUI, iOS, Android | `post!` answers `Unsupported`, and boink refuses `<boink:notification>` |
 
-In a spec, `expect-host`, `host-answer "notify-permission"` and `host-event "notification-click"` test all of this without a real notification.
+In a spec, `expect-host`, `host-answer "notify-permission"`, `host-event "notification-permission"` and `host-event "notification-click"` test all of this without a real notification.

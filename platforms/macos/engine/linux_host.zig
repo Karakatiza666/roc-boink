@@ -181,6 +181,7 @@ extern fn boink_engine_nav_back() u32;
 extern fn boink_engine_nav_tab(k: u32) u32;
 extern fn boink_engine_ask(from: *u32, to: *u32, text: *[*]const u8, len: *usize) u32;
 extern fn boink_engine_lazy_find(block: u64, slot: u32, key: [*]const u8, len: usize) u32;
+extern fn boink_engine_desktop_done(id: u32, status: u16, text: [*]const u8, len: usize) void;
 extern fn boink_engine_live_blocks() u32;
 extern fn boink_engine_ops(len: *usize) [*]const ops.Op;
 extern fn boink_engine_arena(len: *usize) [*]const u8;
@@ -249,6 +250,17 @@ export fn boink_host_clipboard(_: u32, op: u32, text: [*]const u8, text_len: usi
     out.* = CLIPBOARD.items.ptr;
     out_len.* = CLIPBOARD.items.len;
     return 200;
+}
+
+/// Notifications (kinds 180 and 182): a run records them in the engine; this host gets only
+/// those whose permission a spec staged as `ask`, and answers them later (`host-event
+/// "notification-permission"`), in the order asked.
+var HELD_QUESTIONS: std.ArrayList(u32) = .empty;
+
+export fn boink_host_desktop(id: u32, kind: u32, _: [*]const u8, _: usize) u32 {
+    if (kind != 180 and kind != 182) return 3;
+    HELD_QUESTIONS.append(gpa, id) catch oom();
+    return 0;
 }
 
 /// Folder panels and bookmarks (kinds 190 and 195 to 197): no panel here, and a folder's
@@ -4190,7 +4202,7 @@ fn pick(s: *Sink, h: u32, dropped: bool, names: []const []const u8) Bad!void {
 }
 
 /// The events a host can send (`host-event`). A NAME may carry a channel after a space.
-const HOST_EVENTS = [_][]const u8{ "paste-text", "paste-files", "open-files", "notification-click", "region", "media", "quit" };
+const HOST_EVENTS = [_][]const u8{ "paste-text", "paste-files", "open-files", "notification-click", "notification-permission", "region", "media", "quit" };
 
 /// `host-event "NAME" "DATA"`: the outside world acts. The service of an event adds what
 /// its subscriptions hear; with none, the event changes nothing.
@@ -4202,6 +4214,7 @@ fn hostEvent(s: *Sink, name: []const u8, data: []const u8) Bad!void {
     } else return failf("the test host has no event \"{s}\"", .{head});
     if (std.mem.eql(u8, head, "media")) return mediaEvent(s, data);
     if (std.mem.eql(u8, head, "notification-click")) return clickEvent(s, data);
+    if (std.mem.eql(u8, head, "notification-permission")) return permissionEvent(s, data);
 }
 
 /// `host-event "notification-click" "ID"` or `"ID\tACTION"`: the user clicks the
@@ -4215,6 +4228,17 @@ fn clickEvent(s: *Sink, data: []const u8) Bad!void {
     s.clicks.append(gpa, click) catch oom();
     s.resetCounts();
     s.deliverClicks();
+}
+
+/// `host-event "notification-permission" "granted|denied"`: the user answers the oldest open
+/// question of the system.
+fn permissionEvent(s: *Sink, data: []const u8) Bad!void {
+    const granted = std.mem.eql(u8, data, "granted");
+    if (!granted and !std.mem.eql(u8, data, "denied")) return failf("a permission is granted or denied, not \"{s}\"", .{data});
+    if (HELD_QUESTIONS.items.len == 0) return failf("no notification question is open", .{});
+    s.resetCounts();
+    boink_engine_desktop_done(HELD_QUESTIONS.orderedRemove(0), if (granted) 200 else 5, "", 0);
+    s.sync();
 }
 
 /// `host-event "media" "FEATURE VALUE"`: a change of a system setting.

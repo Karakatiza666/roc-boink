@@ -192,7 +192,7 @@ SWIFT_FLAGS=(
 
 # The .tbd stubs of main.roc's `arm64mac` inputs, by their place in the SDK.
 SDK_LIBS="usr/lib/libobjc.tbd usr/lib/swift/libswiftCore.tbd usr/lib/swift/libswiftDispatch.tbd usr/lib/swift/libswiftObjectiveC.tbd"
-SDK_FRAMEWORKS="AppKit CoreFoundation CoreGraphics Foundation QuartzCore"
+SDK_FRAMEWORKS="AppKit CoreFoundation CoreGraphics Foundation QuartzCore UserNotifications"
 
 sdk_path() {
 	xcrun --sdk macosx --show-sdk-path 2> /dev/null || { echo "macos: no macOS SDK (xcode-select --install)" >&2; return 1; }

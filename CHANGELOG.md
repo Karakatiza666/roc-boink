@@ -3,7 +3,8 @@
 ### macOS: notifications (core `Notify`)
 
 - `core.Notify` has `post!`, `cancel!` and `permission!` (`Io` kinds 180 to 182), with `Grant.notifications`. `<boink:notification on={|r| ...}>` gives the click on a notification or on one of its actions.
-- The Linux test host runs them (`expect-host`, `host-answer "notify-permission"`, `host-event "notification-click"`). A macOS app answers `Unsupported` until the notification center of the Swift host is here.
+- The Linux test host runs them (`expect-host`, `host-answer "notify-permission"`, `host-event "notification-click"`). `host-answer "notify-permission" "ask"` holds the system's question open until `host-event "notification-permission"`.
+- macOS apps show the notifications (UNUserNotificationCenter): the permission question at the first post, actions, a post for a time, and clicks. An app without a bundle posts the title and the body with `osascript`. New link input `UserNotifications.tbd`.
 - The web, Blitz, DVUI and mobile schemas refuse `<boink:notification>`. [Notifications](site/content/boink/notifications.md).
 
 ### Web: `ports.js` before `init!`, and warnings in dev and check builds

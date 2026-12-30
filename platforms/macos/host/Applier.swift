@@ -193,6 +193,13 @@ extension Host {
                 #endif
                 break
             }
+            if let i = clickSubs.firstIndex(of: Host.sourceKey(op.block, op.c)) {
+                clickSubs.remove(at: i)
+                #if BOINK_TEST
+                fakeClock?.subs -= 1
+                #endif
+                break
+            }
             if media.removeValue(forKey: Host.sourceKey(op.block, op.c)) != nil || storageSubs.removeValue(forKey: Host.sourceKey(op.block, op.c)) != nil {
                 #if BOINK_TEST
                 fakeClock?.subs -= 1
@@ -547,8 +554,8 @@ extension Host {
             return
         }
         if kind == "notification" {
-            // `<boink:notification>`: no notification is shown yet (core `Notify` answers
-            // status 3), so no click comes. The center and its delegate are mac-services SV9.
+            // `<boink:notification>`: `drain` gives it the kept clicks (Notify.swift).
+            clickSubs.append(Host.sourceKey(block, index))
             #if BOINK_TEST
             fakeClock?.subs += 1
             #endif

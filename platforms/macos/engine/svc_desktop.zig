@@ -5,21 +5,24 @@
 //!
 //! A test run opens and shows nothing: it records `open TARGET`, `notify ...` and so on for
 //! `expect-host`. `host-answer "open"` stages the answer of an open, and `host-answer
-//! "notify-permission" "granted|denied|not-asked"` the permission that a post or a
-//! permission request finds, on both spec runners.
+//! "notify-permission" "granted|denied|not-asked|ask"` the permission that a post or a
+//! permission request finds, on both spec runners. `ask`: the system's question is open, and
+//! the host answers later (`host-event "notification-permission"`), as a real host does.
 const std = @import("std");
 const tasks = @import("tasks.zig");
 const engine = @import("root.zig");
 const spec_host = @import("spec_host.zig");
+const sched_mod = @import("sched");
 const svc_io = @import("svc_io.zig");
 
 const TRACE = @hasDecl(@import("root"), "boink_test_entries");
 const gpa = engine.heap;
 
 extern fn getenv(name: [*:0]const u8) ?[*:0]u8;
-/// Swift (`Desktop.swift`): perform desktop request `kind` with `text` (borrowed for the call);
-/// the status of the answer.
-extern fn boink_host_desktop(kind: u32, text: [*]const u8, len: usize) u32;
+/// Swift (`Desktop.swift`): perform desktop request `kind` with `text` (borrowed for the call).
+/// The status of the answer; or 0 (180 and 182 only), and the answer of call `id` comes later
+/// through `boink_engine_desktop_done`.
+extern fn boink_host_desktop(id: u32, kind: u32, text: [*]const u8, len: usize) u32;
 
 /// `Host.call!` of these kinds, in a task.
 pub fn call(kind: u32, _: u64, text: []const u8, _: []const u8) tasks.Answer {
@@ -33,10 +36,64 @@ pub fn call(kind: u32, _: u64, text: []const u8, _: []const u8) tasks.Answer {
 }
 
 /// A request of the desktop callback: `kind` and its text.
-const Request = struct { kind: u32, target: []const u8, status: u32 = 0 };
+const Request = struct { id: u32 = 0, kind: u32, target: []const u8, status: u32 = 0 };
 fn requestOnMain(ctx: *anyopaque) void {
     const request: *Request = @ptrCast(@alignCast(ctx));
-    request.status = boink_host_desktop(request.kind, request.target.ptr, request.target.len);
+    request.status = boink_host_desktop(request.id, request.kind, request.target.ptr, request.target.len);
+}
+
+/// The host's answer; `reason` is owned (`gpa`): the text of a later answer, else empty.
+const Got = struct { status: u16, reason: []u8 = &.{} };
+
+const Wait = struct { id: u32, task: sched_mod.TaskId, seq: u32, done: bool = false, status: u16 = 0, reason: []u8 = &.{} };
+var waits: std.ArrayList(Wait) = .empty;
+var serial: u32 = 0;
+
+/// Ask the host for `kind` with `text`, and wait when it answers later. A canceled task asks
+/// nothing and stops waiting (status 2).
+fn askHost(i: *tasks.Info, kind: u32, text: []const u8) Got {
+    if (i.canceled) return .{ .status = 2 };
+    serial += 1;
+    var request: Request = .{ .id = serial, .kind = kind, .target = text };
+    // AppKit runs on the main stack, not the task's fiber.
+    tasks.sched.callOnMain(&requestOnMain, &request);
+    if (request.status != 0) return .{ .status = @intCast(@min(request.status, std.math.maxInt(u16))) };
+    // The host answers in a later turn, so the wait is in place before its answer.
+    const seq = tasks.sched.beginWait() orelse return .{ .status = 2 };
+    const id = request.id;
+    waits.append(gpa, .{ .id = id, .task = i.id, .seq = seq }) catch oom();
+    const ok = tasks.sched.endWait();
+    const n = for (waits.items, 0..) |w, k| {
+        if (w.id == id) break k;
+    } else tasks.guard.fatal("desktop: a wait without its entry");
+    const w = waits.swapRemove(n);
+    if (ok and w.done) return .{ .status = w.status, .reason = w.reason };
+    gpa.free(w.reason);
+    return .{ .status = 2 };
+}
+
+const Done = struct { id: u32, status: u16, reason: []const u8 };
+
+fn doDone(ctx: *anyopaque) void {
+    const d: *Done = @ptrCast(@alignCast(ctx));
+    for (waits.items) |*w| if (w.id == d.id and !w.done) {
+        w.done = true;
+        w.status = d.status;
+        w.reason = gpa.dupe(u8, d.reason) catch oom();
+        tasks.sched.wakeIf(w.task, w.seq);
+        return;
+    };
+}
+
+/// `boink_engine_desktop_done`: an entry of the main thread, then the tasks run. An answer
+/// for a task that was canceled, or a second answer, is dropped.
+pub fn hostDone(id: u32, status: u16, reason: []const u8) void {
+    var d: Done = .{ .id = id, .status = status, .reason = reason };
+    engine.A.external("boink_engine_desktop_done", &doDone, &d);
+}
+
+fn oom() noreturn {
+    tasks.guard.fatal("desktop: out of memory");
 }
 
 /// Kind 45: NSWorkspace opens the target in its default app.
@@ -65,26 +122,29 @@ fn env(name: []const u8) tasks.Answer {
 }
 
 /// Kinds 180 (post), 181 (cancel) and 182 (permission), with the `text` of core `Notify`.
-/// The host answers with a status: 200, for 182 also 5 (denied) and 7 (not asked).
+/// The host answers with a status: 200, for 182 also 5 (denied) and 7 (not asked). For 180
+/// and 182 it can answer later (the system's question for the permission).
 fn notify(kind: u32, text: []const u8) tasks.Answer {
-    if (TRACE) return notifyRecorded(kind, text);
-    var request: Request = .{ .kind = kind, .target = text };
-    tasks.sched.callOnMain(&requestOnMain, &request);
-    const reason: []const u8 = switch (request.status) {
+    const i = tasks.current() orelse tasks.guard.fatal("desktop: a call outside a task");
+    if (TRACE) return notifyRecorded(i, kind, text);
+    const got = askHost(i, kind, text);
+    defer gpa.free(got.reason);
+    const reason: []const u8 = if (got.reason.len > 0) got.reason else switch (got.status) {
         3 => "notifications: " ++ tasks.not_here ++ " yet",
-        200, 5, 7 => "",
+        2, 200, 5, 7 => "",
         else => "the notification failed",
     };
-    return tasks.answer(@intCast(request.status), 0, reason);
+    return tasks.answer(got.status, 0, reason);
 }
 
-fn notifyRecorded(kind: u32, text: []const u8) tasks.Answer {
+fn notifyRecorded(i: *tasks.Info, kind: u32, text: []const u8) tasks.Answer {
     var line: std.ArrayList(u8) = .empty;
     defer line.deinit(gpa);
     var status: u16 = 200;
     switch (kind) {
         180 => {
             status = stagedPermission() orelse 200;
+            if (status == ASKS) status = askLater(i, kind, text);
             // A post asks once; a refusal shows nothing.
             if (status == 7) status = 200;
             if (status == 200) recordedPost(&line, text);
@@ -93,17 +153,29 @@ fn notifyRecorded(kind: u32, text: []const u8) tasks.Answer {
         else => {
             status = stagedPermission() orelse 200;
             print(&line, "notify permission{s}{s}", .{ if (text.len > 0) " " else "", text });
+            if (status == ASKS) status = askLater(i, kind, text);
         },
     }
     if (line.items.len > 0) spec_host.record(line.items);
     return tasks.answer(status, 0, "");
 }
 
+/// The test host's question is open (`ask`): it gives the status later.
+fn askLater(i: *tasks.Info, kind: u32, text: []const u8) u16 {
+    const got = askHost(i, kind, text);
+    gpa.free(got.reason);
+    return got.status;
+}
+
+/// The staged permission `ask`: no status of an answer.
+const ASKS: u16 = 0;
+
 /// The status of a staged `notify-permission` answer, or null when none is staged.
 fn stagedPermission() ?u16 {
     const staged = spec_host.take("notify-permission") orelse return null;
     if (std.mem.eql(u8, staged.text, "denied")) return 5;
     if (std.mem.eql(u8, staged.text, "not-asked")) return 7;
+    if (std.mem.eql(u8, staged.text, "ask")) return ASKS;
     return 200;
 }
 
