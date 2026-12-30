@@ -108,6 +108,14 @@ const fixture = Buffer.from(Array.from({ length: 100 }, (_, i) => (i * 7) % 256)
 const pick = (page) => page.setInputFiles('#file', { name: 'fixture.bin', mimeType: 'application/octet-stream', buffer: fixture });
 
 const cases = {
+  async print() {
+    // The dialog of a real `print()` is not in headless Chromium: count the calls.
+    const page = await open({ init: () => ((window.printCalls = 0), (window.print = () => window.printCalls++)) });
+    await page.click('#print-page');
+    await is('a task prints the page, and gets no PDF', text(page, '#printed'), 'printed, no PDF here');
+    await is('with one call of window.print()', () => page.evaluate(() => window.printCalls), 1);
+  },
+
   async clipboard() {
     const granted = await open({ permissions: ['clipboard-read', 'clipboard-write'] });
     const onClipboard = () => granted.evaluate(() => navigator.clipboard.readText());

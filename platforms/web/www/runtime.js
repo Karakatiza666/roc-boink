@@ -2708,7 +2708,7 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
     // The transfer kinds 105 to 109 (stream.js), the GPU kinds from 120 (gpu.js), the job wait
     // 141 (jobs.js) and the JS effects 230 to 239 (effects.js) wait as kind 1 does; not 127 (a GPU
     // free), 188 (announce), 231 (a JS handle free) and 234 (a JS stream stop), which do not wait.
-    switch ((k > 77 && k < 80 || k > 104) && k != 127 && k != 188 && k != 231 && k != 234 ? 1 : k) {
+    switch ((k > 77 && k < 80 || k > 104 && k != 186 && k != 187) && k != 127 && k != 188 && k != 231 && k != 234 ? 1 : k) {
       case 0:
         return 0;
       case 4: {
@@ -2794,7 +2794,8 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
       case 63:
       case 77:
       case 80:
-      case 81: {
+      case 81:
+      case 186: {
         const t = ioTasks.get(task);
         // A join, a first or a scope close needs the spawns and defers made so far.
         if (k >= 60) drainEffects();
@@ -2841,7 +2842,9 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
     let rtext = '';
     let rnum = 0;
     try {
-      if (k > 77 && k < 80 || k > 104) [status, rtext = '', body = new Uint8Array(), rnum = 0] = await Promise.race([streams(k === 200 ? 'region' : k > 229 ? 'effects' : k > 159 ? 'media' : k > 139 ? 'jobs' : k > 119 ? 'gpu' : k > 104 ? 'stream' : 'locks', k, num, text, c, t, ac), stop.then(() => [2])]);
+      // `Print.page!`: after this turn's patches, and outside the wasm that asked.
+      if (k === 186) await sleep(0), print();
+      else if (k > 77 && k < 80 || k > 104) [status, rtext = '', body = new Uint8Array(), rnum = 0] = await Promise.race([streams(k === 200 ? 'region' : k > 229 ? 'effects' : k > 159 ? 'media' : k > 139 ? 'jobs' : k > 119 ? 'gpu' : k > 104 ? 'stream' : 'locks', k, num, text, c, t, ac), stop.then(() => [2])]);
       else if (k === 2) await Promise.race([sleep(num), stop]);
       else if (k === 3) {
         if (!budgetLeft()) await Promise.race([sleep(0), stop]);

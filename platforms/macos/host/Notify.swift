@@ -44,8 +44,12 @@ extension Host {
 
     /// The later answer of desktop call `id`: a turn of its own.
     func desktopDone(_ id: UInt32, _ status: UInt16, _ reason: String) {
+        desktopDone(id, status, bytes: Array(reason.utf8))
+    }
+
+    /// The same, with an answer of bytes (the PDF of kind 187).
+    func desktopDone(_ id: UInt32, _ status: UInt16, bytes: [UInt8]) {
         if halted { return }
-        let bytes = Array(reason.utf8)
         turn(.event) {
             bytes.withUnsafeBufferPointer { boink_engine_desktop_done(id, status, $0.baseAddress, $0.count) }
             return 1

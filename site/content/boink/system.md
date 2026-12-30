@@ -1,8 +1,8 @@
 ---
-description: "Open a URL or a file, read an environment variable, announce a text to the screen reader and run programs, with core.Os and core.Process."
+description: "Open a URL or a file, read an environment variable, announce a text to the screen reader, print and run programs, with core.Os, core.Print and core.Process."
 ---
 
-`core.Os` and `core.Process` are calls of the system around the app. Most of them wait, so they run in a [task](/docs/boink/tasks) and take its `io`. `Os.announce!` never waits.
+`core.Os`, `core.Print` and `core.Process` are calls of the system around the app. Most of them wait, so they run in a [task](/docs/boink/tasks) and take its `io`. `Os.announce!` never waits.
 
 ## Open, environment and announce
 
@@ -20,6 +20,33 @@ open_docs! = |io| Os.open!(io, "https://example.com/docs")
 ```
 
 `Os.open!` waits until the opener has handed the target over. A target that starts with `-` is refused with `OpenFailed`, because the system would read it as an option. Write `./-name` for such a file.
+
+## Print and PDF
+
+```roc
+import core.Print
+
+save_pdf! : Io({}) => Try(List(U8), Print.Err)
+save_pdf! = |io| Print.pdf!(io, "invoice")
+```
+
+| Call | What it does |
+|---|---|
+| `Print.page!(io)` | Opens the print panel for the content of the window. `Ok(Printed)`, or `Ok(Dismissed)` when the user closes the panel |
+| `Print.pdf!(io, id)` | The bytes of a PDF of the element with this `id` attribute |
+
+| Error | Meaning |
+|---|---|
+| `NotGranted` | The [grants](/docs/boink/grants) do not list `Grant.print` |
+| `NotHere(why)` | This platform cannot do the call |
+| `Failed(why)` | Anything else, for example no element with the id |
+| `Canceled` | The task was canceled |
+
+| Where it works | `page!` | `pdf!` |
+|---|---|---|
+| macOS | yes. It prints the whole page of the key window, also the parts that are scrolled out of sight. The panel is a sheet on the window | yes |
+| Web | yes, with `window.print()`. The browser does not say if the user printed, so the answer is `Ok(Printed)` | `NotHere` |
+| Blitz, DVUI, iOS, Android | `NotHere` | `NotHere` |
 
 ## Programs
 

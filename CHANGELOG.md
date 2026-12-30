@@ -1,5 +1,8 @@
 ## Unreleased
 
+### Print and PDF
+
+- New `core.Print`: `Print.page!` opens the print panel and `Print.pdf!` makes the PDF of an element by its `id`. macOS does both, the web does `page!` (`window.print()`), the other platforms answer `NotHere`. An app with `grants` needs `Grant.print`. Example: `examples/macos/invoice`. [The system](site/content/boink/system.md).
 ### macOS: `<boink:key>` shortcuts
 
 - macOS has `<boink:key event="shortcut" keys="mod+k">`, with the key syntax and the event value of the other platforms, and `repeat`. It listens in the window that holds it, as `<shortcut>`. `keydown` and `keyup` are not available. [Events](site/content/macos/events.md).

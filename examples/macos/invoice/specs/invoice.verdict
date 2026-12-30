@@ -1,0 +1,17 @@
+test "Invoice: print and PDF"
+ok 1 click role button "Print"
+ok 2 expect-visible text "printed"
+ok 3 expect-host "print page"
+ok 4 host-answer "print" "" :status 7
+ok 5 click role button "Print"
+ok 6 expect-visible text "dismissed"
+ok 7 expect-host "print page"
+ok 8 click role button "Make PDF"
+ok 9 expect-visible text "PDF of 15 bytes"
+ok 10 expect-host "print pdf invoice"
+ok 11 host-answer "print-pdf" "no element with this id" :status 4
+ok 12 click role button "Make PDF"
+ok 13 expect-visible text "failed: no element with this id"
+ok 14 expect-host "print pdf invoice"
+ok 15 expect-law
+passed 15 of 15
