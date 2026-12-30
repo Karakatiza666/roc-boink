@@ -3,10 +3,10 @@ import core.Ctx
 
 Size : [Small, Medium, Large]
 
-Model : { user : Str, password : Str, new_password : Str, show : Bool, wifi : Bool, copies : I64, level : I64, size : Size, topics : List(Str), query : Str, searches : U64, city : Str }
+Model : { user : Str, password : Str, new_password : Str, show : Bool, wifi : Bool, copies : I64, level : I64, size : Size, topics : List(Str), query : Str, searches : U64, city : Str, more : U64, disk : F64, stars : F64 }
 
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { user: "", password: "", new_password: "", show: Bool.False, wifi: Bool.False, copies: 1, level: 40, size: Medium, topics: ["mail"], query: "", searches: 0, city: "" }
+init! = |_args, _ctx| { user: "", password: "", new_password: "", show: Bool.False, wifi: Bool.False, copies: 1, level: 40, size: Medium, topics: ["mail"], query: "", searches: 0, city: "", more: 0, disk: 40, stars: 3 }
 </script>
 
 <vstack spacing={8} padding={All(16)} align={Fill} width={AtLeast(320)}>
@@ -55,4 +55,16 @@ init! = |_args, _ctx| { user: "", password: "", new_password: "", show: Bool.Fal
 	<!-- A combo box takes any text; `choices` complete it. -->
 	<combo-box choices={["Lisbon", "London", "Oslo"]} placeholder="City" aria-label="City" bind:value={city} />
 	<text>City is {city}</text>
+
+	<!-- A link: an `href` from `/` pushes a route; with no `href` it only sends `click`. -->
+	<link href="/settings">Settings</link>
+	<link onclick={|_| more = more + 1}>Show more</link>
+	<text>Shown more {more.to_str()} times</text>
+
+	<!-- A meter shows a level: `optimum` under `low` makes a high level bad. -->
+	<meter aria-label="Disk" min={0} max={100} value={disk} low={20} high={80} optimum={10} />
+	<button onclick={|_| disk = disk + 30}>Fill the disk</button>
+	<meter aria-label="Stars" kind={Rating} max={5} value={stars} editable onchange={|v| stars = F64.from_str(v) ?? stars} />
+	<text>Stars: {stars.to_str()}</text>
+	<progress spinner aria-label="Loading" />
 </vstack>

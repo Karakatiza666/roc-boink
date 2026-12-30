@@ -267,11 +267,11 @@ extension Host {
         case "ui-asset-image":
             view = Picture()  // Assets.swift
         case "ui-progress":
-            let bar = NSProgressIndicator()
-            bar.style = .bar
-            bar.isIndeterminate = false
-            bar.minValue = 0
-            view = bar
+            view = makeProgress(n)  // Groups.swift
+        case "ui-link":
+            view = makeLink()
+        case "ui-meter":
+            view = makeMeter()
         case "ui-shortcut":
             // Only its key handler matters; a hidden view takes no room in a stack.
             view = NSView()
@@ -347,6 +347,8 @@ extension Host {
         if applyDrawingAttr(n, name, value) { return }
         // Switches, steppers and a slider's `step` (Choices.swift).
         if applyChoiceAttr(n, name, value) { return }
+        // Links, meters and spinners (Groups.swift).
+        if applyGroupAttr(n, name, value) { return }
         // A `secure={Bool}` field is a container (Fields.swift): the frame is the container's,
         // every other attribute is the field's in it.
         let view = ["width", "height", "squeeze"].contains(name) ? n.view : n.control
@@ -1063,6 +1065,8 @@ extension Host {
         case let overlay as Overlay:
             let kids = owner.children.filter { $0.name != nil }
             overlay.hold(kids.first.flatMap(shownView), kids.dropFirst().first.flatMap(shownView))
+        case let link as LinkButton:
+            link.show(owner.textContent)
         case let button as NSButton where owner.name == "ui-button" || owner.name == "ui-file-button" || owner.name == "ui-radio":
             button.title = owner.textContent
             setTitleDisplay(button, owner.attrs["title-display"] ?? "visible")

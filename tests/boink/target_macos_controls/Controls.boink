@@ -4,10 +4,10 @@ import macos.Mac
 
 # The controls of the macOS schema. A static value is written into the markup, a value in
 # braces is a hole typed by its `Mac.*_word` encoder.
-Model : { user : Str, password : Str, hidden : Bool, hint : Mac.Autofill, on : Bool, copies : I64, level : I64, size : [Small, Large], topics : List(Str), query : Str, city : Str, cities : List(Str) }
+Model : { user : Str, password : Str, hidden : Bool, hint : Mac.Autofill, on : Bool, copies : I64, level : I64, size : [Small, Large], topics : List(Str), query : Str, city : Str, cities : List(Str), disk : F64, stars : F64, link : Str }
 
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { user: "", password: "", hidden: Bool.True, hint: Password, on: Bool.False, copies: 1, level: 0, size: Small, topics: [], query: "", city: "", cities: ["Oslo"] }
+init! = |_args, _ctx| { user: "", password: "", hidden: Bool.True, hint: Password, on: Bool.False, copies: 1, level: 0, size: Small, topics: [], query: "", city: "", cities: ["Oslo"], disk: 40, stars: 3, link: "/a" }
 </script>
 
 <vstack>
@@ -30,4 +30,10 @@ init! = |_args, _ctx| { user: "", password: "", hidden: Bool.True, hint: Passwor
 	<search-field placeholder="Search" maxlength={40} enabled={on} size={Small} bind:value={query} onsubmit={|_| on = Bool.True} />
 	<combo-box choices={cities} placeholder="City" aria-label="City" bind:value={city} onchange={|v| city = v} />
 	<combo-box choices={["a", "b"]} value="a" />
+	<link href="https://example.com/help">Help</link>
+	<link href={link} enabled={on} aria-label="Go" onclick={|_| on = Bool.True}>Go</link>
+	<meter min={0} max={100} value={disk} low={20} high={80} optimum={10} />
+	<meter kind={Rating} max={5} value={stars} editable onchange={|v| stars = F64.from_str(v) ?? stars} />
+	<progress spinner />
+	<progress spinner max={100} value={copies.to_str()} />
 </vstack>

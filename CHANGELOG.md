@@ -55,6 +55,7 @@
 - macOS: `<switch>` (`bind:checked`), `<stepper>` (`bind:value`, `wraps`) and `step` on `<slider>`.
 - macOS: `<radio>`, `bind:group` on `<radio>` and `<checkbox>`, and `aria-label` on `<vstack>` and `<hstack>`.
 - macOS: `<search-field>` and `<combo-box>`.
+- macOS: `<link>` (a route or a URL), `<meter>` and `<progress spinner>`.
 
 ### Fixed
 

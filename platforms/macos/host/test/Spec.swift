@@ -72,6 +72,8 @@ extension StepRun {
         case "searchbox": return ["search-field"]
         case "radiogroup", "tablist": return ["segmented"]
         case "progressbar": return ["progress"]
+        case "link": return ["link"]
+        case "meter": return ["meter"]
         case "img": return ["image", "asset-image"]
         case "separator": return ["divider"]
         case "list": return ["list"]
@@ -115,7 +117,7 @@ extension StepRun {
     /// (checkbox) and enabled state (not the text area: its NSTextView answers AXEnabled false
     /// while it takes text) come from the element. The node's attributes are only the Linux
     /// test host's model of them. The other tags are read from the node.
-    static let axTags: Set<String> = ["button", "file-button", "checkbox", "switch", "radio", "text-field", "text-area", "search-field", "combo-box", "slider", "stepper", "dropdown", "segmented"]
+    static let axTags: Set<String> = ["button", "file-button", "checkbox", "switch", "radio", "link", "text-field", "text-area", "search-field", "combo-box", "slider", "stepper", "dropdown", "segmented"]
     static let axValueTags: Set<String> = ["text-field", "text-area", "search-field", "combo-box", "slider", "stepper", "dropdown", "segmented"]
     static let checkableTags: Set<String> = ["checkbox", "switch", "radio"]
 
@@ -128,6 +130,7 @@ extension StepRun {
         case "slider": return ["slider"]
         case "switch": return ["checkbox", "switch"]
         case "radio": return ["radiobutton"]
+        case "link": return ["link"]
         case "spinbutton": return ["incrementor"]
         case "combobox", "listbox": return ["popupbutton", "combobox"]
         case "searchbox": return ["textfield"]

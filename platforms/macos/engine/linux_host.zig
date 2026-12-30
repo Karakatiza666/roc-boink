@@ -2591,7 +2591,7 @@ fn ptrDown(s: *Sink, h: u32, o: Ptr) Bad!u32 {
 }
 
 fn isControl(name: []const u8) bool {
-    for ([_][]const u8{ "button", "checkbox", "switch", "radio", "stepper", "slider", "dropdown", "segmented", "picker", "file-button" }) |c| if (std.mem.eql(u8, name, c)) return true;
+    for ([_][]const u8{ "button", "checkbox", "switch", "radio", "stepper", "slider", "dropdown", "segmented", "picker", "file-button", "link" }) |c| if (std.mem.eql(u8, name, c)) return true;
     return false;
 }
 
@@ -2607,7 +2607,7 @@ fn commonAncestor(s: *Sink, a: [2]u32, b: u32) ?[2]u32 {
 }
 
 /// A control's own action at the release: a button's `click` (a form's `submit` for a submit
-/// button), a checkbox's or switch's `change` to the opposite of its state, a radio's `change`.
+/// button), a link's `click` and `href`, a checkbox's or switch's `change` to the opposite of its state, a radio's `change`.
 fn controlActs(s: *Sink, h: u32, o: Ptr) Bad!u32 {
     const n = s.node(h);
     if (std.mem.eql(u8, n.name, "button")) {
@@ -2621,9 +2621,29 @@ fn controlActs(s: *Sink, h: u32, o: Ptr) Bad!u32 {
         defer gpa.free(w);
         return @intFromBool(try fire(s, h, "click", w));
     }
+    if (std.mem.eql(u8, n.name, "link")) return linkActs(s, h, o);
     if (std.mem.eql(u8, n.name, "radio")) return @intFromBool(try fire(s, h, "change", "true"));
     if (std.mem.eql(u8, n.name, "checkbox") or std.mem.eql(u8, n.name, "switch")) return @intFromBool(try fire(s, h, "change", if (checked(n)) "false" else "true"));
     return 0;
+}
+
+/// A link's `click`, then its `href`: a path from `/` is a push of the route (Groups.swift
+/// `follow`). Another URL opens with the system, which this host has none of.
+fn linkActs(s: *Sink, h: u32, o: Ptr) Bad!u32 {
+    // The click handler can remove the link: the href is read first.
+    const href = gpa.dupe(u8, Sink.attrOf(s.node(h), "href") orelse "") catch oom();
+    defer gpa.free(href);
+    const w = pointerWire(s, o, 1, 0, if (o.clicks == 0) 1 else o.clicks, 0, false);
+    defer gpa.free(w);
+    var ran: u32 = @intFromBool(try fire(s, h, "click", w));
+    if (std.mem.startsWith(u8, href, "/") and !std.mem.startsWith(u8, href, "//")) {
+        boink_engine_nav_push(href.ptr, href.len);
+        s.calls += boink_engine_test_calls();
+        s.sync();
+        try afterTurn(s);
+        ran += 1;
+    } else if (href.len > 0) ran += 1;
+    return ran;
 }
 
 fn ptrUp(s: *Sink, h: u32, o: Ptr) Bad!u32 {
@@ -3218,6 +3238,8 @@ fn roleTags(role: []const u8) ?[]const []const u8 {
     if (eq(u8, role, "searchbox")) return &.{"search-field"};
     if (eq(u8, role, "radiogroup") or eq(u8, role, "tablist")) return &.{"segmented"};
     if (eq(u8, role, "progressbar")) return &.{"progress"};
+    if (eq(u8, role, "link")) return &.{"link"};
+    if (eq(u8, role, "meter")) return &.{"meter"};
     if (eq(u8, role, "img")) return &.{ "image", "asset-image" };
     if (eq(u8, role, "separator")) return &.{"divider"};
     if (eq(u8, role, "list")) return &.{"list"};

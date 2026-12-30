@@ -32,7 +32,7 @@ The root is one element, usually a stack. There is no `<window>` element, becaus
 | Layout | `vstack`, `hstack`, `form`, `box`, `scroll`, `divider`, `spacer`, `overlay` |
 | Lists | `list`, `row` |
 | Text and pictures | `text`, `image` (an SF Symbol), `asset-image` |
-| Controls | `button`, `text-field`, `text-area`, `search-field`, `combo-box`, `checkbox`, `radio`, `switch`, `stepper`, `slider`, `dropdown`, `segmented`, `progress` |
+| Controls | `button`, `link`, `text-field`, `text-area`, `search-field`, `combo-box`, `checkbox`, `radio`, `switch`, `stepper`, `slider`, `dropdown`, `segmented`, `meter`, `progress` |
 | Files | `file-button`, `drop-zone` |
 | Other | `shortcut`, `hover`, `surface` (drawing), `gpu-surface` |
 
@@ -98,6 +98,23 @@ Each radio has a `value`, and `bind:group` writes the picked one, so `size` can 
 ```
 
 A `search-field` has an icon and a clear button. Return sends its `submit`, not the `submit` of a form around it. A `combo-box` takes any text, and `choices` complete what the user types. A pick from the list sends `input` and then `change`.
+
+### Link, meter and spinner
+
+```boink
+<link href="/settings">Settings</link>
+<link href="https://example.com/help">Help</link>
+<link onclick={|_| more = more + 1}>Show more</link>
+<meter min={0} max={100} value={disk} low={20} high={80} optimum={10} />
+<meter kind={Rating} max={5} value={stars} editable onchange={|v| stars = F64.from_str(v) ?? stars} />
+<progress spinner />
+```
+
+A `link` is a button that reads as a link. With an `href` from `/` it pushes that route. Another `href` opens with the system. Its `click` handler runs first.
+
+A `meter` takes the numbers of the web `meter` (`F64`). `optimum` decides which end is bad: under `low`, high levels get the warning colors, and over `high`, low levels do. `kind` is `Continuous` (the default), `Discrete`, `Rating` or `Relevancy`. With `editable` (`Rating` only), the user sets the level and the meter sends `change`.
+
+`<progress spinner />` is a turning ring. With a `value`, it is a ring that fills.
 
 ## Binds
 

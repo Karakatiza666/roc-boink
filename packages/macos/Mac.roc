@@ -165,6 +165,9 @@ Mac :: [].{
 	## (NSTextContentType).
 	Autofill : [Username, Password, NewPassword, OneTimeCode, Email, Name, Phone]
 
+	## How a meter draws its level (NSLevelIndicator.Style).
+	MeterKind : [Continuous, Discrete, Rating, Relevancy]
+
 	## A modifier key of a shortcut.
 	Modifier : [Control, Option, Shift, Command]
 
@@ -1098,6 +1101,16 @@ Mac :: [].{
 			Phone => "phone"
 		}
 
+	## The wire word of a meter kind.
+	meter_kind_word : Mac.MeterKind -> Str
+	meter_kind_word = |kind|
+		match kind {
+			Continuous => "continuous"
+			Discrete => "discrete"
+			Rating => "rating"
+			Relevancy => "relevancy"
+		}
+
 	# --- Drawing encoders (upstream `Ui.roc`; docs/architecture.adoc of upstream, "Drawing surfaces") ---
 
 	## A surface's `space`: `points` or `fit WIDTH HEIGHT`.
@@ -1412,6 +1425,12 @@ expect {
 expect {
 	[Mac.autofill_word(Username), Mac.autofill_word(Password), Mac.autofill_word(NewPassword), Mac.autofill_word(OneTimeCode), Mac.autofill_word(Email), Mac.autofill_word(Name), Mac.autofill_word(Phone)]
 		== ["username", "password", "new-password", "one-time-code", "email", "name", "phone"]
+}
+
+## The meter kinds are those of the schema's `kind`.
+expect {
+	[Mac.meter_kind_word(Continuous), Mac.meter_kind_word(Discrete), Mac.meter_kind_word(Rating), Mac.meter_kind_word(Relevancy)]
+		== ["continuous", "discrete", "rating", "relevancy"]
 }
 
 ## A scene's marks in their grammar (upstream's expect of `scene_text`).
