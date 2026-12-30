@@ -165,6 +165,22 @@ const cases = {
     await is('65536 bytes are the most, one more gives none', text(page, '#over'), '65536 0');
   },
 
+  async announce() {
+    const page = await open();
+    const said = () => page.locator('[aria-live]').evaluateAll((els) => els.map((el) => `${el.getAttribute('aria-live')}: ${el.textContent}`));
+    await page.click('#announce-task');
+    await is('each mode has its live region, with the message', said, ['polite: Saved', 'assertive: Failed']);
+    await is('the region takes no room on the page', () => page.locator('[aria-live]').first().evaluate((el) => [el.offsetWidth, getComputedStyle(el).position]), [1, 'fixed']);
+    await page.evaluate(() => {
+      window.changes = [];
+      const see = (list) => list.forEach((m) => window.changes.push(m.target.textContent));
+      new MutationObserver(see).observe(document.querySelector('[aria-live=polite]'), { childList: true });
+    });
+    await page.click('#announce-task');
+    await is('the same message again is a new change', () => page.evaluate(() => window.changes), ['', 'Saved']);
+    await is('and the regions are reused', () => page.locator('[aria-live]').count(), 2);
+  },
+
   async digest() {
     const page = await open();
     await pick(page);

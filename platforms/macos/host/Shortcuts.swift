@@ -69,13 +69,14 @@ extension Host {
         // The keys of a recovery sheet are its own (Command-D is Discard).
         if lostTexts.contains(where: { $0.window === event.window }) { return false }
         guard let word = Host.keyWord(of: event) else { return false }
-        keyTaken = hearKey(word)
+        keyTaken = hearKey(word, isRepeat: event.isARepeat)
         return keyTaken
     }
 
     /// The word of a key: each `shortcut` element that lists it gets `key` with the word, in
-    /// the tree's order, and takes it (true), with or without a handler.
-    func hearKey(_ word: String) -> Bool {
+    /// the tree's order, and takes it (true), with or without a handler. An element with
+    /// `no-repeat` (`<boink:key>` with no `repeat`) takes a key repeat and sends nothing.
+    func hearKey(_ word: String, isRepeat: Bool) -> Bool {
         if halted || composingKeys() { return false }
         // Escape ends the pointer lock (Pointer.swift).
         if lockKey(word) { return true }
@@ -95,6 +96,7 @@ extension Host {
             guard n.name == name, let keys = n.attrs["keys"], !isBlocked(n), inKeyWindow(n) else { return }
             guard keys.split(separator: " ").contains(where: { String($0) == word }) else { return }
             taken = true
+            if isRepeat && n.attrs["no-repeat"] != nil { return }
             if let listener = n.listeners["key"], let block = route(n) {
                 events.append((block, listener.handler, Array(word.utf8)))
             }

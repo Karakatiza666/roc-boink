@@ -1744,7 +1744,7 @@ macOS, Android and iOS have no window events: the element is the error `SUBSCRIP
 
 ### Keys
 
-`<boink:key>` takes the keys of the whole page (web, Blitz) or of the window (DVUI), whatever has the focus. It is mounted and unmounted with its block.
+`<boink:key>` takes the keys of the whole page (web, Blitz) or of the window (DVUI), whatever has the focus. It is mounted and unmounted with its block. On macOS it takes shortcuts only (`event="shortcut"`) and lowers to `<shortcut>`, so it belongs to the window that holds it.
 
 | Form | Web, Blitz | DVUI |
 |---|---|---|

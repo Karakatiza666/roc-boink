@@ -654,9 +654,23 @@ const Timer = struct { id: u32, due: i64 };
 /// An `every` subscription on the fake clock: fires `boink_engine_fire(block, index)` each `period` ms.
 const Every = struct { block: u64, index: u32, period: i64, due: i64 };
 
-/// A `media` subscription: of `prefers-color-scheme` (step M20a) or of `app-state` (mobile). `last` is the value it was told
-/// last (dark, or in the background), null before its first report.
-const Media = struct { block: u64, index: u32, app_state: bool, last: ?bool = null };
+/// The accessibility settings a `media` subscription can name (MV-SV20, design 0010 3.8): the feature,
+/// its keyword when the setting is on, and the default keyword. Index 0 is reduced motion, whose
+/// state is `Sink.reduced` (the motion steps set it).
+const AccessFeature = struct { name: []const u8, on: []const u8, off: []const u8 };
+const ACCESS_FEATURES = [_]AccessFeature{
+    .{ .name = "prefers-reduced-motion", .on = "reduce", .off = "no-preference" },
+    .{ .name = "prefers-contrast", .on = "more", .off = "no-preference" },
+    .{ .name = "prefers-reduced-transparency", .on = "reduce", .off = "no-preference" },
+    .{ .name = "inverted-colors", .on = "inverted", .off = "none" },
+};
+
+/// What a `media` subscription reports: the system appearance, the app's state (mobile), or an
+/// index into ACCESS_FEATURES.
+const MediaFeature = union(enum) { scheme, app_state, access: usize };
+
+/// A `media` subscription. `last` is the keyword it was told last, null before its first report.
+const Media = struct { block: u64, index: u32, feature: MediaFeature, last: ?[]const u8 = null };
 
 /// A `<boink:region>` subscription (kind `boink:core.Region`). `told` is the wire it was told last
 /// (engine/svc_region.zig), null before its first report.
@@ -671,6 +685,10 @@ const ReopenSub = struct { block: u64, index: u32 };
 
 /// A `paste` or `open` subscription (`<boink:paste>`, `<boink:open>`).
 const FileSub = struct { block: u64, index: u32 };
+
+/// A `<text>` with an `aria-live` attribute; `said` is its text after the last batch (owned),
+/// null until the batch that made it ends (Views.swift `announceIfLive`: a new label says nothing).
+const LiveText = struct { node: u32, gen: u32, said: ?[]const u8 = null };
 
 /// The names of the files that an `open-files` event keeps while no `open` subscription is
 /// mounted; more are refused.
@@ -724,12 +742,15 @@ const Sink = struct {
     /// The `media` subscriptions, and whether the system appearance is dark (`BOINK_APPEARANCE`,
     /// the `scheme` step).
     medias: std.ArrayList(Media) = .empty,
+    /// The accessibility settings of ACCESS_FEATURES that are on, by index (index 0 is `reduced`).
+    access: [ACCESS_FEATURES.len]bool = @splat(false),
     regions: std.ArrayList(RegionSub) = .empty,
     /// The `notification` subscriptions, and the data (`ID\x00ACTION`) of the clicks not
     /// yet delivered.
     click_subs: std.ArrayList(ClickSub) = .empty,
     /// The `<boink:window event="reopen">` subscriptions, which the step `reopen` fires.
     reopen_subs: std.ArrayList(ReopenSub) = .empty,
+    live_texts: std.ArrayList(LiveText) = .empty,
     clicks: std.ArrayList([]u8) = .empty,
     /// The `paste` subscriptions in SUB order (the newest gets a paste), the `open`
     /// subscriptions, and the setup files opened while none is mounted.
@@ -972,6 +993,7 @@ const Sink = struct {
         syncPanes(s);
         syncToolbars(s);
         syncStatusItems(s);
+        s.announceLiveTexts();
         // Last: the `media` reports of the batch's new subscriptions and of a changed appearance
         // (each is a turn of its own, with its own sync).
         defer s.reportMedia();
@@ -994,20 +1016,49 @@ const Sink = struct {
         }
     }
 
-    /// Tell each `media` subscription its feature's value when it differs from what it was told
-    /// last (the first time always): `dark` or `light`, `background` or `active`. A subscription whose block is gone is dropped.
+    /// Record `announce MODE "TEXT"` for each live text that the batch changed.
+    fn announceLiveTexts(s: *Sink) void {
+        var i: usize = 0;
+        while (i < s.live_texts.items.len) {
+            const live = &s.live_texts.items[i];
+            const gone = s.nodes.items[live.node] == null or s.node(live.node).gen != live.gen;
+            if (gone) {
+                if (live.said) |said| gpa.free(said);
+                _ = s.live_texts.swapRemove(i);
+                continue;
+            }
+            i += 1;
+            var text: std.ArrayList(u8) = .empty;
+            defer text.deinit(gpa);
+            s.textInto(live.node, &text);
+            const said = live.said orelse {
+                live.said = gpa.dupe(u8, text.items) catch oom();
+                continue;
+            };
+            if (std.mem.eql(u8, said, text.items)) continue;
+            gpa.free(said);
+            live.said = gpa.dupe(u8, text.items) catch oom();
+            const mode = attrOf(s.node(live.node), "aria-live") orelse continue;
+            if (text.items.len == 0 or std.mem.eql(u8, mode, "off")) continue;
+            const line = std.fmt.allocPrint(gpa, "announce {s} \"{s}\"", .{ mode, text.items }) catch oom();
+            defer gpa.free(line);
+            spec_host.record(line);
+        }
+    }
+
+    /// Tell each `media` subscription its feature's keyword when it differs from what it was told
+    /// last (the first time always). A subscription whose block is gone is dropped.
     fn reportMedia(s: *Sink) void {
         var i: usize = 0;
         while (i < s.medias.items.len) {
             const m = s.medias.items[i];
-            const now = if (m.app_state) s.background else s.dark;
-            if (m.last != null and m.last.? == now) {
+            const now = mediaWord(s, m.feature);
+            if (m.last != null and std.mem.eql(u8, m.last.?, now)) {
                 i += 1;
                 continue;
             }
             s.medias.items[i].last = now;
-            const data: []const u8 = if (m.app_state) (if (now) "background" else "active") else if (now) "dark" else "light";
-            if (boink_engine_fire(m.block, m.index, data.ptr, data.len) != 0) {
+            if (boink_engine_fire(m.block, m.index, now.ptr, now.len) != 0) {
                 s.calls += boink_engine_test_calls();
                 // The turn's sync may have changed the list: start again (reports are idempotent).
                 s.sync();
@@ -1147,6 +1198,9 @@ const Sink = struct {
                     if (s.anim_on and p.kind == ops.PROTO_ELEMENT and attrOf(s.node(h), "data-boink-play") != null)
                         s.made_loops.append(gpa, .{ h, s.node(h).gen }) catch oom();
                     if (p.kind == ops.PROTO_ELEMENT and std.mem.eql(u8, p.name, "surface")) s.surf_dirty.append(gpa, h) catch oom();
+                    if (p.kind == ops.PROTO_ELEMENT and std.mem.eql(u8, p.name, "text")) for (attrs) |a| {
+                        if (std.mem.eql(u8, a.name, "aria-live")) s.live_texts.append(gpa, .{ .node = h, .gen = s.node(h).gen }) catch oom();
+                    };
                     if (p.kind == ops.PROTO_ELEMENT and std.mem.eql(u8, p.name, "list")) s.tables.put(gpa, h, .{ .bulk = true }) catch oom();
                     if (p.parent == NONE) {
                         s.insertBefore(h, op.c);
@@ -1181,7 +1235,7 @@ const Sink = struct {
                 if (std.mem.eql(u8, kind, "boink:core.Region")) {
                     s.regions.append(gpa, .{ .block = op.block, .index = op.c }) catch oom();
                 } else if (std.mem.eql(u8, kind, "media")) {
-                    s.medias.append(gpa, .{ .block = op.block, .index = op.c, .app_state = std.mem.startsWith(u8, S.s2(arena, op), "app-state\n") }) catch oom();
+                    s.medias.append(gpa, .{ .block = op.block, .index = op.c, .feature = mediaFeature(S.s2(arena, op)) }) catch oom();
                 } else if (std.mem.eql(u8, kind, "notification")) {
                     s.click_subs.append(gpa, .{ .block = op.block, .index = op.c }) catch oom();
                 } else if (std.mem.eql(u8, kind, "window")) {
@@ -6109,6 +6163,34 @@ fn permissionEvent(s: *Sink, data: []const u8) Bad!void {
     s.sync();
 }
 
+/// The `media` feature that a subscription's argument names (its first line).
+fn mediaFeature(text: []const u8) MediaFeature {
+    const name = text[0 .. std.mem.indexOfScalar(u8, text, '\n') orelse text.len];
+    if (std.mem.eql(u8, name, "prefers-color-scheme")) return .scheme;
+    if (std.mem.eql(u8, name, "app-state")) return .app_state;
+    return .{ .access = accessFeature(name) orelse std.debug.panic("sink: media feature {s} is not one the test host has", .{name}) };
+}
+
+/// The index of an accessibility setting of ACCESS_FEATURES by its name.
+fn accessFeature(name: []const u8) ?usize {
+    for (ACCESS_FEATURES, 0..) |f, i| {
+        if (std.mem.eql(u8, f.name, name)) return i;
+    }
+    return null;
+}
+
+/// The keyword of a `media` feature now.
+fn mediaWord(s: *const Sink, feature: MediaFeature) []const u8 {
+    return switch (feature) {
+        .scheme => if (s.dark) "dark" else "light",
+        .app_state => if (s.background) "background" else "active",
+        .access => |i| {
+            const on = if (i == 0) s.reduced else s.access[i];
+            return if (on) ACCESS_FEATURES[i].on else ACCESS_FEATURES[i].off;
+        },
+    };
+}
+
 /// `host-event "media" "FEATURE VALUE"`: a change of a system setting.
 fn mediaEvent(s: *Sink, data: []const u8) Bad!void {
     const eq = std.mem.eql;
@@ -6116,10 +6198,24 @@ fn mediaEvent(s: *Sink, data: []const u8) Bad!void {
     if (eq(u8, data, "prefers-color-scheme dark") or eq(u8, data, "prefers-color-scheme light")) {
         s.dark = std.mem.endsWith(u8, data, "dark");
         s.reportMedia();
-    } else if (eq(u8, data, "prefers-reduced-motion reduce") or eq(u8, data, "prefers-reduced-motion no-preference")) {
-        s.reduced = std.mem.endsWith(u8, data, " reduce");
+        return;
+    }
+    const space = std.mem.indexOfScalar(u8, data, ' ') orelse return failf("the test host has no media setting \"{s}\"", .{data});
+    const feature = accessFeature(data[0..space]) orelse return failf("the test host has no media setting \"{s}\"", .{data});
+    const value = data[space + 1 ..];
+    const on = if (eq(u8, value, ACCESS_FEATURES[feature].on))
+        true
+    else if (eq(u8, value, ACCESS_FEATURES[feature].off))
+        false
+    else
+        return failf("the test host has no media setting \"{s}\"", .{data});
+    if (feature == 0) {
+        s.reduced = on;
         s.loopsReduced();
-    } else return failf("the test host has no media setting \"{s}\"", .{data});
+    } else {
+        s.access[feature] = on;
+    }
+    s.reportMedia();
 }
 
 const SetupVerbs = [_][]const u8{ "app", "args", "seed", "initial-location", "file", "folder", "local-storage", "session-storage" };

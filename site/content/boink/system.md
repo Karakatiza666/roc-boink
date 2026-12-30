@@ -10,7 +10,7 @@ description: "Open a URL or a file, read an environment variable, announce a tex
 |---|---|
 | `Os.open!(io, target)` | Opens a URL or a file in its default program. `Err(NotGranted)` when the [grants](/docs/boink/grants) do not allow the target |
 | `Os.env!(io, name)` | The value of an environment variable, or `Err(NotSet)`. `Err(NotGranted)` when the [grants](/docs/boink/grants) do not list the name |
-| `Os.announce!(io, text, Polite)` | Says `text` with the screen reader. `Assertive` interrupts the speech in progress |
+| `Os.announce!(io, text, Polite)` | Says `text` with the screen reader: VoiceOver on macOS, a hidden live region on the web. `Assertive` interrupts the speech in progress. A live text in a template does the same: `aria-live` of HTML, and of the macOS `text` element |
 
 ```roc
 import core.Os
@@ -61,10 +61,12 @@ line = Process.text(out)
 
 ## Where the calls work
 
-| Calls | Blitz and DVUI | Other hosts |
-|---|---|---|
-| `Os.open!`, `Os.env!`, `Process` | yes | The host answers that it cannot do the call. `Os.open!` and the processes give an error with the reason. `Os.env!` gives `NotSet` |
-| `Os.announce!` | no effect yet | no effect yet |
+| Calls | Blitz and DVUI | macOS | Web | iOS and Android |
+|---|---|---|---|---|
+| `Os.open!`, `Os.env!`, `Process` | yes | yes | no | no |
+| `Os.announce!` | no effect yet | yes | yes | no effect yet |
+
+Where a call does not work, the host answers that it cannot do it. `Os.open!` and the processes give an error with the reason. `Os.env!` gives `NotSet`.
 
 ## Moved modules
 

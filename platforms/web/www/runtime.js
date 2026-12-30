@@ -2338,6 +2338,18 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
     }
   }
 
+  // `Os.announce!` (188), `MODE\0TEXT`: one hidden live region per mode, made on first use. The
+  // text comes later: a screen reader says a change of a region that it knows already.
+  const regions = {};
+  function announce(v) {
+    const [mode, text] = v.split('\0');
+    const el = (regions[mode] ||= document.body.appendChild(document.createElement('div')));
+    el.setAttribute('aria-live', mode);
+    el.style.cssText = 'position:fixed;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)';
+    el.textContent = '';
+    setTimeout(() => (el.textContent = text), 100);
+  }
+
   // The body of the directive `boink-file`: the picked file `ID`, or its part `ID\tSTART\tLEN`.
   function fileBody(v) {
     const [id, at, len] = v.split('\t');
@@ -2695,8 +2707,8 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
     }
     // The transfer kinds 105 to 109 (stream.js), the GPU kinds from 120 (gpu.js), the job wait
     // 141 (jobs.js) and the JS effects 230 to 239 (effects.js) wait as kind 1 does; not 127 (a GPU
-    // free), 231 (a JS handle free) and 234 (a JS stream stop), which do not wait.
-    switch ((k > 77 && k < 80 || k > 104 && k != 186 && k != 187) && k != 127 && k != 231 && k != 234 ? 1 : k) {
+    // free), 188 (announce), 231 (a JS handle free) and 234 (a JS stream stop), which do not wait.
+    switch ((k > 77 && k < 80 || k > 104 && k != 186 && k != 187) && k != 127 && k != 188 && k != 231 && k != 234 ? 1 : k) {
       case 0:
         return 0;
       case 4: {
@@ -2737,6 +2749,9 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
         t.scopes.push(sc);
         return answer(out, 200, '', sc.id);
       }
+      case 188:
+        if (live) announce(text);
+        return 200;
       case 127:
         // A GPU free: no add-on yet, no handle to free.
         return streams['=gpu']?.(k, num)[0] ?? 200;

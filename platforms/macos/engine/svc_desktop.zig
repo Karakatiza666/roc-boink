@@ -1,11 +1,12 @@
 //! Desktop services: `Io` kinds 45, 47 and 180 to 189 (docs/gpu/DESIGN.md 5.3, design 0010).
 //! Open a URL or a path (45), read an environment variable (47), the notifications of core
 //! `Notify` (180 to 182), and reveal, preview and open a file handle of core `Files` (183 to
-//! 185) and the print panel and PDF of core `Print` (186, 187) are here, on macOS and the Linux
-//! test host; the rest answer status 3 until their step.
+//! 185), the print panel and PDF of core `Print` (186, 187), and announce to the screen reader
+//! (188, core `Os.announce!`) are here, on macOS and the Linux test host; the rest answer status 3
+//! until their step.
 //!
-//! A test run opens and shows nothing: it records `open TARGET`, `reveal NAME`, `notify ...`
-//! and so on for `expect-host`. `host-answer "open"` (also for 185), `"reveal"` and
+//! A test run opens, shows and says nothing: it records `open TARGET`, `reveal NAME`, `notify ...`,
+//! `announce polite "TEXT"` and so on for `expect-host`. `host-answer "open"` (also for 185), `"reveal"` and
 //! `"preview"` stage the answer of each, and `host-answer
 //! "notify-permission" "granted|denied|not-asked|ask"` the permission that a post or a
 //! permission request finds, on both spec runners. `ask`: the system's question is open, and
@@ -36,6 +37,7 @@ pub fn call(kind: u32, num: u64, text: []const u8, _: []const u8) tasks.Answer {
         180...182 => if (svc_io.on) return notify(kind, text),
         183...185 => if (svc_io.on) return showFile(kind, num),
         186, 187 => if (svc_io.on) return printing(kind, text),
+        188 => if (svc_io.on) return announce(text),
         else => {},
     }
     return tasks.answer(3, 0, "desktop services: " ++ tasks.not_here ++ " yet");
@@ -175,6 +177,22 @@ fn printingRecorded(i: *tasks.Info, kind: u32, text: []const u8) tasks.Answer {
     const status: u16 = if (staged) |answer| answer.status else 200;
     if (kind == 187 and status == 200) return tasks.answerBytes(200, 0, "", TEST_PDF);
     return tasks.answer(status, 0, if (staged) |answer| answer.text else "");
+}
+
+/// Kind 188: `MODE\0TEXT` (`polite` or `assertive`), said by the screen reader. Always 200:
+/// an announcement has no result.
+fn announce(request_text: []const u8) tasks.Answer {
+    if (TRACE) {
+        const split = std.mem.indexOfScalar(u8, request_text, 0) orelse return tasks.answer(6, 0, "announce: no mode");
+        const line = std.fmt.allocPrint(gpa, "announce {s} \"{s}\"", .{ request_text[0..split], request_text[split + 1 ..] }) catch oom();
+        defer gpa.free(line);
+        spec_host.record(line);
+        return tasks.answer(200, 0, "");
+    }
+    // AppKit runs on the main stack, not the task's fiber.
+    var request: Request = .{ .kind = 188, .target = request_text };
+    tasks.sched.callOnMain(&requestOnMain, &request);
+    return tasks.answer(200, 0, "");
 }
 
 /// Kind 47: the variable's value, or 7 when it is not set.

@@ -2,7 +2,7 @@
 description: "The key syntax of shortcuts: the modifiers, the key names and the errors of a keys attribute."
 ---
 
-A shortcut is written as text, such as `mod+shift+k`. It is the same on the web, on Blitz and on DVUI, where `<boink:key event="shortcut" keys="...">` takes it ([web](/docs/web/events), [DVUI](/docs/dvui/keys)), and on macOS, where `<menu-item keys="...">` takes one shortcut ([menus](/docs/macos/menus)). boink checks the text when it compiles the app.
+A shortcut is written as text, such as `mod+shift+k`. It is the same on the web, on Blitz, on DVUI and on macOS, where `<boink:key event="shortcut" keys="...">` takes it ([web](/docs/web/events), [DVUI](/docs/dvui/keys), [macOS](/docs/macos/events)). On macOS `<menu-item keys="...">` also takes one shortcut ([menus](/docs/macos/menus)). boink checks the text when it compiles the app.
 
 ## The form of a shortcut
 

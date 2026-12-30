@@ -58,4 +58,6 @@ Model : { name : Str, note : Str, on : Bool, level : I64, pick : Str, items : Li
 		<text-field value={heard} bezel="square" aria-label={name} />
 	</hstack>
 	<shortcut keys={[Cmd(N), CmdShift(Z), Plain(Escape), With([Control, Option], K)]} onkey={|k| heard = k} />
+	<boink:key event="shortcut" keys="mod+k, mod+shift+p" on={|k| heard = k} />
+	<boink:key event="shortcut" keys="alt+f5" repeat on={|_| taps = taps + 1} />
 </vstack>

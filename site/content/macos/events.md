@@ -77,7 +77,36 @@ init! = |_args, _ctx| { count: 0, over: False, last: "" }
 | `Plain(Escape)` | The key alone |
 | `With([Control, Option], K)` | Any other set |
 
-`onkey` gets the word of the shortcut, such as `"cmd+n"`. A shortcut without Command or Control does not match while a text field or text area has the focus, so the field keeps its keys. A misspelled key is a compile error. While an input method composes in a field, no shortcut matches. `<boink:key>` does not exist on macOS.
+`onkey` gets the word of the shortcut, such as `"cmd+n"`. A shortcut without Command or Control does not match while a text field or text area has the focus, so the field keeps its keys. A misspelled key is a compile error. While an input method composes in a field, no shortcut matches.
+
+## boink:key
+
+`<boink:key event="shortcut">` takes the same shortcuts as text, in the [key syntax](/docs/boink/keys) of the other platforms. It draws nothing and has no children. It listens while its block is mounted.
+
+```boink
+<script lang="roc">
+Model : { open : Bool, last : Str }
+
+init! = |_args, _ctx| { open: False, last: "" }
+</script>
+
+<vstack padding={All(16)}>
+	<boink:key event="shortcut" keys="mod+k, mod+shift+p" on={|k| last = k} />
+	<boink:key event="shortcut" keys="escape" on={|_| open = False} />
+	<text>{last}</text>
+</vstack>
+```
+
+| Topic | On macOS |
+|---|---|
+| `event` | `shortcut` only. A template gets no `keydown` or `keyup`: a control handles its own keys |
+| `on` | The shortcut that matched, in the canonical form (`mod+k`), as on the web |
+| `repeat` | Without it, a key that repeats does nothing |
+| `mod` | Command |
+| Window | The window that holds the element, while it is the key window. Outside every window: each window |
+| Keys | Those of `Mac.Key`: no `insert`, `quote`, `backquote`, `backslash`, `semicolon` or brackets |
+| `shift` | With a letter or a named key only. With a digit or a punctuation key it is a compile error |
+| Text fields | As `<shortcut>`: a shortcut without `mod`, `cmd` or `ctrl` does not match while a field has the focus |
 
 ## Modifiers
 

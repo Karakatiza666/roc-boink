@@ -107,6 +107,9 @@ Mac :: [].{
 	## How lines of text sit in their frame. `Natural` follows the language.
 	TextAlign : [Natural, Leading, Center, Trailing, Justified]
 
+	## How VoiceOver says a change of a live text.
+	Live : [Off, Polite, Assertive]
+
 	## A colour. The named ones are AppKit's semantic colours, which follow
 	## light and dark mode, increased contrast and the user's accent colour.
 	## `Adaptive` is the escape hatch: a `0xRRGGBB` for light windows and one
@@ -885,6 +888,11 @@ Mac :: [].{
 	text_align : Mac.TextAlign -> Mac.Prop(s, w) where [w.accepts_text_flow : w -> {}]
 	text_align = |a| Mac.Prop.static("text-align", Mac.text_align_word(a))
 
+	## VoiceOver says the new text of this label when it changes: `Polite` after the speech
+	## in progress, `Assertive` at once.
+	aria_live : Mac.Live -> Mac.Prop(s, w) where [w.accepts_text_flow : w -> {}]
+	aria_live = |live| Mac.Prop.static("aria-live", Mac.live_word(live))
+
 	# --- Props: controls ---
 
 	enabled_of : (s -> Bool) -> Mac.Prop(s, w) where [w.accepts_control : w -> {}]
@@ -1128,6 +1136,14 @@ Mac :: [].{
 			TruncateTail => "truncate-tail"
 			Wrap => "wrap"
 			WrapUpTo(lines) => "wrap:${lines.to_str()}"
+		}
+
+	live_word : Mac.Live -> Str
+	live_word = |live|
+		match live {
+			Off => "off"
+			Polite => "polite"
+			Assertive => "assertive"
 		}
 
 	text_align_word : Mac.TextAlign -> Str

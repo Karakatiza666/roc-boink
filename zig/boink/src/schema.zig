@@ -357,6 +357,12 @@ pub const Sub = struct {
     /// A key subscription whose `keys` is a list and which takes `repeat`: the wire is
     /// `shortcut\nREPEAT\nKEYS...`, not `shortcut\nKEYS`.
     key_list: bool = false,
+    /// A key subscription that lowers to this element of the host, not to a `Sub` (macOS:
+    /// `shortcut`, whose host hears the keys of its window). The element gets the shortcuts in
+    /// the words of `shortcut.Shortcut.appleWord` and its `key` handler gets the canonical form.
+    element: []const u8 = "",
+    /// Why the target has no other value of `event` of a key subscription, a sentence.
+    events_refusal: []const u8 = "",
     /// The handler's `event`: a Roc expression of the event text `{ev}` (A9, `<boink:frame>`:
     /// `F64.from_str({ev}) ?? 0`, the time in ms); empty: the text itself.
     value: []const u8 = "",
@@ -1850,11 +1856,14 @@ test "schema: media bind contract (web-apis 3.1.3): every schema with playback b
 test "schema: status, match, the media words and the observers per target (web-apis 3.1.4)" {
     try std.testing.expectEqual(@as(usize, 3), html.sub("status").?.words.len);
     try std.testing.expect(html.sub("match").?.check == .media_query and html.sub("window").?.read.len > 0);
-    try std.testing.expectEqual(@as(usize, 9), html.sub("media").?.words.len);
+    try std.testing.expectEqual(@as(usize, 10), html.sub("media").?.words.len);
+    // MV-SV20: the accessibility features of the macOS host, the default keyword last.
+    try std.testing.expectEqual(@as(usize, 5), macos.sub("media").?.words.len);
+    try std.testing.expectEqualStrings("inverted-colors", macos.sub("media").?.words[4].name);
     // Blitz: two facts, two features, no match, no path reads, no observers.
     try std.testing.expectEqual(@as(usize, 2), blitz.sub("status").?.words.len);
     try std.testing.expectEqual(@as(usize, 2), blitz.sub("media").?.words.len);
-    try std.testing.expectEqual(@as(usize, 7), blitz.sub("media").?.refused_words.len);
+    try std.testing.expectEqual(@as(usize, 8), blitz.sub("media").?.refused_words.len);
     try std.testing.expect(blitz.sub("match") == null and blitz.refusedSub("match") != null);
     try std.testing.expect(blitz.sub("window").?.read.len == 0 and blitz.sub("window").?.no_read.len > 0);
     try std.testing.expect(!blitz.isEvent("size") and blitz.retired("size") != null and html.isEvent("size") and html.isEvent("visible"));
