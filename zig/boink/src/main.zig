@@ -59,6 +59,8 @@ const bundlem = @import("bundle.zig");
 const npmm = @import("npm.zig");
 const pkgfilem = @import("pkgfile.zig");
 const sitem = @import("site.zig");
+const portsm = @import("ports.zig");
+const jsfilem = @import("jsfile.zig");
 const exportm = @import("export.zig");
 const rebuild = @import("rebuild.zig");
 const statichtml = @import("statichtml.zig");
@@ -2188,7 +2190,9 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
         var argv = try rocArgv(ctx, roc, sub);
         try argv.appendSlice(ctx.a, pass.items);
         try argv.appendSlice(ctx.a, tail);
-        return spawnInherit(ctx, argv.items);
+        const code = try spawnInherit(ctx, argv.items);
+        if (std.mem.eql(u8, sub, "check") and (code == 0 or code == 2) and !try checkPorts(ctx, app, app_dir)) return 1;
+        return code;
     }
 
     // The target: `--target=`, else the platform line of the app.
@@ -2256,6 +2260,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     // The mistake of a NEAR NAME is silent, so `boink check` fails (docs/SCRIPT_MODULE_DESIGN.md
     // 3.4); `build` and `dev` go on.
     if (std.mem.eql(u8, sub, "check") and code == 0 and ctx.near_name) return 2;
+    if (std.mem.eql(u8, sub, "check") and (code == 0 or code == 2) and !try checkPorts(ctx, app, app_dir)) return 1;
     if (std.mem.eql(u8, sub, "check") and (code == 0 or code == 2) and ctx.js_files.items.len > 0 and try bundlem.hasTool(ctx.a, ctx.io, app_dir, ctx.build_npm)) {
         const b = try bundlem.run(ctx.a, ctx.io, .{ .app_dir = app_dir, .name = std.fs.path.stem(app), .files = ctx.js_files.items, .mode = .check, .npm = ctx.build_npm });
         try Io.File.stderr().writeStreamingAll(ctx.io, b.messages);
@@ -2273,6 +2278,18 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     try run_argv.appendSlice(ctx.a, pass.items);
     try run_argv.appendSlice(ctx.a, tail);
     return spawnInherit(ctx, run_argv.items);
+}
+
+/// `boink check` of a web app with `ports.js` (ports.zig): tells its messages, and adds it to the
+/// files that esbuild checks when it imports something. False: it has an error.
+fn checkPorts(ctx: *Ctx, app: []const u8, app_dir: []const u8) !bool {
+    const app_src = Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20)) catch return true;
+    if (!sitem.isWeb(app_src)) return true;
+    const ports = try portsm.find(ctx.a, ctx.io, app_dir) orelse return true;
+    if (try jsfilem.needsBundle(ctx.a, ports.file, ports.text)) try ctx.js_files.append(ctx.a, ports.file);
+    const said = try portsm.check(ctx.a, ctx.io, app_dir, ctx.web.path, ports);
+    try Io.File.stderr().writeStreamingAll(ctx.io, said.text);
+    return said.errors == 0;
 }
 
 /// Files from the disk for the type walk (typewalk.zig `Loader`).
@@ -4389,6 +4406,7 @@ test {
     _ = rebuild;
     _ = @import("sitemap.zig");
     _ = @import("site.zig");
+    _ = @import("ports.zig");
     _ = @import("hosts.zig");
     _ = @import("urlscheme.zig");
     _ = @import("pkgfile.zig");

@@ -44,6 +44,7 @@
 
 ### New
 
+- Web: a file `ports.js` (or `ports.ts`) beside `app.roc` holds the handlers of the app's outgoing ports. `boink build` and `boink dev` import it in the boot and give it to `mount`. boink checks it: a port name that the app sends and the file does not export is the error PORT HANDLER, and `boink.nav` cannot be exported. [boink:port](site/content/web/boink-port.md).
 - `boink bundle app.roc`, on a Mac, builds an app of the macOS platform and writes it as `NAME.app`, with `Info.plist`, the icon, the assets, the GPU libraries of a GPU app and an ad-hoc signature, or your own with `--sign`. It does not notarize. Tested on Linux with stand-ins for `codesign`, `sips` and `iconutil`, and in CI on a Mac with the real tools. [GUIDE](docs/GUIDE.md#a-macos-app-bundle)
 - DVUI test scripts: `key NAME` on the headless host runs the `<boink:key>` shortcuts and `keydown` handlers, as in a window. Before, it knew only `key enter`, as a submit.
 - DVUI: `onrange` of a lazy list runs when the list is empty, with `start`, `end` and `len` of 0, as on the web and on Blitz.

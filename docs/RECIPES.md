@@ -268,6 +268,7 @@ dist/
 | Storage | The storage prefix of a site is `<base>:` and does not change with a build, so a deploy keeps what the app stored |
 | Embed | A page that is not yours can mount the app: `<div id="app"></div><script type="module" src="https://host/docs/_boink/boot.js"></script>`. It needs CORS on `_boink/` when the origin differs |
 | `boink dev` | Serves the same shell and boot (names without a hash) under the base, with a history fallback, so a shell that works in development works when built |
+| Ports | `ports.js` (or `ports.ts`) beside `app.roc` is in the site (`_boink/ports.<hash>.js`; `_boink/js/ports.js` in `boink dev`) and the boot gives its exports to `mount`. esbuild bundles it when it imports something. A port name that the app sends and `ports.js` does not export stops the build (PORT HANDLER). The boot of a check build and of `boink dev` also has `warn: true`; a release boot has not ([boink:port](../site/content/web/boink-port.md#send-from-the-app)) |
 
 A hand-written page of your own (no `boink build`) mounts with `mount({ wasm, root, flags, check: false, addons })`. `check: true` only with a build without `release` (the check build). `restarts` (default 3) and `onFatal` (default `console.error`): see [Traps and restarts](#traps-and-restarts). `addons` names the add-ons that the page can load, by the name that the runtime asks for:
 
