@@ -121,12 +121,20 @@ export function start(root, files) {
       });
     }
 
+    // The binds take their values in one event, `js`. Then each name is an event `js-name` with its value
+    // alone, for a handler `on<name>`; a name with a bind has no handler.
     #send(run, values) {
       if (this.#run !== run) return;
       this.#wire = Object.entries(values)
         .map(([name, v]) => `${name} ${JSON.stringify(v)}`)
         .join('\n');
       this.dispatchEvent(new Event('js'));
+      for (const [name, v] of Object.entries(values)) {
+        // A handler can remove the element.
+        if (this.#run !== run || !this.isConnected) break;
+        this.#wire = JSON.stringify(v);
+        this.dispatchEvent(new Event(`js-${name.replaceAll('_', '-')}`));
+      }
     }
 
     #try(f) {

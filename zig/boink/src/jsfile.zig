@@ -6,6 +6,7 @@
 //! |-----------------------------------------------|----------------------------------------------------------|
 //! | `<Switch bind:checked={dark}>`                | `<sl-switch data-js="..." bind:checked={dark}>`          |
 //! | `<Chart points={points} bind:picked={picked}>` | `<boink-js data-js="..." props={{ points, picked }} onjs>` |
+//! | `<Geo onfailed={\|m\| ...}>`                    | `<boink-js data-js="..." onjs-failed={\|m\| ...}>`       |
 //!
 //! `lower` works after the load pass and writes into the same tail (`loads.zig`), so the generator reads one text.
 //! The value of `data-js` (`mark`) is also in the wasm: by it site.zig finds the files that an app uses.
@@ -480,10 +481,15 @@ const P = struct {
         const at = el.tag.start;
         var host: std.ArrayList(parse.Attr) = .empty;
         var binds: std.ArrayList(parse.Attr) = .empty;
+        var handlers: std.ArrayList(parse.Attr) = .empty;
         var props: std.ArrayList(parse.Attr) = .empty;
         for (el.attrs) |x| {
             const n = p.text(x.name);
-            if (x.form == .on) return p.fail(x.name.start, "JS EVENT", "`{s}`: `{s}` is a function, and a function component has no events. It calls `send({{ picked: value }})`, and `bind:picked={{...}}` takes the value.", .{ n, file });
+            // `onPick={|v| ...}` is no `.on` form, and a function is no prop.
+            if (x.form == .on or (std.mem.startsWith(u8, n, "on") and x.value == .expr and std.mem.startsWith(u8, p.text(x.value.expr.span), "|"))) {
+                try handlers.append(p.a, x);
+                continue;
+            }
             if (gen.kindOf(p.in.schema, x) == .bind) {
                 if (x.value != .expr) return p.fail(x.name.start, "JS PROP", "`{s}` needs a path in braces: `{s}={{picked}}`.", .{ n, n });
                 try binds.append(p.a, x);
@@ -496,6 +502,7 @@ const P = struct {
             for (props.items) |y| if (eql(u8, p.text(y.arg), field)) return p.fail(x.name.start, "JS PROP", "`{s}` is on this `<{s}>` two times. A `bind:{s}` gives the value to `{s}` too.", .{ field, name, field, file });
             try props.append(p.a, x);
         }
+        for (handlers.items, 0..) |x, k| try host.append(p.a, try p.handler(x, name, binds.items, handlers.items[0..k]));
         try host.append(p.a, try p.static(at, "data-js", try mark(p.a, p.in.files.key, name)));
         const props_name = try p.wrote(at, "props");
         try p.out.appendSlice(p.a, "=");
@@ -537,7 +544,42 @@ const P = struct {
         try p.out.append(p.a, '\n');
         el.attrs = host.items;
     }
+
+    /// `on<name>` of the use `<tag>`: the handler of the values that `send({ name: v })` gives. js.js
+    /// sends each as the event `js-name` (`_` as `-`, which an event name can hold). `earlier`: the
+    /// handlers before it.
+    fn handler(p: *P, x: parse.Attr, tag: []const u8, binds: []const parse.Attr, earlier: []const parse.Attr) E!parse.Attr {
+        const at = x.name.start;
+        const written = p.text(x.name)[0 .. std.mem.indexOfScalar(u8, p.text(x.name), '|') orelse p.text(x.name).len];
+        const sent = written["on".len..];
+        if (!isSent(sent)) return p.fail(at, "JS EVENT", "`{s}`: a handler of `<{s}>` is `on` and a name that the file gives to `send`: small letters, digits and `_`, as `onitem_picked`.", .{ written, tag });
+        for (x.mods) |m| if (!isHandlerWord(p.text(m))) return p.fail(at, "JS EVENT", "`{s}|{s}`: the handler of `<{s}>` gets the value that `send` gives, so it takes no path: write `{s}={{|v| ...}}` and read the part of `v`.", .{ written, p.text(m), tag, written });
+        for (binds) |b| if (eql(u8, p.text(b.arg), sent)) return p.fail(at, "COMPONENT EVENT", "`{s}` and `bind:{s}` are both on this `<{s}>`, and `send({{ {s}: ... }})` can do one of them only. A bind is for state, and a handler is for something that happens: remove one.", .{ written, sent, tag, sent });
+        for (earlier) |y| if (eql(u8, p.text(y.arg), sent)) return p.fail(at, "COMPONENT EVENT", "`{s}` is on this `<{s}>` two times.", .{ written, tag });
+
+        const event = try std.fmt.allocPrint(p.a, "{s}{s}", .{ sent_event, sent });
+        std.mem.replaceScalar(u8, event, '_', '-');
+        const name = try p.wrote(at, try std.fmt.allocPrint(p.a, "on{s}", .{event}));
+        try p.out.append(p.a, '\n');
+        var out = x;
+        out.name = name;
+        out.arg = .{ .start = name.start + 2, .end = name.end };
+        return out;
+    }
 };
+
+/// The event of a function component's element for `send({ name: v })` is this and `name`.
+pub const sent_event = "js-";
+
+fn isSent(name: []const u8) bool {
+    for (name) |c| if (!(std.ascii.isLower(c) or std.ascii.isDigit(c) or c == '_')) return false;
+    return name.len > 0 and std.ascii.isLower(name[0]);
+}
+
+fn isHandlerWord(word: []const u8) bool {
+    for (gen.handler_words) |w| if (eql(u8, w, word)) return true;
+    return false;
+}
 
 /// The attributes of a function component that are on its element, not in its props.
 fn isHostAttr(name: []const u8) bool {
