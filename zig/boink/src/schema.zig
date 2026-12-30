@@ -1825,6 +1825,14 @@ test "schema: status, match, the media words and the observers per target (web-a
     try std.testing.expectEqualStrings("Input.Size", html.eventValue("size").?.value_type);
 }
 
+test "schema: notification is a macOS sub with a typed click; the other targets refuse it (design 0010 3.4)" {
+    const sub = macos.sub("notification").?;
+    try std.testing.expectEqualStrings("Notify.Response", sub.value_type);
+    try std.testing.expect(sub.arg == null and macos.refusedSub("notification") == null);
+    for ([_]*const Schema{ &html, &blitz, &dvui, &android, &ios }) |sc|
+        try std.testing.expect(sc.sub("notification") == null and sc.refusedSub("notification") != null);
+}
+
 test "schema: the animation directives (D3, E5, E8) are html's and dvui's, each with its engine; core has none" {
     const want = [_][3][]const u8{ .{ "transition", "Anim.transition", "data-boink-t" }, .{ "in", "Anim.intro", "data-boink-in" }, .{ "out", "Anim.outro", "data-boink-out" } };
     // The CSS engine (E5): the one line `.engine` of packages/html/boink.zon. The DVUI

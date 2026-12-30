@@ -432,8 +432,10 @@ void boink_host_save(uint32_t id, const uint8_t *name, size_t name_len, const ui
                      const uint8_t *path, size_t path_len);
 
 /* A desktop request (design 0010): `kind` 45 opens `text` (a URL or a file path, borrowed for
- * the call) in its default app. Gives the status of the answer: 200 done, 6 failed. Called on the
- * main thread, from a task, on the main stack. macOS; a test build never calls it. */
+ * the call) in its default app. 180 to 182 post, cancel and ask the permission of a notification
+ * (the `text` of core `Notify`). Gives the status of the answer: 200 done, 3 not here, 5 denied,
+ * 6 failed, 7 (of 182) not asked. Called on the main thread, from a task, on the main stack.
+ * macOS; a test build never calls it. */
 uint32_t boink_host_desktop(uint32_t kind, const uint8_t *text, size_t len);
 
 /* The app asks for the pointer (Ctx.release_pointer!, say kind 13; Ctx.unlock_pointer!, say kind

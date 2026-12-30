@@ -670,5 +670,8 @@
             },
             .doc = "a media feature (prefers-color-scheme): feature, on",
         },
+        // The click on a notification of core `Notify` (design 0010 3.4). A click that came
+        // before the first one mounted is kept by the host and delivered then.
+        .{ .kind = "notification", .order = 12, .value = "Notify.response({ev})", .value_type = "Notify.Response", .import = "import core.Notify", .doc = "the click on a notification or on one of its actions: on" },
     },
 }

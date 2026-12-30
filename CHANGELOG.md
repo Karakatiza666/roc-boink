@@ -4,6 +4,11 @@
 
 - New core `Tcp`: `connect!` (with `tls` and `timeout_ms`), `read!`, `read_line!`, `write!` and `close!` (kinds 210 to 213). A connection closes with the scope that opened it. The macOS engine answers them; the other hosts answer `NotHere`. [TCP and TLS](site/content/boink/tcp.md).
 - `hostlib/net` has `readLine`: the next line of a connection.
+### macOS: notifications (core `Notify`)
+
+- `core.Notify` has `post!`, `cancel!` and `permission!` (`Io` kinds 180 to 182), with `Grant.notifications`. `<boink:notification on={|r| ...}>` gives the click on a notification or on one of its actions.
+- The Linux test host runs them (`expect-host`, `host-answer "notify-permission"`, `host-event "notification-click"`). A macOS app answers `Unsupported` until the notification center of the Swift host is here.
+- The web, Blitz, DVUI and mobile schemas refuse `<boink:notification>`. [Notifications](site/content/boink/notifications.md).
 
 ### Web: `ports.js` before `init!`, and warnings in dev and check builds
 
@@ -176,6 +181,7 @@
 - macOS: `<group-box>` and `<disclosure>` (`bind:open`).
 - macOS: `<tabs>` and `<tab>` (`bind:value`).
 - macOS: `<date-picker>`, `<time-picker>` and `<color-picker>`, with the value text of the web `input` (`bind:value`).
+- macOS: the text controls follow the input method rule of docs/RECIPES.md. A composition sends no `input`, its commit sends one, and a value that the app writes during a composition shows after a cancel. A shortcut does not match a key of a composition, and Return does not submit then. The macOS runner reads `(ime preedit ...)`, `(ime commit ...)` and `(ime clear-commit ...)`.
 
 ### Fixed
 

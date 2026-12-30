@@ -60,9 +60,10 @@
 //!   (`ALG\tSTART\tLEN`) and of `boink-file`. Media kinds 160 to 179 answer status 3.
 //! - **System services** (design 0010): open and environment (45, 47; `svc_desktop.zig`),
 //!   child processes (50 to 56; `svc_io.zig`), folders, remembered files and app files (190 to
-//!   198; `svc_folders.zig`), TCP and TLS (210 to 213; `svc_tcp.zig` on hostlib/net), and the
-//!   other kinds of 180 to 209 (`svc_desktop.zig`, `svc_region.zig`), status 3 now; SQLite
-//!   (220 to 226) is `svc_sqlite.zig`, on macOS and the Linux test host.
+//!   198; `svc_folders.zig`), notifications (180 to 182, to the host through `svc_desktop.zig`),
+//!   TCP and TLS (210 to 213; `svc_tcp.zig` on hostlib/net), and the other kinds 183 to 209
+//!   (`svc_desktop.zig`, `svc_region.zig`), status 3 now; SQLite (220 to 226) is
+//!   `svc_sqlite.zig`, on macOS and the Linux test host.
 //! - **Not here** (later steps): spawn, join, first and scopes (`Task` module), R9
 //!   snapshots of a freed block's model (a canceled task that reads through a block
 //!   that went reads the model now).

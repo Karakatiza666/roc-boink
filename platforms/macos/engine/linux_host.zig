@@ -613,6 +613,12 @@ const Every = struct { block: u64, index: u32, period: i64, due: i64 };
 /// last (dark, or in the background), null before its first report.
 const Media = struct { block: u64, index: u32, app_state: bool, last: ?bool = null };
 
+/// A `notification` subscription (`<boink:notification>`, core `Notify`).
+const ClickSub = struct { block: u64, index: u32 };
+
+/// The clicks on notifications that are kept while no `notification` subscription is mounted.
+const MAX_KEPT_CLICKS = 16;
+
 /// A `title` subscription (`<boink:title>`, RT10): the text it sets; the last mounted one is the
 /// window's title.
 const TitleSub = struct { block: u64, index: u32, text: []u8, alive: bool = true };
@@ -655,6 +661,10 @@ const Sink = struct {
     /// The `media` subscriptions, and whether the system appearance is dark (`BOINK_APPEARANCE`,
     /// the `scheme` step).
     medias: std.ArrayList(Media) = .empty,
+    /// The `notification` subscriptions, and the data (`ID\x00ACTION`) of the clicks not
+    /// yet delivered.
+    click_subs: std.ArrayList(ClickSub) = .empty,
+    clicks: std.ArrayList([]u8) = .empty,
     /// The mounted `title` subscriptions in SUB order.
     titles: std.ArrayList(TitleSub) = .empty,
     /// The title that stopped last in this batch keeps its place: the title that starts next takes it.
@@ -677,6 +687,8 @@ const Sink = struct {
     /// first responder of the Swift host. The caret (bytes) is a text field's.
     focus: [2]u32 = .{ NONE, 0 },
     caret: usize = 0,
+    /// An input method's composition in the focused text field (MC-S9, the `ime` steps).
+    composition: ?Composition = null,
     /// The windowed list row that holds the focus (`focusin` sent, no `focusout` yet;
     /// Lists.swift `focused`).
     focus_row: [2]u32 = .{ NONE, 0 },
@@ -721,6 +733,9 @@ const Sink = struct {
     /// `BOINK_LINUX_MUTANT=lazy-rows` (M11, scripts/spec-macos.sh): the table's row count of a lazy
     /// list is the rows mounted, not `len` (Lists.swift `numberOfRows`); `expect-rows` must fail.
     mutant_lazy_rows: bool = false,
+    /// `BOINK_LINUX_MUTANT=preedit-input` (MC-S9, scripts/spec-macos.sh): a preedit sends `input`
+    /// with the field's text, as `controlTextDidChange` did before the input method rule.
+    mutant_preedit_input: bool = false,
     /// The table of each `list` (Lists.swift `ListBox`), by the list's handle, and the AppKit
     /// table calls and diagnostics counted since the last action (`ak`, by `AK`).
     tables: std.AutoHashMapUnmanaged(u32, Table) = .empty,
@@ -751,6 +766,7 @@ const Sink = struct {
             s.mutant_focus_last = std.mem.eql(u8, m, "focus-last");
             s.mutant_blur = std.mem.eql(u8, m, "blur-silent");
             s.mutant_lazy_rows = std.mem.eql(u8, m, "lazy-rows");
+            s.mutant_preedit_input = std.mem.eql(u8, m, "preedit-input");
             s.mutant_play_reduce = std.mem.eql(u8, m, "play-reduce");
         }
         s.place(0, .{ .kind = ops.PROTO_ELEMENT, .name = "window", .attrs = &.{}, .set = &.{}, .parent = NONE, .tmpl = NONE, .base = 0, .block = NONE, .gen = 0 });
@@ -840,6 +856,7 @@ const Sink = struct {
         // Last: the `media` reports of the batch's new subscriptions and of a changed appearance
         // (each is a turn of its own, with its own sync).
         defer s.reportMedia();
+        defer s.deliverClicks();
         defer s.settleSurfaces();
         defer if (s.anim_on) s.afterBatch();
         var rn: usize = 0;
@@ -876,6 +893,22 @@ const Sink = struct {
                 i = 0;
             } else {
                 _ = s.medias.orderedRemove(i);
+            }
+        }
+    }
+
+    /// Give each kept click to each `notification` subscription; with none mounted, keep them.
+    fn deliverClicks(s: *Sink) void {
+        while (s.clicks.items.len > 0 and s.click_subs.items.len > 0) {
+            // Taken off first: the turn's sync comes back here.
+            const data = s.clicks.orderedRemove(0);
+            defer gpa.free(data);
+            var i: usize = 0;
+            while (i < s.click_subs.items.len) : (i += 1) {
+                const sub = s.click_subs.items[i];
+                if (boink_engine_fire(sub.block, sub.index, data.ptr, data.len) == 0) continue;
+                s.calls += boink_engine_test_calls();
+                s.sync();
             }
         }
     }
@@ -974,6 +1007,8 @@ const Sink = struct {
                 const kind = S.s1(arena, op);
                 if (std.mem.eql(u8, kind, "media")) {
                     s.medias.append(gpa, .{ .block = op.block, .index = op.c, .app_state = std.mem.startsWith(u8, S.s2(arena, op), "app-state\n") }) catch oom();
+                } else if (std.mem.eql(u8, kind, "notification")) {
+                    s.click_subs.append(gpa, .{ .block = op.block, .index = op.c }) catch oom();
                 } else if (std.mem.eql(u8, kind, "title")) {
                     const t: TitleSub = .{ .block = op.block, .index = op.c, .text = gpa.dupe(u8, S.s2(arena, op)) catch oom() };
                     if (s.title_gone) |i| {
@@ -1007,6 +1042,10 @@ const Sink = struct {
             },
             ops.UNSUB => {
                 s.subs -= 1;
+                for (s.click_subs.items, 0..) |c, i| if (c.block == op.block and c.index == op.c) {
+                    _ = s.click_subs.orderedRemove(i);
+                    break;
+                };
                 for (s.medias.items, 0..) |m, i| if (m.block == op.block and m.index == op.c) {
                     _ = s.medias.orderedRemove(i);
                     break;
@@ -2250,6 +2289,8 @@ fn chordWord(chord: []const u8, buf: []u8) ?[]const u8 {
 /// with no Command and no Control key is left to a text field or text area that has the
 /// focus (the text-entry rule, Shortcuts.swift `hearKey`).
 fn hearKey(s: *Sink, word: []const u8) Bad!void {
+    // The keys of a composition are the input method's (Shortcuts.swift `composingKeys`).
+    if (liveComposition(s) != null) return;
     // Escape ends the pointer lock (the key monitor of Shortcuts.swift `hear`).
     if (s.locked[0] != NONE and std.mem.eql(u8, word, "escape")) return endLock(s);
     if (std.mem.indexOf(u8, word, "cmd+") == null and std.mem.indexOf(u8, word, "ctrl+") == null and
@@ -2955,6 +2996,8 @@ fn windowedRow(s: *Sink, h: u32) u32 {
 /// engine keeps the focused row mounted (the `pin` of the schema's `window`).
 fn moveFocus(s: *Sink, to: u32) Bad!void {
     const old = s.focus;
+    // The field that loses the focus keeps the composed text (`controlTextDidEndEditing`).
+    if (old[0] != to) try endComposition(s, true);
     try moveFocusTo(s, to);
     // FM11: a text field or text area that stops being the first responder sends `blur`
     // (`controlTextDidEndEditing`, `textDidEndEditing`; Views.swift).
@@ -2989,6 +3032,92 @@ fn moveFocusTo(s: *Sink, to: u32) Bad!void {
     }
     if (alive(s, old) and windowedRow(s, old[0]) == old[0] and s.route(old[0], "focusout") != null) try send(s, old[0], "focusout", "");
     if (alive(s, next) and s.route(next[0], "focusin") != null) try send(s, next[0], "focusin", "");
+}
+
+// ---------------------------------------------------------------------------
+// Input method compositions (MC-S9, TextEditing.swift)
+// ---------------------------------------------------------------------------
+
+/// An input method's composition in the focused text field: the preedit sits at the caret of
+/// the field's text from before. While it is under way the field sends no `input`, and a value
+/// the engine writes is the model's only (the Swift host holds it): the field shows `before`
+/// with the preedit. Its end is one `input` (a commit) or none (a cancel); after it the field
+/// shows the engine's value (`value`), which is the held one when no newer write came.
+const Composition = struct {
+    field: [2]u32,
+    before: []u8,
+    at: usize,
+    preedit: []u8,
+
+    fn deinit(c: *Composition) void {
+        gpa.free(c.before);
+        gpa.free(c.preedit);
+    }
+
+    /// The text the field shows (the caller frees it).
+    fn shown(c: *const Composition) []u8 {
+        return c.with(c.preedit);
+    }
+
+    /// The text from before with `text` at the caret (the caller frees it).
+    fn with(c: *const Composition, text: []const u8) []u8 {
+        return std.mem.concat(gpa, u8, &.{ c.before[0..c.at], text, c.before[c.at..] }) catch oom();
+    }
+};
+
+/// The composition, unless its field went away (the composition goes with it).
+fn liveComposition(s: *Sink) ?*Composition {
+    if (s.composition) |*c| {
+        if (alive(s, c.field)) return c;
+        c.deinit();
+        s.composition = null;
+    }
+    return null;
+}
+
+/// The composition ends: with `commit`, its preedit is the text, sent as one `input`; else
+/// it is canceled, and the field shows the engine's value again.
+fn endComposition(s: *Sink, commit: bool) Bad!void {
+    const c = liveComposition(s) orelse return;
+    var done = c.*;
+    s.composition = null;
+    defer done.deinit();
+    if (!commit) return;
+    const text = done.shown();
+    defer gpa.free(text);
+    s.caret = done.at + done.preedit.len;
+    if (s.route(done.field[0], "input") != null) try send(s, done.field[0], "input", text);
+}
+
+/// `ime preedit "TEXT" [CURSOR]`, `ime commit "TEXT"`, `ime clear-commit "TEXT"`: an input
+/// method at the focused text field. A preedit starts or changes the composition and sends
+/// nothing; an empty one cancels it. A commit (or a cleared preedit and a commit in one pass,
+/// which is one commit) puts TEXT in place of the preedit and sends one `input`. CURSOR, the
+/// caret in the preedit, has no effect here.
+fn imeStep(s: *Sink, rest: []const []const u8) Bad!void {
+    if (rest.len < 2 or !isQuoted(rest[1])) return error.BadStep;
+    const eq = std.mem.eql;
+    const action = rest[0];
+    const text = rest[1][1..];
+    const preedit = eq(u8, action, "preedit");
+    if (rest.len != 2 and !(preedit and rest.len == 3)) return error.BadStep;
+    if (!preedit and !eq(u8, action, "commit") and !eq(u8, action, "clear-commit")) return error.BadStep;
+    if (!alive(s, s.focus) or !takesFocus(s.node(s.focus[0]))) return failf("no text field or text area has the focus", .{});
+    s.resetCounts();
+    if (liveComposition(s) == null) {
+        const value = Sink.attrOf(s.node(s.focus[0]), "value") orelse "";
+        s.composition = .{ .field = s.focus, .before = gpa.dupe(u8, value) catch oom(), .at = @min(s.caret, value.len), .preedit = &.{} };
+    }
+    const c = &s.composition.?;
+    gpa.free(c.preedit);
+    c.preedit = gpa.dupe(u8, text) catch oom();
+    if (!preedit) return endComposition(s, true);
+    if (text.len == 0) return endComposition(s, false);
+    if (s.mutant_preedit_input) {
+        const shown = c.shown();
+        defer gpa.free(shown);
+        try send(s, c.field[0], "input", shown);
+    }
 }
 
 /// After a start: the first element that takes the focus, in the tree's order, gets it, as
@@ -3814,6 +3943,7 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
             return failf("got shown {d} ticking {d} time {d}", .{ list.items.len, ticking, s.frame_ms });
         return;
     }
+    if (eq(u8, verb, "ime")) return imeStep(s, rest);
     if (eq(u8, verb, "scheme")) {
         // `scheme dark|light`: the system appearance changes; each `media` subscription is told.
         if (rest.len != 1 or !(eq(u8, rest[0], "dark") or eq(u8, rest[0], "light"))) return error.BadStep;
@@ -3893,6 +4023,12 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         return expectStr(s.textOf(h), try text1(args, 0));
     } else if (eq(u8, verb, "expect-value")) {
         if (args.len != 1) return error.BadStep;
+        // A composing field shows its text from before with the preedit at the caret.
+        if (liveComposition(s)) |c| if (c.field[0] == h) {
+            const shown = c.shown();
+            defer gpa.free(shown);
+            return expectStr(shown, try text1(args, 0));
+        };
         return expectStr(Sink.attrOf(n, "value") orelse s.textOf(h), try text1(args, 0));
     } else if (eq(u8, verb, "expect-attr")) {
         if (args.len != 2) return error.BadStep;
@@ -4065,6 +4201,20 @@ fn hostEvent(s: *Sink, name: []const u8, data: []const u8) Bad!void {
         if (std.mem.eql(u8, head, known)) break;
     } else return failf("the test host has no event \"{s}\"", .{head});
     if (std.mem.eql(u8, head, "media")) return mediaEvent(s, data);
+    if (std.mem.eql(u8, head, "notification-click")) return clickEvent(s, data);
+}
+
+/// `host-event "notification-click" "ID"` or `"ID\tACTION"`: the user clicks the
+/// notification `ID`, or its action.
+fn clickEvent(s: *Sink, data: []const u8) Bad!void {
+    if (s.clicks.items.len == MAX_KEPT_CLICKS) return failf("the host keeps at most {d} clicks", .{MAX_KEPT_CLICKS});
+    const tab = std.mem.indexOfScalar(u8, data, '\t');
+    const id = data[0 .. tab orelse data.len];
+    const action = if (tab) |t| data[t + 1 ..] else "";
+    const click = std.mem.concat(gpa, u8, &.{ id, "\x00", action }) catch oom();
+    s.clicks.append(gpa, click) catch oom();
+    s.resetCounts();
+    s.deliverClicks();
 }
 
 /// `host-event "media" "FEATURE VALUE"`: a change of a system setting.
