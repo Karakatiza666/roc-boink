@@ -395,8 +395,11 @@ self_test() {
 				want = [os.path.join(lib, f"libboink_{n}.a") for n in ("host", "engine", "anim")]
 				if len(links) != 1 or any(w not in links[0] for w in want):
 				    sys.exit(f"[release-ios] FAIL: self-test: the {s} link does not take the libraries of the bundle: {links}")
-				if any(n in a for a in links[0] for n in ("media", "audio", "opus", "gpu")) or os.path.exists(os.path.join(app, "licenses")):
+				if any(n in a for a in links[0] for n in ("media", "audio", "opus", "gpu")):
 				    sys.exit(f"[release-ios] FAIL: self-test: the {s} app uses no file, sound or GPU, but it has their libraries: {links}")
+				notices = os.path.join(app, "licenses")
+				if not os.path.isdir(notices) or os.listdir(notices) != ["boink.md"]:
+				    sys.exit(f"[release-ios] FAIL: self-test: licenses/ of the {s} app is not boink.md only")
 				info = plistlib.load(open(os.path.join(app, "Info.plist"), "rb"))
 				got = (info["CFBundleIdentifier"], info["CFBundleExecutable"], info["CFBundleURLTypes"][0]["CFBundleURLSchemes"], os.path.isfile(os.path.join(app, "Assets.car")))
 				if got != ("dev.boink.check", "Counter", ["demo"], True):
@@ -455,7 +458,7 @@ self_test() {
 	# Mutants of the stage: each must fail check_stage.
 	core_url=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["files"][0]["url"])' "$rel/manifest-ios.json")
 	check_stage "$top" "$core_url" || die "self-test: the good stage fails its check"
-	for m in path-core linux-target no-sim-engine no-device-host swapped-slices no-license-upl no-ios-sh no-asset no-gpu-lib wgpu-inside no-gpu-text other-template; do
+	for m in path-core linux-target no-sim-engine no-device-host swapped-slices no-license-upl no-notices no-ios-sh no-asset no-gpu-lib wgpu-inside no-gpu-text other-template; do
 		n=$w/m-$m
 		cp -R "$top" "$n"
 		case $m in
@@ -468,6 +471,7 @@ self_test() {
 		no-sim-engine) mv "$n/ios/lib/ios-arm64-simulator/libboink_engine.a" "$w/moved-$m" ;;
 		no-device-host) mv "$n/ios/lib/ios-arm64/libboink_host.a" "$w/moved-$m" ;;
 		swapped-slices) cp "$n/ios/lib/ios-arm64/libboink_host.a" "$n/ios/lib/ios-arm64-simulator/libboink_host.a" ;;
+		no-notices) rm "$n/ios/app/licenses/boink.md" ;;
 		no-license-upl) mv "$n/LICENSE-UPL" "$w/moved-$m" ;;
 		no-ios-sh) mv "$n/ios/ios.sh" "$w/moved-$m" ;;
 		no-asset) mv "$n/ios/app/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png" "$w/moved-$m" ;;
