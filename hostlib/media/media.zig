@@ -19,6 +19,7 @@ const files = @import("files.zig");
 const image = @import("image.zig");
 const pack = @import("pack");
 const decode = @import("decode");
+const opus = @import("opus.zig");
 const saves_zig = @import("saves.zig");
 const audio_zig = @import("audio.zig");
 const sys = @import("sys.zig");
@@ -147,6 +148,7 @@ pub const Service = struct {
     /// The strings of `options` stay with the caller until `stop` returns.
     pub fn start(options: Options) error{OutOfMemory}!*Service {
         const s = try gpa.create(Service);
+        decode.findOpus = opus.find;
         s.* = .{ .options = options, .saves = .{ .gpa = gpa, .folder = options.saves } };
         s.turn.init();
         s.gpu.turn.init();

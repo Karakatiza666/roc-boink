@@ -1,4 +1,5 @@
-//! Ogg Vorbis, MP3 and WAV files to 16-bit samples, for all hosts. The decoders are C (decode.c).
+//! Ogg Vorbis, MP3 and WAV files to 16-bit samples, for all hosts. The decoders are C (decode.c). The Opus sounds of
+//! asset packs too, with a decoder that only the apps with such sounds have (opus_api.zig).
 //!
 //! The C decoders play what they can of a broken file. `open` walks the whole container first, so a
 //! file that is cut or changed gives an error and no strange sound: the checksums of all Ogg pages,
@@ -6,6 +7,12 @@
 //! have no checksum, so a change inside them is not found.
 
 const std = @import("std");
+pub const opus_api = @import("opus_api.zig");
+
+/// The start of an Opus sound of an asset pack (hostlib/opus/slice.zig).
+pub const opus_magic = "\x8eBkOpus\x01";
+/// How the host finds the decoder for it. Null in a host that has none.
+pub var findOpus: ?*const fn () ?*const opus_api.Api = null;
 
 extern fn boink_ogg_open([*]const u8, c_int, *c_int, *c_uint, *c_uint) ?*anyopaque;
 extern fn stb_vorbis_close(*anyopaque) void;
@@ -25,7 +32,7 @@ extern fn boink_wav_close(*anyopaque) void;
 extern fn drwav_read_pcm_frames_s16(*anyopaque, u64, [*]i16) u64;
 extern fn drwav_seek_to_pcm_frame(*anyopaque, u64) u32;
 
-pub const Error = error{ OutOfMemory, UnknownFormat, Cut, Damaged, TooManyChannels, Unsupported, NoSamples };
+pub const Error = error{ OutOfMemory, UnknownFormat, Cut, Damaged, TooManyChannels, Unsupported, NoSamples, NoOpus };
 
 /// The error as the text of a status 9.
 pub fn message(e: Error) []const u8 {
@@ -37,11 +44,12 @@ pub fn message(e: Error) []const u8 {
         error.TooManyChannels => "a sound file has 1 or 2 channels",
         error.Unsupported => "a form of Ogg, MP3 or WAV that has no decoder here (Ogg must hold one Vorbis stream)",
         error.NoSamples => "the sound file has no samples",
+        error.NoOpus => "this app has no decoder for Opus sounds. `boink build` puts libboink_opus beside the program when its assets have one",
     };
 }
 
 pub const Decoder = struct {
-    kind: enum { ogg, mp3, wav },
+    kind: union(enum) { ogg, mp3, wav, opus: *const opus_api.Api },
     handle: *anyopaque,
     /// 1 or 2.
     channels: u32,
@@ -49,6 +57,9 @@ pub const Decoder = struct {
     rate: u32,
     /// The length. Of an Ogg file it is what the file says.
     frames: u64,
+    /// The part that a loop repeats, for a sound that names one. 0 and 0: the whole sound.
+    loop_start: u32 = 0,
+    loop_end: u32 = 0,
 
     /// Start to decode a file. `bytes` must live as long as the decoder.
     pub fn open(bytes: []const u8) Error!Decoder {
@@ -57,6 +68,8 @@ pub const Decoder = struct {
             try openOgg(bytes)
         else if (startsWith(bytes, "RIFF"))
             try openWav(bytes)
+        else if (startsWith(bytes, opus_magic))
+            try openOpus(bytes)
         else
             try openMp3(bytes);
         errdefer d.close();
@@ -80,6 +93,7 @@ pub const Decoder = struct {
                 break :blk boink_mp3_open(music.ptr, music.len);
             },
             .wav => boink_wav_open(bytes.ptr, bytes.len, &rate, &channels, &frames),
+            .opus => |api| api.again(d.handle),
         } orelse return error.OutOfMemory;
         return other;
     }
@@ -89,6 +103,7 @@ pub const Decoder = struct {
             .ogg => stb_vorbis_close(d.handle),
             .mp3 => boink_mp3_close(d.handle),
             .wav => boink_wav_close(d.handle),
+            .opus => |api| api.close(d.handle),
         }
     }
 
@@ -103,6 +118,7 @@ pub const Decoder = struct {
                 .ogg => @intCast(@max(0, stb_vorbis_get_samples_short_interleaved(d.handle, @intCast(d.channels), rest.ptr, @intCast(rest.len)))),
                 .mp3 => @intCast(drmp3_read_pcm_frames_s16(d.handle, want - got, rest.ptr)),
                 .wav => @intCast(drwav_read_pcm_frames_s16(d.handle, want - got, rest.ptr)),
+                .opus => |api| std.math.cast(u32, api.read(d.handle, rest.ptr, want - got)) orelse return error.Damaged,
             };
             if (n == 0) {
                 if (d.kind == .ogg and stb_vorbis_get_error(d.handle) != 0) return error.Damaged;
@@ -119,6 +135,7 @@ pub const Decoder = struct {
             .ogg => if (frame == 0) stb_vorbis_seek_start(d.handle) != 0 else stb_vorbis_seek(d.handle, frame) != 0,
             .mp3 => drmp3_seek_to_pcm_frame(d.handle, frame) != 0,
             .wav => drwav_seek_to_pcm_frame(d.handle, frame) != 0,
+            .opus => |api| api.seek(d.handle, frame) != 0,
         };
         if (!ok) return error.Damaged;
     }
@@ -134,6 +151,17 @@ fn little(comptime T: type, bytes: []const u8, at: usize) T {
 
 fn big32(bytes: []const u8, at: usize) u32 {
     return std.mem.readInt(u32, bytes[at..][0..4], .big);
+}
+
+fn openOpus(bytes: []const u8) Error!Decoder {
+    const api = (findOpus orelse return error.NoOpus)() orelse return error.NoOpus;
+    var info: opus_api.Info = .{};
+    const handle = api.open(bytes.ptr, bytes.len, &info) orelse return switch (info.fault) {
+        .memory => error.OutOfMemory,
+        .cut => error.Cut,
+        else => error.Damaged,
+    };
+    return .{ .kind = .{ .opus = api }, .handle = handle, .channels = info.channels, .rate = info.rate, .frames = info.frames, .loop_start = info.loop_start, .loop_end = info.loop_end };
 }
 
 // ---------------------------------------------------------------- Ogg

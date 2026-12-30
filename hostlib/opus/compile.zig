@@ -4,7 +4,7 @@ const Module = std.Build.Module;
 
 /// libopus counts with integers, so each processor gives the same samples and packets. Its parts for single processors
 /// and its neural networks stay out.
-const common = [_][]const u8{ "-DOPUS_BUILD", "-DVAR_ARRAYS", "-DFIXED_POINT", "-DENABLE_RES24", "-DHAVE_LRINTF", "-fvisibility=hidden", "-ffunction-sections", "-fdata-sections", "-fno-sanitize=undefined" };
+const common = [_][]const u8{ "-DOPUS_BUILD", "-DOPUS_EXPORT=", "-DVAR_ARRAYS", "-DFIXED_POINT", "-DENABLE_RES24", "-DHAVE_LRINTF", "-fvisibility=hidden", "-ffunction-sections", "-fdata-sections", "-fno-sanitize=undefined" };
 
 const both = [_][]const u8{
     "celt/bands.c",         "celt/celt.c",         "celt/cwrs.c",             "celt/entcode.c",              "celt/entdec.c",                "celt/entenc.c",

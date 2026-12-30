@@ -221,6 +221,29 @@ pub const Clip = struct {
     rate: u32,
     /// `frames` interleaved frames, null for a stream.
     samples: ?[*]const i16,
+    loop: Loop = .{},
+};
+
+/// The part of a clip that a looped voice repeats after it has played the start.
+pub const Loop = extern struct {
+    start: u32 = 0,
+    /// The frame after the last one. 0: the end of the clip.
+    end: u32 = 0,
+
+    /// The loop of a clip with `frames` frames. The whole clip in place of one that is not inside it.
+    pub fn of(l: Loop, frames: u32) Loop {
+        return if (l.start < l.end and l.end <= frames) l else .{ .end = frames };
+    }
+
+    /// The frame of the clip after `frame` frames of a looped voice.
+    fn wrap(l: Loop, frame: u64) u64 {
+        return if (frame < l.end) frame else l.start + (frame - l.end) % (l.end - l.start);
+    }
+
+    fn wrapPlace(l: Loop, p: Place) Place {
+        const end = @as(Place, l.end) << 32;
+        return if (p < end) p else (@as(Place, l.start) << 32) + (p - end) % (@as(Place, l.end - l.start) << 32);
+    }
 };
 
 const ClipSlot = struct {
@@ -244,7 +267,8 @@ const Source = struct {
     frames: u32,
     /// The mask of the frame index of a ring.
     mask: u32 = std.math.maxInt(u32),
-    looped: bool = false,
+    /// Of a looped voice, but not for a ring, whose writer knows the loop.
+    loop: ?Loop = null,
 
     fn sample(s: Source, frame: i64, channel: u32) f32 {
         const at: u32 = at: {
@@ -256,7 +280,11 @@ const Source = struct {
                 if (@as(i32, @bitCast(i -% s.frames)) >= 0) return 0;
                 break :at i & s.mask;
             }
-            if (s.looped) break :at @intCast(@mod(frame, s.frames));
+            if (s.loop) |l| {
+                // Only a loop from the first frame has its end before its start.
+                if (frame < 0) break :at if (l.start == 0) @intCast(@mod(frame, l.end)) else return 0;
+                break :at @intCast(l.wrap(@intCast(frame)));
+            }
             if (frame < 0 or frame >= s.frames) return 0;
             break :at @intCast(frame);
         };
@@ -295,7 +323,7 @@ fn fetch(src: Source, start: Place, step: Place, bend: i64, left: []f32, right: 
     const highest = frameOf(last) +% 3;
     // All reads lie inside the samples, with no wrap.
     const inside = if (src.mask == std.math.maxInt(u32))
-        lowest > 0 and highest > lowest and highest <= src.frames
+        lowest > 0 and highest > lowest and highest <= if (src.loop) |l| l.end else src.frames
     else
         lowest & src.mask > 0 and (lowest & src.mask) + (highest -% lowest) <= src.mask and @as(i32, @bitCast(src.frames -% highest)) >= 0;
     if (inside) {
@@ -335,10 +363,7 @@ fn fetch(src: Source, start: Place, step: Place, bend: i64, left: []f32, right: 
         } else l.* = if (src.channels == 2) 0.5 * (out[0] + out[1]) else out[0];
         p +%= by;
         by +%= @bitCast(bend);
-        if (src.looped) {
-            const length = @as(Place, src.frames) << 32;
-            if (p >= length) p %= length;
-        }
+        if (src.loop) |loop| p = loop.wrapPlace(p);
     }
     return p;
 }
@@ -896,6 +921,7 @@ pub const Mixer = struct {
     pub fn setClip(m: *Mixer, id: u32, clip: Clip) void {
         std.debug.assert(id != 0 and clip.channels >= 1 and clip.channels <= 2 and clip.rate > 0);
         m.clips[id % max_clips] = .{ .id = id, .clip = clip, .ready = clip.samples == null };
+        m.clips[id % max_clips].clip.loop = clip.loop.of(clip.frames);
     }
 
     /// All samples of the clip are there.
@@ -1037,7 +1063,7 @@ pub const Mixer = struct {
         }
         const offset = @as(u64, w.int(6)) * clip.clip.rate / std.time.us_per_s;
         if (!looped and offset >= clip.clip.frames) return;
-        const from: u32 = @intCast(offset % clip.clip.frames);
+        const from: u32 = @intCast(if (looped) clip.clip.loop.wrap(offset) else offset);
         const fade_ms = w.int(18);
         const at = m.used[m.count];
         m.voices[at] = .{
@@ -1194,7 +1220,7 @@ pub const Mixer = struct {
 
     /// The samples of the voice now, null while its ring has none for it.
     fn sourceOf(m: *Mixer, v: *const Voice, c: *const ClipSlot) ?Source {
-        if (c.clip.samples) |samples| return .{ .samples = samples, .channels = c.clip.channels, .frames = c.clip.frames, .looped = v.looped };
+        if (c.clip.samples) |samples| return .{ .samples = samples, .channels = c.clip.channels, .frames = c.clip.frames, .loop = if (v.looped) c.clip.loop else null };
         const ring = &m.rings[v.ring orelse return null];
         if (ring.filled.load(.acquire) != v.ring_serial) return null;
         return .{ .samples = ring.samples.ptr, .channels = c.clip.channels, .frames = ring.written.load(.acquire), .mask = ring_frames - 1 };
@@ -1465,7 +1491,7 @@ pub const Mixer = struct {
                     });
                 } else {
                     v.place +%= step *% n +% @as(u64, @bitCast(@divTrunc(bend *% n *% (@as(i64, n) - 1), 2)));
-                    if (v.looped and v.ring == null) v.place %= @as(Place, c.clip.frames) << 32;
+                    if (v.looped and v.ring == null) v.place = c.clip.loop.wrapPlace(v.place);
                 }
                 if (v.ring) |r| {
                     if (m.rings[r].ended.load(.acquire) and @as(i32, @bitCast(frameOf(v.place) -% src.frames)) >= 0) return false;

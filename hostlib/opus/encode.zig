@@ -18,6 +18,7 @@ extern fn opus_encoder_ctl(e: *OpusEncoder, request: c_int, ...) c_int;
 extern fn opus_encode(e: *OpusEncoder, pcm: [*]const i16, frames: c_int, out: [*]u8, len: i32) i32;
 const set_bitrate = 4002;
 const set_complexity = 4010;
+const set_vbr_constraint = 4020;
 const get_lookahead = 4027;
 const set_lsb_depth = 4036;
 
@@ -54,7 +55,7 @@ pub const Error = Allocator.Error || error{Encoder};
 
 const rates = [_]u32{ 8000, 12000, 16000, 24000, 48000 };
 const packet_ms = 20;
-const min_bitrate = 6_000;
+const min_bitrate = 2_500;
 const max_bitrate = 192_000;
 const max_coder_bitrate = 510_000;
 /// A longer sound is judged by three parts of it while the search runs.
@@ -131,14 +132,14 @@ fn endsLoud(s: Sound) bool {
 const Piece = struct { sound: Sound, rate: u32 };
 const Found = struct { setting: Setting, bytes: u64 };
 
-/// The rates of libopus to try for a sound: the next one above it, and the highest one. At 48 kHz the windows of the
-/// music coder are 20 ms long. For a sound of 11 kHz that runs through it at 48 kHz they last 87 ms, which halves the
-/// size of music, because Opus has no longer windows of its own.
-fn coderRates(rate: u32) [2]?u32 {
+/// The rates of libopus to try for a sound: the next one above it, and higher ones. The windows of the music coder are
+/// 20 ms long. For a sound of 11 kHz that runs through it at 48 kHz they last 87 ms, which halves the size of music,
+/// because Opus has no longer windows of its own.
+fn coderRates(rate: u32) [3]?u32 {
     const next = for (rates) |r| {
         if (r * 11 >= rate * 10) break r;
     } else rates[rates.len - 1];
-    return .{ next, if (next == 48_000) null else 48_000 };
+    return .{ next, if (next < 24_000) 24_000 else null, if (next < 48_000) 48_000 else null };
 }
 
 fn piecesOf(arena: Allocator, sound: Sound, rate: u32) Allocator.Error![]Piece {
@@ -170,7 +171,7 @@ fn lossOfRate(arena: Allocator, pieces: []const Piece, rate: u32) Allocator.Erro
 
 /// The lowest bit rate that reaches the target. Null when none does.
 fn lowest(arena: Allocator, pieces: []const Piece, base: Setting, target: f64, effort: Effort) Error!?Found {
-    const steps: u32 = if (effort == .quick) 4 else 6;
+    const steps: u32 = if (effort == .quick) 4 else 7;
     var low: f64 = min_bitrate;
     var high: f64 = max_bitrate;
     var out: ?Found = null;
@@ -236,6 +237,8 @@ pub fn sliceOf(arena: Allocator, sound: Sound, rate: u32, loop: ?slice.Loop, s: 
     for ([_]c_int{
         opus_encoder_ctl(e, set_bitrate, @as(c_int, @intCast(@min(max_coder_bitrate, @as(u64, s.bitrate) * s.coder_rate / s.rate)))),
         opus_encoder_ctl(e, set_complexity, @as(c_int, 10)),
+        // A hard attack may take many bits. With the constraint that a live stream needs, music is a fifth larger.
+        opus_encoder_ctl(e, set_vbr_constraint, @as(c_int, 0)),
         opus_encoder_ctl(e, set_lsb_depth, @as(c_int, 16)),
         opus_encoder_ctl(e, get_lookahead, &lookahead),
     }) |r| if (r != 0) return error.Encoder;
