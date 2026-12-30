@@ -13,7 +13,7 @@ import pf.Worker
 #
 # The Lab: a job that crashes (it is lost; the app and the other jobs go on), 24 jobs at
 # once, a slow job with `on_cancel: Finish` (a canceled one runs to its end and its answer is
-# dropped) and a job with a 300 ms timeout (stopped, answered `Timeout`). Upstream's file
+# dropped) and `on_quit: Finish` (a quit waits for it), and a job with a 300 ms timeout (stopped, answered `Timeout`). Upstream's file
 # jobs and prepared state wait for files (M13; deviation W3 in platforms/macos/UPSTREAM.md).
 
 ## The part of the plane shown, in fixed point (`one` is 1.0), and the detail: samples
@@ -95,7 +95,7 @@ many! = |io, w| {
 ## A long job that runs to its end when it is canceled; its answer is dropped.
 slow! : Io({}), { slow_status : Writer(Str), slow_running : Writer(Bool) } => Try({}, [Canceled])
 slow! = |io, w| {
-	r = Worker.ask!(io, { name: "slow", on_cancel: Finish }, spin, spin_units)
+	r = Worker.ask!(io, { name: "slow", on_cancel: Finish, on_quit: Finish }, spin, spin_units)
 	if r == Err(Canceled) {
 		return Err(Canceled)
 	}

@@ -1258,7 +1258,7 @@ pub var after_work: ?*const fn () void = null;
 
 // ---------------------------------------------------------------- core.Worker (kinds 140 to 142)
 //
-// `core.Worker` jobs are bytes (hostlib/jobs): 140 submits (`text` `NAME\tTIMEOUT_MS\tON_CANCEL`,
+// `core.Worker` jobs are bytes (hostlib/jobs): 140 submits (`text` `NAME\tTIMEOUT_MS\tON_CANCEL\t...`,
 // `body` the input; `num` the id), 141 waits (200 and the output; 2 canceled, 7 timed out, 11
 // lost with why), 142 cancels. The wait is a cancellation point; the asker's cancel or end
 // cancels its jobs (`onCancel`, `onEnd`).

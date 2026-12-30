@@ -92,7 +92,9 @@ Worker :: [].{
 	## MiB (0 or left out: none): past it the job or the service is lost with `Lost("memory
 	## limit")`. Only the hosts with a heap for each job (macOS, iOS, Android, DVUI) read it. On
 	## the web and Blitz it has no effect.
-	Spec : { timeout_ms ?: U64, on_cancel ?: [Stop, Finish], memory_mib ?: U64 }
+	## `on_quit: Finish` makes a quit of a macOS app wait for the job, or for the service while it
+	## is open (`Stop`, the default, does not). The other hosts do not read it.
+	Spec : { timeout_ms ?: U64, on_cancel ?: [Stop, Finish], memory_mib ?: U64, on_quit ?: [Stop, Finish] }
 
 	## A service as the host holds it: one step gives an answer and the next `Run`, or a fork.
 	Run :: { next : Box(Worker.Next) }
@@ -302,8 +304,9 @@ Worker :: [].{
 	open! : Io(t), Worker.Service, List(U8) => Try(Worker.Port, Worker.Error)
 	open! = |io, s, bytes| Worker.open_with!(io, {}, s, bytes)
 
-	## `open!` with a spec: its `memory_mib` limits the service's memory. `timeout_ms` and
-	## `on_cancel` have no effect on a service.
+	## `open!` with a spec: its `memory_mib` limits the service's memory, and `on_quit: Finish`
+	## makes a quit wait while the service is open. `timeout_ms` and `on_cancel` have no effect
+	## on a service.
 	open_with! : Io(t), Worker.Spec, Worker.Service, List(U8) => Try(Worker.Port, Worker.Error)
 	open_with! = |io, spec, s, bytes| {
 		a = io.op!(150, 0, spec_text(s.name, spec), bytes)
@@ -766,8 +769,8 @@ run_of = |st, on, kernels| { next: Box.box(|msg| step_of(on(st, msg), on, kernel
 submit_mark : Str
 submit_mark = "boink:core.Worker.submit!"
 
-# The text of kinds 140 and 150: `NAME\tTIMEOUT_MS\tON_CANCEL\tMEMORY_MIB\tMARK`. The last field is
-# the mark that `boink build` finds in the wasm: then the site gets jobs.js.
+# The text of kinds 140 and 150: `NAME\tTIMEOUT_MS\tON_CANCEL\tMEMORY_MIB\tON_QUIT\tMARK`. The
+# last field is the mark that `boink build` finds in the wasm: then the site gets jobs.js.
 spec_text : Str, Worker.Spec -> Str
 spec_text = |name, spec| {
 	timeout = spec.?timeout_ms ?? 0
@@ -776,12 +779,16 @@ spec_text = |name, spec| {
 		_ => "0"
 	}
 	memory = spec.?memory_mib ?? 0
-	"${name}\t${timeout.to_str()}\t${cancel}\t${memory.to_str()}\t${submit_mark}"
+	quit = match spec.?on_quit {
+		Ok(Finish) => "1"
+		_ => "0"
+	}
+	"${name}\t${timeout.to_str()}\t${cancel}\t${memory.to_str()}\t${quit}\t${submit_mark}"
 }
 
-expect spec_text("sum", {}) == "sum\t0\t0\t0\t${submit_mark}"
+expect spec_text("sum", {}) == "sum\t0\t0\t0\t0\t${submit_mark}"
 
-expect spec_text("sum", { timeout_ms: 50, on_cancel: Finish, memory_mib: 64 }) == "sum\t50\t1\t64\t${submit_mark}"
+expect spec_text("sum", { timeout_ms: 50, on_cancel: Finish, memory_mib: 64, on_quit: Finish }) == "sum\t50\t1\t64\t1\t${submit_mark}"
 
 # An answer as an error (the statuses of kinds 140 to 142, 150 and 152).
 error_of : Io.Answer -> Worker.Error

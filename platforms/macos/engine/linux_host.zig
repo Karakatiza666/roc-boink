@@ -213,6 +213,7 @@ extern fn boink_engine_leave_guards() u32;
 extern fn boink_engine_close_action(window: u32, guards: u32) u32;
 extern fn boink_engine_keep_running(windows: [*]const u32, n: usize, status_items: u32, dock_icon: u32) u32;
 extern fn boink_engine_quit_step(windows: [*]const u32, n: usize, guards: u32, index: *u32) u32;
+extern fn boink_engine_quit_work() u32;
 extern fn boink_engine_nav_tab(k: u32) u32;
 extern fn boink_engine_ask(from: *u32, to: *u32, text: *[*]const u8, len: *usize) u32;
 extern fn boink_engine_lazy_find(block: u64, slot: u32, key: [*]const u8, len: usize) u32;
@@ -831,6 +832,8 @@ const Sink = struct {
     quit: QuitState = .none,
     /// The quit under way waits for a dialog or sheet of the window it asked (`resumeQuit`).
     quit_waits: bool = false,
+    /// The app ends when the `on_quit: Finish` work is done (`endApp`).
+    quit_finishing: bool = false,
     /// The pointers that are down (EV7, Pointer.swift `held`), the element that holds the pointer
     /// lock (handle, gen), and the variants of the two engine mutants (`BOINK_LINUX_MUTANT`:
     /// `click-before-action`, `capture-ignored`; scripts/spec-macos.sh).
@@ -4070,9 +4073,9 @@ fn syncWindows(s: *Sink) void {
     defer found.deinit(gpa);
     s.findAll(0, "window", null, &found);
     if (found.items.len == 0) {
-        if (s.had_windows and s.quit != .done and !keepsRunning(s)) {
+        if (s.had_windows and s.quit != .done and !s.quit_finishing and !keepsRunning(s)) {
             lifeLine("windows: the app ends\n");
-            s.quit = .done;
+            endApp(s);
         }
         return;
     }
@@ -4545,7 +4548,15 @@ fn closeByUser(s: *Sink, h: u32) void {
         return;
     }
     lifeLine("close: the app ends\n");
-    s.quit = .done;
+    endApp(s);
+}
+
+/// Nothing holds the quit any more: the app ends, or first waits for the `on_quit: Finish`
+/// work (App.swift `FinishingWork`).
+fn endApp(s: *Sink) void {
+    s.quit_finishing = boink_engine_quit_work() > 0;
+    s.quit = if (s.quit_finishing) .waiting else .done;
+    if (s.quit_finishing) lifeLine("quit: finishing work\n");
 }
 
 /// Quit (Mod+Q): the steps of `boink_engine_quit_step`, each on a `quit:` line, until one
@@ -4566,6 +4577,13 @@ fn startQuit(s: *Sink) Bad!void {
 /// After each step: a quit that waits for a dialog or sheet goes on when none is left on the
 /// windows it asked (Windows.swift: the window's `didEndSheetNotification`).
 fn resumeQuit(s: *Sink) Bad!void {
+    if (s.quit_finishing) {
+        if (boink_engine_quit_work() > 0) return;
+        lifeLine("quit: done\n");
+        s.quit_finishing = false;
+        s.quit = .done;
+        return;
+    }
     if (!s.quit_waits or s.question != null) return;
     for (s.quit_marks.items) |m| if (alive(s, m.window) and headModal(s, m.window[0]) != NONE) return;
     try stepQuit(s);
@@ -4587,8 +4605,8 @@ fn stepQuit(s: *Sink) Bad!void {
         const h = list.items[index];
         switch (next) {
             .done => {
-                lifeLine("quit: done\n");
-                s.quit = .done;
+                endApp(s);
+                if (!s.quit_finishing) lifeLine("quit: done\n");
                 return;
             },
             .cancel => {
@@ -6537,6 +6555,7 @@ fn hostEvent(s: *Sink, name: []const u8, data: []const u8) Bad!void {
     if (std.mem.eql(u8, head, "region")) return regionEvent(s, data);
     if (std.mem.eql(u8, head, "notification-click")) return clickEvent(s, data);
     if (std.mem.eql(u8, head, "notification-permission")) return permissionEvent(s, data);
+    if (std.mem.eql(u8, head, "quit")) return startQuit(s);
 }
 
 /// `host-event "drag-out" "NAME"`: the user drags the file NAME out of its `<drag-source>` and

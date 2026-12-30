@@ -575,6 +575,11 @@ export fn boink_engine_http_done(id: u32, status: u16, head_ptr: ?[*]const u8, h
     tasks.httpAnswer(id, status, bytes(head_ptr, head_len), bytes(body_ptr, body_len));
 }
 
+/// The worker jobs and services with `on_quit: Finish` that a quit waits for (main thread).
+export fn boink_engine_quit_work() callconv(.c) u32 {
+    return workers.quitWork() + jobs.quitWork();
+}
+
 /// Worker answers are waiting (M18: after `boink_host_work_wake`, on the main thread):
 /// deliver them; the tasks run before it returns.
 export fn boink_engine_work_done() callconv(.c) void {

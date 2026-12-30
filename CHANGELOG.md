@@ -3,6 +3,9 @@
 ### macOS: outline
 
 - New `<outline>`, an `NSOutlineView`. The app gives the rows it shows in pre-order. Each `<row>` has `depth={U32}` (0 at the top), `branch={Bool}` (a disclosure triangle) and `open={Bool}` (or `bind:open`). A click on the triangle, or Right and Left on the selected rows, sends `toggle` (`ontoggle={|open| ...}`); the app sets `open` and gives the children of the row or takes them away. Left on a row that is not open selects its parent. `selection`, `selected`, `onselectionchange` (places among the rows shown), `onactivate`, `column` children and `sort` are those of a `<list>`. `reorder` on an outline is refused, and an outline has no lazy rows. Spec roles `tree` and `treeitem`, `(press "ArrowRight")` and `(press "ArrowLeft")`. Example: `examples/macos/table` (Folders.boink, specs/outline.scm). [Lazy lists](site/content/macos/lazy-lists.md#outline).
+### macOS: finish work on quit
+
+- New `on_quit ?: [Stop, Finish]` in `core.Worker.Spec` and the macOS `pf.Worker.Spec`. With `Finish`, a quit on macOS waits until the job ends or the service closes, and shows "Finishing work" with "Quit Now" after 2 s. The other platforms do not read it. The text of kinds 140 and 150 is now `NAME\tTIMEOUT_MS\tON_CANCEL\tMEMORY_MIB\tON_QUIT\tMARK`. Example: `examples/macos/workers` (specs/quit_finish.scm). [Workers](site/content/macos/workers.md).
 
 ### macOS: drag reorder of list rows
 
