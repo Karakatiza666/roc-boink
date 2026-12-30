@@ -71,6 +71,7 @@ const statichtml = @import("statichtml.zig");
 const hostsm = @import("hosts.zig");
 const urlschemem = @import("urlscheme.zig");
 const macosgpum = @import("macosgpu.zig");
+const grantsm = @import("grants.zig");
 const macappm = @import("macapp.zig");
 const dvuigpum = @import("dvuigpu.zig");
 const jsstripm = @import("jsstrip.zig");
@@ -1632,6 +1633,33 @@ fn outputArg(args: []const [:0]const u8) ?[]const u8 {
     return null;
 }
 
+/// The program that `boink build` made: `--output`, else the app's stem in the current
+/// directory, as roc names it.
+fn programPath(ctx: *Ctx, args: []const [:0]const u8) ![]const u8 {
+    const stem = std.fs.path.stem(appOf(args));
+    const exe = outputArg(args) orelse return stem;
+    return if (std.mem.endsWith(u8, exe, "/")) try std.fs.path.join(ctx.a, &.{ exe, stem }) else exe;
+}
+
+/// False, with the reason on stderr, when the program at `path` uses a service without its
+/// grant, or one that `platform` cannot run (grants.zig). True when there is no such file.
+fn grantsAllow(ctx: *Ctx, path: []const u8, platform: grantsm.Platform) !bool {
+    const program = Io.Dir.cwd().readFileAlloc(ctx.io, path, ctx.a, .limited(1 << 30)) catch return true;
+    const set = grantsm.scan(program);
+    const why = grantsm.refused(set, platform) orelse grantsm.missing(set) orelse return true;
+    try ctx.err.print(ctx.a, "boink: {s}\n", .{why});
+    flushErr(ctx);
+    return false;
+}
+
+/// `code` of a `boink build` that writes no site, or 1 when its program fails `grantsAllow`.
+fn checkProgramGrants(ctx: *Ctx, args: []const [:0]const u8, code: u8) !u8 {
+    if (code != 0 and code != 2) return code;
+    const src = Io.Dir.cwd().readFileAlloc(ctx.io, appOf(args), ctx.a, .limited(64 << 20)) catch return code;
+    const platform: grantsm.Platform = if (sitem.isWeb(src)) .web else .native;
+    return if (try grantsAllow(ctx, try programPath(ctx, args), platform)) code else 1;
+}
+
 /// The registration file of `--url-scheme` next to the executable `exe_path` (RT13,
 /// urlscheme.zig): the kind from the build's `--target=` (the system boink runs on without
 /// one). `code`: roc's exit, which this returns.
@@ -1672,11 +1700,11 @@ fn writeUrlScheme(ctx: *Ctx, code: u8, args: []const [:0]const u8, app_path: []c
 fn rocCmdBuild(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     if (!std.mem.eql(u8, sub, "build")) return rocCmdRun(ctx, sub, args);
     const plan = try sitePlan(ctx, args) orelse {
-        if (try dvuiGpu(ctx, args)) |code| return code;
+        if (try dvuiGpu(ctx, args)) |code| return checkProgramGrants(ctx, args, code);
         const code = try rocCmdRun(ctx, sub, args);
         // 2 is a build with warnings, and here there is none: the program of an earlier build stays.
         if (ctx.static_html.len > 0 and !ctx.made and code == 2) return 1;
-        return macosGpu(ctx, args, code);
+        return macosGpu(ctx, args, try checkProgramGrants(ctx, args, code));
     };
     ctx.site = &plan;
     defer ctx.site = null;
@@ -1690,6 +1718,10 @@ fn rocCmdBuild(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
         flushErr(ctx);
         _ = try endExport(ctx, false);
         return if (code == 0 or code == 2) 1 else code;
+    }
+    if (!try grantsAllow(ctx, plan.wasm, .web)) {
+        _ = try endExport(ctx, false);
+        return 1;
     }
     // `boink dev` writes the pages next (`boink site --dev`).
     if (plan.dev) return if (ctx.exporting == null or try endExport(ctx, true) != null) code else 1;
@@ -1740,9 +1772,7 @@ fn macosGpu(ctx: *Ctx, args: []const [:0]const u8, code: u8) !u8 {
     const app = appOf(args);
     const app_src = Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20)) catch return code;
     if (schemam.forApp(app_src) != &schemam.macos) return code;
-    // roc's program: `--output`, else the app's stem in the current directory.
-    var exe = outputArg(args) orelse std.fs.path.stem(app);
-    if (std.mem.endsWith(u8, exe, "/")) exe = try std.fs.path.join(ctx.a, &.{ exe, std.fs.path.stem(app) });
+    const exe = try programPath(ctx, args);
     const data = Io.Dir.cwd().readFileAlloc(ctx.io, exe, ctx.a, .limited(512 << 20)) catch return code;
     if (!macosgpum.needsLibs(data)) return code;
     const spec = stagem.platformString(app_src) orelse return code;
@@ -4598,6 +4628,7 @@ test {
     _ = @import("appserver.zig");
     _ = sortm;
     _ = @import("macosgpu.zig");
+    _ = grantsm;
     _ = @import("dvuigpu.zig");
     _ = @import("dvuidev.zig");
     _ = @import("known.zig");

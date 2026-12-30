@@ -105,6 +105,19 @@ Some things do not go through a host call. The macOS platform gives the grants t
 
 The other platforms do not check elements and redirects yet: their file elements work without `Grant.files`.
 
+## What `boink build` checks
+
+`boink build` reads the built program. It stops with an error in these cases:
+
+| Case | Apps | Services |
+|---|---|---|
+| The app has `grants` and uses a service without its grant | All platforms | `Sqlite`, `Tcp`, `Process`, `Files.remember!`, `Notify`, `Print`, `Js` (web) |
+| The app uses a service that the web platform does not have, with or without `grants` | Web | `Sqlite`, `Tcp`, `Process`, `Files.remember!` |
+
+The other calls, for example HTTP or the clipboard, fail only when the app runs.
+
+For the sandbox of a macOS app, see [App Sandbox](/docs/macos/bundle#app-sandbox).
+
 ## Where grants work
 
 | Part | Status |
@@ -112,5 +125,5 @@ The other platforms do not check elements and redirects yet: their file elements
 | `Grant`, `App.grants`, `Grant.check`, `Grant.guard` | In core |
 | The check at start and the guard on host calls | Web, Blitz, DVUI, macOS, iOS, Android |
 | The check of elements, redirects and plain HTTP | macOS |
-| `boink build` reads the grants of the app, and refuses a service without its grant | A later step |
-| macOS: the App Sandbox entitlements from the grants | A later step |
+| `boink build` reads the grants of the app, and refuses a service without its grant | In `boink build` and `boink bundle` |
+| macOS: the App Sandbox entitlements from the grants | In `boink bundle` |
