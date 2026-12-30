@@ -1756,3 +1756,37 @@ A template has one root node, or one block (version 1). A frontend whose app hol
 The macOS schema has `roots` with `tag` `app` and `tags` `window` (design 0010 mac-shell 3.7). A later step adds `menu-bar`, `status-item` and `dock-tile` to `tags`.
 
 A `refused_attrs` entry with `any_value = true` refuses the attribute also with a hole value (`<window width={...}>`).
+## 33. Browser forms: `|outside`, observers, status, match, path reads, media binds (WA-T2)
+
+The compile side of `.tmp/design-0010/web-apis.md` 3.4, 3.6, 3.7 and 3.9. The web runtime runs them in its steps R2, R4 and R5.
+
+### 30.1 Schema fields
+
+| Field | Of | Meaning |
+|---|---|---|
+| `check = .media_query` | sub | The argument is a media query: not empty, with balanced parentheses. The browser checks the rest |
+| `refused_words` | sub | Words of a `words` argument that the target refuses, each with its reason (`name`, `doc`). The error SUBSCRIPTION gives the reason and the target's words |
+| `read` | sub | A path after `on\|` reads that part of the event: the `Try` of `{ev}` that decodes it (`Js.read({ev})`). Empty: no path reads |
+| `read_import` | sub | The import that `read` needs |
+| `no_read` | sub | With no `read`: why the target reads no part of the event. It is the reason of the error MODIFIER |
+| `hole = 15` | bind row | A media hole. The host gives the value to its media code (`set(el, name, value)`), not to an attribute. A static render writes no attribute for it |
+
+### 30.2 The forms
+
+| Form | Lowers to | Targets |
+|---|---|---|
+| `onpointerdown\|outside={...}`, `onclick\|outside={...}` | The handler with mode bit 1024 in the view, `n` bit 128 in the op | html, Blitz. DVUI, macOS and mobile: MODIFIER with the reason of `handler_mods_doc` |
+| `onsize={\|s\| ...}` | `Html.size_data({ev})`, an `Input.Size` (CSS px, wire `WIDTH HEIGHT`) | html. Blitz, DVUI and mobile: UNKNOWN EVENT with the reason of `retired_events` |
+| `onvisible={\|on\| ...}` | `{ev} == "true"`, a `Bool` | html. Blitz, DVUI and mobile: UNKNOWN EVENT with a reason |
+| `onloadedmetadata={\|i\| ...}` | `Media.info({ev})`, a `Media.Info` (wire `DURATION\tWIDTH\tHEIGHT`) | html |
+| `<boink:status of="online" on={\|on\| ...} />` | `Sub("status", "online", ...)`, a `Bool` | html: `online`, `visible`, `focused`. Blitz: `focused`, `visible`. DVUI: `focused`. macOS, mobile: refused |
+| `<boink:match query="(min-width: 40rem)" on={\|on\| ...} />` | `Sub("match", QUERY, ...)`, a `Bool` | html only |
+| `<boink:media feature="pointer">` | as before, with more features | html: 9 features. Blitz: the first 2, the rest in `refused_words` |
+| `<boink:window event="message" on\|data.text={\|t\| ...} />` | `Sub("window", "message\|data.text", ...)`; the handler decodes `Js.read(boink_ev)` to the type of its use | html. Blitz: MODIFIER with `no_read`. DVUI: MODIFIER |
+| `bind:paused`, `bind:muted` (`Bool`); `bind:time`, `bind:volume`, `bind:rate` (a number) on `<audio>` and `<video>` | A hole of kind 15 with `Media.bind_text(...)`, and a handler on the event of the bind's name | html. Blitz: BIND (no media). Other schemas have no playback element |
+
+`Media.bind_text` and `Media.info` hold the mark `boink:core.Media`, so a site with a media bind or an `onloadedmetadata` handler gets the add-on `media.js`.
+
+### 30.3 The playback contract
+
+`schema.zig` `media_binds` lists the five names. The test "media bind contract" checks each target: a schema with playback binds has each name once, with hole 15, the event of its name, and the decoder of its type (`{ev} == "true"` or `Bind.value({ev}, {value})`). A field of another type is the error BIND TYPE (`bind:time` of a `Str` field).

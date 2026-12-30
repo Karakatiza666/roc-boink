@@ -49,6 +49,16 @@
 - macOS, iOS and Android: `Http.file_part_body` uploads the part of the file. The engine gives the host the line `boink-file-range` `START\tLEN` after `boink-file`. Android now uploads a picked file (`boink-file`); before, it was the network error "files: not on android".
 - The shared engine of macOS, iOS and Android (boink_engine.h): the new host callback `boink_host_clipboard`, which answers at once or later with the new entry `boink_engine_clipboard_done`.
 
+### Templates: clicks outside, observers, page state, media queries, event parts, playback binds
+
+- The handler modifier `|outside` on `onpointerdown` and `onclick`: the handler runs for a press or a click outside the element. Web and Blitz. [web events](site/content/web/events.md#clicks-outside-an-element).
+- New element events `onsize` (an `Input.Size`, CSS px) and `onvisible` (a `Bool`). Web only. `Html.size_data` reads the event data.
+- New `<boink:status of="online|visible|focused">` and `<boink:match query="...">`, each a `Bool` at mount and on each change. `<boink:media>` takes 7 more features on the web.
+- `<boink:window event="message" on|data.text={|t| ...}>` reads a part of the event and decodes it to the type of its use.
+- `<audio>` and `<video>` take `bind:paused`, `bind:time`, `bind:volume`, `bind:muted` and `bind:rate` (hole kind 15). `onloadedmetadata` gives a `Media.Info`. Breaking: it gave the event text before. [Media](site/content/boink/media.md#play-audio-and-video).
+- Each target refuses what its host cannot do, with the reason: Blitz the media binds, `onsize`, `onvisible`, `<boink:match>`, `online` and path reads; DVUI, macOS and mobile `|outside` and `<boink:match>`; macOS and mobile `<boink:status>`.
+- The web runtime does not run these forms yet. They compile and check.
+
 ### Added
 
 - `html` package: the module `Ssr` for server-side rendering, with `Ssr.fits`, `page`, `csp`, `decode_path`, `decode_query`, `check_size`, `flags_limit`, `script_json` and `escape_text`. `examples/ssr` uses it; its `Shell.roc` and `Percent.roc` are removed. [RECIPES](docs/RECIPES.md#ssr-the-module).

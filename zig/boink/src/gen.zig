@@ -76,8 +76,8 @@ fn hasMod(at: parse.Attr, src: []const u8, word: []const u8) bool {
 }
 
 /// The words a handler takes after a bar (JF4): one mode word and the handler modifiers
-/// (EV1: `|capture` and `|lock` of a pointer handler).
-const handler_words = [_][]const u8{ "shape", "full", "prevent", "stop", "capture", "lock" };
+/// (EV1: `|capture` and `|lock` of a pointer handler; web-apis 3.9: `|outside`).
+const handler_words = [_][]const u8{ "shape", "full", "prevent", "stop", "capture", "lock", "outside" };
 
 /// The name of the custom element that `el` makes in the page; null: it makes none. The one place
 /// that says so: the rest takes the element, however the template names it.
@@ -92,29 +92,47 @@ fn customOf(sc: *const Schema, src: []const u8, el: *const parse.Element) ?*cons
     return if (elementName(src, el) != null) c else null;
 }
 
+/// The subscription of `el`, a `<boink:*>` node; null for another element or an unknown kind.
+fn subOf(sc: *const Schema, src: []const u8, el: *const parse.Element) ?*const schemam.Sub {
+    const tag = el.tag.text(src);
+    if (!std.mem.startsWith(u8, tag, "boink:")) return null;
+    return sc.sub(tag["boink:".len..]);
+}
+
+/// The subscription of `el` when it reads a part of its event (`<boink:window on|data.text>`,
+/// web-apis 3.7), else null.
+fn readingSub(sc: *const Schema, src: []const u8, el: *const parse.Element) ?*const schemam.Sub {
+    const x = subOf(sc, src, el) orelse return null;
+    return if (x.read.len > 0) x else null;
+}
+
 /// The value that a handler of a custom element reads in place of the event text: `checked` of
-/// `onsl-change|checked`, `detail.value` of `onx|detail.value`. Null: none.
+/// `onsl-change|checked`, `detail.value` of `onx|detail.value`; or the part of the event that
+/// a subscription's handler reads, `data.text` of `<boink:window on|data.text>`. Null: none.
 fn selectorOf(sc: *const Schema, src: []const u8, el: *const parse.Element, at: parse.Attr) ?parse.Span {
-    if (at.form != .on or customOf(sc, src, el) == null) return null;
+    if (at.form != .on or (customOf(sc, src, el) == null and readingSub(sc, src, el) == null)) return null;
     for (at.mods) |m| if (!has(&handler_words, m.text(src))) return m;
     return null;
 }
 
-/// `selectorOf` of the handler attribute `attr` (`onsl-change|checked|stop`) on the tag `tag`, for
-/// the language server.
+/// `selectorOf` of the handler attribute `attr` (`onsl-change|checked|stop`, `on|data.text`) on
+/// the tag `tag`, for the language server.
 pub fn selectorIn(sc: *const Schema, tag: []const u8, attr: []const u8) ?[]const u8 {
-    if (sc.custom_elements == null or !schemam.isCustomTag(tag) or !std.mem.startsWith(u8, attr, "on")) return null;
+    const reads = std.mem.startsWith(u8, tag, "boink:") and if (sc.sub(tag["boink:".len..])) |x| x.read.len > 0 else false;
+    if (!reads and (sc.custom_elements == null or !schemam.isCustomTag(tag))) return null;
+    if (!std.mem.startsWith(u8, attr, "on")) return null;
     var words = std.mem.splitScalar(u8, attr, '|');
     _ = words.first();
     while (words.next()) |w| if (w.len > 0 and !has(&handler_words, w)) return w;
     return null;
 }
 
-/// `name` is a property (`checked`, `help-text`) or a path in the event's `detail`.
-fn isSelector(name: []const u8) bool {
+/// `name` is a property (`checked`, `help-text`) or a path in the event's `detail`; with
+/// `any_root`, a path in the event (`data.text`, `target.id`: a subscription's handler).
+fn isSelector(name: []const u8, any_root: bool) bool {
     var parts = std.mem.splitScalar(u8, name, '.');
     const first = parts.first();
-    if (parts.rest().len > 0 and !std.mem.eql(u8, first, "detail")) return false;
+    if (!any_root and parts.rest().len > 0 and !std.mem.eql(u8, first, "detail")) return false;
     parts.reset();
     while (parts.next()) |p| {
         if (p.len == 0) return false;
@@ -993,18 +1011,28 @@ fn checkMod(sc: *const Schema, a: Allocator, src: []const u8, el: *const parse.E
     const name = at.name.text(src);
     // The words: each is known, one mode word, each handler modifier once.
     const selector = selectorOf(sc, src, el, at);
+    const sub_ = if (selector != null) readingSub(sc, src, el) else subOf(sc, src, el);
     var mode_seen = false;
     for (at.mods, 0..) |m, k| {
         const w = m.text(src);
         const bar = m.start - 1;
         if (selector) |sel| if (!has(&handler_words, w)) {
             if (m.start != sel.start) return diag.report(bar, "MODIFIER", "`{s}`: a handler reads one value, `|{s}` or `|{s}`.", .{ name, sel.text(src), w });
-            if (!isSelector(w)) return diag.report(bar, "MODIFIER", "`{s}`: `|{s}` is no value of a custom element: write a property (`|checked`) or a path in the event's detail (`|detail.value`).", .{ name, w });
+            if (sub_) |_| {
+                if (!isSelector(w, true)) return diag.report(bar, "MODIFIER", "`{s}`: `|{s}` is no path in the event: write names split by dots (`|data.text`, `|target.id`).", .{ name, w });
+                continue;
+            }
+            if (!isSelector(w, false)) return diag.report(bar, "MODIFIER", "`{s}`: `|{s}` is no value of a custom element: write a property (`|checked`) or a path in the event's detail (`|detail.value`).", .{ name, w });
             continue;
+        };
+        // web-apis 3.7: a path read on a subscription whose target reads no part of its event.
+        if (sub_) |x| if (!has(&handler_words, w) and !std.mem.eql(u8, w, "quiet") and at.arg.start == at.arg.end) {
+            if (x.no_read.len > 0) return diag.report(bar, "MODIFIER", "`{s}`: `|{s}` reads a part of the event, and the {s} target cannot: {s}. Remove `|{s}`.", .{ name, w, sc.name, x.no_read, w });
+            if (x.event == .arg) return diag.report(bar, "MODIFIER", "`{s}`: `|{s}` reads a part of the event, and the {s} target gives the handler of `<{s}>` the event text only. Remove `|{s}`.", .{ name, w, sc.name, tag, w });
         };
         // `|quiet` warned in boink 0.13.0 and is an error since 0.14.0 (W7).
         if (std.mem.eql(u8, w, "quiet")) return diag.report(bar, "QUIET IS GONE", "`|quiet` is gone (boink 0.14.0): the labels say what the handler writes (an item field is `xs[].f`), and the mode is inferred. Remove `|quiet` (docs/BOINK_WRITES.md 3.7).", .{});
-        if (!has(&handler_words, w)) return diag.report(bar, "MODIFIER", "Unknown modifier `|{s}`: the modifiers of a handler are `|shape`, `|full`, `|prevent`, `|stop`, `|capture` and `|lock`.{s}{s}", .{ w, try didYouMean(a, &handler_words, w, "|", ""), if (kindOf(sc, at) == .on and elementName(src, el) != null) " A value of a custom element (`|checked`, `|detail.<path>`) is for the web." else "" });
+        if (!has(&handler_words, w)) return diag.report(bar, "MODIFIER", "Unknown modifier `|{s}`: the modifiers of a handler are `|shape`, `|full`, `|prevent`, `|stop`, `|capture`, `|lock` and `|outside`.{s}{s}", .{ w, try didYouMean(a, &handler_words, w, "|", ""), if (kindOf(sc, at) == .on and elementName(src, el) != null) " A value of a custom element (`|checked`, `|detail.<path>`) is for the web." else "" });
         if (std.mem.eql(u8, w, "shape") or std.mem.eql(u8, w, "full")) {
             if (mode_seen) return diag.report(bar, "MODIFIER", "`{s}`: a handler takes one mode modifier, `|shape` or `|full`.", .{name});
             mode_seen = true;
@@ -1024,7 +1052,7 @@ fn checkMod(sc: *const Schema, a: Allocator, src: []const u8, el: *const parse.E
         if (at.arg.start == at.arg.end) {
             // `on` alone on an element that is not a subscription: its error is the lowering's.
             if (!std.mem.startsWith(u8, tag, "boink:")) return;
-            return diag.report(bar, "MODIFIER", "`{s}`: the handler of a subscription takes no `|prevent`, `|stop`, `|capture` or `|lock`. For a key, `Html.keyboard` has its own `prevent`.", .{name});
+            return diag.report(bar, "MODIFIER", "`{s}`: the handler of a subscription takes no `|prevent`, `|stop`, `|capture`, `|lock` or `|outside`. For a key, `Html.keyboard` has its own `prevent`.", .{name});
         }
         if (!has(sc.handler_mods, w)) return diag.report(bar, "MODIFIER", "`{s}`: the {s} target cannot honor `|{s}`: {s}. Remove `|{s}`.", .{ name, sc.name, w, sc.handlerModDoc(w), w });
         // EV1: `|capture` and `|lock` only on the events of `handler_mods_on` (`onpointerdown`).
@@ -1639,7 +1667,7 @@ const AtSite = struct { ctx: usize, close: usize, arg: usize, end: usize, helper
 /// 64 of the `On`, op `n` bits 4 and 8.
 /// `capture`, `samples`, `lock` (EV1): `|capture`, a handler that reads the samples of a
 /// move (schema `when_read`), `|lock`: mode bits 128, 256 and 512, op `n` bits 16, 32, 64.
-const HRef = struct { event: []const u8, mode: u8, idx: u32, with: bool, deps: u64 = ALL_FIELDS, drop_self: bool = false, arms: []const u8 = "", writers: []const u8 = "", prevent: bool = false, stop: bool = false, capture: bool = false, samples: bool = false, lock: bool = false };
+const HRef = struct { event: []const u8, mode: u8, idx: u32, with: bool, deps: u64 = ALL_FIELDS, drop_self: bool = false, arms: []const u8 = "", writers: []const u8 = "", prevent: bool = false, stop: bool = false, capture: bool = false, samples: bool = false, lock: bool = false, outside: bool = false };
 
 /// A read or write set with every field (also: more than 64 fields, or unknown).
 const ALL_FIELDS: u64 = 0xFFFF_FFFF_FFFF_FFFF;
@@ -2488,8 +2516,10 @@ pub const Gen = struct {
         return if (g.isField(f)) f else null;
     }
 
+    /// The import lines `im` (a schema entry can need two: `import core.Bind\nimport core.Media`).
     fn addImport(g: *Gen, im: []const u8) !void {
-        if (!inList(g.imports.items, im)) try g.imports.append(g.a, im);
+        var lines = std.mem.splitScalar(u8, im, '\n');
+        while (lines.next()) |line| if (!inList(g.imports.items, line)) try g.imports.append(g.a, line);
     }
 
     // ---- usage of the generated parameters, per table ----
@@ -4101,7 +4131,7 @@ pub const Gen = struct {
         const name = at.arg.text(g.src);
         const kind = if (try g.bindType(at)) |t| t.kind else null;
         const c = customOf(g.opts.schema, g.src, el) orelse return g.opts.schema.bindOfType(tag, name, try g.statics(el), kind);
-        if (c.isAttribute(name) or !isSelector(name) or std.mem.indexOfScalar(u8, name, '.') != null) return null;
+        if (c.isAttribute(name) or !isSelector(name, false) or std.mem.indexOfScalar(u8, name, '.') != null) return null;
         try g.addImport(c.import);
         const b = try g.a.create(schemam.Bind);
         b.* = c.bindFor(kind).*;
@@ -9263,6 +9293,8 @@ pub const Gen = struct {
             .any => {},
             .int => _ = std.fmt.parseInt(u64, arg.?, 10) catch
                 return g.fail(el.open, "SUBSCRIPTION", "`{s}` of `<{s}>` is a whole number of {s}.", .{ arg_name.?, tag, sub.unit }),
+            .media_query => if (!balancedQuery(arg.?))
+                return g.fail(el.open, "SUBSCRIPTION", "`{s}` of `<{s}>` is a media query with balanced parentheses: `{s}=\"(min-width: 40rem)\"`.", .{ arg_name.?, tag, arg_name.? }),
             .words => {
                 // `prefers-color-scheme\ndark\nlight`: the word, then its values.
                 const f = for (sub.words) |f| {
@@ -9270,6 +9302,8 @@ pub const Gen = struct {
                 } else {
                     var names: std.ArrayList([]const u8) = .empty;
                     for (sub.words) |x| try names.append(g.a, x.name);
+                    for (sub.refused_words) |r| if (std.mem.eql(u8, r.name, arg.?))
+                        return g.fail(el.open, "SUBSCRIPTION", "`{s}=\"{s}\"` of `<{s}>`: {s}. The {s} target takes {s}.", .{ arg_name.?, arg.?, tag, r.doc, g.opts.schema.name, try g.orList(names.items) });
                     return g.fail(el.open, "SUBSCRIPTION", "`{s}` of `<{s}>` is {s}, not `{s}`.", .{ arg_name.?, tag, try g.orList(names.items), arg.? });
                 };
                 var full: std.ArrayList(u8) = .empty;
@@ -9282,12 +9316,29 @@ pub const Gen = struct {
             },
         }
         try g.checkHandlerValue(at, el);
+        // web-apis 3.7: a path read (`on|data.text`) goes in the argument, `EVENT|PATH`.
+        if (selectorOf(sc, g.src, el, at.*)) |path| arg = try g.print("{s}|{s}", .{ arg.?, path.text(g.src) });
         // The op's kind.
         const kind = sub.kind;
         // The event the host gives the handler: the argument (a port name, a window event), else the kind.
         const event = if (sub.event == .arg) arg.? else kind;
         const h = try g.handler(at, el, event, sub.value, null, .{});
         return .{ .sub = .{ .kind = kind, .arg = try g.strLit(arg orelse ""), .on = h, .key = null } };
+    }
+
+    /// A media query (`<boink:match query>`): not empty, and each `(` has its `)` after it.
+    fn balancedQuery(q: []const u8) bool {
+        if (std.mem.trim(u8, q, " \t\r\n").len == 0) return false;
+        var depth: usize = 0;
+        for (q) |c| switch (c) {
+            '(' => depth += 1,
+            ')' => {
+                if (depth == 0) return false;
+                depth -= 1;
+            },
+            else => {},
+        };
+        return depth == 0;
     }
 
     /// `el` is a `<boink:effect>`.
@@ -13519,6 +13570,11 @@ pub const Gen = struct {
         if (selectorOf(g.opts.schema, g.src, el, at.*) == null) return "";
         const name = at.param.?.text(g.src);
         for (at.value.expr.toks) |t| if (isWord(g.src, t, name)) {
+            // web-apis 3.7: a part of a subscription's event (`<boink:window on|data.text>`).
+            if (readingSub(g.opts.schema, g.src, el)) |x| {
+                try g.addImport(x.read_import);
+                return x.read;
+            }
             const c = customOf(g.opts.schema, g.src, el).?;
             try g.addImport(c.import);
             return c.read;
@@ -14217,7 +14273,8 @@ pub const Gen = struct {
         const read: []const u8 = if (sends != null) "" else if (at_) |at| try g.readExpr(at, el) else "";
         const logs = read.len > 0 or sends != null;
         if (pre) |pa| try g.pushParam(pa, "", false);
-        if (at_) |at| try g.pushParam(at, value orelse if (typed) |t| t.value else if (read.len > 0) js_value else "", false);
+        // A subscription's path read (`on|data.text`) has a `value` (the event text) and a `read`: the read wins.
+        if (at_) |at| try g.pushParam(at, if (read.len > 0) js_value else value orelse if (typed) |t| t.value else "", false);
         // A body boink made with the `Ctx` (the focus effect of a form) names it `boink_c`.
         if (at_ == null and syn.ctx) try g.scope.append(g.a, .{ .name = syn_ctx, .kind = .{ .ctx = if (g.component or g.at_top) null else g.innermostEach() } });
         defer g.scope.shrinkRetainingCapacity(before);
@@ -14311,10 +14368,12 @@ pub const Gen = struct {
         const stop = if (at_) |at| hasMod(at.*, g.src, "stop") else false;
         const capture = if (at_) |at| hasMod(at.*, g.src, "capture") else false;
         const lock = if (at_) |at| hasMod(at.*, g.src, "lock") else false;
+        const outside = if (at_) |at| hasMod(at.*, g.src, "outside") else false;
         if (prevent) what = try g.print("{s}, prevent", .{what});
         if (stop) what = try g.print("{s}, stop", .{what});
         if (capture) what = try g.print("{s}, capture", .{what});
         if (lock) what = try g.print("{s}, lock", .{what});
+        if (outside) what = try g.print("{s}, outside", .{what});
         if (samples) what = try g.print("{s}, samples", .{what});
         // The event with its labels: `click =rows next_id seed`.
         var ev = event;
@@ -14350,7 +14409,7 @@ pub const Gen = struct {
             try g.addImport("import core.Ctx");
             const idx = try g.addArm(&g.acts_with, false, pos, what, blk.lines.items, blk.result);
             if (mode != 0 and g.component) g.acts_with.items[idx].modes = try g.bindModes(deps);
-            return .{ .event = ev, .mode = mode, .idx = idx, .with = true, .deps = deps, .drop_self = drop_self, .arms = arms orelse "", .writers = ats.tokens, .prevent = prevent, .stop = stop, .capture = capture, .samples = samples, .lock = lock };
+            return .{ .event = ev, .mode = mode, .idx = idx, .with = true, .deps = deps, .drop_self = drop_self, .arms = arms orelse "", .writers = ats.tokens, .prevent = prevent, .stop = stop, .capture = capture, .samples = samples, .lock = lock, .outside = outside };
         }
         const idx = try g.addArm(&g.acts, false, pos, what, blk.lines.items, blk.result);
         if (mode != 0) g.acts.items[idx].modes = try g.bindModes(deps);
@@ -14359,7 +14418,7 @@ pub const Gen = struct {
             g.acts.items[idx].pair = g.act_guard;
             g.acts_mask = true;
         }
-        return .{ .event = ev, .mode = mode, .idx = idx, .with = false, .deps = deps, .drop_self = drop_self, .arms = arms orelse "", .prevent = prevent, .stop = stop, .capture = capture, .samples = samples, .lock = lock };
+        return .{ .event = ev, .mode = mode, .idx = idx, .with = false, .deps = deps, .drop_self = drop_self, .arms = arms orelse "", .prevent = prevent, .stop = stop, .capture = capture, .samples = samples, .lock = lock, .outside = outside };
     }
 
     /// `xs = xs.op(args)` with `xs` a model field and `op` an edit, or `xs = []`; null for
@@ -14707,8 +14766,8 @@ pub const Gen = struct {
     fn hrefEvent(g: *Gen, h: HRef, event: []const u8) ![]const u8 {
         const mode = h.mode | @as(u8, if (h.drop_self) 8 else 0);
         // The handler modifiers (JF4): mode bits 32 (prevent) and 64 (stop); EV1: 128
-        // (capture), 256 (samples) and 512 (lock).
-        const flags = @as(u16, if (h.prevent) 32 else 0) | @as(u16, if (h.stop) 64 else 0) | @as(u16, if (h.capture) 128 else 0) | @as(u16, if (h.samples) 256 else 0) | @as(u16, if (h.lock) 512 else 0);
+        // (capture), 256 (samples) and 512 (lock); web-apis 3.9: 1024 (outside).
+        const flags = @as(u16, if (h.prevent) 32 else 0) | @as(u16, if (h.stop) 64 else 0) | @as(u16, if (h.capture) 128 else 0) | @as(u16, if (h.samples) 256 else 0) | @as(u16, if (h.lock) 512 else 0) | @as(u16, if (h.outside) 1024 else 0);
         // In a component (AW6.3) the mode is masked by the `modes` of the bindable props the
         // handler writes (CB1, `bindModes`, a `U8`); mode 0 needs no mask. The modifiers are
         // not write modes: they go past the mask.
@@ -17794,8 +17853,8 @@ pub const Gen = struct {
     fn handlerSpec(g: *Gen, h: HRef, c: u32, a: []const u8, b: []const u8) ![]const u8 {
         if (h.with) g.op_cx = true;
         // `n`: 1 drop self, 4 prevent, 8 stop (JF4), 16 capture, 32 samples,
-        // 64 lock (EV1); the mode bits above 7 over 8.
-        const n = @as(u64, if (h.drop_self) 1 else 0) | @as(u64, if (h.prevent) 4 else 0) | @as(u64, if (h.stop) 8 else 0) | @as(u64, if (h.capture) 16 else 0) | @as(u64, if (h.samples) 32 else 0) | @as(u64, if (h.lock) 64 else 0);
+        // 64 lock (EV1), 128 outside (web-apis 3.9); the mode bits above 7 over 8.
+        const n = @as(u64, if (h.drop_self) 1 else 0) | @as(u64, if (h.prevent) 4 else 0) | @as(u64, if (h.stop) 8 else 0) | @as(u64, if (h.capture) 16 else 0) | @as(u64, if (h.samples) 32 else 0) | @as(u64, if (h.lock) 64 else 0) | @as(u64, if (h.outside) 128 else 0);
         return g.spec(c, n, a, b, h.idx, if (h.with) 1 else 0);
     }
 
@@ -18490,7 +18549,7 @@ pub const Gen = struct {
         // IT2: a reader mark is in `n` (`itMark`); with no derive, `n` 0 makes less code.
         const it_n = if (g.it_derives.items.len > 0) "boink_o.n" else "0";
         if (mainArms(g.texts.items) > 0) {
-            try o.ln(a, 2, try g.print("3 | 5 | 11 | 12 | 13 | 14 => {{ code: boink_code, n: {s}, a: boink_o.a, b: boink_o.b, text: {s}, keys: boink_st.keys, act: boink_st.act, branch: boink_st.branch }}", .{ it_n, tb }));
+            try o.ln(a, 2, try g.print("3 | 5 | 11 | 12 | 13 | 14 | 15 => {{ code: boink_code, n: {s}, a: boink_o.a, b: boink_o.b, text: {s}, keys: boink_st.keys, act: boink_st.act, branch: boink_st.branch }}", .{ it_n, tb }));
         }
         if (mainArms(g.keys.items) > 0) {
             const kb = try g.print("boink_kb({s}boink_o.i{s})", .{ sp, lp });
@@ -20545,11 +20604,11 @@ test "modifier checks moved from the parser (D1): the same titles, texts and pla
     const Case = struct { body: []const u8, title: []const u8, text: []const u8, at: []const u8 };
     const cases = [_]Case{
         .{ .body = "<main><b onclick|quiet={|_| n = 1}>x</b></main>", .title = "QUIET IS GONE", .text = "`|quiet` is gone", .at = "|quiet" },
-        .{ .body = "<main><b onclick|a|b={|_| n = 1}>x</b></main>", .title = "MODIFIER", .text = "Unknown modifier `|a`: the modifiers of a handler are `|shape`, `|full`, `|prevent`, `|stop`, `|capture` and `|lock`.", .at = "|a|b" },
+        .{ .body = "<main><b onclick|a|b={|_| n = 1}>x</b></main>", .title = "MODIFIER", .text = "Unknown modifier `|a`: the modifiers of a handler are `|shape`, `|full`, `|prevent`, `|stop`, `|capture`, `|lock` and `|outside`.", .at = "|a|b" },
         .{ .body = "<main><b class:x|shape={c}>x</b></main>", .title = "MODIFIER", .text = "Only a handler (`on...`) takes a mode modifier.", .at = "class:x" },
         .{ .body = "<main><b on:click|full=\"y\">x</b></main>", .title = "MODIFIER", .text = "Only a handler (`on...`) takes a mode modifier.", .at = "on:click" },
         // The first in source order, inside a block, before the checks of the model.
-        .{ .body = "<main>{#if c}<b onclick|x={|_| n = 1}>x</b>{/if}<b onclick|y={|_| n = 1}>y</b></main>", .title = "MODIFIER", .text = "Unknown modifier `|x`: the modifiers of a handler are `|shape`, `|full`, `|prevent`, `|stop`, `|capture` and `|lock`.", .at = "|x" },
+        .{ .body = "<main>{#if c}<b onclick|x={|_| n = 1}>x</b>{/if}<b onclick|y={|_| n = 1}>y</b></main>", .title = "MODIFIER", .text = "Unknown modifier `|x`: the modifiers of a handler are `|shape`, `|full`, `|prevent`, `|stop`, `|capture`, `|lock` and `|outside`.", .at = "|x" },
     };
     for (cases) |c| {
         const src = try std.mem.concat(a, u8, &.{ head, c.body });
@@ -20584,13 +20643,13 @@ test "handler modifiers (JF4): the words, the target check, mode bits 32 and 64,
         .{ .sc = &schemam.html, .body = "<main><b onclick|full|prevent|shape={|_| n = 1}>x</b></main>", .text = "`onclick|full|prevent|shape`: a handler takes one mode modifier, `|shape` or `|full`.", .at = "|shape" },
         .{ .body = "<main><b onclick|stop|stop={|_| n = 1}>x</b></main>", .text = "`onclick|stop|stop`: `|stop` is written twice.", .at = "|stop={" },
         .{ .sc = &schemam.html, .body = "<main><b onclick|prevent|shape|prevent={|_| n = 1}>x</b></main>", .text = "`onclick|prevent|shape|prevent`: `|prevent` is written twice.", .at = "|prevent={" },
-        .{ .body = "<main><b onclick|prevnt={|_| n = 1}>x</b></main>", .text = "Unknown modifier `|prevnt`: the modifiers of a handler are `|shape`, `|full`, `|prevent`, `|stop`, `|capture` and `|lock`. Did you mean `|prevent`?", .at = "|prevnt" },
+        .{ .body = "<main><b onclick|prevnt={|_| n = 1}>x</b></main>", .text = "Unknown modifier `|prevnt`: the modifiers of a handler are `|shape`, `|full`, `|prevent`, `|stop`, `|capture`, `|lock` and `|outside`. Did you mean `|prevent`?", .at = "|prevnt" },
         .{ .sc = &schemam.dvui, .body = "<window><button onclick|prevnt={|_| n = 1}>x</button></window>", .text = "Unknown modifier `|prevnt`", .at = "|prevnt" },
         .{ .body = "<main><b class:x|prevent={c}>x</b></main>", .text = "Only a handler (`on...`) takes `|prevent`.", .at = "class:x" },
         .{ .body = "<main><input bind:value|stop={s} /></main>", .text = "Only a handler (`on...`) takes `|stop`.", .at = "bind:value" },
         .{ .body = "<main><b class:x|shape={c}>x</b></main>", .text = "Only a handler (`on...`) takes a mode modifier.", .at = "class:x" },
-        .{ .body = "<main><boink:window event=\"keydown\" on|prevent={|e| s = e} /></main>", .text = "`on|prevent`: the handler of a subscription takes no `|prevent`, `|stop`, `|capture` or `|lock`. For a key, `Html.keyboard` has its own `prevent`.", .at = "|prevent" },
-        .{ .body = "<main><boink:every ms=\"10\" on|shape|stop={|_| n = n + 1} /></main>", .text = "`on|shape|stop`: the handler of a subscription takes no `|prevent`, `|stop`, `|capture` or `|lock`.", .at = "|stop" },
+        .{ .body = "<main><boink:window event=\"keydown\" on|prevent={|e| s = e} /></main>", .text = "`on|prevent`: the handler of a subscription takes no `|prevent`, `|stop`, `|capture`, `|lock` or `|outside`. For a key, `Html.keyboard` has its own `prevent`.", .at = "|prevent" },
+        .{ .body = "<main><boink:every ms=\"10\" on|shape|stop={|_| n = n + 1} /></main>", .text = "`on|shape|stop`: the handler of a subscription takes no `|prevent`, `|stop`, `|capture`, `|lock` or `|outside`.", .at = "|stop" },
         // The target check: dvui for good, macos `|prevent` for good (it honors `|stop`).
         .{ .sc = &schemam.dvui, .body = "<window><button onclick|prevent={|_| n = 1}>x</button></window>", .text = "`onclick|prevent`: the dvui target cannot honor `|prevent`: its host sends an event to one handler and has no default action to prevent. Remove `|prevent`.", .at = "|prevent" },
         .{ .sc = &schemam.dvui, .body = "<window><button onclick|stop={|_| n = 1}>x</button></window>", .text = "`onclick|stop`: the dvui target cannot honor `|stop`: its host sends an event to one handler only. Remove `|stop`.", .at = "|stop" },
@@ -22228,6 +22287,118 @@ test "boink:key on html: the key events, and a list of shortcuts in canonical fo
     var d3: Diag = .{ .gpa = a, .file = "M.boink", .src = old };
     const dv = try compile(a, old, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui }, &d3);
     try std.testing.expect(std.mem.indexOf(u8, dv.roc, "Sub(\"key\", \"shortcut\\nmod+shift+one\", ") != null);
+}
+
+/// Test helper of the web-apis forms: `body` compiles on `sc` and its Roc has each of `has`.
+fn expectLowers(a: Allocator, sc: *const Schema, head: []const u8, body: []const u8, has_: []const []const u8) !void {
+    const src = try std.mem.concat(a, u8, &.{ head, body });
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+    const out = compile(a, src, .{ .file = "M.boink", .module = "M", .schema = sc }, &d) catch |e| {
+        if (d.items.items.len > 0) std.debug.print("{s}\ngot: {s}: {s}\n", .{ body, d.items.items[0].title, d.items.items[0].body });
+        return e;
+    };
+    for (has_) |w| if (std.mem.indexOf(u8, out.roc, w) == null) {
+        std.debug.print("{s}\nmissing {s} in:\n{s}\n", .{ body, w, out.roc });
+        return error.TestUnexpectedResult;
+    };
+}
+
+/// Test helper of the web-apis forms: `body` on `sc` is the error `title` whose text starts with `text`.
+fn expectRefused(a: Allocator, sc: *const Schema, head: []const u8, body: []const u8, title: []const u8, text: []const u8) !void {
+    const src = try std.mem.concat(a, u8, &.{ head, body });
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+    if (compile(a, src, .{ .file = "M.boink", .module = "M", .schema = sc }, &d)) |_| {
+        std.debug.print("no message: {s}\n", .{body});
+        return error.TestUnexpectedResult;
+    } else |_| {}
+    const m = d.items.items[0];
+    if (!std.mem.eql(u8, title, m.title) or !std.mem.startsWith(u8, m.body, text)) {
+        std.debug.print("{s} on {s}\nwant: {s}: {s}\ngot:  {s}: {s}\n", .{ body, sc.name, title, text, m.title, m.body });
+        return error.TestUnexpectedResult;
+    }
+}
+
+const web_apis_head = "<script lang=\"roc\">\nModel : { s : Str, w : F64, seen : Bool, paused : Bool, t : F64, n : U32 }\n</script>\n";
+
+test "handler modifier outside (web-apis 3.9): mode bit 1024 and op n 128 on pointerdown and click; refused elsewhere" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const h = web_apis_head;
+    try expectLowers(a, &schemam.html, h, "<main><ul onpointerdown|outside={|_| seen = Bool.False}></ul></main>", &.{ "boink_on(\"pointerdown\", 1024, 0)", "n: 128, a: \"pointerdown\"" });
+    try expectLowers(a, &schemam.html, h, "<main><ul onclick|outside|stop={|_| seen = Bool.False}></ul></main>", &.{"boink_on(\"click\", 1088, 0)"});
+    // Blitz copies html: its host (H1) runs it.
+    try expectLowers(a, &schemam.blitz, h, "<main><ul onclick|outside={|_| seen = Bool.False}></ul></main>", &.{"boink_on(\"click\", 1024, 0)"});
+    try expectRefused(a, &schemam.html, h, "<main><input oninput|outside={|v| s = v} /></main>", "MODIFIER", "`oninput|outside`: `|outside` goes only on `onpointerdown` and `onclick`: it watches the presses and clicks of the page outside the element");
+    try expectRefused(a, &schemam.html, h, "<main><boink:window event=\"click\" on|outside={|_| seen = Bool.False} /></main>", "MODIFIER", "`on|outside`: the handler of a subscription takes no `|prevent`, `|stop`, `|capture`, `|lock` or `|outside`.");
+    try expectRefused(a, &schemam.html, h, "<main><b onclick|outsde={|_| seen = Bool.False}>x</b></main>", "MODIFIER", "Unknown modifier `|outsde`: the modifiers of a handler are `|shape`, `|full`, `|prevent`, `|stop`, `|capture`, `|lock` and `|outside`. Did you mean `|outside`?");
+    try expectRefused(a, &schemam.dvui, h, "<window><button onclick|outside={|_| seen = Bool.False}>x</button></window>", "MODIFIER", "`onclick|outside`: the dvui target cannot honor `|outside`: its host sends a press to the widget under the pointer only");
+    try expectRefused(a, &schemam.macos, h, "<vstack><button onclick|outside={|_| seen = Bool.False}>x</button></vstack>", "MODIFIER", "`onclick|outside`: the macos target cannot honor `|outside`: the macOS host sends a press");
+    try expectRefused(a, &schemam.android, h, "<column><button onclick|outside={|_| seen = Bool.False}>x</button></column>", "MODIFIER", "`onclick|outside`: the android target cannot honor `|outside`: a native control gets its own touches only");
+}
+
+test "window path reads (web-apis 3.7): on|data.text lowers to EVENT|PATH with Js.read; refused where no part is read" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const h = web_apis_head;
+    try expectLowers(a, &schemam.html, h, "<main><boink:window event=\"message\" on|data.text={|x| s = x} /></main>", &.{ "Sub(\"window\", \"message|data.text\", ", "match Js.read(boink_ev)", "\nimport core.Js", "<boink:window on|data.text>: " });
+    try expectLowers(a, &schemam.html, h, "<main><boink:window event=\"click\" on|target.id={|x| s = x} /><boink:window event=\"keydown\" on={|k| s = k} /></main>", &.{ "\"click|target.id\"", "Sub(\"window\", \"keydown\", " });
+    // A parameter that the body does not read decodes nothing.
+    try expectLowers(a, &schemam.html, h, "<main><boink:window event=\"message\" on|data={|_| seen = Bool.True} /></main>", &.{"\"message|data\""});
+    try expectRefused(a, &schemam.html, h, "<main><boink:window event=\"message\" on|data..text={|x| s = x} /></main>", "MODIFIER", "`on|data..text`: `|data..text` is no path in the event: write names split by dots");
+    try expectRefused(a, &schemam.html, h, "<main><boink:window event=\"message\" on|data|origin={|x| s = x} /></main>", "MODIFIER", "`on|data|origin`: a handler reads one value, `|data` or `|origin`.");
+    try expectRefused(a, &schemam.blitz, h, "<main><boink:window event=\"message\" on|data.text={|x| s = x} /></main>", "MODIFIER", "`on|data.text`: `|data.text` reads a part of the event, and the blitz target cannot: Blitz runs no JavaScript");
+    try expectRefused(a, &schemam.dvui, h, "<window><boink:window event=\"files\" on|data={|x| s = x} /></window>", "MODIFIER", "`on|data`: `|data` reads a part of the event, and the dvui target gives the handler of `<boink:window>` the event text only.");
+}
+
+test "boink:status and boink:match (web-apis 3.6): Bool subscriptions, the words of each target, a balanced query" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const h = web_apis_head;
+    try expectLowers(a, &schemam.html, h, "<main><boink:status of=\"online\" on={|on| seen = on} /><boink:match query=\"(min-width: 40rem) and (hover: hover)\" on={|on| seen = on} /></main>", &.{ "Sub(\"status\", \"online\", ", "Sub(\"match\", \"(min-width: 40rem) and (hover: hover)\", ", "boink_ev == \"true\"" });
+    try expectLowers(a, &schemam.html, h, "<main><boink:media feature=\"prefers-contrast\" on={|v| s = v} /></main>", &.{"Sub(\"media\", \"prefers-contrast\\nmore\\nless\\ncustom\\nno-preference\", "});
+    try expectLowers(a, &schemam.blitz, h, "<main><boink:status of=\"visible\" on={|on| seen = on} /></main>", &.{"Sub(\"status\", \"visible\", "});
+    try expectLowers(a, &schemam.dvui, h, "<window><boink:status of=\"focused\" on={|on| seen = on} /></window>", &.{"Sub(\"status\", \"focused\", "});
+    try expectRefused(a, &schemam.html, h, "<main><boink:match on={|on| seen = on} /></main>", "SUBSCRIPTION", "`<boink:match>` needs `query=\"...\"`.");
+    try expectRefused(a, &schemam.html, h, "<main><boink:match query=\"(min-width: 40rem\" on={|on| seen = on} /></main>", "SUBSCRIPTION", "`query` of `<boink:match>` is a media query with balanced parentheses");
+    try expectRefused(a, &schemam.html, h, "<main><boink:match query=\" \" on={|on| seen = on} /></main>", "SUBSCRIPTION", "`query` of `<boink:match>` is a media query with balanced parentheses");
+    try expectRefused(a, &schemam.html, h, "<main><boink:status of=\"battery\" on={|on| seen = on} /></main>", "SUBSCRIPTION", "`of` of `<boink:status>` is `online`, `visible` or `focused`, not `battery`.");
+    try expectRefused(a, &schemam.dvui, h, "<window><boink:status of=\"online\" on={|on| seen = on} /></window>", "SUBSCRIPTION", "`of=\"online\"` of `<boink:status>`: a DVUI app has no network state; an `Http` request that fails gives its error. The dvui target takes `focused`.");
+    try expectRefused(a, &schemam.blitz, h, "<main><boink:status of=\"online\" on={|on| seen = on} /></main>", "SUBSCRIPTION", "`of=\"online\"` of `<boink:status>`: a desktop app on Blitz has no network state");
+    try expectRefused(a, &schemam.blitz, h, "<main><boink:media feature=\"pointer\" on={|v| s = v} /></main>", "SUBSCRIPTION", "`feature=\"pointer\"` of `<boink:media>`: the Blitz host reads `prefers-color-scheme` and `prefers-reduced-motion` only.");
+    try expectRefused(a, &schemam.blitz, h, "<main><boink:match query=\"(hover: hover)\" on={|on| seen = on} /></main>", "SUBSCRIPTION", "`<boink:match>`: a media query of any text needs the CSS engine of a browser.");
+    try expectRefused(a, &schemam.dvui, h, "<window><boink:match query=\"(hover: hover)\" on={|on| seen = on} /></window>", "SUBSCRIPTION", "`<boink:match>`: a media query needs the CSS engine of a browser.");
+    try expectRefused(a, &schemam.macos, h, "<vstack><boink:status of=\"focused\" on={|on| seen = on} /></vstack>", "SUBSCRIPTION", "`<boink:status>`: the macOS host does not send the state of the app");
+    try expectRefused(a, &schemam.ios, h, "<column><boink:match query=\"(hover: hover)\" on={|on| seen = on} /></column>", "SUBSCRIPTION", "`<boink:match>`: a media query needs the CSS engine of a browser.");
+}
+
+test "media bind and observers (web-apis 3.1.3, 3.4, 3.6): hole 15, the Media mark, typed events; refusals" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const h = web_apis_head;
+    try expectLowers(a, &schemam.html, h, "<main><video src=\"/a.webm\" bind:paused={paused} bind:time={t} bind:volume={w} bind:muted={seen} bind:rate={w} onloadedmetadata={|i| w = i.duration}></video></main>", &.{
+        "\nimport core.Media",
+        "\nimport core.Bind",
+        "Media.bind_text(boink_flag(paused))",
+        "Media.bind_text(t.to_str())",
+        "{ c: 15, n: 0, a: \"paused\"",
+        "{ c: 15, n: 0, a: \"time\"",
+        "Media.info(boink_ev)",
+        "|t| Bind.value(boink_bound, t)",
+    });
+    try expectLowers(a, &schemam.html, h, "<main><audio bind:time={n}></audio></main>", &.{"Media.bind_text(n.to_str())"});
+    try expectLowers(a, &schemam.html, h, "<main><div onsize={|z| w = z.width} onvisible={|on| seen = on}></div></main>", &.{ "Html.size_data(boink_ev)", "\nimport html.Html" });
+    try expectRefused(a, &schemam.html, h, "<main><div bind:time={t}></div></main>", "BIND", "`bind:time`");
+    try expectRefused(a, &schemam.html, h, "<main><video bind:time={s}></video></main>", "BIND TYPE", "`bind:time` of a `Str` field: the position is a number of seconds. Declare the field `F64`.");
+    try expectRefused(a, &schemam.html, h, "<main><video bind:paused={t}></video></main>", "BIND TYPE", "`bind:paused` of a `F64` field: the element is paused or it plays.");
+    try expectRefused(a, &schemam.blitz, h, "<main><video bind:paused={paused}></video></main>", "BIND", "`bind:paused` on `<audio>` or `<video>`: Blitz draws no audio and no video");
+    try expectRefused(a, &schemam.blitz, h, "<main><div onsize={|z| w = z.width}></div></main>", "UNKNOWN EVENT", "`onsize`: the blitz target has no event `size`: the Blitz host does not watch the size of an element yet.");
+    try expectRefused(a, &schemam.blitz, h, "<main><div onvisible={|on| seen = on}></div></main>", "UNKNOWN EVENT", "`onvisible`: the blitz target has no event `visible`: ");
+    try expectRefused(a, &schemam.dvui, h, "<window><column onsize={|z| w = z.width}></column></window>", "UNKNOWN EVENT", "`onsize`: the dvui target has no event `size`: DVUI lays out each frame");
+    try expectRefused(a, &schemam.android, h, "<column onvisible={|on| seen = on}></column>", "UNKNOWN EVENT", "`onvisible`: the android target has no event `visible`: ");
 }
 
 test "typed attributes (T7): an encoder hole with its import and map entry; the words of a static value" {

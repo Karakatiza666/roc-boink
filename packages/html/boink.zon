@@ -22,10 +22,13 @@
     // EV1: `|capture` (the element takes the pointer: its moves, up and cancel come to it
     // wherever the pointer goes, until up or cancel) and `|lock` (pointer lock: `e.movement`
     // past the screen edge), on `onpointerdown` only (`handler_mods_on`).
-    .handler_mods = .{ "prevent", "stop", "capture", "lock" },
+    // `|outside` (web-apis 3.9): the handler runs when the event's target is not the element and
+    // not in it (a press anywhere else on the page closes a menu), on `onpointerdown` and `onclick`.
+    .handler_mods = .{ "prevent", "stop", "capture", "lock", "outside" },
     .handler_mods_on = .{
         .{ .name = "capture", .on = .{"pointerdown"} },
         .{ .name = "lock", .on = .{"pointerdown"} },
+        .{ .name = "outside", .on = .{ "pointerdown", "click" }, .doc = "it watches the presses and clicks of the page outside the element; other events have no place outside it" },
     },
     // Custom element events (CE1): `<sl-input onsl-change={|v| ...}>` compiles though
     // `sl-change` is not in `events`: the tag or the event name has a hyphen. The runtime
@@ -313,7 +316,8 @@
     // family for the mouse, a pen and a finger; `hover` from `pointerenter`/`pointerleave`,
     // `lock` the edges of a pointer lock), UI Events (focus, composition), CSS Animations and
     // Transitions, Selection and Fullscreen events. The runtime listens to any event type on
-    // the root (capture).
+    // the root (capture). `size` and `visible` (web-apis 3.6) are not DOM events: the runtime's
+    // observers (a ResizeObserver, an IntersectionObserver) send them.
     .events = .{
         "click", "input", "change", "keydown", "keyup", "blur", "focus", "submit", "dblclick",
         "abort", "auxclick", "beforeinput", "beforematch", "beforetoggle", "cancel", "canplay",
@@ -328,7 +332,7 @@
         "compositionstart", "compositionupdate", "compositionend", "animationstart", "animationend",
         "animationiteration", "animationcancel", "transitionrun", "transitionstart",
         "transitionend", "transitioncancel", "selectstart", "selectionchange", "fullscreenchange",
-        "fullscreenerror",
+        "fullscreenerror", "size", "visible",
     },
     // EV1: the event names that a template refuses (UNKNOWN EVENT), each with what replaces
     // it: one event for one meaning. `Html.on` in a plain view keeps any name.
@@ -527,6 +531,38 @@
             .value_type = "Bool",
             .doc = "true when the pointer lock of `onpointerdown|lock` starts, false when it ends (Escape, `ctx.unlock_pointer!()`)",
         },
+        // web-apis 3.6: the observers. The size is the border box in CSS px, "WIDTH HEIGHT".
+        .{
+            .events = .{"size"},
+            .value = "Html.size_data({ev})",
+            .value_type = "Input.Size",
+            .import = "import html.Html",
+            .doc = "the size of the element's border box in CSS px, when it is first laid out and after each change",
+            .fields = .{
+                .{ .name = "width", .ty = "F64", .doc = "CSS px" },
+                .{ .name = "height", .ty = "F64", .doc = "CSS px" },
+            },
+        },
+        .{
+            .events = .{"visible"},
+            .value = "{ev} == \"true\"",
+            .value_type = "Bool",
+            .doc = "true when a part of the element is in the viewport, false when no part is; also at mount",
+        },
+        // web-apis 3.1.3: the length and the picture size of `<audio>` and `<video>`,
+        // "DURATION\tWIDTH\tHEIGHT". `Media.info` holds the mark that gives the site media.js.
+        .{
+            .events = .{"loadedmetadata"},
+            .value = "Media.info({ev})",
+            .value_type = "Media.Info",
+            .import = "import core.Media",
+            .doc = "the media's length in seconds and its picture size (0 for audio)",
+            .fields = .{
+                .{ .name = "duration", .ty = "F64", .doc = "the length in seconds" },
+                .{ .name = "width", .ty = "U32", .doc = "the picture width in px; 0 for audio" },
+                .{ .name = "height", .ty = "U32", .doc = "the picture height in px; 0 for audio" },
+            },
+        },
     },
     // KE1: the named key values of the W3C Recommendation "UI Events KeyboardEvent key Values",
     // 22 April 2025 (https://www.w3.org/TR/2025/REC-uievents-key-20250422/), written by
@@ -646,6 +682,21 @@
         .{ .name = "value", .tag = "select", .when = .{ .attr = "multiple" }, .types = .{.list}, .import = "import core.Bind", .event = "input", .decode = "Bind.options({ev}, {options})", .options = "option", .option_value = "Bind.option_key({options}, {option})", .option_prop = "selected", .option_flag = "boink_flag({value}.contains({option}))", .doc = "two-way, typed: every option whose value the list has; a change gives the chosen ones in option order" },
         .{ .name = "value", .tag = "select", .types = .{.list}, .refuse = "`bind:value` of a `{type}` field on a `<select>` without `multiple`: it picks one option. Bind a field of the option type, or add `multiple`." },
         .{ .name = "value", .tag = "select", .when = .{ .attr = "multiple" }, .types = .{ .str, .value, .number, .bool, .entry }, .refuse = "`bind:value` of a `{type}` field on `<select multiple>`: it picks any number of options. Declare the field `List(t)` of the options' type (`List(Str)` for texts)." },
+        // web-apis 3.1.3, 3.4: playback, one contract for every schema (zig/boink/src/schema.zig
+        // `media_binds`). Hole kind 15 goes to the media add-on (`set(el, name, value)`), not to
+        // an attribute. The element sends the event of the bind's name when its value changes
+        // (play, pause, end, a seek, and about 4 times a second while it plays).
+        // `Media.bind_text` holds the mark that gives the site media.js.
+        .{ .name = "paused", .tags = .{ "audio", "video" }, .hole = 15, .import = "import core.Media", .value = "Media.bind_text(boink_flag({value}))", .event = "paused", .decode = "{ev} == \"true\"", .doc = "two-way: play when false, pause when true; a play that the browser refuses writes true back" },
+        .{ .name = "muted", .tags = .{ "audio", "video" }, .hole = 15, .import = "import core.Media", .value = "Media.bind_text(boink_flag({value}))", .event = "muted", .decode = "{ev} == \"true\"", .doc = "two-way: the sound is off" },
+        .{ .name = "time", .tags = .{ "audio", "video" }, .hole = 15, .import = "import core.Bind\nimport core.Media", .value = "Media.bind_text({value}.to_str())", .event = "time", .decode = "Bind.value({ev}, {value})", .doc = "two-way: the position in seconds; a change of more than 0.5 s seeks" },
+        .{ .name = "volume", .tags = .{ "audio", "video" }, .hole = 15, .import = "import core.Bind\nimport core.Media", .value = "Media.bind_text({value}.to_str())", .event = "volume", .decode = "Bind.value({ev}, {value})", .doc = "two-way: the volume, 0 to 1" },
+        .{ .name = "rate", .tags = .{ "audio", "video" }, .hole = 15, .import = "import core.Bind\nimport core.Media", .value = "Media.bind_text({value}.to_str())", .event = "rate", .decode = "Bind.value({ev}, {value})", .doc = "two-way: the playback speed, 1 is normal" },
+        .{ .name = "paused", .tags = .{ "audio", "video" }, .types = .{ .str, .entry, .number, .value, .list }, .refuse = "`bind:paused` of a `{type}` field: the element is paused or it plays. Declare the field `Bool`." },
+        .{ .name = "muted", .tags = .{ "audio", "video" }, .types = .{ .str, .entry, .number, .value, .list }, .refuse = "`bind:muted` of a `{type}` field: the sound is off or on. Declare the field `Bool`." },
+        .{ .name = "time", .tags = .{ "audio", "video" }, .types = .{ .str, .entry, .bool, .value, .list }, .refuse = "`bind:time` of a `{type}` field: the position is a number of seconds. Declare the field `F64`." },
+        .{ .name = "volume", .tags = .{ "audio", "video" }, .types = .{ .str, .entry, .bool, .value, .list }, .refuse = "`bind:volume` of a `{type}` field: the volume is a number from 0 to 1. Declare the field `F64`." },
+        .{ .name = "rate", .tags = .{ "audio", "video" }, .types = .{ .str, .entry, .bool, .value, .list }, .refuse = "`bind:rate` of a `{type}` field: the speed is a number (1 is normal). Declare the field `F64`." },
     },
     // `bind:` is part of the reactivity system (a hole, a handler, reads and writes): its form
     // is built in, its names are the table above. `class:` and `style:` are `hole` entries:
@@ -809,7 +860,10 @@
     // SVG namespaces: plain attributes, not directives.
     .pass_prefixes = .{ "xlink", "xml", "xmlns" },
     .subs = .{
-        .{ .kind = "window", .order = 3, .arg = "event", .event = .arg, .doc = "a window event: event, on" },
+        // web-apis 3.7: `on|data.text={|t| ...}` reads a part of the event as JSON and decodes it
+        // to the type of the handler's use; the wire's argument is `EVENT|PATH`. The document
+        // events (`visibilitychange`, `selectionchange`, ...) are taken on `document`.
+        .{ .kind = "window", .order = 3, .arg = "event", .event = .arg, .read = "Js.read({ev})", .read_import = "import core.Js", .doc = "a window event: event, on; on|data.text reads a part of the event" },
         .{
             .kind = "media",
             .order = 6,
@@ -819,8 +873,42 @@
             .words = .{
                 .{ .name = "prefers-color-scheme", .values = .{ "dark", "light" } },
                 .{ .name = "prefers-reduced-motion", .values = .{ "reduce", "no-preference" } },
+                .{ .name = "prefers-contrast", .values = .{ "more", "less", "custom", "no-preference" } },
+                .{ .name = "forced-colors", .values = .{ "active", "none" } },
+                .{ .name = "prefers-reduced-transparency", .values = .{ "reduce", "no-preference" } },
+                .{ .name = "pointer", .values = .{ "coarse", "none", "fine" } },
+                .{ .name = "hover", .values = .{ "none", "hover" } },
+                .{ .name = "orientation", .values = .{ "portrait", "landscape" } },
+                .{ .name = "display-mode", .values = .{ "standalone", "fullscreen", "minimal-ui", "browser" } },
             },
-            .doc = "a media feature (prefers-color-scheme, ...): feature, on",
+            .doc = "a media feature (prefers-color-scheme, prefers-contrast, pointer, orientation, ...): feature, on",
+        },
+        // web-apis 3.6: a fact of the page, at mount and on each change: `online`
+        // (`navigator.onLine`), `visible` (`document.visibilityState`), `focused`
+        // (`document.hasFocus()`).
+        .{
+            .kind = "status",
+            .order = 11,
+            .arg = "of",
+            .check = .words,
+            .words = .{
+                .{ .name = "online", .values = .{} },
+                .{ .name = "visible", .values = .{} },
+                .{ .name = "focused", .values = .{} },
+            },
+            .value = "{ev} == \"true\"",
+            .value_type = "Bool",
+            .doc = "a fact of the page (online, visible, focused), at mount and on each change: of, on",
+        },
+        // web-apis 3.6: any media query (`matchMedia`), at mount and on each change.
+        .{
+            .kind = "match",
+            .order = 12,
+            .arg = "query",
+            .check = .media_query,
+            .value = "{ev} == \"true\"",
+            .value_type = "Bool",
+            .doc = "a media query (query=\"(min-width: 40rem)\"), true while it holds: query, on",
         },
         // The keys of the page (`Html.keyboard`) and shortcuts (zig/boink/src/shortcut.zig).
         .{
