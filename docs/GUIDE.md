@@ -675,6 +675,8 @@ All rocconstein URLs of an app must be of one rocconstein release, the one that 
 
 The [rocconstein README](https://github.com/Karakatiza666/rocconstein#readme) describes the packages and their examples.
 
+A turn of a game must change its lists in place. [Change lists in place](https://github.com/Karakatiza666/rocconstein#change-lists-in-place) in that README says how to write such a change and how to find a copy.
+
 ## HTTP
 
 `Http` (`import core.Http`) builds a request as a value and sends it from a task. There is one HTTP API for every platform: web (`fetch`), Blitz, DVUI, macOS and Android. A request is plain data until `send!` runs it, so a test runs it with `Io.scripted` or with a spec stub. Tasks need JSPI in a browser (see Tasks above and the README, "Install").
