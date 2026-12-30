@@ -1245,7 +1245,7 @@ The check is in the pre-pass of gen (`checkMods`), before other checks of the it
 | `platforms` | `platforms/macos` (T12 writes the platform there) |
 | `builder`, `lowering` | `View.node`; `ops` (decision D7) |
 | `closed` | true: 27 `elements`, each with its attributes (`attrs`), and the frame `width`, `height`, `squeeze` on every element |
-| Elements | `vstack`, `hstack`, `form`, `box`, `scroll`, `list` (table), `row`, `text`, `button`, `link`, `meter`, `group-box`, `disclosure`, `text-field`, `text-area`, `search-field`, `combo-box`, `checkbox`, `radio`, `slider`, `stepper`, `switch`, `dropdown`, `segmented`, `image`, `asset-image`, `progress`, `shortcut`, `divider`, `spacer`, `hover`; since M19 `surface` (a drawing surface: `aria-label`, `scene`, `space`, `background`, `pacing`, `trail`, `reset`, `shader-warp`, `shader-composite`, `shader-params`) and `overlay` (`horizontal`, `vertical`, `padding`; its first child is the background, its second the foreground), and `gpu-surface` (`name`; an NSView with a CAMetalLayer, the surface of core `GpuDevice.surface!(name)`). Not in it: `file-button`, `drop-zone` (step M13) |
+| Elements | `vstack`, `hstack`, `form`, `box`, `scroll`, `list` (table), `row`, `text`, `button`, `link`, `meter`, `group-box`, `disclosure`, `tabs`, `tab`, `text-field`, `text-area`, `search-field`, `combo-box`, `checkbox`, `radio`, `slider`, `stepper`, `switch`, `dropdown`, `segmented`, `image`, `asset-image`, `progress`, `shortcut`, `divider`, `spacer`, `hover`; since M19 `surface` (a drawing surface: `aria-label`, `scene`, `space`, `background`, `pacing`, `trail`, `reset`, `shader-warp`, `shader-composite`, `shader-params`) and `overlay` (`horizontal`, `vertical`, `padding`; its first child is the background, its second the foreground), and `gpu-surface` (`name`; an NSView with a CAMetalLayer, the surface of core `GpuDevice.surface!(name)`). Not in it: `file-button`, `drop-zone` (step M13) |
 | `live_value` (kind 12) | `value` of `text-field`, `text-area`, `search-field`, `combo-box`, `slider`, `stepper`, `dropdown`, `segmented` |
 | Flags | none: `checked` and `enabled` are the words `true` and `false` of the upstream grammar (typed, `if (e) "true" else "false"`) |
 | `events` | `click`, `input`, `change`, `submit`, `select`, `hover` (text `enter` or `leave`), `key` (21.2), `shader` (M19: a surface's shader status, read by `Mac.shader_status`) |
@@ -1260,6 +1260,7 @@ The check is in the pre-pass of gen (`checkMods`), before other checks of the it
 | `search-field`, `combo-box` | `search-field` is an `NSSearchField`; Return sends its own `submit`, not its form's. `combo-box` is an `NSComboBox` with `completes` and `choices` (`Mac.choices_word`); a pick sends `input` then `change`. Both bind `value` (`platforms/macos/host/Fields.swift`) |
 | `link`, `meter`, `spinner` | `link` is a borderless `NSButton`; an `href` from `/` is a router push after its `click`, another one opens with the system. `meter` is an `NSLevelIndicator` with html's `min`, `max`, `value`, `low`, `high`, `optimum` (`F64` on `meter`, tag entries), `kind` (`Mac.meter_kind_word`) and `editable` (`change`). `progress spinner` is the spinning style (`platforms/macos/host/Groups.swift`). Golden `tests/boink/target_macos_controls` |
 | `group-box`, `disclosure` | `group-box` is an `NSBox` with a `title` and `padding` around one child. `disclosure` is a disclosure `NSButton` with its `title` and one child, hidden (and mounted) while closed; a click sends `toggle`, and `bind:open` binds a `Bool` (`platforms/macos/host/Groups.swift`) |
+| `tabs`, `tab` | `tabs` is an `NSTabView`; `value` is the selected title (`change`, `bind:value`). A `tab` has a `title` and one child. The `nest` rules (section 30) keep `tab` a child of `tabs` and `tabs` to `tab` children (`platforms/macos/host/Groups.swift`). Golden `tests/boink/err_target_tab_parent_macos` |
 | Drawing (M19) | `scene` is `Mac.scene_word` of a `List(Mac.Mark)` (upstream's marks, one a line), `space` `Mac.space_word`, `pacing` `Mac.pacing_word`, `trail` `Mac.trail_word`, `background` `Mac.color_word`, `reset` `U64`, `shader-params` `Mac.params_word` of `List((Str, Mac.Number))`; `shader-warp` and `shader-composite` are text (upstream's one `shader` prop is three attributes here). Golden `tests/boink/target_macos_surface` |
 
 Not typed: `value` (a live value, or the text of a `progress` value), `title`, `placeholder`, `symbol`, `asset`, `aria-label`: text.
@@ -1670,7 +1671,7 @@ A frontend refuses an included kind with an entry of its own in `subs` that has 
 
 ## 30. Nesting rules: schema field `nest`
 
-A platform can say where its elements go. A template that breaks a rule is the boink error NESTING at the tag. The language server shows the same message. No shipped schema has rules yet.
+A platform can say where its elements go. A template that breaks a rule is the boink error NESTING at the tag. The language server shows the same message. The macOS schema has two: `tab` is a child of `tabs`, and `tabs` holds only `tab`.
 
 ```zig
 .nest = .{

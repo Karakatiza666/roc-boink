@@ -57,6 +57,7 @@
 - macOS: `<search-field>` and `<combo-box>`.
 - macOS: `<link>` (a route or a URL), `<meter>` and `<progress spinner>`.
 - macOS: `<group-box>` and `<disclosure>` (`bind:open`).
+- macOS: `<tabs>` and `<tab>` (`bind:value`).
 
 ### Fixed
 

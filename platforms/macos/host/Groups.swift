@@ -1,5 +1,5 @@
 // The elements that show a value or hold other views: `ui-link`, `ui-meter`, the spinner of
-// `ui-progress`, `ui-group-box` and `ui-disclosure`.
+// `ui-progress`, `ui-group-box`, `ui-disclosure`, `ui-tabs` and `ui-tab`.
 
 import AppKit
 
@@ -108,7 +108,82 @@ final class DisclosureView: NSView {
     }
 }
 
-extension Host {
+/// The page of a `<tab>`: one child inside a margin, the view of an NSTabViewItem.
+final class TabPage: Surface {
+    override init() {
+        super.init()
+        radius = 0
+        insets = [8, 8, 8, 8]
+    }
+
+    required init?(coder: NSCoder) { fatal("TabPage is not archived") }
+}
+
+/// A `<tabs>`: an NSTabView with one item for each `<tab>` child.
+final class TabsView: NSTabView {
+    /// True while the host selects an item, so the delegate hears only the user.
+    private(set) var isSelecting = false
+
+    /// Make the items those of `pages`, in order, and select the one titled `value`. With no
+    /// item of that title, the selection stays.
+    func show(_ pages: [(title: String, view: NSView)], selected value: String?) {
+        isSelecting = true
+        defer { isSelecting = false }
+        if tabViewItems.map({ $0.view }) != pages.map({ $0.view as NSView? }) {
+            let shown = selectedTabViewItem?.view
+            for item in tabViewItems { removeTabViewItem(item) }
+            for page in pages {
+                let item = NSTabViewItem(identifier: nil)
+                item.view = page.view
+                addTabViewItem(item)
+            }
+            if let item = tabViewItems.first(where: { $0.view === shown }) { selectTabViewItem(item) }
+        }
+        for (item, page) in zip(tabViewItems, pages) { item.label = page.title }
+        select(value)
+    }
+
+    func select(_ value: String?) {
+        guard let value, let item = tabViewItems.first(where: { $0.label == value }), item !== selectedTabViewItem else { return }
+        isSelecting = true
+        defer { isSelecting = false }
+        selectTabViewItem(item)
+    }
+}
+
+extension Host: NSTabViewDelegate {
+    func makeTabs() -> NSView {
+        let tabs = TabsView()
+        tabs.tabViewType = .topTabsBezelBorder
+        tabs.delegate = self
+        return tabs
+    }
+
+    func tabView(_ tabView: NSTabView, didSelect item: NSTabViewItem?) {
+        guard let tabs = tabView as? TabsView, !tabs.isSelecting, let item, let n = byView[ObjectIdentifier(tabs)] else { return }
+        let title = item.label
+        // With a `value`, keep showing the engine's tab until it answers.
+        tabs.select(n.attrs["value"])
+        dispatch("change", at: n, text: title)
+    }
+
+    /// An NSTabView does not size itself to its pages: it is at least as large as the largest
+    /// page, plus its bezel and its row of tabs.
+    func fitTabs(_ tabs: TabsView, _ n: Node) {
+        var width = 0.0
+        var height = 0.0
+        for kid in n.children {
+            guard let page = shownView(kid) as? TabPage, let child = page.child else { continue }
+            let size = child.fittingSize
+            width = max(width, Double(size.width) + page.insets[1] + page.insets[3])
+            height = max(height, Double(size.height) + page.insets[0] + page.insets[2])
+        }
+        let chromeWidth = 20.0
+        let chromeHeight = 40.0
+        setSize(tabs, "width-pages-least", CGFloat(width + chromeWidth))
+        setSize(tabs, "height-pages-least", CGFloat(height + chromeHeight))
+    }
+
     func makeDisclosure(_ n: Node) -> NSView {
         let view = DisclosureView()
         view.button.target = self
@@ -205,6 +280,13 @@ extension Host {
     /// The attributes of these elements that `applyAttr` does not handle. False: not one of them.
     func applyGroupAttr(_ n: Node, _ name: String, _ value: String?) -> Bool {
         switch (n.view, name) {
+        case (let tabs as TabsView, "value"):
+            tabs.select(value)
+        case (let tabs as TabsView, "aria-label"):
+            tabs.setAccessibilityLabel(Host.accessibleName(value))
+        // The title of a page is its item's label (`refresh` of the tabs).
+        case (is TabPage, "title"):
+            if let parent = n.parent { markChildren(parent) }
         case (let box as GroupBox, "title"):
             box.title = value ?? ""
         case (let box as GroupBox, "padding"):

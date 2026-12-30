@@ -29,7 +29,7 @@ The root is one element, usually a stack. There is no `<window>` element, becaus
 
 | Group | Elements |
 |---|---|
-| Layout | `vstack`, `hstack`, `form`, `box`, `group-box`, `disclosure`, `scroll`, `divider`, `spacer`, `overlay` |
+| Layout | `vstack`, `hstack`, `form`, `box`, `group-box`, `disclosure`, `tabs`, `tab`, `scroll`, `divider`, `spacer`, `overlay` |
 | Lists | `list`, `row` |
 | Text and pictures | `text`, `image` (an SF Symbol), `asset-image` |
 | Controls | `button`, `link`, `text-field`, `text-area`, `search-field`, `combo-box`, `checkbox`, `radio`, `switch`, `stepper`, `slider`, `dropdown`, `segmented`, `meter`, `progress` |
@@ -129,12 +129,24 @@ A `meter` takes the numbers of the web `meter` (`F64`). `optimum` decides which 
 
 Each holds one element. A `group-box` draws a box with a title. A `disclosure` shows its title beside a triangle, and its content while it is open. The content stays mounted while it is closed. A click on the triangle sends `toggle` with a `Bool` (`ontoggle={|open| ...}`).
 
+### Tabs
+
+```boink
+<tabs bind:value={page}>
+	<tab title="General"><vstack>...</vstack></tab>
+	<tab title="Advanced"><vstack>...</vstack></tab>
+</tabs>
+```
+
+`value` is the title of the selected tab, and `change` sends the title that the user picks. Each `tab` holds one element, and a `tab` is only a child of `tabs`. Every page stays mounted. For a page that costs much, put its content in `{#if page == "Advanced"}`.
+
 ## Binds
 
 | Bind | Elements | Type of the field |
 |---|---|---|
 | `bind:value` | `text-field`, `text-area`, `search-field`, `combo-box` | `Str` |
 | `bind:value` | `slider`, `stepper` | A number type |
+| `bind:value` | `tabs` | `Str`, the title of the tab |
 | `bind:value` | `dropdown`, `segmented` | `Str`, the title. With `values={list}` beside `choices`, another type |
 | `bind:checked` | `checkbox`, `switch` | `Bool` |
 | `bind:open` | `disclosure` | `Bool` |

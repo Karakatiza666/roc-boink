@@ -70,7 +70,9 @@ extension StepRun {
         case "combobox": return ["dropdown", "combo-box"]
         case "listbox": return ["dropdown"]
         case "searchbox": return ["search-field"]
-        case "radiogroup", "tablist": return ["segmented"]
+        case "radiogroup": return ["segmented"]
+        case "tablist": return ["segmented", "tabs"]
+        case "tab": return ["tab"]
         case "progressbar": return ["progress"]
         case "link": return ["link"]
         case "meter": return ["meter"]
@@ -227,9 +229,11 @@ extension StepRun {
         for kid in n.children { specAll(kid, l, &found) }
     }
 
-    /// Whether what `n` holds is out of sight, so no locator finds it: a closed disclosure.
+    /// Whether what `n` holds is out of sight, so no locator finds it: a closed disclosure, a page of `<tabs>`
+    /// that is not selected.
     func hidesChildren(_ n: Node) -> Bool {
-        (n.view as? DisclosureView)?.isOpen == false
+        if let tabs = n.parent?.view as? TabsView, StepRun.tag(n) == "tab" { return tabs.selectedTabViewItem?.view !== n.view }
+        return (n.view as? DisclosureView)?.isOpen == false
     }
 
     /// The one element of the locator (with `@N`, the Nth).

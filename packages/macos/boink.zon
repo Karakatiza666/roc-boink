@@ -76,6 +76,8 @@
         .{ .name = "progress", .attrs = .{ "max", "value", "indeterminate", "spinner", "size", "aria-label" }, .doc = "an NSProgressIndicator bar; `spinner` (no value): a spinning ring, determinate with a `value`" },
         .{ .name = "group-box", .attrs = .{ "title", "padding" }, .doc = "an NSBox with a title around one child" },
         .{ .name = "disclosure", .attrs = .{ "title", "open" }, .doc = "a disclosure triangle with its title, then its one child, shown while open; sends toggle" },
+        .{ .name = "tabs", .attrs = .{ "value", "aria-label" }, .doc = "an NSTabView; `value` is the title of the selected tab, else the first tab shows; sends change" },
+        .{ .name = "tab", .attrs = .{"title"}, .doc = "one page of `<tabs>`: its title and one child" },
         .{ .name = "link", .attrs = .{ "href", "enabled", "aria-label" }, .doc = "a borderless NSButton that reads as a link, titled by its text; an `href` from `/` pushes a route, another one opens with the system; sends click" },
         .{ .name = "meter", .attrs = .{ "min", "max", "value", "low", "high", "optimum", "kind", "editable", "aria-label" }, .doc = "an NSLevelIndicator; `editable` (`Rating` only) sends change" },
         .{ .name = "shortcut", .attrs = .{"keys"}, .doc = "window shortcuts (C4): keys, onkey; no view" },
@@ -96,6 +98,12 @@
         .{ .name = "file-button", .attrs = .{ "enabled", "icon", "size", "multiple", "types", "aria-label" }, .doc = "an NSButton titled by its text that opens an NSOpenPanel; sends files" },
         .{ .name = "drop-zone", .attrs = .{ "padding", "types" }, .doc = "a dashed outline around one child that takes dropped files; sends files" },
     },
+    // A `<tab>` is a page of a `<tabs>`, and `<tabs>` holds only pages (NSTabView has no other
+    // child).
+    .nest = .{
+        .{ .tag = "tab", .parents = .{"tabs"}, .doc = "A tab is a page of a `<tabs>`." },
+        .{ .tag = "tabs", .kids = .{"tab"}, .doc = "Each child of a `<tabs>` is a `<tab>`." },
+    },
     // The frame: every element (upstream `frame_attrs`).
     .attributes = .{ "width", "height", "squeeze", "id", "tooltip" },
     // Hole kinds of a plain attribute with an expression: any attribute 11, a live value 12.
@@ -112,6 +120,7 @@
         .{ .tag = "stepper", .attr = "value" },
         .{ .tag = "dropdown", .attr = "value" },
         .{ .tag = "segmented", .attr = "value" },
+        .{ .tag = "tabs", .attr = "value" },
     },
     // `on<event>`: the events that the host sends (upstream docs/architecture.adoc, "the
     // host"); `key` is the shortcut event of C4.
@@ -276,6 +285,7 @@
         .{ .name = "value", .tag = "text-area", .hole = 12, .event = "input", .doc = "two-way: the text and an input handler" },
         .{ .name = "value", .tag = "search-field", .hole = 12, .event = "input", .doc = "two-way: the text and an input handler" },
         .{ .name = "value", .tag = "combo-box", .hole = 12, .event = "input", .doc = "two-way: the text (typed or picked) and an input handler" },
+        .{ .name = "value", .tag = "tabs", .hole = 12, .event = "change", .doc = "two-way: the selected title and a change handler" },
         // FM11 (docs/BOINK_SCHEMA.md 28): the slider binds a number of any type (`Bind.value`
         // keeps the old value on a text the type cannot read, so the old reset to 0 is gone); a
         // dropdown or segmented control binds its title (`Str`), or, with `values={list}` beside

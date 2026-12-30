@@ -268,6 +268,10 @@ extension Host {
             view = Picture()  // Assets.swift
         case "ui-progress":
             view = makeProgress(n)  // Groups.swift
+        case "ui-tabs":
+            view = makeTabs()
+        case "ui-tab":
+            view = TabPage()
         case "ui-group-box":
             view = GroupBox()
         case "ui-disclosure":
@@ -1040,6 +1044,7 @@ extension Host {
         for child in n.children where child.name != nil {
             if layoutPass(child, &unsettled) { any = true }
         }
+        if let tabs = n.view as? TabsView { fitTabs(tabs, n) }
         if let stack = n.view as? NSStackView, (n.attrs["distribution"] ?? "gravity") == "gravity" {
             // A child that fills along the stack (a spacer, or a `fill`
             // width in a horizontal stack, height in a vertical one) takes
@@ -1069,6 +1074,12 @@ extension Host {
         case let overlay as Overlay:
             let kids = owner.children.filter { $0.name != nil }
             overlay.hold(kids.first.flatMap(shownView), kids.dropFirst().first.flatMap(shownView))
+        case let tabs as TabsView:
+            let pages = owner.children.compactMap { kid -> (title: String, view: NSView)? in
+                guard kid.name == "ui-tab", let view = shownView(kid) else { return nil }
+                return (kid.attrs["title"] ?? "", view)
+            }
+            tabs.show(pages, selected: owner.attrs["value"])
         case let box as GroupBox:
             box.hold(owner.children.first { $0.name != nil }.flatMap(shownView))
         case let disclosure as DisclosureView:

@@ -2507,9 +2507,26 @@ fn isTitled(name: []const u8) bool {
     return false;
 }
 
-/// Whether what `n` holds is out of sight, so no locator finds it: a closed disclosure.
-fn hidesKids(n: *const Node) bool {
+/// Whether what `h` holds is out of sight, so no locator finds it: a closed disclosure, a page of
+/// `<tabs>` that is not selected.
+fn hidesKids(s: *Sink, h: u32) bool {
+    const n = s.node(h);
+    if (std.mem.eql(u8, n.name, "tab")) return selectedTab(s, n.parent) != h;
     return std.mem.eql(u8, n.name, "disclosure") and !std.mem.eql(u8, Sink.attrOf(n, "open") orelse "false", "true");
+}
+
+/// The tab of `tabs` that shows: the first whose title is the `value`, else the first one.
+fn selectedTab(s: *Sink, tabs: u32) u32 {
+    const value = Sink.attrOf(s.node(tabs), "value");
+    var first: u32 = NONE;
+    for (s.node(tabs).kids.items) |k| {
+        const kid = s.node(k);
+        if (!std.mem.eql(u8, kid.name, "tab")) continue;
+        if (first == NONE) first = k;
+        const title = Sink.attrOf(kid, "title") orelse "";
+        if (value) |v| if (std.mem.eql(u8, title, v)) return k;
+    }
+    return first;
 }
 
 /// The opposite of a disclosure's `open`: what a click on its triangle sends.
@@ -3262,7 +3279,9 @@ fn roleTags(role: []const u8) ?[]const []const u8 {
     if (eq(u8, role, "combobox")) return &.{ "dropdown", "combo-box" };
     if (eq(u8, role, "listbox")) return &.{"dropdown"};
     if (eq(u8, role, "searchbox")) return &.{"search-field"};
-    if (eq(u8, role, "radiogroup") or eq(u8, role, "tablist")) return &.{"segmented"};
+    if (eq(u8, role, "radiogroup")) return &.{"segmented"};
+    if (eq(u8, role, "tablist")) return &.{ "segmented", "tabs" };
+    if (eq(u8, role, "tab")) return &.{"tab"};
     if (eq(u8, role, "progressbar")) return &.{"progress"};
     if (eq(u8, role, "link")) return &.{"link"};
     if (eq(u8, role, "meter")) return &.{"meter"};
@@ -3325,7 +3344,7 @@ fn specMatch(s: *Sink, h: u32, l: Loc) bool {
 
 fn specAll(s: *Sink, h: u32, l: Loc, out: *std.ArrayList(u32)) void {
     if (specMatch(s, h, l)) out.append(gpa, h) catch oom();
-    if (hidesKids(s.node(h))) return;
+    if (hidesKids(s, h)) return;
     for (s.node(h).kids.items) |k| specAll(s, k, l, out);
 }
 
