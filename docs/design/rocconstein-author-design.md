@@ -718,7 +718,7 @@ IDE (Boink DVUI app)                              child processes
   code editor | assets | problems  <-- items, errors --
   world panel, edit mode: `Solid` draws the evaluated items
   later: start and stop            -->              `boink dev`: the game in its own window
-  later: world panel, play mode    <-- frames, -- input -->  the game, with no window
+  after that: world panel, play    <-- frames, -- input -->  the game, with no window
 ```
 
 - The model holds the documents, the selection and the layout. All panels are views of one document, so there is no synchronization between text and tree.
@@ -731,7 +731,7 @@ A DVUI canvas with a `gpu` name can show anything that the IDE's own process dra
 | Mode | What it shows | How | Needs |
 |---|---|---|---|
 | Edit (version 1) | The evaluated level or rig: poses, shapes, looks, selection, handles | An evaluation program prints the rows of the level as bytes, with the codec that Roc derives and the package `save` uses. The IDE checks them with `Level.of_rows` and draws them with `Stage`, `Models` and `Gizmo`. A click becomes a ray with `Camera.unproject`. `phys-cpu` in the IDE can also let the bodies fall | `rocl eval` prints the rows. The kind of the game needs a codec: `encoder_for : _` and `parser_for : _` |
-| Play (later) | The running game with its rules, shaders and input | The game runs as a child with no window and draws into a texture (`target: Image(..)` in its `Stage.Config`), then sends frames. The IDE puts each frame into the canvas and sends keys and pointer back | Host work (P5). A headless DVUI tool already runs the GPU kinds, the frame loop and a read-back of the picture |
+| Play (later) | The running game with its rules, shaders and input | The game runs as a child with no window. Its host sends each picture of the window, with the text and the buttons over the game, so the code of the game does not change. The IDE puts each frame into the canvas and sends keys and pointer back | Host work (P5), and a DVUI view for the game. All example games have a web page as their view |
 
 As built, edit mode works so:
 
@@ -743,7 +743,19 @@ As built, edit mode works so:
 
 Edit mode does not run the game's own render code. It shows engine items with engine looks. A custom shader shows in the asset preview and in the window of the game.
 
-Play mode copies each frame from the GPU to memory and back. 1280 x 720 pixels of 4 bytes are 3.7 MB, or 221 MB/s at 60 frames per second. That should be acceptable through shared memory, with one or two frames of delay. Neither the speed nor the delay was measured, so milestone M5 starts with a spike. If this is too slow, play mode waits for GPU textures shared between processes. Those need separate code for Vulkan, Metal and Direct3D, and `wgpu-native` gives no access to the native handles.
+Play mode copies each frame from the GPU to shared memory and back. A prototype played `cove` in the world panel, on a laptop with an AMD Radeon 890M, at 60 frames per second. Its refresh of 60 Hz was a timer, because no display was used.
+
+| 1920 x 1080, median | Through shared memory | As a texture shared by both processes |
+|---|---|---|
+| Extra time in the game | 1.2 ms | 0 |
+| Extra time in the IDE | 0.5 ms for the upload | 0 |
+| Delay against a window of its own | 0 or 1 refresh | 0 or 1 refresh |
+
+- The extra refresh comes from the order of the two frames, not from the copy. If the IDE starts its frame before the frame of the game is there, the panel shows that frame one refresh later. If the IDE waits up to 9 ms for it, there is no extra refresh.
+- The IDE draws its whole window for each frame of the game, which takes about 16 % of a processor core.
+- A shared texture saves less than 2 ms. It needs new functions in `wgpu-native` for Vulkan and Direct3D, because it gives native handles only on Metal. So play mode uses shared memory.
+
+The next step is a command of the IDE that starts and stops `boink dev`, before play mode. A game in its own window has no extra delay. On the web, that window also shows a changed value of a level with no build. Play mode needs a build for the desktop, where each change is a build.
 
 ### 6.3 The code editor
 
@@ -785,7 +797,7 @@ Version 1 needs no new platform work for this panel.
 | P2 | `code_editor`: styled ranges, line marks, gutter, caret and selection, edits as ranges | Editor | Large |
 | P3 | BR4, the evaluation command | World in edit mode | Done: `rocl eval` |
 | P4 | `Process`: read a number of bytes. It reads whole lines today | Evaluated data in binary, language server | Small |
-| P5 | A headless game that keeps running, sends frames through shared memory, and takes input and a new size. A canvas that shows such frames | World in play mode | Large. After version 1 |
+| P5 | A headless game that keeps running, sends the picture of its window through shared memory, and takes input and a new size. A canvas that shows such frames and waits a short time for the next one | World in play mode | Large. After the command that starts and stops `boink dev` |
 
 Version 1 uses fixed `split` and `tabs`. DVUI has a docking widget that Boink does not offer yet. `tree_view` has no drag and drop, so moving an item in the outline comes later.
 
@@ -849,7 +861,7 @@ A Roc plugin in the roc-boink repository claims `.rocl`. It holds the package `r
 | M2 | Tools `check`, `tree`, `diff`, `fmt`. Lines `state` and `&path` | A model makes ten scripted edits to the arena, and `diff` finds each wrong owner |
 | M3 | Platform: P1, then P2 | A file of 50 KB is edited with colors and error marks |
 | M4 | IDE version 1: code editor, world panel in edit mode with selection and a move handle, asset preview, outline, problems, one undo history. The game plays in its own window | An edit in the text moves the item in the world panel. A drag of the item changes its numbers in the file and no other byte. A broken file keeps the outline and the last good world. An image, a model, a material and a prefab show in the preview |
-| M5 | After version 1: play mode in the world panel. First a spike that sends frames of a headless game to a canvas, then P5 | The spike gives the delay and the copy time per frame. `prophunt3d` is played inside the IDE. A crash of the game leaves the IDE open |
+| M5 | After version 1: play mode in the world panel. The spike is done (6.2). First a command that starts and stops `boink dev`, then P5 | `prophunt3d` is played inside the IDE. A crash of the game leaves the IDE open |
 | M6 | Rig types and the pose pass with no allocation in the frame | Done: `examples/crane` of rocconstein |
 | M7 | Inspector, more handles. Hot reload step 2 | The inspector, the handles to turn and to move on the ground, and step 2 on the web are done: a field changes one number in the file and no other byte, and a moved wall shows in the running game with no build. Step 2 on the desktop and step 2a are open |
 | M8 | Sound buses, materials, tracks. Then importers | One example uses each. Buses: done, but no game has its own yet |
@@ -863,7 +875,7 @@ A Roc plugin in the roc-boink repository claims `.rocl`. It holds the package `r
 | A long line for a part with a joint, a shape and limits | Records over several lines. If it stays bad, move the properties to owned leaf items |
 | Roc changes its syntax or claims `let` or `&` | The marks are read by one package. Files can be migrated by a tool |
 | Evaluation in the compiler gets slow for large levels | `roc check` of a level with 1,000 things takes 0.37 s, with 4,000 things 0.89 s (nightly 12-16). Split larger levels into files |
-| Play mode is slow or late, because each frame goes through memory | The spike in M5. The game keeps its own window |
+| Play mode is slow or late, because each frame goes through memory | Measured in 6.2: the copy takes less than 2 ms. The game keeps its own window |
 | The code editor grows into a project of its own | P2 is the whole list for version 1. No completion, folding or several carets |
 | Lens closures cost time or allocate in the frame | They do not allocate. For 1,000 moving parts the rig takes 0.2 ms of a step, and a whole step with their bodies takes 1.2 ms on x64 and 1.6 ms on wasm32 |
 | `Do` has no parallel steps | The cursor has room for 4 lanes. Design them when a game needs them |
