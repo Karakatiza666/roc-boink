@@ -20,7 +20,9 @@ RoccoLand :: [].{
 	## page wakes no task, so `Kit.out` reads `asks`.
 	State : { asks : Bool, answers : List(RoccoLand.Answer), open : List(RoccoLand.OpenFile), wants : List(RoccoLand.Wanted), closing : List(Asset.File), uses : U64 }
 
-	## `opener`: the stamp of the cell whose task opens the file. `used`: the number of its last use.
+	## `opener`: the stamp of the cell whose task opens the file. It names this entry, because a file that
+	## fails to open can have a new entry before each task that waits for the old one has looked.
+	## `used`: the number of its last use.
 	OpenFile : { path : Str, opener : U64, file : [Opening, Open(Asset.File)], users : U32, used : U64 }
 
 	Wanted : { place : Land.Place, slot : U32, stamp : U64 }
@@ -128,9 +130,24 @@ by_file = |wants|
 		Err(_) => []
 	}
 
-# The files to keep, and the least used of the others.
+# The files to keep, and those to close: the damaged ones, and the least used of the others. A damaged
+# file is closed before the next try, because the open files of one path share their bytes.
 without_old : List(RoccoLand.OpenFile) -> (List(RoccoLand.OpenFile), List(Asset.File))
-without_old = |open| {
+without_old = |all| {
+	is_damaged = |f| f.path == "" and f.users == 0
+	damaged = all.keep_if(is_damaged).fold(
+		[],
+		|files, f| match f.file {
+			Open(file) => files.append(file)
+			Opening => files
+		},
+	)
+	(kept, old) = without_oldest(all.drop_if(is_damaged))
+	(kept, damaged.concat(old))
+}
+
+without_oldest : List(RoccoLand.OpenFile) -> (List(RoccoLand.OpenFile), List(Asset.File))
+without_oldest = |open| {
 	unused = open.keep_if(|f| f.users == 0)
 	if unused.len() <= most_unused {
 		return (open, [])
@@ -144,7 +161,7 @@ without_old = |open| {
 	)
 	match oldest {
 		Ok({ file: Open(file), used, .. }) => {
-			(kept, closing) = without_old(open.drop_if(|f| f.used == used))
+			(kept, closing) = without_oldest(open.drop_if(|f| f.used == used))
 			(kept, closing.append(file))
 		}
 		_ => (open, [])
@@ -156,18 +173,18 @@ load_group! : Io(s), RoccoLand.Desk(s), List(RoccoLand.Wanted) => Try({}, [Cance
 load_group! = |io, desk, group| {
 	{ place: { path, .. }, stamp, .. } = group.first() ?? crash "RoccoLand: a group has a cell"
 	match shared_file!(io, desk, path, stamp)? {
-		Ok(file) => {
+		Ok({ file, opener }) => {
 			for { place: { at, len, size, .. }, slot, stamp: own } in group {
 				match Asset.bytes!(io, { file, at, len, size, codec: Packed }) {
 					Ok(bytes) => io.write!(|s| (desk.edit)(s, |cells, state| (cells, { ..state, answers: state.answers.append({ stamp: own, slot, bytes }) })))
 					Err(_) => {
-						# The file can be damaged on its way. The next try gets it again.
-						io.write!(|s| changed(s, desk, path, |f| { ..f, path: "" }))
+						# The file can be damaged on its way. The next try opens it again.
+						io.write!(|s| changed(s, desk, opener, |f| { ..f, path: "" }))
 						failed!(io, desk, own)
 					}
 				}
 			}
-			io.write!(|s| released(s, desk, file))
+			io.write!(|s| released(s, desk, opener))
 		}
 		Err(NoFile) =>
 			for { stamp: own, .. } in group {
@@ -181,25 +198,26 @@ failed! : Io(s), RoccoLand.Desk(s), U64 => {}
 failed! = |io, desk, stamp| io.write!(|s| (desk.edit)(s, |cells, state| (cells.failed(stamp, Retry), state)))
 
 # The file, which one task opens for all that want it at the same time.
-shared_file! : Io(s), RoccoLand.Desk(s), Str, U64 => Try(Try(Asset.File, [NoFile]), [Canceled])
+shared_file! : Io(s), RoccoLand.Desk(s), Str, U64 => Try(Try({ file : Asset.File, opener : U64 }, [NoFile]), [Canceled])
 shared_file! = |io, desk, path, stamp| {
 	io.write!(|s| wanted(s, desk, path, stamp))
-	if io.read!(|s| (desk.state)(s).open.any(|f| f.path == path and f.opener == stamp)) {
+	opener = io.read!(|s| (desk.state)(s).open.find_first(|f| f.path == path).map_ok(|f| f.opener) ?? 0)
+	if opener == stamp {
 		match Asset.open!(io, path) {
 			Ok(file) => {
-				io.write!(|s| changed(s, desk, path, |f| { ..f, file: Open(file) }))
-				Ok(Ok(file))
+				io.write!(|s| changed(s, desk, opener, |f| { ..f, file: Open(file) }))
+				Ok(Ok({ file, opener }))
 			}
 			Err(_) => {
-				io.write!(|s| with_open(s, desk, |open| open.drop_if(|f| f.path == path)))
+				io.write!(|s| with_open(s, desk, |open| open.drop_if(|f| f.opener == opener)))
 				Ok(Err(NoFile))
 			}
 		}
 	} else {
 		io.when!(
 			|s|
-				match (desk.state)(s).open.find_first(|f| f.path == path) {
-					Ok({ file: Open(file), .. }) => Ok(Ok(file))
+				match (desk.state)(s).open.find_first(|f| f.opener == opener) {
+					Ok({ file: Open(file), .. }) => Ok(Ok({ file, opener }))
 					Ok(_) => Err(Wait)
 					Err(_) => Ok(Err(NoFile))
 				},
@@ -223,25 +241,18 @@ wanted = |s, desk, path, stamp|
 			},
 	)
 
-changed : s, RoccoLand.Desk(s), Str, (RoccoLand.OpenFile -> RoccoLand.OpenFile) -> s
-changed = |s, desk, path, f| with_open(s, desk, |open| open.map(|o| if (o.path == path) f(o) else o))
+changed : s, RoccoLand.Desk(s), U64, (RoccoLand.OpenFile -> RoccoLand.OpenFile) -> s
+changed = |s, desk, opener, f| with_open(s, desk, |open| open.map(|o| if (o.opener == opener) f(o) else o))
 
-released : s, RoccoLand.Desk(s), Asset.File -> s
-released = |s, desk, file|
+released : s, RoccoLand.Desk(s), U64 -> s
+released = |s, desk, opener|
 	(desk.edit)(
 		s,
 		|cells, state| {
 			uses = state.uses + 1
-			(cells, { ..state, uses, open: state.open.map(|f| if (is_open(f, file)) { ..f, users: f.users - 1, used: uses } else f) })
+			(cells, { ..state, uses, open: state.open.map(|f| if (f.opener == opener) { ..f, users: f.users - 1, used: uses } else f) })
 		},
 	)
-
-is_open : RoccoLand.OpenFile, Asset.File -> Bool
-is_open = |{ file, .. }, wanted_file|
-	match file {
-		Open({ id, .. }) => id == wanted_file.id
-		Opening => False
-	}
 
 # `without_old` closes the files with the oldest use, and never one that a task has.
 expect {
@@ -250,6 +261,14 @@ expect {
 	files = List.repeat({}, most_unused + 3).map_with_index(|_, i| open(i, if (i == most_unused + 2) 1 else 0))
 	(kept, closing) = without_old(files)
 	closing.map(|f| f.id) == [most_unused, most_unused + 1] and kept.len() == most_unused + 1 and without_old(kept).1.is_empty()
+}
+
+# A damaged file is closed as soon as no task has it.
+expect {
+	open : U64, Str, U32 -> RoccoLand.OpenFile
+	open = |id, path, users| { path, opener: id, file: Open({ id, len: 1 }), users, used: id }
+	(kept, closing) = without_old([open(1, "", 0), open(2, "", 1), open(3, "a", 0)])
+	kept.map(|f| f.opener) == [2, 3] and closing.map(|f| f.id) == [1]
 }
 
 # Cells of the same file are in one group.
@@ -272,6 +291,21 @@ expect {
 			loading = many.fold(cells.look({ x: 16, y: 0, z: 16 }, zone, 0), |c, _| c.next().0)
 			late = many.map_with_index(|_, i| i + 1).fold(loading, |c, stamp| c.failed(stamp, Retry))
 			[asks(cells, 0), asks(loading, 1), asks(late, 1), asks(late, 1_000_000_000)] == [True, False, False, True]
+		}
+		Err(_) => False
+	}
+}
+
+# A task that ends late leaves the new entry of its path alone: only the users of an entry leave it.
+expect {
+	desk : RoccoLand.Desk((Cells, RoccoLand.State))
+	desk = { cells: |s| s.0, state: |s| s.1, edit: |s, f| f(s.0, s.1) }
+	match Cells.new({ dims: Flat, edge: 32, radii: [1], keep: 1, capacity: 64, in_flight: 1, data_bytes: 4, solid_bytes: 0, lanes: [], only: All }) {
+		Ok(cells) => {
+			first = wanted(wanted((cells, RoccoLand.none), desk, "a", 1), desk, "a", 2)
+			again = wanted(with_open(first, desk, |open| open.drop_if(|f| f.opener == 1)), desk, "a", 3)
+			users = |(_, state)| state.open.map(|f| (f.opener, f.users))
+			[users(first), users(again), users(released(again, desk, 1)), users(released(again, desk, 3))] == [[(1, 2)], [(3, 1)], [(3, 1)], [(3, 0)]]
 		}
 		Err(_) => False
 	}
