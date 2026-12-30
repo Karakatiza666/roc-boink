@@ -25,6 +25,11 @@
 //! `fail` holds the report of `boink check` on the app, then the crash line (`Dev.checkReport`).
 //! Web: boink's own server (devserve.zig) serves `<app dir>/.boink/<app>/web/app.wasm`; a change in
 //! `<app dir>/www/` reloads the page with no build; the page keeps the model (D4d).
+//! Full stack (web-tooling 3.1.4): an app whose `Build.roc` names a `server` gets it built after
+//! each good client build and each level-2 swap, started on a free port (appserver.zig) and set as
+//! the dev server's upstream; the `reload` goes once it accepts connections. A failed server build
+//! keeps the last good server; a server that stops by itself gives `fail`. With `answers(All)` a
+//! change of `www/` starts it again (it reads the shell at its start).
 //! Blitz (`--host=blitz`, also the default for an app on `platforms/blitz/`): the exe
 //! is `<app dir>/.boink/<app>/blitz/<app>`. Each start gets
 //! `BOINK_DEV_STATE=<app dir>/.boink/<app>/dev-state` and `BOINK_DEV_BUILD=<good build>`;
@@ -89,6 +94,9 @@ const devremote = @import("devremote.zig");
 const devserve = @import("devserve.zig");
 const dvuidevm = @import("dvuidev.zig");
 const app_pathm = @import("app_path.zig");
+const appserverm = @import("appserver.zig");
+const projectm = @import("project.zig");
+const schemam = @import("schema.zig");
 
 /// The web server's port without `--port`, and how many ports from it `dev` tries.
 const default_port: u16 = 8788;
@@ -150,7 +158,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
         } else if (std.mem.startsWith(u8, x, "--max-seconds=")) {
             o.max_seconds = std.fmt.parseInt(i64, x[14..], 10) catch return usage(io);
         } else if (std.mem.startsWith(u8, x, "--server=")) {
-            try say(io, "boink dev: --server= is gone: boink serves the page itself\n", .{});
+            try say(io, "boink dev: --server= is gone: boink serves the page itself. To run the app's own server, name it in Build.roc: `server: Server.roc(\"server.roc\")`\n", .{});
             return 2;
         } else if (std.mem.startsWith(u8, x, "--max-builds=")) {
             o.max_builds = std.fmt.parseInt(u32, x[13..], 10) catch return usage(io);
@@ -279,7 +287,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
         }
     }
 
-    var dev: Dev = .{ .io = io, .host = host, .link = env.get("BOINK_DEV_LINK"), .self = self, .pass = pass.items, .app = app_path, .next = next, .out = out_abs, .app_dir = app_dir, .stage = try std.fs.path.join(a, &.{ top, name }), .level2 = level2, .site = host == .web and sitem.isWeb(app_src), .server = server };
+    var dev: Dev = .{ .io = io, .host = host, .link = env.get("BOINK_DEV_LINK"), .self = self, .pass = pass.items, .app = app_path, .next = next, .out = out_abs, .app_dir = app_dir, .stage = try std.fs.path.join(a, &.{ top, name }), .level2 = level2, .site = host == .web and sitem.isWeb(app_src), .server = server, .env = env };
     if (server) |s| {
         const www_dir = try findWww(a, io, env, self, app_src) orelse {
             try say(io, "boink dev: cannot find platforms/web/www/dev-client.js (in the platform bundle or this checkout)\n", .{});
@@ -363,6 +371,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
     const start = now(io);
     while (!interrupt.hit() and (o.max_seconds == 0 or now(io) - start < o.max_seconds * std.time.ms_per_s)) {
         try io.sleep(.fromMilliseconds(o.poll_ms), .awake);
+        try dev.checkServer();
         var s = stamp(io, app_dir, &dev.watch);
         if (!std.meta.eql(s, app_stamp)) {
             // Wait until the files stay the same for one poll (an editor may write in steps).
@@ -419,6 +428,9 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
                         try dev.post(.{ .fail = text });
                     } else if (dev.failed and !www_failed) {
                         // The page keeps the report of the failed build; the next good one reloads it.
+                    } else if (try dev.serverForWww(wa.allocator())) |server_why| {
+                        try say(io, "{s}\n", .{server_why});
+                        try dev.post(.{ .fail = server_why });
                     } else try dev.post(.{ .reload = .{ .build = dev.good, .nokeep = dev.nokeep() } });
                 }
             }
@@ -526,6 +538,15 @@ const Dev = struct {
     /// What the plugins of the app make the loop watch, from the last build (`Watch`).
     watch: Watch = .{},
     watch_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
+    env: *std.process.Environ.Map,
+    /// Web: the app's own server (`server` of `Build.roc`); null when it has none.
+    app_server: ?*appserverm.AppServer = null,
+    /// The server answers every path (`answers(All)`): it reads the shell at its start.
+    server_all: bool = false,
+    /// The `Build.roc` whose `server` is in use, so a build reads it again only after a change.
+    server_build_src: ?[]const u8 = null,
+    /// The values that live as long as the session: the app server and its prefixes.
+    session_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
 
     /// Level 2 (D2): when each changed module has the same code as the running build, send
     /// the new root spec and run no build. False: a build is needed.
@@ -586,7 +607,120 @@ const Dev = struct {
         try d.post(.{ .specs = .{ .build = d.good, .seq = d.markups, .data = text } });
         // The source is the running build's code again, so the report goes.
         if (d.failed) try d.clearError();
+        // The server renders the markup too: a new build of it, and no reload of the page.
+        if (try d.serverRound(a)) |why| {
+            try say(io, "{s}\n", .{why});
+            try d.post(.{ .fail = why });
+        }
         return true;
+    }
+
+    /// After a good build of the client: read the `server` of `Build.roc` (after a change), build
+    /// the server, and start it in place of the old one. Null when the app has no server or the new
+    /// one accepts connections, else the text of `fail` (it starts with `server:`).
+    fn serverRound(d: *Dev, a: std.mem.Allocator) !?[]const u8 {
+        if (try d.loadServer(a)) |why| return why;
+        const srv = d.app_server orelse return null;
+        const t0 = now(d.io);
+        if (try srv.build(a)) |report|
+            return try std.fmt.allocPrint(a, "server: the build of {s} failed; the last good server runs on\n{s}", .{ srv.file, report });
+        try say(d.io, "boink dev: server build ok in {d} ms\n", .{now(d.io) - t0});
+        return d.startServer(a, true);
+    }
+
+    /// Stop the app server and start it again (`use_next`: the program of the last build). Pages
+    /// wait for it meanwhile. Null when it accepts connections, else the text of `fail`.
+    fn startServer(d: *Dev, a: std.mem.Allocator, use_next: bool) !?[]const u8 {
+        const srv = d.app_server.?;
+        try d.server.?.setUpstream(null);
+        if (try srv.restart(a, use_next)) |why| return try std.mem.concat(a, u8, &.{ "server: ", why });
+        try d.server.?.setUpstream(srv.port);
+        try say(d.io, "boink dev: the server runs on port {d} (pid {d})\n", .{ srv.port, srv.pid() orelse 0 });
+        return null;
+    }
+
+    /// A file of `www/` changed: an app server that reads the shell at its start (`answers(All)`),
+    /// or one that stopped, starts again. Null when there is none or it is ready.
+    fn serverForWww(d: *Dev, a: std.mem.Allocator) !?[]const u8 {
+        const srv = d.app_server orelse return null;
+        if (!d.server_all and srv.pid() != null) return null;
+        return d.startServer(a, false);
+    }
+
+    /// The app server ended by itself: pages wait, the report goes to the overlay. The next change
+    /// starts it again.
+    fn checkServer(d: *Dev) !void {
+        const srv = d.app_server orelse return;
+        const stopped = srv.ended() orelse return;
+        var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+        defer arena.deinit();
+        const text = try std.mem.concat(arena.allocator(), u8, &.{ "server: ", try srv.stoppedReport(arena.allocator(), stopped) });
+        try d.server.?.setUpstream(null);
+        try say(d.io, "boink dev: {s}\nboink dev: the server starts again at the next change\n", .{text});
+        try d.post(.{ .fail = text });
+    }
+
+    /// The `server` of `Build.roc`, read again when the file changed: `app_server` and the paths
+    /// of the dev server follow it. Null, else the text of `fail`.
+    fn loadServer(d: *Dev, a: std.mem.Allocator) !?[]const u8 {
+        if (d.server == null) return null;
+        const io = d.io;
+        const src = Io.Dir.cwd().readFileAlloc(io, try std.fs.path.join(a, &.{ d.app_dir, runnerm.build_file }), a, .limited(16 << 20)) catch "";
+        if (d.server_build_src) |old| if (std.mem.eql(u8, old, src)) return null;
+        const s = d.session_arena.allocator();
+        var wanted: ?projectm.Server = null;
+        // Only a `Build.roc` with the word needs its runner (stored by the build that just ran).
+        if (std.mem.indexOf(u8, src, "server") != null) {
+            var err: std.ArrayList(u8) = .empty;
+            const loaded = try runnerm.load(a, io, &err, .{
+                .roc = rocOf(d.env, d.pass),
+                .app_dir = d.app_dir,
+                .name = std.fs.path.stem(d.app),
+                .schema = schemam.html.name,
+                .env = d.env,
+            }) orelse return try std.mem.concat(a, u8, &.{ "server: cannot read the server of Build.roc\n", err.items });
+            defer loaded.finish();
+            wanted = loaded.server;
+        }
+        d.server_build_src = try s.dupe(u8, src);
+        const want = wanted orelse {
+            if (d.app_server) |srv| {
+                srv.deinit();
+                d.app_server = null;
+                try d.server.?.setUpstream(null);
+                d.server.?.setAnswers(null);
+                try say(io, "boink dev: Build.roc names no server now: the server stopped\n", .{});
+            }
+            return null;
+        };
+        const srv = d.app_server orelse blk: {
+            const new = try s.create(appserverm.AppServer);
+            new.* = .{
+                .io = io,
+                .gpa = std.heap.smp_allocator,
+                .self = d.self,
+                .build_opts = try appserverm.buildOptions(s, d.pass),
+                .app_dir = d.app_dir,
+                .exe = try std.fs.path.join(s, &.{ d.out, "server" }),
+                .next = try std.fs.path.join(s, &.{ d.out, "server.next" }),
+                .www = try std.fs.path.join(s, &.{ d.out, "site" }),
+                .env = d.env,
+            };
+            d.app_server = new;
+            break :blk new;
+        };
+        srv.file = try s.dupe(u8, want.file);
+        var pairs: std.ArrayList(@import("plugin.zig").EnvVar) = .empty;
+        for (want.env) |p| try pairs.append(s, .{ .name = try s.dupe(u8, p.name), .value = try s.dupe(u8, p.value) });
+        srv.pairs = pairs.items;
+        d.server_all = want.prefixes == null;
+        const answers: devserve.Answers = if (want.prefixes) |ps| blk: {
+            var copy: std.ArrayList([]const u8) = .empty;
+            for (ps) |p| try copy.append(s, try s.dupe(u8, p));
+            break :blk .{ .paths = copy.items };
+        } else .all;
+        d.server.?.setAnswers(.{ .answers = answers });
+        return null;
     }
 
     /// Whether the server has each file of an npm package that the module `text` names. A new one comes into
@@ -705,6 +839,11 @@ const Dev = struct {
             try d.warn(report);
             try say(io, "boink dev: build {d} ok in {d} ms\n", .{ d.builds, if (d.exported) now(io) - t0 else ms });
             d.readNokeep();
+            // The page loads again once the new server accepts connections.
+            if (try d.serverRound(a)) |why| {
+                try say(io, "{s}\n", .{why});
+                return d.post(.{ .fail = why });
+            }
             return d.post(.{ .reload = .{ .build = d.good, .nokeep = d.nokeep() } });
         }
         var text = if (std.mem.trim(u8, report, " \n\r\t").len > 0) report else "the build made no output";
@@ -914,6 +1053,7 @@ const Dev = struct {
 
     /// The end of the session: the app ends (`main` stops the web server).
     fn end(d: *Dev) void {
+        if (d.app_server) |srv| srv.deinit();
         if (d.rem) |r| r.end() else if (d.host.desk()) d.stopApp();
     }
 };
@@ -944,10 +1084,10 @@ fn checkOptions(a: std.mem.Allocator, pass: []const []const u8) ![]const []const
     return out.items;
 }
 
-const Ended = struct { signal: bool, code: u32 };
+pub const Ended = struct { signal: bool, code: u32 };
 
 /// The child `pid` has ended (and is reaped now), or null while it runs.
-fn reap(pid: std.posix.pid_t) ?Ended {
+pub fn reap(pid: std.posix.pid_t) ?Ended {
     var status: u32 = 0;
     if (builtin.os.tag == .linux) {
         var st: i32 = 0;
@@ -1355,7 +1495,7 @@ fn now(io: Io) i64 {
     return @intCast(@divTrunc(Io.Clock.awake.now(io).toNanoseconds(), std.time.ns_per_ms));
 }
 
-fn say(io: Io, comptime fmt: []const u8, args: anytype) !void {
+pub fn say(io: Io, comptime fmt: []const u8, args: anytype) !void {
     var buf: [4096]u8 = undefined;
     var w = Io.File.stderr().writerStreaming(io, &buf);
     try w.interface.print(fmt, args);
