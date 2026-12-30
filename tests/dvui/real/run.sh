@@ -329,7 +329,8 @@ fi
 # Batch 3C: files, processes, timers, desktop, Io.restrict, max_bytes.
 mkdir -p "$DIR/fsprobe-work" "$DIR/bin"
 printf '#!/bin/sh\necho "$@" >> "%s/launched.txt"\n' "$DIR" > "$DIR/bin/xdg-open"
-printf '#!/bin/sh\necho "$@" >> "%s/launched.txt"\n' "$DIR" > "$DIR/bin/notify-send"
+# A notification with the title "fail" is one that the tool cannot show.
+printf '#!/bin/sh\n[ "$2" = fail ] && exit 1\necho "$@" >> "%s/launched.txt"\n' "$DIR" > "$DIR/bin/notify-send"
 chmod +x "$DIR/bin/xdg-open" "$DIR/bin/notify-send"
 t0=$(date +%s%N)
 PATH="$DIR/bin:$PATH" XDG_DATA_HOME="$DIR/xdg-data" BOINK_APP_NAME=fsprobe BOINK_CHOOSER=/picked/file.txt BOINK_CHECK=1 \

@@ -126,6 +126,7 @@ const guard = roc.guard;
 const applog = @import("applog.zig");
 const tree_mod = @import("tree.zig");
 const nav = @import("nav.zig");
+const notify = @import("notify.zig");
 const controls = @import("controls.zig");
 const engine_mod = @import("engine/engine.zig");
 
@@ -758,6 +759,7 @@ pub fn realTurn(max_ns: u64) void {
         if (sched.nextDeadline()) |d| wait = @min(wait, d -| roc.sched.now());
         if (realEveryBound()) |b| wait = @min(wait, b);
         if (nextDelay()) |d| wait = @min(wait, d -| sched.clock());
+        if (notifications.next()) |d| wait = @min(wait, d -| sched.clock());
         if (jobs.nextDeadline()) |d| wait = @min(wait, d -| sched.clock());
     }
     if (wait > 0) {
@@ -769,6 +771,7 @@ pub fn realTurn(max_ns: u64) void {
     realStorage();
     realEvery();
     fireDelays(sched.clock());
+    fireNotifications(sched.clock());
     _ = sched.turn();
     turn_no += 1;
     if (real.check_law) law();
@@ -797,6 +800,7 @@ pub fn waitBound() ?u64 {
     if (tree) |t| if (events_seen < t.task_events.items.len) return 0;
     var deadline: ?u64 = if (sched.nextDeadline()) |d| @min(d, nextDelay() orelse d) else nextDelay();
     if (jobs.nextDeadline()) |d| deadline = @min(d, deadline orelse d);
+    if (notifications.next()) |d| deadline = @min(d, deadline orelse d);
     const timer: ?u64 = if (deadline) |d| d -| sched.clock() else null;
     const next_tick = realEveryBound();
     if (timer == null) return next_tick;
@@ -853,6 +857,11 @@ fn drain() void {
             real.queue.destroy(c);
             jobs.deliver();
             gameArrival();
+            continue;
+        }
+        if (c.waiter.task == NOTIFY_TASK) {
+            if (c.status != 200 or c.num != 0) applog.line("a waiting notification was not shown: the notification program failed");
+            real.queue.destroy(c);
             continue;
         }
         if (c.waiter.task == GPU_TASK) {
@@ -1238,6 +1247,7 @@ pub fn deinit() void {
     E.on_free = null;
     E.delay_timer = null;
     delays.clearAndFree(gpa);
+    notifications.deinit(gpa);
     stopJobs();
     gpuStop();
     sched.deinit();
@@ -1297,13 +1307,15 @@ fn advance(by: u64) void {
         const d_delay = nextDelay();
         const d_job = jobs.nextDeadline();
         const d_frame: ?u64 = if (gameRunning()) game.vsync.following(vnow) else null;
-        const d = @min(d_timer orelse std.math.maxInt(u64), d_every orelse std.math.maxInt(u64), d_delay orelse std.math.maxInt(u64), d_job orelse std.math.maxInt(u64), d_frame orelse std.math.maxInt(u64));
+        const d_notify = notifications.next();
+        const d = @min(d_timer orelse std.math.maxInt(u64), d_every orelse std.math.maxInt(u64), d_delay orelse std.math.maxInt(u64), d_job orelse std.math.maxInt(u64), d_frame orelse std.math.maxInt(u64), d_notify orelse std.math.maxInt(u64));
         if (d > target) break;
         const before = vnow;
         vnow = @max(vnow, d);
         if (d_every == d) tickEvery(before, vnow, vnow / ms);
         if (d_delay == d) fireDelays(vnow);
         if (d_job == d) jobs.expire(vnow);
+        if (d_notify == d) fireNotifications(vnow);
         if (d_frame == d) gameTurn(vnow, false);
         settle();
     }
@@ -1992,14 +2004,14 @@ pub fn call(kind: u32, num: u64, a: *Args) Answer {
 /// assets and the clocks, answered before).
 fn taskKind(kind: u32) bool {
     return switch (kind) {
-        1, 2, 3, 10, 12, 13, 14, 15, 17, 30...41, 45, 46, 50...56, 78, 79, 220...226 => true,
+        1, 2, 3, 10, 12, 13, 14, 15, 17, 30...41, 45, 46, 50...56, 78, 79, 180...182, 220...226 => true,
         else => false,
     };
 }
 
 fn waitingKind(kind: u32) bool {
     return switch (kind) {
-        1, 2, 3, 10, 13, 30...35, 37, 38, 45, 46, 50, 52, 55, 78, 141, 150, 152, 220...225 => true,
+        1, 2, 3, 10, 13, 30...35, 37, 38, 45, 46, 50, 52, 55, 78, 141, 150, 152, 180, 220...225 => true,
         else => false,
     };
 }
@@ -2152,6 +2164,7 @@ fn callInner(kind: u32, num: u64, a: *Args) Answer {
             return answer(200, 0, "", "");
         },
         30...41, 45, 46, 50...56 => return resCall(i, kind, num, a),
+        180...182 => return notifyCall(i, kind, a),
         220...226 => return sqliteCall(i, kind, num, a),
         17 => {
             if (i.canceled) return answer(200, 0, "", "");
@@ -3923,6 +3936,7 @@ fn wsReceiveSim(i: *Info, id: u64, within: ?u64) Answer {
 //   40 clipboard text -> 200 text, 7 empty   41 set clipboard `text`
 //   45 open `text` in its default app (`xdg-open`)   46 notify `text` = `title\0body` (`notify-send`)
 //   47 environment variable `text` -> 200 text, 7 not set
+//   180 to 182 core `Notify`: post, cancel, permission (`notify.zig`)
 //   48 add embedded asset: `text` name, `body` bytes (`Desktop.add_assets!`, `assets.zig`;
 //   any mode, also off a task)
 //   50 run: text `cwd\0program\0arg\0...`, body stdin, `num` max output -> body stdout ++ stderr,
@@ -5312,6 +5326,7 @@ pub const spec_run = struct {
     /// answers 4). The store, the task mode and the clock stay. False when a task is left.
     pub fn reloadBegin() bool {
         store.dropFiles();
+        notifications.clear(gpa);
         switch (mode) {
             .record => {
                 @import("hosted.zig").dropStarted();
@@ -5359,7 +5374,12 @@ const dash_why = "a target with a leading - is not opened (xdg-open reads it as 
 /// in the simulation too. A notify on Windows (real mode): status 6 with `os.notify_why`.
 fn launch(i: *Info, kind: u32, a: *Args) Answer {
     var fb: [3][]const u8 = undefined;
-    const f = fields(a.text(), &fb);
+    return launchFields(i, kind, fields(a.text(), &fb), a, false);
+}
+
+/// `launch` of the fields `f` (slices of `a`'s text or body); with `must_exit_0`, a tool that
+/// ends with another code answers status 6.
+fn launchFields(i: *Info, kind: u32, f: []const []const u8, a: *Args, must_exit_0: bool) Answer {
     var ab: [6][]const u8 = undefined;
     const argv_or = launchArgv(kind, f, &ab);
     if (argv_or) |_| {} else |e| if (e == error.LeadingDash) {
@@ -5367,7 +5387,7 @@ fn launch(i: *Info, kind: u32, a: *Args) Answer {
         return answer(6, 0, dash_why, "");
     }
     if (mode == .sim) {
-        note("t{d} {s} {s}", .{ i.serial, if (kind == 45) "open" else "notify", a.text() });
+        if (kind == 45) note("t{d} open {s}", .{ i.serial, f[0] }) else note("t{d} notify {s}\x00{s}", .{ i.serial, f[0], if (f.len > 1) f[1] else "" });
         a.release();
         return answer(200, 0, "", "");
     }
@@ -5379,10 +5399,87 @@ fn launch(i: *Info, kind: u32, a: *Args) Answer {
         a.release();
         return answer(6, 0, os.notify_why, "");
     };
+    const r = jobWait(i, argvJob(argv), a, if (kind == 45) "open" else "notify");
+    if (must_exit_0 and r.status == 200 and r.num != 0) return answer(6, 0, "the notification program failed", "");
+    return r;
+}
+
+fn argvJob(argv: []const []const u8) *jobs_mod.Job {
     const j = newJob(.run, "", "", 64 * 1024);
     j.argv = gpa.alloc([:0]u8, argv.len) catch oom();
     for (argv, 0..) |s, k| j.argv[k] = gpa.dupeSentinel(u8, s, 0) catch oom();
-    return jobWait(i, j, a, if (kind == 45) "open" else "notify");
+    return j;
+}
+
+// ---------------------------------------------------------------- core.Notify (kinds 180 to 182)
+
+var notifications: notify.Schedule = .{};
+
+/// The completions of the notification tools that no task waits for.
+const NOTIFY_TASK: u64 = std.math.maxInt(u64) - 18;
+
+/// Kinds 180 (post), 181 (cancel: only a waiting post can go) and 182 (permission: a desktop
+/// notification needs none).
+fn notifyCall(i: *Info, kind: u32, a: *Args) Answer {
+    if (i.canceled) {
+        a.release();
+        return canceledAnswer();
+    }
+    if (kind == 181) {
+        notifications.remove(gpa, a.text());
+        a.release();
+        return answer(200, 0, "", "");
+    }
+    // The simulation shows nothing, so it has notifications on every system.
+    if (os.is_windows and mode == .real) {
+        a.release();
+        return answer(3, 0, os.notify_why, "");
+    }
+    if (kind == 182) {
+        a.release();
+        return answer(200, 0, "", "");
+    }
+    const post = notify.parse(a.text()) orelse {
+        a.release();
+        return answer(6, 0, "a notification post is malformed", "");
+    };
+    if (post.has_actions) {
+        a.release();
+        return answer(3, 0, "actions", "");
+    }
+    const now_ms: i64 = @intCast(if (mode == .real) wallMs() else vnow / ms);
+    if (post.at_ms > now_ms) {
+        const due = sched.clock() +| @as(u64, @intCast(post.at_ms - now_ms)) *| ms;
+        notifications.put(gpa, post, due) catch oom();
+        a.release();
+        return answer(200, 0, "", "");
+    }
+    notifications.remove(gpa, post.id);
+    return launchFields(i, 46, &.{ post.title, post.body }, a, true);
+}
+
+/// Show the waiting posts due at clock time `now`, in time order. No task waits for them.
+fn fireNotifications(now: u64) void {
+    while (notifications.takeDue(now)) |w| {
+        defer w.deinit(gpa);
+        if (mode == .sim) {
+            note("notify {s}\x00{s}", .{ w.title, w.body });
+            continue;
+        }
+        var ab: [6][]const u8 = undefined;
+        const argv = os.notifyArgv(w.title, w.body, &ab) orelse continue;
+        const p = poolOf() catch |e| {
+            applog.line(@errorName(e));
+            continue;
+        };
+        const j = argvJob(argv);
+        j.wake = os.EventFd.init() catch null;
+        j.waiter = .{ .task = NOTIFY_TASK, .seq = 0 };
+        _ = p.submit(j) catch |e| {
+            p.freeJob(j);
+            applog.line(@errorName(e));
+        };
+    }
 }
 
 fn runJob(text: []const u8, body: []const u8, max: u64) ?*jobs_mod.Job {

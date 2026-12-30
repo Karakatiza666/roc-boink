@@ -37,6 +37,7 @@
 - The Linux test host runs them (`expect-host`, `host-answer "notify-permission"`, `host-event "notification-click"`). `host-answer "notify-permission" "ask"` holds the system's question open until `host-event "notification-permission"`.
 - macOS apps show the notifications (UNUserNotificationCenter): the permission question at the first post, actions, a post for a time, and clicks. An app without a bundle posts the title and the body with `osascript`. New link input `UserNotifications.tbd`.
 - The web, Blitz, DVUI and mobile schemas refuse `<boink:notification>`. [Notifications](site/content/boink/notifications.md).
+- Blitz and DVUI apps run `post!`, `cancel!` and `permission!`: a title and a body through `notify-send` or `osascript`, at once or at a time while the app runs. A post with `actions` is `Unsupported`, and so is every post on Windows.
 
 ### Web: `ports.js` before `init!`, and warnings in dev and check builds
 
