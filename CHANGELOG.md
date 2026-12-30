@@ -1,5 +1,9 @@
 ## Unreleased
 
+### macOS: menus in the app
+
+- The macOS host makes the menus of `<menu-bar>` (in the standard menus by `slot`), `<context-menu>` and `<menu-button>`, with `keys`, check marks and `standard` commands. [Menus](site/content/macos/menus.md).
+
 ### Web: core Media and the playback binds run
 
 - The web runtime runs core `Media` (kinds 160 to 179) and the binds `paused`, `time`, `volume`, `muted` and `rate` of `<audio>` and `<video>` with the new add-on `media.js` (release asset `roc-boink-media.js`). Only an app that uses core `Media` gets it. A recording and a photo are picked files. A `boink-media:` URL in `src` shows the capture. `onloadedmetadata` gives `Media.Info`. [Media](site/content/boink/media.md).

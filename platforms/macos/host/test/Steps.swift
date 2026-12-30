@@ -383,6 +383,8 @@ final class StepRun {
         case .comment:
             break
         case .element:
+            // A menu's items are not text of the view around it.
+            if Host.holdsMenu(n) { break }
             gap = true
             for child in n.children { textWords(child, &out, &gap) }
             gap = true
@@ -561,6 +563,10 @@ final class StepRun {
             var n = 0
             if let r = boink_engine_render(&n), n > 0 { out.put(bytes: UnsafeBufferPointer(start: r, count: n)) }
             out.put("\n")
+        case "press":
+            // `press "WORD"`: a key in the words of Shortcuts.swift (`cmd+n`).
+            guard w.count == 2, StepRun.isQuoted(w[1]) else { throw Stop.bad }
+            try pressKey(StepRun.unquoted(w[1]))
         case "advance":
             guard w.count == 2, let ms = Int64(w[1]), ms >= 0 else { throw Stop.bad }
             try advance(ms)
@@ -679,7 +685,8 @@ final class StepRun {
 
     /// The views of the step: elements it made that are still there and have a view.
     func views() -> Int {
-        probe.made.filter { n in n.view != nil && n.id.map { host.nodes[$0] === n } == true }.count
+        // The menu elements have no view here, but count as the Linux test host counts them.
+        probe.made.filter { n in (n.view != nil || Host.isMenuElement(n)) && n.id.map { host.nodes[$0] === n } == true }.count
     }
 
     /// The `=` line of a step.

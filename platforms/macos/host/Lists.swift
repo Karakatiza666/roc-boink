@@ -158,7 +158,7 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
             return
         }
         var at = 0
-        for child in owner.children where child.name != nil {
+        for child in owner.children where child.name != nil && !Host.isMenuElement(child) {
             runs.append(Run(first: at, count: 1, node: child))
             at += 1
         }
@@ -173,7 +173,7 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
     private func walkLazyRuns(_ owner: Node, _ lz: LazyList, _ before: [Run]) {
         var leavers: [(row: Int, node: Node)] = []
         var mounted: [Node] = []
-        for n in owner.children where n.name != nil {
+        for n in owner.children where n.name != nil && !Host.isMenuElement(n) {
             if !n.leaving { mounted.append(n); continue }
             if let row = before.first(where: { $0.node === n })?.first { leavers.append((row, n)) }
         }
@@ -444,7 +444,7 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
         }
         if bulk {
             quiet = true
-            rows = owner.children.filter { $0.name != nil }
+            rows = owner.children.filter { $0.name != nil && !Host.isMenuElement($0) }
             // Only the rows that were shown have cells: keep those still here.
             keepCells(of: owner)
             appkitCount("reload")
