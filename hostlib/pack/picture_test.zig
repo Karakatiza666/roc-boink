@@ -38,6 +38,27 @@ fn texelsOf(arena: std.mem.Allocator, slice: []const u8, width: u32, height: u32
     return out[0 .. @as(usize, width) * height * 4];
 }
 
+test "a wrong byte in the words of a tile is an error" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const slice = try pack.packPicture(arena, try samples.leaves(arena, 64, 64), 64, 64, 1, .colour, .quick);
+    const out = try arena.alloc(u8, 64 * 64 * 4);
+    try samples.decode(arena, slice, out);
+    const work = try arena.create(pack.picture.Work);
+    const opened: pack.picture.Picture = try .open(slice[pack.head_bytes..], &work.tables);
+    const tile = try opened.tile(0);
+    const words = tile[4..][0..std.mem.readInt(u32, tile[0..4], .little)];
+    const at = @intFromPtr(words.ptr) - @intFromPtr(slice.ptr);
+    var missed: usize = 0;
+    for (0..words.len) |i| {
+        const damaged = try arena.dupe(u8, slice);
+        damaged[at + i] ^= 0xff;
+        if (samples.decode(arena, damaged, out)) |_| missed += 1 else |e| try testing.expectEqual(error.Damaged, e);
+    }
+    try testing.expectEqual(0, missed);
+}
+
 test "pixels come back, each one" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();

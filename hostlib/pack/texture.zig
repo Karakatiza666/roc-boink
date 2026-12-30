@@ -99,7 +99,7 @@ pub const Tiles = struct {
         const row = @as(usize, w) * 4;
         switch (t.source) {
             .coded => |*pic| {
-                picture.decodeTile(&work.tile, &t.p, &work.tables, try pic.tile(i), w, h);
+                try picture.decodeTile(&work.tile, &t.p, &work.tables, try pic.tile(i), w, h);
                 for (0..h) |y| picture.colours(&work.tile, &t.p, y, out[y * row ..][0..row]);
             },
             .texels => |all| {

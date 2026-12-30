@@ -21,6 +21,8 @@ const coder = @import("coder.zig");
 
 pub const tile_side = 256;
 pub const square = 32;
+/// The state of rANS before the first symbol of the encoder.
+pub const first_state = 1 << 16;
 const max_side = 8192;
 const max_levels = 14;
 
@@ -465,6 +467,13 @@ const Reader = struct {
         return e.base + r.plain(e.extra);
     }
 
+    /// Whether the last symbol left each state where the encoder started it, and both streams at
+    /// their ends. A wrong byte in the words almost always fails this.
+    fn ended(r: *const Reader) bool {
+        for (r.s) |x| if (x != first_state) return false;
+        return r.word_at == r.words.len and (r.bits_at * 8 - r.have + 7) / 8 == r.bits.len;
+    }
+
     /// The coefficients of a block without the mean, in 1/8. `rows` and `cols` hold all that are not zero,
     /// `act` is for the neighbours, and `mean` is the difference to the predicted one in steps.
     /// `q` has the step of each diagonal, in 1/128.
@@ -600,11 +609,12 @@ const Bytes = struct {
     }
 };
 
-/// The planes of a tile of `w` x `h` texels, into `t.px`. Any bytes give some texels.
-pub fn decodeTile(t: *Tile, p: *const Params, tables: *const Tables, in: []const u8, w: u32, h: u32) void {
+/// The planes of a tile of `w` x `h` texels, into `t.px`. With an error `t.px` has some texels.
+pub fn decodeTile(t: *Tile, p: *const Params, tables: *const Tables, in: []const u8, w: u32, h: u32) Error!void {
     var d: TileDecoder = .{ .t = t, .p = p, .r = .init(tables, in) };
     t.start();
     d.run(w, h);
+    if (!d.r.ended()) return error.Damaged;
 }
 
 const TileDecoder = struct {
@@ -737,7 +747,7 @@ pub fn decode(work: *Work, in: []const u8, out: []u8) Error!void {
     const row_bytes = @as(usize, p.width) * 4;
     for (0..p.tiles()) |i| {
         const w, const h = p.tileSize(i);
-        decodeTile(&work.tile, p, &work.tables, try s.tile(i), w, h);
+        try decodeTile(&work.tile, p, &work.tables, try s.tile(i), w, h);
         const across = tilesIn(p.width);
         const corner = i / across * tile_side * row_bytes + i % across * tile_side * 4;
         for (0..h) |y| colours(&work.tile, p, y, out[corner + y * row_bytes ..][0 .. @as(usize, w) * 4]);
