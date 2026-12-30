@@ -14,6 +14,9 @@
 - A URL package can hold `.boink` templates. boink reads it from roc's package cache and compiles the templates for the app's target, as for a local package. [GUIDE](docs/GUIDE.md#share-components-in-a-package).
 - The error CORE MISMATCH: a package with templates names another `core` than the app.
 - The warning PACKAGE BOINK: a package's `package.toml` asks for a later boink (`boink = "<version>"`).
+### Added
+
+- `Build.roc` has the fields `server` (the module `plugin.Server`: `Server.roc`, `.answers`, `.env`, `.output`) and `apps`, with the errors SERVER FILE, SERVER PATH and PROJECT APP. boink reads and checks them; no command uses them in this change. [GUIDE](docs/GUIDE.md#the-server-and-the-apps-of-a-project).
 
 ### Fixed
 

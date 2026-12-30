@@ -3479,7 +3479,15 @@ build = Build.{
 }
 ```
 
-`Build` has two optional fields: `plugins` (none by default) and `web`, what a web build writes (below).
+Each field of `Build` is optional:
+
+| Field | What it is | Default |
+|---|---|---|
+| `plugins` | The plugins of the app | none |
+| `npm` | The npm packages of the app and the program that installs them ([Files of npm packages](#files-of-npm-packages)) | none |
+| `web` | What a web build writes ([below](#what-a-web-build-writes)) | `Web.site("dist")` |
+| `server` | The server program of the app ([below](#the-server-and-the-apps-of-a-project)) | none |
+| `apps` | The app files of a project ([below](#the-server-and-the-apps-of-a-project)) | none |
 
 `Build.roc` can also name the plugin platform and the `BoinkPlugin` package by their release URLs, `roc-boink-plugin` and `roc-boink-plugin-api` in the release's `urls.txt`. A plugin package then names the same `roc-boink-plugin-api` URL.
 
@@ -3544,6 +3552,28 @@ build = Build.{ web: Web.site("dist").base("/docs") }
 | `.export({})`, `.export({ origin: "https://me.github.io" })` | An HTML file with the text for each URL: [Static export](#static-export) |
 
 An output path outside the app directory, the app directory itself, or inside `.boink`, `www` or `routes` is `WEB PATH`. An app with no `Build.roc` gets `Web.site("dist")` at base `/`. boink asks the runner of `Build.roc` for the value (the request `web`, after `configure`); the other platforms (Blitz, DVUI, macOS) build bundles and ignore `web`.
+
+### The server and the apps of a project
+
+`Build.roc` can name a server program of the app (`server`, the module `plugin.Server`) and the app files of a project of many apps (`apps`). This boink reads and checks the two fields only: no command starts or builds the server, and no command builds the apps as one site.
+
+```roc
+build : Build
+build = Build.{
+	server: Server.roc("server.roc").answers(Paths(["/api"])).env([("GREETS_DB", ":memory:")]),
+	apps: ["shop/app.roc", "admin/app.roc"],
+}
+```
+
+| Call | Meaning |
+|---|---|
+| `Server.roc(file)` | The server: a Roc app file inside the app directory, on any platform (`SERVER FILE`) |
+| `.answers(All)` | The server answers every path but those of boink. The default |
+| `.answers(Paths(["/api"]))` | The server answers only these prefixes. A prefix starts with `/`, does not end with `/`, and does not start with `/__boink` or `<base>/_boink` (`SERVER PATH`) |
+| `.env([(name, value)])` | More environment variables of the server |
+| `.output(path)` | Where the server program is written, `"build/server"` by default. It is inside the app directory, not in `www`, `routes` or `.boink`, and does not cross the output of `Web` (`SERVER PATH`) |
+
+Each entry of `apps` is a Roc app file inside the directory of `Build.roc`, not in `.boink` (`PROJECT APP`).
 
 ### The site of a web build
 

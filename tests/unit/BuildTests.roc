@@ -1,7 +1,8 @@
 import plugin.Build
 import plugin.Web
+import plugin.Server
 
-## `Build` and `Web` (packages/plugin): the defaults of a `Build.roc` that names no `web`,
+## `Build`, `Web` and `Server` (packages/plugin): the defaults of a `Build.roc` that names no `web`,
 ## and the builder.
 BuildTests :: [].{}
 
@@ -19,3 +20,15 @@ expect {
 
 # The builder: each call changes one part.
 expect Web.site("out").base("/docs").parts() == { shape: "site", path: "out", base: "/docs", urls: "path", exports: Bool.False, origin: "" }
+
+# No `server` and no `apps` by default.
+expect {
+	b = Build.{}
+	b.server.parts().file == "" and b.apps.len() == 0
+}
+
+# `server` and `apps` given alone keep the other defaults.
+expect {
+	b = Build.{ server: Server.roc("server.roc").answers(Paths(["/api"])), apps: ["shop/app.roc"] }
+	b.server.parts() == { file: "server.roc", all: Bool.False, paths: ["/api"], env: [], output: "build/server" } and b.apps == ["shop/app.roc"] and b.web.parts().path == "dist"
+}
