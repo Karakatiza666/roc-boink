@@ -37,14 +37,19 @@ extension Host {
     /// host's own, as the spec step `navigate` makes it, and the window comes forward.
     func deepLink(_ route: String) {
         if halted { return }
+        pushRoute(route)
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    /// A push of the host's own (a deep link, a followed `<link>`): the app hears a `push`.
+    func pushRoute(_ route: String) {
         let url = Array(route.utf8)
         turn(.event) {
             url.withUnsafeBufferPointer { boink_engine_nav_push($0.baseAddress, $0.count) }
             return 1
         }
         drain()
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
     }
 
     /// A two-finger swipe goes Back or Forward, as in Safari: `deltaX` is positive for Back.
