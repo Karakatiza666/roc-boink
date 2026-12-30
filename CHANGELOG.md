@@ -59,6 +59,7 @@ Games of [rocconstein](https://github.com/Karakatiza666/rocconstein) on Boink.
 - A prop whose name starts with `on`, as `only`, now has a message that says why: such a name is an event handler, and a component has none.
 - Security: a plugin could name a hidden file of the app, as `.env` or `.git/config`, and put its bytes into the app. A plugin now cannot name a file or directory whose name starts with a dot, also not through a link (PLUGIN PATH). The one exception is `.boink/node_modules/` in the app directory. A plugin claims no hidden file. [GUIDE](docs/GUIDE.md#plugins).
 - Security: an `import "file"` in a plugin package could read a file of the developer, as `../../../../.ssh/id_ed25519` from a package of a URL, and put its bytes into the app. A package of the plugin runner now imports files of its own directory only, and a URL package names only URL packages or packages inside itself (PLUGIN PATH, before the runner is built). [GUIDE](docs/GUIDE.md#plugins).
+- A few kilobytes of damaged or hostile MessagePack, as a stored value or an answer of a server, could make a decode ask for gigabytes of memory or overflow the stack. It is now an error. A decode of long lists takes up to three times as long.
 
 ### Plugins
 
@@ -140,6 +141,8 @@ Games of [rocconstein](https://github.com/Karakatiza666/rocconstein) on Boink.
 - DVUI templates: `title` on an element other than `<window>`, `<expander>` and `<menu>` is UNKNOWN ATTRIBUTE. It drew nothing there. In a `<dialog>`, write the title as a `<label>`.
 - `boink check`, `build`, `test`, `run` and `site` without an app file take `app.roc`, not `main.roc`. For an app in `main.roc`, give the file: `boink build main.roc`, or rename it to `app.roc`.
 - `core.Worker`: `Worker.Service` has a third field `kernels`. A service record that an app writes by hand needs `kernels: []`; `Worker.service` gives it.
+- roc-msgpack is at release 0.2.0. An app that imports `MsgPack` itself names that URL: `msgpack: "https://github.com/Karakatiza666/roc-msgpack/releases/download/0.2.0/E6yMhatM66Dj56HTe7vbwK8dFng3hW2DaT8PmB3Z11Mk.tar.zst"`. The state of its parser is a record now: code that ran `parser_for` itself uses `MsgPack.parse_prefix`.
+- `Codec.msgpack` refuses a value that nests more than 128 lists, records, dicts, tuples and tags, such as a tree of more than 64 nodes from root to leaf. Encoding still writes it.
 
 ### Changed
 
