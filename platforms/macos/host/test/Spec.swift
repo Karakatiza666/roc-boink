@@ -45,7 +45,7 @@ extension StepRun {
         }
     }
 
-    static let setupVerbs: Set<String> = ["app", "args", "seed", "initial-location", "file", "local-storage", "session-storage"]
+    static let setupVerbs: Set<String> = ["app", "args", "seed", "initial-location", "file", "folder", "local-storage", "session-storage"]
 
     static func isSpec(_ text: String) -> Bool {
         for raw in text.split(separator: "\n", omittingEmptySubsequences: false) {
@@ -63,13 +63,20 @@ extension StepRun {
         case "checkbox": return ["checkbox"]
         case "textbox": return ["text-field", "text-area"]
         case "slider": return ["slider"]
-        case "combobox", "listbox": return ["dropdown"]
+        case "switch": return ["switch"]
+        case "radio": return ["radio"]
+        case "group": return ["vstack", "hstack"]
+        case "spinbutton": return ["stepper"]
+        case "combobox": return ["dropdown", "combo-box"]
+        case "listbox": return ["dropdown"]
+        case "searchbox": return ["search-field"]
         case "radiogroup", "tablist": return ["segmented"]
         case "progressbar": return ["progress"]
         case "img": return ["image", "asset-image"]
         case "separator": return ["divider"]
         case "list": return ["list"]
         case "listitem": return ["row"]
+        case "window": return ["window"]
         default: return nil
         }
     }
@@ -109,8 +116,9 @@ extension StepRun {
     /// (checkbox) and enabled state (not the text area: its NSTextView answers AXEnabled false
     /// while it takes text) come from the element. The node's attributes are only the Linux
     /// test host's model of them. The other tags are read from the node.
-    static let axTags: Set<String> = ["button", "file-button", "checkbox", "text-field", "text-area", "slider", "dropdown", "segmented"]
-    static let axValueTags: Set<String> = ["text-field", "text-area", "slider", "dropdown", "segmented"]
+    static let axTags: Set<String> = ["button", "file-button", "checkbox", "switch", "radio", "text-field", "text-area", "search-field", "combo-box", "slider", "stepper", "dropdown", "segmented"]
+    static let axValueTags: Set<String> = ["text-field", "text-area", "search-field", "combo-box", "slider", "stepper", "dropdown", "segmented"]
+    static let checkableTags: Set<String> = ["checkbox", "switch", "radio"]
 
     /// The AX roles (as the `ax` tree prints them) of a spec role, for the tags of `axTags`.
     static func axRoles(_ role: String) -> Set<String> {
@@ -119,7 +127,11 @@ extension StepRun {
         case "checkbox": return ["checkbox"]
         case "textbox": return ["textfield", "textarea"]
         case "slider": return ["slider"]
+        case "switch": return ["checkbox", "switch"]
+        case "radio": return ["radiobutton"]
+        case "spinbutton": return ["incrementor"]
         case "combobox", "listbox": return ["popupbutton", "combobox"]
+        case "searchbox": return ["textfield"]
         case "radiogroup", "tablist": return ["radiogroup", "tabgroup"]
         default: return []
         }
@@ -130,7 +142,7 @@ extension StepRun {
     /// tree descends (a single-celled control's cell); a text area's is its text view's. Nil:
     /// a tag not in `axTags`, or no element.
     func axElement(_ n: Node) -> NSAccessibilityProtocol? {
-        guard StepRun.axTags.contains(StepRun.tag(n)), var view = n.view else { return nil }
+        guard StepRun.axTags.contains(StepRun.tag(n)), var view = n.control else { return nil }
         if StepRun.tag(n) == "text-area", let text = (view as? NSScrollView)?.documentView { view = text }
         if view.isAccessibilityElement() { return view }
         var found: [NSAccessibilityProtocol] = []
@@ -161,6 +173,8 @@ extension StepRun {
     /// tag of `axTags` the spec reads the element instead.
     func accessibleName(_ n: Node) -> String {
         if let name = Host.accessibleName(n.attrs["aria-label"]) { return name }
+        // A window's name is its title (NSWindow's AXTitle), not the text of its content.
+        if n.name == Host.windowName { return n.attrs["title"] ?? "" }
         var out = ""
         var gap = false
         textWords(n, &out, &gap)
@@ -254,6 +268,49 @@ extension StepRun {
     func text1(_ w: [String], _ at: Int) throws -> String {
         guard at < w.count, StepRun.isQuoted(w[at]) else { throw Stop.bad }
         return StepRun.unquoted(w[at])
+    }
+
+    /// The events a host can send (`host-event`). A NAME may carry a channel after a space.
+    static let hostEvents: Set<String> = ["paste-text", "paste-files", "open-files", "notification-click", "region", "media", "quit"]
+
+    /// `host-event "NAME" "DATA"`: the outside world acts. The service of an event adds what
+    /// its subscriptions hear; with none, the event changes nothing.
+    func hostEvent(_ name: String, _ data: String) throws {
+        let head = String(name.prefix { $0 != " " })
+        guard StepRun.hostEvents.contains(head) else { throw fail("the test host has no event \"\(head)\"") }
+        if head == "media" { try mediaEvent(data) }
+    }
+
+    /// `host-event "media" "FEATURE VALUE"`: a change of a system setting.
+    func mediaEvent(_ data: String) throws {
+        probe.reset()
+        switch data {
+        case "prefers-color-scheme dark", "prefers-color-scheme light":
+            NSApp.appearance = NSAppearance(named: data.hasSuffix("dark") ? .darkAqua : .aqua)
+            host.drain()
+        case "prefers-reduced-motion reduce", "prefers-reduced-motion no-preference":
+            host.anim.reduceOverride = data.hasSuffix(" reduce")
+            host.anim.reduceChanged()
+        default:
+            throw fail("the test host has no media setting \"\(data)\"")
+        }
+    }
+
+    /// `folder "NAME" "PATH" "TEXT" ...`: the files of a setup folder (engine/spec_host.zig).
+    func addFolder(_ w: [String]) -> Bool {
+        guard w.count % 2 == 1, w.allSatisfy(StepRun.isQuoted) else { return false }
+        let words = w.map { Array(StepRun.unquoted($0).utf8) }
+        let pairs = words.count == 1 ? [([UInt8](), [UInt8]())] : stride(from: 1, to: words.count, by: 2).map { (words[$0], words[$0 + 1]) }
+        for (path, text) in pairs {
+            words[0].withUnsafeBufferPointer { f in
+                path.withUnsafeBufferPointer { p in
+                    text.withUnsafeBufferPointer { t in
+                        boink_engine_test_folder_file(f.baseAddress, f.count, p.baseAddress, p.count, t.baseAddress, t.count)
+                    }
+                }
+            }
+        }
+        return true
     }
 
     /// One step of a spec: the verbs of `Step.macos_runs`. A failed expect is `Stop.failed`
@@ -400,6 +457,48 @@ extension StepRun {
             let got = boink_engine_nav_url(&n).map { String(decoding: UnsafeBufferPointer(start: $0, count: n), as: UTF8.self) } ?? ""
             try expectStr(got, try text1(rest, 0))
             return
+        case "host-answer":
+            // `host-answer "NAME" "TEXT" [:status N] [:hold]` (engine/spec_host.zig).
+            guard rest.count >= 2 else { throw Stop.bad }
+            let name = Array(try text1(rest, 0).utf8), answer = Array(try text1(rest, 1).utf8)
+            var status: UInt16 = 200, hold: UInt32 = 0
+            var k = 2
+            while k < rest.count {
+                if rest[k] == ":hold" {
+                    hold = 1
+                } else if rest[k] == ":status", k + 1 < rest.count {
+                    k += 1
+                    guard let s = UInt16(exactly: try num(rest[k])) else { throw Stop.bad }
+                    status = s
+                } else {
+                    throw Stop.bad
+                }
+                k += 1
+            }
+            name.withUnsafeBufferPointer { n in
+                answer.withUnsafeBufferPointer { t in
+                    boink_engine_test_host_answer(n.baseAddress, n.count, status, t.baseAddress, t.count, hold)
+                }
+            }
+            return
+        case "host-event":
+            guard rest.count == 2 else { throw Stop.bad }
+            try hostEvent(try text1(rest, 0), try text1(rest, 1))
+            return
+        case "expect-host":
+            guard rest.count <= 1 else { throw Stop.bad }
+            var len = 0
+            if rest.isEmpty {
+                if let r = boink_engine_test_host_unexpected(&len) {
+                    throw fail("the host has the request \(String(decoding: UnsafeBufferPointer(start: r, count: len), as: UTF8.self))")
+                }
+                return
+            }
+            let want = try text1(rest, 0)
+            let line = Array(want.utf8)
+            if line.withUnsafeBufferPointer({ boink_engine_test_host_expect($0.baseAddress, $0.count) }) == 1 { return }
+            guard let r = boink_engine_test_host_unexpected(&len) else { throw fail("no request \"\(want)\": the log is empty") }
+            throw fail("no request \"\(want)\"; the oldest one is \(String(decoding: UnsafeBufferPointer(start: r, count: len), as: UTF8.self))")
         case "host":
             // `host "sim"`: no record mode here (tasks run from their start); `host "expect" "running" "N"`;
             // `host "expect" "fork-copies" "N"` and `"job-copies"`: lists the job glue copied (hostlib/jobs).
@@ -616,8 +715,8 @@ extension StepRun {
             let want = args[0] == "true"
             let tag = StepRun.tag(n)
             var got = verb == "expect-checked" ? checked(n) : n.attrs["enabled"] == "false"
-            // A checkbox's AX value is 1 when it is on; a control's AXEnabled (not a text area's).
-            if StepRun.axTags.contains(tag), verb == "expect-checked" ? tag == "checkbox" : tag != "text-area" {
+            // A checkbox's, switch's or radio's AX value is 1 when it is on; a control's AXEnabled (not a text area's).
+            if StepRun.axTags.contains(tag), verb == "expect-checked" ? StepRun.checkableTags.contains(tag) : tag != "text-area" {
                 guard let e = axElement(n) else { throw fail("\(tag) has no accessibility element") }
                 got = verb == "expect-checked" ? StepRun.axText(e.accessibilityValue()) == "1" : !e.isAccessibilityEnabled()
             }
@@ -708,14 +807,16 @@ extension StepRun {
             try send(n, "input", try text1(args, 0))
         case "select-option":
             guard args.count == 1 else { throw Stop.bad }
-            try send(n, "change", try text1(args, 0))
+            // A combo box's pick is its text too (Fields.swift `comboBoxSelectionDidChange`).
+            if n.name == Host.elementName("combo-box"), n.listeners["input"] != nil { try send(n, "input", try text1(args, 0)) }
+            if n.name != Host.elementName("combo-box") || n.listeners["change"] != nil { try send(n, "change", try text1(args, 0)) }
         case "slide":
             // The NSSlider takes the value inside its range; its value goes to `input`, as a
             // drag does.
             guard args.count == 1, var v = Double(args[0]) else { throw Stop.bad }
             if let slider = n.view as? NSSlider {
                 slider.doubleValue = v
-                v = min(max(slider.doubleValue, slider.minValue), slider.maxValue)
+                v = host.onScale(slider.doubleValue, slider, n)
             }
             try send(n, "input", String(Int(v.rounded())))
         case "check", "uncheck":
@@ -912,7 +1013,7 @@ extension StepRun {
     /// a text area's text view (the views of the key view loop without Full Keyboard Access);
     /// nil for any other element.
     func focusView(_ n: Node) -> NSView? {
-        if n.name == Host.elementName("text-field"), let field = n.control as? NSTextField, field.isEditable, field.isEnabled {
+        if Host.textFieldNames.contains(n.name ?? ""), let field = n.control as? NSTextField, field.isEditable, field.isEnabled {
             return field
         }
         if n.name == Host.elementName("text-area"), let text = (n.view as? NSScrollView)?.documentView as? NSTextView, text.isEditable {
@@ -1072,6 +1173,10 @@ extension StepRun {
                 if w[0] == "initial-location", w.count == 2, StepRun.isQuoted(w[1]) { route = StepRun.unquoted(w[1]) }
                 if w[0] == "file", w.count == 4 {
                     setupFiles.append((StepRun.unquoted(w[1]), StepRun.unquoted(w[2]), StepRun.unquoted(w[3])))
+                }
+                if w[0] == "folder", !addFolder(Array(w.dropFirst())) {
+                    fputs("bad spec near line \(lineNo)\n", __stderrp)
+                    return 2
                 }
                 if w[0] == "local-storage" || w[0] == "session-storage", w.count == 3 {
                     // The spec's own store (Files.swift: a test build never reads the defaults).

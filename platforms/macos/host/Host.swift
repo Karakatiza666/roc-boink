@@ -264,10 +264,120 @@ final class Node {
     }
 }
 
+// MARK: - The pages
+
+/// One window of the app and its page: a scroll view over the document that holds the root
+/// stack, which scrolls only when the window is smaller than its content needs. The implicit
+/// window's root stack is the root node's view; a `<window>` element's is its own view
+/// (Windows.swift).
+final class Page: NSObject, NSWindowDelegate {
+    let window: NSWindow
+    /// The `window` element; nil for the implicit window.
+    let node: Node?
+    let page = NSScrollView()
+    let document = FlippedView()
+    /// Whether the last sync found a scroll area or list in the page (the window then stops
+    /// growing to fit its content).
+    var flexible = false
+    /// A `<window>`: whether it was placed and shown (its first sync), whether its size is the
+    /// user's (it opened at `size` or at a remembered frame, so it never fits its content), the
+    /// zoom the user asked for, and the last state it reported (`onstate`).
+    var opened = false
+    var userSized = false
+    /// Until the first sync: whether the window took a remembered frame, else its `size`.
+    var restored = false
+    var opening: NSSize?
+    var zoomed = false
+    var reported = ""
+    weak var host: Host?
+
+    init(window: NSWindow, stack: NSStackView, node: Node?, host: Host) {
+        self.window = window
+        self.node = node
+        self.host = host
+        super.init()
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        let content = ContentView()
+        content.host = host
+        page.hasVerticalScroller = true
+        page.hasHorizontalScroller = true
+        page.autohidesScrollers = true
+        page.drawsBackground = false
+        page.translatesAutoresizingMaskIntoConstraints = false
+        document.translatesAutoresizingMaskIntoConstraints = false
+        document.addSubview(stack)
+        page.documentView = document
+        content.addSubview(page)
+        let clip = page.contentView
+        // Below the priority that holds a window's size (500), so filling never resizes
+        // the window, and below a view's compression resistance (750): what cannot
+        // shrink makes the document taller than the window, and the page scrolls it.
+        let fillWidth = document.widthAnchor.constraint(equalTo: clip.widthAnchor)
+        let fillHeight = document.heightAnchor.constraint(equalTo: clip.heightAnchor)
+        fillWidth.priority = .init(490)
+        fillHeight.priority = .init(490)
+        NSLayoutConstraint.activate([
+            page.topAnchor.constraint(equalTo: content.topAnchor),
+            page.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            page.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            page.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            document.topAnchor.constraint(equalTo: clip.topAnchor),
+            document.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
+            document.widthAnchor.constraint(greaterThanOrEqualTo: clip.widthAnchor),
+            document.heightAnchor.constraint(greaterThanOrEqualTo: clip.heightAnchor),
+            fillWidth, fillHeight,
+            stack.topAnchor.constraint(equalTo: document.topAnchor),
+            stack.leadingAnchor.constraint(equalTo: document.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: document.trailingAnchor),
+            stack.bottomAnchor.constraint(equalTo: document.bottomAnchor),
+            document.widthAnchor.constraint(greaterThanOrEqualToConstant: 320),
+        ])
+        window.contentView = content
+        // Tab follows the page: AppKit computes the key view loop again when views come and go
+        // (a row, a {#key} block). Set once; the content view is never replaced.
+        window.autorecalculatesKeyViewLoop = true  // key view loop (tab-mutant)
+        window.delegate = self
+    }
+
+    // The window's own events (Windows.swift). A screen change sizes the window again, between
+    // turns: AppKit may report it from inside a resize the host itself made.
+    func windowDidChangeScreen(_ note: Notification) { DispatchQueue.main.async { self.host?.refit() } }
+    func windowDidBecomeMain(_ note: Notification) { host?.windowActivated(self, true) }
+    func windowDidResignMain(_ note: Notification) { host?.windowActivated(self, false) }
+    func windowDidMiniaturize(_ note: Notification) { host?.reportState(self) }
+    func windowDidDeminiaturize(_ note: Notification) { host?.reportState(self) }
+    func windowDidEnterFullScreen(_ note: Notification) { host?.reportState(self) }
+    func windowDidExitFullScreen(_ note: Notification) { host?.reportState(self) }
+
+    /// AppKit's standard frame can equal the frame of a window that fits its content, so the
+    /// zoom is the page's own record, not `isZoomed`.
+    func windowShouldZoom(_ window: NSWindow, toFrame newFrame: NSRect) -> Bool {
+        zoomed.toggle()
+        return true
+    }
+
+    func windowDidResize(_ note: Notification) {
+        // A resize by the user ends a zoom.
+        if window.inLiveResize { zoomed = false }
+        host?.reportState(self)
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool { host?.closeAsked(self) ?? true }
+}
+
 // MARK: - The host
 
 final class Host: NSObject, NSTextFieldDelegate {
-    let window: NSWindow
+    /// The implicit window's page, and the page of each mounted `<window>` in mount order
+    /// (Windows.swift). The main window is the first `<window>`, else the implicit one.
+    private(set) var implicit: Page!
+    var pages: [Page] = []
+    var main: Page { pages.first ?? implicit! }
+    var window: NSWindow { main.window }
+    var page: NSScrollView { main.page }
+    var document: FlippedView { main.document }
+    /// Set while `sync` lays the pages out: a window event then is queued (`post`).
+    var syncing = false
     /// The root container: node handle 0, the window's content.
     let root = Node(.element("ui-vstack"))
     /// Every live node by handle.
@@ -298,16 +408,9 @@ final class Host: NSObject, NSTextFieldDelegate {
     var constraints: [ObjectIdentifier: [String: NSLayoutConstraint]] = [:]
     /// Views a framed stack places by frame (Frames.swift).
     var framedViews = Set<ObjectIdentifier>()
-    /// Whether the last sync found a scroll area or list (the window then stops growing
-    /// to fit its content).
-    var flexible = false
     /// Whether an attribute that can move or resize a view changed since the last
     /// layout pass (`sync`).
     var relayout = false
-    /// The window's page: a scroll view over the document that holds the root stack,
-    /// which scrolls only when the window is smaller than its content needs.
-    let page = NSScrollView()
-    let document = FlippedView()
 
     // The applier's state (Applier.swift).
     /// The TEMPLATE records by template number.
@@ -360,7 +463,6 @@ final class Host: NSObject, NSTextFieldDelegate {
     #endif
 
     init(window: NSWindow) {
-        self.window = window
         super.init()
         root.id = 0
         nodes[0] = root
@@ -369,46 +471,7 @@ final class Host: NSObject, NSTextFieldDelegate {
         root.view = stack
         // The app's root element fills the window.
         for (name, value) in [("spacing", "12"), ("padding", "20 20 20 20"), ("align", "fill")] { setAttr(root, name, value) }
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        let content = ContentView()
-        content.host = self
-        page.hasVerticalScroller = true
-        page.hasHorizontalScroller = true
-        page.autohidesScrollers = true
-        page.drawsBackground = false
-        page.translatesAutoresizingMaskIntoConstraints = false
-        document.translatesAutoresizingMaskIntoConstraints = false
-        document.addSubview(stack)
-        page.documentView = document
-        content.addSubview(page)
-        let clip = page.contentView
-        // Below the priority that holds a window's size (500), so filling never resizes
-        // the window, and below a view's compression resistance (750): what cannot
-        // shrink makes the document taller than the window, and the page scrolls it.
-        let fillWidth = document.widthAnchor.constraint(equalTo: clip.widthAnchor)
-        let fillHeight = document.heightAnchor.constraint(equalTo: clip.heightAnchor)
-        fillWidth.priority = .init(490)
-        fillHeight.priority = .init(490)
-        NSLayoutConstraint.activate([
-            page.topAnchor.constraint(equalTo: content.topAnchor),
-            page.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            page.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            page.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-            document.topAnchor.constraint(equalTo: clip.topAnchor),
-            document.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
-            document.widthAnchor.constraint(greaterThanOrEqualTo: clip.widthAnchor),
-            document.heightAnchor.constraint(greaterThanOrEqualTo: clip.heightAnchor),
-            fillWidth, fillHeight,
-            stack.topAnchor.constraint(equalTo: document.topAnchor),
-            stack.leadingAnchor.constraint(equalTo: document.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: document.trailingAnchor),
-            stack.bottomAnchor.constraint(equalTo: document.bottomAnchor),
-            document.widthAnchor.constraint(greaterThanOrEqualToConstant: 320),
-        ])
-        window.contentView = content
-        // Tab follows the page: AppKit computes the key view loop again when views come and go
-        // (a row, a {#key} block). Set once; the content view is never replaced.
-        window.autorecalculatesKeyViewLoop = true  // key view loop (tab-mutant)
+        implicit = Page(window: window, stack: stack, node: nil, host: self)
         listenForShortcuts()
         listenForPointers()
         listenForSwipes()
@@ -666,7 +729,7 @@ final class Host: NSObject, NSTextFieldDelegate {
             if let id = d.id, nodes[id] === d { nodes.removeValue(forKey: id) }
             if let v = d.view {
                 byView.removeValue(forKey: ObjectIdentifier(v))
-                if let inner = (v as? NSScrollView)?.documentView ?? (v as? SecureField)?.field { byView.removeValue(forKey: ObjectIdentifier(inner)) }
+                if let inner = (v as? NSScrollView)?.documentView ?? (v as? SecureField)?.field ?? (v as? SwitchRow)?.toggle { byView.removeValue(forKey: ObjectIdentifier(inner)) }
                 constraints.removeValue(forKey: ObjectIdentifier(v))
                 framedViews.remove(ObjectIdentifier(v))
                 v.removeFromSuperview()

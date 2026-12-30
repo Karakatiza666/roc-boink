@@ -1,0 +1,20 @@
+test "Controls: radio and checkbox groups"
+ok 1 expect-checked role radio "Medium" true
+ok 2 expect-checked role radio "Small" false
+ok 3 expect-visible text "Size is medium"
+ok 4 click role radio "Small"
+ok 5 expect-checked role radio "Small" true
+ok 6 expect-checked role radio "Medium" false
+ok 7 expect-visible text "Size is small"
+ok 8 check role radio "Large"
+ok 9 expect-checked role radio "Large" true
+ok 10 expect-checked role radio "Small" false
+ok 11 expect-visible text "Size is large"
+ok 12 expect-count role group "Size" 1
+ok 13 expect-checked label "Mail" true
+ok 14 check label "News"
+ok 15 expect-visible text "Topics: news, mail"
+ok 16 uncheck label "Mail"
+ok 17 expect-visible text "Topics: news"
+ok 18 expect-law
+passed 18 of 18

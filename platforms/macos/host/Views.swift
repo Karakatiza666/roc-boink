@@ -192,8 +192,9 @@ extension Host {
 
     /// Give an element its AppKit view, decided once by its name.
     func makeView(_ n: Node) {
-        // `ui-hover` has no view: its child's stands in its place (Hover.swift).
-        guard n.view == nil, let name = n.name, name != "ui-hover" else { return }
+        // `ui-hover` has no view: its child's stands in its place (Hover.swift). Nor has the
+        // implicit `app` element, which holds the windows (Windows.swift).
+        guard n.view == nil, let name = n.name, name != "ui-hover", name != Host.appName else { return }
         let view: NSView
         switch name {
         case "ui-hstack", "ui-vstack", "ui-form", "ui-row":
@@ -221,6 +222,10 @@ extension Host {
             view = NSButton(title: "", target: self, action: #selector(pressed(_:)))
         case "ui-text-field":
             view = makeTextField(n)  // Fields.swift
+        case "ui-search-field":
+            view = makeSearchField(n)
+        case "ui-combo-box":
+            view = makeComboBox(n)
         case "ui-text-area":
             let scroll = NSTextView.scrollableTextView()
             scroll.borderType = .bezelBorder
@@ -235,10 +240,16 @@ extension Host {
             view = scroll
         case "ui-checkbox":
             view = NSButton(checkboxWithTitle: "", target: self, action: #selector(toggled(_:)))
+        case "ui-radio":
+            view = NSButton(radioButtonWithTitle: "", target: self, action: #selector(radioPicked(_:)))
         case "ui-slider":
             let slider = NSSlider(value: 0, minValue: 0, maxValue: 100, target: self, action: #selector(slid(_:)))
             slider.isContinuous = true
             view = slider
+        case "ui-switch":
+            view = makeSwitch(n)  // Choices.swift
+        case "ui-stepper":
+            view = makeStepper()
         case "ui-dropdown":
             let popup = NSPopUpButton(frame: .zero, pullsDown: false)
             popup.target = self
@@ -292,6 +303,9 @@ extension Host {
             view = Overlay()  // Drawing.swift
         case "ui-gpu-surface":
             view = GpuSurface(frame: .zero)  // GpuSurface.swift
+        case "ui-window":
+            // The window's root stack; its page and NSWindow come at the batch's end (Windows.swift).
+            view = makeWindowStack()
         default:
             fatal("<\(name)> is not a native element this host knows")
         }
@@ -335,6 +349,13 @@ extension Host {
     func applyAttr(_ n: Node, _ name: String, _ value: String?) {
         // Drawing surfaces and overlays (Drawing.swift).
         if applyDrawingAttr(n, name, value) { return }
+        // A window's own attributes go to its NSWindow, once its page is made (Windows.swift).
+        if n.name == Host.windowName, Host.windowAttributes.contains(name) {
+            if let page = page(of: n) { applyWindowAttr(page, name, value) }
+            return
+        }
+        // Switches, steppers and a slider's `step` (Choices.swift).
+        if applyChoiceAttr(n, name, value) { return }
         // A `secure={Bool}` field is a container (Fields.swift): the frame is the container's,
         // every other attribute is the field's in it.
         let view = ["width", "height", "squeeze"].contains(name) ? n.view : n.control
@@ -417,6 +438,9 @@ extension Host {
         case (let picture as Picture, "aria-label"):
             picture.label(value ?? "")
         // Choices
+        case (let combo as NSComboBox, "choices"):
+            combo.removeAllItems()
+            combo.addItems(withObjectValues: Host.choices(value))
         case (let popup as NSPopUpButton, "choices"):
             popup.removeAllItems()
             popup.addItems(withTitles: Host.choices(value))
@@ -467,6 +491,12 @@ extension Host {
             scroll.documentView?.setAccessibilityLabel(Host.accessibleName(value))
         case (let list as ListBox, "aria-label"):
             list.table.setAccessibilityLabel(Host.accessibleName(value))
+        // A named stack is a group to VoiceOver ("Size, group"), as the radios of a choice.
+        case (let stack as Stack, "aria-label"):
+            let label = Host.accessibleName(value)
+            stack.setAccessibilityElement(label != nil)
+            stack.setAccessibilityRole(.group)
+            stack.setAccessibilityLabel(label)
         case (let bar as NSProgressIndicator, "aria-label"):
             bar.setAccessibilityLabel(Host.accessibleName(value))
         case (let image as NSImageView, "aria-label"):
@@ -530,9 +560,11 @@ extension Host {
         // pop-up's choices select its value again.
         case (let slider as NSSlider, "min"):
             slider.minValue = Double(value ?? "") ?? 0
+            setTicks(slider, n)
             applyAttr(n, "value", n.attrs["value"])
         case (let slider as NSSlider, "max"):
             slider.maxValue = Double(value ?? "") ?? 100
+            setTicks(slider, n)
             applyAttr(n, "value", n.attrs["value"])
         case (let slider as NSSlider, "value"):
             let v = Double(value ?? "") ?? 0
@@ -814,11 +846,11 @@ extension Host {
     }
 
     /// A hidden title still names the control to VoiceOver; only its symbol
-    /// (or a checkbox's box) is drawn.
+    /// (or a checkbox's box, a radio's dot) is drawn.
     func setTitleDisplay(_ button: NSButton, _ word: String) {
-        let checkbox = byView[ObjectIdentifier(button)]?.name == "ui-checkbox"
+        let marked = ["ui-checkbox", "ui-radio"].contains(byView[ObjectIdentifier(button)]?.name)
         switch word {
-        case "visible": button.imagePosition = checkbox || button.image != nil ? .imageLeading : .noImage
+        case "visible": button.imagePosition = marked || button.image != nil ? .imageLeading : .noImage
         case "hidden": button.imagePosition = .imageOnly
         default: fatal("title display \(word) is not visible or hidden")
         }
@@ -923,7 +955,9 @@ extension Host {
     /// (less the menu bar and the Dock) less the title bar. A spec's window
     /// is on a virtual screen instead (`SpecScreen`), so the same steps size
     /// the window the same way on any display.
-    func windowRoom() -> NSSize {
+    func windowRoom() -> NSSize { windowRoom(window) }
+
+    func windowRoom(_ window: NSWindow) -> NSSize {
         let unbounded = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         if driven { return SpecScreen.room }
         guard let screen = window.screen else { return unbounded }
@@ -972,29 +1006,44 @@ extension Host {
             for (_, owner) in owners { refresh(owner) }
         }
         var unsettled: [Box] = []
-        let flexibleNow = layoutPass(root, &unsettled)
-        if let content = window.contentView {
-            // Twice: the first pass gives wrapping labels their widths, and
-            // with them their heights (`Label`).
-            content.layoutSubtreeIfNeeded()
-            content.layoutSubtreeIfNeeded()
-            // What the content needs, measured on the page's document
-            // alone; the window gives it that, within the room its screen
-            // has, and the page scrolls what does not fit.
-            let fit = document.fittingSize
-            let current = content.frame.size
-            let room = windowRoom()
-            let height = flexibleNow && flexible ? max(fit.height, current.height) : fit.height
-            let size = NSSize(width: min(max(fit.width, window.contentLayoutRect.width), room.width), height: min(height, room.height))
-            window.contentMinSize = NSSize(width: min(fit.width, room.width), height: min(fit.height, room.height))
-            if size != current { window.setContentSize(size) }        }
+        syncing = true
+        defer { syncing = false }
+        // The implicit window while no `<window>` is mounted, else the page of each.
+        for page in pages.isEmpty ? [implicit!] : pages {
+            let top = page.node ?? root
+            let flexibleNow = layoutPass(top, &unsettled)
+            if page.node != nil && !page.opened { beginOpening(page) }
+            if let content = page.window.contentView {
+                // Twice: the first pass gives wrapping labels their widths, and
+                // with them their heights (`Label`).
+                content.layoutSubtreeIfNeeded()
+                content.layoutSubtreeIfNeeded()
+                // What the content needs, measured on the page's document
+                // alone; the window gives it that, within the room its screen
+                // has, and the page scrolls what does not fit.
+                let fit = page.document.fittingSize
+                let current = content.frame.size
+                let size: NSSize
+                if page.node != nil {
+                    size = windowContentSize(page, fit: fit, keepHeight: flexibleNow && page.flexible)
+                } else {
+                    let window = page.window
+                    let room = windowRoom(window)
+                    let height = flexibleNow && page.flexible ? max(fit.height, current.height) : fit.height
+                    size = NSSize(width: min(max(fit.width, window.contentLayoutRect.width), room.width), height: min(height, room.height))
+                    window.contentMinSize = NSSize(width: min(fit.width, room.width), height: min(fit.height, room.height))
+                }
+                if size != current { page.window.setContentSize(size) }
+            }
+            page.flexible = flexibleNow
+            if page.node != nil && !page.opened { openWindow(page) }
+        }
         // The window now has room for each new scroll area's opening
         // height; from here on the window decides it.
         for box in unsettled {
             box.settled = true
             constraints[ObjectIdentifier(box)]?["opening"]?.priority = .init(49)
         }
-        flexible = flexibleNow
     }
 
     /// Whether `n` holds a scroll area or list outside any other one. A
@@ -1008,7 +1057,8 @@ extension Host {
             return true
         }
         var any = false
-        for child in n.children where child.name != nil {
+        // A window's content is its own page's (`sync`).
+        for child in n.children where child.name != nil && child.name != Host.windowName {
             if layoutPass(child, &unsettled) { any = true }
         }
         if let stack = n.view as? NSStackView, (n.attrs["distribution"] ?? "gravity") == "gravity" {
@@ -1027,7 +1077,8 @@ extension Host {
     func refresh(_ owner: Node) {
         switch owner.view {
         case let stack as NSStackView:
-            arrange(stack, owner)
+            // A window's root stack stretches its children across it, as the implicit window's.
+            arrange(stack, owner, fillAll: owner.name == Host.windowName)
         case let box as ScrollBox:
             arrange(box.stack, owner, fillAll: true)
         case let box as ListBox:
@@ -1040,7 +1091,7 @@ extension Host {
         case let overlay as Overlay:
             let kids = owner.children.filter { $0.name != nil }
             overlay.hold(kids.first.flatMap(shownView), kids.dropFirst().first.flatMap(shownView))
-        case let button as NSButton where owner.name == "ui-button" || owner.name == "ui-file-button":
+        case let button as NSButton where owner.name == "ui-button" || owner.name == "ui-file-button" || owner.name == "ui-radio":
             button.title = owner.textContent
             setTitleDisplay(button, owner.attrs["title-display"] ?? "visible")
         case let label as NSTextField where !label.isEditable:
@@ -1131,7 +1182,7 @@ extension Host {
 
     @objc func slid(_ sender: NSSlider) {
         guard let n = byView[ObjectIdentifier(sender)] else { return }
-        dispatch("input", at: n, text: String(Int(sender.doubleValue.rounded())))
+        dispatch("input", at: n, text: String(Int(onScale(sender.doubleValue, sender, n).rounded())))
     }
 
     @objc func chose(_ sender: NSPopUpButton) {
@@ -1156,11 +1207,17 @@ extension Host {
 
     func controlTextDidChange(_ note: Notification) {
         guard let field = note.object as? NSTextField, let n = byView[ObjectIdentifier(field)] else { return }
+        (field as? SearchField)?.reported = field.stringValue
         dispatch("input", at: n, text: field.stringValue)
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         guard selector == #selector(NSResponder.insertNewline(_:)), let n = byView[ObjectIdentifier(control)] else { return false }
+        // A search field's Return is its own `submit`, not its form's.
+        if n.name == Host.elementName("search-field") {
+            if n.listeners["submit"] != nil { dispatch("submit", at: n) }
+            return true
+        }
         submit(from: n)
         return true
     }

@@ -133,6 +133,7 @@ Emit := [].{
 			Seed(n) => "seed ${n.to_str()}"
 			InitialLocation(l) => "initial-location ${Emit.quote(l)}"
 			File({ name, mime, text }) => "file ${Emit.quote(name)} ${Emit.quote(mime)} ${Emit.quote(text)}"
+			Folder({ name, files }) => Str.join_with(["folder ${Emit.quote(name)}"].concat(files.map(|f| "${Emit.quote(f.path)} ${Emit.quote(f.text)}")), " ")
 			Storage({ area, key, value }) => "${if (area == Local) "local-storage" else "session-storage"} ${Emit.quote(key)} ${Emit.quote(value)}"
 			Page(p) => "page ${Emit.quote(p)}"
 			Hosts(hs) => "hosts ${Str.join_with(hs.map(Step.host_name), " ")}"
@@ -294,6 +295,13 @@ Emit := [].{
 			ExpectScroll({ x, y }) => [Emit.dec(x), Emit.dec(y)]
 			ExpectEntry(l, t) => [Emit.loc(l), q(t)]
 			Dispatch({ target, event, data }) => [Emit.loc(target), q(event), q(data)]
+			HostAnswer({ name: service, status, text, hold }) =>
+				[q(service), q(text)]
+					.concat(if (status == 200) [] else [":status", status.to_str()])
+					.concat(if (hold) [":hold"] else [])
+			HostEvent({ name: event, data }) => [q(event), q(data)]
+			ExpectHost(Line(line)) => [q(line)]
+			ExpectHost(Nothing) => []
 			ExpectStatus({ url, status }) => [q(url), status.to_str()]
 			ExpectHeader({ url, name, value }) => [q(url), q(name), q(value)]
 			ExpectBodyHas({ url, text }) | ExpectBodyLacks({ url, text }) => [q(url), q(text)]
@@ -476,7 +484,7 @@ Emit := [].{
 
 expect {
 	match Step.parse(every) {
-		Ok(spec) => spec.steps.len() == 115 and spec.setup.len() == 9
+		Ok(spec) => spec.steps.len() == 121 and spec.setup.len() == 10
 		Err(_) => Bool.False
 	}
 }

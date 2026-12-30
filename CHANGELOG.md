@@ -1,5 +1,21 @@
 ## Unreleased
 
+### Core API: grants
+
+- New core `Grant` and an optional `grants` field in `App`: the services that an app may use (`Grant.http`, `files`, `paths`, `clipboard`, `notifications`, `open_urls`, `open_files`, `processes`, `tcp`, `sqlite`, `env`, `print`, `microphone`, `camera`, `js`). `Grant.check` finds a list that is not valid, and `Grant.guard` limits a host call to the list: a call without its grant answers `not granted: Grant.NAME`. An app without `grants` can do everything, as before. The platforms use the check and the guard in a later step. [Grants](site/content/boink/grants.md).
+- New `Io.kind_group` and `Io.Group`: the group of an operation kind, which `Io.restrict` and `Grant.guard` share.
+### Core API: SQLite
+
+- New core `Sqlite`: `open!`, `exec!`, `query!` with typed rows, `each!` by pages, `transaction!`, `migrate!` and `close!` (kinds 220 to 226). Every host answers `NotHere` until its engine has SQLite (later steps). [SQLite](site/content/boink/sqlite.md).
+
+### Core API: Os and Process
+
+- New core `Os`: `open!` opens a URL or a file in its default program, `env!` reads an environment variable, and `announce!` says a text with the screen reader (kinds 45, 47 and 188). [System calls](site/content/boink/system.md).
+- `Process` moves from the Blitz and DVUI platforms to core, with the same calls and kinds (50 to 56). `pf.Process` and the `open!` and `env!` of `pf.Desktop` pass the calls on to core. They are deprecated in 0.0.10 and go in 0.0.11.
+### Host library: SQLite
+
+- New `hostlib/sqlite` for the native hosts: on Apple it loads the system `libsqlite3.dylib` at the first open; on Linux and Windows it links the SQLite amalgamation 3.55.0 (a lazy dependency with a pinned hash). Each database has its own thread, a transaction lock, a cache of 64 statements and pages of 1000 rows or 1 MiB. The engines use it in later steps (core `Sqlite`, kinds 220 to 226). Test: `zig build hostlib-sqlite-test`. [hostlib](hostlib/README.md).
+
 ### Core API: JS effects
 
 - New in core `Js`: typed endpoints that a JS file beside the Roc module implements (`Js.call`, `Js.events`), with `ask!`, `task`, `fire!`, `listen!`, `next!`, `Js.Handle`, typed errors and fakes (`Js.faked`, `Js.faked_await`). `Io.restrict` passes them only when all six groups are true. This change adds the Roc half; the web runtime and the build check follow. [JavaScript effects](site/content/web/javascript-effects.md).
@@ -14,6 +30,12 @@
 ### Added
 
 - `boink dev` runs the app's own server: the `server` of `Build.roc`. boink builds it, starts it on a free port with `HOST`, `PORT`, `BOINK_WWW`, `BOINK_DEV` and the `.env` pairs, waits until it accepts connections and sends requests to it. A change builds the server again and starts it; its output comes with the prefix `server:`. Markup swap and model keep stay. [GUIDE](docs/GUIDE.md#run-a-full-stack-app-in-dev-mode).
+### Specs: the test host of the macOS runner
+
+- New spec steps `host-answer`, `host-event` and `expect-host`, and the setup form `folder`. The macOS runner reads them; the other runners refuse them. [BOINK_SPECS](docs/BOINK_SPECS.md#613-built-the-macos-runner), [Specs](site/content/macos/specs.md).
+### Keys attributes
+
+- boink: a schema can mark an attribute as a shortcut (`check = .keys`). boink checks the text at compile time (error `KEYS`) and writes it for the host; `apple_word` is the macOS form (`mod+shift+k` is `shift+cmd+k`). No shipped element uses it yet. [Key syntax](site/content/boink/keys.md).
 
 ### Core API: clipboard, camera and microphone, random bytes, digests
 
@@ -46,6 +68,7 @@
 ### macOS
 
 - The IO pool of the DVUI host (files, picked-file reads, digests and copies, child processes), its completion queue and the shared part of its OS layer are now the host library `hostlib/io` (module `hostio`), so that the macOS engine can use them. No change for apps. `zig build hostio-test` runs their tests.
+- The `<window>` element: an app with a `<window>` has that window in place of the implicit one, with `title`, `subtitle`, `size`, `min-size`, `max-size`, `position`, `remember`, `resizable`, `title-bar`, `background`, `state`, `visible` and `edited`, and the events `onclose`, `onactivate` and `onstate` (new types `Mac.Size`, `Mac.WindowPosition`, `Mac.TitleBar`, `Mac.WindowState`, `Mac.CloseReason`). One window at a time for now. A template can have several windows at its root (boink: schema field `roots`, docs/BOINK_SCHEMA.md 31). [Windows](site/content/macos/windows.md).
 - `platforms/macos/UPSTREAM.md` names a second upstream commit, roc-native-macos `0039172` (release 0.1.0, 2026-12-28) beside `1b4142f`; a taken file's header may name either, and `scripts/macos-upstream-check.sh` fails on any other commit.
 ### Added
 
@@ -57,6 +80,9 @@
 ### Added
 
 - Web and Blitz templates have `<boink:key>`: `event="keydown"` and `event="keyup"` give an `Html.KeyEvent`, and `event="shortcut" keys="mod+k, mod+shift+p"` takes a list of shortcuts, with the attribute `repeat`. One grammar of shortcuts for every target: `mod` is Command on Apple and Control elsewhere, and names are case-insensitive. On DVUI, `keys` takes `mod` too. [web events](site/content/web/events.md).
+- macOS: `<switch>` (`bind:checked`), `<stepper>` (`bind:value`, `wraps`) and `step` on `<slider>`.
+- macOS: `<radio>`, `bind:group` on `<radio>` and `<checkbox>`, and `aria-label` on `<vstack>` and `<hstack>`.
+- macOS: `<search-field>` and `<combo-box>`.
 
 ### Fixed
 

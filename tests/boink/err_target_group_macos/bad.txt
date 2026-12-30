@@ -1,0 +1,7 @@
+── ● BIND ── Bad.boink:7:28
+
+7 | 	<slider min={0} max={100} bind:group={level} />
+    	                          ^
+
+`bind:group`: only `<radio>` and `<checkbox>` take `bind:group`.
+

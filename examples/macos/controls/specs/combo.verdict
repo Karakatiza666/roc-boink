@@ -1,0 +1,10 @@
+test "Controls: combo box"
+ok 1 fill role combobox "City" "Lis"
+ok 2 expect-visible text "City is Lis"
+ok 3 select-option role combobox "City" "London"
+ok 4 expect-value role combobox "City" "London"
+ok 5 expect-visible text "City is London"
+ok 6 fill role combobox "City" "Lima"
+ok 7 expect-visible text "City is Lima"
+ok 8 expect-law
+passed 8 of 8

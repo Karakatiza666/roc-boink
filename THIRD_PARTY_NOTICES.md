@@ -42,6 +42,10 @@ A web app that you ship contains the platform, so ship these notices and `licens
 
 https://publicsuffix.org, https://github.com/publicsuffix/list. The Blitz and DVUI hosts refuse a cookie whose `Domain` is a public suffix (`co.uk`, `github.io`). `hostlib/psl/public_suffix_list.dat` is the list unchanged (its header has the version, 2026-12-13_18-26-49_UTC), `hostlib/psl/test_psl.txt` is the list's own test file (public domain, CC0), and `hostlib/psl_gen.zig` turns the list into the trie that `hostlib/psl.zig` embeds in `libhost.a`. The license is the MPL 2.0 (`hostlib/psl/LICENSE-MPL-2.0`; `licenses/MPL-2.0.txt` in the Blitz bundle, `THIRD_PARTY_LICENSES.md` in the DVUI one). The source of the list is at the addresses above and in this repository.
 
+## SQLite (public domain)
+
+https://sqlite.org. `hostlib/sqlite` calls SQLite. Hosts that are not on Apple link the SQLite amalgamation, which the build downloads (`build.zig.zon`, `sqlite_amalgamation`); Apple hosts load the system library. SQLite is in the public domain and asks for no notice (`licenses/sqlite/README.md`).
+
 ## Joy (Apache License 2.0)
 
 https://github.com/niclas-ahden/joy, Copyright [2024] [Niclas Åhdén].

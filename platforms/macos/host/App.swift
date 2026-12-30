@@ -1,6 +1,7 @@
 // From roc-native-macos 1b4142f6f5ceea9915662bfb3568bdb12b0230c9, UPL 1.0 (see platforms/macos/LICENSE-UPL)
-// The application: one window hosting one engine instance (A1), the standard menu bar
-// (Menus.swift), and the window sized again when its screen changes (A2).
+// The application: one engine instance (A1) in the implicit window or in the app's `<window>`
+// elements (Windows.swift), the standard menu bar (Menus.swift), and the windows sized again
+// when their screens change (A2).
 //
 // Changed from upstream host/App.swift: no Reload (decision O6: no Command-R reload), no
 // `ROC_APPEARANCE` (step M20), no spec run (step M3), no benchmark (step M17); the engine
@@ -32,7 +33,7 @@ final class HostWindow: NSWindow {
     }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate {
     var host: Host?
     /// The route of a URL scheme link that came before the engine started (RT13: a launch by
     /// the link; AppKit may call `application(_:open:)` before `applicationDidFinishLaunching`).
@@ -90,19 +91,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             flags = "\(route)\n0\n" + args.joined(separator: " ")
         }
         host.start(flags: flags, check: driven)
-        // A dev build (`boink dev`) takes the frame of the build before it (Dev.swift).
-        if !host.devStart() { window.center() }
-        window.makeKeyAndOrderFront(nil)
+        // A dev build (`boink dev`) takes the frame of the build before it (Dev.swift). A
+        // `<window>` the start mounted is shown already, and the implicit window is not.
+        let placed = host.devStart()
+        if host.pages.isEmpty {
+            if !placed { window.center() }
+            window.makeKeyAndOrderFront(nil)
+        }
         NSApp.activate(ignoringOtherApps: true)
         // Sized again for the screen it is shown on.
         host.refit()
-        window.delegate = self
     }
 
-    /// The window moved to another screen, or the screens changed: the window keeps
-    /// within the room it now has (`Host.windowRoom`). After the change, between turns:
-    /// AppKit may report it from inside a resize the host itself made.
-    func windowDidChangeScreen(_ note: Notification) { DispatchQueue.main.async { self.host?.refit() } }
+    /// The screens changed: each window keeps within the room it now has (`Host.windowRoom`).
+    /// After the change, between turns: AppKit may report it from inside a resize the host
+    /// itself made. A window that moves to another screen is its page's (Host.swift).
     func applicationDidChangeScreenParameters(_ note: Notification) { DispatchQueue.main.async { self.host?.refit() } }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool { true }

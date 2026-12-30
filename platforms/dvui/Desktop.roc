@@ -1,4 +1,5 @@
 import core.Io
+import core.Os
 import Host
 
 ## The desktop around the app (DESIGN.md "Batch 3C"): open a URL or a file in
@@ -31,7 +32,7 @@ Desktop :: [].{
 	## Waits until the opener has handed it over. A target that starts with `-` is not opened:
 	## `OpenFailed`, as `xdg-open` would read it as an option (write `./-name` for such a file).
 	open! : Io(s), Str => Try({}, [OpenFailed(Str), Canceled])
-	open! = |io, target| launched(io.op!(45, 0, target, []))
+	open! = |io, target| Os.open!(io, target)
 
 	## Show a desktop notification: `notify-send` on Linux, `osascript` on macOS. Windows has no
 	## notifications here: the call is
@@ -39,12 +40,9 @@ Desktop :: [].{
 	notify! : Io(s), Str, Str => Try({}, [OpenFailed(Str), Canceled])
 	notify! = |io, title, body| launched(io.op!(46, 0, "${title}\u(0)${body}", []))
 
-	## An environment variable.
+	## An environment variable. The same as `core.Os.env!`.
 	env! : Io(s), Str => Try(Str, [NotSet])
-	env! = |io, name| {
-		r = io.op!(47, 0, name, [])
-		if (r.status == 200) Ok(r.text) else Err(NotSet)
-	}
+	env! = |io, name| Os.env!(io, name)
 }
 
 launched : Io.Answer -> Try({}, [OpenFailed(Str), Canceled])
