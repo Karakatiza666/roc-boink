@@ -774,10 +774,12 @@ fn emitLive(ctx: *Ctx, app: []const u8) !u8 {
         if ((try src_dir.statFile(ctx.io, e.name, .{})).mtime.nanoseconds > since.nanoseconds) return 3;
     };
     // The modules of the app. A module with a value is not read: only the value goes to the app.
+    // Another module that a plugin made reads a value only to check its own (live.zig).
     const app_src = readText(ctx, try std.fs.path.join(a, &.{ dir, std.fs.path.basename(app) })) orelse return 3;
     var texts: std.ArrayList([]const u8) = .empty;
     try texts.append(a, app_src);
     var seen: std.StringArrayHashMapUnmanaged(void) = .empty;
+    var of_plugins: std.ArrayList([]const u8) = .empty;
     var i: usize = 0;
     while (i < texts.items.len) : (i += 1) for (try livem.imports(a, texts.items[i])) |mod| {
         if ((try seen.getOrPut(a, mod)).found_existing) continue;
@@ -785,24 +787,31 @@ fn emitLive(ctx: *Ctx, app: []const u8) !u8 {
             if (m.data.name.len > 0) continue;
             if (m.changed) return livePrint(ctx, try textm.print(a, "the app uses `{s}`", .{mod}));
         }
-        if (readText(ctx, try textm.print(a, "{s}/{s}.roc", .{ dir, mod }))) |text| try texts.append(a, text);
+        const text = readText(ctx, try textm.print(a, "{s}/{s}.roc", .{ dir, mod })) orelse continue;
+        try texts.append(a, text);
+        if (made.contains(mod)) try of_plugins.append(a, text);
     };
     for (seen.keys()) |mod| {
         const m = made.get(mod) orelse continue;
         if (m.data.name.len == 0) continue;
         var uses: livem.Uses = .{ .module = mod, .name = m.data.name, .file = m.data.file };
-        for (texts.items) |text| try uses.read(a, text);
+        for (texts.items) |text| if (!livem.has(of_plugins.items, text)) try uses.read(a, text);
         if (try uses.problem(a)) |why| return if (uses.takes) livePrint(ctx, why) else 3;
         // The program, with the modules that the value needs.
         var needs: std.StringArrayHashMapUnmanaged(void) = .empty;
         try needs.put(a, mod, {});
         var k: usize = 0;
+        var changed = false;
         while (k < needs.count()) : (k += 1) {
+            if (made.get(needs.keys()[k])) |x| changed = changed or x.changed;
             const file = try textm.print(a, "{s}.roc", .{needs.keys()[k]});
             const text = if (made.get(needs.keys()[k])) |x| x.roc else readText(ctx, try std.fs.path.join(a, &.{ dir, file })) orelse continue;
             try writeIfChanged(ctx, try std.fs.path.join(a, &.{ live, file }), text);
             for (try livem.imports(a, text)) |x| try needs.put(a, x, {});
         }
+        const asset = try std.fs.path.join(a, &.{ live, sitem.assets_dir, m.data.file });
+        // The empty file stands for the value of the build, which this still is.
+        if (!changed) if (readText(ctx, asset)) |now| if (now.len == 0) continue;
         const program = try livem.withPackages(a, m.data.program, app_src) orelse return 3;
         const path = try std.fs.path.join(a, &.{ live, "live.roc" });
         try writeIfChanged(ctx, path, program);
@@ -811,7 +820,7 @@ fn emitLive(ctx: *Ctx, app: []const u8) !u8 {
         const res = try spawnAgain(ctx, &argv, 1) orelse return 3;
         // The build tells the errors at their places.
         const bytes = try livem.bytesOf(a, res.stdout) orelse return 3;
-        try writeIfChanged(ctx, try std.fs.path.join(a, &.{ live, sitem.assets_dir, m.data.file }), bytes);
+        try writeIfChanged(ctx, asset, bytes);
     }
     return 0;
 }
