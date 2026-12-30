@@ -57,6 +57,7 @@ A part of `Kit` that a game can do without is a field of the spec, and the field
 | `font_files: Book.file_sheet` | has fonts from files | such a font gives `Failed` with the line to add |
 | `debug: Kit.debug(tools, ink)` | has the panel of the package `debug`: the counters of a turn, numbers of the world, knobs, the phase that allocates. `k.with_panel(Debug.toggle)` opens it, and `show` asks `s.debugs(0)` whether to draw the first group | no panel. `s.debugs` is False |
 | `live: Live.level({ .. })` | goes on after a change of its level or its code in `boink dev`, see below | the game starts again after each build |
+| `net: RoccoNet.part({ room, over_room, frame })`, with `Kit.online!` in `init!` | plays with others over a relay (`net` and `lockstep` of rocconstein), see below | no line, and no code for one |
 | `no_gpu: Kit.run_without_gpu` | also runs with no GPU, for tests and servers: it steps as with a GPU, draws nothing and loads no models, packs, texts or audio. `fault` says why | `Failed` |
 
 In `boink dev`, a game with `packs` loads a changed pack in place, and the game goes on (packages/devmode: a release build has no byte of this). On the web, the page loads again when the game cannot take a change in place: a change of the images of a pack (those that `words` takes are on the pages of the book), or of a skeleton or a socket. A line of `boink dev` names the pack and the reason. It also loads again when a change makes a build, such as a new or a removed name. A desktop app starts again in the same cases. After a build the game starts again, or goes on with `live`. The files of `assets/` that are not in a pack are for the app to watch (`Asset.changed!`).
@@ -85,6 +86,29 @@ The parts that each turn writes (the input, the sounds, the rumble, the picture,
 A game with `open!` starts again after a build, because `open!` makes its world. Without a build it goes on.
 
 Game data with no place, such as costs and lessons, is a `scene.Table`. `Live.table("Rules.rows", get, set)` names the table of the world, and `set` also makes what the game takes from it, such as flat lists of numbers. A game with a level writes `tables: [..]` in `Live.level`, and a game with no level writes `live: Live.tables({ tables, sections, rejoin })`. Each table needs `encoder_for : _` and `parser_for : _` in its tags, `Rules.built` at one place of the app outside of the `.rocl` files, and its name of the file in the code. A `.rocl` file may read `Rules.built` to check its own rows, but it must keep no number of that table. A new or a renamed row needs a build.
+
+### Several players
+
+`net` of the spec says where the room is in the world, and what each frame does with the clock before the steps. For a match in lockstep:
+
+```roc
+net: RoccoNet.part({
+	room: |w| w.line.room(),
+	over_room: |w, f| { ..w, line: w.line.over_room(f) },
+	frame: |w, now| {
+		line = w.line.frame(now)
+		({ ..w, line }, line.drive())
+	},
+}),
+```
+
+`init!` starts the task that keeps the line. It opens a line when the game enters a room, and opens a new one when it breaks, for about 40 s:
+
+```roc
+Kit.online!(ctx, spec, kit, { url: |m| m.relay, open!: |io, url| WebSocket.connect!(io, { url: url }) })
+```
+
+On the web the address can be a path such as `/relay`, for a relay that also gives the page. `Kit.mode(Paused)` stops only this machine, and the others then wait for it. For a pause of the match use `pause` of the line. `examples/herd` of rocconstein is a whole game.
 
 ### Keys that the player changes
 
@@ -127,6 +151,7 @@ The world, the spec of the game and the function `show` stay the same in the fir
 | `RoccoAssets` | the loads of an asset `Library` |
 | `RoccoText` | the pictures and texts of a `Book` |
 | `RoccoLand` | the loads of the cells of a land from files, which `Kit.land` uses |
+| `RoccoNet` | the line of a game with several players to its relay: the field `net` and the task of `Kit.online!` |
 | `RoccoWorker` | the physics service of `phys-worker`: open one, and `close!` it when the game changes to another |
 
 ## Cost
