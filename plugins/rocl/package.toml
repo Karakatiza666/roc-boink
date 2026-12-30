@@ -1,0 +1,30 @@
+description = "Boink plugin for .rocl files: levels, scripts and other trees by indentation"
+tags = ["boink", "plugin", "game", "level", "rocconstein"]
+license = "UPL-1.0"
+docs = "https://github.com/Karakatiza666/roc-boink/tree/master/plugins/rocl"
+examples = '''
+Each line of a `.rocl` file is one Roc expression, and a deeper line is owned by the line above it. `Yard.rocl` beside the app file is the Roc module `Yard`. Errors of Roc are at the lines of the `.rocl` file.
+
+```roc
+app [build] {
+	pf: platform "<roc-boink-plugin URL>",
+	plugin: "<roc-boink-plugin-api URL>",
+	rocl: "<this package's URL>",
+}
+
+import plugin.BoinkPlugin
+import plugin.Build
+import rocl.Rocl
+
+build : Build
+build = Build.{ plugins: [BoinkPlugin.use(Rocl.plugin, {})] }
+```
+
+```
+yard : Level(Kind)
+yard = Level.new({})
+	Thing.wall(12, 0.5, 12).at(0, -0.5, 0)
+	bench = Thing.wall(1.2, 0.5, 0.9).at(-6, 0.5, 6)
+		mug = Thing.prop(Capsule({ r: 0.1, half: 0.1 })).at(0.4, 0.7, 0)
+```
+'''
