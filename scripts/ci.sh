@@ -1330,7 +1330,7 @@ if command -v cargo > /dev/null || [ -x "$HOME/.cargo/bin/cargo" ]; then
 	g=$ROOT/.tmp/games-release
 	gr="env ROC=$ROOT/$ROC ROCCONSTEIN_URLS=$g/rocconstein/urls.txt"
 	gr_jobs=("bash scripts/fetch-rocconstein.sh")
-	gr_jobs+=("env ROC=$ROOT/$ROC bash .tmp/rocconstein/scripts/release.sh 0.0.0 https://github.com/Karakatiza666/rocconstein/releases/download/0.0.0 $g/rocconstein")
+	gr_jobs+=("env ROC=$ROOT/$ROC bash .tmp/rocconstein/scripts/release.sh 0.0.1 https://github.com/Karakatiza666/rocconstein/releases/download/0.0.1 $g/rocconstein")
 	gr_jobs+=("$gr ${Z[*]} release -Drelease-out=$g/roc-boink")
 	for s in $(scripts/package-blitz.sh steps); do gr_jobs+=("scripts/package-blitz.sh build $s"); done
 	gr_jobs+=("${Z[*]} media-libs" "${Z[*]} sound-tools" "${Z[*]} plugin-host" "${Z[*]} dvui-release" "${Z[*]} dvui-release -Ddvui -Dgpu" "bash scripts/release-tools.sh build-one x86_64-linux")
