@@ -1,0 +1,6 @@
+# tests/macos/saves_only: a save is written and read by an app with libboink_media and no other library.
+host-parts
+start
+click button "save"
+await-work
+dump
