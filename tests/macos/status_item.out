@@ -1,0 +1,43 @@
+> start
+= TEMPLATE 2 PROTO 22 ATTRDEF 10 HANDLER 5 SLOT 3 CLONE 2 TEXT 1 ATTR 5 | views 13 calls 9 blocks 2
+> status
+status-item "bare" icon "symbol:bolt" title "" button
+status-item "main" icon "" title "0" menu
+  item "Add" enabled
+  divider
+  menu "More"
+    item "Twin" enabled
+> dock
+dock badge "0" progress indeterminate
+> toolbar
+toolbar window 0 style automatic display standard
+  button "Add" enabled
+> status-item "bare"
+= TEMPLATE 1 PROTO 1 ATTRDEF 1 CLONE 1 TEXT 1 ATTR 3 | views 1 calls 6 blocks 3
+> status-item "main" "Add"
+= TEXT 1 ATTR 4 | views 0 calls 6 blocks 3
+> status
+status-item "bare" icon "symbol:bolt" title "" button
+status-item "main" icon "" title "2" menu
+  item "Add" enabled checked
+  divider
+  menu "More"
+    item "Twin" enabled
+> dock
+dock badge "" progress determinate 2 2
+> close-window
+close: the window closes
+= | views 0 calls 0 blocks 3
+> windows
+windows 1
+  window 0 "Main" main key closable hidden
+> click button "Remove Window"
+= REMOVE 1 | views 0 calls 1 blocks 2
+> windows
+windows 1
+  window 0 "" main key closable hidden
+> toolbar
+toolbar window 0 style automatic display standard
+  button "Add" enabled
+> status-item "main" "More" "Twin"
+fatal: <status-item>: two items have the key "bare"

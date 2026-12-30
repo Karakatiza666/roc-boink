@@ -378,6 +378,7 @@ extension Host {
             if n.name == Host.toolbarName { addToolbar(n) }
             if n.name == Host.statusItemName { addStatusItem(n) }
             if n.name == Host.dockTileName { dockTile.add(n) }
+            if n.name == Host.panesName { addPanes(n) }
             // The windows of one template element (one `{#each}`) share a tab group (Windows.swift).
             if n.name == Host.windowName { n.tabGroup = "boink-window-\(op.a)-\(i)" }
             n.id = h
@@ -507,6 +508,7 @@ extension Host {
             markChildren(parent)
         }
         syncWindows()
+        syncPanes()
         syncToolbars()
         syncStatusItems()
         dockTile.sync()

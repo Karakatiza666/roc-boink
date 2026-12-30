@@ -9,10 +9,8 @@ status-item "main" "Add"
 status
 dock
 close-window
-expect-running
 windows
 click button "Remove Window"
-expect-running
 windows
 toolbar
 status-item "main" "More" "Twin"

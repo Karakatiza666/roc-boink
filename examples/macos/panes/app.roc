@@ -10,8 +10,8 @@ import core.Ctx
 import core.Template
 import Notes
 
-# The toolbar of a window (site/content/macos/toolbar.md). `boink build` compiles Notes.boink
-# to Notes.roc in a staged copy (.boink/), then builds the app.
+# The toolbar and the panes of a window (site/content/macos/toolbar.md, panes.md). `boink build`
+# compiles Notes.boink to Notes.roc in a staged copy (.boink/), then builds the app.
 Model : Notes.Model
 
 main = App.{ init!, view, ops }

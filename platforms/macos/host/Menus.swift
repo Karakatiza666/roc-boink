@@ -13,7 +13,8 @@
 // (`validateMenuItem`, Router.swift).
 //
 // Taken from upstream host/app/Menus.swift (`buildStandardBar` and its helpers) and changed:
-// Show Toolbar and Find... come and go with the toolbars, no sidebar, inspector or development items, no key dispatch of the host's
+// Show Toolbar, Find..., Show Sidebar and Show Inspector come and go with the toolbars and
+// panes, no development items, no key dispatch of the host's
 // own (AppKit's main menu takes the keys), the Go menu of the router, and the menus of the
 // app's elements.
 
@@ -98,6 +99,23 @@ enum Menus {
         }
         show("find", find, in: "edit", before: nil) {
             let item = NSMenuItem(title: "Find...", action: #selector(Host.findInToolbar(_:)), keyEquivalent: "f")
+            item.target = target
+            return item
+        }
+    }
+
+    /// View > Show Sidebar and Show Inspector are in the bar while a window has that pane
+    /// (Panes.swift): each is titled Show or Hide by the key window's pane when the menu opens.
+    static func showPaneItems(sidebar: Bool, inspector: Bool, target: Host) {
+        show("show-sidebar", sidebar, in: "view", before: "full-screen") {
+            let item = NSMenuItem(title: "Show Sidebar", action: #selector(Host.toggleSidebarPane(_:)), keyEquivalent: "s")
+            item.keyEquivalentModifierMask = [.control, .command]
+            item.target = target
+            return item
+        }
+        show("show-inspector", inspector, in: "view", before: "full-screen") {
+            let item = NSMenuItem(title: "Show Inspector", action: #selector(Host.toggleInspectorPane(_:)), keyEquivalent: "i")
+            item.keyEquivalentModifierMask = [.control, .command]
             item.target = target
             return item
         }
@@ -476,6 +494,7 @@ extension Host: NSMenuItemValidation {
     /// The host is also the target of the items of its pop-up buttons, which have no node.
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(findInToolbar(_:)) { return keyToolbarSearch != nil }
+        if let shown = validatePaneItem(item) { return shown }
         guard let n = item.representedObject as? Node else { return true }
         return menuItemEnabled(n)
     }

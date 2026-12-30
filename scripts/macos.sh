@@ -64,7 +64,7 @@
 #                                      into .tmp/macos/APP.edit.out, diffed against tests/macos/
 #                                      edit-NAME.out (a Mac-only golden: the Linux test host has no menu)
 #   scripts/macos.sh menus APP         the standard menu bar: as `edit`, on tests/macos/
-#                                      menus-NAME.steps (the step `menu-bar`, test/Menus.swift), against
+#                                      menus-NAME.steps (the step `menu-bar`, test/MenuSteps.swift), against
 #                                      tests/macos/menus-NAME.out (a Mac-only golden)
 #   scripts/macos.sh edit-mutant APP   the mutant of `edit`: the test host's Swift compiled again
 #                                      without the Edit menu (Menus.swift less its `bar.addItem(

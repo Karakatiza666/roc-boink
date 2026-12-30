@@ -108,6 +108,8 @@ extension Host {
         // Nor is a dialog or a sheet (Dialogs.swift), or a toolbar (Toolbar.swift).
         // Nor is the Dock tile; a status item is a menu element.
         if Host.isModal(n) || Host.isToolbarPart(n) || n.name == Host.dockTileName { return nil }
+        // Nor is a side pane of a `panes` (Panes.swift).
+        if Host.isSidePane(n) { return nil }
         guard n.name == "ui-hover" else { return n }
         return n.children.lazy.filter { $0.name != nil }.compactMap(self.shownNode).first
     }
