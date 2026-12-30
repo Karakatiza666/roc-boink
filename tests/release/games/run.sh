@@ -181,13 +181,8 @@ example() {
   for name in app:game blitz:game-blitz dvui:game-dvui; do
     { cat "$w/net/release/header-${name#*:}.roc"; sed '1,/^}/d' "$examples/examples/$game/app.roc"; } >"$dir/${name%:*}.roc"
   done
-  # DVUI has its own elements and attributes.
-  sed -i -E \
-    -e 's/"main"/"window"/' \
-    -e "/^\t\t\"window\",/{n;s/\\[\\]/[attr(\"title\", \"$game\"), attr(\"size\", \"640 480\")]/}" \
-    -e 's/"nav"/"column"/; s/el\("div"/el("column"/g; s/el\("(h1|p)"/el("label"/g' \
-    -e 's/attr\("style", "[^"]*"\)/attr("css", "width: 640px; height: 360px")/; s/(, )?attr\("(tabindex|autofocus)", "0?"\)//g' \
-    -e 's/\[class_of\(.*else "menu"\)\]/[]/; s/attr\("lang", code\), attr_of\(.*"false"\), //; s/^language = \|code, name, it\|/language = |code, name, _|/' "$dir/dvui.roc"
+  sed "s/@GAME@/$game/" tests/rocco/dvui-view.sed >"$w/dvui-view.sed"
+  sed -i -E -f "$w/dvui-view.sed" "$dir/dvui.roc"
   { cat "$w/net/release/header-build.roc"; sed '1,/^}/d' "$examples/examples/$game/Build.roc"; } >"$dir/Build.roc"
   mkdir "$w/work/$game/$game"-{blitz,dvui}
   if (cd "$dir" && user boink build app.roc && user boink build --output="../$game-blitz/$game" blitz.roc && user boink build --output="../$game-dvui/$game" dvui.roc) >"$w/$game.log" 2>&1; then
