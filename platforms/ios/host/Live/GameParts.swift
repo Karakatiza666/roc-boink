@@ -30,10 +30,11 @@ import UIKit
             DispatchQueue.main.async { MainActor.assumeIsolated { LiveHost.shared.devices.moveFocus(action) } }
         }
         if let sockets = boink_host_web_sockets {
+            // A C function captures nothing, so it reads the table again.
             sockets.pointee.listen { id, what, num, bytes, len in
                 MainActor.assumeIsolated {
                     LiveHost.shared.call("socket") {
-                        sockets.pointee.heard(id, what, num, bytes, len)
+                        boink_host_web_sockets?.pointee.heard(id, what, num, bytes, len)
                         return 1
                     }
                 }
