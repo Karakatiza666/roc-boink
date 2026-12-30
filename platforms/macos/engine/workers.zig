@@ -2,7 +2,7 @@
 //! pure Roc jobs on a pool of background threads, so a long computation does not stop the
 //! main thread. `Worker.submit!` (platforms/macos/Worker.roc) gives the host a boxed thunk
 //! (`Host.work!`); a worker thread calls it on a fiber of its own and hands the answer back
-//! to the main thread, where the asking task waits in place (`Host.call!` kind 40, the task
+//! to the main thread, where the asking task waits in place (`Host.call!` kind 143, the task
 //! layer `tasks.zig`) and takes it (`Host.work_take!`).
 //!
 //! Why a thread is safe here: the Roc runtime counts references atomically for every value

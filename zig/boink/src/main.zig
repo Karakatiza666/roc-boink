@@ -9,6 +9,8 @@
 //!       `build` of a DVUI app that uses core GpuDevice takes its GPU platform (dvuigpu.zig).
 //!       `--headless`: a DVUI app on the headless platform of its bundle (stage.zig
 //!       `headless`: `--replace-dep <URL> <roc cache>/<hash>/headless/main.roc`).
+//!   boink test [--host=H] [--spec=GLOB] [--no-specs] [--specs-only] [--bless] ...: then the
+//!       specs of the app directory on a host (spectest.zig)
 //!   boink emit <file.boink>                    print the generated Roc to stdout
 //!   boink emit --out=<dir> <file.boink>...      write <dir>/Foo.roc and <dir>/Foo.roc.map of each
 //!       (test fixtures and tools; an app's builds use the copy in .boink/, add `.boink/` to .gitignore)
@@ -57,11 +59,12 @@ const stagem = @import("stage.zig");
 const routesm = @import("routes.zig");
 const staticm = @import("static.zig");
 const bundlem = @import("bundle.zig");
-const jsfilem = @import("jsfile.zig");
 const pkgbundlem = @import("pkgbundle.zig");
 const npmm = @import("npm.zig");
 const pkgfilem = @import("pkgfile.zig");
 const sitem = @import("site.zig");
+const portsm = @import("ports.zig");
+const jsfilem = @import("jsfile.zig");
 const exportm = @import("export.zig");
 const rebuild = @import("rebuild.zig");
 const statichtml = @import("statichtml.zig");
@@ -72,6 +75,7 @@ const macappm = @import("macapp.zig");
 const dvuigpum = @import("dvuigpu.zig");
 const jsstripm = @import("jsstrip.zig");
 const helpm = @import("help.zig");
+const spectestm = @import("spectest.zig");
 
 pub const lex = @import("lex.zig");
 pub const parse = @import("parse.zig");
@@ -81,6 +85,8 @@ const usage =
     \\       boink check|build|test|run [--roc=<roc>] [--target=<target>] [--locked] [roc options] [app.roc] [app args]
     \\       (check, build, test, run, dev and site: without app.roc in the arguments, app.roc of the working directory)
     \\       (--locked: the lock file of the npm packages of Build.roc must fit, for CI)
+    \\       boink test [--host=native] [--spec=GLOB] [--no-specs] [--specs-only] [--bless] [roc options] [app.roc]
+    \\       (the app's expects, then each specs/*.scm of the app directory on the host; --bless writes NAME.verdict)
     \\       boink --version
     \\       boink emit [--target=<target>] <file.boink>
     \\       boink emit [--target=<target>] --out=<dir> <file.boink>...
@@ -98,7 +104,7 @@ const usage =
     \\       boink lsp
     \\       boink migrate [--check] [--library] [DIR ...]   (`<script module>` to `<script public>` and the known names, in place)
     \\       boink plugin pin [app.roc]
-    \\       boink bundle [--name=NAME] [--id=ID] [--icon=PNG] [--version=V] [--build=N] [--url-scheme=SCHEME] [--sign=IDENTITY] [--roc=<roc>] [roc options] [app.roc]
+    \\       boink bundle [--name=NAME] [--id=ID] [--icon=PNG] [--version=V] [--build=N] [--url-scheme=SCHEME] [--sign=IDENTITY] [--notarize] [--roc=<roc>] [roc options] [app.roc]
     \\       (on macOS: builds a macOS app and writes NAME.app, signed ad hoc without --sign)
     \\       boink bundle [--output-dir=DIR] [--roc=<roc>] [check options] [package dir]
     \\       (a package with templates: boink check, then the archive of its release URL, whose name it prints)
@@ -327,7 +333,8 @@ fn run(ctx: *Ctx, args: []const [:0]const u8) !u8 {
         }
         return fileCmd(ctx, cmd, rest.items);
     }
-    for ([_][]const u8{ "check", "build", "test", "run" }) |sub| {
+    if (std.mem.eql(u8, cmd, "test")) return testCmd(ctx, args[2..]);
+    for ([_][]const u8{ "check", "build", "run" }) |sub| {
         if (std.mem.eql(u8, cmd, sub)) return rocCmd(ctx, sub, args[2..]);
     }
     if (std.mem.eql(u8, cmd, "bundle")) {
@@ -1571,6 +1578,33 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, all_args: []const [:0]const u8) !u8 {
     return writeUrlScheme(ctx, code, args, app_path, exe_path, url_scheme, which == &schemam.macos);
 }
 
+/// `boink test`: the app's `expect`s (`roc test` on the staged copy), then its specs on one host
+/// (spectest.zig). A failed `roc test` ends it before the specs. The exit code: the specs' when
+/// they do not pass, else roc's (2: it only warned).
+fn testCmd(ctx: *Ctx, all_args: []const [:0]const u8) !u8 {
+    const parsed = try spectestm.parseArgs(ctx.a, &ctx.err, all_args) orelse return 2;
+    const args = try withApp(ctx, "test", parsed.rest) orelse return 2;
+    if (parsed.opts.run_specs) if (try spectestm.refusal(ctx.a, parsed.opts.host)) |why| {
+        try ctx.err.print(ctx.a, "boink test: {s}\n", .{why});
+        return 2;
+    };
+    var expects: u8 = 0;
+    if (parsed.opts.run_expects) {
+        expects = try rocCmdRun(ctx, "test", args);
+        flushErr(ctx);
+        if (expects != 0 and expects != 2) return expects;
+        if (!parsed.opts.run_specs) return expects;
+        // The builds of the specs are child processes, which stage the same app.
+        try releaseStageLocks(ctx.io);
+    }
+    var roc: []const u8 = ctx.env.get("ROC") orelse "roc";
+    for (args) |x| if (std.mem.startsWith(u8, x, "--roc=")) {
+        roc = x["--roc=".len..];
+    };
+    const specs = try spectestm.run(ctx.a, ctx.io, ctx.env, .{ .roc = roc, .app = appOf(args) }, parsed.opts);
+    return if (specs != 0) specs else expects;
+}
+
 /// `args` with an app file: as they are when they name one, else with that of the working
 /// directory (app_path.zig). Null after the error.
 fn withApp(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !?[]const [:0]const u8 {
@@ -2258,6 +2292,8 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     defer loaded.finish();
     ctx.plugins = loaded.plugins;
     setBuild(ctx, loaded);
+    // What `boink bundle` reads after its build.
+    if (loaded.macos) |m| if (std.mem.eql(u8, sub, "build")) try macappm.writeSettings(ctx.a, ctx.io, app, m);
     if (!no_plugins and !try npmm.prepare(ctx.a, ctx.io, &ctx.err, .{ .app_dir = app_dir, .wanted = loaded.npm, .env = ctx.env, .locked = locked, .remind = ctx.site != null and !dev_keep })) return 1;
     const site = ctx.site != null;
     if (ctx.site) |plan| if (ctx.web.exports) {
@@ -2331,7 +2367,9 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
         var argv = try rocArgv(ctx, roc, sub);
         try argv.appendSlice(ctx.a, pass.items);
         try argv.appendSlice(ctx.a, tail);
-        return spawnInherit(ctx, argv.items);
+        const code = try spawnInherit(ctx, argv.items);
+        if (std.mem.eql(u8, sub, "check") and (code == 0 or code == 2) and !try checkPorts(ctx, app, app_dir)) return 1;
+        return code;
     }
 
     // The target: `--target=`, else the platform line of the app.
@@ -2399,6 +2437,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     // The mistake of a NEAR NAME is silent, so `boink check` fails (docs/SCRIPT_MODULE_DESIGN.md
     // 3.4); `build` and `dev` go on.
     if (std.mem.eql(u8, sub, "check") and code == 0 and ctx.near_name) return 2;
+    if (std.mem.eql(u8, sub, "check") and (code == 0 or code == 2) and !try checkPorts(ctx, app, app_dir)) return 1;
     if (std.mem.eql(u8, sub, "check") and (code == 0 or code == 2) and ctx.js_files.items.len > 0 and try bundlem.hasTool(ctx.a, ctx.io, app_dir, ctx.build_npm)) {
         const b = try bundlem.run(ctx.a, ctx.io, .{ .app_dir = app_dir, .name = std.fs.path.stem(app), .files = ctx.js_files.items, .mode = .check, .npm = ctx.build_npm });
         try Io.File.stderr().writeStreamingAll(ctx.io, b.messages);
@@ -2416,6 +2455,18 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     try run_argv.appendSlice(ctx.a, pass.items);
     try run_argv.appendSlice(ctx.a, tail);
     return spawnInherit(ctx, run_argv.items);
+}
+
+/// `boink check` of a web app with `ports.js` (ports.zig): tells its messages, and adds it to the
+/// files that esbuild checks when it imports something. False: it has an error.
+fn checkPorts(ctx: *Ctx, app: []const u8, app_dir: []const u8) !bool {
+    const app_src = Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20)) catch return true;
+    if (!sitem.isWeb(app_src)) return true;
+    const ports = try portsm.find(ctx.a, ctx.io, app_dir) orelse return true;
+    if (try jsfilem.needsBundle(ctx.a, ports.file, ports.text)) try ctx.js_files.append(ctx.a, ports.file);
+    const said = try portsm.check(ctx.a, ctx.io, app_dir, ctx.web.path, ports);
+    try Io.File.stderr().writeStreamingAll(ctx.io, said.text);
+    return said.errors == 0;
 }
 
 /// Files from the disk for the type walk (typewalk.zig `Loader`).
@@ -2992,9 +3043,9 @@ fn transformClaimed(ctx: *Ctx, dir: []const u8, app_dir: []const u8, c: Claimed,
 }
 
 /// The stage locks this process holds, by path (a lock file of the process stays open
-/// until it ends). An flock of a second open file conflicts with the first even in one
-/// process, so a second stage of one app waits for no one here.
-var stage_locks: std.StringHashMapUnmanaged(void) = .empty;
+/// until it ends, or until `releaseStageLocks`). An flock of a second open file conflicts with
+/// the first even in one process, so a second stage of one app waits for no one here.
+var stage_locks: std.StringHashMapUnmanaged(Io.File) = .empty;
 var stage_locks_mutex: std.Io.Mutex = .init;
 
 fn stageLock(io: Io, path: []const u8) !void {
@@ -3002,8 +3053,18 @@ fn stageLock(io: Io, path: []const u8) !void {
     try stage_locks_mutex.lock(io);
     defer stage_locks_mutex.unlock(io);
     if (stage_locks.contains(abs)) return;
-    _ = try Io.Dir.cwd().createFile(io, abs, .{ .lock = .exclusive, .truncate = false });
-    try stage_locks.put(std.heap.page_allocator, abs, {});
+    const file = try Io.Dir.cwd().createFile(io, abs, .{ .lock = .exclusive, .truncate = false });
+    try stage_locks.put(std.heap.page_allocator, abs, file);
+}
+
+/// Close the lock files of `stageLock`: the stages of this process are done, and a child
+/// `boink build` of the same app (the specs of `boink test`) takes them.
+fn releaseStageLocks(io: Io) !void {
+    try stage_locks_mutex.lock(io);
+    defer stage_locks_mutex.unlock(io);
+    var it = stage_locks.valueIterator();
+    while (it.next()) |file| file.close(io);
+    stage_locks.clearRetainingCapacity();
 }
 
 fn stage(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []const u8, claimed: []const Claimed, kp: ?*KeepPlan) !?Stage {
@@ -4548,17 +4609,20 @@ test {
     _ = routesm;
     _ = @import("scope.zig");
     _ = @import("schema.zig");
+    _ = @import("shortcut.zig");
     _ = @import("dev.zig");
     _ = @import("macapp.zig");
     _ = @import("pkgbundle.zig");
     _ = @import("flavor.zig");
     _ = @import("stage.zig");
+    _ = @import("spectest.zig");
     _ = @import("static.zig");
     _ = @import("statichtml.zig");
     _ = @import("export.zig");
     _ = rebuild;
     _ = @import("sitemap.zig");
     _ = @import("site.zig");
+    _ = @import("ports.zig");
     _ = @import("hosts.zig");
     _ = @import("urlscheme.zig");
     _ = @import("pkgfile.zig");

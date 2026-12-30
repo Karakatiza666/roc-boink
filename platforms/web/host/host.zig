@@ -1265,13 +1265,13 @@ extern "env" fn js_wait(kind: u32, num: f64, ap: usize, al: usize, bp: usize, bl
 extern "env" fn js_io(kind: u32, num: f64, ap: usize, al: usize, cp: usize, cl: usize, out: usize, task: u32) u32;
 
 /// Bit k: `Io` kind k (wait kind 100 + k) answers at once (docs/gpu/DESIGN.md 5.3):
-/// mode probe 0, now 5, stdin 10, print 11, cancel a key 12, task error 14, exit 15,
+/// mode probe 0, random bytes 4, now 5, stdin 10, print 11, cancel a key 12, task error 14, exit 15,
 /// take a key 17, monotonic 18, network probe 19, WebSocket send 21, 22, close 25,
 /// buffered amount 28, scope open 62. `NO_WAIT_HI` bit k: `Io` kind 64 + k (wait kind
 /// 164 + k): cancel a child 64 (`Fut.cancel!`) and the root owner 65 (`Ctx.root`), both
 /// done here (JS answers 3), storage 70 to 76 (77 waits), save 82, release 83, file URL 84 (one u128
 /// mask made examples/shared_l3 575 B bigger).
-const NO_WAIT: u64 = 1 << 0 | 1 << 5 | 1 << 10 | 1 << 11 | 1 << 12 | 1 << 14 | 1 << 15 | 1 << 17 | 1 << 18 | 1 << 19 | 1 << 21 | 1 << 22 | 1 << 25 | 1 << 28 | 1 << 62;
+const NO_WAIT: u64 = 1 << 0 | 1 << 4 | 1 << 5 | 1 << 10 | 1 << 11 | 1 << 12 | 1 << 14 | 1 << 15 | 1 << 17 | 1 << 18 | 1 << 19 | 1 << 21 | 1 << 22 | 1 << 25 | 1 << 28 | 1 << 62;
 const NO_WAIT_HI: u32 = 3 | 0x7f << 6 | 7 << 18;
 
 fn noWait(kind: u32) bool {

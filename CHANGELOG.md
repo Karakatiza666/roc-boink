@@ -6,12 +6,25 @@
 - The error JS MISSING: a template of a package imports a module that is no file of the package, at the import line.
 - The error NPM DEP: a component file of a package imports an npm package that the app did not install.
 - A template can use a component template of a package by its tag: `import charts.Bars`, then `<Bars />`. Before, boink also imported a template `Bars` beside it and stopped with NAME TAKEN.
+### Core API: JS effects
+
+- New in core `Js`: typed endpoints that a JS file beside the Roc module implements (`Js.call`, `Js.events`), with `ask!`, `task`, `fire!`, `listen!`, `next!`, `Js.Handle`, typed errors and fakes (`Js.faked`, `Js.faked_await`). `Io.restrict` passes them only when all six groups are true. This change adds the Roc half; the web runtime and the build check follow. [JavaScript effects](site/content/web/javascript-effects.md).
+- `Await.port_call!` is deprecated in 0.0.10 and will be removed in 0.0.11. Use `Js.call`.
+### macOS: notarize
+
+- `boink bundle --notarize` has Apple notarize the signed app, staples the ticket and writes `NAME.zip`. The credentials come from `BOINK_NOTARY_PROFILE`, or `BOINK_NOTARY_KEY`, `BOINK_NOTARY_KEY_ID` and `BOINK_NOTARY_ISSUER`. [Bundle](site/content/macos/bundle.md#signature-and-notarization).
+
+### macOS: App Sandbox
+
+- `MacBundle.sandbox([...])` in `Build.roc`: `boink bundle` signs the `.app` with the entitlements of the list, and the app stops at its start when its signature lost the sandbox. [Bundle](site/content/macos/bundle.md#app-sandbox).
 
 ### Core API: clipboard, camera and microphone, random bytes, digests
 
 - New core modules `Clipboard` (`text!`, `set_text!`, `copy!`, `paste!`), `Media` (streams, recordings, photos, waveforms, sounds, permissions, devices) and `Hmac` (`sign!`, `same`), one API for all platforms. A host that cannot do a call answers with a reason. [Clipboard](site/content/boink/clipboard.md), [Media](site/content/boink/media.md).
 - New: `Io.random_bytes!`, `Ctx.random_bytes!`, `Io.uuid!`, `Io.digest!`, `Io.to_hex`, `Io.digest_file_range!`, `Ctx.digest_file_range!` and `Http.file_part_body` (an upload of a part of a picked file).
+- Web: the clipboard, the random bytes, the digest of a part of a file and the upload of a part of a file work. [Clipboard](site/content/boink/clipboard.md).
 - `Io.restrict`: the media operations are in the `desktop` group; the waveform of a file is in `files`.
+- DVUI: the random bytes, the digest of a part of a file, `Http.file_body` and `Http.file_part_body` work (`file_body` failed before). A `Media` call says `not on DVUI`. In a shortcut, `mod` is Command on macOS and Control elsewhere.
 
 ### Added
 
@@ -23,9 +36,15 @@
 - The warning PACKAGE BOINK: a package's `package.toml` asks for a later boink (`boink = "<version>"`).
 ### Added
 
+- `Build.roc` has the field `macos` (the module `plugin.MacBundle`): name, identifier, versions, copyright, category, minimum macOS, language, URL scheme, document types, plain HTTP hosts and no Dock icon for the `.app` of `boink bundle`, with the error MACOS BUNDLE. The flags of `boink bundle` win. `Info.plist` now also has `CFBundleDevelopmentRegion`. [Bundle](site/content/macos/bundle.md#bundle-data-in-buildroc).
 - `Build.roc` has the fields `server` (the module `plugin.Server`: `Server.roc`, `.answers`, `.env`, `.output`) and `apps`, with the errors SERVER FILE, SERVER PATH and PROJECT APP. boink reads and checks them; no command uses them in this change. [GUIDE](docs/GUIDE.md#the-server-and-the-apps-of-a-project).
+### boink
+
+- A platform schema can say where its elements go (`nest`: `parents`, `not_within`, `kids`); a template that breaks a rule is the error NESTING, in `boink check` and in the editor. docs/BOINK_SCHEMA.md 30.
+
 ### macOS
 
+- The IO pool of the DVUI host (files, picked-file reads, digests and copies, child processes), its completion queue and the shared part of its OS layer are now the host library `hostlib/io` (module `hostio`), so that the macOS engine can use them. No change for apps. `zig build hostio-test` runs their tests.
 - `platforms/macos/UPSTREAM.md` names a second upstream commit, roc-native-macos `0039172` (release 0.1.0, 2026-12-28) beside `1b4142f`; a taken file's header may name either, and `scripts/macos-upstream-check.sh` fails on any other commit.
 ### Added
 
@@ -34,6 +53,9 @@
 
 - `core.Input` has `SortEvent`, `Reorder`, `apply_reorder`, `Size`, `TextSelection` and `Places`, and `core.Lazy` has `pick`. `Dvui.SortEvent` is now `Input.SortEvent` (the same record), and `Dvui.reorder_data` gives the `Input.Reorder` of a `<reorder>`. [GUIDE](docs/GUIDE.md#events).
 - `boink bundle` in a package folder, or `boink bundle <dir>`, makes the archive of a release: it checks the package, then packs its `.roc`, `.boink`, `.js`, `.ts`, `.css` files and `package.toml`, with the compiled modules that `roc bundle` needs. [GUIDE](docs/GUIDE.md#share-components-in-a-package).
+### Added
+
+- Web and Blitz templates have `<boink:key>`: `event="keydown"` and `event="keyup"` give an `Html.KeyEvent`, and `event="shortcut" keys="mod+k, mod+shift+p"` takes a list of shortcuts, with the attribute `repeat`. One grammar of shortcuts for every target: `mod` is Command on Apple and Control elsewhere, and names are case-insensitive. On DVUI, `keys` takes `mod` too. [web events](site/content/web/events.md).
 
 ### Fixed
 
@@ -82,6 +104,8 @@
 - `boink dev`, web: the dev server can stand in front of the app's own server (step WT-D1 of the full-stack dev loop; `boink dev` starts the server in a later step). It sends the server every path, or the paths under some prefixes, and keeps `/__boink/*` and `<base>/_boink/*`. Answers stream as they come, a WebSocket is a tunnel, and an HTML answer of the server gets the dev client. A compressed HTML answer passes as it is, with one line in the terminal. While the server starts or restarts, a request waits for at most 20 s, then gets a 502 page that loads again when the server is ready.
 - macOS: every app has the standard menu bar: App, File, Edit, View, Go, Window and Help, with Command-W, Command-M, Command-H, About, Services, Hide Others and full screen. Before, it had Quit, Edit and Go only. [Menu bar](site/content/macos/menus.md).
 - macOS: `tooltip` is an attribute of every element, the hover tip (`toolTip`); `Mac.tooltip` is its prop.
+- Web: a file `ports.js` (or `ports.ts`) beside `app.roc` holds the handlers of the app's outgoing ports. `boink build` and `boink dev` import it in the boot and give it to `mount`. boink checks it: a port name that the app sends and the file does not export is the error PORT HANDLER, and `boink.nav` cannot be exported. [boink:port](site/content/web/boink-port.md).
+- `boink test` runs the specs of the app after its `expect`s: each `specs/*.scm` of the app directory, on the native host (no browser). `(app "PATH")` in a spec is a path from the app directory, and a spec with no `(app ...)` tests the app under test. A golden `NAME.verdict` beside a spec is optional; `--bless` writes it. Also `--spec=GLOB`, `--no-specs`, `--specs-only` and `--host` (only `native` in this version). The native host runs on x86_64 Linux, for an app on the web platform of a Boink checkout. [GUIDE](docs/GUIDE.md#test-an-app)
 - `boink bundle app.roc`, on a Mac, builds an app of the macOS platform and writes it as `NAME.app`, with `Info.plist`, the icon, the assets, the GPU libraries of a GPU app and an ad-hoc signature, or your own with `--sign`. It does not notarize. Tested on Linux with stand-ins for `codesign`, `sips` and `iconutil`, and in CI on a Mac with the real tools. [GUIDE](docs/GUIDE.md#a-macos-app-bundle)
 - DVUI test scripts: `key NAME` on the headless host runs the `<boink:key>` shortcuts and `keydown` handlers, as in a window. Before, it knew only `key enter`, as a submit.
 - DVUI: `onrange` of a lazy list runs when the list is empty, with `start`, `end` and `len` of 0, as on the web and on Blitz.
@@ -121,6 +145,7 @@
 
 ### Changed
 
+- macOS, iOS, Android: the wait of the platform `Worker.await!` is now `Io` kind 143 (it was 40, the clipboard kind of Blitz and DVUI). The API does not change. `Io.restrict` now puts the new system service kinds 180 to 226 in the groups `desktop`, `files` and `net`. These kinds answer status 3 on every host now.
 - `boink check`, `build`, `test`, `run`, `dev` and `site` take `app.roc` of the working directory when the arguments name no app file, and say so in their first line. Without that file they say that there is no `app.roc` and exit with code 2.
 - `core.Worker`: a steady service step makes no Roc allocation at --opt=speed and size (was 1: a box of the `Run` record, 12 bytes on wasm32, 24 on x64). The host holds the step, join and lane functions boxed: `Worker.HostTurn.run` and `join` are boxes of `Worker.Next` and `Worker.Resume`, and `kernel_step` takes a box of `Worker.ChunkRun`. For platforms only; apps do not change. A dev build makes one block per step (144 bytes in the steady service test).
 - Web GPU host: a frame list keeps its compute bind groups and texture views in a cache, keeps the decoded dispatch records of the last list, and writes `write_buffer` and `write_texture` bytes straight to the target when no earlier record of the submit used it. A release build has no error scope on a frame list, so a read does not wait for one; an error of the device is told as `CommandInvalid` of command 4294967295.

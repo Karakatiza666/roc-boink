@@ -960,9 +960,9 @@ pub fn complete(a: Allocator, io: Io, req: Request) Allocator.Error![]const Item
         },
         .attr_name => |t| try attrItems(&an, &out, t.tag, src[@min(t.start, off)..off], off),
         .attr_value => |v| if (subOf(req.schema, v.tag)) |x| {
-            // DV9: the two events of `<boink:key>`.
-            if (x.key_names.len > 0 and std.mem.eql(u8, v.name, "event"))
-                for ([_][]const u8{ "keydown", "shortcut" }) |w| try out.append(a, .{ .label = w, .kind = K.constant, .detail = x.doc });
+            // DV9: the events of `<boink:key>`.
+            if (std.mem.eql(u8, v.name, "event"))
+                for (x.key_events) |w| try out.append(a, .{ .label = w, .kind = K.constant, .detail = x.doc });
             if (x.check == .words and x.arg != null and std.mem.eql(u8, v.name, x.arg.?))
                 for (x.words) |f| try out.append(a, .{ .label = f.name, .kind = K.constant, .detail = try std.mem.join(a, " or ", f.values) });
         } else if (req.schema.typedOf(v.tag, passArg(req.schema, v.name))) |t| {
@@ -1362,7 +1362,8 @@ fn attrItems(an: *Analyzer, out: *std.ArrayList(Item), tag: []const u8, typed: [
                 return;
             }
             if (x.arg) |n| try out.append(a, .{ .label = n, .kind = K.property });
-            if (x.key_names.len > 0) try out.append(a, .{ .label = "keys", .kind = K.property, .detail = "a shortcut: ctrl+shift+s, escape" });
+            if (x.key_names.len > 0) try out.append(a, .{ .label = "keys", .kind = K.property, .detail = if (x.key_list) "shortcuts, split by commas: mod+k, mod+shift+p" else "a shortcut: ctrl+shift+s, escape" });
+            if (x.key_list) try out.append(a, .{ .label = "repeat", .kind = K.property, .detail = "a shortcut runs on a key repeat too" });
         }
         try out.append(a, .{ .label = "on", .kind = K.event });
         return;
@@ -2601,6 +2602,22 @@ test "lsp_analyze: positions count UTF-16 units and round-trip" {
     try testing.expectEqual(Position{ .line = 1, .character = 4 }, positionOf(src, 10));
     for ([_]u32{ 0, 2, 3, 4, 10, 13 }) |o| try testing.expectEqual(o, offsetOf(src, positionOf(src, o)));
     try testing.expectEqual(@as(u32, 2), offsetOf(src, .{ .line = 0, .character = 9 }));
+}
+
+test "lsp_analyze: a broken nest rule of the platform's schema is the NESTING diagnostic at the tag" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const sc = comptime blk: {
+        var s = schemam.html;
+        s.nest = &.{.{ .tag = "menu-item", .parents = &.{"menu"}, .doc = "An item is in a menu." }};
+        break :blk s;
+    };
+    const src = "<script lang=\"roc\">\nModel : { n : U64 }\n</script>\n<div><menu-item>{n.to_str()}</menu-item></div>\n";
+    const r = try diagnoseUses(arena.allocator(), testing.io, .{ .op = "diagnose", .path = "/x/Nest.boink", .text = src, .schema = &sc });
+    try testing.expectEqual(@as(usize, 1), r.diagnostics.len);
+    try testing.expectEqualStrings("NESTING", r.diagnostics[0].code);
+    try testing.expectEqual(Position{ .line = 3, .character = 6 }, r.diagnostics[0].range.start);
+    try testing.expectEqual(Position{ .line = 3, .character = 10 }, r.diagnostics[0].range.end);
 }
 
 test "lsp_analyze: diagnostics are boink's messages, with a range" {

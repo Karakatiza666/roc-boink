@@ -336,14 +336,21 @@ pub const Sub = struct {
     /// `bind:value={path}` and `onproblem={|p| ...}` (`value_type`: `Stored.Problem`). It lowers to a plain
     /// view, `View.persist(key, <lens of the path>, <the handler>)`, not to a `Sub`.
     persist: bool = false,
-    /// DV9 (`<boink:key>`): the key names of a shortcut; not empty makes the kind a key
-    /// subscription, `event="keydown"` or `event="shortcut" keys="ctrl+s"`.
+    /// DV9 (`<boink:key>`): the key names of a shortcut (shortcut.zig); not empty makes the
+    /// kind a key subscription, `event="keydown"` or `event="shortcut" keys="ctrl+s"`.
     key_names: []const []const u8 = &.{},
+    /// The values of `event` of a key subscription.
+    key_events: []const []const u8 = &.{},
+    /// A key subscription whose `keys` is a list and which takes `repeat`: the wire is
+    /// `shortcut\nREPEAT\nKEYS...`, not `shortcut\nKEYS`.
+    key_list: bool = false,
     /// The handler's `event`: a Roc expression of the event text `{ev}` (A9, `<boink:frame>`:
     /// `F64.from_str({ev}) ?? 0`, the time in ms); empty: the text itself.
     value: []const u8 = "",
     /// The type of `event`, for the language server.
     value_type: []const u8 = "Str",
+    /// The import that `value` needs.
+    import: []const u8 = "",
     doc: []const u8 = "",
 
     /// The word after `boink:` in the tag.
@@ -574,6 +581,21 @@ pub const HoleFree = struct {
     hint: []const u8 = "",
 };
 
+/// A nesting rule of the platform's elements (docs/BOINK_SCHEMA.md 30): an element of `tag`
+/// in the wrong place is the boink error NESTING (content.zig `checkNesting`).
+pub const Nest = struct {
+    tag: []const u8,
+    /// The elements that `tag` can be a child of; empty: only the root of the template;
+    /// null: any place.
+    parents: ?[]const []const u8 = null,
+    /// The elements that `tag` cannot be inside of, at any depth.
+    not_within: []const []const u8 = &.{},
+    /// The elements that can be children of `tag`, which then takes no text; null: any.
+    kids: ?[]const []const u8 = null,
+    /// The reason, a sentence with its period.
+    doc: []const u8,
+};
+
 /// MW1: the content model of the HTML parser, for boink's warnings (content.zig,
 /// docs/BOINK_SCHEMA.md 24.3). Tags are lower case.
 pub const Content = struct {
@@ -768,6 +790,8 @@ pub const Schema = struct {
     refused_directives: []const RefusedDirective = &.{},
     /// MW1: the content model of the HTML parser; null: no content warnings. The frontend's own.
     content: ?Content = null,
+    /// The nesting rules of the elements, errors. Those of an included schema apply too.
+    nest: []const Nest = &.{},
     /// KT5: the WAI-ARIA tables; null: no ARIA warnings. The frontend's own.
     aria: ?Aria = null,
     /// RT3: the neutral group, the element that holds siblings with no box of its own: the root
@@ -1228,6 +1252,7 @@ pub fn resolve(comptime s: Schema) Schema {
         r.subs = f.subs ++ r.subs;
         r.typed = f.typed ++ r.typed;
         r.refused = f.refused ++ r.refused;
+        r.nest = f.nest ++ r.nest;
         if (r.holes.attr == 0) r.holes.attr = f.holes.attr;
         if (r.holes.live == 0) r.holes.live = f.holes.live;
         if (r.holes.flag == 0) r.holes.flag = f.holes.flag;
@@ -1247,6 +1272,7 @@ pub fn resolve(comptime s: Schema) Schema {
         if (f.retired_events.len > 0 or f.value_events.len > 0) @compileError("boink schema `" ++ inc ++ "`: `retired_events` and `value_events` are for a frontend; an included schema cannot set them");
     }
     if (eventsError(r)) |why| @compileError("boink schema `" ++ s.name ++ "`: " ++ why);
+    if (nestError(r)) |why| @compileError("boink schema `" ++ s.name ++ "`: " ++ why);
     // A static directive with no `module` imports the engine.
     var dirs: [r.directives.len]Directive = r.directives[0..r.directives.len].*;
     for (&dirs) |*d| if (d.form == .static and d.module.len == 0) {
@@ -1345,6 +1371,21 @@ pub fn resolve(comptime s: Schema) Schema {
     if (lazyError(r)) |why| @compileError("boink schema `" ++ s.name ++ "`: " ++ why);
     if (r.group.tag.len > 0 and r.closed and r.element(r.group.tag) == null) @compileError("boink schema `" ++ s.name ++ "`: the `group` `" ++ r.group.tag ++ "` is not an element");
     return r;
+}
+
+/// What is wrong with the `nest` rules of the resolved schema `r`; null: nothing.
+/// `resolve` makes it a compile error; the tests call it directly.
+fn nestError(comptime r: Schema) ?[]const u8 {
+    @setEvalBranchQuota(1_000_000);
+    for (r.nest, 0..) |x, i| {
+        for (r.nest[0..i]) |y| if (eql(x.tag, y.tag)) return "two nesting rules for `" ++ x.tag ++ "`";
+        if (x.doc.len == 0) return "the nesting rule of `" ++ x.tag ++ "` needs `doc`";
+        if (x.parents == null and x.kids == null and x.not_within.len == 0) return "the nesting rule of `" ++ x.tag ++ "` needs `parents`, `not_within` or `kids`";
+        if (!r.closed) continue;
+        const lists = [_][]const []const u8{ &.{x.tag}, x.parents orelse &.{}, x.not_within, x.kids orelse &.{} };
+        for (lists) |list| for (list) |tag| if (r.element(tag) == null) return "the nesting rule of `" ++ x.tag ++ "` names `" ++ tag ++ "`, not an element";
+    }
+    return null;
 }
 
 /// What is wrong with the EV1 event tables of the resolved schema `r` (`retired_events`,
@@ -1478,6 +1519,24 @@ pub fn listText(a: std.mem.Allocator, names: []const []const u8, pre: []const u8
 }
 
 // ---- tests ----
+
+test "schema: the nest rules are checked; an included schema gives its rules" {
+    const bad = [_]struct { rule: Nest, why: []const u8 }{
+        .{ .rule = .{ .tag = "menu", .doc = "", .parents = &.{} }, .why = "the nesting rule of `menu` needs `doc`" },
+        .{ .rule = .{ .tag = "menu", .doc = "d." }, .why = "the nesting rule of `menu` needs `parents`, `not_within` or `kids`" },
+        .{ .rule = .{ .tag = "text", .doc = "d.", .kids = &.{"menu-itm"} }, .why = "the nesting rule of `text` names `menu-itm`, not an element" },
+    };
+    inline for (bad) |c| {
+        comptime var s = macos;
+        s.nest = &.{c.rule};
+        try std.testing.expectEqualStrings(c.why, (comptime nestError(s)).?);
+    }
+    const twice: Schema = .{ .name = "t", .nest = &.{ .{ .tag = "a", .doc = "d.", .parents = &.{} }, .{ .tag = "a", .doc = "d.", .parents = &.{} } } };
+    try std.testing.expectEqualStrings("two nesting rules for `a`", (comptime nestError(twice)).?);
+    const t: Schema = comptime resolve(.{ .name = "test", .include = &.{"core"}, .nest = &.{.{ .tag = "a", .doc = "d.", .parents = &.{} }} });
+    try std.testing.expectEqualStrings("a", t.nest[0].tag);
+    try std.testing.expectEqual(@as(usize, 0), html.nest.len);
+}
 
 test "schema: the EV1 event tables are checked" {
     const ok: Schema = .{ .name = "t", .events = &.{ "a", "b" }, .handler_mods = &.{"capture"}, .handler_mods_on = &.{.{ .name = "capture", .on = &.{"a"} }}, .retired_events = &.{.{ .name = "c", .use = "write `ona`" }}, .value_events = &.{.{ .tag = "x", .events = &.{"a"}, .doc = "d" }} };

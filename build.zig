@@ -441,12 +441,14 @@ pub fn build(b: *std.Build) void {
     const test_native = b.step("test-native", "Part of test: spec-native, the scripted task tests, the Zig unit tests of hostlib, the allocator's wasm driver");
     const test_node = b.step("test-node", "Part of test: keep-test, the node harness of the web platform's keep; blocks-test, the 64-bit block handles; depth-cap-test, the element depth cap of 512 on the web; strip-js-test, the comment stripper of the release runtime.js");
     for ([_]*std.Build.Step{ test_roc, test_roc_host, test_native, test_node }) |s| test_step.dependOn(s);
-    // The core calls for the clipboard, media, random bytes and digests: pure expects, and a
-    // `main!` for the calls that are effects (an expect cannot run one).
-    for ([_][]const u8{ "test", "run" }) |mode| {
-        const t = b.addSystemCommand(&.{ roc, mode, roc_lower, "tests/unit/WebApisTests.roc" });
-        t.has_side_effects = true;
-        test_roc.dependOn(&t.step);
+    // The core calls for the clipboard, media, random bytes and digests, and the JS effects: pure
+    // expects, and a `main!` for the calls that are effects (an expect cannot run one).
+    for ([_][]const u8{ "tests/unit/WebApisTests.roc", "tests/unit/JsEffectTests.roc" }) |file| {
+        for ([_][]const u8{ "test", "run" }) |mode| {
+            const t = b.addSystemCommand(&.{ roc, mode, roc_lower, file });
+            t.has_side_effects = true;
+            test_roc.dependOn(&t.step);
+        }
     }
     // The core (layer 2) and html (layer 3) packages: tests/unit/main.roc imports both,
     // so `roc test` runs their expects too.
@@ -592,6 +594,12 @@ pub fn build(b: *std.Build) void {
     // handle bound, range reads, handle ids after a fresh start. Its libc reads need libc.
     const store_test = b.addTest(.{ .name = "hostlib-store", .root_module = b.createModule(.{ .root_source_file = b.path("hostlib/store.zig"), .target = native, .link_libc = true }) });
     test_native.dependOn(&b.addRunArtifact(store_test).step);
+    // The IO pool of the native hosts (hostlib/io; not in hostlib/root.zig): the OS layer, the
+    // completion queue, a write, read and digest on the pool.
+    const hostio_run = b.addRunArtifact(b.addTest(.{ .name = "hostio", .root_module = hostIoTest(b, native, .Debug) }));
+    hostio_run.has_side_effects = true;
+    test_native.dependOn(&hostio_run.step);
+    b.step("hostio-test", "The IO pool of the native hosts (hostlib/io): OS layer, completion queue, pool (part of test-native)").dependOn(&hostio_run.step);
     // The public-suffix lookup of the native hosts' cookie jars (hostlib/psl.zig, F12): the
     // official test vectors against the trie that psl_gen.zig builds from the pinned list.
     const psl_test = b.addTest(.{ .name = "hostlib-psl", .root_module = pslModule(b, native, .Debug) });
@@ -2275,9 +2283,10 @@ fn addAndroidRuntime(b: *std.Build) void {
     cross.addFileInput(b.path("platforms/dvui/host/guard.zig"));
     cross.addFileInput(b.path("platforms/dvui/host/fiber.zig"));
     cross.addFileInput(b.path("platforms/dvui/host/os.zig"));
+    cross.addFileInput(b.path("hostlib/io/os.zig"));
     b.step("android-runtime", "Cross-build the task scheduler, host library and harnesses for aarch64 and x86_64 Android (needs the NDK)").dependOn(&cross.step);
     const step = b.step("android-runtime-test", "Run the guard, fiber, scheduler and ABI tests natively, then cross-build them for Android");
-    const sched = b.createModule(.{ .root_source_file = b.path("platforms/dvui/host/sched.zig"), .target = native, .optimize = .Debug, .link_libc = true });
+    const sched = b.createModule(.{ .root_source_file = b.path("platforms/dvui/host/sched.zig"), .target = native, .optimize = .Debug, .link_libc = true, .imports = &.{.{ .name = "hostio", .module = hostIo(b, native, .Debug) }} });
     const tests = [_]*std.Build.Step.Compile{
         b.addTest(.{ .name = "android-sched", .root_module = sched }),
         b.addTest(.{ .name = "android-abi", .root_module = b.createModule(.{
@@ -2412,9 +2421,21 @@ fn addIosArchive(b: *std.Build, roc: []const u8) void {
 }
 
 /// The task scheduler of the macOS adapter (M9): the DVUI host's (sched.zig with fiber.zig,
-/// guard.zig and os.zig), shared unchanged.
+/// guard.zig and os.zig over hostlib/io), shared unchanged.
 fn macosSched(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Module {
-    return b.createModule(.{ .root_source_file = b.path("platforms/dvui/host/sched.zig"), .target = target, .optimize = optimize });
+    return b.createModule(.{ .root_source_file = b.path("platforms/dvui/host/sched.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "hostio", .module = hostIo(b, target, optimize) }} });
+}
+
+/// The OS layer, completion queue and IO pool of the native hosts (hostlib/io, module
+/// `hostio`). The DVUI host's os.zig imports it, so each module of a DVUI host file (sched.zig
+/// too) needs it, as one module per compilation.
+fn hostIo(b: *std.Build, target: ?std.Build.ResolvedTarget, optimize: ?std.builtin.OptimizeMode) *std.Build.Module {
+    return b.createModule(.{ .root_source_file = b.path("hostlib/io/root.zig"), .target = target, .optimize = optimize });
+}
+
+/// The module of hostlib/io's own tests (libc: the pool's `getenv`).
+fn hostIoTest(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Module {
+    return b.createModule(.{ .root_source_file = b.path("hostlib/io/root.zig"), .target = target, .optimize = optimize, .link_libc = true });
 }
 
 /// The GPU kinds of the Android or macOS engine module `m` (GPU14, GPU15): only the C table of hostlib/gpu/api.zig.
@@ -2700,6 +2721,7 @@ fn addDvui(b: *std.Build, roc: []const u8) DvuiOptions {
                 .target = target,
                 .optimize = mode,
                 .link_libc = true,
+                .imports = &.{.{ .name = "hostio", .module = hostIo(b, target, mode) }},
             }),
         });
         if (fiber_cross) |c| {
@@ -2716,6 +2738,7 @@ fn addDvui(b: *std.Build, roc: []const u8) DvuiOptions {
         .target = target,
         .optimize = dvui_optimize,
         .link_libc = true,
+        .imports = &.{.{ .name = "hostio", .module = hostIo(b, target, dvui_optimize) }},
     });
     // The app: app.roc, its platform pf/, and Big.roc (mode 3, 16 KiB frames) generated
     // by genbig.py, staged in one directory.
@@ -2806,10 +2829,13 @@ fn addDvui(b: *std.Build, roc: []const u8) DvuiOptions {
         .optimize = dvui_optimize,
         .link_libc = true,
         .sanitize_thread = dvui_tsan,
-        .imports = &.{ .{ .name = "tls_records", .module = tls_records }, .{ .name = "jar", .module = jarModule(b, null, null) } },
+        .imports = &.{ .{ .name = "tls_records", .module = tls_records }, .{ .name = "jar", .module = jarModule(b, null, null) }, .{ .name = "hostio", .module = hostIo(b, target, dvui_optimize) } },
     });
     const net_unit = b.addRunArtifact(b.addTest(.{ .name = "net-unit", .root_module = net_mod }));
     net_unit.has_side_effects = true;
+    // The completion queue, the OS layer and the IO pool (hostlib/io).
+    const hostio_unit = b.addRunArtifact(b.addTest(.{ .name = "hostio-unit", .root_module = hostIoTest(b, target, dvui_optimize) }));
+    hostio_unit.has_side_effects = true;
     const net_wire = b.addTest(.{ .name = "net-wire", .root_module = b.createModule(.{
         .root_source_file = b.path("tests/dvui/net/net_test.zig"),
         .target = target,
@@ -2824,6 +2850,7 @@ fn addDvui(b: *std.Build, roc: []const u8) DvuiOptions {
     net_run.has_side_effects = true;
     net_run.stdio = .inherit;
     net_run.step.dependOn(&net_unit.step);
+    net_run.step.dependOn(&hostio_unit.step);
     net_run.step.dependOn(&tls_unit.step);
     net_step.dependOn(&net_run.step);
 
@@ -2834,7 +2861,7 @@ fn addDvui(b: *std.Build, roc: []const u8) DvuiOptions {
     const engine_step = b.step("dvui-test-engine", "Engine fork, tree sink, render law: unit tests and the hosted-function check (the app scripts are specs: spec-dvui)");
     var engine_last: *std.Build.Step = engine_step;
     // The shared engine's tests (hostlib/engine/: compile, keyed, LIS), then the tree's.
-    for ([_][]const u8{ "hostlib/engine/root.zig", "platforms/dvui/host/props.zig", "platforms/dvui/host/tokens.zig", "platforms/dvui/host/tree.zig", "platforms/dvui/host/tween.zig", "platforms/dvui/host/motion.zig", "platforms/dvui/host/style.zig", "platforms/dvui/host/css/root.zig", "platforms/dvui/host/layout.zig", "platforms/dvui/host/nav.zig" }) |f| {
+    for ([_][]const u8{ "hostlib/engine/root.zig", "platforms/dvui/host/props.zig", "platforms/dvui/host/tokens.zig", "platforms/dvui/host/tree.zig", "platforms/dvui/host/tween.zig", "platforms/dvui/host/motion.zig", "platforms/dvui/host/style.zig", "platforms/dvui/host/css/root.zig", "platforms/dvui/host/layout.zig", "platforms/dvui/host/nav.zig", "platforms/dvui/host/platform.zig" }) |f| {
         const t = b.addRunArtifact(b.addTest(.{
             .name = if (std.mem.startsWith(u8, f, "hostlib/")) "engine-unit-shared" else b.fmt("engine-unit-{s}", .{std.fs.path.stem(f)}),
             .root_module = b.createModule(.{
@@ -2843,7 +2870,7 @@ fn addDvui(b: *std.Build, roc: []const u8) DvuiOptions {
                 .optimize = dvui_optimize,
                 // motion.zig reads the environment of libc; nav.zig (the router's glue) and tokens.zig use the C allocator.
                 .link_libc = std.mem.endsWith(u8, f, "motion.zig") or std.mem.endsWith(u8, f, "tokens.zig") or std.mem.endsWith(u8, f, "/nav.zig"),
-                .imports = &.{ .{ .name = "boink_engine", .module = b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig") }) }, .{ .name = "taffy", .module = b.dependency("taffy", .{}).module("taffy") }, .{ .name = "boink_nav", .module = b.createModule(.{ .root_source_file = b.path("platforms/macos/engine/nav.zig") }) } },
+                .imports = &.{ .{ .name = "boink_engine", .module = b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig") }) }, .{ .name = "taffy", .module = b.dependency("taffy", .{}).module("taffy") }, .{ .name = "boink_nav", .module = b.createModule(.{ .root_source_file = b.path("platforms/macos/engine/nav.zig") }) }, .{ .name = "hostio", .module = hostIo(b, target, dvui_optimize) } },
             }),
         }));
         t.has_side_effects = true;
@@ -3472,6 +3499,8 @@ fn addTls(b: *std.Build, m: *std.Build.Module) void {
         .imports = &.{.{ .name = "sched", .module = m }},
     }));
     m.addImport("jar", jarModule(b, null, null));
+    // The OS layer, completion queue and IO pool (hostlib/io) of os.zig, tasks.zig and the IO threads.
+    m.addImport("hostio", hostIo(b, null, null));
     m.addImport("tls_records", b.dependency("tls_records", .{}).module("tls_records"));
     m.addImport("boink_engine", b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig") }));
     // ST1b: storage and picked files (hostlib/store.zig, the macOS adapter's store).
@@ -3707,6 +3736,7 @@ fn addDvuiTestSched(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTa
         .root_source_file = b.path("platforms/dvui/host/sched.zig"),
         .target = target,
         .optimize = optimize,
+        .imports = &.{.{ .name = "hostio", .module = hostIo(b, target, optimize) }},
     }) });
     // `core.Worker` (hostlib/jobs) over the DVUI scheduler: a stop of a pure loop, a stack
     // overflow, a timeout, a cancel.
@@ -3719,6 +3749,7 @@ fn addDvuiTestSched(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTa
             .root_source_file = b.path("platforms/dvui/host/sched.zig"),
             .target = target,
             .optimize = optimize,
+            .imports = &.{.{ .name = "hostio", .module = hostIo(b, target, optimize) }},
         }) }},
     }) });
     if (!dvuiRunsHere(b, target)) {
@@ -3730,12 +3761,15 @@ fn addDvuiTestSched(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTa
         const c = CrossRun.init(b, step, target, "sched");
         c.unit(unit_exe);
         c.unit(jobs_exe);
-        // The OS layer's own tests (os.zig: event, files, directories, clocks, and the pure ones).
+        // The OS layer's own tests (hostlib/io: event, files, directories, clocks, and the pure
+        // ones; with the completion queue and the IO pool), then the DVUI host's part (os.zig).
+        c.unit(b.addTest(.{ .name = "hostio-unit", .root_module = hostIoTest(b, target, optimize) }));
         c.unit(b.addTest(.{ .name = "os-unit", .root_module = b.createModule(.{
             .root_source_file = b.path("platforms/dvui/host/os.zig"),
             .target = target,
             .optimize = optimize,
             .link_libc = true,
+            .imports = &.{.{ .name = "hostio", .module = hostIo(b, target, optimize) }},
         }) }));
         const host_obj = b.addObject(.{ .name = "dvui-host-sched", .root_module = b.createModule(.{
             .root_source_file = b.path("platforms/dvui/host/main.zig"),

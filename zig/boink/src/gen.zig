@@ -10,9 +10,11 @@ const scopem = @import("scope.zig");
 const urls = @import("urls");
 const statichtml = @import("statichtml.zig");
 const schemam = @import("schema.zig");
+const contentm = @import("content.zig");
 const knownm = @import("known.zig");
 const loadsm = @import("loads.zig");
 const jsfilem = @import("jsfile.zig");
+const shortcutm = @import("shortcut.zig");
 const pkgfilem = @import("pkgfile.zig");
 const near = @import("near.zig");
 const Schema = schemam.Schema;
@@ -182,6 +184,19 @@ fn checkMods(sc: *const Schema, a: Allocator, src: []const u8, nodes: []const pa
         },
         .text, .expr, .const_, .render => {},
     };
+}
+
+/// The `nest` rules of the schema (content.zig `checkNesting`): each broken one is the error
+/// NESTING. All are reported, then the compile stops.
+fn checkNesting(a: Allocator, src: []const u8, file: parse.File, opts: Options, diag: *Diag) E!void {
+    var open_root = opts.route != null;
+    for (file.scripts) |s| open_root = open_root or s.component;
+    const problems = try contentm.checkNesting(a, opts.schema, src, file, opts.comps, open_root);
+    for (problems) |p| switch (diag.report(p.start, p.title, "{s}", .{p.message})) {
+        error.Reported => {},
+        else => |e| return e,
+    };
+    if (problems.len > 0) return error.Reported;
 }
 
 /// NV1b: on a schema with `refused_attrs` (Blitz), each plain attribute of the listed element
@@ -9213,9 +9228,9 @@ pub const Gen = struct {
                 const f = for (sub.words) |f| {
                     if (std.mem.eql(u8, f.name, arg.?)) break f;
                 } else {
-                    var names: std.ArrayList(u8) = .empty;
-                    for (sub.words, 0..) |f, k| try names.print(g.a, "{s}`{s}`", .{ if (k == 0) "" else if (k + 1 == sub.words.len) " or " else ", ", f.name });
-                    return g.fail(el.open, "SUBSCRIPTION", "`{s}` of `<{s}>` is {s}, not `{s}`.", .{ arg_name.?, tag, names.items, arg.? });
+                    var names: std.ArrayList([]const u8) = .empty;
+                    for (sub.words) |x| try names.append(g.a, x.name);
+                    return g.fail(el.open, "SUBSCRIPTION", "`{s}` of `<{s}>` is {s}, not `{s}`.", .{ arg_name.?, tag, try g.orList(names.items), arg.? });
                 };
                 var full: std.ArrayList(u8) = .empty;
                 try full.appendSlice(g.a, f.name);
@@ -9644,14 +9659,24 @@ pub const Gen = struct {
         }
     }
 
-    /// DV9, `<boink:key event="keydown" on={...} />` or `event="shortcut" keys="ctrl+s"`: the
-    /// `Sub("key", ...)` of `Dvui.on_key_down` and `Dvui.shortcut`. A shortcut's `event` is its keys.
+    /// `` `a`, `b` or `c` ``.
+    fn orList(g: *Gen, words: []const []const u8) ![]const u8 {
+        var out: std.ArrayList(u8) = .empty;
+        for (words, 0..) |w, k| try out.print(g.a, "{s}`{s}`", .{ if (k == 0) "" else if (k + 1 == words.len) " or " else ", ", w });
+        return out.items;
+    }
+
+    /// `<boink:key event="keydown|keyup" on={...} />` or `event="shortcut" keys="mod+k"`: a
+    /// `Sub("key", ...)`, with the events of the schema's entry. A keydown or keyup is
+    /// `EVENT\n0` and `on` gets the key event; a shortcut's `on` gets its keys.
     fn lowerKey(g: *Gen, el: *const parse.Element, tag: []const u8, sub: *const schemam.Sub) E!VNode {
         for (el.kids) |k| if (k != .text or !isWs(k.text.text(g.src)))
             return g.fail(el.open, "SUBSCRIPTION", "`<{s}>` has no children: write `<{s} ... />`.", .{ tag, tag });
         var on: ?*const parse.Attr = null;
         var event: ?[]const u8 = null;
         var keys: ?*const parse.Attr = null;
+        var repeat: ?*const parse.Attr = null;
+        const events = try std.mem.join(g.a, "|", sub.key_events);
         for (el.attrs) |*at| {
             const name = at.name.text(g.src);
             const kind = g.attrKind(at.*);
@@ -9660,49 +9685,75 @@ pub const Gen = struct {
             } else if (kind == .plain and (std.mem.eql(u8, name, "event") or std.mem.eql(u8, name, "keys"))) {
                 if (at.value != .text) return g.fail(at.name.start, "SUBSCRIPTION", "`{s}` of `<{s}>` is static text: `{s}=\"...\"`.", .{ name, tag, name });
                 if (std.mem.eql(u8, name, "keys")) keys = at else event = at.value.text.text(g.src);
-            } else return g.fail(at.name.start, "SUBSCRIPTION", "`{s}` on `<{s}>`: it takes `event=\"keydown|shortcut\"`, `keys=\"...\"` and `on={{|e| ...}}`.", .{ name, tag });
+            } else if (kind == .plain and sub.key_list and std.mem.eql(u8, name, "repeat")) {
+                if (at.value != .none) return g.fail(at.name.start, "SUBSCRIPTION", "`repeat` of `<{s}>` has no value: write `repeat`.", .{tag});
+                repeat = at;
+            } else return g.fail(at.name.start, "SUBSCRIPTION", "`{s}` on `<{s}>`: it takes `event=\"{s}\"`, `keys=\"...\"`{s} and `on={{|e| ...}}`.", .{ name, tag, events, if (sub.key_list) ", `repeat`" else "" });
         }
         const at = on orelse return g.fail(el.open, "SUBSCRIPTION", "`<{s}>` needs a handler: `on={{|e| ...}}`.", .{tag});
         const word = event orelse return g.fail(el.open, "SUBSCRIPTION", "`<{s}>` needs `event=\"keydown\"` or `event=\"shortcut\"`.", .{tag});
+        if (!inList(sub.key_events, word))
+            return g.fail(el.open, "SUBSCRIPTION", "`event` of `<{s}>` is {s}, not `{s}`.", .{ tag, try g.orList(sub.key_events), word });
         const shortcut = std.mem.eql(u8, word, "shortcut");
-        if (!shortcut and !std.mem.eql(u8, word, "keydown"))
-            return g.fail(el.open, "SUBSCRIPTION", "`event` of `<{s}>` is `keydown` or `shortcut`, not `{s}`.", .{ tag, word });
-        var arg: []const u8 = "keydown\n0";
+        var arg: []const u8 = undefined;
         if (shortcut) {
             const ka = keys orelse return g.fail(el.open, "SUBSCRIPTION", "`<{s} event=\"shortcut\">` needs `keys=\"ctrl+s\"`.", .{tag});
-            const text = ka.value.text.text(g.src);
-            const wire = try shortcutWire(g.a, text, sub.key_names) orelse
-                return g.fail(ka.name.start, "SUBSCRIPTION", "`keys=\"{s}\"` of `<{s}>` is not a shortcut: write the modifiers `ctrl`, `shift`, `alt` and `cmd`, each one time, then one key, with `+` between (`ctrl+shift+s`, `escape`, `page_down`, `ctrl+1`).", .{ text, tag });
-            arg = try std.fmt.allocPrint(g.a, "shortcut\n{s}", .{wire});
+            arg = try g.shortcutArg(ka, tag, sub, repeat != null);
         } else {
-            if (keys) |ka| return g.fail(ka.name.start, "SUBSCRIPTION", "`keys` goes with `event=\"shortcut\"` only: a `keydown` handler gets each key.", .{});
-            try g.addImport("import dvui.Dvui");
+            if (keys) |ka| return g.fail(ka.name.start, "SUBSCRIPTION", "`keys` goes with `event=\"shortcut\"` only: a `{s}` handler gets each key.", .{word});
+            if (repeat) |ra| return g.fail(ra.name.start, "SUBSCRIPTION", "`repeat` goes with `event=\"shortcut\"` only: a `{s}` handler gets each repeat, with `e.repeat`.", .{word});
+            arg = try g.print("{s}\n0", .{word});
+            if (sub.import.len > 0) try g.addImport(sub.import);
         }
         try g.checkHandlerValue(at, el);
-        const h = try g.handler(at, el, "keydown", if (shortcut) "" else sub.value, null, .{});
+        // The field check of the element handlers (`e.key == "Entr"` is KEY VALUE).
+        if (!shortcut) if (g.opts.schema.eventValue(word)) |t| if (at.param) |p| {
+            const name = p.text(g.src);
+            if (!std.mem.eql(u8, name, "_")) try g.checkTyped(t, name, at.value.expr.toks);
+        };
+        const h = try g.handler(at, el, if (shortcut) "keydown" else word, if (shortcut) "" else sub.value, null, .{});
         return .{ .sub = .{ .kind = sub.kind, .arg = try g.strLit(arg), .on = h, .key = null } };
     }
 
-    /// `keys` in the order of `Dvui.shortcut`'s wire (ctrl, shift, alt, cmd, key); null: not one.
-    fn shortcutWire(a: std.mem.Allocator, text: []const u8, names: []const []const u8) !?[]const u8 {
-        const mods = [_][]const u8{ "ctrl", "shift", "alt", "cmd" };
-        var have = @as([mods.len]bool, @splat(false));
-        var it = std.mem.splitScalar(u8, text, '+');
-        while (it.next()) |part| {
-            if (it.peek() == null) {
-                if (!inList(names, part)) return null;
-                var out: std.ArrayList(u8) = .empty;
-                for (mods, have) |m, on| if (on) try out.print(a, "{s}+", .{m});
-                try out.appendSlice(a, part);
-                return out.items;
-            }
-            const i = for (mods, 0..) |m, i| {
-                if (std.mem.eql(u8, m, part)) break i;
-            } else return null;
-            if (have[i]) return null;
-            have[i] = true;
+    /// The argument of a shortcut's `Sub`: `shortcut\nREPEAT\nKEYS...` with each shortcut in
+    /// canonical form, or with `key_list` off (DVUI) `shortcut\nKEYS`, one shortcut in the
+    /// order and the key words of `Dvui.shortcut`.
+    fn shortcutArg(g: *Gen, ka: *const parse.Attr, tag: []const u8, sub: *const schemam.Sub, repeat: bool) E![]const u8 {
+        const text = ka.value.text.text(g.src);
+        const list = switch (try shortcutm.parseList(g.a, text)) {
+            .ok => |list| list,
+            .problem => |p| return g.failKeys(ka, tag, sub, text, p.why),
+        };
+        if (!sub.key_list and list.len > 1)
+            return g.fail(ka.name.start, "SUBSCRIPTION", "`keys=\"{s}\"` of `<{s}>` is a list: this target takes one shortcut, so write one `<{s}>` for each.", .{ text, tag, tag });
+        var arg: std.ArrayList(u8) = .empty;
+        try arg.appendSlice(g.a, "shortcut");
+        if (sub.key_list) try arg.print(g.a, "\n{d}", .{@intFromBool(repeat)});
+        for (list) |x| {
+            const key_word = keyWordOf(sub.key_names, x) orelse
+                return g.failKeys(ka, tag, sub, text, .{ .unknown_key = x.key_word });
+            try arg.append(g.a, '\n');
+            try arg.appendSlice(g.a, if (sub.key_list)
+                try x.canonical(g.a)
+            else
+                try x.write(g.a, &.{ .mod, .ctrl, .shift, .alt, .cmd }, key_word));
         }
-        return null;
+        return arg.items;
+    }
+
+    /// The schema's word for the key of `x`: the word of the text if it is one (DVUI has
+    /// `one` and `1`), else the canonical one; null: the target has no such key.
+    fn keyWordOf(names: []const []const u8, x: shortcutm.Shortcut) ?[]const u8 {
+        for (names) |n| if (std.ascii.eqlIgnoreCase(n, x.key_word)) return n;
+        return if (inList(names, @tagName(x.key))) @tagName(x.key) else null;
+    }
+
+    fn failKeys(g: *Gen, ka: *const parse.Attr, tag: []const u8, sub: *const schemam.Sub, text: []const u8, why: shortcutm.Problem) E {
+        const hint = if (why == .unknown_key)
+            try g.print("The keys are {s}.", .{try schemam.listText(g.a, sub.key_names, "", "")})
+        else
+            "Write the modifiers `mod`, `ctrl`, `cmd`, `alt` and `shift`, each one time, then one key, with `+` between (`mod+k`, `ctrl+shift+s`, `escape`, `page_down`).";
+        return g.fail(ka.name.start, "SUBSCRIPTION", "`keys=\"{s}\"` of `<{s}>` is not a shortcut: {s}. {s}", .{ text, tag, try why.describe(g.a), hint });
     }
 
     /// RT10, `<boink:title>text {hole}</boink:title>`: a subscription whose argument is the text.
@@ -19331,6 +19382,7 @@ fn compileOnce(a: Allocator, src0: []const u8, opts: Options, diag: *Diag) E!Out
     try checkConstPlace(src, file.nodes, diag);
     try checkScriptUrls(opts.schema, a, src, file.nodes, diag);
     try checkRefusedAttrs(opts.schema, src, file.nodes, diag);
+    try checkNesting(a, src, file, opts, diag);
     try checkValueEvents(opts.schema, a, src, file.nodes, diag);
     var g: Gen = .{ .a = a, .src = src, .user_src = src0, .user_scripts = user_scripts, .opts = opts, .diag = diag, .load_rows = loaded.rows };
     var infos: std.ArrayList(parse.ScriptInfo) = .empty;
@@ -21874,6 +21926,85 @@ test "XS1: an attribute name in the HTML grammar; a `style:` name is one CSS pro
     try std.testing.expect(schemam.isCssProperty("background-color") and schemam.isCssProperty("--x") and schemam.isCssProperty("--café") and !schemam.isCssProperty("café") and !schemam.isCssProperty("-1") and !schemam.isCssProperty("a b"));
 }
 
+test "nest: an element in the wrong place is NESTING, through blocks, snippets and component roots" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const menus: []const []const u8 = &.{ "menu", "menu-item", "divider" };
+    const sc = comptime blk: {
+        var s = schemam.html;
+        s.nest = &.{
+            .{ .tag = "menu-bar", .kids = &.{"menu"}, .doc = "A menu bar holds menus." },
+            .{ .tag = "menu", .parents = &.{ "menu-bar", "menu" }, .kids = menus, .doc = "A menu is in a menu bar." },
+            .{ .tag = "menu-item", .parents = &.{"menu"}, .doc = "An item is in a menu." },
+            .{ .tag = "window", .parents = &.{}, .not_within = &.{ "window", "sheet" }, .doc = "A window is a root." },
+            .{ .tag = "sheet", .not_within = &.{"sheet"}, .doc = "One sheet at a time." },
+        };
+        break :blk s;
+    };
+    const Sib = struct {
+        fn read(_: *anyopaque, name: []const u8) ?[]const u8 {
+            const map = [_][2][]const u8{
+                .{ "Item", "<script lang=\"roc\" component>\n</script>\n<menu-item>One</menu-item>\n" },
+                .{ "Wrap", "<script lang=\"roc\" component>\n</script>\n{#if Bool.True}<Item />{/if}\n" },
+                .{ "Pane", "<script lang=\"roc\" component>\n</script>\n<window />\n" },
+                .{ "Box", "<script lang=\"roc\" component>\n</script>\n<div>{@render children()}</div>\n" },
+            };
+            for (map) |m| if (std.mem.eql(u8, m[0], name)) return m[1];
+            return null;
+        }
+    };
+    var none: u8 = 0;
+    const comps: scopem.Components = .{ .ctx = &none, .read = Sib.read };
+    const head = "<script lang=\"roc\">\nimport Item\nimport Wrap\nimport Pane\nimport Box\nModel : { b : Bool, l : List(Str) }\n</script>\n";
+    const Case = struct { body: []const u8, at: []const u8 = "", text: []const u8 = "" };
+    for ([_]Case{
+        .{ .body = "<menu-bar><menu><menu-item>a</menu-item>{#if b}<menu><Item /></menu>{/if}<divider /></menu></menu-bar>" },
+        .{ .body = "{#if b}<window />{:else}<window />{/if}" },
+        .{ .body = "{#snippet row(t)}<menu-item>{t}</menu-item>{/snippet}<menu>{@render row(\"a\")}</menu>", .at = "menu>{@render", .text = "`<menu>` at the root of the template: A menu is in a menu bar. It goes in `<menu-bar>` or `<menu>`." },
+        .{ .body = "<div><menu-item>a</menu-item></div>", .at = "menu-item>a", .text = "`<menu-item>` in `<div>`: An item is in a menu. It goes in `<menu>`." },
+        .{ .body = "<div>{#if b}{#each l as t}<menu-item>{t}</menu-item>{/each}{/if}</div>", .at = "menu-item>{t", .text = "`<menu-item>` in `<div>`:" },
+        .{ .body = "<div>{#snippet row(t)}<menu-item>{t}</menu-item>{/snippet}{@render row(\"a\")}</div>", .at = "menu-item>{t", .text = "`<menu-item>` in `<div>`:" },
+        .{ .body = "<menu-bar><menu><span></span></menu></menu-bar>", .at = "span>", .text = "`<span>` in `<menu>`: A menu is in a menu bar. In `<menu>` go only `<menu>`, `<menu-item>` or `<divider>`." },
+        .{ .body = "<menu-bar>x</menu-bar>", .at = "x</menu-bar>", .text = "Text in `<menu-bar>`: A menu bar holds menus. In `<menu-bar>` go only `<menu>`." },
+        .{ .body = "<window><div><window /></div></window>", .at = "window /></div>", .text = "`<window>` in `<div>`: A window is a root. It goes at the root of the template, in no element." },
+        .{ .body = "<sheet><div><sheet /></div></sheet>", .at = "sheet /></div>", .text = "`<sheet>` inside `<sheet>`: One sheet at a time. It cannot be inside `<sheet>`." },
+        // The content of a use has no known parent; what is around the use still holds.
+        .{ .body = "<sheet><Box><sheet /></Box></sheet>", .at = "sheet /></Box>", .text = "`<sheet>` inside `<sheet>`:" },
+        .{ .body = "<div><Box><menu-item>a</menu-item></Box></div>" },
+        // A component's root nodes are checked at its use.
+        .{ .body = "<div><Item /></div>", .at = "Item /></div>", .text = "`<Item>` has a root node that does not go here. `<menu-item>` in `<div>`:" },
+        .{ .body = "<div><Wrap /></div>", .at = "Wrap /></div>", .text = "`<Wrap>` has a root node that does not go here. `<menu-item>` in `<div>`:" },
+        .{ .body = "<div><Pane /></div>", .at = "Pane /></div>", .text = "`<Pane>` has a root node that does not go here. `<window>` in `<div>`:" },
+    }) |c| {
+        const src = try std.mem.concat(a, u8, &.{ head, c.body });
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        const got = compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &sc, .comps = comps }, &d);
+        if (c.text.len == 0) {
+            _ = got catch |e| {
+                std.debug.print("{s}: {s}\n", .{ c.body, d.items.items[0].body });
+                return e;
+            };
+            continue;
+        }
+        try std.testing.expectError(error.Reported, got);
+        const m = d.items.items[0];
+        try std.testing.expectEqualStrings("NESTING", m.title);
+        if (!std.mem.startsWith(u8, m.body, c.text)) {
+            std.debug.print("got: {s}\n", .{m.body});
+            return error.TestUnexpectedResult;
+        }
+        try std.testing.expectEqual(std.mem.indexOf(u8, src, c.at).?, m.pos);
+    }
+    // A component's own root has no known parent.
+    const item = Sib.read(&none, "Item").?;
+    var d: Diag = .{ .gpa = a, .file = "Item.boink", .src = item };
+    _ = compile(a, item, .{ .file = "Item.boink", .module = "Item", .schema = &sc }, &d) catch |e| {
+        std.debug.print("Item: {s}\n", .{d.items.items[0].body});
+        return e;
+    };
+}
+
 test "targets (T6): a closed vocabulary; an unknown element, attribute or event is an error at its place" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -21970,6 +22101,50 @@ test "boink:key lowers to the key subscriptions and refuses what is not one" {
             return error.TestUnexpectedResult;
         }
     }
+}
+
+test "boink:key on html: the key events, and a list of shortcuts in canonical form" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nModel : { s : Str }\n</script>\n";
+    const ok = head ++ "<main><boink:key event=\"keydown\" on={|e| s = e.key} /><boink:key event=\"keyup\" on={|e| s = e.code} /><boink:key event=\"shortcut\" keys=\"Mod+K, shift+mod+PageUp\" on={|k| s = k} /><boink:key event=\"shortcut\" keys=\"escape\" repeat on={|k| s = k} /></main>";
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = ok };
+    const out = try compile(a, ok, .{ .file = "M.boink", .module = "M", .schema = &schemam.html }, &d);
+    for ([_][]const u8{ "\nimport html.Html", "Sub(\"key\", \"keydown\\n0\", ", "Sub(\"key\", \"keyup\\n0\", ", "Sub(\"key\", \"shortcut\\n0\\nmod+k\\nmod+shift+page_up\", ", "Sub(\"key\", \"shortcut\\n1\\nescape\", ", "Html.key_data(boink_ev)" }) |w| {
+        if (std.mem.indexOf(u8, out.roc, w) == null) {
+            std.debug.print("missing: {s} in\n{s}\n", .{ w, out.roc });
+            return error.TestUnexpectedResult;
+        }
+    }
+    try std.testing.expect(std.mem.indexOf(u8, out.roc, "Dvui") == null);
+    const Case = struct { body: []const u8, schema: *const schemam.Schema = &schemam.html, title: []const u8 = "SUBSCRIPTION", text: []const u8 };
+    const cases = [_]Case{
+        .{ .body = "<boink:key event=\"press\" on={|e| s = e} />", .text = "`event` of `<boink:key>` is `keydown`, `keyup` or `shortcut`, not `press`." },
+        .{ .body = "<boink:key event=\"shortcut\" keys=\"mod+k, mod+esc\" on={|k| s = k} />", .text = "`keys=\"mod+k, mod+esc\"` of `<boink:key>` is not a shortcut: `esc` is no key. The keys are `a`, `b`, " },
+        .{ .body = "<boink:key event=\"keydown\" repeat on={|_| s = s} />", .text = "`repeat` goes with `event=\"shortcut\"` only" },
+        .{ .body = "<boink:key event=\"keydown\" on={|e| s = if e.key == \"Entr\" \"a\" else s} />", .title = "KEY VALUE", .text = "" },
+        .{ .body = "<boink:key event=\"shortcut\" keys=\"mod+quote\" on={|k| s = k} />", .schema = &schemam.dvui, .text = "`keys=\"mod+quote\"` of `<boink:key>` is not a shortcut: `quote` is no key. The keys are " },
+        .{ .body = "<boink:key event=\"shortcut\" keys=\"mod+k, mod+p\" on={|k| s = k} />", .schema = &schemam.dvui, .text = "`keys=\"mod+k, mod+p\"` of `<boink:key>` is a list" },
+        .{ .body = "<boink:key event=\"shortcut\" keys=\"mod+k\" repeat on={|k| s = k} />", .schema = &schemam.dvui, .text = "`repeat` on `<boink:key>`: it takes `event=\"keydown|shortcut\"`, `keys=\"...\"` and " },
+    };
+    for (cases) |c| {
+        const tag = if (c.schema == &schemam.dvui) "window" else "main";
+        const src = try std.mem.concat(a, u8, &.{ head, "<", tag, ">", c.body, "</", tag, ">" });
+        var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        try std.testing.expectError(error.Reported, compile(a, src, .{ .file = "M.boink", .module = "M", .schema = c.schema }, &d2));
+        const m = d2.items.items[0];
+        try std.testing.expectEqualStrings(c.title, m.title);
+        if (!std.mem.startsWith(u8, m.body, c.text)) {
+            std.debug.print("got: {s}\n", .{m.body});
+            return error.TestUnexpectedResult;
+        }
+    }
+    // DVUI keeps its wire: its order of modifiers, and the key as the text writes it.
+    const old = head ++ "<window><boink:key event=\"shortcut\" keys=\"shift+Mod+One\" on={|k| s = k} /></window>";
+    var d3: Diag = .{ .gpa = a, .file = "M.boink", .src = old };
+    const dv = try compile(a, old, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui }, &d3);
+    try std.testing.expect(std.mem.indexOf(u8, dv.roc, "Sub(\"key\", \"shortcut\\nmod+shift+one\", ") != null);
 }
 
 test "typed attributes (T7): an encoder hole with its import and map entry; the words of a static value" {

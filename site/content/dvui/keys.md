@@ -2,7 +2,7 @@
 description: "Take keys and keyboard shortcuts in a DVUI app with the boink:key element."
 ---
 
-Use `<boink:key>` to react to the keyboard. It draws nothing and has no children. It listens while its block is mounted, so a shortcut can belong to one part of the window. Only DVUI has this element.
+Use `<boink:key>` to react to the keyboard. It draws nothing and has no children. It listens while its block is mounted, so a shortcut can belong to one part of the window. Web and Blitz apps have this element too, with [their own events](/docs/web/events).
 
 `event` and `on` are required. `keys` is required with `shortcut`, and not allowed with `keydown`.
 
@@ -39,7 +39,7 @@ init! = |_args, _ctx| { last: "none", saves: 0, bold: 0, editing: True }
 
 ## The keys of a shortcut
 
-`keys` is a fixed text, with `+` between its parts. Write any of `ctrl`, `shift`, `alt` and `cmd`, each once, in any order, then one key: a letter, a digit, `f1` to `f12`, or a name such as `enter`, `escape`, `space`, `page_up`, `left` or `slash`. A wrong name or a missing part is the error `SUBSCRIPTION`, and the message states how to write it. The modifiers must match exactly: `ctrl+s` does not run for Ctrl+Shift+S.
+`keys` is a fixed text, with `+` between its parts. Write any of `mod`, `ctrl`, `shift`, `alt` and `cmd`, each once, in any order (`mod` is Command on macOS and Control on Linux and Windows, so do not write it with `ctrl` or `cmd`), then one key: a letter, a digit, `f1` to `f12`, or a name such as `enter`, `escape`, `space`, `page_up`, `left` or `slash`. A wrong name or a missing part is the error `SUBSCRIPTION`, and the message states how to write it. The modifiers must match exactly: `ctrl+s` does not run for Ctrl+Shift+S.
 
 A shortcut takes its key, so `keydown` does not get it. A text field with the focus takes the keys that it uses itself: those for typing, the arrows and the clipboard. Other shortcuts still run.
 

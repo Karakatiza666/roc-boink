@@ -31,7 +31,7 @@
 //! `max_message`): `closed` with `by = us`, `clean = false`. A broken socket or a missing Pong
 //! gives code 1006, `by = transport`.
 const std = @import("std");
-const completion = @import("completion.zig");
+const completion = @import("hostio").completion;
 const http = @import("http.zig");
 const transport = @import("transport.zig");
 const Transport = transport.Transport;

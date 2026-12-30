@@ -68,7 +68,7 @@ pub fn open() void {
     if (fd >= 0 or !enabled()) return;
     const dir = stateDir(&dir_buf) orelse return;
     dir_len = dir.len;
-    if (@import("jobs.zig").mkdirAll(dir)) |_| return;
+    if (@import("hostio").pool.mkdirAll(dir)) |_| return;
     var pbuf: [4200]u8 = undefined;
     const path = std.fmt.bufPrintSentinel(&pbuf, "{s}" ++ os.sep ++ "log", .{dir}, 0) catch return;
     var st: os.Stat = undefined;

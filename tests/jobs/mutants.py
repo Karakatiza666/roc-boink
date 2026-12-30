@@ -37,7 +37,7 @@ def main():
         os.makedirs(work, exist_ok=True)
         path = os.path.join(work, "jobs.zig")
         open(path, "w", encoding="utf-8").write(text.replace(old, new))
-        cmd = [zig, "test", "-OReleaseSafe", "--cache-dir", cache, "-lc", "--dep", "sched", "-Mroot=" + path, "-Msched=platforms/dvui/host/sched.zig"]
+        cmd = [zig, "test", "-OReleaseSafe", "--cache-dir", cache, "-lc", "--dep", "sched", "-Mroot=" + path, "--dep", "hostio", "-Msched=platforms/dvui/host/sched.zig", "-Mhostio=hostlib/io/root.zig"]
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=240)
         # A failed or aborted test run; a compile error has no test command.
         failed = r.returncode != 0 and "the following test command" in r.stderr

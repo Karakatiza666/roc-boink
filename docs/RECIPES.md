@@ -268,6 +268,7 @@ dist/
 | Storage | The storage prefix of a site is `<base>:` and does not change with a build, so a deploy keeps what the app stored |
 | Embed | A page that is not yours can mount the app: `<div id="app"></div><script type="module" src="https://host/docs/_boink/boot.js"></script>`. It needs CORS on `_boink/` when the origin differs |
 | `boink dev` | Serves the same shell and boot (names without a hash) under the base, with a history fallback, so a shell that works in development works when built |
+| Ports | `ports.js` (or `ports.ts`) beside `app.roc` is in the site (`_boink/ports.<hash>.js`; `_boink/js/ports.js` in `boink dev`) and the boot gives its exports to `mount`. esbuild bundles it when it imports something. A port name that the app sends and `ports.js` does not export stops the build (PORT HANDLER). The boot of a check build and of `boink dev` also has `warn: true`; a release boot has not ([boink:port](../site/content/web/boink-port.md#send-from-the-app)) |
 
 A hand-written page of your own (no `boink build`) mounts with `mount({ wasm, root, flags, check: false, addons })`. `check: true` only with a build without `release` (the check build). `restarts` (default 3) and `onFatal` (default `console.error`): see [Traps and restarts](#traps-and-restarts). `addons` names the add-ons that the page can load, by the name that the runtime asks for:
 
@@ -734,7 +735,8 @@ No `boink` command runs specs for your own app:
 | Tool | What it runs | Command |
 |---|---|---|
 | `core.TestHost` | A view on a model in pure Roc: mount, fire a handler by selector, the render law, hole calls and DOM writes. No platform, no browser | `tools/roc/roc test tests/unit/main.roc` |
-| Specs on the native runner | `.scm` specs beside an app (`examples/<app>/specs/`, `tests/spec/specs/`), each app on the test-only spec platform (`platforms/spec`), with effects | `tools/zig/zig build spec-native` |
+| `boink test` | The `expect`s of an app, then its specs (`specs/*.scm` of the app directory) on the native host, with effects. For app authors | `boink test` ([GUIDE](GUIDE.md#test-an-app)) |
+| Specs on the native runner (repo) | `.scm` specs beside an app (`examples/<app>/specs/`, `tests/spec/specs/`), each app on the test-only spec platform (`platforms/spec`), with effects | `tools/zig/zig build spec-native` |
 | Specs on the web runner | The same specs in headless Chromium on the check host; also the pages of an external server (`(setup (page "/PATH") (hosts web))`: the raw response, hydration) | `tools/zig/zig build spec-web` |
 | Deploy specs | Recipes 2 and 3 built, served on a free port by their own server, and their specs run on the web runner: MIME types, deep links, 404s, the escapes in the raw body, the CSP, hydration with the server's nodes, the `{#await}` start | `scripts/e2e-deploy.sh` (or `tools/zig/zig build e2e-deploy`) |
 
@@ -750,6 +752,22 @@ expect {
 ```
 
 `fire_on` and `fire` run pure handlers only. A handler that takes a Ctx stops the test with "handler takes a Ctx: use fire_on_with!". A template handler with an edit statement on a list that an `{#each}` shows (for example `rows = rows.swap(0, 2)`) is such a handler: it reports its edit with `Ctx.edit!`. An `expect` cannot call `fire_on_with!`, because it is an effect. Run it in a program, as `tests/native/edit_writes.roc` does.
+
+To test a handler that takes a Ctx, write a spec and run `boink test`. The native host runs the handler with a Ctx that records its effects. A request is answered by its stub at once, or after `:after` milliseconds of virtual time. These steps check the effects: `expect-request`, `expect-pending-effects`, `run-effect` and `expect-port-sent`. No browser is necessary. A spec in `specs/search.scm` for a button whose handler sends a request:
+
+```scheme
+(test "search asks the server and shows the answer"
+  (setup)
+  (steps
+    (stub-http "a" :url "/s/a" :status 200 :body "A" :after 100)
+    (click (role button :name "Search"))
+    (expect-request :url "/s/a" :method "GET" :count 1)
+    (expect-text (css "#answer") "")
+    (advance 100)
+    (expect-text (css "#answer") "A")))
+```
+
+The repo's own specs (`examples/<app>/specs/`, `tests/spec/specs/`) name their app with a path from the repo root and need a golden. The specs of an app that `boink test` runs name their app with a path from the app directory, and the golden is optional.
 
 A deploy spec checks the server's raw response and the hydrated page (shortened from `examples/ssr/specs/ssr_items.scm`):
 

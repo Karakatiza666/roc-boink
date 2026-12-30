@@ -1,8 +1,9 @@
 import plugin.Build
 import plugin.Web
 import plugin.Server
+import plugin.MacBundle
 
-## `Build`, `Web` and `Server` (packages/plugin): the defaults of a `Build.roc` that names no `web`,
+## `Build`, `Web`, `Server` and `MacBundle` (packages/plugin): the defaults of a `Build.roc` that names no `web`,
 ## and the builder.
 BuildTests :: [].{}
 
@@ -31,4 +32,12 @@ expect {
 expect {
 	b = Build.{ server: Server.roc("server.roc").answers(Paths(["/api"])), apps: ["shop/app.roc"] }
 	b.server.parts() == { file: "server.roc", all: Bool.False, paths: ["/api"], env: [], output: "build/server" } and b.apps == ["shop/app.roc"] and b.web.parts().path == "dist"
+}
+
+# No `macos` by default, and one given alone keeps the other defaults.
+expect Build.{}.macos.parts() == MacBundle.none.parts()
+
+expect {
+	b = Build.{ macos: MacBundle.none.id("com.example.n").dock_icon(Bool.False) }
+	b.macos.parts().texts == [{ key: "id", value: "com.example.n" }] and !b.macos.parts().dock_icon and b.web.parts().path == "dist"
 }

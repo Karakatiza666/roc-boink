@@ -1,0 +1,188 @@
+// The browser and device APIs of the web platform in headless Chromium, on the site of
+// examples/web_apis: node web_apis.mjs <case|all> <the site directory> <port>. Run by
+// scripts/web-apis.sh. Exit 1 on a failed check.
+//
+// A case is a function of `cases` below. `open(options)` gives a page of the app in a new browser
+// context (options: `permissions`, `init` a script that runs before the page's own); `is` checks
+// until a probe gives the value. An error on the console that a case did not take fails it.
+import http from 'node:http';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { browserEnv } from '../../scripts/browser-env.mjs';
+
+const { chromium } = await import(process.env.PW);
+const [wanted, dist, port] = process.argv.slice(2);
+const mime = { '.js': 'text/javascript', '.wasm': 'application/wasm', '.html': 'text/html; charset=utf-8', '.css': 'text/css' };
+// The bodies that the app sent to POST /upload.
+const uploads = [];
+const server = http.createServer((req, res) => {
+  const p = new URL(req.url, 'http://x').pathname;
+  if (req.method === 'POST' && p === '/upload') {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      uploads.push(Buffer.concat(chunks));
+      res.writeHead(200, { 'content-type': 'text/plain' }).end(`got ${uploads.at(-1).length} bytes`);
+    });
+    return;
+  }
+  const file = path.join(dist, p === '/' ? 'index.html' : p);
+  try {
+    const body = readFileSync(file);
+    res.writeHead(200, { 'content-type': mime[path.extname(file)] ?? 'text/plain' }).end(body);
+  } catch {
+    res.writeHead(404).end();
+  }
+});
+await new Promise((done) => server.listen(Number(port), '127.0.0.1', done));
+const origin = `http://127.0.0.1:${port}`;
+const browser = await chromium.launch({ env: browserEnv(), args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
+
+let fails = 0;
+let name = '';
+const contexts = [];
+const errors = [];
+
+async function open({ permissions = [], init } = {}) {
+  const context = await browser.newContext({ permissions });
+  contexts.push(context);
+  if (init) await context.addInitScript(init);
+  const page = await context.newPage();
+  page.on('pageerror', (e) => errors.push(`page: ${e.message}`));
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  await page.goto(origin);
+  return page;
+}
+
+async function is(what, probe, want) {
+  let got;
+  for (let i = 0; i < 400; i++) {
+    try {
+      got = await probe();
+    } catch (e) {
+      got = e.message;
+    }
+    if (JSON.stringify(got) === JSON.stringify(want)) return console.log(`PASS ${name}: ${what}`);
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  fails++;
+  console.log(`FAIL ${name}: ${what}\n  got  ${JSON.stringify(got)}\n  want ${JSON.stringify(want)}`);
+}
+
+const text = (page, selector) => () => page.locator(selector).textContent();
+const hex = (alg, bytes) => createHash(alg).update(bytes).digest('hex');
+// 100 bytes that differ, so a wrong range gives a wrong hash and a wrong body.
+const fixture = Buffer.from(Array.from({ length: 100 }, (_, i) => (i * 7) % 256));
+const pick = (page) => page.setInputFiles('#file', { name: 'fixture.bin', mimeType: 'application/octet-stream', buffer: fixture });
+
+const cases = {
+  async clipboard() {
+    const granted = await open({ permissions: ['clipboard-read', 'clipboard-write'] });
+    const onClipboard = () => granted.evaluate(() => navigator.clipboard.readText());
+    await granted.click('#copy');
+    await is('a handler writes the clipboard', onClipboard, 'from a handler');
+    await granted.evaluate(() => navigator.clipboard.writeText('set by the test'));
+    await granted.click('#paste');
+    await is('a handler reads the clipboard', text(granted, '#pasted'), 'text: set by the test');
+    await granted.click('#task-copy');
+    await is('a task writes the clipboard', onClipboard, 'from a task');
+    await is('and gets Ok', text(granted, '#copied'), 'copied');
+    await granted.click('#task-paste');
+    await is('a task reads the clipboard', text(granted, '#pasted'), 'text: from a task');
+    await granted.evaluate(() => navigator.clipboard.writeText(''));
+    await granted.click('#paste');
+    await is('an empty clipboard is Empty', text(granted, '#pasted'), 'empty');
+
+    const refused = await open();
+    await refused.click('#paste');
+    await is('a read with no permission is Denied', text(refused, '#pasted'), 'denied');
+
+    const none = await open({ init: () => Object.defineProperty(navigator, 'clipboard', { value: undefined }) });
+    const why = 'the clipboard needs https or localhost';
+    await none.click('#task-paste');
+    await is('a page with no clipboard is NotHere', text(none, '#pasted'), `not here: ${why}`);
+    await none.click('#task-copy');
+    await is('for a write too', text(none, '#copied'), `not here: ${why}`);
+    await none.click('#copy');
+    await is('a failed copy from a handler goes to the console', () => errors.splice(0), [`boink: clipboard: ${why}`]);
+
+    const locked = await open({ init: () => (navigator.clipboard.writeText = () => Promise.reject(new DOMException('no', 'NotAllowedError'))) });
+    await locked.click('#task-copy');
+    await is('a refused write is Denied', text(locked, '#copied'), 'denied');
+    await locked.click('#copy');
+    await is('and from a handler goes to the console', () => errors.splice(0), ['boink: clipboard: the write was refused']);
+  },
+
+  async random() {
+    const page = await open();
+    await page.click('#random-ctx');
+    await page.click('#random-task');
+    const is32 = (selector) => async () => /^[0-9a-f]{64}$/.test(await text(page, selector)());
+    await is('a handler gets 32 bytes', is32('#from-ctx'), true);
+    await is('a task gets 32 bytes', is32('#first'), true);
+    await is('each time new ones', async () => new Set(await Promise.all(['#from-ctx', '#first', '#second'].map((s) => text(page, s)()))).size, 3);
+    await is('a UUID is version 4', async () => /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(await text(page, '#uuid')()), true);
+    await is('65536 bytes are the most, one more gives none', text(page, '#over'), '65536 0');
+  },
+
+  async digest() {
+    const page = await open();
+    await pick(page);
+    await is('the file is picked', text(page, '#picked'), '1');
+    await page.click('#digest-ctx');
+    await is('a handler hashes bytes 10 to 29', text(page, '#ctx-range'), hex('sha256', fixture.subarray(10, 30)));
+    await page.click('#digest-task');
+    await is('a task hashes bytes 10 to 29', text(page, '#range'), hex('sha256', fixture.subarray(10, 30)));
+    await is('and the whole file', text(page, '#whole'), hex('sha256', fixture));
+    await page.click('#hmac');
+    await is('HMAC-SHA-256, RFC 4231 case 1', text(page, '#mac1'), 'b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7');
+    await is('HMAC-SHA-256, RFC 4231 case 2', text(page, '#mac2'), '5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843');
+  },
+
+  async upload() {
+    const empty = await open();
+    uploads.length = 0;
+    await empty.click('#stream');
+    await is('a transfer of a part of no file is an error', text(empty, '#answer'), 'The request did not complete (no such file)');
+    const request = await open();
+    await request.click('#part');
+    await is('a request of a part of no file is one too', text(request, '#answer'), 'The request did not complete (no such file)');
+    await is('and nothing is sent', () => uploads.length, 0);
+
+    for (const [button, what, want] of [
+      ['#part', 'a request', fixture.subarray(10, 30)],
+      ['#tail', 'a part past the end', fixture.subarray(90)],
+      ['#stream', 'a transfer', fixture.subarray(10, 30)],
+    ]) {
+      const page = await open();
+      await pick(page);
+      await is('the file is picked', text(page, '#picked'), '1');
+      uploads.length = 0;
+      await page.click(button);
+      await is(`${what} gets the answer`, text(page, '#answer'), `got ${want.length} bytes`);
+      await is(`${what} sends only its bytes`, () => uploads.map((u) => u.toString('hex')), [want.toString('hex')]);
+    }
+  },
+};
+
+const names = wanted === 'all' ? Object.keys(cases) : [wanted];
+for (name of names) {
+  if (!cases[name]) {
+    console.log(`FAIL no case "${name}": ${Object.keys(cases).join(', ')}`);
+    fails++;
+    break;
+  }
+  try {
+    await cases[name]();
+  } catch (e) {
+    fails++;
+    console.log(`FAIL ${name}: ${e.message}`);
+  }
+  await is('the console has no error', () => errors, []);
+  errors.length = 0;
+  for (const context of contexts.splice(0)) await context.close();
+}
+await browser.close();
+server.close();
+process.exit(fails ? 1 : 0);

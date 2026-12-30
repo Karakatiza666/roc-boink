@@ -39,11 +39,21 @@ Both are required, and the element has no children. The port listens while its b
 
 ## Send from the app
 
-The other direction needs no element. Call `ctx.port_send!(name, value)` in a handler, and register a function for the name in JavaScript:
+The other direction needs no element. Call `ctx.port_send!(name, value)` in a handler, and export a function of that name from the file `ports.js` (or `ports.ts`) beside `app.roc`:
 
 ```js
-window.app.onPort("theme", (value) => { document.body.dataset.theme = value; });
+// ports.js
+export function theme(value) {
+	document.body.dataset.theme = value;
+}
+
+// Optional. It runs once, after the app has mounted: the place to send to incoming ports.
+export default (app) => {
+	addEventListener("message", (e) => app.sendPort("message", String(e.data)));
+};
 ```
+
+The boot of `boink build` and `boink dev` gives the file to `mount`, so a value that the app sends while it mounts arrives. The file can import other files and npm packages; boink then bundles it with esbuild, as a [component file](/docs/web/javascript-components).
 
 To send a value each time it changes, use [`<boink:effect do>`](/docs/boink/boink-effect):
 
@@ -55,6 +65,18 @@ Model : { theme : Str }
 <boink:effect do={|ctx| ctx.port_send!("theme", theme)} />
 ```
 
-A value that is sent before your function is registered is lost. That includes values sent while the app mounts.
+A page that has no `ports.js` can register a function in its own script with `window.app.onPort("theme", ...)`. A value that is sent before the function is registered is lost, and that includes values sent while the app mounts.
+
+## The build check
+
+With a `ports.js`, `boink check`, `boink build` and `boink dev` compare its export names with the names that the app sends with `port_send!` and `port_call!`, in the `.roc` files and `.boink` files of the app.
+
+| Case | Message |
+|---|---|
+| A name has no export | Error PORT HANDLER, at the call |
+| `ports.js` exports `boink.nav` | Error PORT HANDLER |
+| The name is not a text literal, or not a JavaScript name, such as `a-b` | Warning PORT NAME: boink does not check it |
+
+The export names that boink reads are those of `export function`, `export async function`, `export const` and `export { ... }`.
 
 The name `boink.nav` belongs to the [router](/docs/boink/routing). An app on another platform has no page with JavaScript, so a port of your own is for the web only.

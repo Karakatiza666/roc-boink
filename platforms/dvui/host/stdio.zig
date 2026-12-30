@@ -10,7 +10,7 @@
 //!   streams keep their order) and wakes the writer thread; it never waits. A blocked pipe
 //!   stalls only the writer thread. `deinit` gives the writer `flush_timeout_ms` to finish.
 const std = @import("std");
-const completion = @import("completion.zig");
+const completion = @import("hostio").completion;
 const os = @import("os.zig");
 const sys = os.sys;
 const Waiter = completion.Waiter;
