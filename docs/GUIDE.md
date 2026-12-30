@@ -2934,7 +2934,7 @@ The type of the bind decides what `send` can write. A value of another type chan
 - `boink dev` builds again and reloads the page when you save the file.
 - In a static export the page has the content between the tags of a function component. The function starts in the browser.
 - Only the web runs JavaScript. Blitz, DVUI, macOS and the phones show the content between the tags, with the warning JS PLATFORM. Without content it is an error.
-- A component file of a package does not work yet (JS PACKAGE). Put the file into the app.
+- A component file of a package works as one of the app: see [Share components in a package](#share-components-in-a-package).
 
 ### Packages in a component file
 
@@ -2980,6 +2980,8 @@ export default (node, { data }) => {
 | JS TAG (console) | Nothing defines the element that the file names, 5 seconds after the page has loaded |
 | JS EVENT, JS PROP | An `on<event>` on a function component. A prop that is no field name, or a name that is there two times |
 | JS UNUSED (warning) | An `import` whose tag the file does not use |
+| JS MISSING | A template of a package imports a module, and the package has no file of it |
+| NPM DEP | A component file of a package imports an npm package that the app did not install |
 
 ## Share components in a package
 
@@ -3013,7 +3015,17 @@ import charts.Chart
 | URL package | boink reads it from roc's package cache. When it is not there, boink runs `roc deps` |
 | Core | The package and the app must name the same `core`. Else the build stops with CORE MISMATCH |
 | Newer boink | With `boink = "<version>"` in `package.toml`, an older boink warns PACKAGE BOINK |
-| JavaScript components | A component file of a package does not work yet (JS PACKAGE) |
+| JavaScript components | A `.js` or `.ts` file beside the templates of the package. See the table below |
+| Missing file | A template of the package imports `X`, and the package has no `X.boink`, `X.roc`, `X.js` or `X.ts`: JS MISSING at the import line |
+
+A component file of a package works as one of the app ([JavaScript components](#javascript-components)). boink copies the `.js`, `.ts` and `.css` files of the package into its copy, and the site gets each file in use.
+
+| Part | The app | The package `charts` |
+|---|---|---|
+| The file | `Chart.js` | `Chart.js` in the package. Two packages can each have a `Chart.js` |
+| In the site of `boink build` | `_boink/Chart.<hash>.js` | `_boink/charts-Chart.<hash>.js`. A package of a package: `_boink/charts-ui-Chart.<hash>.js` |
+| In `boink dev` | `_boink/js/Chart.js` | `_boink/js/charts/Chart.js` |
+| npm packages | The app installs them | The app installs them too. A package's file that imports one the app does not have gives NPM DEP, with the line to add |
 
 To make a release, run `boink bundle` in the package folder, or `boink bundle charts` from outside it. Put the archive that it writes on a web server: its URL is the package's version.
 

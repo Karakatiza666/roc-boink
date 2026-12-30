@@ -19,6 +19,12 @@
 
 - Every template of `boink new` has a spec in `specs/`: `counter.scm` (the counter templates) and `routes.scm` (the routed templates). `boink test` runs it on the native host. [Test an app](docs/GUIDE.md#test-an-app).
 
+### Added
+
+- A `.js` or `.ts` component file of a Boink package works, in a local package and in a URL package. The site has it as `_boink/<key>-<Name>.<hash>.js`, and `boink dev` serves it at `_boink/js/<key>/<Name>.js`. Two packages can each have a file of one name. The error JS PACKAGE is removed. [GUIDE](docs/GUIDE.md#share-components-in-a-package).
+- The error JS MISSING: a template of a package imports a module that is no file of the package, at the import line.
+- The error NPM DEP: a component file of a package imports an npm package that the app did not install.
+- A template can use a component template of a package by its tag: `import charts.Bars`, then `<Bars />`. Before, boink also imported a template `Bars` beside it and stopped with NAME TAKEN.
 ### Core API: JS effects
 
 - New in core `Js`: typed endpoints that a JS file beside the Roc module implements (`Js.call`, `Js.events`), with `ask!`, `task`, `fire!`, `listen!`, `next!`, `Js.Handle`, typed errors and fakes (`Js.faked`, `Js.faked_await`). `Io.restrict` passes them only when all six groups are true. This change adds the Roc half; the web runtime and the build check follow. [JavaScript effects](site/content/web/javascript-effects.md).
