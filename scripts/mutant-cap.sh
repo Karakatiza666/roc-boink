@@ -10,7 +10,7 @@
 # every process left in the scope (a browser of the runner) gets SIGKILL.
 #
 # The exit code is COMMAND's, but 99 when the cap killed a process of the scope (memory.events
-# oom_kill), whatever COMMAND then did: the caller counts that mutant as killed. stderr gets
+# oom_kill, counted while it ran), whatever COMMAND then did: the caller counts that mutant as killed. stderr gets
 # one line with the scope's memory.peak.
 set -u
 self=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
@@ -19,13 +19,17 @@ if [ "${1:-}" = --inner ]; then
 	# Inside the scope: --inner CAP -- COMMAND...
 	cap=$2
 	shift 3
+	# Without a scope of its own (a container with a stand-in for systemd-run) the count also has
+	# the kills of other programs, so only the kills during COMMAND count.
+	cg=${CGROUP_FS:-/sys/fs/cgroup}$(sed -n 's/^0:://p' /proc/self/cgroup)
+	kills() { sed -n 's/^oom_kill //p' "$cg/memory.events" 2>/dev/null; }
+	before=$(kills)
 	"$@"
 	rc=$?
-	cg=/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup)
-	oom=$(sed -n 's/^oom_kill //p' "$cg/memory.events" 2>/dev/null)
+	oom=$(($(kills) - ${before:-0}))
 	p=$(cat "$cg/memory.peak" 2>/dev/null)
 	echo "mutant-cap: memory.peak $((${p:-0} / 1048576)) MiB (MemoryMax=$cap)" >&2
-	if [ "${oom:-0}" -gt 0 ]; then
+	if [ "$oom" -gt 0 ]; then
 		echo "mutant-cap: killed by its memory cap ($cap, oom_kill $oom), exit $rc" >&2
 		exit 99
 	fi
