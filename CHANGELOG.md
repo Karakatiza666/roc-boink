@@ -26,6 +26,7 @@ Games of [rocconstein](https://github.com/Karakatiza666/rocconstein) on Boink.
 
 ### Fixed
 
+- The check of a captured model could tell of a capture that was not there, when a number in the model had the value of an address, as the nanoseconds of a frame loop can.
 - `boink dev`: a file that was saved while a build ran was not built until the next change. It is now built after that build.
 - DVUI: a `ctx.store!` in the handler of `<boink:window event="quit">`, or in a click just before the window closes, was often lost, because the exit canceled it before it began. The exit now lets each task begin first, so the value is kept.
 - Plugins: with an absolute path of the plugin platform in `Build.roc`, boink looked for its host at a wrong path and told you to build it. roc's message is now shown: a platform needs a relative path or a URL.
