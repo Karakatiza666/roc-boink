@@ -334,9 +334,9 @@ android_self_test() {
 			(
 				cd "$w/m/o"
 				bin=$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin
-				"$bin/llvm-ar" x ../android/lib/arm64-v8a/libboink_media.a
+				"$bin/llvm-ar" x ../android/lib/arm64-v8a/libboink_packs.a
 				"$bin/llvm-objcopy" --remove-section=.note.gnu.property image.o
-				"$bin/llvm-ar" r ../android/lib/arm64-v8a/libboink_media.a image.o
+				"$bin/llvm-ar" r ../android/lib/arm64-v8a/libboink_packs.a image.o
 			) ;;
 		no-license) rm "$w/m/LICENSE-APACHE" ;;
 		no-gpu-archive) rm "$w/m/android/lib/arm64-v8a/libboink_gpu.a" ;;
