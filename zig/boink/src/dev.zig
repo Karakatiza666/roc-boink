@@ -354,7 +354,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
         return e;
     };
     if (dev.stopped) return 1;
-    var app_stamp = stamp(io, app_dir, &dev.watch);
+    var app_stamp = dev.stampAfter();
     // The other files of the last good build: after a failed build, templates alone do not decide.
     var good_other = app_stamp.other;
     var www_stamp = stampWww(io, www);
@@ -388,7 +388,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
                     return e;
                 };
                 // The build may name other claims, deps or plugin code.
-                app_stamp = stamp(io, app_dir, &dev.watch);
+                app_stamp = dev.stampAfter();
                 if (!dev.failed) good_other = app_stamp.other;
             }
         }
@@ -526,6 +526,13 @@ const Dev = struct {
     /// What the plugins of the app make the loop watch, from the last build (`Watch`).
     watch: Watch = .{},
     watch_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
+    /// A source was saved while the last build ran, so the build can have the old text.
+    saved_in_build: bool = false,
+    /// The sources when the last build ended. Null: roc did not run.
+    built_sources: ?Stamp = null,
+    /// The files of `built_sources`.
+    built_watch: Watch = .{},
+    built_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
 
     /// Level 2 (D2): when each changed module has the same code as the running build, send
     /// the new root spec and run no build. False: a build is needed.
@@ -629,8 +636,29 @@ const Dev = struct {
         return "roc";
     }
 
+    /// The stamp of the files of the last build. After a save in that build it fits no files, so the
+    /// loop builds again. After a save since that build, only the part with that file does not fit.
+    fn stampAfter(d: *Dev) Stamp {
+        if (d.saved_in_build) return .{};
+        var s = stamp(d.io, d.app_dir, &d.watch);
+        const built = d.built_sources orelse return s;
+        // Not with `d.watch`: `boink site` records more files after the stamp of the build.
+        const at_now = stampOf(d.io, d.app_dir, &d.built_watch, .sources);
+        inline for (.{ "other", "boink" }) |f| {
+            if (@field(at_now, f) != @field(built, f)) @field(s, f) +%= 1;
+        }
+        return s;
+    }
+
     fn build(d: *Dev) !void {
         const io = d.io;
+        // The session before knows more files than a first build.
+        if (d.builds == 0) d.watch = watchOf(d.watch_arena.allocator(), io, d.app_dir, d.stage) catch .{};
+        const before = stampOf(io, d.app_dir, &d.watch, .sources);
+        const no_records = d.watch.claims.len + d.watch.folders.len == 0;
+        const began = Io.Clock.real.now(io).nanoseconds;
+        d.saved_in_build = false;
+        d.built_sources = null;
         // The records of this build (claims, deps) decide what the loop watches next.
         defer {
             _ = d.watch_arena.reset(.free_all);
@@ -657,6 +685,12 @@ const Dev = struct {
             return d.post(.{ .fail = @errorName(e) });
         };
         if (interrupt.hit()) return;
+        _ = d.built_arena.reset(.free_all);
+        d.built_watch = watchOf(d.built_arena.allocator(), io, d.app_dir, d.stage) catch .{};
+        d.built_sources = stampOf(io, d.app_dir, &d.built_watch, .sources);
+        d.saved_in_build = !std.meta.eql(before, stampOf(io, d.app_dir, &d.watch, .sources));
+        // Only this build told which files are the plugins'.
+        if (no_records and !d.saved_in_build) d.saved_in_build = savedSince(io, d.app_dir, &d.built_watch, began) catch false;
         const report = try std.mem.concat(a, u8, &.{ res.stdout, res.stderr });
         const ms = now(io) - t0;
         const made = if (Io.Dir.cwd().statFile(io, d.next, .{})) |_| true else |_| false;
@@ -1018,7 +1052,7 @@ pub fn errorsIn(report: []const u8) u64 {
 
 /// One number for the names, sizes and times of the template files in `dir` (`.boink`, and
 /// the extensions in `w.claims`) with the files of `w.folders` and in `w.deps`; one for the other
-/// files (not subdirectories, not dot files) with the files in `w.code`. 0 when it is not there.
+/// files (not subdirectories, not dot files) with the files in `w.code` and `w.npm`. 0 when it is not there.
 /// The order of the entries does not count.
 const Stamp = struct { boink: u64 = 0, other: u64 = 0 };
 
@@ -1033,6 +1067,8 @@ pub const Watch = struct {
     virtual: []const []const u8 = &.{},
     deps: []const []const u8 = &.{},
     code: []const []const u8 = &.{},
+    /// Files that a build can write itself, when it installs packages: the lock files and the packages.
+    npm: []const []const u8 = &.{},
 };
 
 /// The files in the bundle of the component files (bundle.zig), a line for each: `<stage>/js-files`.
@@ -1097,24 +1133,28 @@ pub fn watchOf(a: std.mem.Allocator, io: Io, app_dir: []const u8, stage_dir: []c
             }
         }
     }
+    var npm: std.ArrayList([]const u8) = .empty;
     // The files in directories that a component file imports, and the packages, whose install is a new build.
     if (cwd.readFileAlloc(io, try std.fs.path.join(a, &.{ stage_dir, sources_file }), a, .limited(1 << 20))) |text| {
-        for ([_]bool{ false, true }) |npm| try code.append(a, try bundlem.packagesDir(a, app_dir, npm));
+        for ([_]bool{ false, true }) |own| try npm.append(a, try bundlem.packagesDir(a, app_dir, own));
         var files = std.mem.tokenizeScalar(u8, text, '\n');
-        while (files.next()) |f| if (std.mem.indexOfScalar(u8, f, '/') != null) try code.append(a, try std.fs.path.join(a, &.{ app_dir, f }));
+        while (files.next()) |f| if (std.mem.indexOfScalar(u8, f, '/') != null)
+            try (if (std.mem.indexOf(u8, f, "node_modules/") != null) &npm else &code).append(a, try std.fs.path.join(a, &.{ app_dir, f }));
     } else |_| {}
     // The files of packages that the templates name, and the packages, one of which can be missing.
     if (cwd.readFileAlloc(io, try std.fs.path.join(a, &.{ stage_dir, npm_file }), a, .limited(16 << 20))) |text| {
-        for ([_]bool{ false, true }) |npm| try code.append(a, try bundlem.packagesDir(a, app_dir, npm));
+        for ([_]bool{ false, true }) |own| try npm.append(a, try bundlem.packagesDir(a, app_dir, own));
         var lines = std.mem.tokenizeScalar(u8, text, '\n');
-        while (lines.next()) |l| if (std.mem.indexOfScalar(u8, l, '\t')) |tab| try code.append(a, try std.fs.path.join(a, &.{ app_dir, l[tab + 1 ..] }));
+        while (lines.next()) |l| if (std.mem.indexOfScalar(u8, l, '\t')) |tab| try npm.append(a, try std.fs.path.join(a, &.{ app_dir, l[tab + 1 ..] }));
     } else |_| {}
     w.code = code.items;
+    w.npm = npm.items;
     const build_src = cwd.readFileAlloc(io, try std.fs.path.join(a, &.{ app_dir, runnerm.build_file }), a, .limited(16 << 20)) catch return w;
     for ((try runnerm.sources(a, io, app_dir, build_src)).files) |f| try code.append(a, f.path);
-    if (std.mem.indexOf(u8, build_src, npmm.op ++ ":") != null) try npmm.lockFiles(a, app_dir, &code);
+    if (std.mem.indexOf(u8, build_src, npmm.op ++ ":") != null) try npmm.lockFiles(a, app_dir, &npm);
     for (try runnerm.pinSites(a, build_src)) |site| try code.append(a, try std.fs.path.join(a, &.{ app_dir, site.path }));
     w.code = code.items;
+    w.npm = npm.items;
     const pdir = try std.fs.path.join(a, &.{ stage_dir, "plugins" });
     var claims: std.ArrayList([]const u8) = .empty;
     var folders: std.ArrayList(foldersm.Folder) = .empty;
@@ -1172,25 +1212,80 @@ fn stampFile(io: Io, dir: Io.Dir, name: []const u8) u64 {
 }
 
 fn stamp(io: Io, dir_path: []const u8, w: *const Watch) Stamp {
+    return stampOf(io, dir_path, w, .all);
+}
+
+/// `.sources`: not the files of `w.npm`, and of the other files in the app directory only the `.roc`, `.css` and `.js` files, and
+/// those that a source there names in quotes, as an import does. A build can write a log there, and
+/// then a build for each change in a build would never end.
+fn stampOf(io: Io, dir_path: []const u8, w: *const Watch, files: enum { all, sources }) Stamp {
     var sum: Stamp = .{};
     for (w.deps) |p| sum.boink +%= stampFile(io, Io.Dir.cwd(), p);
     for (w.code) |p| sum.other +%= stampFile(io, Io.Dir.cwd(), p);
+    if (files == .all) for (w.npm) |p| {
+        sum.other +%= stampFile(io, Io.Dir.cwd(), p);
+    };
     var dir = Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true }) catch return sum;
     defer dir.close(io);
+    var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+    defer arena.deinit();
+    const text = if (files == .sources) sourceText(arena.allocator(), io, dir, w.claims) catch "" else "";
     var it = dir.iterate();
     while (it.next(io) catch null) |e| {
         if (e.name.len == 0 or e.name[0] == '.') continue;
         if (!(e.kind == .file or e.kind == .sym_link)) continue;
         // A dep of a plugin in the app directory is counted once, with the templates.
         if (isDep(dir_path, e.name, w.deps)) continue;
+        const claimed = claimedBy(e.name, w.claims);
+        if (files == .sources and !claimed and !isCode(e.name) and !isNamed(text, e.name)) continue;
         const h = stampFile(io, dir, e.name);
-        if (claimedBy(e.name, w.claims)) sum.boink +%= h else sum.other +%= h;
+        if (claimed) sum.boink +%= h else sum.other +%= h;
     }
     // The route tree (RT3): a file added, removed or edited there is a build (level 1). Its
     // files are components of the router, and level 2 swaps no component module.
     stampTree(io, dir, "routes", &sum.other, 0);
     stampFolders(io, dir, dir_path, w, &sum.boink) catch {};
     return sum;
+}
+
+fn isCode(name: []const u8) bool {
+    for ([_][]const u8{ ".roc", ".css", ".js" }) |x| if (std.mem.endsWith(u8, name, x)) return true;
+    return false;
+}
+
+/// Whether `text` has `"name"` or `"path/name"`.
+fn isNamed(text: []const u8, name: []const u8) bool {
+    var from: usize = 1;
+    while (std.mem.indexOfPos(u8, text, from, name)) |at| {
+        const end = at + name.len;
+        if ((text[at - 1] == '"' or text[at - 1] == '/') and end < text.len and text[end] == '"') return true;
+        from = at + 1;
+    }
+    return false;
+}
+
+/// The text of the `.roc` files and the templates of `dir`.
+fn sourceText(a: std.mem.Allocator, io: Io, dir: Io.Dir, claims: []const []const u8) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    var it = dir.iterate();
+    while (try it.next(io)) |e| {
+        if (e.name.len == 0 or e.name[0] == '.' or !(claimedBy(e.name, claims) or std.mem.endsWith(u8, e.name, ".roc"))) continue;
+        try out.append(a, '\n');
+        try out.appendSlice(a, dir.readFileAlloc(io, e.name, a, .limited(16 << 20)) catch continue);
+    }
+    return out.items;
+}
+
+/// Whether a template or a file of a plugin was saved at `time` or later.
+fn savedSince(io: Io, dir_path: []const u8, w: *const Watch, time: i96) !bool {
+    var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var dir = try Io.Dir.cwd().openDir(io, dir_path, .{});
+    defer dir.close(io);
+    const names = try templateNames(a, io, dir_path, w);
+    for (names.items) |n| if ((dir.statFile(io, n, .{}) catch continue).mtime.nanoseconds >= time) return true;
+    return false;
 }
 
 /// The files of the plugins' folders, each with its path, so a file that moves counts too.
@@ -1459,6 +1554,31 @@ test "stamp: a folder of a plugin: an edit, a new file in a new directory, a mov
     try std.testing.expectEqual(s0, stamp(io, app_dir, &w));
 }
 
+test "savedSince: a template and a file in a folder of a plugin" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const app_dir = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    try tmp.dir.createDirPath(io, "content");
+    const w: Watch = .{ .claims = &.{".up"}, .folders = &.{.{ .path = "content", .ext = ".md" }} };
+    const files = [_]struct { []const u8, bool }{ .{ "A.up", true }, .{ "A.boink", true }, .{ "content/a.md", true }, .{ "a.txt", false }, .{ "content/a.txt", false } };
+    for (files) |f| {
+        try tmp.dir.writeFile(io, .{ .sub_path = f[0], .data = "x" });
+        const time = (try tmp.dir.statFile(io, f[0], .{})).mtime.nanoseconds;
+        try std.testing.expectEqual(f[1], try savedSince(io, app_dir, &w, time));
+        try std.testing.expectEqual(false, try savedSince(io, app_dir, &w, time + 1));
+        try tmp.dir.deleteFile(io, f[0]);
+    }
+}
+
+test "isNamed" {
+    for ([_][]const u8{ "import \"a.css\" as css", "\"x/a.css\"", "xa.css \"a.css\"" }) |t| try std.testing.expect(isNamed(t, "a.css"));
+    for ([_][]const u8{ "", "a.css", "a.css\"", "\"a.css", "\"xa.css\"", "# a.css" }) |t| try std.testing.expect(!isNamed(t, "a.css"));
+}
+
 test "watchOf (PL1b): virtual modules from the claims, deps; a dep in the app directory counts once" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -1488,6 +1608,46 @@ test "watchOf (PL1b): virtual modules from the claims, deps; a dep in the app di
     // A package of a package of the build is code of the plugins: a build.
     try tmp.dir.writeFile(io, .{ .sub_path = "deep/main.roc", .data = "package [] {} # 2\n" });
     try std.testing.expect(s2.other != stamp(io, app_dir, &w).other);
+}
+
+test "stampAfter: a file that the site records after the stamp of a build is no save, and an install is none" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const app_dir = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const stage_dir = try std.fs.path.join(a, &.{ app_dir, ".boink/app" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "Build.roc", .data = "app [build] {}\nbuild = Build.{ npm: Npm([]) }\n" });
+    try tmp.dir.createDirPath(io, ".boink/app");
+    try tmp.dir.createDirPath(io, ".boink/node_modules/tiny");
+    try tmp.dir.createDirPath(io, "lib");
+    try tmp.dir.writeFile(io, .{ .sub_path = "lib/x.js", .data = "x" });
+    var d: Dev = undefined;
+    d.io = io;
+    d.app_dir = app_dir;
+    d.saved_in_build = false;
+    d.built_watch = try watchOf(a, io, app_dir, stage_dir);
+    d.built_sources = stampOf(io, app_dir, &d.built_watch, .sources);
+    try writeSources(a, io, stage_dir, &.{ "lib/x.js", ".boink/node_modules/tiny/i.js" }, false);
+    d.watch = try watchOf(a, io, app_dir, stage_dir);
+    try std.testing.expectEqual(stamp(io, app_dir, &d.watch), d.stampAfter());
+
+    const before = stampOf(io, app_dir, &d.watch, .sources);
+    const all = stamp(io, app_dir, &d.watch);
+    try tmp.dir.writeFile(io, .{ .sub_path = "package-lock.json", .data = "{}" });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".boink/node_modules/tiny/i.js", .data = "i" });
+    try std.testing.expectEqual(before, stampOf(io, app_dir, &d.watch, .sources));
+    try std.testing.expect(stamp(io, app_dir, &d.watch).other != all.other);
+
+    // A save after the build is one.
+    try tmp.dir.writeFile(io, .{ .sub_path = "Page.boink", .data = "<p></p>" });
+    const s = d.stampAfter();
+    try std.testing.expect(s.boink != stamp(io, app_dir, &d.watch).boink);
+    try std.testing.expectEqual(stamp(io, app_dir, &d.watch).other, s.other);
+    try tmp.dir.writeFile(io, .{ .sub_path = "lib/x.js", .data = "xy" });
+    try std.testing.expect(stamp(io, app_dir, &d.watch).other != all.other);
 }
 
 test "writeSources: a failed build keeps the files of the last good one, each file once" {
