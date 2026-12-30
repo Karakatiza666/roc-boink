@@ -526,6 +526,10 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
   let hooks;
   const withPointer = (f) => (withPointer.p ??= addon('pointer').then((m) => (hooks = m.pointer({ root, signal: owned.signal, scan, handle, c, rectOf })), (e) => console.error(e.message))).then((h) => h && f(h));
   outPorts.set('boink.pointer', (v) => withPointer((p) => p.say(v)));
+  // The observer add-on (web-apis 3.6, observe.js): `onsize` and `onvisible`, which are no DOM
+  // events. `withObserver(f)` loads it and calls `f(observer)`; `observer` once it is there.
+  let observer;
+  const withObserver = (f) => (withObserver.p ??= addon('observe').then((m) => (observer = m.observe({ signal: owned.signal, handle })), (e) => console.error(e.message))).then((o) => o && f(o));
   outPorts.set('boink.scroll', (v) => lazyScroll(v));
   // The lazy `{#each}` (WN3, docs/GUIDE.md "Lazy lists"). The engine mounts the rows at
   // places [start, end) of the list and keeps the row that holds the focus; the host owns the window,
@@ -1472,7 +1476,8 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
           const h = w[i++];
           const f = (h >>> 27) | ((h >>> 21) & OUTSIDE);
           (n[HANDLERS] ??= {})[ev] = [block, h & 0x3ffffff, f];
-          if (f & OUTSIDE) watchOutside(n, ev);
+          if (ev === 'size' || ev === 'visible') withObserver((o) => o.watch(n, ev));
+          else if (f & OUTSIDE) watchOutside(n, ev);
           else if (/^[.']/.test(ev)) for (const e of bindEvents(n, ev.slice(1))) listen(e, f);
           else listen(ev.split('|')[0], f);
           if (f & 7 || ev.startsWith('pointer') || ev === 'contextmenu') withPointer((p) => p.mark(n, ev, f));
@@ -1495,6 +1500,7 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
         case REMOVE: {
           optionsIn(parentOf(nodes[w[i]]));
           for (const n of range(w[i++], w[i++])) removeNode(n);
+          observer?.sweep();
           break;
         }
         case SUB: {
