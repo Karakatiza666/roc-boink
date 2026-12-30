@@ -35,7 +35,7 @@ const GPU_WEAK = [_][]const u8{"boink_gpu_api"};
 const ROC_DEFINED = [_][]const u8{
     "roc_alloc",      "roc_dealloc", "roc_realloc", "roc_dbg",       "roc_expect_failed", "roc_crashed", "roc_timer", "roc_cancel",
     "roc_fail",       "roc_log",     "roc_edit",    "roc_call",      "roc_write",         "roc_model",   "roc_env",   "roc_start",
-    "roc_cancel_key", "roc_settle",  "roc_work",    "roc_work_take", "roc_dev",
+    "roc_cancel_key", "roc_settle",  "roc_work",    "roc_work_take", "roc_dev",           "roc_grants",
 };
 
 const Set = std.StringArrayHashMapUnmanaged(void);

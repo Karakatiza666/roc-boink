@@ -122,6 +122,18 @@ struct HttpRequest {
     }
 }
 
+/// True when the app's grants allow a redirect to `url` (always for an app without grants):
+/// the guard in Roc sees only the first URL of a request.
+private func redirectGranted(_ url: URL) -> Bool {
+    let bytes = Array(url.absoluteString.utf8)
+    return bytes.withUnsafeBufferPointer { boink_engine_redirect_allowed($0.baseAddress, $0.count) } != 0
+}
+
+private func originText(_ url: URL) -> String {
+    let port = url.port.map { ":\($0)" } ?? ""
+    return "\(url.scheme ?? "")://\(url.host ?? "")\(port)"
+}
+
 /// `boink-init` was logged (main thread).
 var httpInitLogged = false
 
@@ -305,6 +317,8 @@ final class HttpTransport: NSObject, URLSessionDataDelegate {
             transfer.failure = "RedirectNotHttp"
         } else if transfer.redirects > maxHttpRedirects {
             transfer.failure = "TooManyHttpRedirects"
+        } else if let target = request.url, !redirectGranted(target) {
+            transfer.failure = "not granted: redirect to \(originText(target))"
         } else {
             var next = request
             let from = response.url, to = request.url
