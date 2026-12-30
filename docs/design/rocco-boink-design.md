@@ -417,6 +417,7 @@ Decisions:
 
 - The engine has its own pack codecs for meshes, animations, textures and land heights, because the packs must be small and the decoders must be fast in wasm. The device makes the texture blocks that it supports (BC7, BC5, ASTC, EAC).
 - Each decoder is a file of its own, so an app that does not use a feature does not load its code.
+- Sounds become small Opus files, at the quality that the option `sounds` sets (`Low`, `Normal`, `High`, `Exact`). The encoder is the program `boink-sound`, which boink downloads once, so `boink` carries no encoder.
 - A pack is ready with the small levels of its textures (up to 64 texels), which the bake puts into the `.pack` file. The large levels follow while the game runs (`Library.next_detail`), and each texture sharpens in steps, so the picture does not jump.
 
 Limits: no motion of the root of a clip, and the buffers of a library do not grow.
@@ -451,6 +452,8 @@ boom = Sound.of(boom_clip).vary(0.1).near(4).far(200).priority(200)
 ```
 
 Decision: the cue type of the game says how each cue sounds (`sound : Cue -> Speakers.Say`), so the simulation holds no sound handle, and a rollback does not play a sound again.
+
+A browser decodes Opus itself, with a fallback in wasm that the page fetches only when needed. A native app gets the decoder `libboink_opus` only when its assets have an Opus sound. So a game with little sound can be smaller with `Exact` files ([asset plugin](https://github.com/Karakatiza666/rocconstein/blob/master/plugins/assets/README.md#sounds)).
 
 Limit: a browser plays sound only after a click or a key.
 
@@ -542,6 +545,8 @@ Decisions:
 - A cell takes effect `delay` steps after a player comes near, so peers agree on the step and the load has time.
 - A maker is a pure function of its job, so every peer makes the same land.
 
+A source of cells is workers that run the maker (`Kit.workers`) or a land baked from height pictures (`Kit.land`). The game code is the same for both.
+
 Limits: the zone is flat (2D), and `capacity` must cover the radii.
 
 ### 3.15 terrain
@@ -555,6 +560,8 @@ kit = Terrain.kit(config, conf)
 ```
 
 Decision: the picture, the collider and `height_at` read the same heights, so a character stands where the picture shows the ground.
+
+A land from files has heights at 1/32 of the spacing by default, in packs of cells with all levels of detail, about 224 KB a square kilometre in the test world. The heights decoder is a file of its own on the web (4.5 KB with Brotli). `Show.height_at` gives the height where the ground is loaded, and says when it is not loaded or outside the world.
 
 Limit: heights only, so no caves or overhangs. Levels change with no blend.
 
@@ -688,6 +695,7 @@ init! = |_, ctx| {
 Decisions:
 
 - The optional parts of `Kit` are fields of the spec that hold code, such as `models: Kit.draw_models`. A game without the field has no byte of the part. A `from` with a tag union, or a `match` on a flag, would keep the code of both branches.
+- A player can change keys (`Kit.rebind`), and `RoccoWorker.close!` frees a physics service.
 - `Held` keeps the large parts in a list of one item. A turn changes them there and does not copy them into the new model. The other form that Roc has, `Box`, allocates.
 - Name `Kit.loop` in a constant. A turn that names the spec makes its lists again.
 
@@ -761,6 +769,12 @@ Decisions:
 - An app without the field `editor` has no editor code. boink adds the field when a template has the element.
 
 Limits: no line wrap, one caret, no folding, no search, no emoji in its font, and no `<code_editor>` for HTML targets, where `<textarea wrap="off">` with `Editor.change` serves. No test used a real input method in a window.
+
+A change in a level shows in the running game. The package `live` of roc-boink has `Live.level`, and the field `keep` of `App` with `Kit.keep` lets a game go on over a build. In `boink dev` on the web a changed value in a `.rocl` file needs no build: the running game takes the new rows (0.13 to 0.56 s from the save, 2026-12-30, headless). A thing whose row changed starts again, and the others keep their state. A change of code or of a type, and each change on the desktop, needs a build. A release build holds no code for this.
+
+The program `rocl` (`programs/rocl`) has `check`, `tree`, `diff`, `fmt` and `eval` for level files. It is a Roc app that `roc install` builds from its release bundle.
+
+The IDE is a DVUI app in the folder `ide/` of rocconstein: files, a code editor, an outline, problems, one history over all files, the world of a level with handles, an inspector and a preview of assets. The [README](https://github.com/Karakatiza666/rocconstein/blob/master/ide/README.md) has its rules. It was tried with no window only, on Linux.
 
 ## 5. How violations are found
 
@@ -841,8 +855,9 @@ The counts that fit 2 ms of GPU compute a step are in the [README of rocconstein
 | `trek` | 2.1 MB of wasm, 750 KB gzip | 2026-12-29 |
 | Packs of `cove`: textures | 79,192 bytes (208,200 as PNG) | 2026-12-28 |
 | Packs of `cove`: meshes and animations | 22,948 bytes (117,316 with no codec) | 2026-12-28 |
-| Land | 250 to 520 KB a square kilometre at level 0, real terrain at 1 m | 2026-12-28 |
-| `dots`, `cove` for macOS arm64 | 2,680 KB and 236 KB of assets, 4,004 KB and 280 KB. Memory 87 and 122 MB | 2026-12-29 |
+| Land | 250 to 520 KB a square kilometre at level 0, real terrain at 1 m and 3 cm | 2026-12-29 |
+| `dots`, `cove` for macOS arm64 | 2,684 KB and 36 KB of assets, 4,008 KB and 128 KB. Memory 87 and 120 MB | 2026-12-30 |
+| Sounds of `dots` and `cove` in packs | 25,864 and 19,175 bytes (233,050 and 174,984 as WAV) | 2026-12-29 |
 | `dots`, `cove` APK | 12.2 MB and 13.6 MB. Cold start median 170 and 153 ms. Memory about 225 and 300 MB | 2026-12-29, Pixel 8 Pro |
 | Save of 10,000 entities | write 13 ms, read 15 ms | 2026-12-28, wasm32 in Node |
 
@@ -850,7 +865,7 @@ The counts that fit 2 ms of GPU compute a step are in the [README of rocconstein
 
 | Part | State |
 | --- | --- |
-| The IDE, play mode and command line tools for level files | the design is `rocconstein-author-design.md` |
+| Play mode of the IDE, and a change in the running game before the save | the design is `rocconstein-author-design.md` |
 | `Lint.system` and checks at build time | only `lint.py` |
 | A network transport for lockstep and server modes | the simulation supports them, and the game sends the inputs itself |
 | Occlusion culling | `cull` tests the frustum and the distance only |
@@ -858,6 +873,5 @@ The counts that fit 2 ms of GPU compute a step are in the [README of rocconstein
 | Motion of the root of a clip | the game moves the entity |
 | `Hull` geometry in the CPU world | `phys-cpu` refuses it |
 | Recording of tapes on native hosts | only the web records |
-| Opus sounds in asset packs | the encoder `boink-sound` exists, the plugin does not use it |
 | Buffers of an asset library that grow | the sizes come from its config |
 | A blend between levels of terrain | levels change at once |
