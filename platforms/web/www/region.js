@@ -1,6 +1,7 @@
 // region.js: the web host of core `Region`, the formats of the user's region, from `Intl`.
 // An add-on: runtime.js calls the page's importer, `await options.addons.region()`, the first time
-// an app asks for them, then `region()`, which returns the handler: `(200)` answers
+// an app asks for them, then `region(files, prefix, root, module, signal)` (`signal` the end of the
+// app instance), which returns the handler: `(200)` answers
 // `Region.current!`, `(0, go)` is `<boink:region>`: it calls `go(wire)` at first and on each change
 // of the languages, and gives the stop function. `boink build` puts it in a site only for a wasm
 // that uses `Region`.
@@ -8,7 +9,7 @@
 // The wire is one `key\tvalue` line for each fact, lists split by tabs (packages/core/Region.roc).
 // The region is the browser's first language; digits are ASCII and the calendar is Gregorian, as
 // core counts.
-export function region() {
+export function region(_files, _prefix, _root, _module, signal) {
   return (k, go) => {
     if (k === 200) return Promise.resolve([200, wire()]);
     let told;
@@ -18,7 +19,7 @@ export function region() {
     };
     // In a task of its own: a `<boink:region>` that stops before it gets nothing.
     const first = setTimeout(send);
-    addEventListener('languagechange', send);
+    addEventListener('languagechange', send, { signal });
     return () => {
       clearTimeout(first);
       removeEventListener('languagechange', send);

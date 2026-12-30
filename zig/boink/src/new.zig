@@ -1,4 +1,4 @@
-//! `boink new <dir> [--platform=<name>] [--routes] [--urls=<file>]`: a new app from a template (BN1).
+//! `boink new <dir> [--platform=<name>] [--routes] [--ssr] [--urls=<file>]`: a new app from a template (BN1).
 //!
 //! The templates are the directories of templates/new/ (zig/boink/build.zig `newFiles` embeds
 //! them): the name of the directory is the `--platform` value. A template names each package by
@@ -18,6 +18,11 @@
 //! It is not a `--platform` value. The web and Blitz trees are the same; DVUI has no `<a href>`
 //! links, so its tree has buttons that call `Router.push!`. For the other platforms `--routes`
 //! names the ones that have a template.
+//!
+//! `--ssr` makes a web app with a server: the template `web-ssr` (a routed app, server.roc on
+//! basic-webserver and a Build.roc that names it). It is not a `--platform` value either, and
+//! it includes `--routes`. Its server needs two packages that are no bundle of a Boink release
+//! (`third_party`); the release's URL list has their rows.
 
 const std = @import("std");
 const Io = std.Io;
@@ -31,6 +36,21 @@ const fetch_seconds = 60;
 
 /// The suffix of the template that `--routes` selects: `<platform>-routes`.
 const routes_suffix = "-routes";
+/// The template that `--ssr` selects.
+const ssr_template = "web-ssr";
+
+/// The rows of a release's URL list that are no bundle of the release: the packages of the
+/// server of `--ssr`. Their URLs are releases of roc-lang.
+const third_party = [_][]const u8{ "basic-webserver", "http" };
+const third_party_prefix = "https://github.com/roc-lang/";
+
+/// The template files that start with an app header: their `{{<name>}}` are filled.
+const header_files = [_][]const u8{ "app.roc", "server.roc", "Build.roc" };
+
+fn isOneOf(name: []const u8, list: []const []const u8) bool {
+    for (list) |x| if (std.mem.eql(u8, name, x)) return true;
+    return false;
+}
 
 /// The `--platform` values, from the embedded template list: `web|blitz|...`; and the ones
 /// that have a routed template (`--routes`).
@@ -41,6 +61,7 @@ fn names(comptime routed: bool) []const u8 {
     comptime {
         var s: []const u8 = "";
         for (files.templates) |t| {
+            if (std.mem.eql(u8, t.platform, ssr_template)) continue;
             const is_routed = std.mem.endsWith(u8, t.platform, routes_suffix);
             if (is_routed != routed) continue;
             const n = if (routed) t.platform[0 .. t.platform.len - routes_suffix.len] else t.platform;
@@ -50,7 +71,7 @@ fn names(comptime routed: bool) []const u8 {
     }
 }
 
-pub const usage_line = "boink new <dir> [--platform=" ++ platforms ++ "] [--routes] [--urls=<file>]";
+pub const usage_line = "boink new <dir> [--platform=" ++ platforms ++ "] [--routes] [--ssr] [--urls=<file>]";
 
 pub const Url = struct { name: []const u8, url: []const u8 };
 
@@ -171,7 +192,7 @@ fn checkPrefix(io: Io, urls: []const Url, source: []const u8, prefix: []const u8
         say(io, "boink new: {s} has no `name url` row (an error page?): pass --urls FILE\n", .{source});
         return false;
     }
-    for (urls) |u| if (!std.mem.startsWith(u8, u.url, prefix)) {
+    for (urls) |u| if (!std.mem.startsWith(u8, u.url, if (isOneOf(u.name, &third_party)) third_party_prefix else prefix)) {
         say(io, "boink new: {s} is not the URL list of the release {s}: the row {s} has the URL {s}, not one under {s}. Pass --urls FILE\n", .{ source, build_info.version, u.name, u.url, prefix });
         return false;
     };
@@ -199,6 +220,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
     var platform: []const u8 = "web";
     var urls_path: ?[]const u8 = null;
     var routes = false;
+    var ssr = false;
     var dir: ?[]const u8 = null;
     var k: usize = 0;
     while (k < args.len) : (k += 1) {
@@ -210,6 +232,8 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
             platform = args[k];
         } else if (std.mem.eql(u8, x, "--routes")) {
             routes = true;
+        } else if (std.mem.eql(u8, x, "--ssr")) {
+            ssr = true;
         } else if (std.mem.startsWith(u8, x, "--urls=")) {
             urls_path = x["--urls=".len..];
         } else if (std.mem.eql(u8, x, "--urls") and k + 1 < args.len) {
@@ -226,9 +250,15 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
         say(io, "boink new: no directory\nusage: {s}\n", .{usage_line});
         return 2;
     };
-    const wanted = if (routes) try std.fmt.allocPrint(a, "{s}{s}", .{ platform, routes_suffix }) else platform;
+    if (ssr and !std.mem.eql(u8, platform, "web")) {
+        say(io, "boink new: --ssr makes a web app with a server: use --platform=web, not {s}\n", .{platform});
+        return 2;
+    }
+    if (ssr) routes = true;
+    const wanted = if (ssr) ssr_template else if (routes) try std.fmt.allocPrint(a, "{s}{s}", .{ platform, routes_suffix }) else platform;
     const template = for (files.templates) |t| {
-        if (std.mem.eql(u8, t.platform, wanted) and (routes or !std.mem.endsWith(u8, t.platform, routes_suffix))) break t;
+        const hidden = !ssr and std.mem.eql(u8, t.platform, ssr_template) or !routes and std.mem.endsWith(u8, t.platform, routes_suffix);
+        if (std.mem.eql(u8, t.platform, wanted) and !hidden) break t;
     } else {
         if (routes and hasTemplate(platform)) {
             say(io, "boink new: --routes makes a routed app on --platform={s}, not a {s} app (its routed apps are written by hand, with Router.push!)\n", .{ routed_platforms, platform });
@@ -264,8 +294,8 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
     // Every file first, so a missing URL writes nothing.
     const out = try a.alloc([]const u8, template.files.len);
     for (template.files, out) |f, *o| {
-        // Rule 1 of the template convention: placeholders are only in the app.roc header.
-        if (!std.mem.eql(u8, f.name, "app.roc")) {
+        // Rule 1 of the template convention: placeholders are only in an app header.
+        if (!isOneOf(f.name, &header_files)) {
             o.* = f.text;
             continue;
         }
@@ -281,6 +311,8 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
             },
             else => return e,
         };
+        // One pin for the app: in the header of app.roc.
+        if (!std.mem.eql(u8, f.name, "app.roc")) continue;
         o.* = pinRoc(a, o.*, files.roc_version) catch {
             say(io, "boink new: the {s} template's {s} has no header end\n", .{ platform, f.name });
             return 1;
@@ -297,8 +329,11 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
     const web = std.mem.eql(u8, platform, "web");
     if (routes and web) try cwd.createDirPath(io, try std.fs.path.join(a, &.{ target, "www" }));
     var msg: std.ArrayList(u8) = .empty;
-    try msg.print(a, "boink new: a {s}{s} app in {s}. Next:\n  cd {s} && {s}\n", .{ if (routes) "routed " else "", platform, target, target, nextStep(platform) });
-    if (routes and web) try msg.appendSlice(a, "  boink build app.roc writes the site into dist/ (RECIPES, \"Deploy a site\": the base path, the fallback and Web.single)\n");
+    const kind = if (ssr) "server-rendered " else if (routes) "routed " else "";
+    try msg.print(a, "boink new: a {s}{s} app in {s}. Next:\n  cd {s} && {s}\n", .{ kind, platform, target, target, nextStep(platform) });
+    if (ssr) {
+        try msg.appendSlice(a, "  boink build app.roc writes the site into dist/ and the server into build/server (start it with BOINK_WWW=dist)\n");
+    } else if (routes and web) try msg.appendSlice(a, "  boink build app.roc writes the site into dist/ (RECIPES, \"Deploy a site\": the base path, the fallback and Web.single)\n");
     try Io.File.stdout().writeStreamingAll(io, msg.items);
     return 0;
 }
@@ -358,14 +393,15 @@ test "every template keeps the template rules (RELEASING.md, template/ in a plat
         try std.testing.expect(std.mem.indexOf(u8, f.text, "https://") == null);
         try std.testing.expect(std.mem.indexOf(u8, f.text, ".tar.zst") == null);
         try std.testing.expect(std.mem.indexOf(u8, f.text, "\troc:") == null);
-        // Rule 1: placeholders only in the app.roc header (up to the first line `}`).
-        const header_end = if (std.mem.eql(u8, f.name, "app.roc")) std.mem.indexOf(u8, f.text, "\n}\n") orelse return error.NoHeader else 0;
+        // Rule 1: placeholders only in an app header (up to the first line `}`).
+        const header_end = if (isOneOf(f.name, &header_files)) std.mem.indexOf(u8, f.text, "\n}\n") orelse return error.NoHeader else 0;
         try std.testing.expect(std.mem.indexOfPos(u8, f.text, header_end, "{{") == null);
         // Rule 3: each key is a bundle name.
         var at: usize = 0;
         while (std.mem.indexOfPos(u8, f.text, at, "{{")) |open| {
             const close = std.mem.indexOfPos(u8, f.text, open, "}}") orelse return error.Unclosed;
-            try std.testing.expect(std.mem.startsWith(u8, f.text[open + 2 .. close], "roc-boink-"));
+            const key = f.text[open + 2 .. close];
+            try std.testing.expect(std.mem.startsWith(u8, key, "roc-boink-") or isOneOf(key, &third_party));
             at = close + 2;
         }
     };
@@ -374,6 +410,7 @@ test "every template keeps the template rules (RELEASING.md, template/ in a plat
 test "a routed template has the platform's template and the route files of the web one; the platform lists leave -routes out" {
     try std.testing.expectEqualStrings("blitz|dvui|web", routed_platforms);
     try std.testing.expect(std.mem.indexOf(u8, platforms, "routes") == null);
+    try std.testing.expect(std.mem.indexOf(u8, platforms, "ssr") == null);
     for (files.templates) |t| {
         if (!std.mem.endsWith(u8, t.platform, routes_suffix)) continue;
         try std.testing.expect(hasTemplate(t.platform[0 .. t.platform.len - routes_suffix.len]));

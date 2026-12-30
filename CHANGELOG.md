@@ -5,6 +5,44 @@
 - New template element `<boink:region on={|r| ...} />` on macOS and the web: the `Region` of the user, at mount and on each change of the settings. Blitz refuses it.
 - macOS and the web now report the region to `Region.current!`. The web gets the add-on `region.js`, only in a site of an app that uses `Region`. [Region formats](site/content/boink/region.md).
 - The Linux test host has three regions (`en_US`, `de_DE`, `ja_JP`) and the spec step `(host-event "region" "de_DE")`.
+### Web: core Media and the playback binds run
+
+- The web runtime runs core `Media` (kinds 160 to 179) and the binds `paused`, `time`, `volume`, `muted` and `rate` of `<audio>` and `<video>` with the new add-on `media.js` (release asset `roc-boink-media.js`). Only an app that uses core `Media` gets it. A recording and a photo are picked files. A `boink-media:` URL in `src` shows the capture. `onloadedmetadata` gives `Media.Info`. [Media](site/content/boink/media.md).
+### `boink new --ssr`
+
+- `boink new <dir> --ssr` writes a server-rendered web app: `app.roc`, `server.roc` on basic-webserver (with `Ssr` of the `html` package), a `Build.roc` that names the server, `routes/` and a spec. `boink dev` runs client and server, and `boink build` writes `build/server`.
+- A release's `urls.txt` has two new rows, `basic-webserver` and `http`, for the header of `server.roc`.
+
+### Web: `onsize` and `onvisible` run
+
+- The web runtime runs `onsize` and `onvisible` with the new add-on `observe.js` (release asset `roc-boink-observe.js`), which loads at the first such handler. One `ResizeObserver` and one `IntersectionObserver` serve the page. [Events](site/content/web/events.md).
+### Component stylesheets
+
+- A file `Name.css` beside `Name.boink`, in the app or in a package, is the stylesheet of the component on the web. `boink build` writes each one that the app uses to `_boink/` and links it before your own CSS. `Web.single` inlines it. `boink dev` applies a saved stylesheet with no build and no reload (event `css`). [The stylesheet of a component](docs/GUIDE.md#the-stylesheet-of-a-component).
+
+### Web: JS effects run
+
+- The web runtime runs JS effects in tasks: `ask!`, `task`, `fire!`, `listen!`, `next!`, `stop!` and `Js.free!`. The new add-on `effects.js` (release asset `roc-boink-effects.js`) loads only for an app that calls a JS effect, and each effect module loads at its first call. A cancel aborts `fx.signal`. Handles and streams end with the scope that got them. [JavaScript effects](site/content/web/javascript-effects.md#write-the-javascript).
+### JS effects in packages
+
+- A package can hold effect modules (`Maps.roc` with `Maps.js`). boink copies it and puts its key before each name of the copy (`maps/Maps.geocode`). The site file is `_boink/fx/<key>-<Module>.<hash>.js`. [GUIDE](docs/GUIDE.md#share-components-in-a-package).
+- `boink dev` serves the effect files at `_boink/js/fx-modules/`, so a package with the key `fx` has no clash.
+### macOS: recovery sheet for a removed field
+
+- When the app removes a field while an input method composes in it, the window shows a sheet with the text, with Copy Text and Discard. While it is up, the window does not close and the app does not quit. [Events](site/content/macos/events.md).
+- The Linux test host records it as `lost text "..."`.
+
+### Core API: TCP and TLS
+
+- New core `Tcp`: `connect!` (with `tls` and `timeout_ms`), `read!`, `read_line!`, `write!` and `close!` (kinds 210 to 213). A connection closes with the scope that opened it. The macOS engine answers them; the other hosts answer `NotHere`. [TCP and TLS](site/content/boink/tcp.md).
+- `hostlib/net` has `readLine`: the next line of a connection.
+### macOS: notifications (core `Notify`)
+
+- `core.Notify` has `post!`, `cancel!` and `permission!` (`Io` kinds 180 to 182), with `Grant.notifications`. `<boink:notification on={|r| ...}>` gives the click on a notification or on one of its actions.
+- The Linux test host runs them (`expect-host`, `host-answer "notify-permission"`, `host-event "notification-click"`). `host-answer "notify-permission" "ask"` holds the system's question open until `host-event "notification-permission"`.
+- macOS apps show the notifications (UNUserNotificationCenter): the permission question at the first post, actions, a post for a time, and clicks. An app without a bundle posts the title and the body with `osascript`. New link input `UserNotifications.tbd`.
+- The web, Blitz, DVUI and mobile schemas refuse `<boink:notification>`. [Notifications](site/content/boink/notifications.md).
+
 ### Web: `ports.js` before `init!`, and warnings in dev and check builds
 
 - The runtime takes the handlers of `ports.js` (mount option `ports`) before `init!`, so a `port_send!` in `init!` arrives. The default export runs once, after the app has mounted. A function export also answers `Await.port_call!`.
@@ -13,6 +51,9 @@
 
 - Blitz runs `<boink:key event="shortcut">`, the `|outside` handlers, and `<boink:status of="focused|visible">`.
 - `Io.random_bytes!`, the digest of a part of a picked file, and `Http.file_body` and `file_part_body` (the Blitz host refused `file_body` before). The media kinds (160 to 179) answer "not on Blitz". [Blitz keyboard](site/content/blitz/keyboard.md), [Blitz system](site/content/blitz/system.md).
+### JS effects: `<boink:listen>`
+
+- A template can listen to a `Js.Events` stream: `<boink:listen to={Maps.moves} args={{ map }} on={|v| ...} onfail={...} onend={...} />`. It stops with its block and starts again when `args` change. The web only; the other targets refuse the tag. The web runtime runs it in a later step. [JavaScript effects](site/content/web/javascript-effects.md#listen-from-a-template).
 
 ### Web: shortcuts, clicks outside, window paths, status and media queries
 
@@ -69,6 +110,18 @@
 - The error JS MISSING: a template of a package imports a module that is no file of the package, at the import line.
 - The error NPM DEP: a component file of a package imports an npm package that the app did not install.
 - A template can use a component template of a package by its tag: `import charts.Bars`, then `<Bars />`. Before, boink also imported a template `Bars` beside it and stopped with NAME TAKEN.
+### boink test on the web
+
+- `boink test --host=web` runs the specs in headless Chromium, on tests/spec/web.roc of the checkout. boink builds the app (the check flavor; `--flavor=release` for the release build) and serves it with its dev server in test mode: no dev client, and the test clock and the other test scripts by the words of the page URL. The app server of `Build.roc` runs behind it, so a `(page ...)` spec of a server-rendered app works. The browser comes from `BOINK_SPEC_BROWSER_DIR`, else from the cache of boink, which `--install-browser` fills. [Test an app](docs/GUIDE.md#test-an-app).
+- `boink test` also checks the server file of `Build.roc` after the `expect`s.
+- Without `--host`, `boink test` runs the specs on the host of the app's platform: native for a web app, else `blitz`, `dvui` or `macos`. So `boink test` passes in a new project of every template that runs on Linux.
+- The web spec runner takes `--at-base`: the app is at the base URL, not at `/NAME/`.
+- Fixed: a `role` locator on a page with a `<section>` crashed the native spec runner (the region role asked for the name, which asked for the role). `boink test` reported it as a runner that did not end in time; a crash now gives its exit code (128 and the signal).
+
+### boink test on Android
+
+- `boink test --host=android` runs the specs of an Android app on x86_64 Linux, on the Linux test host of the Android platform (`zig build android-linux`). It runs apps on the Android platform of a Boink checkout. Without `--host`, `boink test` of an Android app takes this host, so a new Android project passes `boink test`. iOS still has no spec host. [Test an app](docs/GUIDE.md#test-an-app).
+- Specs: the host `android` for `(only android ...)` and `(hosts android)`, and the app view `(app "PATH" android)`. The Android host refuses what the macOS host refuses, and also `:kind touch`, `long-press` and `expect-appkit`.
 
 ### boink test on macOS
 
@@ -158,6 +211,7 @@
 
 - The IO pool of the DVUI host (files, picked-file reads, digests and copies, child processes), its completion queue and the shared part of its OS layer are now the host library `hostlib/io` (module `hostio`), so that the macOS engine can use them. No change for apps. `zig build hostio-test` runs their tests.
 - The `<window>` element: an app with a `<window>` has that window in place of the implicit one, with `title`, `subtitle`, `size`, `min-size`, `max-size`, `position`, `remember`, `resizable`, `title-bar`, `background`, `state`, `visible` and `edited`, and the events `onclose`, `onactivate` and `onstate` (new types `Mac.Size`, `Mac.WindowPosition`, `Mac.TitleBar`, `Mac.WindowState`, `Mac.CloseReason`). One window at a time for now. A template can have several windows at its root (boink: schema field `roots`, docs/BOINK_SCHEMA.md 31). [Windows](site/content/macos/windows.md).
+- Menus: `<menu-bar>`, `<menu title slot>`, `<menu-item keys enabled checked icon standard>`, `<context-menu>` and `<menu-button>` (new types `Mac.MenuSlot`, `Mac.StandardItem`). `keys` takes one shortcut of the core key syntax (`keys="mod+n"`). boink checks where the elements go (NESTING), refuses the keys of a standard item (error MENU KEY: `mod+q`, `mod+c` and others) and warns when a `<shortcut>` of the template has the same key (MENU KEY SHADOWED). A `<menu-bar>` can be a root node beside `<window>` elements. The Linux test host and its specs have the menus (spec steps `menu`, `context-menu`, `menu-button`, `expect-menu-item`; `press` gives a key to the menu bar after the shortcuts). The AppKit side follows in a later step. [Menus](site/content/macos/menus.md).
 - `platforms/macos/UPSTREAM.md` names a second upstream commit, roc-native-macos `0039172` (release 0.1.0, 2026-12-28) beside `1b4142f`; a taken file's header may name either, and `scripts/macos-upstream-check.sh` fails on any other commit.
 ### Added
 

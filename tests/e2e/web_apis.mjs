@@ -17,6 +17,28 @@ const [wanted, dist, port, releaseDist] = process.argv.slice(2);
 const mime = { '.js': 'text/javascript', '.wasm': 'application/wasm', '.html': 'text/html; charset=utf-8', '.css': 'text/css' };
 // The bodies that the app sent to POST /upload.
 const uploads = [];
+// A WAV file: `seconds` of a 440 Hz tone, 16-bit mono at 8000 Hz.
+function wav(seconds) {
+  const rate = 8000;
+  const n = Math.round(seconds * rate);
+  const b = Buffer.alloc(44 + n * 2);
+  b.write('RIFF', 0);
+  b.writeUInt32LE(36 + n * 2, 4);
+  b.write('WAVEfmt ', 8);
+  b.writeUInt32LE(16, 16);
+  b.writeUInt16LE(1, 20);
+  b.writeUInt16LE(1, 22);
+  b.writeUInt32LE(rate, 24);
+  b.writeUInt32LE(rate * 2, 28);
+  b.writeUInt16LE(2, 32);
+  b.writeUInt16LE(16, 34);
+  b.write('data', 36);
+  b.writeUInt32LE(n * 2, 40);
+  for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(16000 * Math.sin((2 * Math.PI * 440 * i) / rate)), 44 + i * 2);
+  return b;
+}
+// The sound of the playback case (examples/web_apis plays /tone.wav).
+const tone = wav(5);
 const serve = (dir) => http.createServer((req, res) => {
   const p = new URL(req.url, 'http://x').pathname;
   if (req.method === 'POST' && p === '/upload') {
@@ -28,6 +50,7 @@ const serve = (dir) => http.createServer((req, res) => {
     });
     return;
   }
+  if (p === '/tone.wav') return res.writeHead(200, { 'content-type': 'audio/wav' }).end(tone);
   const file = path.join(dir, p === '/' ? 'index.html' : p);
   try {
     const body = readFileSync(file);
@@ -360,6 +383,209 @@ const cases = {
     ]);
     const released = await misses(true);
     await is('a release build prints nothing', () => released, []);
+  },
+
+  async 'js-call'() {
+    const page = await open();
+    await page.click('#js-calls');
+    const lines = async () => (await text(page, '#js-calls-out')()).split('\n');
+    await is('five outcomes', async () => (await lines()).length, 5);
+    const [echo, refused, crashed, wrong, nothing] = await lines();
+    await is('an answer decodes', () => echo, 'hi 1,2,3');
+    await is('`fx.fail` is the typed failure', () => refused, 'Failed: Refused("no").');
+    await is('another throw is Thrown with its message', () => crashed, 'The JavaScript threw: boom');
+    await is('an answer of the wrong type is Undecodable with the endpoint', () => wrong.startsWith('The answer does not fit its type: Fx.wrong: '), true);
+    await is('`undefined` answers {}', () => nothing, 'empty');
+    await is('the JS module loaded once, from _boink/js/fx/ or _boink/fx/', () => page.evaluate(() => performance.getEntriesByType('resource').filter((r) => /\/fx\/Fx\./.test(r.name)).length), 1);
+  },
+
+  async 'js-cancel'() {
+    const page = await open();
+    const log = () => page.evaluate(() => globalThis.fx_log ?? []);
+    await page.click('#js-slow');
+    await page.click('#js-slow');
+    await is('the second call answers', text(page, '#js-slow-out'), 'done 2');
+    await is('the restart aborted the signal of the first, and only that', log, ['aborted 1 true']);
+  },
+
+  async 'js-handle'() {
+    const page = await open();
+    const log = () => page.evaluate(() => globalThis.fx_log ?? []);
+    await page.click('#js-handle');
+    await is('a handle in a nested input is the object', text(page, '#js-handle-out'), '6 7');
+    await is('the scope end frees it once', log, ['freed 7']);
+    await page.click('#js-gone');
+    await is('a use after `free!` is Gone', text(page, '#js-gone-out'), 'The object was freed: Fx.bump: handle 2');
+    await is('`free!` freed it, and the scope end did not again', log, ['freed 7', 'freed 0']);
+  },
+
+  async 'js-listen'() {
+    const page = await open();
+    const log = () => page.evaluate(() => globalThis.fx_log ?? []);
+    await page.click('#js-listen');
+    await is('`next!` reads 3 values, then Ended', text(page, '#js-listen-out'), '1 2 3 ended');
+    await is('the end ran the stop function', log, ['stopped 3']);
+    await page.click('#js-endless');
+    await is('two values of a stream with no end', text(page, '#js-endless-out'), '1 2 ');
+    await is('the scope end ran its stop function', log, ['stopped 3', 'stopped 0']);
+  },
+
+  async 'js-file'() {
+    const page = await open();
+    await pick(page);
+    await is('the file is picked', text(page, '#picked'), '1');
+    await page.click('#js-file');
+    await is('`fx.file` reads the picked file; `read_file!` reads a file of `fx.add_file`', text(page, '#js-file-out'), `100 ${fixture.subarray(0, 4).toString('hex')}; made by JS`);
+  },
+
+  async size() {
+    const page = await open();
+    const box = text(page, '#box-size');
+    await is('the first size is the border box', box, '112 62');
+    await is('width and height of a vertical writing mode', text(page, '#tall-size'), '30 70');
+    await page.click('#widen');
+    await is('a new width', box, '212 62');
+    await page.click('#pad');
+    await is('a change of the padding only', box, '222 72');
+  },
+
+  async visible() {
+    const page = await open();
+    const log = text(page, '#seen-log');
+    await is('out of view at mount', log, 'out ');
+    await page.locator('#seen').scrollIntoViewIfNeeded();
+    await is('scrolled into view', log, 'out in ');
+    await page.locator('#scroller').evaluate((n) => (n.scrollTop = 0));
+    await is('scrolled out of view', log, 'out in out ');
+  },
+
+  async unobserve() {
+    // The elements that each observer watches now.
+    const page = await open({
+      init: () => {
+        window.observed = {};
+        for (const name of ['ResizeObserver', 'IntersectionObserver']) {
+          const set = (window.observed[name] = new Set());
+          const { observe, unobserve } = window[name].prototype;
+          window[name].prototype.observe = function (n, o) {
+            if (n.id === 'watched') set.add(n);
+            observe.call(this, n, o);
+          };
+          window[name].prototype.unobserve = function (n) {
+            set.delete(n);
+            unobserve.call(this, n);
+          };
+        }
+      },
+    });
+    const log = text(page, '#watched-log');
+    const events = async () => (await log()).trim().split(' ').sort();
+    const watching = () => page.evaluate(() => [observed.ResizeObserver.size, observed.IntersectionObserver.size]);
+    await page.locator('#watched').scrollIntoViewIfNeeded();
+    await is('a size and a visibility at mount', events, ['100', 'seen']);
+    await is('both observers watch it', watching, [1, 1]);
+    const before = await log();
+    await page.click('#unwatch');
+    // The element stays while its `out:` play runs.
+    await page.evaluate(() => (document.querySelector('#watched').style.width = '150px'));
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    await is('a leaving block gets no event', log, before);
+    await is('the removed element is not watched', watching, [0, 0]);
+    await is('and got no event', log, before);
+    await page.click('#rewatch');
+    await is('a new element is watched', watching, [1, 1]);
+  },
+
+  async capture() {
+    const page = await open();
+    await page.click('#capture-on');
+    const size = text(page, '#cap-size');
+    await is('the camera has a size', async () => /^[1-9]\d* [1-9]\d*$/.test(await size()), true);
+    await is('the preview shows the capture as its srcObject', () => page.evaluate(() => {
+      const v = document.querySelector('#preview');
+      return v.srcObject instanceof MediaStream && v.getAttribute('src').startsWith('boink-media:');
+    }), true);
+    await is('the preview plays', () => page.evaluate(() => document.querySelector('#preview').readyState >= 2), true);
+    await is('the level is over 0', async () => Number(await text(page, '#cap-level')()) > 0, true);
+    await is('the recording has bytes', async () => Number(await text(page, '#cap-bytes')()) > 0, true);
+    await is('the clip of file_url! loads, with the size of the camera', text(page, '#clip-info'), await size());
+    await is('and plays', () => page.evaluate(() => document.querySelector('#clip').play().then(() => 'played', (e) => e.message)), 'played');
+    await page.evaluate(() => (window.kept = document.querySelector('#preview').srcObject));
+    await is('the tracks are live', () => page.evaluate(() => kept.getTracks().map((t) => t.readyState)), ['live', 'live']);
+    await page.click('#capture-off');
+    await is('closing the {#if} stops the tracks', () => page.evaluate(() => kept.getTracks().map((t) => t.readyState)), ['ended', 'ended']);
+    await is('and no problem', text(page, '#cap-problem'), '');
+  },
+
+  async photo() {
+    const page = await open();
+    await page.click('#snap');
+    await is('a JPEG of the camera; a microphone has no picture', async () => /^image\/jpeg bytes 0 [1-9]\d*; no photo$/.test(await text(page, '#photo-out')()), true);
+    await page.click('#open-mic');
+    await is('a closed capture is gone', text(page, '#opened'), 'closed: no device');
+    const granted = await open({ permissions: ['camera'] });
+    await granted.click('#devices');
+    await is('the permission and the devices', text(granted, '#devices-out'), 'granted mic camera');
+  },
+
+  async denied() {
+    const refused = await open({ init: () => (navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException('no', 'NotAllowedError'))) });
+    await refused.click('#open-mic');
+    await is('a refused capture is Denied', text(refused, '#opened'), 'denied');
+    const missing = await open({ init: () => (navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException('no', 'NotFoundError'))) });
+    await missing.click('#open-mic');
+    await is('no device is NoDevice', text(missing, '#opened'), 'no device');
+    const none = await open({ init: () => Object.defineProperty(navigator, 'mediaDevices', { value: undefined }) });
+    await none.click('#open-mic');
+    await is('a page with no media is NotHere', text(none, '#opened'), 'not here: the camera and the microphone need https or localhost');
+  },
+
+  async playback() {
+    const page = await open();
+    const player = (f) => () => page.evaluate(f);
+    await is('loadedmetadata gives the duration', text(page, '#duration'), '5');
+    await page.click('#play');
+    await is('paused false plays', player(() => !document.querySelector('#player').paused), true);
+    await is('the element writes that it plays', text(page, '#paused'), 'playing');
+    await is('the element writes the time', async () => Number(await text(page, '#time')()) > 0, true);
+    await page.click('#seek');
+    await is('time 2 seeks', player(() => Math.floor(document.querySelector('#player').currentTime)), 2);
+    await page.click('#half');
+    await page.click('#mute');
+    await page.click('#fast');
+    await is('volume, muted and rate', player(() => ((p) => [p.volume, p.muted, p.playbackRate])(document.querySelector('#player'))), [0.5, true, 2]);
+    await page.evaluate(() => (document.querySelector('#player').volume = 0.25));
+    await is('the element writes its volume', text(page, '#volume'), '0.25');
+    await page.evaluate(() => (document.querySelector('#player').muted = false));
+    await is('and its muted', text(page, '#muted'), 'sound');
+    await page.click('#pause');
+    await is('paused true pauses', player(() => document.querySelector('#player').paused), true);
+    await is('the element writes that it is paused', text(page, '#paused'), 'paused');
+
+    const refused = await open({ init: () => (HTMLMediaElement.prototype.play = () => Promise.reject(new DOMException('no', 'NotAllowedError'))) });
+    await is('the sound loaded', text(refused, '#duration'), '5');
+    await refused.click('#play');
+    await is('a refused play writes paused back', text(refused, '#paused'), 'paused');
+  },
+
+  async waveform() {
+    const page = await open();
+    await page.setInputFiles('#file', { name: 'tone.wav', mimeType: 'audio/wav', buffer: wav(0.5) });
+    await is('the file is picked', text(page, '#picked'), '1');
+    await page.click('#peaks');
+    await is('200 peaks, the loudest near full', async () => ((t) => t[0] === '200' && Number(t[1]) > 100)((await text(page, '#peaks-out')()).split(' ')), true);
+    await pick(page);
+    await page.click('#peaks');
+    await is('a file that is no audio fails', async () => (await text(page, '#peaks-out')()).startsWith('failed: not audio'), true);
+  },
+
+  async sound() {
+    const page = await open();
+    await page.setInputFiles('#file', { name: 'tone.wav', mimeType: 'audio/wav', buffer: wav(0.3) });
+    await is('the file is picked', text(page, '#picked'), '1');
+    await page.click('#play-sound');
+    await is('a sound plays to its end; a missing one fails', text(page, '#sound-out'), 'ended failed');
+    await is('the console has only the 404 of the missing one', () => errors.splice(0).filter((e) => !/404/.test(e)), []);
   },
 
   async upload() {

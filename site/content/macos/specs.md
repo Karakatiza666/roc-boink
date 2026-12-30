@@ -38,6 +38,7 @@ Each spec has a golden file `NAME.verdict` beside it, which contains the expecte
 | Model and engine | `expect-law`, `expect-calls`, `expect-writes` |
 | Effects | `stub-http`, `run-effect` |
 | Test host | `host-answer`, `host-event`, `expect-host`, and `folder` in the setup |
+| Menus | `menu`, `context-menu`, `menu-button`, `expect-menu-item` ([menus](/docs/macos/menus)) |
 
 ## The test host
 

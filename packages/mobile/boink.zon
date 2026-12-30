@@ -246,6 +246,8 @@
         .doc = "a lazy list: the LazyColumn of its list has an item for each place and mounts only the rows in view; `onrange` gets the rows in view",
     },
     .refused_subs = .{
+        .{ .kind = "listen", .doc = "it runs JS effects, which only the web has." },
+        .{ .kind = "notification", .doc = "a click on a notification does not reach a mobile app yet. macOS has `<boink:notification>`." },
         .{ .kind = "frame", .doc = "the mobile targets have no frame subscription. Use `pose` for a state." },
         // web-apis 3.1.4: the facts of the page and the media queries of a browser.
         .{ .kind = "status", .doc = "the mobile hosts do not send the state of the network yet. `<boink:media feature=\"app-state\">` says if the app is in front." },

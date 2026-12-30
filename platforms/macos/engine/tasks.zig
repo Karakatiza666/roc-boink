@@ -60,9 +60,10 @@
 //!   (`ALG\tSTART\tLEN`) and of `boink-file`. Media kinds 160 to 179 answer status 3.
 //! - **System services** (design 0010): open and environment (45, 47; `svc_desktop.zig`),
 //!   child processes (50 to 56; `svc_io.zig`), folders, remembered files and app files (190 to
-//!   198; `svc_folders.zig`), and kinds 180 to 219 (`svc_desktop.zig`, `svc_region.zig`,
-//!   `svc_tcp.zig`), status 3 now; SQLite (220 to 226) is `svc_sqlite.zig`, on macOS and the
-//!   Linux test host.
+//!   198; `svc_folders.zig`), notifications (180 to 182, to the host through `svc_desktop.zig`,
+//!   which may answer later: `boink_engine_desktop_done`), TCP and TLS (210 to 213; `svc_tcp.zig`
+//!   on hostlib/net), and the other kinds 183 to 209 (`svc_desktop.zig`, `svc_region.zig`),
+//!   status 3 now; SQLite (220 to 226) is `svc_sqlite.zig`, on macOS and the Linux test host.
 //! - **Not here** (later steps): spawn, join, first and scopes (`Task` module), R9
 //!   snapshots of a freed block's model (a canceled task that reads through a block
 //!   that went reads the model now).
@@ -86,6 +87,7 @@ const sched_mod = @import("sched");
 const engine = @import("root.zig");
 const adapter = @import("adapter.zig");
 const workers = @import("workers.zig");
+const conn_ids = @import("conn_ids.zig");
 const svc_desktop = @import("svc_desktop.zig");
 const svc_folders = @import("svc_folders.zig");
 const svc_region = @import("svc_region.zig");
@@ -251,6 +253,7 @@ pub fn deinit() void {
     for (live.items) |i| cancelTask(i, "exit");
     var turns: usize = 0;
     while (sched.runnable() > 0 and turns < MAX_TURNS) : (turns += 1) _ = sched.turn();
+    if (svc_io.on) svc_tcp.deinit();
     svc_sqlite.deinit();
     if (svc_io.on) svc_io.deinit();
     workers.deinit();
@@ -386,10 +389,15 @@ fn onFree(bh: Handle) void {
     }
 }
 
-/// A scope ended: a database of it closes, else its child process is killed.
+/// A scope ended (`sched.release_conn`): its database or TCP connection closes, or its
+/// child process is killed.
 fn releaseConn(t: *S.Task, conn: u64) void {
-    if (conn & svc_sqlite.CONN != 0) return svc_sqlite.closeScoped(conn);
-    svc_io.release(t, conn);
+    const held = conn_ids.split(conn);
+    switch (held.owner) {
+        .child => svc_io.release(t, held.id),
+        .database => svc_sqlite.close(held.id),
+        .tcp => svc_tcp.release(held.id),
+    }
 }
 
 fn onEnd(t: *S.Task) void {
@@ -398,6 +406,7 @@ fn onEnd(t: *S.Task) void {
     workers.askerGone(t.id);
     jobs.askerGone(t.id);
     if (svc_io.on) svc_io.taskEnded(t.id);
+    if (svc_io.on) svc_tcp.taskEnded(t.id);
     svc_sqlite.release(t.id);
     // Its `Task` GPU resources go (design 6.3).
     if (gpu_on) gpuEndScope(t.id);
@@ -804,7 +813,7 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
         180...189 => return svc_desktop.call(kind, num, text, body),
         190...199 => return svc_folders.call(kind, num, text, body),
         200...209 => return svc_region.call(kind, num, text, body),
-        210...219 => return svc_tcp.call(kind, num, text, body),
+        210...219 => return svc_tcp.call(i, kind, num, text, body),
         220...226 => return svc_sqlite.call(i, kind, num, text, body),
         // GPU kinds of stage 1 (GPU14, GPU15): Android and macOS.
         // 136 `Gpu.submit!` and `Gpu.send!`, 137 `Gpu.limits!` and 138 `Gpu.wait!` go with them.

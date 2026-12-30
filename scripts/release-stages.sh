@@ -13,9 +13,9 @@
 #   site     the listing of dist/: index.html, 404.html, the host files and _boink/ with the boot
 #            (boot.js) and the release's files under hashed names, which are the first 8 hex of
 #            the SHA-256 of the release assets (roc-boink-runtime.js, roc-boink-router.js,
-#            roc-boink-pointer.js, roc-boink-stream.js, roc-boink-locks.js; not roc-boink-gpu.js,
-#            roc-boink-game.js, roc-boink-render.js, roc-boink-controls.js and roc-boink-jobs.js, which only an app that
-#            calls GpuDevice.open!, has a game, draws, reads Controls or calls Worker.submit! gets)
+#            roc-boink-pointer.js, roc-boink-stream.js, roc-boink-locks.js, roc-boink-observe.js; not roc-boink-gpu.js,
+#            roc-boink-game.js, roc-boink-render.js, roc-boink-controls.js, roc-boink-jobs.js, roc-boink-effects.js and roc-boink-media.js, which only an app that
+#            calls GpuDevice.open!, has a game, draws, reads Controls, calls Worker.submit!, calls a JS effect or uses core Media gets)
 #            and of the release wasm of the same app; no file of the site
 #            is boink's own bookkeeping (the manifest is in .boink/)
 #   release  the production wasm, against the build of the same app on the platform's path in
@@ -250,6 +250,7 @@ for src in tests/release/apps/spa examples/todomvc; do
     "_boink/pointer.$(h8 "$dist/roc-boink-pointer.js").js" \
     "_boink/stream.$(h8 "$dist/roc-boink-stream.js").js" \
     "_boink/locks.$(h8 "$dist/roc-boink-locks.js").js" \
+    "_boink/observe.$(h8 "$dist/roc-boink-observe.js").js" \
     "_boink/app.$(h8 "$o/url-release.wasm").wasm" | LC_ALL=C sort)
   have=$(cd "$site" 2>/dev/null && find . -type f -printf '%P\n' | LC_ALL=C sort)
   # Every wanted file is there; the only others are the host files of the site (RT16g) and the default favicon of an app with no icon (favicon.svg, favicon.ico).

@@ -1,0 +1,16 @@
+# examples/macos/menus on the Linux test host (zig build macos-linux-test; the step verbs:
+# platforms/macos/engine/linux_host.zig): the menu elements are nodes of the tree with no view;
+# `menu` chooses an item of the menu bar by its titles, `press` gives a key (the words of
+# Shortcuts.swift) to the shortcuts, then to the menu bar, `context-menu` and `menu-button`
+# choose an item of the menu at an element.
+start
+dump
+menu "File" "New Note"
+press "cmd+p"
+menu "Note" "Sort By" "Title"
+# Mod+K belongs to the shortcut: the log says so.
+press "cmd+k"
+dump
+context-menu text "Ideas" "Delete"
+menu-button menu-button "Add Layer" "Ring"
+dump

@@ -288,8 +288,48 @@ extension StepRun {
         return StepRun.unquoted(w[at])
     }
 
+    /// A step at the recovery sheet (TextEditing.swift), found by its labels: its message
+    /// (`expect-visible`, `expect-absent`, `expect-count`) and its buttons (`click (label
+    /// "Discard")` or `"Copy Text"`, of the first sheet). False for any other step or locator.
+    func lostTextStep(_ verb: String, _ l: SpecLoc, _ args: [String]) throws -> Bool {
+        if l.by != .label { return false }
+        let sheets = host.lostTexts.count
+        if verb == "click" {
+            guard let lost = host.lostTexts.first, l.arg == "Discard" || l.arg == "Copy Text" else { return false }
+            probe.reset()
+            (l.arg == "Discard" ? lost.discardButton : lost.copyButton).performClick(nil)
+            return true
+        }
+        if l.arg != LostText.message { return false }
+        switch verb {
+        case "expect-absent":
+            guard args.isEmpty else { throw Stop.bad }
+            if sheets != 0 { throw fail("\(sheets) found") }
+        case "expect-count":
+            guard args.count == 1 else { throw Stop.bad }
+            try expectNum("count", sheets, try num(args[0]))
+        case "expect-visible":
+            guard args.isEmpty else { throw Stop.bad }
+            if sheets != 1 { throw fail("label \"\(l.arg)\": \(sheets) found, 1 expected") }
+            if host.lostTexts.first?.window.isVisible != true { throw fail("the recovery sheet is not on the screen") }
+        default:
+            return false
+        }
+        return true
+    }
+
+    /// A `lost text "..."` line for each new recovery sheet, as the Linux test host prints.
+    func recordLostTexts() {
+        for lost in host.lostTexts where !lost.recorded {
+            lost.recorded = true
+            out.put("lost text ")
+            out.quoted(lost.text)
+            out.put("\n")
+        }
+    }
+
     /// The events a host can send (`host-event`). A NAME may carry a channel after a space.
-    static let hostEvents: Set<String> = ["paste-text", "paste-files", "open-files", "notification-click", "region", "media", "quit"]
+    static let hostEvents: Set<String> = ["paste-text", "paste-files", "open-files", "notification-click", "notification-permission", "region", "media", "quit"]
 
     /// `host-event "NAME" "DATA"`: the outside world acts. The service of an event adds what
     /// its subscriptions hear; with none, the event changes nothing.
@@ -298,6 +338,8 @@ extension StepRun {
         guard StepRun.hostEvents.contains(head) else { throw fail("the test host has no event \"\(head)\"") }
         if head == "media" { try mediaEvent(data) }
         if head == "region" { try regionEvent(data) }
+        if head == "notification-click" { clickEvent(data) }
+        if head == "notification-permission" { try permissionEvent(data) }
     }
 
     /// `host-event "region" "ID"`: the user picks another region (engine/svc_region.zig).
@@ -307,6 +349,24 @@ extension StepRun {
         let known = bytes.withUnsafeBufferPointer { boink_engine_test_region($0.baseAddress, $0.count) }
         guard known else { throw fail("the test host has no region \"\(id)\"") }
         host.drain()
+    }
+
+    /// `host-event "notification-click" "ID"` or `"ID\tACTION"`: the user clicks the
+    /// notification `ID`, or its action.
+    func clickEvent(_ data: String) {
+        let parts = data.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false)
+        probe.reset()
+        keepClick(String(parts[0]), parts.count > 1 ? String(parts[1]) : "")
+        host.drain()
+    }
+
+    /// `host-event "notification-permission" "granted|denied"`: the user answers the oldest
+    /// open question of the system.
+    func permissionEvent(_ data: String) throws {
+        guard data == "granted" || data == "denied" else { throw fail("a permission is granted or denied, not \"\(data)\"") }
+        guard !heldQuestions.isEmpty else { throw fail("no notification question is open") }
+        probe.reset()
+        host.desktopDone(heldQuestions.removeFirst(), data == "granted" ? 200 : 5, "")
     }
 
     /// `host-event "media" "FEATURE VALUE"`: a change of a system setting.
@@ -696,6 +756,7 @@ extension StepRun {
         }
         let (l, used) = try specLoc(rest)
         let args = Array(rest[used...])
+        if try lostTextStep(verb, l, args) { return }
         // Checks that need no single element.
         if verb == "expect-absent" {
             guard args.isEmpty else { throw Stop.bad }
@@ -1279,6 +1340,7 @@ extension StepRun {
             }
             do {
                 try specStep(st.w)
+                recordLostTexts()
                 // One display pass, as the window server would give a shown window.
                 host.window.display()
                 settleLists()
@@ -1309,6 +1371,8 @@ extension Host {
         timers.removeAll()
         sources.removeAll()
         media.removeAll()
+        clickSubs.removeAll()
+        heldQuestions.removeAll()
         boink_engine_ops_clear()
         boink_engine_deinit()
         boink_engine_ops_clear()

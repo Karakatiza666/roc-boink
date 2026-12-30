@@ -10,6 +10,8 @@
 # | bless   | --bless of a passing and a refused spec      | exit 0; NAME.verdict, NAME.dvui.verdict               |
 # | golden  | again with those goldens, then a changed one | exit 0, then exit 1; the lines differ                 |
 # | web     | a web app under test                         | exit 1; it is not on the DVUI platform                |
+# | default | plain `boink test` in a new DVUI project     | exit 0; its spec runs on the DVUI host (DECISIONS #31) |
+# | routed  | the same, `boink new --routes --platform=dvui` | exit 0                                              |
 # Usage: run.sh <boink> <roc> <work dir> (from the repo root). Builds the spec host with zig.
 set -u
 boink=$1 roc=$2 work=$3
@@ -133,5 +135,29 @@ if [ $rc = 1 ] && has web "web.roc is not on the DVUI platform" && has web "not 
 else
 	show web
 	bad "web: rc $rc"
+fi
+
+# A new project of `boink new --platform=dvui`: `boink test` with no option takes the DVUI host.
+fresh=$work/fresh
+frel=$(python3 -I -c 'import os, sys; print(os.path.relpath(sys.argv[1], sys.argv[2]))' "$root" "$fresh")
+printf 'roc-boink-dvui-platform %s\nroc-boink-dvui %s\nroc-boink-core %s\n' "$frel/platforms/dvui/main.roc" "$frel/packages/dvui/main.roc" "$frel/packages/core/main.roc" >"$work/urls.txt"
+"$boink" new "$fresh" --platform=dvui --urls="$work/urls.txt" >"$work/new.out" 2>&1 || { cat "$work/new.out"; bad "boink new --platform=dvui"; }
+(cd "$fresh" && timeout 590 "$boink" test --roc="$roc") >"$work/default.out" 2>&1
+rc=$?
+if [ $rc = 0 ] && has default "specs (dvui): counter.scm  passed 6 of 6" && has default "specs (dvui): 1 of 1 passed"; then
+	ok "default: plain boink test of a new DVUI project passes on the DVUI host"
+else
+	show default
+	bad "default: rc $rc"
+fi
+routed=$work/routed
+"$boink" new "$routed" --routes --platform=dvui --urls="$work/urls.txt" >"$work/new.out" 2>&1 || { cat "$work/new.out"; bad "boink new --routes --platform=dvui"; }
+(cd "$routed" && timeout 590 "$boink" test --roc="$roc") >"$work/routed.out" 2>&1
+rc=$?
+if [ $rc = 0 ] && has routed "specs (dvui): routes.scm  passed 3 of 3"; then
+	ok "routed: plain boink test of a new routed DVUI project passes"
+else
+	show routed
+	bad "routed: rc $rc"
 fi
 exit $fail

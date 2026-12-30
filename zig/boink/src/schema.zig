@@ -345,6 +345,10 @@ pub const Sub = struct {
     /// `bind:value={path}` and `onproblem={|p| ...}` (`value_type`: `Stored.Problem`). It lowers to a plain
     /// view, `View.persist(key, <lens of the path>, <the handler>)`, not to a `Sub`.
     persist: bool = false,
+    /// `<boink:listen>` (JS effects): `to={events}`, `args={a}`, `on`, `onfail`, `onend`. It
+    /// lowers to a `js` subscription whose act decodes each event with `read` (`{to}` is the
+    /// endpoint of `to`).
+    stream: bool = false,
     /// DV9 (`<boink:key>`): the key names of a shortcut (shortcut.zig); not empty makes the
     /// kind a key subscription, `event="keydown"` or `event="shortcut" keys="ctrl+s"`.
     key_names: []const []const u8 = &.{},
@@ -513,8 +517,21 @@ pub const Typed = struct {
     /// not apply.
     check: enum { any, keys } = .any,
     keys_form: KeysForm = .canonical,
+    /// `keys`: the shortcuts that a standard item of the host has first, so the element's own
+    /// never runs (error MENU KEY), unless the element's `owner_attr` is the entry's `owner`.
+    reserved: []const ReservedKeys = &.{},
+    owner_attr: []const u8 = "",
+    /// `keys`: the element whose `keys` hears a key before this one does (macOS `shortcut`,
+    /// whose value is a `List(Mac.Shortcut)` literal): the same shortcut on both in one
+    /// template is the warning MENU KEY SHADOWED.
+    shadowed_by: []const u8 = "",
     doc: []const u8 = "",
 };
+
+/// A shortcut of a standard item of the host (`Typed.reserved`). `keys` is in the grammar of
+/// shortcut.zig. `declared`: the host has the item only while a template has an element
+/// whose `owner_attr` is `owner` (macOS Settings, `mod+comma`).
+pub const ReservedKeys = struct { keys: []const u8, owner: []const u8, declared: bool = false };
 
 /// How a shortcut of a `keys` attribute is written for the host. `canonical`: `mod+shift+k`.
 /// `apple_word`: the words of the macOS host, `shift+cmd+k`.
@@ -1190,6 +1207,8 @@ pub const blitz: Schema = blk: {
         if (eql(x.word(), "match")) continue;
         // No region formats in the Blitz host yet (`refused_subs` below).
         if (eql(x.word(), "region")) continue;
+        // JS runs on the web only (`refused_subs` below).
+        if (eql(x.word(), "listen")) continue;
         var k = x;
         // Only the router's port: the name is one of the words, which add no value.
         if (eql(x.word(), "port")) {
@@ -1224,6 +1243,7 @@ pub const blitz: Schema = blk: {
     s.refused_subs = html.refused_subs ++ &[_]RefusedSub{
         .{ .kind = "region", .doc = "the Blitz host does not report the user's region yet. `Region.current!` gives `Region.default` there." },
         .{ .kind = "match", .doc = "a media query of any text needs the CSS engine of a browser. Blitz reads the features of `<boink:media>`; keep a width in the model from `onsize` when the web has it." },
+        .{ .kind = "listen", .doc = "it runs JS effects, which only the web has." },
     };
     // No ResizeObserver and no IntersectionObserver in the Blitz host yet (web-apis 3.1.4).
     var events: [html.events.len][]const u8 = undefined;
@@ -1453,6 +1473,10 @@ pub fn resolve(comptime s: Schema) Schema {
             if (has(e.attrs, t.name)) break;
         } else @compileError("boink schema `" ++ s.name ++ "`: the typed attribute `" ++ t.name ++ "` is not an attribute");
         if (t.tag.len > 0 and r.element(t.tag) == null and r.closed) @compileError("boink schema `" ++ s.name ++ "`: the typed attribute `" ++ t.name ++ "` names `" ++ t.tag ++ "`, not an element");
+        if (t.check != .keys and (t.reserved.len > 0 or t.owner_attr.len > 0 or t.shadowed_by.len > 0)) @compileError("boink schema `" ++ s.name ++ "`: `reserved`, `owner_attr` and `shadowed_by` of `" ++ t.name ++ "` need `check = .keys`");
+        if (t.reserved.len > 0 and t.owner_attr.len == 0) @compileError("boink schema `" ++ s.name ++ "`: the `reserved` keys of `" ++ t.name ++ "` need an `owner_attr`");
+        if (t.owner_attr.len > 0 and r.closed and !r.isAttr(t.tag, t.owner_attr)) @compileError("boink schema `" ++ s.name ++ "`: the `owner_attr` `" ++ t.owner_attr ++ "` is not an attribute of `" ++ t.tag ++ "`");
+        if (t.shadowed_by.len > 0 and r.closed and !r.isAttr(t.shadowed_by, t.name)) @compileError("boink schema `" ++ s.name ++ "`: the `shadowed_by` element `" ++ t.shadowed_by ++ "` has no attribute `" ++ t.name ++ "`");
     }
     if (r.builder.rows) |rows| for ([_][]const u8{ rows.parent, rows.row, rows.group }) |t| if (t.len == 0) @compileError("boink schema `" ++ s.name ++ "`: a `rows` rule needs `parent`, `row` and `group`");
     for (r.elements, 0..) |e, i| {
@@ -1828,6 +1852,14 @@ test "schema: status, match, the media words and the observers per target (web-a
     try std.testing.expectEqualStrings("Input.Size", html.eventValue("size").?.value_type);
 }
 
+test "schema: notification is a macOS sub with a typed click; the other targets refuse it (design 0010 3.4)" {
+    const sub = macos.sub("notification").?;
+    try std.testing.expectEqualStrings("Notify.Response", sub.value_type);
+    try std.testing.expect(sub.arg == null and macos.refusedSub("notification") == null);
+    for ([_]*const Schema{ &html, &blitz, &dvui, &android, &ios }) |sc|
+        try std.testing.expect(sc.sub("notification") == null and sc.refusedSub("notification") != null);
+}
+
 test "schema: the animation directives (D3, E5, E8) are html's and dvui's, each with its engine; core has none" {
     const want = [_][3][]const u8{ .{ "transition", "Anim.transition", "data-boink-t" }, .{ "in", "Anim.intro", "data-boink-in" }, .{ "out", "Anim.outro", "data-boink-out" } };
     // The CSS engine (E5): the one line `.engine` of packages/html/boink.zon. The DVUI
@@ -1975,8 +2007,8 @@ test "schema: target selection from the platform line (D6)" {
     for ([_]*const Schema{ &dvui, &mobile, &android, &ios, &macos }) |t| try std.testing.expect(t.refusedDirective("play") == null and t.directive("play") != null);
     // RT5: the port stays, for the router's name only.
     try std.testing.expect(blitz.sub("port").?.check == .words and eql(blitz.sub("port").?.words[0].name, "boink.nav") and html.sub("port").?.check == .any);
-    // Blitz refuses `<boink:match>` (web-apis 3.1.4) and `<boink:region>`.
-    try std.testing.expectEqual(html.subs.len, blitz.subs.len + 2);
+    // Blitz refuses `<boink:match>` (web-apis 3.1.4), `<boink:listen>` and `<boink:region>`.
+    try std.testing.expectEqual(html.subs.len, blitz.subs.len + 3);
     try std.testing.expect(targets[0] == &html);
 }
 

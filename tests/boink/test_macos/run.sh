@@ -11,7 +11,8 @@
 # | bless   | --bless of a passing and a refused spec      | exit 0; NAME.verdict, NAME.macos.verdict              |
 # | golden  | again with those goldens, then a changed one | exit 0, then exit 1; the lines differ                 |
 # | web     | a web app under test                         | exit 1; it is not on the macOS platform               |
-# | native  | boink test (the native host) of the project  | exit 1; names --host=macos                            |
+# | native  | boink test --host=native of the project      | exit 1; names --host=macos                            |
+# | default | plain `boink test` in a new macOS project    | exit 0; its spec runs on the macOS host (DECISIONS #31) |
 # Usage: run.sh <boink> <roc> <work dir> (from the repo root). Builds the test host with zig.
 set -u
 boink=$1 roc=$2 work=$3
@@ -118,11 +119,26 @@ else
 	bad "web: rc $rc"
 fi
 
-boink_test native --specs-only --spec=counter.scm
+boink_test native --host=native --specs-only --spec=counter.scm
 if [ $rc = 1 ] && has native "run --host=macos"; then
 	ok "native: a macOS app names --host=macos"
 else
 	show native
 	bad "native: rc $rc"
+fi
+
+# A new project of `boink new --platform=macos`: `boink test` with no option takes the macOS host.
+fresh=$work/fresh
+frel=$(python3 -I -c 'import os, sys; print(os.path.relpath(sys.argv[1], sys.argv[2]))' "$root" "$fresh")
+printf '{"files": [{"name": "roc-boink-macos", "url": "%s"}, {"name": "roc-boink-core", "url": "%s"}, {"name": "roc-boink-appkit", "url": "%s"}]}\n' \
+	"$frel/platforms/macos/main.roc" "$frel/packages/core/main.roc" "$frel/packages/macos/main.roc" >"$work/fresh.json"
+"$boink" new "$fresh" --platform=macos --urls="$work/fresh.json" >"$work/new.out" 2>&1 || { cat "$work/new.out"; bad "boink new --platform=macos"; }
+(cd "$fresh" && timeout 590 "$boink" test --roc="$roc") >"$work/default.out" 2>&1
+rc=$?
+if [ $rc = 0 ] && has default "specs (macos): counter.scm  passed" && has default "specs (macos): 1 of 1 passed"; then
+	ok "default: plain boink test of a new macOS project passes on the macOS host"
+else
+	show default
+	bad "default: rc $rc"
 fi
 exit $fail

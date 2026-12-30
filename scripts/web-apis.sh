@@ -2,8 +2,8 @@
 # The browser and device APIs of the web platform in headless Chromium: builds examples/web_apis
 # with boink and runs tests/e2e/web_apis.mjs on it.
 # Usage: scripts/web-apis.sh [CASE]  (default: all cases; BOINK=<boink>, ROC=<roc>)
-# The case `ports-check` is in this script: it runs boink only. The case `warn` also needs a
-# release build.
+# The cases `ports-check` and `js-check` are in this script: they run boink only. The case `warn`
+# also needs a release build.
 # It needs the web host and boink (zig build host boink plugin-host).
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -27,7 +27,7 @@ must_build() {
 }
 # A copy of the app, at the depth of examples/web_apis, so the paths of its header hold.
 copy_app() { # the directory
-	rm -rf "$1" && mkdir -p "$1" && cp examples/web_apis/{app.roc,Page.boink,ports.js} "$1/"
+	rm -rf "$1" && mkdir -p "$1" && cp examples/web_apis/{app.roc,Page.boink,ports.js,Fx.roc,Fx.js} "$1/"
 }
 
 # A port that the app sends and ports.js does not export stops the build.
@@ -43,10 +43,27 @@ ports_check() {
 	return 1
 }
 
+# An effect that Fx.js does not export stops the build.
+js_check() {
+	copy_app .tmp/web-apis-js
+	sed -i 's/^export const bump/export const renamed/' .tmp/web-apis-js/Fx.js
+	if ! build .tmp/web-apis-js/app.roc && grep -q 'JS EFFECT EXPORT' .tmp/web-apis-build.log; then
+		echo "PASS js-check: a missing export is JS EFFECT EXPORT"
+		return 0
+	fi
+	echo "FAIL js-check: the build did not stop with JS EFFECT EXPORT" >&2
+	cat .tmp/web-apis-build.log >&2
+	return 1
+}
+
 failed=0
 if [ "$case" = ports-check ] || [ "$case" = all ]; then
 	ports_check || failed=1
 	[ "$case" = ports-check ] && exit "$failed"
+fi
+if [ "$case" = js-check ] || [ "$case" = all ]; then
+	js_check || failed=1
+	[ "$case" = js-check ] && exit "$failed"
 fi
 release=
 if [ "$case" = warn ] || [ "$case" = all ]; then

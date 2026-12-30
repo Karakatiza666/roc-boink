@@ -113,7 +113,7 @@ fn subOf(sc: *const Schema, src: []const u8, el: *const parse.Element) ?*const s
 /// web-apis 3.7), else null.
 fn readingSub(sc: *const Schema, src: []const u8, el: *const parse.Element) ?*const schemam.Sub {
     const x = subOf(sc, src, el) orelse return null;
-    return if (x.read.len > 0) x else null;
+    return if (x.read.len > 0 and !x.stream) x else null;
 }
 
 /// The value that a handler of a custom element reads in place of the event text: `checked` of
@@ -128,7 +128,7 @@ fn selectorOf(sc: *const Schema, src: []const u8, el: *const parse.Element, at: 
 /// `selectorOf` of the handler attribute `attr` (`onsl-change|checked|stop`, `on|data.text`) on
 /// the tag `tag`, for the language server.
 pub fn selectorIn(sc: *const Schema, tag: []const u8, attr: []const u8) ?[]const u8 {
-    const reads = std.mem.startsWith(u8, tag, "boink:") and if (sc.sub(tag["boink:".len..])) |x| x.read.len > 0 else false;
+    const reads = std.mem.startsWith(u8, tag, "boink:") and if (sc.sub(tag["boink:".len..])) |x| x.read.len > 0 and !x.stream else false;
     if (!reads and (sc.custom_elements == null or !schemam.isCustomTag(tag))) return null;
     if (!std.mem.startsWith(u8, attr, "on")) return null;
     var words = std.mem.splitScalar(u8, attr, '|');
@@ -918,6 +918,182 @@ fn keysText(a: Allocator, form: schemam.KeysForm, x: shortcutm.Shortcut) Allocat
     return switch (form) {
         .canonical => try x.canonical(a),
         .apple_word => try x.appleWord(a),
+    };
+}
+
+/// MS-M2: the `keys` attributes with `reserved` shortcuts (schema `Typed.reserved`). Each one
+/// that a standard item of the host has first is the error MENU KEY, unless its `owner_attr`
+/// names that item; a `declared` one only while the template has an element with that owner.
+/// The same shortcut on the `shadowed_by` element of the template is the warning MENU KEY
+/// SHADOWED. All errors are reported, then the compile stops.
+fn checkReservedKeys(sc: *const Schema, a: Allocator, src: []const u8, nodes: []const parse.Node, diag: *Diag) E!void {
+    var keyed = false;
+    for (sc.typed) |t| keyed = keyed or t.reserved.len > 0 or t.shadowed_by.len > 0;
+    if (!keyed) return;
+    var els: std.ArrayList(*const parse.Element) = .empty;
+    try elementsIn(a, nodes, &els);
+    const before = diag.errors;
+    for (els.items) |el| for (el.attrs) |at| {
+        const tag = el.tag.text(src);
+        if (at.form != .plain) continue;
+        const t = sc.typedOf(tag, at.name.text(src)) orelse continue;
+        if (t.check != .keys) continue;
+        // `checkKeys` refused each value that is not one shortcut in static text.
+        const text = switch (at.value) {
+            .text => |x| try decode(a, x.text(src)),
+            else => continue,
+        };
+        const word = (try keysText(a, t.keys_form, shortcutm.parse(text).ok)).?;
+        if (try reservedOwner(a, src, els.items, el, t, word)) |owner| {
+            const hint = if (sc.typedOf(tag, t.owner_attr)) |o| (if (has(o.words, owner)) try std.fmt.allocPrint(a, ", or make it that item with `{s}=\"{s}\"`", .{ t.owner_attr, owner }) else "") else "";
+            switch (diag.report(at.name.start, "MENU KEY", "`{s}=\"{s}\"` of `<{s}>`: the standard item `{s}` has this shortcut first, so this one would never run. Pick other keys{s}.", .{ at.name.text(src), text, tag, owner, hint })) {
+                error.Reported => {},
+                else => |e| return e,
+            }
+            continue;
+        }
+        if (t.shadowed_by.len == 0) continue;
+        for (els.items) |other| {
+            if (!std.mem.eql(u8, other.tag.text(src), t.shadowed_by)) continue;
+            const words = try shadowWords(a, src, other, t.name) orelse continue;
+            if (!has(words, word)) continue;
+            try diag.warn(at.name.start, "MENU KEY SHADOWED", "`{s}=\"{s}\"` of `<{s}>`: a `<{s}>` of this template has the same shortcut, and it hears the key first. The key runs the `<{s}>`; this item runs only when it is chosen in its menu.", .{ at.name.text(src), text, tag, t.shadowed_by, t.shadowed_by });
+            break;
+        }
+    };
+    if (diag.errors > before) return error.Reported;
+}
+
+/// The `owner` of the reserved shortcut `word` that `el` may not take; null: it may.
+fn reservedOwner(a: Allocator, src: []const u8, els: []const *const parse.Element, el: *const parse.Element, t: *const schemam.Typed, word: []const u8) E!?[]const u8 {
+    for (t.reserved) |r| {
+        const standard_word = (try keysText(a, t.keys_form, shortcutm.parse(r.keys).ok)) orelse continue;
+        if (!std.mem.eql(u8, standard_word, word)) continue;
+        const own = try ownerWord(a, src, el, t.owner_attr) orelse continue; // boink cannot tell
+        if (std.mem.eql(u8, own, r.owner)) return null;
+        if (r.declared) {
+            const declared = for (els) |x| {
+                if (std.mem.eql(u8, x.tag.text(src), el.tag.text(src)) and std.mem.eql(u8, try ownerWord(a, src, x, t.owner_attr) orelse "", r.owner)) break true;
+            } else false;
+            if (!declared) return null;
+        }
+        return r.owner;
+    }
+    return null;
+}
+
+/// The word of the plain attribute `name` of `el`: its static text, or the wire word of a
+/// tag in braces (`{HideOthers}` is `hide-others`); "" when it has none, null when boink
+/// cannot tell (another expression).
+fn ownerWord(a: Allocator, src: []const u8, el: *const parse.Element, name: []const u8) Allocator.Error!?[]const u8 {
+    for (el.attrs) |at| if (at.form == .plain and std.mem.eql(u8, at.name.text(src), name)) return switch (at.value) {
+        .none => "",
+        .text => |x| std.mem.trim(u8, x.text(src), " \t\r\n"),
+        .expr => |e| try macKeyWord(a, std.mem.trim(u8, e.span.text(src), " \t\r\n")),
+        .mixed => null,
+    };
+    return "";
+}
+
+/// The macOS words of a `keys={[Cmd(N), With([Control, Option], K)]}` literal of the element
+/// `el` (`Mac.keys_word`); null when the value is not such a literal.
+fn shadowWords(a: Allocator, src: []const u8, el: *const parse.Element, name: []const u8) E!?[]const []const u8 {
+    for (el.attrs) |at| {
+        if (at.form != .plain or !std.mem.eql(u8, at.name.text(src), name)) continue;
+        const e = switch (at.value) {
+            .expr => |e| e,
+            else => return null,
+        };
+        return macShortcutWords(a, e.span.text(src));
+    }
+    return null;
+}
+
+/// `Mac.keys_word` of a list literal of `Mac.Shortcut` (`[Cmd(N), CmdShift(Z), Plain(Escape),
+/// With([Control, Option], PageDown)]`), each as `Mac.shortcut_word` writes it. Null: the text
+/// is not such a literal.
+fn macShortcutWords(a: Allocator, text: []const u8) Allocator.Error!?[]const []const u8 {
+    var rest = std.mem.trim(u8, text, " \t\r\n");
+    if (rest.len < 2 or rest[0] != '[' or rest[rest.len - 1] != ']') return null;
+    rest = rest[1 .. rest.len - 1];
+    var out: std.ArrayList([]const u8) = .empty;
+    while (true) {
+        rest = std.mem.trimStart(u8, rest, " \t\r\n,");
+        if (rest.len == 0) break;
+        const open = std.mem.indexOfScalar(u8, rest, '(') orelse return null;
+        const ctor = std.mem.trim(u8, rest[0..open], " \t\r\n");
+        // The arguments end at the `)` that closes `(`; a `With` list has its own brackets.
+        var depth: usize = 0;
+        const close = for (rest[open..], open..) |c, k| {
+            if (c == '(' or c == '[') depth += 1;
+            if (c == ')' or c == ']') depth -= 1;
+            if (depth == 0) break k;
+        } else return null;
+        const args = rest[open + 1 .. close];
+        rest = rest[close + 1 ..];
+        var ctrl = false;
+        var option = false;
+        var shift = false;
+        var cmd = false;
+        var key_name: []const u8 = std.mem.trim(u8, args, " \t\r\n");
+        if (std.mem.eql(u8, ctor, "Cmd")) {
+            cmd = true;
+        } else if (std.mem.eql(u8, ctor, "CmdShift")) {
+            cmd = true;
+            shift = true;
+        } else if (std.mem.eql(u8, ctor, "With")) {
+            const end = std.mem.indexOfScalar(u8, args, ']') orelse return null;
+            const start = std.mem.indexOfScalar(u8, args, '[') orelse return null;
+            var mods = std.mem.tokenizeAny(u8, args[start + 1 .. end], " \t\r\n,");
+            while (mods.next()) |m| {
+                if (std.mem.eql(u8, m, "Control")) ctrl = true else if (std.mem.eql(u8, m, "Option")) option = true else if (std.mem.eql(u8, m, "Shift")) shift = true else if (std.mem.eql(u8, m, "Command")) cmd = true else return null;
+            }
+            key_name = std.mem.trim(u8, args[end + 1 ..], " \t\r\n,");
+        } else if (!std.mem.eql(u8, ctor, "Plain")) return null;
+        const key = try macKeyWord(a, key_name) orelse return null;
+        try out.append(a, try std.fmt.allocPrint(a, "{s}{s}{s}{s}{s}", .{ if (ctrl) "ctrl+" else "", if (option) "option+" else "", if (shift) "shift+" else "", if (cmd) "cmd+" else "", key }));
+    }
+    return out.items;
+}
+
+/// `Mac.key_word` of a `Mac.Key` tag: `N` is `n`, `Digit1` is `1`, `F5` is `f5`, `PageDown` is
+/// `page-down`. Null: no tag name.
+fn macKeyWord(a: Allocator, tag: []const u8) Allocator.Error!?[]const u8 {
+    if (tag.len == 0 or !std.ascii.isUpper(tag[0])) return null;
+    for (tag) |c| if (!std.ascii.isAlphanumeric(c)) return null;
+    if (std.mem.startsWith(u8, tag, "Digit") and tag.len == 6) return tag[5..];
+    var out: std.ArrayList(u8) = .empty;
+    for (tag, 0..) |c, k| {
+        if (std.ascii.isUpper(c) and k > 0) try out.append(a, '-');
+        try out.append(a, std.ascii.toLower(c));
+    }
+    return out.items;
+}
+
+/// Every element of `nodes`, at any depth, through blocks and snippets.
+fn elementsIn(a: Allocator, nodes: []const parse.Node, out: *std.ArrayList(*const parse.Element)) Allocator.Error!void {
+    for (nodes) |*n| switch (n.*) {
+        .element => |*el| {
+            try out.append(a, el);
+            try elementsIn(a, el.kids, out);
+        },
+        .if_ => |x| {
+            for (x.arms) |arm| try elementsIn(a, arm.body, out);
+            if (x.else_) |e| try elementsIn(a, e, out);
+        },
+        .each => |x| {
+            try elementsIn(a, x.body, out);
+            if (x.else_) |e| try elementsIn(a, e, out);
+        },
+        .key => |x| try elementsIn(a, x.body, out),
+        .match_ => |x| for (x.cases) |cs| try elementsIn(a, cs.body, out),
+        .snippet => |x| try elementsIn(a, x.body, out),
+        .await_ => |x| {
+            try elementsIn(a, x.pending, out);
+            if (x.then_) |pt| try elementsIn(a, pt.body, out);
+            if (x.catch_) |pt| try elementsIn(a, pt.body, out);
+        },
+        .text, .expr, .const_, .render => {},
     };
 }
 
@@ -1753,7 +1929,11 @@ const syn_ctx = "boink_c";
 /// an attribute's handler (`pre`: a field's touch merged into its own `onblur`), or, with no
 /// attribute, the act's own body (`body`) with its place, its word for `boink explain` and
 /// whether it has the `Ctx` (`ctx`, named `syn_ctx`).
-const Syn = struct { pre: ?Body = null, body: ?Body = null, pos: u32 = 0, what: []const u8 = "", ctx: bool = false };
+const Syn = struct { pre: ?Body = null, body: ?Body = null, pos: u32 = 0, what: []const u8 = "", ctx: bool = false, listen: ?Listen = null };
+
+/// The parts of a `<boink:listen>` beside its `on` handler: the decode of the event (the
+/// schema's `read`, with `to` in it) and the `onfail` and `onend` handlers.
+const Listen = struct { read: Buf, fail: ?*const parse.Attr, end: ?*const parse.Attr };
 /// Names that the generated code had before GN1 (the model `m`, ...; in a component `scope` and
 /// `props`): read with no binding, one of them is the error RESERVED NAME, which names the right
 /// form. Any other name read with no binding is the error NOT IN SCOPE (UB1).
@@ -9279,6 +9459,7 @@ pub const Gen = struct {
         if (sub.persist) return g.lowerPersist(el, tag);
         if (sub.key_names.len > 0) return g.lowerKey(el, tag, sub);
         if (sub.task) return g.lowerEffect(el, tag, sub);
+        if (sub.stream) return g.lowerListen(el, tag, sub);
         for (el.kids) |k| if (k != .text or !isWs(k.text.text(g.src)))
             return g.fail(el.open, "SUBSCRIPTION", "`<{s}>` has no children: write `<{s} ... />`.", .{ tag, tag });
         var on: ?*const parse.Attr = null;
@@ -9334,6 +9515,99 @@ pub const Gen = struct {
         const event = if (sub.event == .arg) arg.? else kind;
         const h = try g.handler(at, el, event, sub.value, null, .{});
         return .{ .sub = .{ .kind = kind, .arg = try g.strLit(arg orelse ""), .on = h, .key = null } };
+    }
+
+    /// `<boink:listen to={events} args={a} on={|v| ...} />`, with `onfail` and `onend`: a `js`
+    /// subscription keyed by `Js.Events.sub_arg(to, args)`, so that other arguments start the
+    /// stream again. The three handlers are one act, a `match` on `Js.Events.read_event`.
+    fn lowerListen(g: *Gen, el: *const parse.Element, tag: []const u8, sub: *const schemam.Sub) E!VNode {
+        for (el.kids) |k| if (k != .text or !isWs(k.text.text(g.src)))
+            return g.fail(el.open, "SUBSCRIPTION", "`<{s}>` has no children: write `<{s} ... />`.", .{ tag, tag });
+        var to: ?parse.Expr = null;
+        var args: ?parse.Expr = null;
+        var on: ?*const parse.Attr = null;
+        var onfail: ?*const parse.Attr = null;
+        var onend: ?*const parse.Attr = null;
+        for (el.attrs) |*at| {
+            const name = at.name.text(g.src);
+            const kind = g.attrKind(at.*);
+            const event = if (kind == .on) at.arg.text(g.src) else "";
+            if (kind == .on and event.len == 0) {
+                on = at;
+            } else if (std.mem.eql(u8, event, "fail")) {
+                onfail = at;
+            } else if (std.mem.eql(u8, event, "end")) {
+                onend = at;
+            } else if (kind == .plain and (std.mem.eql(u8, name, "to") or std.mem.eql(u8, name, "args"))) {
+                const e = switch (at.value) {
+                    .expr => |e| e,
+                    else => return g.fail(at.name.start, "SUBSCRIPTION", "`{s}` of `<{s}>` is a value in braces: `{s}={{...}}`.", .{ name, tag, name }),
+                };
+                if (name[0] == 't') to = e else args = e;
+            } else return g.fail(at.name.start, "SUBSCRIPTION", "`{s}` on `<{s}>`: it takes `to={{events}}`, `args={{value}}`, `on={{|v| ...}}`, `onfail={{|err| ...}}` and `onend={{|_| ...}}`.", .{ name, tag });
+        }
+        const te = to orelse return g.fail(el.open, "SUBSCRIPTION", "`<{s}>` needs `to={{events}}`: a `Js.Events` endpoint, such as `to={{Maps.moves}}`.", .{tag});
+        const at = on orelse return g.fail(el.open, "SUBSCRIPTION", "`<{s}>` needs a handler: `on={{|v| ...}}`.", .{tag});
+        for ([_]?*const parse.Attr{ on, onfail, onend }) |x| if (x) |h| try g.checkHandlerValue(h, el);
+        // The act reads `to` again for each event: it cannot be a value of the template.
+        const tc = g.exprCode(te);
+        for (try g.uses(tc)) |u| if (g.resolve(u.name)) |k| if (k != .module_item)
+            return g.fail(u.start, "SUBSCRIPTION", "`to` of `<{s}>` is a `Js.Events` endpoint of a module: it cannot read `{s}`. Put what changes in `args`.", .{ tag, u.name });
+        const none: Piece = .{ .key = "args", .text = "{}" };
+        const key_code = try g.spliceCode("Js.Events.sub_arg({to}, {args})", &.{
+            .{ .key = "to", .code = tc },
+            if (args) |a| .{ .key = "args", .code = g.exprCode(a) } else none,
+        });
+        try g.addImport(sub.read_import);
+        const kh = try g.textHole(te.span.start, "<boink:listen>", &.{key_code}, try g.codeBuf(key_code));
+        const stream = try g.constText(tc, try g.bindings(&.{tc}, null), "boink_m");
+        const read = try g.spliceBuf(sub.read, &.{ .{ .key = "to", .text = stream.text.items }, .{ .key = "ev", .text = "boink_ev" } });
+        const h = try g.handler(at, el, sub.kind, js_value, null, .{ .listen = .{ .read = read, .fail = onfail, .end = onend } });
+        return .{ .sub = .{ .kind = sub.kind, .arg = "\"\"", .on = h, .key = kh } };
+    }
+
+    /// The act of `<boink:listen>`: a `match` on the decoded event (`listen.read`), with the body of
+    /// `on` for a value, of `onend` for the end and of `onfail` for a failure. With no `onfail`
+    /// the console says why the stream failed. `before`: the scope length without the
+    /// parameters of the handlers.
+    fn listenAct(g: *Gen, listen: Listen, on: *const parse.Attr, el: *const parse.Element, bodies: [3]?Body, before: usize, with: bool) E!Block {
+        var arms: [3]?Block = @splat(null);
+        var named: [3]bool = @splat(false);
+        for ([_]?*const parse.Attr{ on, listen.end, listen.fail }, bodies, 0..) |at, body, k| {
+            const x = at orelse continue;
+            g.scope.shrinkRetainingCapacity(before);
+            try g.pushParam(x, js_value, false);
+            arms[k] = try g.renderBody(&body.?, null, false, with);
+            named[k] = g.cur_params.items.len > 0;
+        }
+        g.uses_ev[@backingInt(g.table)] = true;
+        var out: Block = .{};
+        try out.result.s(g.a, "match ");
+        try out.result.buf(g.a, listen.read);
+        try out.result.s(g.a, " {\n");
+
+        var value: Buf = .{};
+        try value.f(g.a, "Value({s}) => ", .{if (named[0]) js_value else "_"});
+        try value.buf(g.a, try g.asExpr(arms[0].?));
+        try g.indented(&out.result, value);
+
+        var ended: Buf = .{};
+        try ended.f(g.a, "Stopped(Ok({s})) => ", .{if (named[1]) js_value else "_"});
+        if (arms[1]) |b| try ended.buf(g.a, try g.asExpr(b)) else try ended.s(g.a, "boink_m");
+        try g.indented(&out.result, ended);
+
+        var failed: Buf = .{};
+        var fail_blk: Block = arms[2] orelse .{ .result = try Buf.of(g.a, "boink_m") };
+        if (arms[2] == null) {
+            const where = try g.strLit(try g.print("{s}: <boink:listen>: ", .{try g.lineStr(el.open)}));
+            try fail_blk.lines.append(g.a, try Buf.of(g.a, try g.print("Ctx.log!(boink_ctx, Str.concat({s}, Js.message({s})))", .{ where, js_value })));
+        }
+        // The default arm logs the error, so it reads it.
+        try failed.f(g.a, "Stopped(Err({s})) => ", .{if (arms[2] == null or named[2]) js_value else "_"});
+        try failed.buf(g.a, try g.asExpr(fail_blk));
+        try g.indented(&out.result, failed);
+        try out.result.s(g.a, "}");
+        return out;
     }
 
     /// A media query (`<boink:match query>`): not empty, and each `(` has its `)` after it.
@@ -10026,10 +10300,13 @@ pub const Gen = struct {
             return g.print("Switch(2, {s}, |_| Sub(\"{s}\", {s}, {s}))", .{ try g.tRef(x.key.?), x.kind, x.arg, h });
         }
         if (x.key) |kh| {
-            // `"name ${boink_key}"`: the literal of the name, then the key.
-            const name_lit = x.arg[0 .. x.arg.len - 1];
             const kn = try g.keyName();
-            const sub = try g.print("Sub(\"{s}\", {s} ${{{s}}}\", {s})", .{ x.kind, name_lit, kn, h });
+            // `js` (`<boink:listen>`): the key is the argument. Else `"name ${boink_key}"`:
+            // the literal of the name, then the key.
+            const sub = if (std.mem.eql(u8, x.kind, "js"))
+                try g.print("Sub(\"js\", {s}, {s})", .{ kn, h })
+            else
+                try g.print("Sub(\"{s}\", {s} ${{{s}}}\", {s})", .{ x.kind, x.arg[0 .. x.arg.len - 1], kn, h });
             // The view lowering: the task is the root of the branch; its write set is a
             // scope around it (a subscription op has no labels of its own).
             const ws: ?[]const u8 = if (g.viewLabels() and !g.component) try g.scopeLit(x.on.deps) else null;
@@ -14298,7 +14575,17 @@ pub const Gen = struct {
         // A value of a custom element that may not be of the type: the act runs with `boink_js`.
         const sends = if (at_) |at| (if (isBindsAct(g.src, el, at.*)) el.sends else null) else null;
         const read: []const u8 = if (sends != null) "" else if (at_) |at| try g.readExpr(at, el) else "";
-        const logs = read.len > 0 or sends != null;
+        const logs = read.len > 0 or sends != null or (if (syn.listen) |l| l.fail == null else false);
+        // `<boink:listen>`: the bodies of `onfail` and `onend`, each with its own parameters.
+        var fail_body: ?Body = null;
+        var end_body: ?Body = null;
+        if (syn.listen) |l| {
+            for ([_]?*const parse.Attr{ l.fail, l.end }, [_]*?Body{ &fail_body, &end_body }) |x, out| if (x) |h| {
+                try g.pushParam(h, js_value, false);
+                out.* = try g.handlerBody(h, el);
+                g.scope.shrinkRetainingCapacity(before);
+            };
+        }
         if (pre) |pa| try g.pushParam(pa, "", false);
         // A subscription's path read (`on|data.text`) has a `value` (the event text) and a `read`: the read wins.
         if (at_) |at| try g.pushParam(at, if (read.len > 0) js_value else value orelse if (typed) |t| t.value else "", false);
@@ -14309,21 +14596,12 @@ pub const Gen = struct {
         const pbody: ?Body = if (pre) |pa| try g.handlerBody(pa, el) else syn.pre;
         // What the analyses see: the bind's write first, then the handler's leaves and runs.
         var an = body;
-        if (pbody) |pb| {
-            const nl = pb.leaves.len;
-            const leaves = try g.a.alloc(Leaf, nl + body.leaves.len);
-            @memcpy(leaves[0..nl], pb.leaves);
-            for (body.leaves, 0..) |lf, k| {
-                leaves[nl + k] = lf;
-                leaves[nl + k].run += @intCast(pb.runs.len);
-            }
-            const runs = try g.a.alloc(BodyRun, pb.runs.len + body.runs.len);
-            @memcpy(runs[0..pb.runs.len], pb.runs);
-            for (body.runs, 0..) |r, k| runs[pb.runs.len + k] = .{ .first = r.first + @as(u32, @intCast(nl)), .len = r.len, .arm = r.arm };
-            an.leaves = leaves;
-            an.runs = runs;
-            an.flat = body.flat and pb.flat;
-        }
+        if (pbody) |pb| an = try g.joinBodies(pb, an);
+        var extra_needs_ctx = false;
+        if (syn.listen) |l| for ([_]?*const parse.Attr{ l.fail, l.end }, [_]?Body{ fail_body, end_body }) |x, maybe| if (maybe) |b| {
+            an = try g.joinBodies(an, b);
+            extra_needs_ctx = extra_needs_ctx or g.needsCtx(x.?, &b);
+        };
         g.infer_note = "";
         var deps = try g.writeSet(an.leaves);
         const inote = g.infer_note;
@@ -14339,6 +14617,13 @@ pub const Gen = struct {
         }
         // Its `ctx.at` tasks: their writers and the tokens of the writer list (X2).
         const ats = try g.atSites(&body);
+        if (syn.listen) |l| for ([_]?*const parse.Attr{ l.fail, l.end }, [_]?Body{ fail_body, end_body }) |x, maybe| if (maybe) |b| {
+            const here = g.scope.items.len;
+            defer g.scope.shrinkRetainingCapacity(here);
+            try g.pushParam(x.?, js_value, false);
+            if ((try g.atSites(&b)).sites.len > 0)
+                return g.fail(x.?.name.start, "PLACE", "`ctx.at` in `{s}` of `<boink:listen>`: start the task with `ctx.run!`, or in the `on` handler.", .{x.?.name.text(g.src)});
+        };
         g.cur_at = ats.sites;
         defer g.cur_at = &.{};
         // The lists it changes only by edits it reports (W5): their labels get `=`, and
@@ -14358,7 +14643,7 @@ pub const Gen = struct {
         // An act with the `Ctx` (an edit report, an effect, a `Ctx` parameter) is in the table
         // with the `Ctx`, and reports its arms itself. Any other act is pure, so `TestHost` runs
         // it: with arms it returns its mask too, and the op's act reports it (V2, 15.1).
-        const with = edits.len > 0 or (if (at_) |at| g.needsCtx(at, &body) else body.effect or syn.ctx) or logs;
+        const with = edits.len > 0 or (if (at_) |at| g.needsCtx(at, &body) else body.effect or syn.ctx) or logs or extra_needs_ctx;
         if (edits.len > 0 or logs or (arms != null and with)) g.uses_ctx = true;
         g.table = if (with) .acts_with else .acts;
         g.r_counter = 0;
@@ -14367,7 +14652,8 @@ pub const Gen = struct {
         g.act_guard = g.case_stack.items.len > 0;
         defer g.act_guard = false;
         const pair = arms != null and !with;
-        const act = if (g.act_guard) try g.guardAct(try g.renderBody(&body, if (pbody) |*pb| pb else null, arms != null, with), pair) else try g.renderBody(&body, if (pbody) |*pb| pb else null, arms != null, with);
+        const rendered = if (syn.listen) |l| try g.listenAct(l, at_.?, el, .{ body, end_body, fail_body }, before, with) else try g.renderBody(&body, if (pbody) |*pb| pb else null, arms != null, with);
+        const act = if (g.act_guard) try g.guardAct(rendered, pair) else rendered;
         const blk = if (read.len > 0) try g.readAct(act, read, at_.?, el) else if (sends) |x| try g.sendAct(act, x) else act;
         var mode: u8 = undefined;
         var what: []const u8 = undefined;
@@ -14431,6 +14717,7 @@ pub const Gen = struct {
         }
         try g.ex_handlers.append(g.a, .{ .pos = pos, .what = what, .deps = deps, .note = if (g.infer_off and !infer_off) "" else inote });
         if (at_ != null) try g.explainLeaves(&body, pos, arms != null);
+        for ([_]?Body{ fail_body, end_body }) |maybe| if (maybe) |b| try g.explainLeaves(&b, pos, false);
         if (pbody) |*pb| if (pre) |pa| try g.ex_handlers.append(g.a, .{ .pos = pa.value.expr.span.start, .what = try g.print("{s}:{s} ({s}), merged into the handler", .{ pa.prefix, pa.arg.text(g.src), event }), .deps = try g.writeSet(pb.leaves) });
         if (with) {
             try g.addImport("import core.Ctx");
@@ -14446,6 +14733,27 @@ pub const Gen = struct {
             g.acts_mask = true;
         }
         return .{ .event = ev, .mode = mode, .idx = idx, .with = false, .deps = deps, .drop_self = drop_self, .arms = arms orelse "", .prevent = prevent, .stop = stop, .capture = capture, .samples = samples, .lock = lock, .outside = outside };
+    }
+
+    /// The leaves and runs of `first` then `second`, for the analyses of one act (the other
+    /// fields are of `second`).
+    fn joinBodies(g: *Gen, first: Body, second: Body) !Body {
+        const nl = first.leaves.len;
+        const leaves = try g.a.alloc(Leaf, nl + second.leaves.len);
+        @memcpy(leaves[0..nl], first.leaves);
+        for (second.leaves, 0..) |lf, k| {
+            leaves[nl + k] = lf;
+            leaves[nl + k].run += @intCast(first.runs.len);
+        }
+        const runs = try g.a.alloc(BodyRun, first.runs.len + second.runs.len);
+        @memcpy(runs[0..first.runs.len], first.runs);
+        for (second.runs, 0..) |r, k| runs[first.runs.len + k] = .{ .first = r.first + @as(u32, @intCast(nl)), .len = r.len, .arm = r.arm };
+        var out = second;
+        out.leaves = leaves;
+        out.runs = runs;
+        out.flat = first.flat and second.flat;
+        out.effect = first.effect or second.effect;
+        return out;
     }
 
     /// `xs = xs.op(args)` with `xs` a model field and `op` an edit, or `xs = []`; null for
@@ -17768,7 +18076,7 @@ pub const Gen = struct {
     const BranchT = union(enum) {
         keyed: u32, // spec list id, for any key (`{#key}`)
         arms: []const u32, // spec list ids for keys "0", "1", ...
-        task: struct { name_lit: []const u8, act: u32, n: u64, title: bool = false, one: bool = false }, // `<boink:effect key>`, `<boink:title>`
+        task: struct { name_lit: []const u8, act: u32, n: u64, title: bool = false, one: bool = false, js_with: ?bool = null }, // `<boink:effect key>`, `<boink:title>`, `<boink:listen>` (`js_with`)
         rec: struct { body: u32, cap: u32 }, // SR2: a site, the cap for key ""
     };
 
@@ -18023,7 +18331,7 @@ pub const Gen = struct {
             },
             .sub => |x| if (x.key) |kh| {
                 g.op_cx = true;
-                try g.branch_tables.append(g.a, .{ .task = .{ .name_lit = x.arg, .act = x.on.idx, .n = g.subN(x.on), .title = std.mem.eql(u8, x.kind, "title"), .one = x.one } });
+                try g.branch_tables.append(g.a, .{ .task = .{ .name_lit = x.arg, .act = x.on.idx, .n = g.subN(x.on), .title = std.mem.eql(u8, x.kind, "title"), .one = x.one, .js_with = if (std.mem.eql(u8, x.kind, "js")) x.on.with else null } });
                 // The key hole's read set (X2): a write that misses it does not call it.
                 try out.append(g.a, try g.spec(6, @as(u64, if (x.one) 2 else 0) | try g.itMark(.text, kh), e, try g.holeSets(kh), kh, g.branch_tables.items.len - 1));
             } else {
@@ -18428,7 +18736,7 @@ pub const Gen = struct {
                     try o.ln(a, 2, line.items);
                 },
                 .rec => |x| try o.ln(a, 2, try g.print("{d} => if (boink_key == \"\") boink_spec_{d} else boink_spec_{d}", .{ k, x.cap, x.body })),
-                .task => |t| if (t.title) try o.ln(a, 2, try g.print("{d} => [{{ c: 8, n: 0, a: \"title\", b: boink_key, i: 0, j: 0 }}]", .{k})) else try o.ln(a, 2, try g.print("{d} => [{s}{{ c: 8, n: {d}, a: \"task\", b: \"{s}{s}\", i: {d}, j: 1 }}]", .{ k, if (labelled) table_spec ++ ", " else "", t.n, t.name_lit[1 .. t.name_lit.len - 1], if (t.one) "" else " ${boink_key}", t.act })),
+                .task => |t| if (t.title) try o.ln(a, 2, try g.print("{d} => [{{ c: 8, n: 0, a: \"title\", b: boink_key, i: 0, j: 0 }}]", .{k})) else if (t.js_with) |with| try o.ln(a, 2, try g.print("{d} => [{s}{{ c: 8, n: {d}, a: \"js\", b: boink_key, i: {d}, j: {d} }}]", .{ k, if (labelled) table_spec ++ ", " else "", t.n, t.act, @intFromBool(with) })) else try o.ln(a, 2, try g.print("{d} => [{s}{{ c: 8, n: {d}, a: \"task\", b: \"{s}{s}\", i: {d}, j: 1 }}]", .{ k, if (labelled) table_spec ++ ", " else "", t.n, t.name_lit[1 .. t.name_lit.len - 1], if (t.one) "" else " ${boink_key}", t.act })),
             };
             try o.ln(a, 2, "_ => []");
             try o.ln(a, 1, "}");
@@ -19512,7 +19820,7 @@ fn compileOnce(a: Allocator, src0: []const u8, opts: Options, diag: *Diag) E!Out
     const loaded = try lowerLoads(a, src0, &file, opts, diag);
     // Before the components of `.js` files, which get their attributes as one record.
     const named = if (opts.npm) |files| try pkgfilem.lower(.{ .a = a, .diag = diag, .src = loaded.src, .file = &file, .files = files, .schema = opts.schema }) else loaded.src;
-    const js: jsfilem.Out = if (opts.js) |files| try jsfilem.lower(.{ .a = a, .diag = diag, .src = named, .file = &file, .files = files, .schema = opts.schema }) else .{ .src = named };
+    const js: jsfilem.Out = if (opts.js) |files| try jsfilem.lower(.{ .a = a, .diag = diag, .src = named, .file = &file, .files = files, .schema = opts.schema, .module = opts.module }) else .{ .src = named };
     const src = js.src;
     try checkMods(opts.schema, a, src, file.nodes, .{}, diag);
     try checkHoleFree(opts.schema, a, src, file.nodes, diag);
@@ -19521,6 +19829,7 @@ fn compileOnce(a: Allocator, src0: []const u8, opts: Options, diag: *Diag) E!Out
     try checkRefusedAttrs(opts.schema, src, file.nodes, diag);
     try checkNesting(a, src, file, opts, diag);
     try checkValueEvents(opts.schema, a, src, file.nodes, diag);
+    try checkReservedKeys(opts.schema, a, src, file.nodes, diag);
     var g: Gen = .{ .a = a, .src = src, .user_src = src0, .user_scripts = user_scripts, .opts = opts, .diag = diag, .load_rows = loaded.rows };
     var infos: std.ArrayList(parse.ScriptInfo) = .empty;
     var private: ?usize = null;
@@ -19643,7 +19952,7 @@ fn compileOnce(a: Allocator, src0: []const u8, opts: Options, diag: *Diag) E!Out
     // 31), lowered as the children of the implicit root element.
     const top = if (roots.items.len > 1 and !g.component and opts.route == null) opts.schema.roots else null;
     if (roots.items.len == 0 or (roots.items.len > 1 and top == null)) return diag.report(if (roots.items.len > 1) nodeStart(roots.items[1].*) else 0, "ONE ROOT", "The markup must have one root element (version 1).", .{});
-    if (top) |x| try checkTopLevel(x, src, roots.items, diag);
+    if (top) |x| try checkTopLevel(opts.schema, x, src, roots.items, diag);
     const root_nodes = try a.alloc(parse.Node, roots.items.len);
     for (roots.items, root_nodes) |r, *n| n.* = r.*;
     g.tree = file.nodes;
@@ -19711,8 +20020,17 @@ fn compileOnce(a: Allocator, src0: []const u8, opts: Options, diag: *Diag) E!Out
 
 /// The several root nodes of an app template: each element among them, seen through blocks,
 /// is a top-level element of `x` or a `<boink:...>` node; else the error ONE ROOT at it.
-fn checkTopLevel(x: schemam.Roots, src: []const u8, nodes: []const *const parse.Node, diag: *Diag) E!void {
-    for (nodes) |n| try topLevelIn(x, src, n, diag);
+fn checkTopLevel(sc: *const Schema, x: schemam.Roots, src: []const u8, nodes: []const *const parse.Node, diag: *Diag) E!void {
+    // The message offers the top-level elements that take any child (a window), not those
+    // with a `kids` rule (a menu bar holds only menus).
+    var holders: std.ArrayList([]const u8) = .empty;
+    for (x.tags) |t| {
+        const limited = for (sc.nest) |r| {
+            if (std.mem.eql(u8, r.tag, t) and r.kids != null) break true;
+        } else false;
+        if (!limited) try holders.append(diag.gpa, t);
+    }
+    for (nodes) |n| try topLevelIn(x, holders.items, src, n, diag);
 }
 
 /// `` `<a>` ``, `` `<a>` or `<b>` ``, `` `<a>`, `<b>` or `<c>` ``.
@@ -19722,29 +20040,29 @@ fn tagChoice(a: Allocator, tags: []const []const u8) E![]const u8 {
     return o.items;
 }
 
-fn topLevelIn(x: schemam.Roots, src: []const u8, n: *const parse.Node, diag: *Diag) E!void {
+fn topLevelIn(x: schemam.Roots, holders: []const []const u8, src: []const u8, n: *const parse.Node, diag: *Diag) E!void {
     switch (n.*) {
         .element => |el| {
             const tag = el.tag.text(src);
             if (std.mem.startsWith(u8, tag, "boink:") or inList(x.tags, tag)) return;
-            return diag.report(el.tag.start, "ONE ROOT", "The markup has several root nodes, and `<{s}>` is one of them. {s} Put it in {s}, or put all the nodes in one element.", .{ tag, x.doc, try tagChoice(diag.gpa, x.tags) });
+            return diag.report(el.tag.start, "ONE ROOT", "The markup has several root nodes, and `<{s}>` is one of them. {s} Put it in {s}, or put all the nodes in one element.", .{ tag, x.doc, try tagChoice(diag.gpa, holders) });
         },
         .text => |t| if (!Gen.isWs(t.text(src))) return diag.report(t.start + @as(u32, @intCast(t.text(src).len - std.mem.trimStart(u8, t.text(src), " \t\r\n").len)), "ONE ROOT", "The markup has several root nodes, and text is one of them. {s}", .{x.doc}),
         .expr => |e| return diag.report(e.span.start, "ONE ROOT", "The markup has several root nodes, and a text hole is one of them. {s}", .{x.doc}),
         .if_ => |b| {
-            for (b.arms) |arm| for (arm.body) |*k| try topLevelIn(x, src, k, diag);
-            if (b.else_) |e| for (e) |*k| try topLevelIn(x, src, k, diag);
+            for (b.arms) |arm| for (arm.body) |*k| try topLevelIn(x, holders, src, k, diag);
+            if (b.else_) |e| for (e) |*k| try topLevelIn(x, holders, src, k, diag);
         },
         .each => |b| {
-            for (b.body) |*k| try topLevelIn(x, src, k, diag);
-            if (b.else_) |e| for (e) |*k| try topLevelIn(x, src, k, diag);
+            for (b.body) |*k| try topLevelIn(x, holders, src, k, diag);
+            if (b.else_) |e| for (e) |*k| try topLevelIn(x, holders, src, k, diag);
         },
-        .key => |b| for (b.body) |*k| try topLevelIn(x, src, k, diag),
-        .match_ => |b| for (b.cases) |cs| for (cs.body) |*k| try topLevelIn(x, src, k, diag),
+        .key => |b| for (b.body) |*k| try topLevelIn(x, holders, src, k, diag),
+        .match_ => |b| for (b.cases) |cs| for (cs.body) |*k| try topLevelIn(x, holders, src, k, diag),
         .await_ => |b| {
-            for (b.pending) |*k| try topLevelIn(x, src, k, diag);
-            if (b.then_) |pt| for (pt.body) |*k| try topLevelIn(x, src, k, diag);
-            if (b.catch_) |pt| for (pt.body) |*k| try topLevelIn(x, src, k, diag);
+            for (b.pending) |*k| try topLevelIn(x, holders, src, k, diag);
+            if (b.then_) |pt| for (pt.body) |*k| try topLevelIn(x, holders, src, k, diag);
+            if (b.catch_) |pt| for (pt.body) |*k| try topLevelIn(x, holders, src, k, diag);
         },
         .snippet, .const_ => {},
         .render => return diag.report(nodeStart(n.*), "ONE ROOT", "The markup has several root nodes, and a `{{@render}}` is one of them. {s}", .{x.doc}),
@@ -22365,6 +22683,13 @@ fn expectLowers(a: Allocator, sc: *const Schema, head: []const u8, body: []const
     };
 }
 
+/// Test helper: the generated module of `head` and `body` on `sc`.
+fn loweredRoc(a: Allocator, sc: *const Schema, head: []const u8, body: []const u8) ![]const u8 {
+    const src = try std.mem.concat(a, u8, &.{ head, body });
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+    return (try compile(a, src, .{ .file = "M.boink", .module = "M", .schema = sc }, &d)).roc;
+}
+
 /// Test helper of the web-apis forms: `body` on `sc` is the error `title` whose text starts with `text`.
 fn expectRefused(a: Allocator, sc: *const Schema, head: []const u8, body: []const u8, title: []const u8, text: []const u8) !void {
     const src = try std.mem.concat(a, u8, &.{ head, body });
@@ -22473,6 +22798,72 @@ test "window path reads (web-apis 3.7): on|data.text lowers to EVENT|PATH with J
     try expectRefused(a, &schemam.html, h, "<main><boink:window event=\"message\" on|data|origin={|x| s = x} /></main>", "MODIFIER", "`on|data|origin`: a handler reads one value, `|data` or `|origin`.");
     try expectRefused(a, &schemam.blitz, h, "<main><boink:window event=\"message\" on|data.text={|x| s = x} /></main>", "MODIFIER", "`on|data.text`: `|data.text` reads a part of the event, and the blitz target cannot: Blitz runs no JavaScript");
     try expectRefused(a, &schemam.dvui, h, "<window><boink:window event=\"files\" on|data={|x| s = x} /></window>", "MODIFIER", "`on|data`: `|data` reads a part of the event, and the dvui target gives the handler of `<boink:window>` the event text only.");
+}
+
+const listen_head = "<script lang=\"roc\">\nimport Maps\nModel : { map : U64, zoom : F64, why : Str, done : Bool }\n</script>\n";
+
+test "boink:listen: a js sub keyed by sub_arg of to and args; the handlers are one match on read_event" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const h = listen_head;
+    // With `args` and only `on`: no handler for a failure, so the console says it.
+    try expectLowers(a, &schemam.html, h, "<main><boink:listen to={Maps.moves} args={{ key: map }} on={|v| zoom = v.zoom} /></main>", &.{
+        "Js.Events.sub_arg(Maps.moves, { key: map })", "a: \"js\", b: boink_key, i: 0, j: 1",                                                    "match Js.Events.read_event(Maps.moves, boink_ev) {",
+        "Value(boink_js) => ",                         "v = boink_js",                                                                           "Stopped(Ok(_)) => boink_m",
+        "Stopped(Err(boink_js)) => ",                  "Ctx.log!(boink_ctx, Str.concat(\"M.boink:5: <boink:listen>: \", Js.message(boink_js)))", "\nimport core.Js",
+    });
+    // Without `args` it is `{}`; `onfail` and `onend` are arms of the same match, each with its
+    // own parameter. A handler with no `Ctx` makes a pure act.
+    try expectLowers(a, &schemam.html, h, "<main><boink:listen to={Maps.moves} on={|_| zoom = 1} onfail={|err| why = Str.inspect(err)} onend={|_| done = Bool.True} /></main>", &.{
+        "Js.Events.sub_arg(Maps.moves, {})", "Value(_) => ", "Stopped(Ok(_)) => ", "done: Bool.True", "Stopped(Err(boink_js)) => ", "err = boink_js", "a: \"js\", b: boink_key, i: 0, j: 0",
+    });
+    // An `onend` that reads its parameter; `onfail` that reads none has no rebuild of the error.
+    const out = try loweredRoc(a, &schemam.html, h, "<main><boink:listen to={Maps.moves} on={|_| zoom = 1} onfail={|_| why = \"lost\"} onend={|e| why = Str.inspect(e)} /></main>");
+    try std.testing.expect(std.mem.indexOf(u8, out, "Stopped(Ok(boink_js)) => ") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "Stopped(Err(_)) => ") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "Ctx.log!") == null);
+    // A `Ctx` in any handler makes the act one with the `Ctx`.
+    try expectLowers(a, &schemam.html, h, "<main><boink:listen to={Maps.moves} on={|_| zoom = 1} onfail={|_| why = \"\"} onend={|_, ctx| ctx.log!(\"end\")} /></main>", &.{"a: \"js\", b: boink_key, i: 0, j: 1"});
+    // In an `{#if}`, and a `to` that is a constant of the script.
+    try expectLowers(a, &schemam.html, h, "<main>{#if done}<boink:listen to={Maps.moves} on={|_| zoom = 1} />{/if}</main>", &.{"a: \"js\", b: boink_key"});
+}
+
+test "boink:listen: what is missing or extra is an error" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const h = listen_head;
+    const cases = [_]struct { body: []const u8, title: []const u8 = "SUBSCRIPTION", text: []const u8 }{
+        .{ .body = "<boink:listen on={|_| zoom = 1} />", .text = "`<boink:listen>` needs `to={events}`" },
+        .{ .body = "<boink:listen to={Maps.moves} />", .text = "`<boink:listen>` needs a handler: `on={|v| ...}`." },
+        .{ .body = "<boink:listen to={Maps.moves} onfail={|_| zoom = 1} />", .text = "`<boink:listen>` needs a handler" },
+        .{ .body = "<boink:listen to={Maps.moves} on={|_| zoom = 1}>x</boink:listen>", .text = "`<boink:listen>` has no children: write `<boink:listen ... />`." },
+        .{ .body = "<boink:listen to=\"Maps.moves\" on={|_| zoom = 1} />", .text = "`to` of `<boink:listen>` is a value in braces: `to={...}`." },
+        .{ .body = "<boink:listen to={Maps.moves} args=\"x\" on={|_| zoom = 1} />", .text = "`args` of `<boink:listen>` is a value in braces" },
+        .{ .body = "<boink:listen to={Maps.moves} onerror={|_| zoom = 1} on={|_| zoom = 1} />", .text = "`onerror` on `<boink:listen>`: it takes `to={events}`, `args={value}`, `on={|v| ...}`, `onfail={|err| ...}` and `onend={|_| ...}`." },
+        .{ .body = "<boink:listen to={Maps.moves} key={map} on={|_| zoom = 1} />", .text = "`key` on `<boink:listen>`: it takes" },
+        .{ .body = "<boink:listen to={map} on={|_| zoom = 1} />", .text = "`to` of `<boink:listen>` is a `Js.Events` endpoint of a module: it cannot read `map`." },
+        .{ .body = "<boink:listen to={Maps.moves} on={zoom = 1} />", .title = "HANDLER PARAMETER", .text = "`on` needs a parameter" },
+        .{ .body = "<boink:listen to={Maps.moves} on={|_| zoom = 1} onfail={why = \"\"} />", .title = "HANDLER PARAMETER", .text = "`onfail` needs a parameter" },
+        .{ .body = "<boink:listen to={Maps.moves} on|data={|v| zoom = v} />", .title = "MODIFIER", .text = "Unknown modifier `|data`" },
+        .{ .body = "<boink:listen to={Maps.moves} on={|_| zoom = 1} onend={|_, ctx| ctx.at(why).run!(|_, _| Ok({}))} />", .title = "PLACE", .text = "`ctx.at` in `onend` of `<boink:listen>`" },
+    };
+    for (cases) |c| try expectRefused(a, &schemam.html, h, try std.mem.concat(a, u8, &.{ "<main>", c.body, "</main>" }), c.title, c.text);
+}
+
+test "boink:listen: only the web runs JS; the other targets refuse the tag with the reason" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const h = listen_head;
+    const reason = "`<boink:listen>`: it runs JS effects, which only the web has.";
+    const tag = "<boink:listen to={Maps.moves} on={|_| zoom = 1} />";
+    try expectRefused(a, &schemam.blitz, h, "<main>" ++ tag ++ "</main>", "SUBSCRIPTION", reason);
+    try expectRefused(a, &schemam.dvui, h, "<window>" ++ tag ++ "</window>", "SUBSCRIPTION", reason);
+    try expectRefused(a, &schemam.macos, h, "<vstack>" ++ tag ++ "</vstack>", "SUBSCRIPTION", reason);
+    try expectRefused(a, &schemam.android, h, "<column>" ++ tag ++ "</column>", "SUBSCRIPTION", reason);
+    try expectRefused(a, &schemam.ios, h, "<column>" ++ tag ++ "</column>", "SUBSCRIPTION", reason);
 }
 
 test "boink:status and boink:match (web-apis 3.6): Bool subscriptions, the words of each target, a balanced query" {
@@ -22706,7 +23097,7 @@ test "MS-W1: macos window: refused size attributes in any form, the top-level ro
         .{ .body = "<window width={Fixed(300)}></window>", .title = "REFUSED ATTRIBUTE", .text = "`<window width>`: a window is sized by `size`", .at = "width" },
         .{ .body = "<window height=\"fixed:3\"></window>", .title = "REFUSED ATTRIBUTE", .text = "`<window height>`: a window is sized by `size`", .at = "height" },
         .{ .body = "<window squeeze={Yield}></window>", .title = "REFUSED ATTRIBUTE", .text = "`<window squeeze>`: a window is not in a stack", .at = "squeeze" },
-        .{ .body = "<window></window><vstack></vstack>", .title = "ONE ROOT", .text = "The markup has several root nodes, and `<vstack>` is one of them. Only top-level elements (windows) can be root nodes beside each other. Put it in `<window>`, or put all the nodes in one element.", .at = "vstack></vstack>" },
+        .{ .body = "<window></window><vstack></vstack>", .title = "ONE ROOT", .text = "The markup has several root nodes, and `<vstack>` is one of them. Only top-level elements (windows and menu bars) can be root nodes beside each other. Put it in `<window>`, or put all the nodes in one element.", .at = "vstack></vstack>" },
         .{ .body = "{#if b}<window></window>{:else}<text>x</text>{/if}<window></window>", .title = "ONE ROOT", .text = "The markup has several root nodes, and `<text>` is one of them.", .at = "text>x" },
         .{ .body = "<window></window>\nloose", .title = "ONE ROOT", .text = "The markup has several root nodes, and text is one of them.", .at = "loose" },
         .{ .body = "<window><vstack><window></window></vstack></window>", .title = "NESTING", .text = "`<window>` in `<vstack>`: A window is a top-level element of the app, not a view in a window.", .at = "window></window></vstack>" },
@@ -25807,15 +26198,12 @@ test "static text kept out of Roc: what is a part, what stays, the rows of a tab
     try std.testing.expect(code[0] != code[2]);
 }
 
-/// The macOS schema with two elements that take `keys`, one in each form. No element of a
-/// shipped schema has `.check = .keys` yet (menu items will).
+/// The macOS schema, whose `menu-item` takes `keys` in the `apple_word` form, with a test
+/// element `chord` that takes them in the `canonical` form.
 const keys_fixture: schemam.Schema = blk: {
     var s = schemam.macos;
-    s.elements = s.elements ++ &[_]schemam.Element{ .{ .name = "menu-item", .attrs = &.{"keys"} }, .{ .name = "chord", .attrs = &.{"keys"} } };
-    s.typed = &[_]schemam.Typed{
-        .{ .name = "keys", .tag = "menu-item", .check = .keys, .keys_form = .apple_word },
-        .{ .name = "keys", .tag = "chord", .check = .keys },
-    } ++ s.typed;
+    s.elements = s.elements ++ &[_]schemam.Element{.{ .name = "chord", .attrs = &.{"keys"} }};
+    s.typed = &[_]schemam.Typed{.{ .name = "keys", .tag = "chord", .check = .keys }} ++ s.typed;
     break :blk s;
 };
 
@@ -25823,7 +26211,7 @@ test "keys attribute: a shortcut is written in the form of the schema entry" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const src = "<script lang=\"roc\">\nModel : { s : Str }\n</script>\n<vstack><menu-item keys=\"Mod+Shift+K\">A</menu-item><menu-item keys=\" alt+PageUp \">B</menu-item><chord keys=\"Shift+MOD+Enter\">C</chord></vstack>";
+    const src = "<script lang=\"roc\">\nModel : { s : Str }\n</script>\n<vstack><menu-bar><menu title=\"M\"><menu-item keys=\"Mod+Shift+K\">A</menu-item><menu-item keys=\" alt+PageUp \">B</menu-item></menu></menu-bar><chord keys=\"Shift+MOD+Enter\">C</chord></vstack>";
     var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
     const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &keys_fixture }, &d);
     for ([_][]const u8{ "shift+cmd+k", "option+page-up", "mod+shift+enter" }) |w| {
@@ -25863,4 +26251,75 @@ test "keys attribute: what is not one shortcut in static text is the error KEYS"
         // The keys that the form has no word for are not offered.
         try std.testing.expect(std.mem.indexOf(u8, d.items.items[0].body, "`insert`, ") == null);
     }
+}
+
+test "MS-M2: macos menus: nesting, MENU KEY, MENU KEY SHADOWED, a menu bar beside windows, typed attributes" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nModel : { b : Bool, n : U32 }\n</script>\n";
+    const bad = [_]struct { body: []const u8, title: []const u8, text: []const u8, at: []const u8 }{
+        .{ .body = "<vstack><menu-item>A</menu-item></vstack>", .title = "NESTING", .text = "`<menu-item>` in `<vstack>`: A menu item is a choice of a menu.", .at = "menu-item>A" },
+        .{ .body = "<menu-bar><menu-item>A</menu-item></menu-bar>", .title = "NESTING", .text = "`<menu-item>` in `<menu-bar>`", .at = "menu-item>A" },
+        .{ .body = "<vstack><menu-bar><menu title=\"M\">loose</menu></menu-bar></vstack>", .title = "NESTING", .text = "", .at = "loose" },
+        .{ .body = "<vstack><menu-bar><menu title=\"M\"><menu-item keys=\"Mod+Q\" onclick={|_| n = 1}>A</menu-item></menu></menu-bar></vstack>", .title = "MENU KEY", .text = "`keys=\"Mod+Q\"` of `<menu-item>`: the standard item `quit` has this shortcut first, so this one would never run. Pick other keys, or make it that item with `standard=\"quit\"`.", .at = "keys=\"Mod+Q" },
+        .{ .body = "<vstack><menu-bar><menu title=\"M\"><menu-item keys=\"alt+cmd+t\">A</menu-item></menu></menu-bar></vstack>", .title = "MENU KEY", .text = "`keys=\"alt+cmd+t\"` of `<menu-item>`: the standard item `show-toolbar` has this shortcut first, so this one would never run. Pick other keys.", .at = "keys=\"alt" },
+        .{ .body = "<vstack><menu-bar><menu title=\"M\"><menu-item keys=\"mod+c\" standard=\"cut\">A</menu-item></menu></menu-bar></vstack>", .title = "MENU KEY", .text = "`keys=\"mod+c\"` of `<menu-item>`: the standard item `copy`", .at = "keys=\"mod+c" },
+        // Mod+Comma is Settings only while the app has a Settings item.
+        .{ .body = "<vstack><menu-bar><menu slot=\"app\"><menu-item standard={Settings} onclick={|_| n = 9}>S</menu-item></menu><menu title=\"M\"><menu-item keys=\"mod+comma\">A</menu-item></menu></menu-bar></vstack>", .title = "MENU KEY", .text = "`keys=\"mod+comma\"` of `<menu-item>`: the standard item `settings`", .at = "keys=\"mod+comma" },
+        .{ .body = "<vstack><menu-bar onclick={|_| n = 1}></menu-bar></vstack>", .title = "VALUE EVENT", .text = "`onclick` on a `<menu-bar>` is never sent", .at = "onclick" },
+        .{ .body = "<vstack><menu-bar><menu slot=\"tools\"></menu></menu-bar></vstack>", .title = "UNKNOWN VALUE", .text = "`slot=\"tools\"`", .at = "tools" },
+        .{ .body = "<vstack><menu-button title=\"T\"><menu-item standard=\"print\">A</menu-item></menu-button></vstack>", .title = "UNKNOWN VALUE", .text = "`standard=\"print\"`", .at = "print" },
+    };
+    for (bad) |c| {
+        const src = try std.mem.concat(a, u8, &.{ head, c.body });
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        try std.testing.expectError(error.Reported, compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &schemam.macos }, &d));
+        const m = d.items.items[0];
+        if (!std.mem.eql(u8, c.title, m.title) or !std.mem.startsWith(u8, m.body, c.text)) {
+            std.debug.print("{s}: got {s}: {s}\n", .{ c.body, m.title, m.body });
+            return error.TestUnexpectedResult;
+        }
+        try std.testing.expectEqual(std.mem.indexOf(u8, src, c.at).?, m.pos);
+    }
+    // A standard item may take its own keys; Mod+Comma is free with no Settings item; a menu
+    // bar is a top-level root beside a window; a submenu from `{#each}`; a context menu.
+    const good = head ++ "<menu-bar>\n<menu slot=\"edit\"><menu-item keys=\"mod+c\" standard={Copy} onclick={|_| n = 1}>Copy Row</menu-item></menu>\n" ++
+        "<menu title=\"Note\"><menu-item keys=\"mod+comma\" checked={b} enabled={b} icon=\"pin\" onclick={|_| b = !b}>Pin</menu-item><divider />\n" ++
+        "<menu title=\"Sort\">{#each [1, 2] as k (k)}<menu-item checked={n == k} onclick={|_| n = k}>{k.to_str()}</menu-item>{/each}</menu></menu>\n</menu-bar>\n" ++
+        "<window title=\"W\"><vstack><hstack><text>x</text><context-menu><menu-item onclick={|_| n = 0}>Reset</menu-item></context-menu></hstack>\n" ++
+        "<menu-button title=\"Add\" icon=\"plus\" bezel=\"push\"><menu-item onclick={|_| n = 2}>Two</menu-item></menu-button></vstack></window>";
+    var dg: Diag = .{ .gpa = a, .file = "M.boink", .src = good };
+    const out = compile(a, good, .{ .file = "M.boink", .module = "M", .schema = &schemam.macos }, &dg) catch |e| {
+        for (dg.items.items) |m| std.debug.print("{s}: {s}\n", .{ m.title, m.body });
+        return e;
+    };
+    try std.testing.expect(std.mem.indexOf(u8, out.roc, "\"app\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.roc, "\"cmd+c\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.roc, "\"cmd+comma\"") != null);
+    try std.testing.expectEqual(@as(usize, 0), dg.items.items.len);
+    // A `<shortcut>` with the same shortcut hears the key first: a warning, not an error.
+    const shadow = head ++ "<vstack><shortcut keys={[Cmd(N), With([Control, Option], PageDown)]} onkey={|_| n = 1} />\n" ++
+        "<menu-bar><menu title=\"M\"><menu-item keys=\"mod+n\" onclick={|_| n = 2}>New</menu-item><menu-item keys=\"ctrl+alt+page_down\" onclick={|_| n = 3}>Last</menu-item><menu-item keys=\"mod+shift+n\" onclick={|_| n = 4}>Other</menu-item></menu></menu-bar></vstack>";
+    var ds: Diag = .{ .gpa = a, .file = "M.boink", .src = shadow };
+    _ = compile(a, shadow, .{ .file = "M.boink", .module = "M", .schema = &schemam.macos }, &ds) catch |e| {
+        for (ds.items.items) |m| std.debug.print("{s}: {s}\n", .{ m.title, m.body });
+        return e;
+    };
+    try std.testing.expectEqual(@as(usize, 2), ds.items.items.len);
+    for (ds.items.items, [_][]const u8{ "keys=\"mod+n\"", "keys=\"ctrl+alt" }) |m, at| {
+        try std.testing.expectEqualStrings("MENU KEY SHADOWED", m.title);
+        try std.testing.expectEqual(std.mem.indexOf(u8, shadow, at).?, m.pos);
+    }
+}
+
+test "MS-M2: the Mac.Shortcut literal of a `<shortcut>` in the words of Mac.keys_word" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const words = (try macShortcutWords(a, " [Cmd(N), CmdShift(Z), Plain(Escape), With([Control, Option, Command], PageDown), Plain(Digit1), Cmd(F5)] ")).?;
+    const want = [_][]const u8{ "cmd+n", "shift+cmd+z", "escape", "ctrl+option+cmd+page-down", "1", "cmd+f5" };
+    try std.testing.expectEqual(want.len, words.len);
+    for (want, words) |w, g| try std.testing.expectEqualStrings(w, g);
+    for ([_][]const u8{ "keys", "[Cmd(n)]", "[Alt(N)]", "[With([Hyper], N)]", "[Cmd(N)" }) |t| try std.testing.expect(try macShortcutWords(a, t) == null);
 }

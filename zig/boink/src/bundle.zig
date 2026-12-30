@@ -32,7 +32,7 @@ pub const In = struct {
     name: []const u8,
     /// The component files, from the app directory: `Chart.js`, `.boink/app/pkg/charts/Chart.js`.
     files: []const []const u8,
-    /// The effect modules (jsfx.zig), which go to `fx/`. Not in the mode `single`.
+    /// The effect modules (jsfx.zig), which go to `jsfile.fxDir`. Not in the mode `single`.
     fx: []const Fx = &.{},
     mode: Mode,
     /// The packages are those of `npm` in `Build.roc`.
@@ -41,8 +41,8 @@ pub const In = struct {
 
 pub const File = struct { path: []const u8, data: []const u8 };
 
-/// The file `fx/<name>.js` of the bundle, made of `file`.
-pub const Fx = struct { name: []const u8, file: []const u8 };
+/// The effect module at `place` of the bundle, made of `file`.
+pub const Fx = struct { place: jsfilem.Place, file: []const u8 };
 
 /// What the page loads for one component file.
 pub const Entry = struct { js: []const u8, css: ?[]const u8 = null };
@@ -159,11 +159,15 @@ pub fn run(a: Allocator, io: Io, in: In) !Made {
     } else {
         try argv.appendSlice(a, &.{ "--format=esm", "--splitting", "--chunk-names=[name].[hash]", "--asset-names=[name].[hash]", try cat(a, &.{ "--outdir=", out_dir }) });
         // `[dir]` is the directory of the output name (`out=in`): a package's file in `boink dev`,
-        // and `fx/`. `--outbase` keeps it when all entries are in one directory.
+        // and of an effect module. `--outbase` keeps it when all entries are in one directory.
         try argv.append(a, "--outbase=.");
         try argv.appendSlice(a, if (in.mode == .dev) &.{"--entry-names=[dir]/[name]"} else &.{ "--entry-names=[dir]/[name].[hash]", "--minify" });
         for (in.files) |f| try argv.append(a, try cat(a, &.{ try entryStem(a, f, in.mode), "=./", f }));
-        for (in.fx) |f| try argv.append(a, try cat(a, &.{ "fx/", f.name, "=./", f.file }));
+        const dev = in.mode == .dev;
+        for (in.fx) |f| {
+            const stem = if (dev) try jsfilem.devStem(a, f.place) else try jsfilem.siteStem(a, f.place);
+            try argv.append(a, try cat(a, &.{ jsfilem.fxDir(dev), "/", stem, "=./", f.file }));
+        }
     }
 
     var env: std.process.Environ.Map = .init(a);

@@ -4,10 +4,14 @@ import core.Clipboard
 import core.Ctx
 import core.Hmac
 import core.Http
+import core.Input
 import core.Io
+import core.Js
+import core.Media
 import core.Region
 import core.Writer
 import html.Html
+import Fx
 
 # One field for each output that the test reads, and `file` the id of the picked file
 # (the digest and upload cases; 0 none).
@@ -44,7 +48,40 @@ Model : {
 	asked_region : Str,
 	greeted : Str,
 	doubled : Str,
+	js_calls : Str,
+	js_slow : Str,
+	js_handle : Str,
+	js_gone : Str,
+	js_listen : Str,
+	js_endless : Str,
+	js_file : Str,
+	box_width : U64,
+	box_padding : U64,
+	size : Str,
+	tall_size : Str,
+	seen : Str,
+	watched : Bool,
+	watched_width : U64,
+	watched_log : Str,
+	capturing : Bool,
+	cap : Cap,
+	clip_info : Str,
+	photo : Str,
+	opened : Str,
+	devices : Str,
+	paused : Bool,
+	time : F64,
+	duration : F64,
+	volume : F64,
+	muted : Bool,
+	rate : F64,
+	peaks : Str,
+	sound : Str,
 }
+
+# What the capture task writes: the size of the camera, the preview URL, the loudest level,
+# the recording's URL and size, or the problem.
+Cap : { size : Str, preview : Str, level : F64, clip : Str, bytes : U64, problem : Str }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, ctx| {
@@ -83,6 +120,35 @@ init! = |_flags, ctx| {
 	asked_region: "",
 	greeted: "",
 	doubled: "",
+	js_calls: "",
+	js_slow: "",
+	js_handle: "",
+	js_gone: "",
+	js_listen: "",
+	js_endless: "",
+	js_file: "",
+	box_width: 100,
+	box_padding: 5,
+	size: "",
+	tall_size: "",
+	seen: "",
+	watched: Bool.True,
+	watched_width: 100,
+	watched_log: "",
+	capturing: Bool.False,
+	cap: { size: "", preview: "", level: 0, clip: "", bytes: 0, problem: "" },
+	clip_info: "",
+	photo: "",
+	opened: "",
+	devices: "",
+	paused: Bool.True,
+	time: 0,
+	duration: 0,
+	volume: 1,
+	muted: Bool.False,
+	rate: 1,
+	peaks: "",
+	sound: "",
 	}
 }
 
@@ -166,12 +232,269 @@ call_double! = |aw| {
 	|m| { ..m, doubled: answer }
 }
 
+# ---- JS effects (Fx.roc, Fx.js) ----
+
+# The text of an outcome: `ok` of the answer, or the English line of the error.
+said : Try(a, Js.Error(e)), (a -> Str) -> Str
+said = |r, ok|
+	match r {
+		Ok(v) => ok(v)
+		Err(err) => Js.message(err)
+	}
+
+# An answer, a typed failure, a throw, an answer that does not decode, and `{}` from `undefined`.
+js_calls! : Io(Model) => Try({}, [Canceled])
+js_calls! = |io| {
+	echo = said(Fx.echo.ask!(io, { text: "hi", list: [1, 2, 3] }), |v| "${v.text} ${Str.join_with(v.list.map(|n| n.to_str()), ",")}")
+	refused = said(Fx.refuse.ask!(io, "no"), |_| "ok")
+	crashed = said(Fx.explode.ask!(io, "boom"), |_| "ok")
+	wrong = said(Fx.wrong.ask!(io, {}), |v| v.count.to_str())
+	nothing = said(Fx.nothing.ask!(io, {}), |{}| "empty")
+	io.write!(|m| { ..m, js_calls: Str.join_with([echo, refused, crashed, wrong, nothing], "\n") })
+	Ok({})
+}
+
+js_slow! : Io(Model) => Try({}, [Canceled])
+js_slow! = |io| {
+	answer = said(Fx.slow.ask!(io, 300), |v| v)
+	io.write!(|m| { ..m, js_slow: answer })
+	Ok({})
+}
+
+# Two bumps of a counter through a nested input. The scope end frees it.
+js_handle! : Io(Model) => Try({}, [Canceled])
+js_handle! = |io| {
+	text =
+		match Fx.counter.ask!(io, 5) {
+			Ok(c) => {
+				a = said(Fx.bump.ask!(io, { at: { counter: c } }), |n| n.to_str())
+				b = said(Fx.bump.ask!(io, { at: { counter: c } }), |n| n.to_str())
+				"${a} ${b}"
+			}
+			Err(err) => Js.message(err)
+		}
+	io.write!(|m| { ..m, js_handle: text })
+	Ok({})
+}
+
+# A bump after `free!`.
+js_gone! : Io(Model) => Try({}, [Canceled])
+js_gone! = |io| {
+	text =
+		match Fx.counter.ask!(io, 0) {
+			Ok(c) => {
+				Js.free!(io, c)
+				said(Fx.bump.ask!(io, { at: { counter: c } }), |n| n.to_str())
+			}
+			Err(err) => Js.message(err)
+		}
+	io.write!(|m| { ..m, js_gone: text })
+	Ok({})
+}
+
+# The values of a stream until its end, or `most` of them.
+ticks! : Io(Model), U32, U64 => Str
+ticks! = |io, count, most|
+	match Fx.ticks.listen!(io, { count: count }) {
+		Ok(listener) => read!(listener, most, "")
+		Err(err) => Js.message(err)
+	}
+
+read! : Js.Listener(U32, [Never]), U64, Str => Str
+read! = |listener, most, text|
+	if most == 0 {
+		text
+	} else {
+		match listener.next!() {
+			Ok(n) => read!(listener, most - 1, "${text}${n.to_str()} ")
+			Err(Ended) => "${text}ended"
+			Err(Canceled) => "${text}canceled"
+			Err(Failed(_)) => "${text}failed"
+			Err(JsErr(problem)) => "${text}${Js.message(JsErr(problem))}"
+		}
+	}
+
+# A stream of 3 values that ends, then a stream with no end, read twice: its scope stops it.
+js_listen! : Io(Model) => Try({}, [Canceled])
+js_listen! = |io| {
+	ended = ticks!(io, 3, 10)
+	io.write!(|m| { ..m, js_listen: ended })
+	Ok({})
+}
+
+js_endless! : Io(Model) => Try({}, [Canceled])
+js_endless! = |io| {
+	two = ticks!(io, 0, 2)
+	io.write!(|m| { ..m, js_endless: two })
+	Ok({})
+}
+
+# The JS reads the picked file `file`, and makes a file that Roc reads.
+js_file! : U32, Io(Model) => Try({}, [Canceled])
+js_file! = |file, io| {
+	size = said(Fx.size.ask!(io, file), |v| "${v.size.to_str()} ${v.head}")
+	made =
+		match Fx.make_file.ask!(io, "made by JS") {
+			Ok(id) =>
+				match io.read_file!(id) {
+					Ok(bytes) => Str.from_utf8_lossy(bytes)
+					Err(_) => "unreadable"
+				}
+			Err(err) => Js.message(err)
+		}
+	io.write!(|m| { ..m, js_file: "${size}; ${made}" })
+	Ok({})
+}
+
 # ---- keys ----
 
 described : Html.KeyEvent -> Str
 described = |e| {
 	held = |on, name| if on " ${name}" else ""
 	"${e.key} ${e.code}${held(e.mods.primary, "primary")}${held(e.mods.shift, "shift")}${held(e.repeat, "repeat")}"
+}
+
+# ---- observers ----
+
+sized : Input.Size -> Str
+sized = |s| "${s.width.to_str()} ${s.height.to_str()}"
+
+# ---- media ----
+
+media_problem : Media.Problem -> Str
+media_problem = |p|
+	match p {
+		Denied => "denied"
+		NoDevice => "no device"
+		NotHere(why) => "not here: ${why}"
+		Canceled => "canceled"
+		Failed(why) => "failed: ${why}"
+	}
+
+# The camera and the microphone while the `{#if}` is open: a preview, the loudest of 30 levels,
+# then a recording of 1 s. The stream stays open until the `{#if}` closes.
+capture! : Io({}), Writer(Cap) => Try({}, [Canceled])
+capture! = |io, w|
+	match recorded!(io, w) {
+		Ok({}) => io.sleep!(3600000)
+		Err(Canceled) => Err(Canceled)
+		Err(p) => {
+			w.write!(|c| { ..c, problem: media_problem(p) })
+			Ok({})
+		}
+	}
+
+recorded! : Io({}), Writer(Cap) => Try({}, Media.Problem)
+recorded! = |io, w| {
+	stream = Media.open!(io, Media.camera)?
+	w.write!(|c| { ..c, size: "${stream.width.to_str()} ${stream.height.to_str()}", preview: stream.url })
+	level = loudest!(io, stream, 30, 0)?
+	w.write!(|c| { ..c, level: level })
+	recording = Media.record!(io, stream, "")?
+	if io.sleep!(1000).is_err() {
+		return Err(Canceled)
+	}
+	clip = Media.finish!(io, recording)?
+	url = io.file_url!(clip.file) ?? ""
+	w.write!(|c| { ..c, clip: url, bytes: clip.size })
+	Ok({})
+}
+
+loudest! : Io({}), Media.Capture, U64, F64 => Try(F64, Media.Problem)
+loudest! = |io, stream, left, most|
+	if left == 0 {
+		Ok(most)
+	} else {
+		level = Media.level!(io, stream)?
+		loudest!(io, stream, left - 1, if level > most level else most)
+	}
+
+# A photo of the camera, and one of a microphone, which has no picture.
+snap! : Io(Model) => Try({}, [Canceled])
+snap! = |io| {
+	camera =
+		match Media.open!(io, { audio: Bool.False, camera: Any, device: "" }) {
+			Ok(stream) =>
+				match Media.photo!(io, stream) {
+					Ok(c) => "${c.mime} ${if c.size > 0 "bytes" else "empty"} ${c.ms.to_str()} ${io.read_file!(c.file).map_ok(|b| b.len().to_str()) ?? "unreadable"}"
+					Err(p) => media_problem(p)
+				}
+			Err(p) => media_problem(p)
+		}
+	mic =
+		match Media.open!(io, Media.microphone) {
+			Ok(stream) => Media.photo!(io, stream).map_ok(|_| "a photo") ?? "no photo"
+			Err(p) => media_problem(p)
+		}
+	io.write!(|m| { ..m, photo: "${camera}; ${mic}" })
+	Ok({})
+}
+
+# Open the microphone, close it, then ask its level: the capture is gone.
+open_mic! : Io(Model) => Try({}, [Canceled])
+open_mic! = |io| {
+	text =
+		match Media.open!(io, Media.microphone) {
+			Ok(stream) => {
+				Media.close!(io, stream)
+				match Media.level!(io, stream) {
+					Ok(_) => "open after close!"
+					Err(p) => "closed: ${media_problem(p)}"
+				}
+			}
+			Err(p) => media_problem(p)
+		}
+	io.write!(|m| { ..m, opened: text })
+	Ok({})
+}
+
+# The permission of the camera, and the kinds of the devices.
+list_devices! : Io(Model) => Try({}, [Canceled])
+list_devices! = |io| {
+	permission =
+		match Media.permission!(io, Camera) {
+			Granted => "granted"
+			Denied => "denied"
+			Ask => "ask"
+			Unknown => "unknown"
+		}
+	kinds =
+		match Media.devices!(io) {
+			Ok(list) => {
+				kind_in = |k| list.any(|d| d.kind == k)
+				"${if kind_in(Mic) "mic" else ""} ${if kind_in(Camera) "camera" else ""}"
+			}
+			Err(p) => media_problem(p)
+		}
+	io.write!(|m| { ..m, devices: "${permission} ${kinds}" })
+	Ok({})
+}
+
+# 200 peaks of the picked file.
+peaks! : U32, Io(Model) => Try({}, [Canceled])
+peaks! = |file, io| {
+	text =
+		match Media.waveform!(io, file, 200) {
+			Ok(peaks) => "${peaks.len().to_str()} ${peaks.fold(0, |most, p| if p > most p else most).to_str()}"
+			Err(p) => media_problem(p)
+		}
+	io.write!(|m| { ..m, peaks: text })
+	Ok({})
+}
+
+# The picked file as a sound, then a URL that is no sound.
+play! : U32, Io(Model) => Try({}, [Canceled])
+play! = |file, io| {
+	url = io.file_url!(file) ?? ""
+	first = Media.play_sound!(io, url).map_ok(|{}| "ended") ?? "failed"
+	second =
+		match Media.play_sound!(io, "/no-such-sound.wav") {
+			Ok({}) => "ended"
+			Err(Failed(_)) => "failed"
+			Err(p) => media_problem(p)
+		}
+	io.write!(|m| { ..m, sound: "${first} ${second}" })
+	Ok({})
 }
 
 # ---- upload ----
@@ -327,6 +650,102 @@ ask_region! = |io, w| {
 		<button id="crash" onclick={|_| link_outside = link_outside - 1000}>Crash</button>
 		<p id="greeted">{greeted}</p>
 		<p id="doubled">{doubled}</p>
+	</section>
+	<section id="effects">
+		<button id="js-calls" onclick={|_, ctx| ctx.run!(js_calls!)}>Calls</button>
+		<button id="js-slow" onclick={|_, ctx| ctx.latest!("slow", js_slow!)}>Slow</button>
+		<button id="js-handle" onclick={|_, ctx| ctx.run!(js_handle!)}>Handle</button>
+		<button id="js-gone" onclick={|_, ctx| ctx.run!(js_gone!)}>Gone</button>
+		<button id="js-listen" onclick={|_, ctx| ctx.run!(js_listen!)}>Listen</button>
+		<button id="js-endless" onclick={|_, ctx| ctx.run!(js_endless!)}>Endless</button>
+		<button id="js-file" onclick={|_, ctx|
+			id = file
+			ctx.run!(|io| js_file!(id, io))}>File</button>
+		<pre id="js-calls-out">{js_calls}</pre>
+		<p id="js-slow-out">{js_slow}</p>
+		<p id="js-handle-out">{js_handle}</p>
+		<p id="js-gone-out">{js_gone}</p>
+		<p id="js-listen-out">{js_listen}</p>
+		<p id="js-endless-out">{js_endless}</p>
+		<p id="js-file-out">{js_file}</p>
+	</section>
+	<section id="size">
+		<div id="size-box" style={"width: ${box_width.to_str()}px; height: 50px; padding: ${box_padding.to_str()}px; border: 1px solid"} onsize={|s| size = sized(s)}></div>
+		<!-- Of a vertical writing mode: the box sizes of the browser are logical. -->
+		<div id="tall" style="writing-mode: vertical-rl; width: 30px; height: 70px" onsize={|s| tall_size = sized(s)}></div>
+		<button id="widen" onclick={|_| box_width = 200}>Widen</button>
+		<button id="pad" onclick={|_| box_padding = 10}>Pad</button>
+		<p id="box-size">{size}</p>
+		<p id="tall-size">{tall_size}</p>
+	</section>
+	<section id="visible-box">
+		<div id="scroller" style="height: 50px; overflow: auto">
+			<div style="height: 500px"></div>
+			<div id="seen" style="height: 20px" onvisible={|on| seen = "${seen}${if on "in" else "out"} "}>Seen</div>
+		</div>
+		<p id="seen-log">{seen}</p>
+	</section>
+	<section id="unobserve">
+		{#if watched}
+			<!-- The observed element is inside the node that leaves. -->
+			<div out:fade={{ duration: 3000 }}>
+				<div id="watched" style={"width: ${watched_width.to_str()}px; height: 20px"} onsize={|s| watched_log = "${watched_log}${s.width.to_str()} "} onvisible={|on| watched_log = "${watched_log}${if on "seen " else ""}"}></div>
+			</div>
+		{/if}
+		<button id="unwatch" onclick={|_| watched = Bool.False}>Remove</button>
+		<button id="rewatch" onclick={|_| watched = Bool.True}>Add</button>
+		<p id="watched-log">{watched_log}</p>
+	</section>
+	<section id="capture">
+		<button id="capture-on" onclick={|_| capturing = Bool.True}>Capture</button>
+		<button id="capture-off" onclick={|_| capturing = Bool.False}>Stop</button>
+		{#if capturing}
+			<boink:effect at={cap} run={capture!} />
+			{#if cap.preview != ""}
+				<video id="preview" src={cap.preview} autoplay muted playsinline></video>
+			{/if}
+		{/if}
+		{#if cap.clip != ""}
+			<video id="clip" src={cap.clip} onloadedmetadata={|i| clip_info = "${i.width.to_str()} ${i.height.to_str()}"}></video>
+		{/if}
+		<p id="cap-size">{cap.size}</p>
+		<p id="cap-level">{cap.level.to_str()}</p>
+		<p id="cap-bytes">{cap.bytes.to_str()}</p>
+		<p id="cap-problem">{cap.problem}</p>
+		<p id="clip-info">{clip_info}</p>
+	</section>
+	<section id="photo">
+		<button id="snap" onclick={|_, ctx| ctx.run!(snap!)}>Photo</button>
+		<button id="open-mic" onclick={|_, ctx| ctx.run!(open_mic!)}>Open the microphone</button>
+		<button id="devices" onclick={|_, ctx| ctx.run!(list_devices!)}>Devices</button>
+		<p id="photo-out">{photo}</p>
+		<p id="opened">{opened}</p>
+		<p id="devices-out">{devices}</p>
+	</section>
+	<section id="playback">
+		<audio id="player" src="/tone.wav" bind:paused={paused} bind:time={time} bind:volume={volume} bind:muted={muted} bind:rate={rate} onloadedmetadata={|i| duration = i.duration}></audio>
+		<button id="play" onclick={|_| paused = Bool.False}>Play</button>
+		<button id="pause" onclick={|_| paused = Bool.True}>Pause</button>
+		<button id="seek" onclick={|_| time = 2}>Seek</button>
+		<button id="half" onclick={|_| volume = 0.5}>Half</button>
+		<button id="mute" onclick={|_| muted = Bool.True}>Mute</button>
+		<button id="fast" onclick={|_| rate = 2}>Fast</button>
+		<p id="paused">{if paused "paused" else "playing"}</p>
+		<p id="time">{time.to_str()}</p>
+		<p id="duration">{duration.to_str()}</p>
+		<p id="volume">{volume.to_str()}</p>
+		<p id="muted">{if muted "muted" else "sound"}</p>
+		<p id="rate">{rate.to_str()}</p>
+	</section>
+	<section id="sound">
+		<button id="peaks" onclick={|_, ctx|
+			id = file
+			ctx.run!(|io| peaks!(id, io))}>Waveform</button>
+		<button id="play-sound" onclick={|_, ctx|
+			id = file
+			ctx.run!(|io| play!(id, io))}>Play the file</button>
+		<p id="peaks-out">{peaks}</p>
+		<p id="sound-out">{sound}</p>
 	</section>
 	<section id="warn">
 		<input id="target" />

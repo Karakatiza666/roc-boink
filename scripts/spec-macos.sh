@@ -196,6 +196,18 @@ if [ $mutant = 1 ]; then
 	echo "spec-macos: mutant play-reduce (K5) killed: $(grep -m1 '^fail ' "$work/out/pulse.play-reduce" | sed 's/ # .*//')"
 fi
 if [ $mutant = 1 ]; then
+	# The menu-keys mutant (MS-M2): a key that no `shortcut` takes runs no menu item
+	# (BOINK_LINUX_MUTANT=menu-keys). keys.scm of examples/macos/menus must fail at its first check.
+	exe=$work/bin/$(echo examples/macos/menus/app.roc | tr / _ | sed 's/\.roc$//')
+	BOINK_LINUX_MUTANT=menu-keys run_lines "$exe" "$work/lines/keys.txt" "$work/out/keys.menu-keys" || exit 1
+	if ! grep -Eq '^fail 2 expect-visible text "3 notes, by Date"' "$work/out/keys.menu-keys"; then
+		sed 's/^/  /' "$work/out/keys.menu-keys" | head -20 >&2
+		echo "spec-macos: the menu-keys mutant (MS-M2) was not killed at expect-visible text \"3 notes, by Date\"" >&2
+		exit 1
+	fi
+	echo "spec-macos: mutant menu-keys (MS-M2) killed: $(grep -m1 '^fail ' "$work/out/keys.menu-keys" | sed 's/ # .*//')"
+fi
+if [ $mutant = 1 ]; then
 	# The lazy-rows mutant (WN, M11): the table of a lazy list has a row for each row mounted, not for
 	# each place (`numberOfRows` is `len`; BOINK_LINUX_MUTANT=lazy-rows). The contacts spec's
 	# `expect-rows` must fail, at its first one.
@@ -228,8 +240,9 @@ if [ $mutant = 1 ]; then
 	# `route-dropped` (the host's own Back, Forward and push reach no engine: a route change is
 	# lost), `focus-last` (a failed submit focuses the last invalid field, not the first) and
 	# `blur-silent` (a field that stops editing sends no `blur`, so it is never touched), and the
-	# input method mutant (MC-S9) `preedit-input` (a preedit sends `input`, so the model has it).
-	for pair in route-dropped:nav:history focus-last:form:invalid blur-silent:form:invalid preedit-input:controls:ime; do
+	# input method mutant (MC-S9) `preedit-input` (a preedit sends `input`, so the model has it) and
+	# the recovery sheet mutant (MC-S10) `lost-silent` (a removed composing field loses its text).
+	for pair in route-dropped:nav:history focus-last:form:invalid blur-silent:form:invalid preedit-input:controls:ime lost-silent:controls:ime; do
 		m=${pair%%:*} rest=${pair#*:}
 		app=examples/macos/${rest%%:*}/app.roc name=${rest#*:}
 		s=examples/macos/${rest%%:*}/specs/$name.scm

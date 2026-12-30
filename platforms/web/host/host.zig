@@ -91,6 +91,7 @@ const NONE: u32 = 0xFFFF_FFFF;
 const HOLE_TEXT = compile.HOLE_TEXT;
 const HOLE_ATTR = compile.HOLE_ATTR;
 const HOLE_PROP = compile.HOLE_PROP;
+const HOLE_MEDIA = compile.HOLE_MEDIA;
 
 inline fn slice(s: *const RocStr) []const u8 {
     const sp = mem.strAt(@intFromPtr(s));
@@ -201,8 +202,12 @@ const Web = struct {
                 ops.push(node);
                 ops.pushInline(value);
             },
-            HOLE_ATTR, HOLE_PROP => {
-                ops.op(if (h.kind == HOLE_ATTR) ops.ATTR else ops.PROP);
+            HOLE_ATTR, HOLE_PROP, HOLE_MEDIA => {
+                ops.op(switch (h.kind) {
+                    HOLE_ATTR => ops.ATTR,
+                    HOLE_PROP => ops.PROP,
+                    else => ops.MEDIA,
+                });
                 ops.push(node);
                 ops.pushName(h.name);
                 ops.pushInline(value);
@@ -1278,8 +1283,9 @@ const NO_WAIT_HI: u32 = 3 | 0x7f << 6 | 7 << 18;
 fn noWait(kind: u32) bool {
     const k = kind -% 100;
     if (k < 64) return NO_WAIT >> @intCast(k) & 1 != 0;
-    // GPU free 127, Worker submit 140, cancel 142 and service close 151 (docs/design/gpu-worker-design.md 6.5).
-    if (k == 127 or k == 140 or k == 142 or k == 151) return true;
+    // GPU free 127, Worker submit 140, cancel 142 and service close 151 (docs/design/gpu-worker-design.md 6.5);
+    // JS handle free 231 and stream stop 234 (core `Js`).
+    if (k == 127 or k == 140 or k == 142 or k == 151 or k == 231 or k == 234) return true;
     return k < 96 and NO_WAIT_HI >> @intCast(k - 64) & 1 != 0;
 }
 

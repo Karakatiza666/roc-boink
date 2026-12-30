@@ -833,6 +833,9 @@
     .refused_directives = .{
         .{ .prefix = "play", .doc = "the html targets play keyframes with CSS. Use `animate-*` in `class`, or `@keyframes` in your stylesheet." },
     },
+    .refused_subs = .{
+        .{ .kind = "notification", .doc = "a click on a notification does not reach a web or Blitz app. macOS has `<boink:notification>`." },
+    },
     .refused_attrs = .{
         .{ .tag = "*", .attr = "pose", .doc = "the html targets animate a state with CSS. Put the values in `class` or `style` and add a transition." },
     },
@@ -865,7 +868,7 @@
         // events (`visibilitychange`, `selectionchange`, ...) are taken on `document`.
         // The formats of the user's region (core `Region`), at mount and on each change. The kind
         // is also the text that makes `boink build` put region.js in a site (site.zig).
-        .{ .kind = "boink:core.Region", .tag = "region", .order = 13, .value = "Region.of_text({ev})", .value_type = "Region", .import = "import core.Region", .doc = "the formats of the user's region (numbers, sizes, dates), at mount and on each change: on" },
+        .{ .kind = "boink:core.Region", .tag = "region", .order = 14, .value = "Region.of_text({ev})", .value_type = "Region", .import = "import core.Region", .doc = "the formats of the user's region (numbers, sizes, dates), at mount and on each change: on" },
         .{ .kind = "window", .order = 3, .arg = "event", .event = .arg, .read = "Js.read({ev})", .read_import = "import core.Js", .doc = "a window event: event, on; on|data.text reads a part of the event" },
         .{
             .kind = "media",
@@ -912,6 +915,18 @@
             .value = "{ev} == \"true\"",
             .value_type = "Bool",
             .doc = "a media query (query=\"(min-width: 40rem)\"), true while it holds: query, on",
+        },
+        // JS effects (site/content/web/javascript-effects.md): a stream of values from JS,
+        // while the node is mounted.
+        .{
+            .kind = "js",
+            .tag = "listen",
+            .order = 13,
+            .stream = true,
+            .read = "Js.Events.read_event({to}, {ev})",
+            .read_import = "import core.Js",
+            .value_type = "_",
+            .doc = "a JS stream (a `Js.Events` endpoint): to, args, on, onfail, onend",
         },
         // The keys of the page (`Html.keyboard`) and shortcuts (zig/boink/src/shortcut.zig).
         .{

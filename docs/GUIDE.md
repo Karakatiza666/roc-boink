@@ -3011,9 +3011,31 @@ export default (node, { data }) => {
 | JS MISSING | A template of a package imports a module, and the package has no file of it |
 | NPM DEP | A component file of a package imports an npm package that the app did not install |
 
+## The stylesheet of a component
+
+A file `Card.css` beside `Card.boink` is the stylesheet of the component. You write no import and no link. It works for a component of the app and of a package, on the web.
+
+```
+Card.boink
+Card.css          .card { border: 1px solid #ccc }
+```
+
+| Rule | Detail |
+|---|---|
+| When it is linked | The app uses the component. A component that nothing uses adds no file |
+| Order in the page | The stylesheets of packages, then those of the app, then your own (`www/*.css`, or the stylesheets of `www/index.html`). At equal specificity the later one wins |
+| Scope | None: the rules apply to the whole page. boink puts `data-css="boink:css/Card.css"` on the outer elements of the component, and `[data-css="boink:css/Card.css"] p` limits a rule to it |
+| No element of its own | A component that is only another component gets no link, and the warning CSS UNUSED. Put an element around it |
+| `url(...)` and `@import` | The browser reads them as they are written, from `_boink/`. Write the path of a `www/` file from the root: `url(/logo.png)` |
+| `boink build` | `_boink/Card.<hash>.css`, of a package `_boink/charts-Card.<hash>.css` |
+| `Web.single` | The text is in the `<style>` of the file |
+| `boink dev` | A saved stylesheet applies with no build and no reload. A new or removed file is a build |
+| Route files | `routes/.../Page.css` and `Layout.css` are not stylesheets of this kind |
+| Blitz, DVUI, macOS and phones | boink does not use the file |
+
 ## Share components in a package
 
-A Roc package can hold `.boink` templates. boink compiles them for the app's target at each build. One package serves every platform.
+A Roc package can hold `.boink` templates. boink compiles them for the app's target at each build. One package serves every platform. A package can also hold [JS effects](#js-effects), which run on the web only.
 
 ```
 charts/
@@ -3044,6 +3066,7 @@ import charts.Chart
 | Core | The package and the app must name the same `core`. Else the build stops with CORE MISMATCH |
 | Newer boink | With `boink = "<version>"` in `package.toml`, an older boink warns PACKAGE BOINK |
 | JavaScript components | A `.js` or `.ts` file beside the templates of the package. See the table below |
+| Stylesheets | `Chart.css` beside `Chart.boink`: [The stylesheet of a component](#the-stylesheet-of-a-component) |
 | Missing file | A template of the package imports `X`, and the package has no `X.boink`, `X.roc`, `X.js` or `X.ts`: JS MISSING at the import line |
 
 A component file of a package works as one of the app ([JavaScript components](#javascript-components)). boink copies the `.js`, `.ts` and `.css` files of the package into its copy, and the site gets each file in use.
@@ -3054,6 +3077,16 @@ A component file of a package works as one of the app ([JavaScript components](#
 | In the site of `boink build` | `_boink/Chart.<hash>.js` | `_boink/charts-Chart.<hash>.js`. A package of a package: `_boink/charts-ui-Chart.<hash>.js` |
 | In `boink dev` | `_boink/js/Chart.js` | `_boink/js/charts/Chart.js` |
 | npm packages | The app installs them | The app installs them too. A package's file that imports one the app does not have gives NPM DEP, with the line to add |
+
+A package can also hold a [JS effect](#js-effects) module: `Maps.roc` with `Js.call("Maps.geocode")`, and `Maps.js` beside it. boink copies a package with effect declarations too, with or without templates. In the copy, it puts the key of the package before each name. The source does not change.
+
+| Part | The app | The package `maps` |
+|---|---|---|
+| The name in the source | `Maps.geocode` | `Maps.geocode`. Two packages and the app can each have a `Maps` |
+| The name in the copy, in a spec and in a message of the running app | `Maps.geocode` | `maps/Maps.geocode`. A package of a package: `maps/ui/Maps.geocode` |
+| In the site of `boink build` | `_boink/fx/Maps.<hash>.js` | `_boink/fx/maps-Maps.<hash>.js` |
+| Build check | `JS EFFECT FILE`, `EXPORT` and the others | The same, with the path of the package |
+| npm packages | The app installs them | The app installs them too (NPM DEP) |
 
 To make a release, run `boink bundle` in the package folder, or `boink bundle charts` from outside it. Put the archive that it writes on a web server: its URL is the package's version.
 
@@ -3217,6 +3250,7 @@ The port is 8788 unless you give `--port=N`.
 | Change the markup | The page gets the new markup. No build runs, and the model stays |
 | Change the code | boink builds the app, and the page loads again. The model is kept when the new build can read the saved model |
 | Change a file in `www/` | The page loads again. No build runs |
+| Change the stylesheet of a component | The page gets the new styles. No build runs and the page does not load again |
 | Make a compile error | A panel shows the report over the page, under the line "boink dev: the build failed. The page runs the last good build." The page runs on |
 | Fix the error | The panel goes away |
 
@@ -3231,6 +3265,28 @@ boink's dev server sends no `Cross-Origin-Opener-Policy` and no `Cross-Origin-Em
 `--server=PATH` is gone. `boink dev` exits with code 2 and a message when it is given. The 0.0.9 web bundle has no `dev.mjs`, so use boink 0.0.9 with the 0.0.9 bundles. To run the app's own server, name it in `Build.roc` ([Run a full-stack app in dev mode](#run-a-full-stack-app-in-dev-mode)).
 
 ## Run a full-stack app in dev mode
+
+### Start a server-rendered app
+
+```sh
+boink new my-app --ssr
+cd my-app
+boink dev app.roc
+```
+
+`--ssr` writes a web app whose pages a server renders (`--platform=web` only; it includes `--routes`):
+
+| File | What it is |
+|---|---|
+| `app.roc` | The browser half. It takes over the nodes that the server sent |
+| `server.roc` | The server, on basic-webserver. It renders each page with `Ssr` of the `html` package, and answers 404 for the not-found page |
+| `Build.roc` | Names `server.roc`, so `boink dev` runs it and `boink build` writes it to `build/server` |
+| `routes/` | The pages and the layout |
+| `specs/home.scm` | A spec of the routes. It runs on the native host with no server |
+
+For production, run `boink build app.roc`, then `BOINK_WWW=dist build/server`. The server reads `HOST`, `PORT` and `BOINK_WWW`. It serves `_boink/`, `favicon.svg` and `favicon.ico`: add the other files of `www/` to `site_files` in `server.roc`.
+
+### The server of an app
 
 An app can have its own server program: a Roc app file in the app directory, on any platform (basic-webserver, basic-cli or your own). Name it in `Build.roc` with the field `server` ([The server and the apps of a project](#the-server-and-the-apps-of-a-project)):
 
@@ -3344,18 +3400,20 @@ The simulator app has the bundle id `dev.boink.host`.
 
 `boink test` runs the tests of an app in two parts:
 
-1. The `expect`s of the app, with `roc test`.
+1. The `expect`s of the app, with `roc test`. When `Build.roc` names a server, `boink check` of the server file follows.
 2. Each spec in the `specs/` directory of the app, on one host. A spec is a `.scm` file: the steps of a user and the checks after them ([BOINK_SPECS](BOINK_SPECS.md)).
 
 ```sh
-boink test                       # the expects, then the specs on the native host
+boink test                       # the expects, then the specs on the host of the app's platform
 boink test --spec='counter*'     # only the specs whose file name matches
 boink test --specs-only --bless  # write the golden NAME.verdict beside each spec
 ```
 
 | Option | Meaning |
 |---|---|
-| `--host=H` | The host of the specs: `native` (the default) runs the app on TestHost, with no browser; `blitz` and `dvui` run it on the spec driver of that platform, with no window; `macos` runs it on the test host of the macOS platform. The other values of `boink dev --host` come in a later version |
+| `--host=H` | The host of the specs. Without it, the host of the app's platform: `native` for a web app (TestHost, with no browser), `blitz`, `dvui`, `macos` or `android`. `web` runs a web app in headless Chromium; `blitz` and `dvui` run the app on the spec driver of that platform, with no window; `macos` and `android` run it on the test host of that platform. `ios` comes in a later version |
+| `--flavor=F` | `web` only: the build that the specs run on. `check` (the default: `expect-law` and the other check steps work) or `release` |
+| `--install-browser` | `web` only: download the browser of the web specs into the cache of boink, then stop |
 | `--spec=GLOB` | Only the specs whose file name matches. `*` is any text, `?` is one character |
 | `--no-specs` | Only the `expect`s |
 | `--specs-only` | Only the specs |
@@ -3365,10 +3423,10 @@ boink test --specs-only --bless  # write the golden NAME.verdict beside each spe
 | Exit code | Meaning |
 |---|---|
 | 0 | All `expect`s and all specs pass. 2 when `roc test` only warned |
-| 1 | An `expect` or a spec fails. A failed `roc test` stops the command before the specs |
+| 1 | An `expect`, the server check or a spec fails. A failed `roc test` or server check stops the command before the specs |
 | 2 | A bad command line, a host that cannot run here, or no spec that matches `--spec` |
 
-Every template of `boink new` has a spec in `specs/`: the counter has `specs/counter.scm`, and the routed templates (`--routes`) have `specs/routes.scm`. `boink test` runs it on the native host, so a new web app passes at once; a new macOS app runs it with `boink test --host=macos`. Its spec names no app: the app is the one of the app directory.
+Every template of `boink new` has a spec in `specs/`: the counter has `specs/counter.scm`, the routed templates (`--routes`) have `specs/routes.scm`, and the server-rendered one (`--ssr`) has `specs/home.scm`. `boink test` runs it on the host of the app's platform (the native host for a web app), so a new web, Blitz, DVUI, macOS or Android app passes at once. iOS has no spec host yet: use `--no-specs`. Its spec names no app: the app is the one of the app directory.
 
 A spec, `specs/counter.scm`, for the counter of `boink new`:
 
@@ -3393,7 +3451,7 @@ specs (native): 1 of 1 passed
 
 | Rule | Detail |
 |---|---|
-| The app | A spec with no `(app ...)` tests the app under test. `(app "PATH")` is a path from the app directory. `(app "dvui.roc" dvui)` and `(app "x.roc" macos)` name the app of the DVUI and macOS hosts. Each host takes the `(app ...)` of its own kind, else the app under test |
+| The app | A spec with no `(app ...)` tests the app under test. `(app "PATH")` is a path from the app directory. `(app "dvui.roc" dvui)`, `(app "x.roc" macos)` and `(app "y.roc" android)` name the app of the DVUI, macOS and Android hosts. Each host takes the `(app ...)` of its own kind, else the app under test |
 | Goldens | Optional. When `NAME.verdict` is beside `NAME.scm`, the lines of the run must be equal to it (the reason after ` # ` and the `react` lines are not compared). Without a golden, the spec passes when all its steps pass |
 | A host golden | A host that refuses a step, or that has other steps in an `(only ...)` block, has its golden in `NAME.<host>.verdict`. `--bless` writes it there |
 | No silent skip | A host that cannot run a step of the spec gives one `error` line for the whole spec, and the spec fails (unless its golden holds that line). A spec whose `(hosts ...)` does not name the host gives one `skip` line and passes |
@@ -3432,7 +3490,43 @@ specs (native): 1 of 1 passed
 
 On a Mac the test host replaces the host library of the checkout's macOS platform. Run `scripts/macos.sh host` before you build the app for use.
 
+### The Android host
+
+`boink test --host=android` builds the app for x64glibc and links it with the Linux test host of the Android platform: the engine of the Android platform with the recording sink of the macOS Linux test host. There is no device, no emulator and no Kotlin host.
+
+| Item | Detail |
+|---|---|
+| Where it runs | x86_64 Linux |
+| Which apps | Apps on the Android platform of a Boink checkout |
+| What it needs | zig (`zig build android-linux` builds the host) |
+| Its files | `.boink/test/android/` in the app directory |
+| Time limit | 60 s for each spec |
+| What it does not run | The steps that the macOS host does not run (`test-id` locators, checks of a served page, `wait` and `until`, `expect-react`), `:kind touch` and `long-press` (its pointer is a mouse or a pen), `expect-appkit` |
+
+Use `(only android ...)` for steps that only this host runs.
+
 A release bundle of a platform has no spec host yet: an app that names one can use only `--no-specs`.
+
+### The web host
+
+`boink test --host=web` builds the app for the web, serves it with the dev server of boink in test mode, and runs each spec in headless Chromium.
+
+```sh
+boink test --host=web --install-browser   # once: the browser into the cache of boink
+boink test --host=web                     # the expects, then the specs in the browser
+boink test --host=web --flavor=release    # the specs on the release build
+```
+
+| Item | Detail |
+|---|---|
+| Where it runs | Linux and macOS |
+| Which apps | Apps on the web platform of a Boink checkout |
+| What it needs | The Playwright driver of the checkout (`tools/playwright`, from `scripts/fetch-tools.sh`). The browser: `BOINK_SPEC_BROWSER_DIR` (a Playwright browsers directory, such as `tools/ms-playwright` of the checkout), else the cache of boink (`~/.cache/boink/spec/VERSION/ms-playwright`, or under `XDG_CACHE_HOME`), which `--install-browser` fills |
+| The page | The app is at the root of the test server (or at its base path). The page has no dev client, and it gets the test clock and the other test scripts that a spec needs. A spec needs no `(app ...)` |
+| The app server | When `Build.roc` names a server, boink builds it and starts it behind the test server, as in `boink dev` (`BOINK_DEV=1`, `BOINK_WWW` is the test site). A spec with `(setup (page "/PATH"))` opens the page of the server, from the base path of the app. The lines of the server go to `.boink/<app>/test/server.log` |
+| Its files | `.boink/test/web/` in the app directory: the runner (tests/spec/web.roc of the checkout, built once) and one build for each app |
+| Time limit | 180 s for each spec, the browser start included |
+| What it does not run | Allocation counts, `expect-tasks` |
 
 A handler that takes a `Ctx` cannot run in an `expect`: an `expect` is pure, and the handler is an effect. A spec on the native host runs it, with the effects recorded ([RECIPES 8](RECIPES.md#8-tests-testhost-and-specs)).
 
@@ -3814,6 +3908,7 @@ The table is a build without export; what `.export` changes: [Static export](#st
 | `index.html`, `404.html` | The shell: your `www/index.html` (boink adds its tags before `</head>`; it needs one `id="app"` element and no script of its own: WEB SHELL otherwise; what the element holds, such as `Loading`, shows until the app starts), or boink's own with `<title>` the app name and a link for each top-level `www/*.css`. `404.html` has the same bytes, for a URL that no file has |
 | `about.html` and `about/index.html` | The same shell, once for each static route of `routes/` (`about/`, `(auth)/login/`, `[[lang]]/docs/` without its value, `posts/[...rest]/` without a rest), so a host that serves `/about` from `about.html` and one that serves it from `about/index.html` both find it. A route with a parameter has no file: its URLs are answered by the host's fallback (`404.html`), and the router shows the page. With `.urls(Hash)` there is only `index.html` |
 | `_boink/boot.js` | The boot boink writes, the one stable name: it mounts the app and names the hashed files (the flags are the URL less the base, and the history index; an `id="boink-flags"` element of a server-rendered page wins and hydrates) |
+| `_boink/Card.<hash>.css` | The [stylesheet of a component](#the-stylesheet-of-a-component) that the app uses |
 | `_boink/runtime.<hash>.js`, `app.<hash>.wasm`, `router.<hash>.js` | The runtime, the wasm and the add-ons. The name has the first 8 hex digits of the SHA-256 of the content, so a deploy never mixes an old runtime with a new wasm: serve `_boink/*` as immutable and the rest with revalidation |
 | everything in `www/` | Copied as it is, subdirectories included; dot files are not copied. A file that has a shell's path (`www/about.html`, `www/404.html`) is WEB CLASH, and `www/_boink/` is WEB PATH |
 

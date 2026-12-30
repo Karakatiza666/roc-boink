@@ -1,0 +1,75 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+import core.Writer
+import core.Notify
+
+Model : { status : Str, clicks : Str, listening : Bool }
+
+# `Remind` posts a notification for a time with two buttons; `Cancel` takes it back.
+# `Listen` mounts `<boink:notification>`: a click that came before is delivered then.
+remind! : Io({}), Writer(Str) => Try({}, [Canceled])
+remind! = |io, status| {
+	posted = Notify.post!(io, {
+		id: "tea",
+		title: "Tea",
+		body: "The tea is ready.",
+		at: 1_700_000_600_000,
+		sound: Bool.True,
+		actions: [{ id: "snooze", title: "Snooze" }, { id: "done", title: "Done" }],
+	})
+	status.write!(|_| posted_text(posted))
+	Ok({})
+}
+
+posted_text : Try({}, Notify.Err) -> Str
+posted_text = |posted|
+	match posted {
+		Ok({}) => "posted"
+		Err(Denied) => "denied"
+		Err(NotGranted) => "not granted"
+		Err(Unsupported(why)) => "unsupported: ${why}"
+		Err(Failed(why)) => "failed: ${why}"
+		Err(Canceled) => "canceled"
+	}
+
+forget! : Io({}), Writer(Str) => Try({}, [Canceled])
+forget! = |io, status| {
+	Notify.cancel!(io, "tea")
+	status.write!(|_| "forgotten")
+	Ok({})
+}
+
+ask! : Io({}), Writer(Str) => Try({}, [Canceled])
+ask! = |io, status| {
+	before = permission_text(Notify.permission!(io, Bool.False))
+	after = permission_text(Notify.permission!(io, Bool.True))
+	status.write!(|_| "permission ${before}, then ${after}")
+	Ok({})
+}
+
+permission_text : [Granted, Denied, NotAsked] -> Str
+permission_text = |permission|
+	match permission {
+		Granted => "granted"
+		Denied => "denied"
+		NotAsked => "not asked"
+	}
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { status: "none", clicks: "", listening: Bool.False }
+</script>
+
+<vstack spacing={12} padding={All(20)}>
+	<text>{status}</text>
+	<text>clicks:{clicks}</text>
+	<hstack spacing={8}>
+		<button onclick={|_, ctx| ctx.at(status).run!(remind!)}>Remind</button>
+		<button onclick={|_, ctx| ctx.at(status).run!(forget!)}>Cancel</button>
+		<button onclick={|_, ctx| ctx.at(status).run!(ask!)}>Permission</button>
+		<button onclick={|_, _| listening = !listening}>Listen</button>
+	</hstack>
+	{#if listening}
+		<boink:notification on={|r| clicks = "${clicks} ${r.id}=${r.action}"} />
+	{/if}
+</vstack>

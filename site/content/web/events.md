@@ -123,7 +123,7 @@ The handler gets the usual event (`Input.PointerEvent`). A target in a shadow ro
 | `onsize={\|s\| ...}` | `Input.Size`: `width` and `height` of the border box, in CSS px | When the element is first laid out, and after each change of its size |
 | `onvisible={\|on\| ...}` | `Bool`: true when a part of the element is in the viewport | At mount, and when it comes into view or goes out of it |
 
-Do not change the size of the element from its own `onsize`. Blitz, DVUI and the mobile targets refuse these events.
+An inline element (a `<span>`) has no box to measure: give it `display: inline-block`. Do not change the size of the element from its own `onsize`. Blitz, DVUI and the mobile targets refuse these events.
 
 ## Facts of the page and media queries
 
@@ -137,6 +137,19 @@ Do not change the size of the element from its own `onsize`. Blitz, DVUI and the
 Each one gives its value at mount, then on each change. `query` is a fixed text with balanced parentheses. Blitz has `focused` and `visible`, DVUI has `focused`. Only the web has `<boink:match>`.
 
 [`<boink:media>`](/docs/boink/boink-media) takes these features on the web: `prefers-color-scheme`, `prefers-reduced-motion`, `prefers-contrast`, `forced-colors`, `prefers-reduced-transparency`, `pointer`, `hover`, `orientation` and `display-mode`. Blitz has the first two.
+
+## Audio and video
+
+`<audio>` and `<video>` take the binds `bind:paused`, `bind:time`, `bind:volume`, `bind:muted` and `bind:rate`, and `onloadedmetadata` gives a `Media.Info`. See [Media](/docs/boink/media#play-audio-and-video).
+
+| Event of the element | Bind it writes |
+|---|---|
+| `play`, `pause`, `ended` | `paused` |
+| `timeupdate` (about 4 times a second), `seeked` | `time` |
+| `volumechange` | `volume`, `muted` |
+| `ratechange` | `rate` |
+
+A `play` that the browser refuses, for example with no click before it, writes `paused` back as `Bool.True`. These parts of the runtime load with the first bind or `core.Media` call.
 
 ## Pointer
 

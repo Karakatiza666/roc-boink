@@ -151,12 +151,13 @@ Emit := [].{
 			Bare => "bare"
 		}
 
-	view_name : [Html, Dvui, Macos] -> Str
+	view_name : [Html, Dvui, Macos, Android] -> Str
 	view_name = |view|
 		match view {
 			Html => "html"
 			Dvui => "dvui"
 			Macos => "macos"
+			Android => "android"
 		}
 
 	## A locator's tokens, with its `@n`.
@@ -291,6 +292,9 @@ Emit := [].{
 			StepSource({ source, count }) => [q(source), count.to_str()]
 			ExpectSurfaces({ shown, ticking, time }) => [shown.to_str(), ticking.to_str(), time.to_str()]
 			ExpectScene(l, t) => [Emit.loc(l), q(t)]
+			Menu(path) => path.map(q)
+			ContextMenu(l, path) | MenuButton(l, path) => [Emit.loc(l)].concat(path.map(q))
+			ExpectMenuItem({ state, path }) => [state].concat(path.map(q))
 			WorkerPool(k) => [k.to_str()]
 			ExpectWorkers(ws) => ws.join_map(|w| [q(w.name), w.count.to_str()])
 			ExpectViews({ target, min, max }) => [Emit.loc(target), min.to_str(), max.to_str()]
@@ -400,7 +404,7 @@ Emit := [].{
 			}
 		}
 		if $out.is_empty() {
-			return Err({ pos, message: "only names at least one host: native, web, blitz, dvui, dvui-walk or macos" })
+			return Err({ pos, message: "only names at least one host: ${Step.host_list}" })
 		}
 		body = toks.drop_first($i)
 		match body.first() {
@@ -495,7 +499,7 @@ Emit := [].{
 
 expect {
 	match Step.parse(every) {
-		Ok(spec) => spec.steps.len() == 121 and spec.setup.len() == 10
+		Ok(spec) => spec.steps.len() == 125 and spec.setup.len() == 10
 		Err(_) => Bool.False
 	}
 }
@@ -615,6 +619,19 @@ expect {
 	own = "(test \"o\" (setup (app \"b.roc\" dvui)) (steps (expect-law)))"
 	Emit.driver_for(none, Dvui, Ok("d.roc")) == Lines("test \"n\"\napp \"d.roc\" dvui\nexpect-law # 1:40\n")
 		and Emit.driver_for(own, Dvui, Ok("d.roc")) == Emit.driver(own, Dvui)
+}
+
+## The Android runner (`boink test --host=android`) runs the app under test in the
+## view `android`, and keeps its `only android` steps.
+expect {
+	text = "(test \"n\" (steps (expect-law) (only android (host-answer \"share\" \"ok\"))))"
+	Emit.driver_for(text, Android, Ok("app.roc")) == Lines("test \"n\"\napp \"app.roc\" android\nexpect-law # 1:18\nhost-answer \"share\" \"ok\" # 1:45\n")
+}
+
+## With no app, the Android runner refuses the spec.
+expect {
+	text = "(test \"n\" (steps (expect-law)))"
+	Emit.driver(text, Android) == Verdict("test \"n\"\nerror 1:1: the android runner needs an app of the android vocabulary: (setup (app \"PATH.roc\" android))\n")
 }
 
 ## A runner that runs nothing gets its verdict lines: a refused step, no app of

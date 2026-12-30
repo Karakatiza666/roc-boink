@@ -3,6 +3,8 @@
 //!   TEMPLATE id, html ptr, html len, n refs, (path len, path...) for each ref
 //!   CLONE tmpl, base handle, before handle (NONE: end of the root)
 //!   TEXT h, value | ATTR h, name, value | PROP h, name, value | BOOL h, name, 0/1
+//!   MEDIA h, name, value (a media hole: `bind:paused` and the other binds of `<audio>` and
+//!   `<video>`; runtime.js gives it to media.js)
 //!   ON h, event, block handle, handler word: the handler index, bit 30 `|prevent`, bit 31
 //!      `|stop` (JF4), bits 29 to 26 the pointer flags (compile.zig `Handler.wire`)
 //!   MOVE first, last, before | REMOVE first, last
@@ -37,6 +39,7 @@ pub const LEAVE: u32 = 13;
 pub const REVIVE: u32 = 14;
 pub const FLIP: u32 = 15;
 pub const LAZY: u32 = 16;
+pub const MEDIA: u32 = 17;
 
 pub var CMDS = wordbuf.WordBuf{};
 var COUNT: u32 = 0;

@@ -131,13 +131,15 @@ test('runtime.js has the export shape of Web.single: only `export async function
   assert.deepEqual(exportsOf(readFileSync(path.join(www, 'runtime.js'), 'utf8')), ['mount']);
 });
 
-test('the add-ons (router.js, pointer.js, stream.js, locks.js, gpu.js, jobs.js) have the add-on shape of Web.single: no import, declared exports', () => {
+test('the add-ons (router.js, pointer.js, stream.js, locks.js, gpu.js, jobs.js, observe.js, media.js) have the add-on shape of Web.single: no import, declared exports', () => {
   assert.deepEqual(exportsOf(readFileSync(path.join(www, 'router.js'), 'utf8')), ['leave', 'router']);
   assert.deepEqual(exportsOf(readFileSync(path.join(www, 'pointer.js'), 'utf8')), ['pointer']);
   assert.deepEqual(exportsOf(readFileSync(path.join(www, 'stream.js'), 'utf8')), ['stream']);
   assert.deepEqual(exportsOf(readFileSync(path.join(www, 'locks.js'), 'utf8')), ['locks']);
   assert.deepEqual(exportsOf(readFileSync(path.join(www, 'gpu.js'), 'utf8')), ['gpu', 'gpuStats']);
   assert.deepEqual(exportsOf(readFileSync(path.join(www, 'jobs.js'), 'utf8')), ['jobs', 'jobStats']);
+  assert.deepEqual(exportsOf(readFileSync(path.join(www, 'observe.js'), 'utf8')), ['observe']);
+  assert.deepEqual(exportsOf(readFileSync(path.join(www, 'media.js'), 'utf8')), ['media']);
   assert.deepEqual(exportsOf(readFileSync(path.join(www, 'pages.js'), 'utf8')), ['fresh', 'refill', 'pages']);
   assert.deepEqual(exportsOf(readFileSync(path.join(www, 'region.js'), 'utf8')), ['region']);
   // Any other add-on of the platform is checked too: a new file must have the shape.

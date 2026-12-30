@@ -744,7 +744,10 @@ serve)
 	serve_pid=
 	trap '[ -z "$serve_pid" ] || kill "$serve_pid" 2> /dev/null || true; rm -rf "$w"' EXIT
 	serve_dir "$rel" "$w"
-	while read -r name url; do echo "$name http://127.0.0.1:$serve_port/${url##*/}"; done < "$rel/urls.txt"
+	while read -r name url; do
+		[[ " $THIRD_PARTY " == *" $name "* ]] || url=http://127.0.0.1:$serve_port/${url##*/}
+		echo "$name $url"
+	done < "$rel/urls.txt"
 	wait "$serve_pid"
 	;;
 [0-9]*.[0-9]*.[0-9]*)
