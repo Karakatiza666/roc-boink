@@ -834,7 +834,8 @@ pins() {
 		case $f in
 		packages/wgsl/main.roc | tests/wgsl/skeleton/main.roc) pin=nightly-reify-2026-12-17-5d267c7 ;;
 		esac
-		for p in $(grep -o 'roc: *"[^"]*"' "$f" | sed 's/roc: *"\(.*\)"/\1/'); do
+		# The header ends at the first import: a record of the code can have a field `roc` too.
+		for p in $(sed '/^import /q' "$f" | grep -o 'roc: *"[^"]*"' | sed 's/roc: *"\(.*\)"/\1/'); do
 			n=$((n + 1))
 			[ "$p" = "$pin" ] || bad="$bad $f($p, not $pin)"
 		done
