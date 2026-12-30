@@ -3,10 +3,10 @@ import core.Ctx
 
 Size : [Small, Medium, Large]
 
-Model : { user : Str, password : Str, new_password : Str, show : Bool, wifi : Bool, copies : I64, level : I64, size : Size, topics : List(Str) }
+Model : { user : Str, password : Str, new_password : Str, show : Bool, wifi : Bool, copies : I64, level : I64, size : Size, topics : List(Str), query : Str, searches : U64, city : Str }
 
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { user: "", password: "", new_password: "", show: Bool.False, wifi: Bool.False, copies: 1, level: 40, size: Medium, topics: ["mail"] }
+init! = |_args, _ctx| { user: "", password: "", new_password: "", show: Bool.False, wifi: Bool.False, copies: 1, level: 40, size: Medium, topics: ["mail"], query: "", searches: 0, city: "" }
 </script>
 
 <vstack spacing={8} padding={All(16)} align={Fill} width={AtLeast(320)}>
@@ -48,4 +48,11 @@ init! = |_args, _ctx| { user: "", password: "", new_password: "", show: Bool.Fal
 		<checkbox title="Mail" value="mail" bind:group={topics} />
 	</hstack>
 	<text>Topics: {Str.join_with(topics, ", ")}</text>
+
+	<!-- Return in a search field sends its own `submit`. -->
+	<search-field placeholder="Search" aria-label="Search" bind:value={query} onsubmit={|_| searches = searches + 1} />
+	<text>Query is {query}, searched {searches.to_str()} times</text>
+	<!-- A combo box takes any text; `choices` complete it. -->
+	<combo-box choices={["Lisbon", "London", "Oslo"]} placeholder="City" aria-label="City" bind:value={city} />
+	<text>City is {city}</text>
 </vstack>

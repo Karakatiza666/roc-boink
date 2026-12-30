@@ -32,7 +32,7 @@ The root is one element, usually a stack. There is no `<window>` element, becaus
 | Layout | `vstack`, `hstack`, `form`, `box`, `scroll`, `divider`, `spacer`, `overlay` |
 | Lists | `list`, `row` |
 | Text and pictures | `text`, `image` (an SF Symbol), `asset-image` |
-| Controls | `button`, `text-field`, `text-area`, `checkbox`, `radio`, `switch`, `stepper`, `slider`, `dropdown`, `segmented`, `progress` |
+| Controls | `button`, `text-field`, `text-area`, `search-field`, `combo-box`, `checkbox`, `radio`, `switch`, `stepper`, `slider`, `dropdown`, `segmented`, `progress` |
 | Files | `file-button`, `drop-zone` |
 | Other | `shortcut`, `hover`, `surface` (drawing), `gpu-surface` |
 
@@ -90,11 +90,20 @@ A `stepper` has no text of its own, so put a `text` beside it and give it an `ar
 
 Each radio has a `value`, and `bind:group` writes the picked one, so `size` can be a tag union. Checkboxes with `bind:group` share a `List`: each box adds or drops its `value`, in the order of the boxes. An `aria-label` on a `vstack` or `hstack` names the group for VoiceOver.
 
+### Search field and combo box
+
+```boink
+<search-field placeholder="Search" aria-label="Search" bind:value={query} onsubmit={|_| searches = searches + 1} />
+<combo-box choices={cities} placeholder="City" aria-label="City" bind:value={city} />
+```
+
+A `search-field` has an icon and a clear button. Return sends its `submit`, not the `submit` of a form around it. A `combo-box` takes any text, and `choices` complete what the user types. A pick from the list sends `input` and then `change`.
+
 ## Binds
 
 | Bind | Elements | Type of the field |
 |---|---|---|
-| `bind:value` | `text-field`, `text-area` | `Str` |
+| `bind:value` | `text-field`, `text-area`, `search-field`, `combo-box` | `Str` |
 | `bind:value` | `slider`, `stepper` | A number type |
 | `bind:value` | `dropdown`, `segmented` | `Str`, the title. With `values={list}` beside `choices`, another type |
 | `bind:checked` | `checkbox`, `switch` | `Bool` |

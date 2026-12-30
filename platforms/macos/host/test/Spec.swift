@@ -67,7 +67,9 @@ extension StepRun {
         case "radio": return ["radio"]
         case "group": return ["vstack", "hstack"]
         case "spinbutton": return ["stepper"]
-        case "combobox", "listbox": return ["dropdown"]
+        case "combobox": return ["dropdown", "combo-box"]
+        case "listbox": return ["dropdown"]
+        case "searchbox": return ["search-field"]
         case "radiogroup", "tablist": return ["segmented"]
         case "progressbar": return ["progress"]
         case "img": return ["image", "asset-image"]
@@ -113,8 +115,8 @@ extension StepRun {
     /// (checkbox) and enabled state (not the text area: its NSTextView answers AXEnabled false
     /// while it takes text) come from the element. The node's attributes are only the Linux
     /// test host's model of them. The other tags are read from the node.
-    static let axTags: Set<String> = ["button", "file-button", "checkbox", "switch", "radio", "text-field", "text-area", "slider", "stepper", "dropdown", "segmented"]
-    static let axValueTags: Set<String> = ["text-field", "text-area", "slider", "stepper", "dropdown", "segmented"]
+    static let axTags: Set<String> = ["button", "file-button", "checkbox", "switch", "radio", "text-field", "text-area", "search-field", "combo-box", "slider", "stepper", "dropdown", "segmented"]
+    static let axValueTags: Set<String> = ["text-field", "text-area", "search-field", "combo-box", "slider", "stepper", "dropdown", "segmented"]
     static let checkableTags: Set<String> = ["checkbox", "switch", "radio"]
 
     /// The AX roles (as the `ax` tree prints them) of a spec role, for the tags of `axTags`.
@@ -128,6 +130,7 @@ extension StepRun {
         case "radio": return ["radiobutton"]
         case "spinbutton": return ["incrementor"]
         case "combobox", "listbox": return ["popupbutton", "combobox"]
+        case "searchbox": return ["textfield"]
         case "radiogroup", "tablist": return ["radiogroup", "tabgroup"]
         default: return []
         }
@@ -716,7 +719,9 @@ extension StepRun {
             try send(n, "input", try text1(args, 0))
         case "select-option":
             guard args.count == 1 else { throw Stop.bad }
-            try send(n, "change", try text1(args, 0))
+            // A combo box's pick is its text too (Fields.swift `comboBoxSelectionDidChange`).
+            if n.name == Host.elementName("combo-box"), n.listeners["input"] != nil { try send(n, "input", try text1(args, 0)) }
+            if n.name != Host.elementName("combo-box") || n.listeners["change"] != nil { try send(n, "change", try text1(args, 0)) }
         case "slide":
             // The NSSlider takes the value inside its range; its value goes to `input`, as a
             // drag does.
@@ -920,7 +925,7 @@ extension StepRun {
     /// a text area's text view (the views of the key view loop without Full Keyboard Access);
     /// nil for any other element.
     func focusView(_ n: Node) -> NSView? {
-        if n.name == Host.elementName("text-field"), let field = n.control as? NSTextField, field.isEditable, field.isEnabled {
+        if Host.textFieldNames.contains(n.name ?? ""), let field = n.control as? NSTextField, field.isEditable, field.isEnabled {
             return field
         }
         if n.name == Host.elementName("text-area"), let text = (n.view as? NSScrollView)?.documentView as? NSTextView, text.isEditable {

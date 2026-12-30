@@ -8,6 +8,7 @@
 - macOS: `<text-field>` has `secure` (no value, or a `Bool` in braces, so a "Show password" box needs no `{#if}`) and `autofill` (`Mac.Autofill`), as on mobile. A secure field's text is masked in the transcript of the Swift step mode. Example: `examples/macos/controls`.
 - macOS: `<switch>` (`bind:checked`), `<stepper>` (`bind:value`, `wraps`) and `step` on `<slider>`.
 - macOS: `<radio>`, `bind:group` on `<radio>` and `<checkbox>`, and `aria-label` on `<vstack>` and `<hstack>`.
+- macOS: `<search-field>` and `<combo-box>`.
 
 ### Fixed
 

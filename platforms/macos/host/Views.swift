@@ -221,6 +221,10 @@ extension Host {
             view = NSButton(title: "", target: self, action: #selector(pressed(_:)))
         case "ui-text-field":
             view = makeTextField(n)  // Fields.swift
+        case "ui-search-field":
+            view = makeSearchField(n)
+        case "ui-combo-box":
+            view = makeComboBox(n)
         case "ui-text-area":
             let scroll = NSTextView.scrollableTextView()
             scroll.borderType = .bezelBorder
@@ -425,6 +429,9 @@ extension Host {
         case (let picture as Picture, "aria-label"):
             picture.label(value ?? "")
         // Choices
+        case (let combo as NSComboBox, "choices"):
+            combo.removeAllItems()
+            combo.addItems(withObjectValues: Host.choices(value))
         case (let popup as NSPopUpButton, "choices"):
             popup.removeAllItems()
             popup.addItems(withTitles: Host.choices(value))
@@ -1172,11 +1179,17 @@ extension Host {
 
     func controlTextDidChange(_ note: Notification) {
         guard let field = note.object as? NSTextField, let n = byView[ObjectIdentifier(field)] else { return }
+        (field as? SearchField)?.reported = field.stringValue
         dispatch("input", at: n, text: field.stringValue)
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         guard selector == #selector(NSResponder.insertNewline(_:)), let n = byView[ObjectIdentifier(control)] else { return false }
+        // A search field's Return is its own `submit`, not its form's.
+        if n.name == Host.elementName("search-field") {
+            if n.listeners["submit"] != nil { dispatch("submit", at: n) }
+            return true
+        }
         submit(from: n)
         return true
     }

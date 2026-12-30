@@ -114,7 +114,7 @@ extension StepRun {
     /// The text view that edits node `n`: a text field's field editor (while it edits), or
     /// a text area's own text view.
     private func editorView(_ n: Node) -> NSTextView? {
-        if n.name == Host.elementName("text-field"), let field = n.control as? NSTextField {
+        if Host.textFieldNames.contains(n.name ?? ""), let field = n.control as? NSTextField {
             return field.currentEditor() as? NSTextView
         }
         if n.name == Host.elementName("text-area"), let scroll = n.view as? NSScrollView {
@@ -140,7 +140,7 @@ extension StepRun {
     /// The text view of the text field or text area `n`, which gets the focus with the caret
     /// at the end of its text unless it has it.
     private func focus(_ n: Node) throws -> NSTextView {
-        let isField = n.name == Host.elementName("text-field")
+        let isField = Host.textFieldNames.contains(n.name ?? "")
         let isArea = n.name == Host.elementName("text-area")
         if let editor = focusedEditor(n) { return editor }
         var target: NSView?
