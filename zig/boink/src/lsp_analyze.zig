@@ -2721,8 +2721,11 @@ test "lsp_analyze: completion of `<boink:media>`, its attributes and its feature
     const attrs = try complete(a, testing.io, .{ .op = "complete", .path = "/x/M.boink", .text = src, .position = pointAfter(src, "<boink:media ") });
     try testing.expect(hasLabel(attrs, "feature") and hasLabel(attrs, "on") and !hasLabel(attrs, "name"));
     const values = try complete(a, testing.io, .{ .op = "complete", .path = "/x/M.boink", .text = src, .position = pointAfter(src, "feature=\"prefers-") });
-    try testing.expectEqual(@as(usize, 2), values.len);
-    try testing.expect(hasLabel(values, "prefers-color-scheme") and hasLabel(values, "prefers-reduced-motion"));
+    // Every feature of the schema, in its order, whatever is typed: the client filters.
+    const features = schemam.html.sub("media").?.words;
+    try testing.expectEqual(features.len, values.len);
+    for (features, values) |f, it| try testing.expectEqualStrings(f.name, it.label);
+    try testing.expect(hasLabel(values, "prefers-color-scheme"));
     // Another attribute's value gets nothing.
     const other = try complete(a, testing.io, .{ .op = "complete", .path = "/x/M.boink", .text = "<boink:port name=\"p\" />", .position = pointAfter("<boink:port name=\"p\" />", "name=\"") });
     try testing.expectEqual(@as(usize, 0), other.len);
@@ -2848,9 +2851,21 @@ test "lsp_analyze: the tag, attribute and event lists come from the schema (D2)"
     // The html schema: its own directives, then the core ones (D3), then the events.
     const attrs = try complete(a, testing.io, .{ .op = "complete", .path = "/x/S.boink", .text = src, .position = pointAfter(src, "<p ") });
     const want = [_][]const u8{ "bind:value", "bind:checked", "bind:group", "class:", "style:", "transition:", "in:", "out:", "onclick", "oninput", "onchange", "onkeydown", "onkeyup", "onblur", "onfocus", "onsubmit", "ondblclick" };
-    // The events are the whole `events` list of the schema (XS1): its first nine above.
-    try testing.expectEqual(want.len - 9 + schemam.html.events.len, attrs.len);
-    for (want, attrs[0..want.len]) |w, it| try testing.expectEqualStrings(w, it.label);
+    // These, in this order; the schema can add binds, directives and events between them.
+    var found: usize = 0;
+    for (attrs) |it| if (found < want.len and std.mem.eql(u8, want[found], it.label)) {
+        found += 1;
+    };
+    try testing.expectEqual(want.len, found);
+    // All that the schema has, and nothing more: a bound name once, no `refuse` entry, and no
+    // directive of a keyed each's item root (`animate:`).
+    var offered: std.StringHashMapUnmanaged(void) = .empty;
+    for (schemam.html.bind) |b| if (b.refuse.len == 0) try offered.put(a, try std.fmt.allocPrint(a, "bind:{s}", .{b.name}), {});
+    for (schemam.html.directives) |d| if (d.form != .bind and d.place != .each_item_root) try offered.put(a, try std.fmt.allocPrint(a, "{s}:", .{d.prefix}), {});
+    for (schemam.html.events) |e| try offered.put(a, try std.fmt.allocPrint(a, "on{s}", .{e}), {});
+    try testing.expectEqual(offered.count(), attrs.len);
+    var names = offered.keyIterator();
+    while (names.next()) |name| try testing.expect(hasLabel(attrs, name.*));
     const tags = try complete(a, testing.io, .{ .op = "complete", .path = "/x/S.boink", .text = src, .position = pointAfter(src, "\t<b") });
     // By label, in the schema's order; the list can grow (A9: `boink:frame`).
     const want_tags = [_][]const u8{ "boink:port", "boink:every", "boink:window", "boink:effect", "boink:media", "boink:frame" };
