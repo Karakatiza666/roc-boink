@@ -494,9 +494,10 @@ extension Host {
             guard let id = top.id, nodes[id] === top, let parent = top.parent else { continue }
             mountModals(top)
             // A `hover` has no view: its child's stands in its place (Hover.swift). The implicit
-            // `app` element holds windows as the root does (Windows.swift).
+            // `app` element holds windows as the root does (Windows.swift). Nor has a
+            // `form-row`: its cells are its grid's (Layouts.swift).
             var owner = parent
-            while owner.name == Host.hoverName, let up = owner.parent { owner = up }
+            while owner.name == Host.hoverName || owner.name == Host.formRowName, let up = owner.parent { owner = up }
             // A new button or text of a dialog changes its alert.
             if owner.name == Host.dialogName { markChildren(parent); continue }
             if owner !== root && owner.name != Host.appName {

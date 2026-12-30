@@ -218,9 +218,10 @@ extension Host {
     /// Give an element its AppKit view, decided once by its name.
     func makeView(_ n: Node) {
         // `ui-hover` has no view: its child's stands in its place (Hover.swift). Nor has the
-        // implicit `app` element, which holds the windows (Windows.swift).
+        // implicit `app` element, which holds the windows (Windows.swift), or a `ui-form-row`,
+        // whose cells its grid holds (Layouts.swift).
         guard n.view == nil, let name = n.name, name != "ui-hover", name != Host.appName, !Host.isMenuElement(n),
-              !Host.isDialogPart(n) else { return }
+              !Host.isDialogPart(n), name != Host.formRowName else { return }
         let view: NSView
         switch name {
         case "ui-hstack", "ui-vstack", "ui-form", "ui-row":
@@ -236,6 +237,8 @@ extension Host {
             let flow = FlowView(grid: name == "ui-grid")  // Layouts.swift
             flowViews.add(flow)
             view = flow
+        case "ui-form-grid":
+            view = FormGridView.make()  // Layouts.swift
         case "ui-scroll":
             let box = ScrollBox(axis: n.attrs["axis"] ?? "vertical")  // `axis` is static: the view is made with it
             box.setContentHuggingPriority(.init(1), for: .vertical)
@@ -420,6 +423,7 @@ extension Host {
         if Host.isMenuElement(n) { return }
         // A toolbar's items are made from their nodes (Toolbar.swift).
         if Host.isToolbarPart(n) { return }
+        if n.name == Host.formRowName { return }
         // A dialog's parts have views only while its alert is up (Dialogs.swift).
         if Host.isDialogPart(n) && n.view == nil { return }
         // What a menu button shows is the first item of its menu.
@@ -1236,6 +1240,8 @@ extension Host {
             if framedViews.contains(ObjectIdentifier(surface)), let parent = owner.parent { markChildren(parent) }
         case let flow as FlowView:
             flow.hold(childViews(owner))
+        case let grid as FormGridView:
+            arrangeFormGrid(grid, owner)
         case let overlay as Overlay:
             let views = childViews(owner)
             overlay.hold(views.first, views.dropFirst().first)
