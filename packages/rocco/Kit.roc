@@ -321,28 +321,26 @@ Kit(w, a, ev, c) := {
 	## and `Show.terrain` in `show`. `height` gives the height at (x, z), and the steps of the game can call
 	## the same function. `material` gives the number of an entry of `materials`, of 1 to 64. The turns make the
 	## tiles, four in each and the coarse ones first, so there is no service in `App`. `Kit.workers` is for a world
-	## with no border, or for a function that takes milliseconds for a tile. `paint` gives the colours of
-	## the ground with exact edges: `Terrain.painted(map.picture({ look }))` for a map of `areas`.
-	made_land : { width : F32, depth : F32, height : (F32, F32 -> F32), material : (F32, F32 -> U8), materials : List(Terrain.Material), paint ?: Terrain.Paint } -> Kit.CellStream(w, Kit(w, a, ev, c))
+	## with no border, or for a function that takes milliseconds for a tile. `ground` is for another kind of
+	## ground than `Kit.ground`, such as `Kit.painted_ground(map.picture({ look }))` for a map of `areas`.
+	made_land : { width : F32, depth : F32, height : (F32, F32 -> F32), material : (F32, F32 -> U8), materials : List(Terrain.Material), ground ?: (Terrain.Config -> Kit.GroundPart(Kit(w, a, ev, c))) } -> Kit.CellStream(w, Kit(w, a, ev, c))
 	made_land = |fixed| {
 		{ width, depth, height, material, materials, .. } = fixed
 		made = { width, depth, height, material }
 		cells = RoccoMade.cells(made)
-		slots = cells.capacity
-		land_conf : Terrain.Config
-		land_conf = match fixed.?paint {
-			Ok(paint) => { edge: RoccoMade.edge, slots, materials, paint }
-			Err(_) => { edge: RoccoMade.edge, slots, materials }
-		}
+		conf = { edge: RoccoMade.edge, slots: cells.capacity, materials }
 		{
 			cells,
 			zone: |_| RoccoMade.zone,
 			from: {
 				is_open: |open| open.has_only(),
-				open!: |_, conf| Ok({ cells: { ..conf, only: These(RoccoMade.keys(made, conf.radii.len())) }, load!: |_, _| {} }),
+				open!: |_, of| Ok({ cells: { ..of, only: These(RoccoMade.keys(made, of.radii.len())) }, load!: |_, _| {} }),
 				take: |state, open, extra, stage| RoccoMade.take(made, state, open, extra, stage),
 			},
-			ground: Kit.ground(land_conf),
+			ground: match fixed.?ground {
+				Ok(other) => other(conf)
+				Err(_) => Kit.ground(conf)
+			},
 		}
 	}
 
@@ -364,6 +362,18 @@ Kit(w, a, ev, c) := {
 		make!: make_ground!,
 		take: take_ground,
 	}
+
+	## `ground` with colours from a paint function on the GPU (`Terrain.painted`): for the field
+	## `ground` of `made_land`, or `Kit.painted_ground(layer)(config)` for a streamed world.
+	## `Show.repaint_ground` writes a part of the data again.
+	painted_ground : { data : List(U8), source : Str, .. } -> (Terrain.Config -> Kit.GroundPart(Kit(w, a, ev, c)))
+	painted_ground = |{ data, source, .. }|
+		|conf| {
+			conf,
+			new: Terrain.new,
+			make!: |screen, config, parts, of| make_painted!(screen, config, parts, of, { data, source }),
+			take: take_ground,
+		}
 
 	## The crowds of the package `troops`. Make it with `troops`.
 	TroopsPart(s) : {
@@ -1310,6 +1320,15 @@ make_ground! = |screen, config, parts, conf| {
 	Ok({})
 }
 
+make_painted! : RoccoGpu.Screen(Kit(w, a, ev, c)), Stage.Config, Stage.Parts, Terrain.Config, { data : List(U8), source : Str } => Try({}, Str)
+make_painted! = |screen, config, parts, conf, layer| {
+	io = screen.device.host()
+	made = RoccoGpu.make!(screen, Terrain.painted(Terrain.kit(config, conf), layer)) ? GpuDevice.message
+	ground = Terrain.new(conf).install_painted(made, parts, layer.data.len())
+	io.write!(|k| { ..k, extra: k.extra.edit(|p| { ..p, grounds: [ground] }) })
+	Ok({})
+}
+
 take_ground : Extra, Cells, Frame.Arrivals, Stage -> (Cells, Stage)
 take_ground = |extra, cells, mail, stage|
 	match extra.get().grounds.first() {
@@ -1701,12 +1720,12 @@ expect solved("a.tex: gone", ["b.tex", "a.tex"]) == "" and solved("a.tex: gone",
 expect [0, 1, 5, 6, 99].map(pause_ms) == [1000, 2000, 32000, 60000, 60000]
 expect done_part({ done: 1, total: 4, failed: 0 }) == 0.25 and done_part({ done: 0, total: 0, failed: 0 }) == 0
 
-# `made_land` gives its paint to the ground, and no paint without one.
+# `made_land` takes another ground in place of `ground`.
 expect {
 	land : Kit.CellStream(U8, Kit(U8, U8, U8, U8))
-	land = Kit.made_land({ width: 32, depth: 32, height: |_, _| 0, material: |_, _| 0, materials: [], paint: Terrain.painted({ data: [1, 2, 3, 4], source: "" }) })
+	land = Kit.made_land({ width: 32, depth: 32, height: |_, _| 0, material: |_, _| 0, materials: [], ground: |conf| Kit.ground({ ..conf, slots: 7 }) })
 	plain : Kit.CellStream(U8, Kit(U8, U8, U8, U8))
 	plain = Kit.made_land({ width: 32, depth: 32, height: |_, _| 0, material: |_, _| 0, materials: [] })
-	size = |stream| stream.?ground.map_ok(|g| g.conf.?paint.map_ok(|p| p.data.len()) ?? 0) ?? 99
-	size(land) == 4 and size(plain) == 0
+	slots = |stream| stream.?ground.map_ok(|g| g.conf.slots) ?? 0
+	slots(land) == 7 and slots(plain) == plain.cells.capacity
 }

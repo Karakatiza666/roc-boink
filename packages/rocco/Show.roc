@@ -237,10 +237,9 @@ no_troops = "Show.troops and Show.fallen: the spec has no `troops: Kit.troops(..
 
 # `repaint_ground` writes into the paint of the ground, and keeps the ground for the next frame.
 expect {
-	paint = Terrain.painted({ data: List.repeat(0, 16), source: "" })
 	parts = { ..Stage.no_parts, records: 9, frame: 6, view_group: 7, lit_group: 8 }
 	made = { pipelines: [101, 102], buffers: [201, 202, 203, 204], textures: [], samplers: [], groups: [301, 302] }
-	ground = Terrain.new({ edge: 1, slots: 1, materials: [{ colour: 0, rough: 1 }], paint }).install(made, parts)
+	ground = Terrain.new({ edge: 1, slots: 1, materials: [{ colour: 0, rough: 1 }] }).install_painted(made, parts, 16)
 	stage = Stage.new(Stage.flat).install(parts).turn()
 	writes = |s| s.finish().commands().len() > stage.finish().commands().len()
 	(once, extra) = repainted(stage, Extra.new({ grounds: [ground], crowds: [], panels: [] }), 0, [1, 2, 3, 4])
