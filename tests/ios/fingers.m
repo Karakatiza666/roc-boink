@@ -110,15 +110,15 @@ __attribute__((visibility("default"))) int boink_test_finger(int id, int phase, 
 	return 1;
 }
 
-static AURenderCallbackStruct player;
 static _Atomic(float) loudest;
-// -1: no callback of the app came here.
+// The libraries of the system have units too. Only a callback of the program itself is heard. -1: none came here.
 static _Atomic(int) played = -1;
 // The callbacks with no memory for the samples, and the size of the last buffer.
 static _Atomic(int) empty, bytes;
 
 static OSStatus heard(void *ctx, AudioUnitRenderActionFlags *flags, const AudioTimeStamp *time, UInt32 bus, UInt32 count, AudioBufferList *out) {
-	OSStatus status = player.inputProc(player.inputProcRefCon, flags, time, bus, count, out);
+	const AURenderCallbackStruct *player = ctx;
+	OSStatus status = player->inputProc(player->inputProcRefCon, flags, time, bus, count, out);
 	float most = atomic_load(&loudest);
 	for (UInt32 b = 0; out && b < out->mNumberBuffers; b++) {
 		const float *sample = out->mBuffers[b].mData;
@@ -132,9 +132,14 @@ static OSStatus heard(void *ctx, AudioUnitRenderActionFlags *flags, const AudioT
 }
 
 static OSStatus setProperty(AudioUnit unit, AudioUnitPropertyID what, AudioUnitScope scope, AudioUnitElement element, const void *data, UInt32 size) {
-	if (what != kAudioUnitProperty_SetRenderCallback || !data || size != sizeof player) return AudioUnitSetProperty(unit, what, scope, element, data, size);
-	player = *(const AURenderCallbackStruct *)data;
-	AURenderCallbackStruct mine = { heard, NULL };
+	if (what != kAudioUnitProperty_SetRenderCallback || !data || size != sizeof(AURenderCallbackStruct)) return AudioUnitSetProperty(unit, what, scope, element, data, size);
+	Dl_info from;
+	const void *call = (const void *)((const AURenderCallbackStruct *)data)->inputProc;
+	if (!call || !dladdr(call, &from) || strcmp(strrchr(from.dli_fname, '/') ?: "", strrchr(NSBundle.mainBundle.executablePath.UTF8String, '/'))) return AudioUnitSetProperty(unit, what, scope, element, data, size);
+	// It stays, because the unit can call it at any time.
+	AURenderCallbackStruct *player = malloc(sizeof *player);
+	*player = *(const AURenderCallbackStruct *)data;
+	AURenderCallbackStruct mine = { heard, player };
 	atomic_store(&played, 0);
 	return AudioUnitSetProperty(unit, what, scope, element, &mine, sizeof mine);
 }
