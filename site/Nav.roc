@@ -197,6 +197,7 @@ Nav :: {}.{
 		{
 			name: "System",
 			pages: [
+				("boink/system", "Open, environment and programs"),
 				("blitz/system", "Files and programs"),
 				("blitz/notifications", "Notifications"),
 				("blitz/no-gpu", "No usable GPU"),

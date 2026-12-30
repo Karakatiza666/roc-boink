@@ -7,8 +7,8 @@ A desktop app can use files, programs and other services of the computer. The ca
 | Module | What it does |
 |---|---|
 | `pf.File` | Read, write, list, delete and watch files, and choose a file or a folder |
-| `pf.Desktop` | Open a URL or a file, show a [notification](/docs/blitz/notifications), read an environment variable, register images and fonts |
-| `pf.Process` | Run a program, or start one and read its output line by line |
+| `pf.Desktop` | Open a URL or a file and read an environment variable (both are [core Os](/docs/boink/system)), show a [notification](/docs/blitz/notifications), register images and fonts |
+| `pf.Process` | Run a program, or start one and read its output line by line. Now in [core Process](/docs/boink/system), which this module passes calls to |
 | `pf.Clipboard` | Read and set the text of the clipboard |
 | `pf.Args` | Read the arguments of the command line |
 
