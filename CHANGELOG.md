@@ -1,5 +1,9 @@
 ## Unreleased
 
+### Added
+
+- `core.Input` has `SortEvent`, `Reorder`, `apply_reorder`, `Size`, `TextSelection` and `Places`, and `core.Lazy` has `pick`. `Dvui.SortEvent` is now `Input.SortEvent` (the same record), and `Dvui.reorder_data` gives the `Input.Reorder` of a `<reorder>`. [GUIDE](docs/GUIDE.md#events).
+
 ### Fixed
 
 - Web: on a busy page, a vsync turn of `App.game` could have an earlier time than the arrival turn before it. Its `gap_ns` then was a huge number, and an app that added it to a clock stopped with "Integer addition overflowed". The time of a turn now never goes back.
