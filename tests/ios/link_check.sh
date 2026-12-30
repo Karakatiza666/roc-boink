@@ -4,12 +4,13 @@
 set -euo pipefail
 W=$(mktemp -d "${TMPDIR:-/tmp}/ios-link.XXXXXX")
 trap 'rm -rf "$W"' EXIT
-mkdir -p "$W/bin" "$W/files/pictures"
+mkdir -p "$W/bin" "$W/files/pictures" "$W/sounds/deep"
 for n in xcrun codesign plutil; do ln -s "$PWD/tests/ios/fake_xcode.py" "$W/bin/$n"; done
 echo grey > "$W/files/pictures/grey.png"
-for n in host engine anim media gpu wgpu; do echo $n > "$W/$n.a"; done
+printf 'a pack \216BkOpus\001' > "$W/sounds/deep/a.pack"
+for n in host engine anim media opus gpu wgpu; do echo $n > "$W/$n.a"; done
 export PATH=$W/bin:$PATH FAKE_LOG=$W/log FAKE_SWIFT=6.2 BOINK=/usr/bin/true
-export IOS_HOST_LIB=$W/host.a IOS_ENGINE_LIB=$W/engine.a IOS_ANIM_LIB=$W/anim.a IOS_MEDIA_LIB=$W/media.a IOS_GPU_LIB=$W/gpu.a IOS_WGPU_LIB=$W/wgpu.a
+export IOS_HOST_LIB=$W/host.a IOS_ENGINE_LIB=$W/engine.a IOS_ANIM_LIB=$W/anim.a IOS_MEDIA_LIB=$W/media.a IOS_OPUS_LIB=$W/opus.a IOS_GPU_LIB=$W/gpu.a IOS_WGPU_LIB=$W/wgpu.a
 mkdir -p zig-out/ios
 [ -f zig-out/ios/wgpu-native.md ] || { echo "the licenses of wgpu-native" > zig-out/ios/wgpu-native.md; trap 'rm -rf "$W" zig-out/ios/wgpu-native.md' EXIT; }
 
@@ -47,6 +48,9 @@ done
 app gpu 'boink:core.GpuDevice.open!' 'host engine anim gpu wgpu -DBOINK_GPU wgpu-native.md'
 app game $'boink:core.Asset.open!.media\nboink:core.GpuDevice.open!' 'host engine anim media gpu wgpu -DBOINK_MEDIA -DBOINK_GPU boink-media.md wgpu-native.md' \
 	--assets "$W/files" --orientation landscape --fullscreen
+app sound 'boink:core.Audio.open!.media' 'host engine anim opus media -DBOINK_MEDIA boink-media.md boink-opus.md' --assets "$W/sounds"
+app silent 'boink:core.Audio.open!.media' 'host engine anim media -DBOINK_MEDIA boink-media.md' --assets "$W/files"
+app deaf 'boink:core.Host.log!' 'host engine anim' --assets "$W/sounds"
 key plain BoinkFullscreen None
 key plain UISupportedInterfaceOrientations "['UIInterfaceOrientationPortrait', 'UIInterfaceOrientationLandscapeLeft', 'UIInterfaceOrientationLandscapeRight']"
 key game BoinkFullscreen True
@@ -60,6 +64,8 @@ for bad in "--orientation up" "--assets $W/none"; do
 done
 if IOS_GPU_LIB=$W/none.a scripts/ios.sh link sim "$W/gpu.in" "$W/bad.app" 2> "$W/err"; then echo "FAIL: ios link: a GPU app without the library passed"; fail=1; fi
 grep -q 'zig build -Dgpu ios-wgpu' "$W/err" || { echo "FAIL: ios link: the message does not name the build"; fail=1; }
+if IOS_OPUS_LIB=$W/none.a scripts/ios.sh link sim "$W/sound.in" "$W/bad.app" --assets "$W/sounds" 2> "$W/err"; then echo "FAIL: ios link: Opus sounds without the library passed"; fail=1; fi
+grep -q 'none.a is missing' "$W/err" || { echo "FAIL: ios link: no message about the library for Opus sounds"; fail=1; }
 
 # A release bundle has no libwgpu_native.a: the first app with the GPU downloads the zip of its slice, and only one with the pinned hash.
 kit=$W/kit cache=$W/cache/boink/wgpu-native

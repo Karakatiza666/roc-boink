@@ -23,7 +23,7 @@ fail() { echo "opus_link: FAIL $abi: $1" >&2; exit 1; }
 # The app with the assets $1, made in $work/out/NAME.
 link() { # assets name
 	out=$work/out/$2
-	ASSETS=$1 ANDROID_NDK_HOME=$ndk sh "$apk" link "$abi" "$work/lib/libboink_engine.a" "$work/lib/libboink_jni.a" "$work/lib/app.a" "$out"
+	ASSETS=$1 ANDROID_NDK_HOME=$ndk sh "$apk" link "$abi" "$work/lib/libboink_engine.a" "$work/lib/libboink_jni.a" "$work/lib/app.a" "$out" || return 1
 	mkdir -p "$out/jni/$abi"
 	cp "$out/stripped/libboink_app.so" "$out/jni/$abi/"
 	ASSETS=$1 sh "$apk" gpu-lib "$abi" "$work/lib/app.a" "$out/jni"
@@ -35,7 +35,7 @@ assemble() { # assets name
 has() { LC_ALL=C grep -aqF 'boink:libboink_opus' "$work/out/$1/stripped/libboink_app.so"; }
 
 link "" plain
-if (link "$work/sound" missing) 2> "$work/log"; then fail "a link without libboink_opus.a passes"; fi
+if link "$work/sound" missing 2> "$work/log"; then fail "a link without libboink_opus.a passes"; fi
 grep -q 'has Opus sounds: no .*/libboink_opus.a' "$work/log" || fail "the message without libboink_opus.a: $(cat "$work/log")"
 cp "$opus" "$work/lib/libboink_opus.a"
 link "$work/none" none

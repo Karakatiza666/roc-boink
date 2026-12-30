@@ -14,7 +14,7 @@
 #           Host.roc, Worker.roc, LICENSE-UPL (Live/Http.swift), THIRD_PARTY_LICENSES.md, UPSTREAM.md
 #           ios/ios.sh          scripts/ios.sh, which in a bundle has only `link` (it needs Xcode and boink)
 #           ios/lib/ios-arm64-simulator/, ios/lib/ios-arm64/   libboink_host.a (the prebuilt Swift host), libboink_engine.a,
-#                               libboink_anim.a, and for the apps that use them libboink_media.a and libboink_gpu.a (ios.sh downloads libwgpu_native.a);
+#                               libboink_anim.a, and for the apps that use them libboink_media.a, libboink_opus.a and libboink_gpu.a (ios.sh downloads libwgpu_native.a);
 #                               no debug info
 #           ios/include/        boink_engine.h, boink_mobile.h, module.modulemap
 #           ios/app/            Info.plist, Assets.xcassets and Libraries.c of the app, licenses/ of the libraries that only some apps have
@@ -96,13 +96,14 @@ stage_platform() {
 	cp platforms/macos/engine/boink_engine.h platforms/macos/engine/module.modulemap packages/mobile/boink_mobile.h "$top/ios/include/"
 	cp $HOST_SRC/Live/Info.plist $HOST_SRC/Live/Libraries.c "$top/ios/app/"
 	cp hostlib/media/LICENSES.md "$top/ios/app/licenses/boink-media.md"
+	cp hostlib/opus/LICENSE.md "$top/ios/app/licenses/boink-opus.md"
 	cp "$gpu/wgpu-native.md" "$top/ios/app/licenses/" || die "no $gpu/wgpu-native.md (scripts/release-ios.sh build)"
 	cp -R $HOST_SRC/Assets.xcassets "$top/ios/app/"
 	for s in sim device; do
 		slice_dirs $s
 		mkdir -p "$top/ios/lib/$DIR"
 		for f in "${IOS_HOST_DIR:-$ROOT/.tmp/ios/live}/$s/libboink_host.a" "zig-out/ios/lib/$DIR/libboink_engine.a" "zig-out/anim/$ANIM/libboink_anim.a" \
-			"zig-out/ios/lib/$DIR/libboink_media.a" "$gpu/lib/$DIR/libboink_gpu.a"; do
+			"zig-out/ios/lib/$DIR/libboink_media.a" "zig-out/ios/lib/$DIR/libboink_opus.a" "$gpu/lib/$DIR/libboink_gpu.a"; do
 			[ -f "$f" ] || die "no $f (scripts/release-ios.sh build)"
 			cp "$f" "$top/ios/lib/$DIR/"
 		done
@@ -139,6 +140,7 @@ check_stage() {
 	cmp -s $HOST_SRC/Live/Info.plist "$top/ios/app/Info.plist" || no "the stage has no ios/app/Info.plist, or another one"
 	cmp -s $HOST_SRC/Live/Libraries.c "$top/ios/app/Libraries.c" || no "the stage has no ios/app/Libraries.c, or another one"
 	cmp -s hostlib/media/LICENSES.md "$top/ios/app/licenses/boink-media.md" || no "the stage has no ios/app/licenses/boink-media.md, or another text"
+	cmp -s hostlib/opus/LICENSE.md "$top/ios/app/licenses/boink-opus.md" || no "the stage has no ios/app/licenses/boink-opus.md, or another text"
 	python3 -I scripts/wgpu_notices.py check "$top/ios/app/licenses/wgpu-native.md" >&2 || no "the stage's list of the licenses of wgpu-native is not whole"
 	diff -r $HOST_SRC/Assets.xcassets "$top/ios/app/Assets.xcassets" > /dev/null 2>&1 || no "the stage's ios/app/Assets.xcassets is not the host's"
 	for f in LICENSE LICENSE-UPL THIRD_PARTY_NOTICES.md THIRD_PARTY_LICENSES.md UPSTREAM.md ios/include/boink_engine.h ios/include/boink_mobile.h ios/include/module.modulemap; do
@@ -153,7 +155,7 @@ check_stage() {
 	[ -z "$(find "$top" -name '*wgpu_native*')" ] || no "the stage has wgpu-native, which only an app with the GPU needs (34 MB)"
 	for s in sim device; do
 		slice_dirs $s
-		for f in libboink_host.a libboink_engine.a libboink_anim.a libboink_media.a libboink_gpu.a; do
+		for f in libboink_host.a libboink_engine.a libboink_anim.a libboink_media.a libboink_opus.a libboink_gpu.a; do
 			f=ios/lib/$DIR/$f
 			if [ ! -s "$top/$f" ]; then
 				no "the stage has no $f"
@@ -387,7 +389,7 @@ self_test() {
 				want = [os.path.join(lib, f"libboink_{n}.a") for n in ("host", "engine", "anim")]
 				if len(links) != 1 or any(w not in links[0] for w in want):
 				    sys.exit(f"[release-ios] FAIL: self-test: the {s} link does not take the libraries of the bundle: {links}")
-				if any(n in a for a in links[0] for n in ("media", "gpu")) or os.path.exists(os.path.join(app, "licenses")):
+				if any(n in a for a in links[0] for n in ("media", "opus", "gpu")) or os.path.exists(os.path.join(app, "licenses")):
 				    sys.exit(f"[release-ios] FAIL: self-test: the {s} app uses no file, sound or GPU, but it has their libraries: {links}")
 				info = plistlib.load(open(os.path.join(app, "Info.plist"), "rb"))
 				got = (info["CFBundleIdentifier"], info["CFBundleExecutable"], info["CFBundleURLTypes"][0]["CFBundleURLSchemes"], os.path.isfile(os.path.join(app, "Assets.car")))
