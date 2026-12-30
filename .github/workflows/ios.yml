@@ -408,6 +408,8 @@ jobs:
         run: |
           tests/ios/games.sh build .tmp/rocconstein dots cove
           tests/ios/games.sh link dots cove
+          zig-out/bin/boink build --roc=tools/roc/roc -j1 --target=arm64mac --opt=dev --output=.tmp/ios/game.a tests/ios/game_tpl/app.roc
+          scripts/ios.sh link sim .tmp/ios/game.a .tmp/ios/sim/game.app --bundle-id dev.boink.game --assets tests/ios/game_tpl/assets --fullscreen
           ls .tmp/ios/sim/{dots,cove}.app .tmp/ios/sim/dots.app/licenses
       - name: simulator
         id: simulator
@@ -416,15 +418,20 @@ jobs:
           udid=$(xcrun simctl list -j devices available | python3 -I tests/ios/device.py newest)
           xcrun simctl boot "$udid"
           perl -e 'alarm 600; exec @ARGV' xcrun simctl bootstatus "$udid" -b | tail -1
-          for n in dots cove; do xcrun simctl install booted .tmp/ios/sim/$n.app; done
+          for n in game dots cove; do xcrun simctl install booted .tmp/ios/sim/$n.app; done
+      # The tone of the test game: what the device plays reaches the library of the test.
+      - name: check tone
+        if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
+        shell: bash
+        run: python3 -Iu tests/ios/game_check.py tone out/tone .tmp/ios/fingers.dylib
       - name: check dots
         if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
         shell: bash
-        run: python3 -I tests/ios/game_check.py dots out/dots .tmp/ios/fingers.dylib
+        run: perl -e 'alarm 900; exec @ARGV' python3 -Iu tests/ios/game_check.py dots out/dots .tmp/ios/fingers.dylib
       - name: check cove
         if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
         shell: bash
-        run: python3 -I tests/ios/game_check.py cove out/cove .tmp/ios/fingers.dylib
+        run: perl -e 'alarm 900; exec @ARGV' python3 -Iu tests/ios/game_check.py cove out/cove .tmp/ios/fingers.dylib
       # A crash of an app leaves its report here.
       - name: crash reports
         if: ${{ !cancelled() }}
@@ -433,7 +440,7 @@ jobs:
           mkdir -p out
           for f in ~/Library/Logs/DiagnosticReports/{dots,cove}*; do if [ -f "$f" ]; then echo "$f"; cp "$f" out/; fi; done
       - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
+        if: always()
         with:
           name: ios-games
           path: out

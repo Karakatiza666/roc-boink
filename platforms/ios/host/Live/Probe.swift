@@ -6,7 +6,7 @@
 // (the system opens the URL: the app's own scheme comes back through onOpenURL), `alert LABEL` (an action of the alert of a dialog),
 // `tree` (nothing is done; one more log line 1.1 s after it, the mirror tree of the views and texts).
 // `mark TEXT` (nothing is done), `until TEXT` (waits until the texts have it, at most 30 s), `gone TEXT` (until they do not have it,
-// at most 90 s), `gate NAME` (waits for the file NAME in the folder BOINK_IOS_GATES, at most 90 s: the test takes its pictures and then
+// at most 90 s), `gate NAME` (waits for the file NAME in the folder BOINK_IOS_GATES, at most 300 s: the test takes its pictures and then
 // makes it), `hide` (waits until the app was hidden and is active again).
 // In an app with a game or a surface each step has one more line, `ios game`, and there are more steps: `finger N down|move|up|cancel ID [DX DY]` (a
 // finger on the element with this id, DX and DY points from its corner or a part of its size as `40%`; tests/ios/fingers.m makes the
@@ -67,7 +67,7 @@ import UIKit
         case "tree", "mark": break
         case "until", "gone", "gate":
             did = word[0] == "gate" ? FileManager.default.fileExists(atPath: gates + "/" + arg) : state(host).contains(arg) == (word[0] == "until")
-            if !did, waits < (word[0] == "until" ? 300 : 900) {
+            if !did, waits < ["until": 300, "gone": 900][word[0], default: 3000] {
                 if waits == 0 { logLine("[host] ios nav soon \(k) \(step): waits") }
                 waits += 1
                 return after(0.1) { nav(host, steps, k) }
@@ -80,7 +80,7 @@ import UIKit
         case "sound":
             guard let heard = systemSymbol("boink_test_sound").map({ unsafeBitCast($0, to: Heard.self) }) else { did = false; break }
             let frames = heard(1)
-            logLine("[host] ios sound \(k): frames \(Int(frames)) peak \(heard(0))")
+            logLine("[host] ios sound \(k): frames \(Int(frames)) peak \(heard(0)) empty \(Int(heard(2))) bytes \(Int(heard(3)))")
         case "finger", "key", "rotate", "rate", "audio", "focus": did = game(host, word[0], arg.split(separator: " ").map(String.init))
         default: did = false
         }

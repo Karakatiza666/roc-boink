@@ -4,7 +4,7 @@
     python3 -I tests/ios/game_check.py APP OUT_DIR [FINGERS]
 
 APP is `game` (tests/ios/game_tpl), `devices` (tests/macos/devices as an iOS app), `gpu` (tests/android/gpu_tpl) or `kill` (the game
-again: the system ends the process while it writes a save), and `dots` or `cove`: a game of rocconstein (tests/ios/games.sh). The app dev.boink.APP is installed. FINGERS: the library of
+again: the system ends the process while it writes a save), `tone` (the sound of the game), and `dots` or `cove`: a game of rocconstein (tests/ios/games.sh). The app dev.boink.APP is installed. FINGERS: the library of
 tests/ios/fingers.m. The probe of Live/Probe.swift runs the steps; the lines of its log and the screenshots are checked."""
 import os
 import random
@@ -48,22 +48,36 @@ class App:
             env["SIMCTL_CHILD_DYLD_INSERT_LIBRARIES"] = os.path.abspath(fingers)
         self.process = subprocess.Popen(["xcrun", "simctl", "launch", "--console-pty", "--terminate-running-process", "booted", self.id],
                                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
-        threading.Thread(target=self.read, daemon=True).start()
+        self.reader = threading.Thread(target=self.read, daemon=True)
+        self.reader.start()
 
     def read(self):
         for raw in self.process.stdout:
             self.times.append(time.time())
             self.lines.append(raw.decode("utf-8", "replace").rstrip("\r\n"))
+            with open(f"{self.out}/{self.id}.live.txt", "a") as f:
+                f.write(f"{self.times[-1]:.1f} {self.lines[-1]}\n")
 
     def wait(self, pattern, seconds=60, since=0):
         end = time.time() + seconds
         while time.time() < end:
+            # The app can end while the last lines are on their way.
+            ended = self.process.poll() is not None and not self.reader.is_alive()
             for l in self.lines[since:]:
                 if re.search(pattern, l):
                     return l
+            if ended:
+                self.dead(f"the app ended before a line '{pattern}'")
             time.sleep(0.05)
         check(False, f"no line '{pattern}' in {seconds} s")
         return ""
+
+    def dead(self, why):
+        """No later check can pass."""
+        check(False, why)
+        self.end()
+        print("     the last lines of the app:\n       " + "\n       ".join(l[:300] for l in self.lines[-40:]))
+        sys.exit(1)
 
     def step(self, k):
         """The texts after step `k`."""
@@ -80,11 +94,13 @@ class App:
         return {n: v if n in ("ring", "name") else int(v or -1) for n, v in zip(names, s.groups())}
 
     def shot(self, name):
-        path = f"{self.out}/{name}.bmp"
+        path, start = f"{self.out}/{name}.bmp", time.time()
         simctl("io", "booted", "screenshot", "--mask=ignored", "--type=bmp", path)
         picture = Picture(path)
         subprocess.run(["sips", "-s", "format", "png", "-Z", "900", path, "--out", path[:-3] + "png"], stdout=subprocess.DEVNULL)
         os.remove(path)
+        if time.time() - start > 10:
+            print(f"     the screenshot {name} took {time.time() - start:.0f} s")
         return picture
 
     def when(self, line, since=0):
@@ -350,8 +366,9 @@ def hide(app):
 
 def sounds(app, steps):
     for k in [i + 1 for i, s in enumerate(steps) if s == "sound"]:
-        m = re.search(r"frames (-?\d+) peak ([\d.e-]+)", app.wait(rf"\[host\] ios sound {k}: ", 150))
-        check(bool(m) and int(m[1]) > 0 and float(m[2]) > 0.001, f"the device plays a sound {'after the return' if k > steps.index('hide') else 'in the game'}: {m and m[0]}")
+        l = app.wait(rf"\[host\] ios sound {k}: ", 150)
+        m = re.search(r"frames (-?\d+) peak ([\d.e-]+)", l)
+        check(bool(m) and int(m[1]) > 0 and float(m[2]) > 0.001, f"the device plays a sound {'after the return' if k > steps.index('hide') else 'in the game'}: {l}")
 
 
 def finish(app, steps):
@@ -364,6 +381,16 @@ def finish(app, steps):
         print("     " + l[:300])
     print("     " + next(l for l in reversed(app.lines) if "[host] ios game" in l))
     app.end()
+
+
+def tone(out, fingers):
+    """The two sounds of the test game, with a gain of 0.1."""
+    steps = ["press setup", "press sound", "until showsound", "mark", "sound", "press show", "mark end"]
+    app = App("game", steps, out, fingers)
+    l = app.wait(r"\[host\] ios sound 5: ", 150)
+    m = re.search(r"frames (-?\d+) peak ([\d.e-]+)", l)
+    check(bool(m) and int(m[1]) > 0 and 0.001 < float(m[2]) < 0.5, f"the device plays the sounds: {l}")
+    finish(app, steps)
 
 
 def dots(out, fingers):
@@ -420,6 +447,6 @@ def cove(out, fingers):
 
 name, out = sys.argv[1], sys.argv[2]
 os.makedirs(out, exist_ok=True)
-{"game": game, "devices": devices, "gpu": gpu, "kill": kill, "dots": dots, "cove": cove}[name](out, sys.argv[3] if len(sys.argv) > 3 else None)
+{"game": game, "devices": devices, "gpu": gpu, "kill": kill, "tone": tone, "dots": dots, "cove": cove}[name](out, sys.argv[3] if len(sys.argv) > 3 else None)
 print(f"game_check: {name}: " + (f"{len(failures)} failures" if failures else "pass"))
 sys.exit(1 if failures else 0)
