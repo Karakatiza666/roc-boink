@@ -3707,7 +3707,7 @@ pub const Gen = struct {
         if (touch) |tb| {
             if (g.mergedOn(el, blur) == null) {
                 const h = try g.handler(null, el, blur, null, null, .{ .body = tb, .pos = pos, .what = try g.print("form touch ({s})", .{blur}) });
-                try g.oneWriterList(out.items, h, pos);
+                try g.shareEvent(out.items, h, pos);
                 try out.append(g.a, .{ .on = h });
             }
             try adds.print(g.a, ", touch on {s}", .{blur});
@@ -15121,7 +15121,7 @@ pub const Gen = struct {
                     const pre: Syn = if (touch != null and std.mem.eql(u8, at.arg.text(g.src), blur) and g.mergedOn(el, blur) == at) .{ .pre = touch } else .{};
                     const event = if (selectorOf(sc, g.src, el, at.*)) |sel| try g.print("{s}|{s}", .{ at.arg.text(g.src), sel.text(g.src) }) else at.arg.text(g.src);
                     const h = try g.handler(at, el, event, null, null, pre);
-                    try g.oneWriterList(out.items, h, at.name.start);
+                    try g.shareEvent(out.items, h, at.name.start);
                     try out.append(g.a, .{ .on = h });
                 },
                 .bind => {
@@ -15150,7 +15150,7 @@ pub const Gen = struct {
                         if (b.options.len > 0) g.opt_next = .{ .b = b, .opts = o, .path = c };
                     }
                     const bh = try g.handler(g.mergedOn(el, b.event) orelse at, el, b.event, null, if (g.mergedOn(el, b.event) != null) at else null, .{});
-                    try g.oneWriterList(out.items, bh, at.name.start);
+                    try g.shareEvent(out.items, bh, at.name.start);
                     try out.append(g.a, .{ .on = bh });
                     if (form_at == at) try g.formAttrs(el, at, fb.?, blur, touch, &out);
                 },
@@ -15382,13 +15382,16 @@ pub const Gen = struct {
         return null;
     }
 
-    /// Handlers of one event share the writer list of the first (X2b.2 choice 2): with
-    /// writers, a handler is the only one of its event on its element.
-    fn oneWriterList(g: *Gen, before: []const AttrIR, h: HRef, pos: u32) E!void {
+    /// Handlers of one event on one element are one handler to the host, with the flags of
+    /// all. So `|outside` is on all of them or none. They also share the writer list of the
+    /// first (X2b.2 choice 2): with writers, a handler is the only one of its event.
+    fn shareEvent(g: *Gen, before: []const AttrIR, h: HRef, pos: u32) E!void {
         const ev = h.event[0 .. std.mem.indexOfScalar(u8, h.event, ' ') orelse h.event.len];
         for (before) |x| if (x == .on) {
             const o = x.on;
             const oe = o.event[0 .. std.mem.indexOfScalar(u8, o.event, ' ') orelse o.event.len];
+            if (std.mem.eql(u8, oe, ev) and o.outside != h.outside)
+                return g.fail(pos, "MODIFIER", "Two handlers of `{s}` on one element, and one has `|outside`: they would be one handler. Put the `|outside` handler on another element.", .{ev});
             if (std.mem.eql(u8, oe, ev) and (o.writers.len > 0 or h.writers.len > 0))
                 return g.fail(pos, "PLACE", "Two handlers of `{s}` on one element, and one starts a task with `ctx.at`: the tasks of one event share one writer list. Write them as one handler.", .{ev});
         };
@@ -22331,6 +22334,7 @@ test "handler modifier outside (web-apis 3.9): mode bit 1024 and op n 128 on poi
     try expectLowers(a, &schemam.blitz, h, "<main><ul onclick|outside={|_| seen = Bool.False}></ul></main>", &.{"boink_on(\"click\", 1024, 0)"});
     try expectRefused(a, &schemam.html, h, "<main><input oninput|outside={|v| s = v} /></main>", "MODIFIER", "`oninput|outside`: `|outside` goes only on `onpointerdown` and `onclick`: it watches the presses and clicks of the page outside the element");
     try expectRefused(a, &schemam.html, h, "<main><boink:window event=\"click\" on|outside={|_| seen = Bool.False} /></main>", "MODIFIER", "`on|outside`: the handler of a subscription takes no `|prevent`, `|stop`, `|capture`, `|lock` or `|outside`.");
+    try expectRefused(a, &schemam.html, h, "<main><b onclick={|_| seen = Bool.True} onclick|outside={|_| seen = Bool.False}>x</b></main>", "MODIFIER", "Two handlers of `click` on one element, and one has `|outside`: they would be one handler.");
     try expectRefused(a, &schemam.html, h, "<main><b onclick|outsde={|_| seen = Bool.False}>x</b></main>", "MODIFIER", "Unknown modifier `|outsde`: the modifiers of a handler are `|shape`, `|full`, `|prevent`, `|stop`, `|capture`, `|lock` and `|outside`. Did you mean `|outside`?");
     try expectRefused(a, &schemam.dvui, h, "<window><button onclick|outside={|_| seen = Bool.False}>x</button></window>", "MODIFIER", "`onclick|outside`: the dvui target cannot honor `|outside`: its host sends a press to the widget under the pointer only");
     try expectRefused(a, &schemam.macos, h, "<vstack><button onclick|outside={|_| seen = Bool.False}>x</button></vstack>", "MODIFIER", "`onclick|outside`: the macos target cannot honor `|outside`: the macOS host sends a press");

@@ -4,6 +4,7 @@ import core.Ctx
 import core.Hmac
 import core.Http
 import core.Io
+import html.Html
 
 # One field for each output that the test reads, and `file` the id of the picked file
 # (the digest and upload cases; 0 none).
@@ -22,6 +23,20 @@ Model : {
 	mac1 : Str,
 	mac2 : Str,
 	answer : Str,
+	shortcuts : Str,
+	extra : Bool,
+	key_down : Str,
+	key_up : Str,
+	menu : Bool,
+	banner : Bool,
+	menu_outside : U64,
+	link_outside : U64,
+	message : Str,
+	target_id : Str,
+	online : Bool,
+	visible : Bool,
+	focused : Bool,
+	wide : Bool,
 }
 
 init! : Str, Ctx(Model) => Model
@@ -40,6 +55,20 @@ init! = |_flags, _ctx| {
 	mac1: "",
 	mac2: "",
 	answer: "",
+	shortcuts: "",
+	extra: Bool.True,
+	key_down: "",
+	key_up: "",
+	menu: Bool.False,
+	banner: Bool.True,
+	menu_outside: 0,
+	link_outside: 0,
+	message: "",
+	target_id: "",
+	online: Bool.False,
+	visible: Bool.False,
+	focused: Bool.False,
+	wide: Bool.False,
 }
 
 # ---- clipboard ----
@@ -112,6 +141,14 @@ sign! = |io| {
 	mac2 = Io.to_hex(Hmac.sign!(io, Sha256, "Jefe".to_utf8(), "what do ya want for nothing?".to_utf8()))
 	io.write!(|m| { ..m, mac1: mac1, mac2: mac2 })
 	Ok({})
+}
+
+# ---- keys ----
+
+described : Html.KeyEvent -> Str
+described = |e| {
+	held = |on, name| if on " ${name}" else ""
+	"${e.key} ${e.code}${held(e.mods.primary, "primary")}${held(e.mods.shift, "shift")}${held(e.repeat, "repeat")}"
 }
 
 # ---- upload ----
@@ -190,5 +227,61 @@ stream! = |req, io| {
 			req = part(file, 10, 20)
 			ctx.run!(|io| stream!(req, io))}>Stream a part</button>
 		<p id="answer">{answer}</p>
+	</section>
+	<section id="shortcut">
+		<boink:key event="shortcut" keys="mod+k, mod+minus, k, shift+slash, alt+page_down" on={|k| shortcuts = "${shortcuts} ${k}"} />
+		<boink:key event="shortcut" keys="mod+j" repeat on={|k| shortcuts = "${shortcuts} ${k}"} />
+		{#if extra}
+			<boink:key event="shortcut" keys="mod+u" on={|k| shortcuts = "${shortcuts} ${k}"} />
+		{/if}
+		<input id="typing" />
+		<input id="box" type="checkbox" />
+		<!-- Typing changes its text: the render law takes no account of the content of a custom element. -->
+		<edit-box id="editable" contenteditable="true"></edit-box>
+		<button id="drop-extra" onclick={|_| extra = Bool.False}>Drop mod+u</button>
+		<p id="shortcuts">{shortcuts}</p>
+	</section>
+	<section id="keydown">
+		<boink:key event="keydown" on={|e| key_down = described(e)} />
+		<boink:key event="keyup" on={|e| key_up = described(e)} />
+		<p id="key-down">{key_down}</p>
+		<p id="key-up">{key_up}</p>
+	</section>
+	<section id="outside">
+		<button id="open-menu" onclick={|_| menu = Bool.True}>Menu</button>
+		{#if menu}
+			<ul id="menu" out:fade={{ duration: 3000 }} onpointerdown|outside={|_| {
+				menu = Bool.False
+				menu_outside = menu_outside + 1
+			}}>
+				<li><button id="item">Copy</button></li>
+			</ul>
+		{/if}
+		{#if banner}
+			<div id="banner" out:fade={{ duration: 3000 }}>Banner</div>
+		{/if}
+		<button id="drop-banner" onclick={|_| banner = Bool.False}>Drop the banner</button>
+		<a id="link" href="#link" onclick|outside={|_| link_outside = link_outside + 1}>A link</a>
+		<p id="elsewhere">Elsewhere</p>
+		<p id="menu-outside">{menu_outside.to_str()}</p>
+		<p id="link-outside">{link_outside.to_str()}</p>
+	</section>
+	<section id="window-path">
+		<boink:window event="message" on|data.text={|t| message = t} />
+		<boink:window event="click" on|target.id={|id| target_id = id} />
+		<p id="message">{message}</p>
+		<p id="target-id">{target_id}</p>
+	</section>
+	<section id="status">
+		<boink:status of="online" on={|on| online = on} />
+		<boink:status of="visible" on={|on| visible = on} />
+		<boink:status of="focused" on={|on| focused = on} />
+		<p id="online">{if online "online" else "offline"}</p>
+		<p id="visible">{if visible "visible" else "hidden"}</p>
+		<p id="focused">{if focused "focused" else "blurred"}</p>
+	</section>
+	<section id="match">
+		<boink:match query="(min-width: 40rem)" on={|on| wide = on} />
+		<p id="wide">{if wide "wide" else "narrow"}</p>
 	</section>
 </main>

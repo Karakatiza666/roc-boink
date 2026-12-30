@@ -140,6 +140,158 @@ const cases = {
     await is('HMAC-SHA-256, RFC 4231 case 2', text(page, '#mac2'), '5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843');
   },
 
+  async shortcut() {
+    const page = await open();
+    // Runs after the app's listener on `document`: whether the key's default was prevented.
+    await page.evaluate(() => addEventListener('keydown', (e) => (window.prevented = e.defaultPrevented)));
+    const heard = async () => (await text(page, '#shortcuts')()).trim();
+    const prevented = () => page.evaluate(() => window.prevented);
+    const key = (init) => page.evaluate((init) => void document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })), init);
+    let want = [];
+    const fires = async (what, press, shortcut) => {
+      await press();
+      want.push(shortcut);
+      await is(what, heard, want.join(' '));
+    };
+    // A shortcut that fires after it, so the one before had its turn.
+    const nothing = async (what, press) => {
+      await press();
+      await fires(what, () => page.keyboard.press('Control+KeyJ'), 'mod+j');
+    };
+    await fires('Control+K is mod+k off Apple', () => page.keyboard.press('Control+KeyK'), 'mod+k');
+    await is('and its default is prevented', prevented, true);
+    await nothing('Shift+Control+K is not mod+k', () => page.keyboard.press('Shift+Control+KeyK'));
+    await nothing('nor is Alt+Control+K', () => page.keyboard.press('Alt+Control+KeyK'));
+    await page.keyboard.down('Control');
+    await fires('a press of mod+k', () => page.keyboard.down('KeyK'), 'mod+k');
+    await page.keyboard.down('KeyK');
+    await is('a repeat is prevented too', prevented, true);
+    await page.keyboard.up('KeyK');
+    await fires('and does not fire: mod+j is next', () => page.keyboard.down('KeyJ'), 'mod+j');
+    await fires('with `repeat` a repeat fires', () => page.keyboard.down('KeyJ'), 'mod+j');
+    await page.keyboard.up('KeyJ');
+    await page.keyboard.up('Control');
+    await fires('mod+minus on a German layout is the key at Minus', () => key({ key: 'ß', code: 'Minus', ctrlKey: true }), 'mod+minus');
+    await nothing('and not the key that types a minus there', () => key({ key: '-', code: 'Slash', ctrlKey: true }));
+    await fires('a Cyrillic layout gives the US letter', () => key({ key: 'л', code: 'KeyK', ctrlKey: true }), 'mod+k');
+    await fires('Shift+Slash is shift+slash', () => page.keyboard.press('Shift+Slash'), 'shift+slash');
+    await fires('Alt+PageDown', () => page.keyboard.press('Alt+PageDown'), 'alt+page_down');
+    await fires('k alone', () => page.keyboard.press('KeyK'), 'k');
+    await page.focus('#box');
+    await fires('k with a checkbox focused', () => page.keyboard.press('KeyK'), 'k');
+    for (const field of ['#typing', '#editable']) {
+      await page.focus(field);
+      await nothing(`k does not fire in ${field}`, () => page.keyboard.press('KeyK'));
+      await nothing(`nor does shift+slash in ${field}`, () => page.keyboard.press('Shift+Slash'));
+      await fires(`mod+k does in ${field}`, () => page.keyboard.press('Control+KeyK'), 'mod+k');
+    }
+    await is('a k in a field is typed', () => page.inputValue('#typing'), 'k?');
+    await fires('mod+u while its block is there', () => page.keyboard.press('Control+KeyU'), 'mod+u');
+    await page.click('#drop-extra');
+    await nothing('and not after', () => page.keyboard.press('Control+KeyU'));
+
+    const mac = await open({ init: () => Object.defineProperty(navigator, 'userAgentData', { value: { platform: 'macOS' } }) });
+    await mac.keyboard.press('Control+KeyK');
+    await mac.keyboard.press('Meta+KeyK');
+    await mac.keyboard.press('Control+KeyJ');
+    await mac.keyboard.press('Meta+KeyJ');
+    await is('on Apple mod is Command', async () => (await text(mac, '#shortcuts')()).trim(), 'mod+k mod+j');
+  },
+
+  async keydown() {
+    const page = await open();
+    await page.keyboard.down('Shift');
+    await page.keyboard.down('KeyA');
+    await is('a key has key, code and mods', text(page, '#key-down'), 'A KeyA shift');
+    await page.keyboard.down('KeyA');
+    await is('and repeat', text(page, '#key-down'), 'A KeyA shift repeat');
+    await page.keyboard.up('KeyA');
+    await is('keyup too', text(page, '#key-up'), 'A KeyA shift');
+    await page.keyboard.up('Shift');
+    await page.keyboard.press('Control+KeyB');
+    await is('Control is primary off Apple', text(page, '#key-down'), 'b KeyB primary');
+    // A key of an input method's composition reaches no subscription.
+    await page.evaluate(() => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'q', code: 'KeyQ', isComposing: true, bubbles: true })));
+    await page.keyboard.press('Enter');
+    await is('then Enter', text(page, '#key-down'), 'Enter Enter');
+  },
+
+  async outside() {
+    const page = await open();
+    const menus = () => page.locator('#menu').count();
+    const count = text(page, '#menu-outside');
+    const opened = async () => {
+      await page.click('#open-menu');
+      await is('the menu is open', menus, 1);
+    };
+    await opened();
+    await page.click('#item');
+    await is('a press inside keeps the menu', async () => [await menus(), await count()], [1, '0']);
+    await page.click('#elsewhere');
+    await is('a press outside closes it', count, '1');
+    await page.dispatchEvent('#elsewhere', 'pointerdown');
+    await is('a leaving element gets no event', async () => [await menus(), await count()], [1, '1']);
+    await is('the menu goes', menus, 0);
+    await opened();
+    // The banner leaves: a press on it does nothing. `click()` presses nothing, so the menu stays.
+    await page.evaluate(() => document.querySelector('#drop-banner').click());
+    await page.dispatchEvent('#banner', 'pointerdown');
+    await is('a press in a leaving block does nothing', async () => [await page.locator('#banner').count(), await count()], [1, '1']);
+    await page.dispatchEvent('#elsewhere', 'pointerdown');
+    await is('one elsewhere does', count, '2');
+    const links = text(page, '#link-outside');
+    const before = Number(await links());
+    await page.click('#link');
+    await page.click('#elsewhere');
+    await is('a click|outside runs for a click elsewhere only', links, String(before + 1));
+  },
+
+  async 'window-path'() {
+    const page = await open();
+    const logged = [];
+    page.on('console', (m) => logged.push(m.text()));
+    await page.evaluate(() => postMessage({ text: 'from a message' }, '*'));
+    await is('`on|data.text` reads the message', text(page, '#message'), 'from a message');
+    await page.click('#elsewhere');
+    await is('`on|target.id` reads the click', text(page, '#target-id'), 'elsewhere');
+    await page.evaluate(() => postMessage({ other: 1 }, '*'));
+    await is('a value that does not decode is logged', () => logged.length > 0, true);
+    await is('and runs no handler', text(page, '#message'), 'from a message');
+  },
+
+  async status() {
+    const page = await open();
+    const facts = () => Promise.all(['#online', '#visible', '#focused'].map((s) => text(page, s)()));
+    await is('the values at mount', facts, ['online', 'visible', 'focused']);
+    await page.context().setOffline(true);
+    await is('offline', text(page, '#online'), 'offline');
+    await page.context().setOffline(false);
+    await is('online again', text(page, '#online'), 'online');
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+      document.hasFocus = () => false;
+      dispatchEvent(new Event('blur'));
+    });
+    await is('hidden and blurred', facts, ['online', 'hidden', 'blurred']);
+    await page.evaluate(() => {
+      delete document.visibilityState;
+      document.dispatchEvent(new Event('visibilitychange'));
+      delete document.hasFocus;
+      dispatchEvent(new Event('focus'));
+    });
+    await is('and back', facts, ['online', 'visible', 'focused']);
+  },
+
+  async match() {
+    const page = await open();
+    await is('wide at mount', text(page, '#wide'), 'wide');
+    await page.setViewportSize({ width: 600, height: 600 });
+    await is('under 40rem', text(page, '#wide'), 'narrow');
+    await page.setViewportSize({ width: 640, height: 600 });
+    await is('40rem', text(page, '#wide'), 'wide');
+  },
+
   async upload() {
     const empty = await open();
     uploads.length = 0;

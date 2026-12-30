@@ -1713,13 +1713,25 @@ Not provided: `Touch.rotationAngle` and the Safari `gesture*` events (use `Input
 
 | Host | `event` | `e` |
 |---|---|---|
-| Web | Any event that reaches the browser's `window` | For a key event the name of the key, such as `"Enter"` or `"a"`. For every other event `""`. A key press of an input method's composition is not sent |
+| Web | Any event that reaches the browser's `window`. `visibilitychange`, `selectionchange`, `readystatechange`, `pointerlockchange` and `fullscreenchange` are taken on `document` | For a key event the name of the key, such as `"Enter"` or `"a"`. For every other event `""`. A key press of an input method's composition is not sent. With a path (`on\|data.text`), that part of the event |
 | Blitz | The events of the elements, such as keys, clicks and input. There is no `resize`, `focus` or `online` | As on the web |
 | DVUI | `focus` | `"true"` or `"false"`: the OS window has the keyboard focus or not. At the mount and on each change |
 | DVUI | `scheme` | `"dark"` or `"light"`, at the mount and on each change |
 | DVUI | `appearance` | Three parts with a tab between them: `dark` or `light`, `1` or `0` for reduced motion, and the scale in pixels per logical pixel. For example `dark\t0\t1.5`. At the mount and on each change |
 | DVUI | `files` | The paths of files dropped on the window that no element with `on_files` or `on_picked` took, one on each line |
 | DVUI | `quit` | `"system"` (an OS quit, such as SIGTERM or logout) or `"window"` (the main window was closed and has no `on_close`), when the app is about to end |
+
+On the web, a path after `on|` reads a part of the event and decodes it to the type that the handler uses: `<boink:window event="message" on|data.text={|t| text = t} />`. A value that does not decode runs no handler, and the console says so.
+
+Other ways to take a fact or a press of the whole page:
+
+| Form | What `on` gets | Targets |
+|---|---|---|
+| `<boink:status of="online" on={...} />` (also `visible`, `focused`) | `Bool`, at mount and on each change | Web. Blitz: `focused`, `visible`. DVUI: `focused` |
+| `<boink:match query="(min-width: 40rem)" on={...} />` | `Bool`: true while the media query holds | Web |
+| `onpointerdown\|outside={...}`, `onclick\|outside={...}` on an element | The event of a press or click that is not on the element or in it | Web, Blitz |
+
+A leaving block gets no `|outside` event, and a press in a leaving block runs no `|outside` handler.
 
 macOS, Android and iOS have no window events: the element is the error `SUBSCRIPTION`. In L3 on DVUI, `Dvui.on_window_focus`, `Dvui.on_appearance`, `Dvui.on_quit` and `Dvui.on_files_dropped` give typed values, and `Dvui.on_resize` gives the size of the window, which has no template form.
 
@@ -1733,7 +1745,15 @@ macOS, Android and iOS have no window events: the element is the error `SUBSCRIP
 | `event="keyup"` | `on` gets an `Html.KeyEvent` | no |
 | `event="shortcut" keys="mod+k, mod+shift+p"` | A list of shortcuts, with `repeat` for key repeats. `on` gets the shortcut | One shortcut. `on` gets the keys text |
 
-A shortcut is modifiers (`mod`, `ctrl`, `cmd`, `alt`, `shift`) and one key, with `+` between them. `mod` is Command on Apple and Control elsewhere. The site docs have the list of keys: [web events](../site/content/web/events.md).
+A shortcut is modifiers (`mod`, `ctrl`, `cmd`, `alt`, `shift`) and one key, with `+` between them. `mod` is Command on Apple and Control elsewhere. On the web:
+
+| Point | Rule |
+|---|---|
+| Match | The modifiers must be exactly those of the shortcut. A letter is the letter that the key types (the US letter on a non-Latin layout). A digit or punctuation key is the physical key, so it works on every layout |
+| Browser | The default action of a match is prevented |
+| Text fields | A shortcut with no `mod`, `ctrl`, `cmd` or `alt` does not fire while a text field, a text area or an editable element has the focus |
+
+The site docs have the list of keys: [web events](../site/content/web/events.md).
 
 ### Keys on DVUI
 
