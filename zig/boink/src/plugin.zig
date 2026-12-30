@@ -220,6 +220,15 @@ pub const Transformed = struct {
     runs: []const u8 = "",
     deps: []const []const u8 = &.{},
     diags: []const Diag = &.{},
+    data: Data = .{},
+};
+
+/// `BoinkPlugin.Data`. No name: the module has none.
+pub const Data = struct {
+    name: []const u8 = "",
+    file: []const u8 = "",
+    program: []const u8 = "",
+    key: []const u8 = "",
 };
 
 pub const ConfigureRequest = struct {
