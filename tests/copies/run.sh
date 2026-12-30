@@ -11,7 +11,8 @@
 # SUITE=kit runs the turns of `Kit` of packages/rocco in place of these cases: the app is
 # tests/rocco/kit/copies.roc with 1,000 and 10,000 entities, and its bounds are beside it. It needs
 # scripts/fetch-rocconstein.sh. SUITE=handlers calls the handlers that boink generated for
-# tests/spec/lambda_reads_tpl, with 1,000 and 10,000 rows. CASES names the cases to run (default: all of the bounds).
+# tests/spec/lambda_reads_tpl, with 1,000 and 10,000 rows. SUITE=limit bounds the memory that
+# `Codec.msgpack` reserves for bad bytes (tests/copies/limit.roc). CASES names the cases to run (default: all of the bounds).
 # ZIG and NODE name the tools (default: tools/zig/zig, tools/node/bin/node).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -27,8 +28,9 @@ case ${SUITE:-core} in
 core) source=tests/spec/copies.roc bounds=$here/bounds.txt line=game work=.tmp/copies ;;
 kit) source=tests/rocco/kit/copies.roc bounds=tests/rocco/kit/bounds.txt line=chosen work=.tmp/copies-kit ;;
 handlers) source=tests/spec/lambda_reads_tpl/copies.roc bounds=tests/spec/lambda_reads_tpl/bounds.txt line=chosen work=.tmp/copies-handlers ;;
+limit) source=$here/limit.roc bounds=$here/limit_bounds.txt line=chosen work=.tmp/copies-limit ;;
 *)
-	echo "copies: no suite $SUITE (core, kit, handlers)" >&2
+	echo "copies: no suite $SUITE (core, kit, handlers, limit)" >&2
 	exit 2
 	;;
 esac

@@ -262,7 +262,8 @@
 #                      of one in the browser and on DVUI);
 #                      mutants.py also runs the tests of the games on `Kit`
 #                      (tests/rocco/kit), and SUITE=kit tests/copies/run.sh counts the
-#                      allocations of their turns at 1,000 and 10,000 entities; zig build host
+#                      allocations of their turns at 1,000 and 10,000 entities; SUITE=limit tests/copies/run.sh
+#                      (the memory that Codec.msgpack reserves for bad bytes); zig build host
 #                      and tests/rocco/web.sh (the particle cases, the games of tests/rocco/kit
 #                      with baked packs, the game tests/rocco/rocks and the forking physics
 #                      service tests/rocco/phys in headless Chromium; no Playwright: web.sh is
@@ -1197,7 +1198,7 @@ else
 	skip gpu-present-x11 "no Xvfb on Linux x64"
 fi
 capped gpu-packages-test "${Z[@]}" gpu-packages-test
-capped_jobs rocco "bash scripts/fetch-rocconstein.sh" "bash scripts/roc-ok.sh $ROC check packages/rocco/main.roc" "bash scripts/roc-ok.sh $ROC test packages/rocco/main.roc" "python3 -I tests/rocco/mutants.py $ROC" "bash scripts/roc-ok.sh $ROC test tests/rocco/encoder/main.roc" "bash scripts/roc-ok.sh $ROC check tests/rocco/types/main.roc" "bash scripts/roc-ok.sh $ROC test tests/rocco/types/main.roc" "python3 -I tests/author_doc/check.py $ROC .tmp/rocconstein --faults" "bash tests/rocl/run.sh read $ROC" "bash tests/rocl/run.sh tool $ROC" "env SUITE=kit bash tests/copies/run.sh $ROC x64" "env SUITE=kit bash tests/copies/run.sh $ROC wasm32" "env SUITE=handlers bash tests/copies/run.sh $ROC" "${Z[*]} host boink plugin-host" "bash tests/rocl/run.sh plugin $ROC" "bash tests/rocl/run.sh web $ROC" "bash tests/rocl/run.sh dvui $ROC ${Z[*]}" "bash tests/rocco/web.sh $ROC" "bash tests/rocco/dvui.sh ${Z[*]}"
+capped_jobs rocco "bash scripts/fetch-rocconstein.sh" "bash scripts/roc-ok.sh $ROC check packages/rocco/main.roc" "bash scripts/roc-ok.sh $ROC test packages/rocco/main.roc" "python3 -I tests/rocco/mutants.py $ROC" "bash scripts/roc-ok.sh $ROC test tests/rocco/encoder/main.roc" "bash scripts/roc-ok.sh $ROC check tests/rocco/types/main.roc" "bash scripts/roc-ok.sh $ROC test tests/rocco/types/main.roc" "python3 -I tests/author_doc/check.py $ROC .tmp/rocconstein --faults" "bash tests/rocl/run.sh read $ROC" "bash tests/rocl/run.sh tool $ROC" "env SUITE=kit bash tests/copies/run.sh $ROC x64" "env SUITE=kit bash tests/copies/run.sh $ROC wasm32" "env SUITE=handlers bash tests/copies/run.sh $ROC" "env SUITE=limit bash tests/copies/run.sh $ROC" "${Z[*]} host boink plugin-host" "bash tests/rocl/run.sh plugin $ROC" "bash tests/rocl/run.sh web $ROC" "bash tests/rocl/run.sh dvui $ROC ${Z[*]}" "bash tests/rocco/web.sh $ROC" "bash tests/rocco/dvui.sh ${Z[*]}"
 if [ -n "${ROC_REIFY:-}" ]; then
 	capped mandelbrot-kernels "${Z[@]}" -Dreify-roc="$ROC_REIFY" mandelbrot-kernels
 else

@@ -1,5 +1,6 @@
 import msgpack.MsgPack
 import FormUrl
+import MsgPackLimit
 
 ## `Codec(a)`: how a value of type `a` becomes bytes and comes back, as one value that
 ## storage (`Stored`), HTTP bodies and replies (fetch) and forms take. The format is chosen
@@ -51,13 +52,15 @@ Codec(a) := {
 	## bytes that any MessagePack reader can read, smaller than JSON text for typical values, exact
 	## for every number, never `Unencodable`. A stored value has no version byte: version it by
 	## its key name or `or_older`. Bytes that boink 0.0.7 stored for a record with an absent
-	## field (a header that counts the absent fields too) are also read.
+	## field (a header that counts the absent fields too) are also read, unless a list or dict in
+	## them has more than 65,536 entries. `decode` limits the memory that bad bytes can reserve
+	## (`MsgPackLimit`).
 	msgpack : {} -> Codec(a) where [a.MsgPack.Encodable([]), a.MsgPack.Parseable(MsgPack.Err)]
 	msgpack = |{}| Codec.{
 		encode: |v| Ok(MsgPack.encode(v)),
 		decode: |raw|
 			# 0.0.7 wrote the declared field count as a record's map header.
-			MsgPack.parse_declared_count(raw).map_err(
+			MsgPackLimit.decode(raw, |doc| MsgPack.parse_declared_count(doc)).map_err(
 				|e|
 					match e {
 						InvalidMsgPack(at) => Invalid("msgpack: invalid at byte ${at.to_str()}")
@@ -137,4 +140,12 @@ Codec(a) := {
 	## The value in `bytes`, or why they are not one.
 	decode : Codec(a), List(U8) -> Try(a, [Invalid(Str)])
 	decode = |c, raw| (c.decode)(raw)
+}
+
+# A long list with a bad entry is refused at its header (`MsgPackLimit`), at byte 0 and not at the
+# entry.
+expect {
+	numbers : Codec(List(U8))
+	numbers = Codec.msgpack({})
+	numbers.decode([0xdd, 0, 1, 0, 1].concat(List.repeat(0xc0, 65537))) == Err(Invalid("msgpack: invalid at byte 0"))
 }
