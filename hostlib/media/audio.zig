@@ -1,4 +1,4 @@
-//! The sound of packages/core/Audio.roc on native hosts: the mixer behind a device. It behaves as
+//! The sound of packages/core/Audio.roc on native hosts, `libboink_audio`: the mixer behind a device. It behaves as
 //! platforms/web/www/audio.js after the first press of the player.
 //!
 //! | Thread | Work |

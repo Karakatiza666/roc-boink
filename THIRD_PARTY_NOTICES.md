@@ -24,7 +24,7 @@ Boink's own code is under the Universal Permissive License 1.0 (`LICENSE`). Some
 | The package `roc-boink-dvui` | none of its own (an app with it uses `roc-boink-core`) |
 | A desktop app built with the Blitz or DVUI platform bundle | the code of the platform's `libhost.a` and C runtime files in the row of its bundle, and the core package (Joy); ship the bundle's `LICENSE`, `THIRD_PARTY_NOTICES.md`, `THIRD_PARTY_LICENSES.md` and `licenses/` with the app; the Public Suffix List (MPL-2.0; the trie in `libhost.a`) |
 | The macOS platform | Joy (the shared host library and the packages), roc-native-macos (`platforms/macos/LICENSE-UPL`, `platforms/macos/UPSTREAM.md`) |
-| The macOS platform bundle (`roc-boink-macos-*.tar.zst`) | Joy (the shared host library in `libhost.a`), roc-native-macos, Zig (in `libhost.a`, with ports from musl and LLVM compiler-rt); the bundle has Zig's, musl's and LLVM's texts in `licenses/boink/`; see `THIRD_PARTY_LICENSES.md` in it. Its `.tbd` link stubs are generated from the names `libhost.a` references (UPL-1.0, as Boink): only Apple's install names and those symbol names, no Apple file. Its `media/` has `libboink_media` (below) with its texts in `media/LICENSES.md` |
+| The macOS platform bundle (`roc-boink-macos-*.tar.zst`) | Joy (the shared host library in `libhost.a`), roc-native-macos, Zig (in `libhost.a`, with ports from musl and LLVM compiler-rt); the bundle has Zig's, musl's and LLVM's texts in `licenses/boink/`; see `THIRD_PARTY_LICENSES.md` in it. Its `.tbd` link stubs are generated from the names `libhost.a` references (UPL-1.0, as Boink): only Apple's install names and those symbol names, no Apple file. Its `media/` has `libboink_media`, `libboink_audio` and `libboink_opus` (below) with their texts |
 | A macOS app built with the macOS platform bundle | Joy (`libhost.a` and the core package), roc-native-macos, Zig (its standard library, in `libhost.a`) |
 | The Android platform | AndroidX, Jetpack Compose, Material3, Activity and Lifecycle (Apache-2.0, linked from Google Maven at build time; `platforms/android/THIRD_PARTY_LICENSES.md`, `platforms/android/UPSTREAM.md`), Gradle, the Android Gradle Plugin and Kotlin (Apache-2.0, build-time only), the Android NDK (build-time only, not redistributed; `licenses/android-ndk/`); Joy (the shared host library and the packages) and Zig (in the engine `.so`, with ports from musl and LLVM compiler-rt) |
 | An Android app built with the Android platform | AndroidX, Jetpack Compose, Material3, Activity and Lifecycle, the Kotlin standard library and kotlinx.coroutines (Apache-2.0, in the APK; `libandroidx.graphics.path.so` of AndroidX Graphics Path is the one third-party native library), Joy (the shared host library in `libboink_app.so` and the core package), Zig (its standard library, in `libboink_app.so`); from the Android NDK only bionic's `crtbegin_so.o`/`crtend_so.o` (BSD-2-Clause, notice in `licenses/android-ndk/bionic-crt-BSD-2-Clause.txt`) and the compiler-rt emulated TLS (Apache-2.0 WITH LLVM-exception) are linked in (`licenses/android-ndk/README.md`) |
@@ -32,7 +32,8 @@ Boink's own code is under the Universal Permissive License 1.0 (`LICENSE`). Some
 | The iOS platform | The Swift core of the iOS host (`platforms/ios/host/Core`) uses the Swift standard library and Foundation of the toolchain or the OS, and the shared Zig parser of `hostlib/anim`; no third-party source is copied (`platforms/ios/THIRD_PARTY_LICENSES.md`, `platforms/ios/UPSTREAM.md`) |
 | The GPU code of the native hosts (`hostlib/gpu`: in the Android, iOS and macOS platform bundles, and source; the iOS bundle has not wgpu-native itself, which `ios.sh link` downloads) | `wgpu-native` v30.0.0-rb.1 (a fork release of gfx-rs/wgpu-native PR #630 at github.com/Karakatiza666/wgpu-native; MIT OR Apache-2.0, with 117 Rust crates under permissive licenses), which `zig build -Dgpu` downloads; the bundles have one list of its crates, with their texts and the Rust standard library's texts in full (`android/wgpu/`, `ios/app/licenses/` and `gpu/`: `scripts/wgpu-licenses.py`, with the texts of `hostlib/gpu/licenses/` for the crates that publish none) |
 | An Android, iOS or macOS app that uses `core.GpuDevice` | `libwgpu_native` (above); `apk.sh` puts its license list into the APK (`assets/licenses/wgpu-native.md`), `ios.sh link` into the app (`licenses/wgpu-native.md`), `boink build` puts it beside a macOS program (`wgpu-native.md`); ship it with the app (it holds every license text in full) |
-| `libboink_media` of the native hosts (`hostlib/media`, source: files, pictures, sounds and saves), or an app with it | stb_vorbis, stb_image, dr_mp3, dr_wav, on Linux, Windows and Android also miniaudio, and Zig (its standard library, with ports from musl and LLVM compiler-rt); the texts are below. `boink build` puts them beside the program (`boink-media.md`): ship them with it |
+| `libboink_media` of the native hosts (`hostlib/media`, source: files, pictures and saves), or an app with it | stb_image and Zig (its standard library, with ports from musl and LLVM compiler-rt); the texts are below. `boink build` puts them beside the program (`boink-media.md`): ship them with it |
+| `libboink_audio` of the native hosts (`hostlib/media`, source: the mixer, the sound device and the decoders of sound files), or an app that calls `Audio.open!` | stb_vorbis, dr_mp3, dr_wav, on Linux, Windows and Android also miniaudio, and Zig; the texts are below. `boink build` puts them beside the program (`boink-audio.md`): ship them with it |
 | `libboink_opus` of the native hosts, `audio.opus.wasm` of the web platform and the program `boink-sound` (`hostlib/opus`, source), or an app with Opus sounds | libopus (below) and Zig, and `boink-sound` also dr_libs and stb_vorbis. `boink build` and the scripts of the phones put the license into an app that has the decoder (`boink-opus.md`): ship it with the app |
 | The DVUI platform (source) | Taffy (`zig/taffy/LICENSE`), tls-records (`zig/tls-records/LICENSE`), and the packages its build downloads, under their own licenses |
 
@@ -143,7 +144,7 @@ https://llvm.org. Zig ported these functions to Zig. The LLVM Exceptions allow o
 
 ## stb_vorbis and stb_image (MIT, or public domain)
 
-https://github.com/nothings/stb. `audio.decode.wasm` of the web platform contains stb_vorbis 1.25, which decodes Ogg Vorbis files. `libboink_media` of the native hosts contains it too, and stb_image 2.34, which decodes PNG and JPEG files. `hostlib/media/LICENSES.md` has the commit.
+https://github.com/nothings/stb. `audio.decode.wasm` of the web platform contains stb_vorbis 1.25, which decodes Ogg Vorbis files. `libboink_audio` of the native hosts contains it too. `libboink_media` contains stb_image 2.34, which decodes PNG and JPEG files. `hostlib/media/LICENSES.md` has the commit.
 
 ```
 Copyright (c) 2017 Sean Barrett
@@ -166,7 +167,7 @@ SOFTWARE.
 
 ## dr_mp3 and dr_wav (MIT No Attribution, or public domain)
 
-https://github.com/mackron/dr_libs. `audio.decode.wasm` of the web platform and `libboink_media` of the native hosts contain dr_mp3 0.7.5 and dr_wav 0.14.7, which decode MP3 and WAV files. `hostlib/media/LICENSES.md` has the commit. dr_mp3 is based on minimp3, https://github.com/lieff/minimp3 (CC0 1.0).
+https://github.com/mackron/dr_libs. `audio.decode.wasm` of the web platform and `libboink_audio` of the native hosts contain dr_mp3 0.7.5 and dr_wav 0.14.7, which decode MP3 and WAV files. `hostlib/media/AUDIO-LICENSES.md` has the commit. dr_mp3 is based on minimp3, https://github.com/lieff/minimp3 (CC0 1.0).
 
 ```
 Copyright 2023 David Reid
@@ -240,7 +241,7 @@ https://datatracker.ietf.org/ipr/1526/
 
 ## miniaudio (MIT No Attribution, or public domain)
 
-https://github.com/mackron/miniaudio. `libboink_media` of the native hosts on Linux, Windows and Android contains the device code of miniaudio 0.11.26. `hostlib/media/LICENSES.md` has the commit.
+https://github.com/mackron/miniaudio. `libboink_audio` of the native hosts on Linux, Windows and Android contains the device code of miniaudio 0.11.26. `hostlib/media/AUDIO-LICENSES.md` has the commit.
 
 ```
 Copyright 2025 David Reid

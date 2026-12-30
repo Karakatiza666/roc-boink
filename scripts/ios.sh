@@ -22,7 +22,7 @@
 # with libboink_gpu.a and libwgpu_native.a (zig build -Dgpu ios-wgpu), all beside the engine. The bundle then has their licenses in
 # licenses/. An app without a mark gets neither.
 # Paths are from the repository root. Build files: .tmp/ios. Environment: IOS_MIN (default 17.0), DEVELOPER_DIR, BOINK (default zig-out/bin/boink), IOS_HOST_LIB, IOS_ENGINE_LIB,
-# IOS_ANIM_LIB, IOS_MEDIA_LIB, IOS_OPUS_LIB, IOS_GPU_LIB, IOS_WGPU_LIB (the libraries of link; defaults: the outputs of live-host, zig build ios-engine and zig build anim-test).
+# IOS_ANIM_LIB, IOS_MEDIA_LIB, IOS_AUDIO_LIB, IOS_OPUS_LIB, IOS_GPU_LIB, IOS_WGPU_LIB (the libraries of link; defaults: the outputs of live-host, zig build ios-engine and zig build anim-test).
 #
 # The copy in a release bundle (ios/ios.sh of roc-boink-ios, scripts/release-ios.sh) has only `link`: the libraries are beside it in
 # lib/<slice>/ (but libwgpu_native.a, which `link` downloads for the first app that uses the GPU) and the Info.plist and the assets in app/, paths are from the caller's directory, nothing is written beside the script,
@@ -38,7 +38,7 @@ if [ -f "$SELF/app/Info.plist" ]; then
 	BOINK=${BOINK:-boink}
 	PLIST=$KIT/app/Info.plist
 	ASSETS=$KIT/app/Assets.xcassets
-	LIBRARIES_C=$KIT/app/Libraries.c
+	LIBRARIES_C=$KIT/app/Libraries.c AUDIO_SESSION_M=$KIT/app/AudioSession.m
 	NOTICES=$KIT/app/licenses
 else
 	cd "$SELF/.."
@@ -46,7 +46,7 @@ else
 	BOINK=${BOINK:-zig-out/bin/boink}
 	PLIST=platforms/ios/host/Live/Info.plist
 	ASSETS=platforms/ios/host/Assets.xcassets
-	LIBRARIES_C=platforms/ios/host/Live/Libraries.c
+	LIBRARIES_C=platforms/ios/host/Live/Libraries.c AUDIO_SESSION_M=platforms/ios/host/Live/AudioSession.m
 	NOTICES=""
 	mkdir -p "$WORK"
 fi
@@ -219,6 +219,7 @@ MEDIA_MARKS='boink:core.Asset.open!.media
 boink:core.TextRaster.media
 boink:core.Audio.open!.media
 boink:core.Saves.libmedia'
+AUDIO_MARK='boink:core.Audio.open!.media'
 GPU_MARK='boink:core.GpuDevice.open!'
 
 # has_opus DIR: a file of DIR has an Opus sound: its first bytes (hostlib/opus/slice.zig).
@@ -272,7 +273,7 @@ notice() {
 
 # link SLICE APP_A OUT.app [options]: the app bundle of a Roc app.
 link() {
-	local which=${1:-} app_a=${2:-} out=${3:-} id=dev.boink.app name="" sign="" version=1.0 build=1 scheme="" icon="" launch_image="" files="" orientation=all fullscreen="" opus="" png assets host engine anim tmp libs
+	local which=${1:-} app_a=${2:-} out=${3:-} id=dev.boink.app name="" sign="" version=1.0 build=1 scheme="" icon="" launch_image="" files="" orientation=all fullscreen="" audio="" opus="" png assets host engine anim tmp libs
 	local defines=() extra=()
 	[ -n "$which" ] && [ -f "$app_a" ] && [ -n "$out" ] || { echo "ios link: usage: link sim|device APP_A OUT.app [--bundle-id ID] [--name NAME] [--version V] [--build N] [--sign IDENTITY] [--scheme SCHEME] [--icon PNG] [--launch-image PNG] [--assets DIR] [--orientation landscape|portrait|all] [--fullscreen] (APP_A: boink build --target=arm64mac)" >&2; exit 2; }
 	shift 3
@@ -316,10 +317,14 @@ link() {
 	library IOS_ENGINE_LIB "$libs/libboink_engine.a" "zig build ios-engine"; engine=$LIBRARY
 	library IOS_ANIM_LIB "$anim" "zig build anim-test"; anim=$LIBRARY
 	if grep -aqF "$MEDIA_MARKS" "$app_a"; then
-		if [ -n "$files" ] && has_opus "$files"; then
-			# Before libboink_media.a, which has a weak null with the name of the table.
-			library IOS_OPUS_LIB "$libs/libboink_opus.a" "zig build ios-engine"
-			opus=1 extra+=(-Xlinker -u -Xlinker _boink_opus_api "$LIBRARY")
+		# Each library before the one that needs it, which has a weak null with the name of its table.
+		if grep -aqF "$AUDIO_MARK" "$app_a"; then
+			if [ -n "$files" ] && has_opus "$files"; then
+				library IOS_OPUS_LIB "$libs/libboink_opus.a" "zig build ios-engine"
+				opus=1 extra+=(-Xlinker -u -Xlinker _boink_opus_api "$LIBRARY")
+			fi
+			library IOS_AUDIO_LIB "$libs/libboink_audio.a" "zig build ios-engine"
+			defines+=(-DBOINK_AUDIO) extra+=(-Xlinker -u -Xlinker _boink_audio_api "$LIBRARY" -framework AVFAudio) audio=1
 		fi
 		library IOS_MEDIA_LIB "$libs/libboink_media.a" "zig build ios-engine"
 		defines+=(-DBOINK_MEDIA) extra+=("$LIBRARY")
@@ -338,10 +343,15 @@ link() {
 	cp "$app_a" "$tmp/app.a"
 	"$BOINK" ios-retag "$which" "$tmp/app.a"
 	xcrun --sdk "$SDK" clang -target "$TARGET" -Os ${defines[@]+"${defines[@]}"} -c "$LIBRARIES_C" -o "$tmp/libraries.o"
+	if [ -n "$audio" ]; then
+		xcrun --sdk "$SDK" clang -target "$TARGET" -Os -fobjc-arc -c "$AUDIO_SESSION_M" -o "$tmp/audio_session.o"
+		extra+=("$tmp/audio_session.o")
+	fi
 	# The host has `main` (@main): force_load takes all of it; the engine and the parser give what the app and the host use.
 	xcrun --sdk "$SDK" swiftc -target "$TARGET" -Xlinker -force_load -Xlinker "$host" "$tmp/libraries.o" "$tmp/app.a" "$engine" "$anim" \
 		${extra[@]+"${extra[@]}"} -Xlinker -dead_strip -o "$out/$name"
 	case " ${defines[*]-} " in *" -DBOINK_MEDIA "*) notice "$out" boink-media.md hostlib/media/LICENSES.md ;; esac
+	[ -z "$audio" ] || notice "$out" boink-audio.md hostlib/media/AUDIO-LICENSES.md
 	[ -z "$opus" ] || notice "$out" boink-opus.md hostlib/opus/LICENSE.md
 	case " ${defines[*]-} " in *" -DBOINK_GPU "*) notice "$out" wgpu-native.md zig-out/ios/wgpu-native.md ;; esac
 	# With /. a folder that is a link gives its files.

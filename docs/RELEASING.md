@@ -361,8 +361,8 @@ Each target job runs `scripts/dvui-target-smoke.sh`: `boink build --headless` of
 |---|---|
 | `apk.sh` | The link and the APK of an app |
 | `engine/libboink_app.map` | The version script of the link |
-| `lib/ABI/libboink_engine.a`, `libboink_jni.a`, `libboink_gpu.a`, `libboink_media.a` | The engine, JNI, GPU and media archives of arm64-v8a and x86_64, with no debug info |
-| `media/LICENSES.md` | The licenses of `libboink_media.a`; `apk.sh` puts them into the APK of an app that uses files, sounds, saves or texts |
+| `lib/ABI/libboink_engine.a`, `libboink_jni.a`, `libboink_gpu.a`, `libboink_media.a`, `libboink_audio.a`, `libboink_opus.a` | The engine, JNI, GPU, media, sound and Opus archives of arm64-v8a and x86_64, with no debug info |
+| `media/LICENSES.md`, `AUDIO-LICENSES.md`, `OPUS-LICENSE.md` | The licenses of `libboink_media.a`, `libboink_audio.a` and `libboink_opus.a`; `apk.sh` puts each into the APK of an app that has the library |
 | `wgpu/ABI/libwgpu_native.so`, `wgpu/THIRD_PARTY_LICENSES.md` | wgpu-native and its license list (every text in full); `apk.sh` puts the `.so` and the list into the APK of a GPU app only |
 | `include/boink_engine.h`, `boink_mobile.h` | The headers of the engine and of the mobile wire |
 | `settings.gradle.kts`, `gradle.properties`, `host/app/`, `host/core/src/main/` | The Gradle host |

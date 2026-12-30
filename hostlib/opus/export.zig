@@ -46,5 +46,5 @@ fn seek(d: *anyopaque, frame: u32) callconv(.c) u32 {
 
 const table: api.Api = .{ .open = open, .again = again, .close = close, .read = read, .seek = seek };
 
-/// A pointer, because the static `libboink_media` has a weak null with this name (hostlib/media/opus_none.c).
+/// A pointer, because the static `libboink_audio` has a weak null with this name (hostlib/media/opus_none.c).
 export const boink_opus_api: *const api.Api = &table;

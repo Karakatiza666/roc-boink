@@ -7,6 +7,8 @@ const image = @import("image.zig");
 const files = @import("files.zig");
 const pack = @import("pack");
 const sys = @import("sys.zig");
+const audio_api = @import("audio_api.zig");
+const Audio = @import("audio.zig").Audio;
 const Service = media.Service;
 const Answer = media.Answer;
 const testing = std.testing;
@@ -18,6 +20,14 @@ const digits = @embedFile("testdata/digits.deflate");
 const tone = @embedFile("testdata/tone.ogg");
 const quiet_bus = "";
 
+fn theAudio() ?*const audio_api.Api {
+    return &@import("audio_export.zig").table;
+}
+
+fn noAudio() ?*const audio_api.Api {
+    return null;
+}
+
 /// A host with a folder of files and a folder for saves.
 const Host = struct {
     tmp: testing.TmpDir,
@@ -26,7 +36,7 @@ const Host = struct {
     s: *Service,
     wakes: std.atomic.Value(u32) = .init(0),
 
-    const Setup = struct { paced: bool = false, saves: bool = true, assets: bool = true };
+    const Setup = struct { paced: bool = false, saves: bool = true, assets: bool = true, audio: bool = true };
 
     fn init(setup: Setup) !*Host {
         const h = try gpa.create(Host);
@@ -44,7 +54,8 @@ const Host = struct {
             .ctx = h,
             .assets = if (setup.assets) .{ .folder = h.assets } else .none,
             .saves = if (setup.saves) h.saves else null,
-            .audio = .{ .silent = true },
+            .audio = .{ .silent = 1 },
+            .find_audio = if (setup.audio) &theAudio else &noAudio,
             .paced = setup.paced,
         });
         return h;
@@ -277,7 +288,7 @@ test "sounds" {
     try h.expect(9, "other buses", 153, 0, "mark", "abcd");
     try testing.expectEqual(2, h.s.audioState(sys.nowNs())[0]);
 
-    const mixer = h.s.audio.raw.?;
+    const mixer: *Audio = @ptrCast(@alignCast(h.s.audio.raw.?));
     const posted = mixer.queue.written.raw;
     h.s.tell(156, 5, "none");
     try testing.expectEqual(posted, mixer.queue.written.raw);
@@ -308,6 +319,20 @@ test "sounds" {
         if (left == 0) break;
         sys.sleepMs(5);
     } else return error.TestClipStays;
+}
+
+test "an app without libboink_audio has files, pictures and saves, and says what a sound needs" {
+    const h = try Host.init(.{ .audio = false });
+    defer h.deinit();
+    const f = try h.open("tone.ogg");
+    try h.expect(3, "no libboink_audio", 153, 0, "mark", quiet_bus);
+    try h.expect(3, "no Audio.open! before", 154, f, std.fmt.comptimePrint("0 {d} {d} raw\t0", .{ tone.len, tone.len }), "");
+    h.s.tell(156, media.audio_port, "early");
+    h.s.tell(155, 1, "");
+    h.s.hide(true);
+    h.s.systemAudio(0);
+    try testing.expectEqual([5]u32{ 0, 0, 0, 0, 0 }, h.s.audioState(1));
+    try h.expect(200, "", 159, 1, "a\tmark", "one");
 }
 
 test "saves" {

@@ -213,9 +213,9 @@ blitz_host_of() { # roc target -> the built host
 	esac
 }
 
-# libboink_media and libboink_opus of each target in media/T/, where `boink build` takes it from (media.zig).
+# libboink_media, libboink_audio and libboink_opus of each target in media/T/, where `boink build` takes it from (media.zig).
 blitz_media() { # STAGE TARGET...
-	local st=$1 t lib
+	local st=$1 t lib part
 	shift
 	for t in "$@"; do
 		case $t in
@@ -226,9 +226,11 @@ blitz_media() { # STAGE TARGET...
 		esac
 		mkdir -p "$st/media/$t"
 		cp "zig-out/media/$lib" "$st/media/$t/" || die "no libboink_media of $t (zig build media-libs)"
-		cp "zig-out/media/${lib/boink_media/boink_opus}" "$st/media/$t/" || die "no libboink_opus of $t (zig build media-libs)"
+		for part in audio opus; do
+			cp "zig-out/media/${lib/boink_media/boink_$part}" "$st/media/$t/" || die "no libboink_$part of $t (zig build media-libs)"
+		done
 	done
-	cp hostlib/media/LICENSES.md "$st/media/"
+	cp hostlib/media/LICENSES.md hostlib/media/AUDIO-LICENSES.md "$st/media/"
 	cp hostlib/opus/LICENSE.md "$st/media/OPUS-LICENSE.md"
 }
 
