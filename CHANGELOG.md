@@ -1,5 +1,9 @@
 ## Unreleased
 
+### Web: paste
+
+- `<boink:paste on={|p| ...} />` works on the web, with the same `Files.Pasted` record as on macOS: files and pictures as picked-file handles, or a text. A focused text field pastes by itself. A site gets the new add-on `paste.js` only when the app has a `<boink:paste>`. [Events](site/content/web/events.md).
+
 ### macOS: several windows
 
 - Each mounted `<window>` is a window, so an `{#each}` of windows gives an app several windows. The first one is the main window. The key window is the window that came to the front last: its `<shortcut>`, `<menu-bar>`, dialogs and file panels count. `ctx.focus!("#id")` brings the window of the element to the front. Windows at the `System` position cascade, and the windows of one `{#each}` merge into tabs. The app ends when its last window goes. A view outside every window is a host stop. [Windows](site/content/macos/windows.md).
@@ -25,6 +29,7 @@
 
 - `core.Worker` has `unfold` and `stream!`: a service that gives items one ask at a time, with progress, on the web, macOS, iOS, Android, DVUI and Blitz. `fold_file!` gives a picked file to a service in pieces of 1 MiB. [Workers](site/content/macos/workers.md#streams-and-file-folds).
 - Web: a canceled task can close its service. Before, the close was dropped and the worker stayed.
+- New `<boink:paste on={|p| ...} />`: a paste that no text field takes, of files, a picture (as `Pasted picture.png`) or a text (`Files.Pasted`). New `<boink:open on={|got| ...} />`: the files that Finder or the Dock opens with the app, also those opened before it mounts. Both need `Grant.files` when the app has `grants`. Blitz, DVUI and mobile refuse both; the web has `<boink:paste>` (below) and refuses `<boink:open>`. Example: `examples/macos/paste_board`. [Files](site/content/boink/files.md).
 
 ### macOS: dialogs and sheets
 

@@ -53,6 +53,8 @@ function routeFor(app, rest) {
       return { files: ['platforms/web/www/region.js'], type: 'text/javascript' };
     case '/jobs.js':
       return { files: ['platforms/web/www/jobs.js'], type: 'text/javascript' };
+    case '/paste.js':
+      return { files: ['platforms/web/www/paste.js'], type: 'text/javascript' };
     case '/observe.js':
       return { files: ['platforms/web/www/observe.js'], type: 'text/javascript' };
     case '/media.js':

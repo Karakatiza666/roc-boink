@@ -161,6 +161,31 @@ Pointer events (`onpointerdown`, `onpointermove` and so on) give the position an
 
 These parts of the runtime load when the first handler needs them.
 
+## Paste
+
+`<boink:paste on={|p| ...} />` gets a paste that no text field takes, of files, a picture or a text. It draws nothing and has no children. A focused text field, text area or editable element pastes by itself, and so does a handler that takes the event with `onpaste|prevent`.
+
+```boink Paste.boink
+<script lang="roc">
+import core.Files
+
+Model : { note : Str }
+
+init! = |_args, _ctx| { note: "Press Ctrl+V" }
+</script>
+
+<main>
+	<boink:paste on={|p| match p {
+		Files({ files, refused: _ }) => { note = "${List.len(files).to_str()} files" },
+		Text(t) => { note = t },
+		TooLarge => { note = "too large" },
+	}} />
+	<p>{note}</p>
+</main>
+```
+
+The handler gets [`Files.Pasted`](/docs/boink/files#paste-files-pictures-and-text), as on MacOS. A file is a handle: use `Io.read_file!` on its `id`. If more than one `<boink:paste>` is mounted, the newest one gets the paste. A text over 1 MiB is `TooLarge`.
+
 ## Custom elements
 
 A handler also listens to events of a [custom element](/docs/web/custom-elements), such as `onsl-change` on `<sl-input>`. It gets the element's `value` as a `Str`. `onsl-change|checked={|on| ...}` gets another property, and `onpicked|detail.id={|id| ...}` gets a value of the event's `detail`.

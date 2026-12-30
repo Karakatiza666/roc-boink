@@ -2,6 +2,7 @@
 import core.Await
 import core.Clipboard
 import core.Ctx
+import core.Files
 import core.Hmac
 import core.Http
 import core.Input
@@ -25,6 +26,10 @@ Model : {
 	uuid : Str,
 	over : Str,
 	file : U32,
+	paste_got : Str,
+	paste_newer : Bool,
+	paste_id : U32,
+	paste_text : Str,
 	ctx_range : Str,
 	range : Str,
 	whole : Str,
@@ -154,6 +159,10 @@ init! = |_flags, ctx| {
 	box_width: 100,
 	box_padding: 5,
 	size: "",
+	paste_got: "",
+	paste_newer: Bool.False,
+	paste_id: 0,
+	paste_text: "",
 	tall_size: "",
 	seen: "",
 	watched: Bool.True,
@@ -564,6 +573,18 @@ stream! = |req, io| {
 	io.write!(|m| { ..m, answer: answer })
 	Ok({})
 }
+# The files of a paste: `NAME:MIME:SIZE` each.
+paste_files : List(Io.FileInfo) -> Str
+paste_files = |files|
+	Str.join_with(files.map(|f| "${f.name}:${f.mime}:${f.size.to_str()}"), " ")
+
+read_paste! : U32, Io({}), Writer(Str) => Try({}, [Canceled])
+read_paste! = |id, io, w| {
+	text = io.read_file!(id).map_ok(Str.from_utf8_lossy) ?? "unreadable"
+	w.write!(|_| text)
+	Ok({})
+}
+
 ask_region! : Io({}), Writer(Str) => Try({}, [Canceled])
 ask_region! = |io, w| {
 	region = Region.current!(io)
@@ -677,6 +698,28 @@ ask_region! = |io, w| {
 		<p id="formats">{Region.id(region)} {Region.number(region, 1234.567, 2)} {Region.date(region, { year: 2028, month: 5, day: 3 }, Medium)} {Region.time(region, { hour: 14, minute: 5 })}</p>
 		<button id="ask-region" onclick={|_, ctx| ctx.at(asked_region).run!(ask_region!)}>Ask</button>
 		<p id="asked-region">{asked_region}</p>
+	</section>
+	<section id="pasting">
+		<boink:paste on={|p| match p {
+			Files({ files, refused: _ }) => {
+				paste_got = "files ${paste_files(files)}"
+				paste_id = files.first().map_ok(|f| f.id) ?? 0
+			},
+			Text(t) => { paste_got = "text ${t}" },
+			TooLarge => { paste_got = "too large" },
+		}} />
+		{#if paste_newer}
+			<boink:paste on={|_| paste_got = "the newer one"} />
+		{/if}
+		<button id="paste-newer" onclick={|_| paste_newer = !paste_newer}>Newer</button>
+		<textarea id="paste-field"></textarea>
+		<div id="paste-taken" onpaste|prevent={|_| paste_got = "the element"}>Taken</div>
+		<button id="paste-read" onclick={|_, ctx| {
+			id = paste_id
+			ctx.at(paste_text).run!(|io, w| read_paste!(id, io, w))
+		}}>Read</button>
+		<p id="paste-got">{paste_got}</p>
+		<p id="paste-text">{paste_text}</p>
 	</section>
 	<section id="ports">
 		<boink:port name="greet" on={|text| greeted = text} />
