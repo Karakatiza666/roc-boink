@@ -3101,6 +3101,9 @@ fn dvuiPlainWindowHost(b: *std.Build, target: std.Build.ResolvedTarget) ?DvuiGpu
         // u32 vertex indices in every desktop host: with u16, DVUI panics on a run of text of
         // more than 16383 glyphs (a long value in a single-line entry).
         .@"vertex-index" = .u32,
+        // The default. It makes this a dependency of its own: dvuiGpuHost gives the `dvui_sdl3`
+        // module of the other one the GPU backend.
+        .@"log-error-trace" = false,
     }) orelse return null;
     const lib = b.addLibrary(.{ .linkage = .static, .name = "host-window-plain", .root_module = b.createModule(.{
         .root_source_file = b.path("platforms/dvui/host/main_dvui.zig"),
@@ -3243,6 +3246,8 @@ fn addDvuiRelease(b: *std.Build, with_dvui: bool, target: std.Build.ResolvedTarg
         .@"tiny-file-dialogs" = false,
         .accesskit = @as(enum { static, off }, if (accessKitOn(b, target)) .static else .off),
         .@"vertex-index" = .u32,
+        // The default. A dependency of its own, as in dvuiPlainWindowHost.
+        .@"log-error-trace" = false,
     }) orelse return;
     const window = b.addLibrary(.{ .linkage = .static, .name = "host-window", .root_module = b.createModule(.{
         .root_source_file = b.path("platforms/dvui/host/main_dvui.zig"),
