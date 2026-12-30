@@ -3065,7 +3065,7 @@ boink build --target=arm64glibc --opt=speed --output=game.a app.roc
 ASSETS=.boink/app/assets ORIENTATION=sensorLandscape FULLSCREEN=1 sh <platform>/android/apk.sh apk out arm64-v8a=game.a
 ```
 
-An app that reads assets, plays sounds, keeps saves or draws text into images gets the code for this (about 850 KB) and its licenses in `assets/licenses/boink-media.md`. Another app gets neither.
+An app that reads assets, plays sounds, keeps saves or draws text into images gets the code for this (about 200 KB on arm64). An app that calls `Asset.open!` also gets the decoders of packs, PNG and JPEG (about 230 KB) and their licenses in `assets/licenses/boink-packs.md`. An app that calls `Audio.open!` also gets the mixer and the decoders of sounds (about 250 KB) and `boink-audio.md`. An `<img>` needs none of them. Another app gets nothing of this.
 
 With `FULLSCREEN=1`, a `<gpu-surface>` at the edge of the safe area goes on to the edge of the screen. The other elements of the page stay in the safe area, so no button is under the camera. The space around the page has the `palette` of its root element. What the game draws at the edge of its surface can be under the camera or cut by a round corner: put important text in the page, or away from the edge.
 
@@ -3225,7 +3225,7 @@ boink bundle --id=com.example.notes --version=1.0 --opt=size app.roc
 
 The other options are those of `boink build`, without `--output`: the output is always `NAME.app`.
 
-The bundle holds the program, `Info.plist`, the icon and a copy of the app's `assets/`. An app that calls `GpuDevice.open!` also gets the two GPU libraries in `Contents/Frameworks` and their license list in `Contents/Resources`. An app that uses `Asset`, `TextRaster`, `Audio` or `Saves` gets `libboink_media.dylib` and its license list in the same way. A second run replaces `NAME.app`. A directory or file of that name that `boink bundle` did not make stays, and the command fails.
+The bundle holds the program, `Info.plist`, the icon and a copy of the app's `assets/`. An app that calls `GpuDevice.open!` also gets the two GPU libraries in `Contents/Frameworks` and their license list in `Contents/Resources`. An app that uses `Asset`, `TextRaster`, `Audio` or `Saves` gets `libboink_media.dylib` in the same way. One that calls `Asset.open!` also gets `libboink_packs.dylib`, and one that calls `Audio.open!` gets `libboink_audio.dylib`, each with its license list. A second run replaces `NAME.app`. A directory or file of that name that `boink bundle` did not make stays, and the command fails.
 
 ### Sign and notarize
 

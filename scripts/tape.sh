@@ -29,6 +29,7 @@ else
 fi
 python3 -I tests/unit/tapes/make.py --check || fail "the shared tapes differ"
 node tests/unit/tapes/read.mjs || fail "the browser hook does not read the shared tapes"
+node tests/unit/tapes/code.mjs || fail "the code of a tape is not that of the game"
 "$roc" tests/unit/tapes/read.roc -- tests/unit/tapes/*.tape || fail "core Tape does not read the shared tapes"
 node --test tests/spec/specs/gpu_ids.test.mjs || fail "the GPU numbers do not follow the order of the calls"
 [ $bad = 0 ] && echo "tape: ok" || echo "tape: FAIL" >&2

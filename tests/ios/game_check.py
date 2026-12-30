@@ -82,8 +82,8 @@ class App:
         os.remove(path)
         return picture
 
-    def when(self, line):
-        return self.times[self.lines.index(line)]
+    def when(self, line, since=0):
+        return self.times[self.lines.index(line, since)]
 
     def pid(self):
         """From the list of the system: `simctl launch` writes its line with the pid when the app ends."""
@@ -176,6 +176,8 @@ def game(out, fingers):
     check("mouse up" in text, "the first finger let the mouse go")
     check("heard é b" in text, "Frame.tell! reaches the game")
     check("sound running" in text, "the sound runs")
+    clips = re.search(r"clips (\d+) (\d+);", text)
+    check(bool(clips) and int(clips[1]) > 0 and int(clips[2]) == 400_000_000, f"the Ogg sound and the Opus sound of 400 ms are decoded: {clips and clips[0]}")
     check(any("the sound is here" in l for l in app.lines), "the audio session is active")
     # The app waits at the step `hide`, so these screenshots can take their time.
     app.wait(r"ios nav soon 18 hide")
@@ -202,6 +204,10 @@ def game(out, fingers):
     simctl("launch", "booted", app.id)
     shown = app.wait(r"\[host\] shown: frames=", 30, before)
     check(hidden[-6:].split("=")[-1] == shown[-6:].split("=")[-1] and bool(hidden), f"no frame while the app is hidden: {hidden} / {shown}")
+    # The frames stop before the app is hidden and start after it is shown: at the ends of the time that it is not active.
+    paused = app.wait(r"\[host\] inactive: frames=", 30, before)
+    resumed = app.wait(r"\[host\] active: frames=", 30, before)
+    check(bool(paused) and paused.split("=")[-1] == resumed.split("=")[-1], f"no frame while the app is not active: {paused} / {resumed}")
     text = app.step(19)
     back = app.game(20)
     print("     " + text)
@@ -212,11 +218,12 @@ def game(out, fingers):
     if old and new:
         ticks = int(new[2]) - int(old[2])
         at = [app.when(app.wait(p)) for p in (r"ios nav soon 10 ", r"ios nav soon 19 ")]
-        active, away = at[1] - at[0] - (app.when(shown) - app.when(hidden)), app.when(shown) - app.when(hidden)
+        away = app.when(resumed, before) - app.when(paused, before)
+        active = at[1] - at[0] - away
         # A step is 1/60 s. The pause may give the 8 steps of one turn.
-        check(away > 7 and 30 * active < ticks < 60 * active + 60, f"the time of the game does not jump over the pause: {ticks} steps in {active:.1f} s, and {away:.1f} s hidden")
+        check(away > 7 and 30 * active < ticks < 60 * active + 60, f"the time of the game does not jump over the pause: {ticks} steps in {active:.1f} s, and {away:.1f} s not active")
         first = re.search(r"pause (\d+) ms (\d+) steps", text)
-        check(bool(first) and abs(int(first[1]) / 1000 - away) < 3 and int(first[2]) <= 8, f"the first turn after the pause: {first and first[0]}, at most 8 steps")
+        check(bool(first) and abs(int(first[1]) / 1000 - away) < 1 and int(first[2]) <= 8, f"the first turn after the pause: {first and first[0]}, at most 8 steps after {away:.1f} s")
         check((new[3], new[4]) == ("0", "0"), "after the return the time does not go back, and no list has a fault")
     lost = app.step(23)
     print("     " + lost)

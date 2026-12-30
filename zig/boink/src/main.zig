@@ -1720,7 +1720,7 @@ fn nativeFiles(ctx: *Ctx, args: []const [:0]const u8, code: u8) !u8 {
     if (std.mem.endsWith(u8, exe, "/")) exe = try std.fs.path.join(ctx.a, &.{ exe, std.fs.path.stem(app) });
     const r = try mediam.ship(ctx.a, ctx.io, ctx.env, .{ .app = app, .spec = spec, .exe = exe, .target = if (mac) "arm64mac" else dvuigpum.target(args), .www = which == &schemam.blitz });
     if (r.missing) |m| {
-        try ctx.err.print(ctx.a, "boink: {s} {s}, but there is no {s}{s}\n", .{ app, if (r.missing_opus) "has Opus sounds" else "uses core Asset, TextRaster, Audio or Saves", m, if (r.bundle) " in the platform bundle" else " (zig build media-libs, or MEDIA_DIR); without it these calls fail" });
+        try ctx.err.print(ctx.a, "boink: {s} {s}, but there is no {s}{s}\n", .{ app, r.missing_part.use(), m, if (r.bundle) " in the platform bundle" else " (zig build media-libs, or MEDIA_DIR); without it these calls fail" });
         flushErr(ctx);
         return if (r.bundle) 1 else code;
     }
@@ -1728,7 +1728,15 @@ fn nativeFiles(ctx: *Ctx, args: []const [:0]const u8, code: u8) !u8 {
         try ctx.err.print(ctx.a, "boink: {s} has assets/ and assets of its plugins, and a program reads one folder: build with --output into another folder\n", .{app});
         flushErr(ctx);
     }
-    if (r.library) |p| try Io.File.stdout().writeStreamingAll(ctx.io, try std.fmt.allocPrint(ctx.a, "boink: {s} uses libboink_media: it, {s}{s} and the assets are beside it; ship them with it\n", .{ p, mediam.notices, if (r.opus) ", libboink_opus, " ++ mediam.opus_notices else "" }));
+    if (r.library) |p| {
+        var names: []const u8 = "";
+        var it = r.parts.iterator();
+        while (it.next()) |part| {
+            names = try std.fmt.allocPrint(ctx.a, "{s}libboink_{t}, ", .{ names, part });
+            if (part.notices()) |text| names = try std.fmt.allocPrint(ctx.a, "{s}{s}, ", .{ names, text });
+        }
+        try Io.File.stdout().writeStreamingAll(ctx.io, try std.fmt.allocPrint(ctx.a, "boink: {s} uses libraries of boink: {s}and the assets are beside it; ship them with it\n", .{ p, names }));
+    }
     return code;
 }
 
@@ -3737,7 +3745,7 @@ fn translate(ctx: *Ctx, st0: *const Stage, text: []const u8) ![]u8 {
         if (named_line) |n| {
             // The item, the first line of the definition that ran, and the text of the crash.
             const item = std.mem.trimEnd(u8, lineOf(boink_src, n.line), " \r");
-            try o.appendSlice(ctx.a, try std.mem.concat(ctx.a, u8, &.{ "\n\n", std.mem.trimStart(u8, item, " \t"), "\n^\n\n" ++ made_report.item_crashed ++ "\n\n", std.mem.trimEnd(u8, lineOf(boink_src, p.line), " \r"), "\n\n", try std.mem.join(ctx.a, "\n", body[made_report.crashText(body)..]) }));
+            try o.appendSlice(ctx.a, try std.mem.concat(ctx.a, u8, &.{ "\n\n", std.mem.trimStart(u8, item, " \t"), "\n^\n\n" ++ made_report.item_crashed ++ "\n\n", std.mem.trimEnd(u8, lineOf(boink_src, p.line), " \r"), "\n\n", try std.mem.join(ctx.a, "\n", body[made_report.crashText(body) orelse 0 ..]) }));
             k = end - 1;
             continue;
         }

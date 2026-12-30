@@ -324,11 +324,11 @@ sdk() {
 	done
 	chmod -R u+w "$stage/$PF/targets/x64glibc"
 	strip_archive "$stage/$PF/targets/x64glibc"
-	# libboink_media, where `boink build` takes it from (zig/boink/src/media.zig).
+	# The media libraries, where `boink build` takes them from (zig/boink/src/media.zig).
 	tools/zig/zig build media-libs || exit 1
 	mkdir -p "$stage/$PF/media/x64glibc"
-	cp zig-out/media/x86_64-linux/libboink_{media,opus}.so "$stage/$PF/media/x64glibc/" || exit 1
-	cp hostlib/media/LICENSES.md "$stage/$PF/media/" || exit 1
+	cp zig-out/media/x86_64-linux/libboink_{media,packs,audio,opus}.so "$stage/$PF/media/x64glibc/" || exit 1
+	cp hostlib/media/PACKS-LICENSES.md hostlib/media/AUDIO-LICENSES.md "$stage/$PF/media/" || exit 1
 	cp hostlib/opus/LICENSE.md "$stage/$PF/media/OPUS-LICENSE.md" || exit 1
 	cp examples/blitz/counter_l3/counter.roc examples/blitz/todos_l3/todos.roc examples/blitz/todos_l3/todos.css examples/blitz/todos_l3/tw.css examples/blitz/windows_l3/windows.roc "$stage/examples/blitz/"
 	# The SDK keeps these examples side by side in examples/blitz/ (one level up from their folders here).

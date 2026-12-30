@@ -1,6 +1,5 @@
 // The parts of this host for the files, sounds, saves, text, gamepads and GPU of an app (`boink_engine_host` of boink_engine.h), the
 // audio session, and the life of the app for them. The Kotlin twins are Devices.kt and MainActivity.kt.
-import AVFAudio
 import UIKit
 
 @MainActor enum GameParts {
@@ -48,6 +47,8 @@ import UIKit
 /// another app goes on.
 @MainActor final class Sound {
     static let shared = Sound()
+    /// Nil in an app that does not call `Audio.open!`.
+    private let session = boink_host_audio_session
     private var opened = false
     /// The engine knows that the app has the sound.
     private var has = false
@@ -58,20 +59,13 @@ import UIKit
     func open() {
         guard !opened else { return }
         opened = true
-        let center = NotificationCenter.default
-        let session = AVAudioSession.sharedInstance()
-        center.addObserver(forName: AVAudioSession.interruptionNotification, object: session, queue: .main) { note in
-            let type = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
-            MainActor.assumeIsolated { Sound.shared.interrupted(type == AVAudioSession.InterruptionType.began.rawValue) }
-        }
-        // The system started its audio service again: each audio object is dead.
-        center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: session, queue: .main) { _ in
+        session?.pointee.watch({ began in MainActor.assumeIsolated { Sound.shared.interrupted(began != 0) } }, {
             MainActor.assumeIsolated {
                 logLine("[host] audio: the service of the system started again")
                 _ = boink_engine_app(UInt32(BOINK_APP_AUDIO_DEVICE), 0)
                 Sound.shared.ask()
             }
-        }
+        })
         ask()
     }
 
@@ -81,22 +75,18 @@ import UIKit
 
     /// Asks the system for the sound. A phone call refuses it. Then the next activation of the app asks again.
     func ask() {
-        guard opened else { return }
-        let session = AVAudioSession.sharedInstance()
-        do {
-            // The sound of a game: the mute switch and the lock stop it, and other apps are silent.
-            try session.setCategory(.soloAmbient)
-            try session.setActive(true)
-            set(true)
-        } catch {
-            logLine("[host] audio: no sound now: \(error.localizedDescription)")
+        guard opened, let session else { return }
+        if let why = session.pointee.start() {
+            logLine("[host] audio: no sound now: \(String(cString: why))")
             set(false)
+        } else {
+            set(true)
         }
     }
 
     /// The app is hidden: another app may play again. The sounds fade out first, because a session with a running sound does not end.
     func release() {
-        guard opened else { return }
+        guard opened, let session else { return }
         let app = UIApplication.shared
         var task = UIBackgroundTaskIdentifier.invalid
         let end = {
@@ -108,10 +98,11 @@ import UIKit
             MainActor.assumeIsolated {
                 if app.applicationState == .background {
                     self.has = false
-                    do {
-                        try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+                    if let why = session.pointee.end() {
+                        logLine("[host] audio: the session did not end: \(String(cString: why))")
+                    } else {
                         logLine("[host] audio: other apps may play")
-                    } catch { logLine("[host] audio: the session did not end: \(error.localizedDescription)") }
+                    }
                 }
                 end()
             }
@@ -147,6 +138,7 @@ import UIKit
 
     private static func active(_ now: Bool) {
         LiveHost.shared.frames.visible(now)
+        logLine("[host] \(now ? "active" : "inactive"): frames=\(LiveHost.shared.frames.refreshes)")
         LiveHost.shared.devices.focus(now)
         if now { Sound.shared.ask() }
     }

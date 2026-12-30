@@ -8,9 +8,9 @@ mkdir -p "$W/bin" "$W/files/pictures" "$W/sounds/deep"
 for n in xcrun codesign plutil; do ln -s "$PWD/tests/ios/fake_xcode.py" "$W/bin/$n"; done
 echo grey > "$W/files/pictures/grey.png"
 printf 'a pack \216BkOpus\001' > "$W/sounds/deep/a.pack"
-for n in host engine anim media opus gpu wgpu; do echo $n > "$W/$n.a"; done
+for n in host engine anim media packs audio opus gpu wgpu; do echo $n > "$W/$n.a"; done
 export PATH=$W/bin:$PATH FAKE_LOG=$W/log FAKE_SWIFT=6.2 BOINK=/usr/bin/true
-export IOS_HOST_LIB=$W/host.a IOS_ENGINE_LIB=$W/engine.a IOS_ANIM_LIB=$W/anim.a IOS_MEDIA_LIB=$W/media.a IOS_OPUS_LIB=$W/opus.a IOS_GPU_LIB=$W/gpu.a IOS_WGPU_LIB=$W/wgpu.a
+export IOS_HOST_LIB=$W/host.a IOS_ENGINE_LIB=$W/engine.a IOS_ANIM_LIB=$W/anim.a IOS_MEDIA_LIB=$W/media.a IOS_PACKS_LIB=$W/packs.a IOS_AUDIO_LIB=$W/audio.a IOS_OPUS_LIB=$W/opus.a IOS_GPU_LIB=$W/gpu.a IOS_WGPU_LIB=$W/wgpu.a
 mkdir -p zig-out/ios
 [ -f zig-out/ios/wgpu-native.md ] || { echo "the licenses of wgpu-native" > zig-out/ios/wgpu-native.md; trap 'rm -rf "$W" zig-out/ios/wgpu-native.md' EXIT; }
 
@@ -28,9 +28,11 @@ log, work, app = sys.argv[1:]
 calls = [json.loads(l) for l in open(log)]
 link = next(c for c in calls if "swiftc" in c)
 clang = next(c for c in calls if "clang" in c)
+session = ["session"] if any("clang" in c and any(a.endswith("AudioSession.m") for a in c) for c in calls) else []
+audio = [a for a in link if a == "AVFAudio"]
 libs = [os.path.basename(a)[:-2] for a in link if a.startswith(work) and a.endswith(".a")]
 notices = sorted(os.listdir(app + "/licenses")) if os.path.isdir(app + "/licenses") else []
-print(" ".join(libs + [a for a in clang if a.startswith("-D")] + notices))
+print(" ".join(libs + audio + [a for a in clang if a.startswith("-D")] + session + notices))
 PY
 	)
 	if [ "$got" = "$want" ]; then echo "ios link: $name: $got"; else echo "FAIL: ios link: $name: got '$got', want '$want'"; fail=1; fi
@@ -42,14 +44,15 @@ key() { # APP KEY WANT
 }
 
 app plain 'boink:core.Host.log!' 'host engine anim'
-for m in 'boink:core.Asset.open!.media' 'boink:core.TextRaster.media' 'boink:core.Audio.open!.media' 'boink:core.Saves.libmedia'; do
-	app media "$m" 'host engine anim media -DBOINK_MEDIA boink-media.md'
+for m in 'boink:core.TextRaster.media' 'boink:core.Saves.libmedia'; do
+	app media "$m" 'host engine anim media -DBOINK_MEDIA' --assets "$W/sounds"
 done
+app files 'boink:core.Asset.open!.media' 'host engine anim packs media -DBOINK_MEDIA boink-packs.md' --assets "$W/sounds"
 app gpu 'boink:core.GpuDevice.open!' 'host engine anim gpu wgpu -DBOINK_GPU wgpu-native.md'
-app game $'boink:core.Asset.open!.media\nboink:core.GpuDevice.open!' 'host engine anim media gpu wgpu -DBOINK_MEDIA -DBOINK_GPU boink-media.md wgpu-native.md' \
+app game $'boink:core.Asset.open!.media\nboink:core.GpuDevice.open!' 'host engine anim packs media gpu wgpu -DBOINK_MEDIA -DBOINK_GPU boink-packs.md wgpu-native.md' \
 	--assets "$W/files" --orientation landscape --fullscreen
-app sound 'boink:core.Audio.open!.media' 'host engine anim opus media -DBOINK_MEDIA boink-media.md boink-opus.md' --assets "$W/sounds"
-app silent 'boink:core.Audio.open!.media' 'host engine anim media -DBOINK_MEDIA boink-media.md' --assets "$W/files"
+app sound $'boink:core.Asset.open!.media\nboink:core.Audio.open!.media' 'host engine anim opus audio packs media AVFAudio -DBOINK_AUDIO -DBOINK_MEDIA session boink-audio.md boink-opus.md boink-packs.md' --assets "$W/sounds"
+app silent 'boink:core.Audio.open!.media' 'host engine anim audio media AVFAudio -DBOINK_AUDIO -DBOINK_MEDIA session boink-audio.md' --assets "$W/files"
 app deaf 'boink:core.Host.log!' 'host engine anim' --assets "$W/sounds"
 key plain BoinkFullscreen None
 key plain UISupportedInterfaceOrientations "['UIInterfaceOrientationPortrait', 'UIInterfaceOrientationLandscapeLeft', 'UIInterfaceOrientationLandscapeRight']"
@@ -64,6 +67,9 @@ for bad in "--orientation up" "--assets $W/none"; do
 done
 if IOS_GPU_LIB=$W/none.a scripts/ios.sh link sim "$W/gpu.in" "$W/bad.app" 2> "$W/err"; then echo "FAIL: ios link: a GPU app without the library passed"; fail=1; fi
 grep -q 'zig build -Dgpu ios-wgpu' "$W/err" || { echo "FAIL: ios link: the message does not name the build"; fail=1; }
+if IOS_AUDIO_LIB=$W/none.a scripts/ios.sh link sim "$W/silent.in" "$W/bad.app" 2> "$W/err"; then echo "FAIL: ios link: a mixer without its library passed"; fail=1; fi
+if IOS_PACKS_LIB=$W/none.a scripts/ios.sh link sim "$W/files.in" "$W/bad.app" 2> "$W/err"; then echo "FAIL: ios link: files without the library of packs passed"; fail=1; fi
+if grep -rnE 'import (AVFAudio|AVFoundation)' platforms/ios/host --include=*.swift; then echo "FAIL: ios link: the host of each app is linked with AVFAudio"; fail=1; fi
 if IOS_OPUS_LIB=$W/none.a scripts/ios.sh link sim "$W/sound.in" "$W/bad.app" --assets "$W/sounds" 2> "$W/err"; then echo "FAIL: ios link: Opus sounds without the library passed"; fail=1; fi
 grep -q 'none.a is missing' "$W/err" || { echo "FAIL: ios link: no message about the library for Opus sounds"; fail=1; }
 

@@ -1,0 +1,33 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+import core.Saves
+
+Model : { shown : Str }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { shown: "" }
+
+slot! : Io(Model) => Try(Str, Saves.Error)
+slot! = |io| {
+	Saves.write!(io, "slot", [4, 5])?
+	bytes = Saves.read!(io, "slot")?
+	Ok("read ${bytes.len().to_str()}")
+}
+
+save! : Io(Model) => Try({}, [Canceled])
+save! = |io| {
+	text =
+		match slot!(io) {
+			Ok(done) => done
+			Err(e) => Saves.message(e)
+		}
+	io.write!(|_| { shown: text })
+	Ok({})
+}
+</script>
+
+<vstack spacing={4}>
+	<button onclick={|_, ctx| ctx.run!(save!)}>save</button>
+	<text id="shown">{shown}</text>
+</vstack>

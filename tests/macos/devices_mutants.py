@@ -2,7 +2,7 @@
 # file or change the transcript of tests/macos/devices. Run by hand, about 1 minute for each app mutant:
 #   zig build macos-linux-test -Dmacos-only=devices
 #   python3 -I tests/macos/devices_mutants.py ZIG APP.a libboink_media.so [PART_OF_A_NAME]
-# APP.a: `boink build --target=x64glibc --opt=speed` of the app. Exits 1 when a mutant survives, does not
+# APP.a: `boink build --target=x64glibc --opt=speed` of the app. The library has libboink_audio.so beside it. Exits 1 when a mutant survives, does not
 # apply or does not compile.
 import difflib, os, re, shutil, subprocess, sys, tempfile
 

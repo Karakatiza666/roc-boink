@@ -4,7 +4,8 @@
 
 const std = @import("std");
 const sys = @import("sys.zig");
-const pack = @import("pack");
+const find = @import("find.zig");
+const packs_api = @import("packs_api.zig");
 const flate = std.compress.flate;
 const Allocator = std.mem.Allocator;
 
@@ -17,7 +18,11 @@ const read_bytes = 1 << 16;
 
 /// `error.Changed`: the file on the disk is shorter than when it was opened.
 /// `error.NewerPack`: this host has no decoder for the kind or version of a packed slice.
-pub const Error = error{ OutOfMemory, BadDeflate, BadPack, NewerPack, WrongSize, Changed, ReadFailed };
+/// `error.NoPacks`: the app has no `libboink_packs`.
+pub const Error = error{ OutOfMemory, BadDeflate, BadPack, NewerPack, NoPacks, WrongSize, Changed, ReadFailed };
+
+/// `libboink_packs`, or null. The tests give the table of packs_export.zig.
+pub var findPacks: *const fn () ?*const packs_api.Api = find.Library(packs_api, "boink_packs").table;
 
 /// A path of `open!`: names with `/` between them, inside of `assets/`.
 pub fn isInside(path: []const u8) bool {
@@ -164,12 +169,10 @@ pub const Slice = struct {
         if (s.size > max_bytes) return error.OutOfMemory;
         const in = try s.stored(gpa, source);
         defer gpa.free(in);
-        const need = pack.scratchFor(in, @intCast(s.size)) catch |e| return packError(e);
-        const scratch = try gpa.alignedAlloc(u8, pack.scratch_align, need);
-        defer gpa.free(scratch);
+        const packs = findPacks() orelse return error.NoPacks;
         const out = try gpa.alloc(u8, @intCast(s.size));
         errdefer gpa.free(out);
-        pack.decode(scratch, in, out) catch |e| return packError(e);
+        try packError(packs.unpack(in.ptr, in.len, out.ptr, out.len));
         return out;
     }
     /// The first byte of the slice in the file, which names the kind of a packed one. 0 for an empty slice.
@@ -187,10 +190,13 @@ pub const Slice = struct {
         try source.readAt(in, s.at);
         return in;
     }
-    pub fn packError(e: pack.Error) Error {
-        return switch (e) {
-            error.Damaged => error.BadPack,
-            error.Unknown => error.NewerPack,
+
+    pub fn packError(p: packs_api.Problem) Error!void {
+        return switch (p) {
+            .ok => {},
+            .too_new => error.NewerPack,
+            .no_memory => error.OutOfMemory,
+            else => error.BadPack,
         };
     }
 };
@@ -288,6 +294,7 @@ pub const Reader = struct {
 // ---------------------------------------------------------------- tests
 
 const testing = std.testing;
+const pack = @import("pack");
 const fuzz_rounds = @import("options").fuzz_rounds;
 
 test "a path of assets/ is names with slashes" {
@@ -315,7 +322,12 @@ const never: std.atomic.Value(bool) = .init(false);
 // "0123456789ABCDEF" three times.
 const packed_digits = @embedFile("testdata/digits.deflate");
 
+pub fn packsOfTest() ?*const packs_api.Api {
+    return &@import("packs_export.zig").table;
+}
+
 fn decoded(file: []const u8, s: Slice) ![]u8 {
+    findPacks = &packsOfTest;
     const source = try Source.ofBytes(testing.allocator, try testing.allocator.dupe(u8, file));
     defer source.drop();
     return s.bytes(testing.allocator, source, &never);

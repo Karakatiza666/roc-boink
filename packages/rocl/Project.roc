@@ -33,7 +33,8 @@ Project :: [].{
 	## The same dependency for a header in another folder. `dir`: the absolute folder of the first one.
 	absolute : Dependency, Str -> Dependency
 	absolute = |d, dir| {
-		is_fixed = d.name == "roc" or d.at.contains("://") or d.at.starts_with("/") or d.at.contains(":/")
+		# `:/` is in a URL and in a path of Windows with its drive.
+		is_fixed = d.name == "roc" or d.at.starts_with("/") or d.at.contains(":/")
 		if (is_fixed) d else { ..d, at: "${with_slashes(dir)}/${d.at}" }
 	}
 
