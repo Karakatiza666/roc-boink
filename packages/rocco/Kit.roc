@@ -163,7 +163,7 @@ Kit(w, a, ev, c) := {
 	## | `debug` | write `Kit.debug(tools, ink)`: the debug panel. Open it with `with_panel`, from `control` or a button of the page |
 	## | `no_gpu` | write `Kit.run_without_gpu`. A game with no GPU then gets `Ready` all the same, for tests and servers |
 	## | `contexts` | runs before the actions of each turn, also in a pause, to turn contexts of the keys on and off from the controls, such as the pointer lock: `\|m, c\| m.turn_on(look, Look, c.pointer_locked())` |
-	## | `view` | what one player sees and does with no step: a camera, a selection, the gestures of the mouse or the fingers. It runs once in each frame, after the steps, and writes into fields of the world that no phase and no save reads |
+	## | `view` | what one player sees and does with no step: a camera, a selection, the gestures of the mouse or the fingers. It runs once in each frame, after the steps. `eye.frame` has the size, the controls and the time, and `eye.alpha` is where the picture is between the last two steps (`Store.fold_drawn3`). It writes into fields of the world that no phase and no save reads |
 	## | `menu` | the actions that move the focus of the page: `\|out, acts\| Menu.write(out, acts, [(Up, Up), ..])` |
 	## | `room` | instances of models and voices at once, before a list grows. The default is 4,096 and 64 |
 	## | `stream` | the cells of a large world and its `Zone`. `from`: write `Kit.workers(lanes!)` for cells that workers make, where `lanes!` opens the workers and gives their ports, or `Kit.land(Vale.vale)` for a land that the plugin `assets` baked. `seed`: of the world, for the workers. `ground`: write `Kit.ground` with the config of `Terrain`, and call `Show.terrain` |
@@ -189,12 +189,15 @@ Kit(w, a, ev, c) := {
 		debug ?: Kit.DebugPart(w, a, ev, c),
 		no_gpu ?: Kit.NoGpuPart(Kit(w, a, ev, c)),
 		menu ?: List(U8), Actions(a) -> List(U8),
-		view ?: w, Actions(a), Frame.Input -> w,
+		view ?: w, Actions(a), Kit.Eye -> w,
 		contexts ?: Mapper(a), Controls -> Mapper(a),
 		room ?: { models : U64, voices : U64 },
 		stream ?: { cells : Cells.Config, zone : w -> Zone, seed ?: w -> U64, from : Kit.CellSource(Kit(w, a, ev, c)), ground ?: Kit.GroundPart(Kit(w, a, ev, c)) },
 		live ?: [Off, On(Kit.LivePart(w, a, ev, c))],
 	}
+
+	## A frame that is about to be drawn, for `view`.
+	Eye : { frame : Frame.Input, alpha : F32 }
 
 	# The compiler leaves code out only when the functions of a missing field are all that call it.
 	# It keeps both branches of a `match` on a field, so the field holds the code itself.
@@ -788,8 +791,9 @@ viewed = |spec, state, acts, i|
 	match (spec.?view, i.turn) {
 		(Ok(see), Vsync) => {
 			# Apart from the record, so that `see` changes the lists of the world in place.
+			alpha = Game.alpha(state)
 			{ user, events, cues, engine } = state
-			{ user: see(user, acts, i), events, cues, engine }
+			{ user: see(user, acts, { frame: i, alpha }), events, cues, engine }
 		}
 		_ => state
 	}
