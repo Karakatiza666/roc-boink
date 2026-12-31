@@ -2,8 +2,8 @@
 // Chromium. Run by tests/boink/js_package/run.sh with JS_PACKAGE_BROWSER=1:
 //   node js_package.mjs site <the site directory>
 //   node js_package.mjs dev <the app directory> <boink> <roc> <port>
-// Each `Chart.js` writes "<package> chart" into its element, so both run when both texts are on the page;
-// in `boink dev` each comes from `_boink/js/<key>/Chart.js`. Exit 1 on a failed check.
+// Each `Chart.js` writes "<package> chart" into its element, and the `charts/Chart.js` of the app writes
+// "own chart", so all run when the texts are on the page; in `boink dev` each comes from `_boink/js/`. Exit 1 on a failed check.
 import http from 'node:http';
 import { readFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
@@ -58,9 +58,9 @@ const asked = [];
 page.on('pageerror', (e) => errors.push(`page: ${e.message}`));
 page.on('request', (r) => asked.push(new URL(r.url()).pathname));
 if (url) await page.goto(url);
-for (const k of ['charts', 'maps']) {
+for (const [k, name] of [['charts', '_pkg-charts-Chart'], ['maps', '_pkg-maps-Chart'], ['own', 'charts-Chart']]) {
   await is(`the Chart.js of ${k} runs`, async () => (await page.locator(`#${k}`).textContent()) === `${k} chart`);
-  const want = mode === 'dev' ? new RegExp(`^/_boink/js/${k}/Chart\\.js$`) : new RegExp(`^/_boink/${k}-Chart\\.[0-9A-Za-z]{8}\\.js$`);
+  const want = mode === 'dev' ? new RegExp(`^/_boink/js/${name}\\.js$`) : new RegExp(`^/_boink/${name}\\.[0-9A-Za-z]{8}\\.js$`);
   await is(`the page loads ${want.source}`, async () => asked.some((p) => want.test(p)));
 }
 if (errors.length) {

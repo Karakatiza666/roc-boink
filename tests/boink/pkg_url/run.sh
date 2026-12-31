@@ -103,7 +103,7 @@ package "$cache/$hash" "$core"
 app "$work/a" "$url"
 check "$work/a"
 expect "check of an app with a URL package from the cache" 0 "No errors found"
-[ -f "$work/a/.boink/app/pkg/charts/Card.roc" ] || { echo "FAIL the package template is not compiled into the copy"; fail=1; }
+[ -f "$work/a/.boink/app/_pkg/charts/Card.roc" ] || { echo "FAIL the package template is not compiled into the copy"; fail=1; }
 printf '%s\n' "$got" | grep -q 'PACKAGE BOINK\|CORE MISMATCH' && { echo "FAIL a warning or error with no cause"; fail=1; }
 
 # A package.toml that asks for a later boink: a warning only.

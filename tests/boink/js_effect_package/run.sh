@@ -56,7 +56,7 @@ entry() {
 check
 [ "$status" -eq 0 ] && ok "check" || { bad "check: exit $status"; echo "$got"; }
 for p in maps geo; do
-	grep -qF "Js.call(\"$p/Maps.${p}_find\")" ".boink/app/pkg/$p/Maps.roc" && ok "the copy of $p has its key" || bad "the copy of $p has no key"
+	grep -qF "Js.call(\"$p/Maps.${p}_find\")" ".boink/app/_pkg/$p/Maps.roc" && ok "the copy of $p has its key" || bad "the copy of $p has no key"
 	grep -qF "Js.call(\"Maps.${p}_find\")" "../$p/Maps.roc" && ok "the source of $p stays" || bad "the source of $p changed"
 done
 site

@@ -34,8 +34,8 @@ import charts.Bars
 
 | Rule | Detail |
 |---|---|
-| Files | All in the root of the package, beside `main.roc` |
-| The copy | boink copies the package to `.boink/<app>/pkg/<key>/`. `<key>` is the name in the header of the app, here `charts` |
+| Files | In the root of the package, beside `main.roc`, or in directories below it that an import by path names |
+| The copy | boink copies the package to `.boink/<app>/_pkg/<key>/`. `<key>` is the name in the header of the app, here `charts` |
 | A URL package | boink reads it from the package cache of roc. When it is not there, boink runs `roc deps` |
 | `core` | The package and the app must name the same `core`. Else the build stops with `CORE MISMATCH` |
 | A newer boink | With `boink = "<version>"` in `package.toml`, an older boink gives the warning `PACKAGE BOINK` |
@@ -48,8 +48,8 @@ A `.js`, `.ts` or `.css` file of a package works as a file of the app. Two packa
 | Part | In the app | In the package `charts` |
 |---|---|---|
 | Component file | `Bars.js` | `Bars.js` of the package |
-| In the site of `boink build` | `_boink/Bars.<hash>.js` | `_boink/charts-Bars.<hash>.js` |
-| In `boink dev` | `_boink/js/Bars.js` | `_boink/js/charts/Bars.js` |
+| In the site of `boink build` | `_boink/Bars.<hash>.js` | `_boink/_pkg-charts-Bars.<hash>.js` |
+| In `boink dev` | `_boink/js/Bars.js` | `_boink/js/_pkg-charts-Bars.js` |
 | Effect module `Maps.js` beside `Maps.roc` | The endpoint name is `Maps.geocode` | The name in a spec and in a message is `charts/Maps.geocode` |
 | npm packages | The app installs them | The app installs them too. A file of the package that imports a package that the app did not install gives `NPM DEP`, with the line to add |
 
@@ -64,7 +64,7 @@ boink bundle --output-dir=dist charts
 | Step | Detail |
 |---|---|
 | The check | `boink check` of the package, for the web target, or for `--target=NAME`. An error stops the command |
-| The archive | Each `.roc`, `.boink`, `.js`, `.ts` and `.css` file and `package.toml` of the root of the package. Not `Build.roc`, and no subfolders |
+| The archive | Each `.roc`, `.boink`, `.js`, `.ts` and `.css` file and `package.toml` of the root of the package, and the files below it that an import by path names. Not `Build.roc` |
 | Compiled templates | `roc bundle` needs a `.roc` file for each exposed module, so the archive also holds the compiled `Bars.roc` of `Bars.boink`. You do not write these files. Each app compiles the templates again |
 | Dependencies | Name `core`, `html` and other packages by URL. `roc bundle` refuses a path out of the package |
 | Output | The archive in the working folder, or in `--output-dir=DIR`. boink prints its path |
