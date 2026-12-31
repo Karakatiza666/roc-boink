@@ -261,9 +261,10 @@ jobs:
         if: steps.libhost.outputs.cache-hit != 'true'
         shell: bash
         run: scripts/macos.sh host test 2>&1 | tee host.log
-      - name: build boink
+      # plugin-host: the checks run the Build.roc of voice_memo and visualizer.
+      - name: build boink and the plugin host
         shell: bash
-        run: tools/zig/zig build boink 2>&1 | tee boink-build.log
+        run: tools/zig/zig build boink plugin-host 2>&1 | tee boink-build.log
       - name: apps
         env:
           APPS: ${{ needs.select.outputs.apps }}
@@ -347,9 +348,10 @@ jobs:
         if: steps.libhost.outputs.cache-hit != 'true'
         shell: bash
         run: scripts/macos.sh host test 2>&1 | tee host.log
-      - name: build boink
+      # plugin-host: the specs and bundles of voice_memo and visualizer run their Build.roc.
+      - name: build boink and the plugin host
         shell: bash
-        run: tools/zig/zig build boink 2>&1 | tee boink-build.log
+        run: tools/zig/zig build boink plugin-host 2>&1 | tee boink-build.log
       - name: specs
         if: ${{ needs.select.outputs.specs != '[]' }}
         env:
@@ -510,9 +512,10 @@ jobs:
         if: steps.libhost.outputs.cache-hit != 'true'
         shell: bash
         run: scripts/macos.sh host test 2>&1 | tee host.log
-      - name: build boink
+      # plugin-host: a `live` line can name an app with a Build.roc.
+      - name: build boink and the plugin host
         shell: bash
-        run: tools/zig/zig build boink 2>&1 | tee boink-build.log
+        run: tools/zig/zig build boink plugin-host 2>&1 | tee boink-build.log
       - name: lives
         env:
           LIVES: ${{ needs.select.outputs.lives }}
