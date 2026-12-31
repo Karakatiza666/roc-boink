@@ -53,6 +53,27 @@ Without `lazy`, the app mounts a block for each item at the start, and the table
 
 When the list is too long for the model (a million rows on a server), the app holds one page and the list still has a place for each row. `count` is the number of places, `offset` the place of the first item of the page, and `placeholder` the item of a row whose page is not loaded:
 
+<!-- with macos
+import core.Http
+import core.Io
+import core.Loaded
+
+Person : { id : U64, name : Str }
+
+Model : { first : U64, people : Loaded(U64, List(Person), Http.Error) }
+
+nobody : Person
+nobody = { id: 0, name: "Loading" }
+
+get_page! : U64, Io({}) => Try(List(Person), Http.Error)
+get_page! = |n, io| Http.get("/api/people?page=${n.to_str()}").send!(io, Http.as_json({}))
+
+held : Loaded(U64, List(Person), Http.Error), U64 -> List(Person)
+held = |cache, at| cache.at(at // 100).ready() ?? []
+
+page = people.at(first // 100).from(get_page!)
+-->
+
 ```boink People.boink
 {@load page}
 <list id="people" opening-height={320}>
@@ -76,11 +97,15 @@ A `list` with `column` children is a table with a header. The columns come first
 
 ```boink Files.boink
 <script lang="roc">
+import core.Ctx
 import macos.Mac
 
 File : { name : Str, size : U64 }
 
 Model : { files : List(File), sort : Mac.SortState }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { files: [{ name: "a.txt", size: 4 }, { name: "b.png", size: 120 }], sort: NoSort }
 
 by_size : List(File), Mac.SortState -> List(File)
 by_size = |files, sort|
@@ -123,11 +148,15 @@ The app owns the selection of a `list`. The user selects rows, the list tells th
 
 ```boink Picks.boink
 <script lang="roc">
+import core.Ctx
 import core.Lazy
 
 File : { id : U64, name : Str }
 
 Model : { files : List(File), picked : List(U64), opened : Str }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { files: [{ id: 1, name: "a.txt" }, { id: 2, name: "b.txt" }], picked: [], opened: "" }
 </script>
 
 <list aria-label="Files" selection={Multiple} opening-height={320}
@@ -156,9 +185,13 @@ The spec step `(host select-rows "#ID" PLACE ...)` selects the places of the lis
 
 ```boink Order.boink
 <script lang="roc">
+import core.Ctx
 import core.Input
 
 Model : { tasks : List(Str) }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { tasks: ["Write", "Test", "Ship"] }
 </script>
 
 <list aria-label="Tasks" selection={Multiple} reorder onreorder={|r| tasks = Input.apply_reorder(tasks, r)} opening-height={240}>
