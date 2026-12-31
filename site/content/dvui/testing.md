@@ -6,9 +6,9 @@ A DVUI app has three kinds of tests.
 
 | Test | What it checks | Command |
 |---|---|---|
-| `expect` in a script | Your Roc functions | `boink test app.roc` |
+| `expect` in a script | Your Roc functions | `boink test` |
 | A test script | The window: texts, clicks, typing, tasks | The built program with `--boink-test` |
-| A spec in `specs/` | The app on the spec driver of DVUI, with no window | `boink test app.roc`, after the `expect`s. See [Testing](/docs/boink/testing#specs) |
+| A spec in `specs/` | The app on the spec driver of DVUI, with no window | `boink test`, after the `expect`s. See [Testing](/docs/boink/testing#specs) |
 
 [Testing](/docs/boink/testing) explains `expect`.
 
@@ -27,7 +27,7 @@ expect law
 ```
 
 ```sh
-boink build --output=my-app app.roc
+boink build --output=my-app
 ./my-app --boink-test counter.txt
 ```
 

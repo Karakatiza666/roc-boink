@@ -29,11 +29,11 @@ rm -rf "$work"
 mkdir -p "$work"
 work=$(cd "$work" && pwd)
 
-# new_app DIR ARGS...: `boink new` with the paths of this checkout.
+# new_app DIR ARGS...: `boink new` with the paths of this checkout. DIR/src is the app directory.
 new_app() {
 	local dir=$1 rel
 	shift
-	rel=$(python3 -I -c 'import os, sys; print(os.path.relpath(sys.argv[1], sys.argv[2]))' "$root" "$dir")
+	rel=$(python3 -I -c 'import os, sys; print(os.path.relpath(sys.argv[1], sys.argv[2]))' "$root" "$dir/src")
 	printf 'roc-boink-web %s\nroc-boink-core %s\nroc-boink-html %s\n' "$rel/platforms/web/main.roc" "$rel/packages/core/main.roc" "$rel/packages/html/main.roc" >"$work/urls.txt"
 	timeout 60 "$boink" new "$dir" --urls="$work/urls.txt" "$@" >"$work/new.log" 2>&1 || { cat "$work/new.log"; bad "boink new $*"; exit 1; }
 }
@@ -47,9 +47,9 @@ boink_test() {
 has() { grep -qF -- "$2" "$work/$1.out"; }
 show() { tail -40 "$work/$1.out"; }
 
-app=$work/counter
-new_app "$app"
-boink_test default "$app"
+new_app "$work/counter"
+app=$work/counter/src
+boink_test default "$work/counter"
 if [ $rc = 0 ] && has default "specs (native): counter.scm  passed 6 of 6" && has default "specs (native): 1 of 1 passed"; then
 	ok "default: plain boink test of a new web project runs its spec on the native host"
 else
@@ -66,15 +66,15 @@ fi
 
 # A JS effect of a package (jsfx.zig): its name has the package's key, and the file is in the
 # site by that name.
-pkg=$work/pkg
-new_app "$pkg"
+new_app "$work/pkg"
+pkg=$work/pkg/src
 rm "$pkg"/specs/counter.scm
 mkdir -p "$work/words"
-printf 'package [Words] {\n\tcore: "%s",\n}\n' "$(sed -n 's/^roc-boink-core //p' "$work/urls.txt")" >"$work/words/main.roc"
+printf 'package [Words] {\n\tcore: "%s",\n}\n' "$(python3 -I -c 'import os, sys; print(os.path.relpath(sys.argv[1], sys.argv[2]))' "$root/packages/core/main.roc" "$work/words")" >"$work/words/main.roc"
 printf 'import core.Js\n\nWords :: [].{\n\tshout : Js.Call(Str, Str, [Never])\n\tshout = Js.call("Words.shout")\n}\n' >"$work/words/Words.roc"
 printf 'export const shout = (text) => text.toUpperCase() + "!";\n' >"$work/words/Words.js"
-sed -i 's|^\tpf: platform|\twords: "../words/main.roc",\n&|; s|^import core.App|import words.Words\n&|' "$pkg/app.roc"
-cat >"$pkg/Counter.boink" <<'BOINK'
+sed -i 's|^\tpf: platform|\twords: "../../words/main.roc",\n&|; s|^import core.App|import words.Words\n&|' "$pkg/app.roc"
+cat >"$pkg/lib/components/Counter.boink" <<'BOINK'
 <script lang="roc">
 import core.Ctx
 import words.Words
@@ -132,8 +132,8 @@ else
 	bad "release: rc $rc"
 fi
 
-routes=$work/routes
-new_app "$routes" --routes
+new_app "$work/routes" --routes
+routes=$work/routes/src
 cat >"$routes/specs/link.scm" <<'SCM'
 ; A link of the layout: the router moves to its page.
 (test "a link click moves to the page"

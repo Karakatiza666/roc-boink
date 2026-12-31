@@ -18,6 +18,8 @@ Checks, against the server over stdio:
   debounce  a burst of edits gives one diagnostics run, not one per edit
   crossfile an edit of a component's props that breaks a template using it shows a
             diagnostic in that template; the fix clears it
+  imports   imports by path (tests/boink/lib_imports): definition, completion, diagnostics,
+            open buffers across directories, and a save in lib/
   unblocked a completion answers while the save check (roc) still runs
   plugin    a file a plugin claims (PL1b): Page.md of the markdown plugin in a copy of
             examples/plugin. The runner is not built: an Information diagnostic, then
@@ -922,6 +924,224 @@ def check_crossfile(srv):
     srv.notes.clear()
 
 
+def check_imports(srv):
+    """Imports by path (docs/design/lib-imports-design.md 5.7) in a copy of tests/boink/lib_imports:
+    definition, completion, diagnostics and open buffers through `/lib/...`."""
+    case = os.path.join(WORK, "imports")
+    shutil.rmtree(case, ignore_errors=True)
+    shutil.copytree(os.path.join(ROOT, "tests/boink/lib_imports"), case, ignore=shutil.ignore_patterns(".boink"))
+    app = os.path.join(case, "app")
+    home, card, misc = (os.path.join(app, "lib", *p) + ".boink" for p in (("ui", "Home"), ("ui", "Card"), ("misc", "Badge")))
+    htext = srv.open(home)
+    ds = srv.diagnostics(uri(home), 10)
+    if ds == []:
+        ok("imports: a template of lib/ is clean")
+    else:
+        fail("imports: a template of lib/ is clean", f"got {ds}")
+
+    def define(path, text, needle, back, want):
+        line, col = pos_of(text, needle)
+        res = srv.at("textDocument/definition", path, line, col - back)
+        got = [r["uri"] for r in res or []]
+        name = f"imports: definition at {needle!r}"
+        if got == [uri(w) for w in want]:
+            ok(name)
+        else:
+            fail(name, f"want {want}, got {got}")
+
+    define(home, htext, "import /lib/misc/Badge", 2, [misc])
+    define(home, htext, "import ./Card", 1, [card])
+    define(home, htext, "import /lib/functions/Fmt", 1, [os.path.join(app, "lib/functions/Fmt.roc")])
+    define(home, htext, "<MiscBadge", 2, [misc])
+    define(home, htext, "<Badge", 2, [os.path.join(app, "lib/ui/Badge.boink")])
+    define(home, htext, "<Panel", 2, [card])
+    route = os.path.join(case, "routed/routes/posts/[id=U64]/Page.boink")
+    rtext = srv.open(route)
+    ds = srv.diagnostics(uri(route), 10)
+    if ds is not None and not [d for d in ds if d["severity"] == 1]:
+        ok("imports: a route file that imports from lib/ is clean")
+    else:
+        fail("imports: a route file that imports from lib/ is clean", f"got {ds}")
+    define(route, rtext, "<Badge", 2, [os.path.join(case, "routed/lib/ui/Badge.boink")])
+    srv.close(route)
+    # A `.js` component by path: its use is checked, and its tag goes to the file.
+    page = os.path.join(case, "js/routes/Page.boink")
+    ptext = srv.open(page)
+    ds = srv.diagnostics(uri(page), 10)
+    if ds == []:
+        ok("imports: a page with .js components of lib/ is clean")
+    else:
+        fail("imports: a page with .js components of lib/ is clean", f"got {ds}")
+    define(page, ptext, "<MiscChart", 2, [os.path.join(case, "js/lib/misc/Chart.js")])
+    srv.notes.clear()
+    srv.change(page, ptext.replace("<MiscChart n", "<MiscChart no-field"))
+    ds = srv.diagnostics(uri(page), 10) or []
+    if [d["code"] for d in ds] == ["JS PROP"]:
+        ok("imports: a wrong prop of a .js component of lib/")
+    else:
+        fail("imports: a wrong prop of a .js component of lib/", f"got {ds}")
+    srv.close(page)
+    srv.notes.clear()
+
+    def completes(typed, want, unwanted=()):
+        text = htext.replace("import core.Ctx\n", f"import core.Ctx\n{typed}\n")
+        srv.change(home, text)
+        line, col = pos_of(text, "\n" + typed)
+        expect_labels(f"imports: completion after {typed!r}", srv.at("textDocument/completion", home, line, col), want, unwanted)
+
+    completes("import /", {"lib", "pkg"}, {"Home", "app"})
+    completes("import /lib/", {"functions", "misc", "ui"})
+    completes("import /lib/misc/", {"Badge", "Pad"}, {"note"})
+    completes("import ./", {"Badge", "Card"}, {"Home"})
+    completes("import ../misc/Pa", {"Badge", "Pad"})
+    srv.change(home, htext.replace("<main>\n", "<main>\n\t<B\n"))
+    line, col = pos_of(htext, "<main>\n")
+    expect_labels("imports: completion after '<'", srv.at("textDocument/completion", home, line, col + 3), {"Badge", "Card", "MiscBadge", "Panel"}, {"Home", "Fmt"})
+    srv.change(home, htext)
+    line, col = pos_of(htext, "<Panel ")
+    expect_labels("imports: the props of an imported component", srv.at("textDocument/completion", home, line, col), {"bind:open", "bind:seen", "title"})
+
+    # The fields of a type of a module that `/` names, with the module only in a buffer.
+    user = os.path.join(app, "lib", "types", "User.roc")
+    os.makedirs(os.path.dirname(user), exist_ok=True)
+    srv.open(user, "User := [].{\n\tState : { nick : Str, age : U64 }\n}\n")
+    text = htext.replace("import core.Ctx\n", "import core.Ctx\nimport /lib/types/User\n").replace("seen : Str }", "seen : Str, u : User.State }").replace("<main>\n", "<main>\n\t<p>{u.}</p>\n")
+    srv.change(home, text)
+    line, col = pos_of(text, "{u.")
+    expect_labels("imports: the fields of a type from lib/", srv.at("textDocument/completion", home, line, col), {"nick", "age"})
+    completes("import /none/", set(), {"Badge", "functions"})
+    gone = htext.replace("import /lib/functions/Fmt", "import /lib/functions/Gone")
+    srv.change(home, gone)
+    define(home, gone, "/Gone", 1, [])
+    srv.close(user)
+    srv.change(home, htext)
+
+    def diagnosed(name, text, code, needle, part=""):
+        srv.sync()
+        srv.notes.clear()
+        srv.change(home, text)
+        ds = srv.diagnostics(uri(home), 10) or []
+        got = [d for d in ds if d["code"] == code]
+        if len(got) == 1 and got[0]["range"]["start"]["line"] == pos_of(text, needle)[0] and part in got[0]["message"]:
+            ok(f"imports: {name}")
+        else:
+            fail(f"imports: {name}", f"want one {code} at {needle!r} with {part!r}, got {ds}")
+
+    line = "import /lib/misc/Badge as MiscBadge"
+    diagnosed("a path with no file", htext.replace(line, "import /lib/nope/Badge as MiscBadge"), "IMPORT NOT FOUND", "/nope/", "write `import /lib/")
+    diagnosed("a path in other letter cases", htext.replace(line, "import /lib/Misc/Badge as MiscBadge"), "IMPORT CASE", "/Misc/")
+    diagnosed("two imports of one name", htext.replace(line, line + "\nimport /lib/ui/Badge as MiscBadge"), "NAME TAKEN", "ui/Badge as")
+    # A module that is only in a buffer: not found until it is open.
+    fresh = os.path.join(app, "lib", "misc", "Fresh.boink")
+    text = htext.replace(line, line + "\nimport /lib/misc/Fresh")
+    diagnosed("a module that is not there yet", text, "IMPORT NOT FOUND", "/misc/Fresh")
+    srv.notes.clear()
+    srv.open(fresh, "<p></p>\n")
+    ds = srv.diagnostics(uri(home), 10)
+    if ds == []:
+        ok("imports: an open buffer that is not on the disk is a module")
+    else:
+        fail("imports: an open buffer that is not on the disk is a module", f"got {ds}")
+    srv.close(fresh)
+    srv.change(home, htext)
+    srv.diagnostics(uri(home), 10)
+
+    # The buffer of lib/misc/Badge counts for the files of other directories that import it.
+    ctext = srv.open(card)
+    srv.diagnostics(uri(card), 10)
+    mtext = srv.open(misc)
+    srv.diagnostics(uri(misc), 10)
+    srv.drain(0.3)
+    srv.notes.clear()
+    srv.change(misc, mtext.replace("Props : { label : Str }", "Props : { title : Str }"))
+    ds = srv.diagnostics(uri(home), 10) or []
+    lines = {d["range"]["start"]["line"] for d in ds if d["code"] == "COMPONENT PROP"}
+    if lines == {pos_of(htext, "<MiscBadge")[0]}:
+        ok("imports: an edit in lib/ shows at the tag of its alias, not at the other Badge")
+    else:
+        fail("imports: an edit in lib/ shows at the tag of its alias, not at the other Badge", f"got {ds}")
+    srv.sync()
+    srv.notes.clear()
+    srv.change(misc, mtext.replace('import ./Pad\n', 'import ./Pad\nimport /lib/ui/Card\n'), 3)
+    ds = srv.diagnostics(uri(card), 10) or []
+    cycle = [d for d in ds if d["code"] == "IMPORT CYCLE"]
+    if len(cycle) == 1 and cycle[0]["range"]["start"]["line"] == pos_of(ctext, "import /lib/misc/Badge")[0]:
+        ok("imports: a cycle through an open buffer")
+    else:
+        fail("imports: a cycle through an open buffer", f"got {ds}")
+    for path in (misc, card, home):
+        srv.close(path)
+    srv.drain(0.3)
+    srv.notes.clear()
+
+
+def check_imports_root(srv):
+    """The root of the paths of a file in lib/, the modules of plugins, and the elements of the app."""
+    case = os.path.join(WORK, "imports-root")
+    shutil.rmtree(case, ignore_errors=True)
+
+    def app(name, of):
+        path = os.path.join(case, name)
+        shutil.copytree(os.path.join(ROOT, "tests/boink/lib_imports", of), path, ignore=shutil.ignore_patterns(".boink"))
+        return path
+
+    def codes(name, path, want, text=None):
+        srv.notes.clear()
+        srv.open(path, text)
+        ds = srv.diagnostics(uri(path), 10)
+        srv.close(path)
+        if ds is not None and [d["code"] for d in ds] == want:
+            ok(f"imports: {name}")
+        else:
+            fail(f"imports: {name}", f"want {want}, got {ds}")
+
+    badge = "lib/ui/Badge.boink"
+    named = app("named", "routed")
+    os.rename(os.path.join(named, "app.roc"), os.path.join(named, "web.roc"))
+    codes("a file in lib/ of an app file with another name", os.path.join(named, badge), [])
+    both = app("both", "routed")
+    with open(os.path.join(both, "lib/main.roc"), "w", encoding="utf-8") as f:
+        f.write("package [] {}\n")
+    codes("a file in lib/ with lib/main.roc", os.path.join(both, badge), [])
+    plugin = app("plugin", "routed")
+    path = os.path.join(plugin, badge)
+    text = open(path, encoding="utf-8").read().replace("import ", "import /Intro\nimport ", 1)
+    codes("a module at the root with no file", path, ["IMPORT NOT FOUND"], text)
+    with open(os.path.join(plugin, "Build.roc"), "w", encoding="utf-8") as f:
+        f.write("app [build] {}\n")
+    codes("a module at the root that a plugin of Build.roc can make", path, [], text)
+    home = os.path.join(app("mobile", "mobile"), "lib/ui/Home.boink")
+    codes("an element with no closing tag in an Android app", home, [])
+    codes("a missing component after such an element", home, ["IMPORT NOT FOUND"], open(home, encoding="utf-8").read().replace("<Icon", "<Gone"))
+
+
+def check_imports_save(srv_cmd, roc):
+    """A save in lib/ or in a route directory checks the app at the root, and roc's report is at
+    the saved file."""
+    case = os.path.join(WORK, "imports-save")
+    shutil.rmtree(case, ignore_errors=True)
+    shutil.copytree(os.path.join(ROOT, "tests/boink/lib_imports"), case, ignore=shutil.ignore_patterns(".boink"))
+    rows = (("a save in lib/ checks the app at the root", "app/lib/misc/Badge.boink"),
+            ("a save of a route file checks its app", "routed/routes/posts/[id=U64]/Page.boink"))
+    srv = Server(srv_cmd, {"roc": roc})
+    try:
+        for name, rel in rows:
+            path = os.path.join(case, rel)
+            text = open(path, encoding="utf-8").read().replace("<Badge label=", "<Badge nope={1} label=").replace("{label}", "{label.nope()}")
+            open(path, "w", encoding="utf-8").write(text)
+            srv.open(path)
+            srv.diagnostics(uri(path), 10)
+            srv.notify("textDocument/didSave", {"textDocument": {"uri": uri(path)}})
+            ds = srv.diagnostics(uri(path), 300, source="boink check") or []
+            want = pos_of(text, "nope")[0]
+            if any(d["range"]["start"]["line"] == want for d in ds):
+                ok(f"imports: {name}")
+            else:
+                fail(f"imports: {name}", f"want a report on line {want}, got {ds}")
+    finally:
+        srv.stop()
+
+
 def check_unblocked(srv_cmd, roc):
     case = os.path.join(WORK, "unblocked")
     shutil.rmtree(case, ignore_errors=True)
@@ -1141,6 +1361,9 @@ def main():
         check_debounce(srv)
     if want("crossfile"):
         check_crossfile(srv)
+    if want("imports"):
+        check_imports(srv)
+        check_imports_root(srv)
     quick = None
     if want("broken"):
         quick = Server(cmd, {**({"roc": roc} if roc else {}), "debounceMs": 0})
@@ -1151,6 +1374,8 @@ def main():
             fail("exit", f"status {code} after shutdown and exit, want 0")
     if roc and want("report"):
         check_report(cmd, roc)
+    if roc and want("imports"):
+        check_imports_save(cmd, roc)
     if roc and want("unblocked"):
         check_unblocked(cmd, roc)
     if roc and want("plugin"):

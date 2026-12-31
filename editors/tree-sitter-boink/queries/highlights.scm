@@ -10,6 +10,14 @@
 (script_open) @tag
 (script_close) @tag
 
+; The `import` lines at the top of a script
+(import "import" @keyword)
+(import ["as" "exposing"] @keyword)
+(import_path) @string.special.path
+(import_file) @string
+(import (identifier) @type)
+(roc_comment) @comment
+
 ; Attributes and directives: `bind:value`, `class:done`, `style:color`
 (attribute name: (attribute_name) @keyword
   argument: (attribute_argument) @attribute)

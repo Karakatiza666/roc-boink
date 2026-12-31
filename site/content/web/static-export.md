@@ -79,7 +79,7 @@ When boink is not sure, the content stays. This costs some bytes, but the page n
 The build summary reports how much text is in the program:
 
 ```sh
-boink build app.roc
+boink build
 # site: dist/ (4 pages rendered, 404.html, sitemap.xml)
 # wasm: 96 kB gzip; 1 kB of 5 kB of text is in it
 ```

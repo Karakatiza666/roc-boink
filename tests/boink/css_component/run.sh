@@ -4,7 +4,7 @@
 # `www/style.css`.
 # | Case        | Wanted                                                                             |
 # |-------------|------------------------------------------------------------------------------------|
-# | site        | `ui-Badge.<hash>.css`, `Card.<hash>.css` and then `style.css` are linked; no Gone  |
+# | site        | `_pkg-ui-Badge.<hash>.css`, `Card.<hash>.css` and then `style.css` are linked; no Gone  |
 # | template    | with a `www/index.html`, the component links are before its own stylesheet         |
 # | single      | `Web.single` has the three stylesheets in its `<style>`, in that order             |
 # | dev         | an edit of `Card.css` or `Badge.css` sends `css`, with no build and no `reload`;   |
@@ -93,16 +93,16 @@ is() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1: want '$2', got '$3'"; fi;
 build() { (cd "$app" && timeout 600 "$boink" build --check --roc="$roc" app.roc > "$work/build.log" 2>&1) || { bad "$1: the build"; tail -40 "$work/build.log"; return 1; }; }
 
 if build site; then
-	is "site: the package's stylesheet, the app's, then www/" "_boink/ui-Badge.HASH.css _boink/Card.HASH.css style.css " "$(links "$app/dist/index.html")"
+	is "site: the package's stylesheet, the app's, then www/" "_boink/_pkg-ui-Badge.HASH.css _boink/Card.HASH.css style.css " "$(links "$app/dist/index.html")"
 	cmp -s "$app/Card.css" "$app"/dist/_boink/Card.*.css && ok "site: the file of Card.css" || bad "site: _boink/Card.<hash>.css is not Card.css"
-	cmp -s "$ui/Badge.css" "$app"/dist/_boink/ui-Badge.*.css && ok "site: the file of Badge.css" || bad "site: _boink/ui-Badge.<hash>.css is not Badge.css"
+	cmp -s "$ui/Badge.css" "$app"/dist/_boink/_pkg-ui-Badge.*.css && ok "site: the file of Badge.css" || bad "site: _boink/_pkg-ui-Badge.<hash>.css is not Badge.css"
 	grep -rq 'rgb(9, 0, 0)' "$app/dist" && bad "site: Gone.css, of no used component, is in the site" || ok "site: no Gone.css"
 	[ -n "${CSS_COMPONENT_BROWSER:-}" ] && { timeout 200 node "$repo/tests/e2e/css_component.mjs" site "$app/dist" || fail=1; }
 fi
 
 printf '<!DOCTYPE html>\n<html><head><title>t</title>\n<link rel="stylesheet" href="style.css">\n</head><body><div id="app"></div></body></html>\n' > "$app/www/index.html"
 if build template; then
-	is "template: the component links are before the page's own" "_boink/ui-Badge.HASH.css _boink/Card.HASH.css style.css " "$(links "$app/dist/index.html")"
+	is "template: the component links are before the page's own" "_boink/_pkg-ui-Badge.HASH.css _boink/Card.HASH.css style.css " "$(links "$app/dist/index.html")"
 fi
 rm "$app/www/index.html"
 
@@ -124,8 +124,8 @@ url=http://127.0.0.1:$port
 stop_dev() { pkill -TERM -P "$dev" 2>/dev/null; wait "$dev" 2>/dev/null; }
 trap stop_dev EXIT
 if wait_for '"type":"reload","build":1' "$msgs"; then
-	is "dev: the links of the shell" "_boink/css/ui/Badge.css _boink/css/Card.css style.css " "$(curl -s "$url/" | grep -o '<link rel="stylesheet" href="[^"]*"' | sed 's/.*href="//; s/"$//' | tr '\n' ' ')"
-	for pair in "$app/Card.css css/Card.css" "$ui/Badge.css css/ui/Badge.css"; do
+	is "dev: the links of the shell" "_boink/css/_pkg-ui-Badge.css _boink/css/Card.css style.css " "$(curl -s "$url/" | grep -o '<link rel="stylesheet" href="[^"]*"' | sed 's/.*href="//; s/"$//' | tr '\n' ' ')"
+	for pair in "$app/Card.css css/Card.css" "$ui/Badge.css css/_pkg-ui-Badge.css"; do
 		set -- $pair
 		printf '.edited { color: rgb(4, 0, 0) }\n' >> "$1"
 		if wait_for "\"type\":\"css\",\"path\":\"${2#css/}\"" "$msgs"; then ok "dev: css event for ${2#css/}"; else bad "dev: no css event for ${2#css/}"; cat "$msgs"; tail -20 "$work/dev.log"; fi
@@ -137,12 +137,12 @@ if wait_for '"type":"reload","build":1' "$msgs"; then
 	# A change of www/ writes the site again, from the package's copy: it has the edit.
 	printf 'x\n' > "$app/www/x.txt"
 	for _ in $(seq 400); do [ "$(grep -c '"type":"reload"' "$msgs")" -ge 2 ] && break; sleep 0.25; done
-	cmp -s "$ui/Badge.css" <(curl -s "$url/_boink/css/ui/Badge.css") && ok "dev: a write of the site keeps the edit of Badge.css" || bad "dev: a write of the site lost the edit of Badge.css"
+	cmp -s "$ui/Badge.css" <(curl -s "$url/_boink/css/_pkg-ui-Badge.css") && ok "dev: a write of the site keeps the edit of Badge.css" || bad "dev: a write of the site lost the edit of Badge.css"
 	rm "$app/Card.css"
 	if wait_for '"type":"reload","build":2' "$msgs"; then
-		is "dev removed: no link to Card.css" "_boink/css/ui/Badge.css style.css " "$(curl -s "$url/" | grep -o '<link rel="stylesheet" href="[^"]*"' | sed 's/.*href="//; s/"$//' | tr '\n' ' ')"
+		is "dev removed: no link to Card.css" "_boink/css/_pkg-ui-Badge.css style.css " "$(curl -s "$url/" | grep -o '<link rel="stylesheet" href="[^"]*"' | sed 's/.*href="//; s/"$//' | tr '\n' ' ')"
 		# The package's copy has the text of the edit, so a later write of the site keeps it.
-		grep -q edited <(curl -s "$url/_boink/css/ui/Badge.css") && ok "dev: the build keeps the edit of Badge.css" || bad "dev: the edit of Badge.css is lost"
+		grep -q edited <(curl -s "$url/_boink/css/_pkg-ui-Badge.css") && ok "dev: the build keeps the edit of Badge.css" || bad "dev: the edit of Badge.css is lost"
 	else
 		bad "dev removed: no build after Card.css went"; tail -20 "$work/dev.log"
 	fi

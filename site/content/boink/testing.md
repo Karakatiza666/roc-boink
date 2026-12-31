@@ -5,7 +5,7 @@ description: "Test a Boink app with expect and boink test: its functions, its vi
 A view is a function of the model, so most of an app can be tested without a browser. Write `expect` lines in the script of a template or in a Roc module, and run:
 
 ```sh
-boink test app.roc
+boink test
 ```
 
 It runs `roc test` on the app and its modules, then the [specs](#specs) of the app. An `expect` passes when its last value is true. When `Build.roc` names a server, `boink test` also checks the server file.
@@ -60,7 +60,7 @@ A task is effectful, so call it from a Roc program with a `main!`, not from an `
 
 ## Specs
 
-A spec is a `.scm` file in the `specs/` directory of the app. It clicks, types and checks the page, as a user does. `boink test` runs the specs after the `expect`s:
+A spec is a `.scm` file in the `specs/` directory beside `app.roc`. It clicks, types and checks the page, as a user does. `boink test` runs the specs after the `expect`s:
 
 ```scheme
 (test "counter goes up and down"
@@ -123,5 +123,5 @@ The full list of steps is in `docs/BOINK_SPECS.md` of the repository.
 
 | Platform | How |
 |---|---|
-| Web | Playwright or another tool, on the check build: `boink build --check app.roc`. This build has the render law check, so the tool can check after each step that the page equals a new render of the model |
+| Web | Playwright or another tool, on the check build: `boink build --check`. This build has the render law check, so the tool can check after each step that the page equals a new render of the model |
 | DVUI | [Test scripts](/docs/dvui/testing) that click and type. Every built app can run them |

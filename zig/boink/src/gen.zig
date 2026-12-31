@@ -17,6 +17,7 @@ const loadsm = @import("loads.zig");
 const jsfilem = @import("jsfile.zig");
 const shortcutm = @import("shortcut.zig");
 const pkgfilem = @import("pkgfile.zig");
+const importsm = @import("imports.zig");
 const near = @import("near.zig");
 const Schema = schemam.Schema;
 const Diag = diagm.Diag;
@@ -2045,8 +2046,9 @@ pub const Options = struct {
     /// since boink 0.17.0 (V2), no command flag; off only in boink's own tests. A host without
     /// V1 reads token 0, the static set.
     arm_reports: bool = true,
-    /// The sibling component templates (`Tag.boink` beside this one), for the slots of a
-    /// component use (JF7, scope.zig `componentSlots`). Null: the slots are not checked.
+    /// The component templates that the tags name, for the slots of a component use (JF7, scope.zig
+    /// `componentSlots`). `comps.from` is the key of this template, "" for its module name. Null: the
+    /// slots are not checked.
     comps: ?scopem.Components = null,
     /// The files beside this one, for the components of `.js` files (jsfile.zig). Null: there are none.
     js: ?jsfilem.Files = null,
@@ -2375,10 +2377,10 @@ pub const Gen = struct {
     content_lists: std.ArrayList(u32) = .empty,
     /// The depth of the content of component uses being lowered: 0 outside content (C3).
     content_depth: u32 = 0,
-    /// The effects of each component that a use reads (EF4b, `componentEffects`), by name.
+    /// The effects of each component that a use reads (EF4b, `componentEffects`), by key.
     comp_fx: std.StringHashMapUnmanaged([]const CompEffect) = .empty,
     /// LD6: the binds of each component that a load of it (or of a component it passes the
-    /// bind to) writes (`compLoadBinds`), by name.
+    /// bind to) writes (`compLoadBinds`), by key.
     comp_loads: std.StringHashMapUnmanaged([]const []const u8) = .empty,
     /// The nodes being lowered are the top of a use's content: a list, so a slot render
     /// there (forwarding, C3) is not the root of a block.
@@ -2435,6 +2437,8 @@ pub const Gen = struct {
     problems: std.ArrayList(Arm) = .empty,
     helpers: std.ArrayList(Helper) = .empty,
     imports: std.ArrayList([]const u8) = .empty,
+    /// The imports of the scripts.
+    script_imports: []const importsm.Import = &.{},
     names: std.ArrayList(NamePos) = .empty, // template names, checked against script names
     script_names: []const []const u8 = &.{}, // the definitions of the `<script>` sections
     script_module_names: []const []const u8 = &.{}, // the definitions of the `<script public>` sections
@@ -8729,12 +8733,12 @@ pub const Gen = struct {
     /// then each component that passes it on, with the line of its use of the one before (EF4b).
     const CompEffect = struct { writes: []const []const []const u8, reads: []const []const []const u8, written_key: bool, run: bool, chain: []const ChainLink };
 
-    /// A component on the chain of an effect (EF4b): its name and a line in its file.
-    const ChainLink = struct { tag: []const u8, line: u32 };
+    /// A component on the chain of an effect (EF4b): its file and a line in it.
+    const ChainLink = struct { file: []const u8, line: u32 };
 
     /// A component that the effects of a use go through (EF4b): its file, the names of its
     /// binds and props, and its effects so far.
-    const FxComp = struct { tag: []const u8, src: []const u8, nodes: []const parse.Node, names: []const []const u8, eff: []const CompEffect = &.{} };
+    const FxComp = struct { file: []const u8, comps: scopem.Components, src: []const u8, nodes: []const parse.Node, names: []const []const u8, eff: []const CompEffect = &.{} };
 
     /// The longest path that the use check keeps: a longer path is cut to its first names, which
     /// overlap more (the check stays sound), so the effects of a component that uses itself
@@ -8746,9 +8750,11 @@ pub const Gen = struct {
     /// the inner effect's paths into the names of the outer component. A component that uses
     /// itself, or two that use each other, are read again until no new effect comes.
     fn componentEffects(g: *Gen, tag: []const u8) E![]const CompEffect {
-        if (g.comp_fx.get(tag)) |e| return e;
+        const cs = g.opts.comps orelse return &.{};
+        const key = try cs.keyOf(g.a, tag) orelse return &.{};
+        if (g.comp_fx.get(key)) |e| return e;
         var comps: std.ArrayList(FxComp) = .empty;
-        const first = try g.fxComp(&comps, tag) orelse return &.{};
+        const first = try g.fxComp(&comps, cs, tag) orelse return &.{};
         var round: u32 = 0;
         while (round < 64) : (round += 1) {
             var changed = false;
@@ -8765,17 +8771,19 @@ pub const Gen = struct {
             }
             if (!changed) break;
         }
-        for (comps.items) |c| try g.comp_fx.put(g.a, c.tag, c.eff);
+        for (comps.items) |c| try g.comp_fx.put(g.a, c.comps.from, c.eff);
         return comps.items[first].eff;
     }
 
-    /// The index of component `tag` in `comps`, parsed and added when new; null: not a component.
-    fn fxComp(g: *Gen, comps: *std.ArrayList(FxComp), tag: []const u8) E!?usize {
-        for (comps.items, 0..) |c, i| if (std.mem.eql(u8, c.tag, tag)) return i;
+    /// The index in `comps` of the component that `tag` names in the file of `cs`. A new component is
+    /// parsed and added. Null when `tag` names no component.
+    fn fxComp(g: *Gen, comps: *std.ArrayList(FxComp), cs: scopem.Components, tag: []const u8) E!?usize {
         if (tag.len == 0 or !std.ascii.isUpper(tag[0])) return null;
-        const cs = g.opts.comps orelse return null;
-        if (cs.routeOf(tag) != null) return null;
-        const src = cs.read(cs.ctx, tag) orelse return null;
+        const key = try cs.keyOf(g.a, tag) orelse return null;
+        for (comps.items, 0..) |c, i| if (std.mem.eql(u8, c.comps.from, key)) return i;
+        const found = try cs.find(g.a, tag) orelse return null;
+        if (found.route != null) return null;
+        const src = found.src;
         const decl = try scopem.componentDecl(g.a, src) orelse return null;
         var d: diagm.Diag = .{ .gpa = g.a, .file = "", .src = src };
         var ps: parse.Parser = .{ .src = src, .gpa = g.a, .diag = &d, .schema = g.opts.schema };
@@ -8786,19 +8794,19 @@ pub const Gen = struct {
         var names: std.ArrayList([]const u8) = .empty;
         for (decl.binds) |f| try names.append(g.a, f.name);
         for (decl.props) |f| try names.append(g.a, f.name);
-        try comps.append(g.a, .{ .tag = tag, .src = src, .nodes = file.nodes, .names = names.items });
+        try comps.append(g.a, .{ .file = try g.opts.comps.?.fileOf(g.a, key), .comps = found.inside, .src = src, .nodes = file.nodes, .names = names.items });
         return comps.items.len - 1;
     }
 
     /// LD6: the binds of component `tag` that a load writes: the cache of a load of its script,
     /// or a bind that it passes on to a component with such a bind (2.10).
-    fn compLoadBinds(g: *Gen, tag: []const u8) E![]const []const u8 {
-        if (g.comp_loads.get(tag)) |x| return x;
-        try g.comp_loads.put(g.a, tag, &.{});
+    fn compLoadBinds(g: *Gen, comps: ?scopem.Components, tag: []const u8) E![]const []const u8 {
         if (tag.len == 0 or !std.ascii.isUpper(tag[0])) return &.{};
-        const cs = g.opts.comps orelse return &.{};
-        if (cs.routeOf(tag) != null) return &.{};
-        const src = cs.read(cs.ctx, tag) orelse return &.{};
+        const c = try (comps orelse return &.{}).find(g.a, tag) orelse return &.{};
+        if (g.comp_loads.get(c.key)) |x| return x;
+        try g.comp_loads.put(g.a, c.key, &.{});
+        if (c.route != null) return &.{};
+        const src = c.src;
         const decl = try scopem.componentDecl(g.a, src) orelse return &.{};
         var out: std.ArrayList([]const u8) = .empty;
         const isBind = struct {
@@ -8817,19 +8825,19 @@ pub const Gen = struct {
             error.OutOfMemory => return error.OutOfMemory,
             error.Reported => return out.items,
         };
-        try g.passedLoads(src, file.nodes, decl.binds, &out);
-        try g.comp_loads.put(g.a, tag, out.items);
+        try g.passedLoads(c.inside, src, file.nodes, decl.binds, &out);
+        try g.comp_loads.put(g.a, c.key, out.items);
         return out.items;
     }
 
     /// The binds in `binds` that the uses in `ns` pass on (`bind:users={users}`) to a bind that a
     /// load of the inner component writes.
-    fn passedLoads(g: *Gen, src: []const u8, ns: []const parse.Node, binds: []const parse.Field, out: *std.ArrayList([]const u8)) E!void {
+    fn passedLoads(g: *Gen, comps: scopem.Components, src: []const u8, ns: []const parse.Node, binds: []const parse.Field, out: *std.ArrayList([]const u8)) E!void {
         for (ns) |n| switch (n) {
             .element => |el| {
                 const tag = el.tag.text(src);
                 if (isComponentTag(tag)) {
-                    const inner = try g.compLoadBinds(tag);
+                    const inner = try g.compLoadBinds(comps, tag);
                     for (el.attrs) |at| if (g.attrKind(at) == .bind and at.value == .expr and inList(inner, at.arg.text(src))) {
                         const t = at.value.expr.toks;
                         if (t.len == 0 or t[0].kind != .lower) continue;
@@ -8837,25 +8845,25 @@ pub const Gen = struct {
                         for (binds) |b| if (std.mem.eql(u8, b.name, root) and !inList(out.items, root)) try out.append(g.a, root);
                     };
                 }
-                try g.passedLoads(src, el.kids, binds, out);
+                try g.passedLoads(comps, src, el.kids, binds, out);
             },
             .if_ => |x| {
-                for (x.arms) |arm| try g.passedLoads(src, arm.body, binds, out);
-                if (x.else_) |b| try g.passedLoads(src, b, binds, out);
+                for (x.arms) |arm| try g.passedLoads(comps, src, arm.body, binds, out);
+                if (x.else_) |b| try g.passedLoads(comps, src, b, binds, out);
             },
             .each => |x| {
-                try g.passedLoads(src, x.body, binds, out);
-                if (x.else_) |b| try g.passedLoads(src, b, binds, out);
+                try g.passedLoads(comps, src, x.body, binds, out);
+                if (x.else_) |b| try g.passedLoads(comps, src, b, binds, out);
             },
-            .key => |x| try g.passedLoads(src, x.body, binds, out),
-            .snippet => |x| try g.passedLoads(src, x.body, binds, out),
-            .render => |x| if (x.fallback) |b| try g.passedLoads(src, b, binds, out),
+            .key => |x| try g.passedLoads(comps, src, x.body, binds, out),
+            .snippet => |x| try g.passedLoads(comps, src, x.body, binds, out),
+            .render => |x| if (x.fallback) |b| try g.passedLoads(comps, src, b, binds, out),
             .await_ => |x| {
-                try g.passedLoads(src, x.pending, binds, out);
-                if (x.then_) |p| try g.passedLoads(src, p.body, binds, out);
-                if (x.catch_) |p| try g.passedLoads(src, p.body, binds, out);
+                try g.passedLoads(comps, src, x.pending, binds, out);
+                if (x.then_) |p| try g.passedLoads(comps, src, p.body, binds, out);
+                if (x.catch_) |p| try g.passedLoads(comps, src, p.body, binds, out);
             },
-            .match_ => |x| for (x.cases) |c| try g.passedLoads(src, c.body, binds, out),
+            .match_ => |x| for (x.cases) |c| try g.passedLoads(comps, src, c.body, binds, out),
             .text, .expr, .const_ => {},
         };
     }
@@ -8866,7 +8874,7 @@ pub const Gen = struct {
     /// Adds `ef` to `out` unless an effect with the same source, paths and form is there.
     fn fxAdd(g: *Gen, out: *std.ArrayList(CompEffect), keys: *std.ArrayList([]const u8), ef: CompEffect) E!void {
         var k: std.ArrayList(u8) = .empty;
-        try k.print(g.a, "{s}:{d}:{}:{}", .{ ef.chain[0].tag, ef.chain[0].line, ef.written_key, ef.run });
+        try k.print(g.a, "{s}:{d}:{}:{}", .{ ef.chain[0].file, ef.chain[0].line, ef.written_key, ef.run });
         for (ef.writes) |w| try k.print(g.a, "|w{s}", .{try std.mem.join(g.a, ".", w)});
         for (ef.reads) |r| try k.print(g.a, "|r{s}", .{try std.mem.join(g.a, ".", r)});
         if (inList(keys.items, k.items)) return;
@@ -8919,10 +8927,10 @@ pub const Gen = struct {
                     const writes = if (at) |e| try g.srcPaths(src, e.toks, c.names, items.items, true) else &.{};
                     if (key orelse code) |rsrc| {
                         const chain = try g.a.alloc(ChainLink, 1);
-                        chain[0] = .{ .tag = c.tag, .line = diagm.lineCol(src, el.open).line };
+                        chain[0] = .{ .file = c.file, .line = diagm.lineCol(src, el.open).line };
                         try g.fxAdd(out, keys, .{ .writes = writes, .reads = try g.srcPaths(src, rsrc.toks, c.names, items.items, false), .written_key = key != null, .run = run, .chain = chain });
                     }
-                } else if (try g.fxComp(comps, etag)) |j| {
+                } else if (try g.fxComp(comps, c.comps, etag)) |j| {
                     // EF4b: the effects of a component used here, in the names of this one.
                     for (comps.items[j].eff) |ie| {
                         var writes: std.ArrayList([]const []const u8) = .empty;
@@ -8932,7 +8940,7 @@ pub const Gen = struct {
                         for (ie.reads) |r| try reads.appendSlice(g.a, try g.fxArg(c, el, items.items, r[0], r[1..]));
                         const chain = try g.a.alloc(ChainLink, ie.chain.len + 1);
                         @memcpy(chain[0..ie.chain.len], ie.chain);
-                        chain[ie.chain.len] = .{ .tag = c.tag, .line = diagm.lineCol(src, el.open).line };
+                        chain[ie.chain.len] = .{ .file = c.file, .line = diagm.lineCol(src, el.open).line };
                         try g.fxAdd(out, keys, .{ .writes = writes.items, .reads = reads.items, .written_key = ie.written_key, .run = ie.run, .chain = chain });
                     }
                 }
@@ -9016,9 +9024,9 @@ pub const Gen = struct {
             var o: std.ArrayList(u8) = .empty;
             for (ef.chain, 0..) |c, i| {
                 const seen = for (ef.chain[0..i]) |b| {
-                    if (std.mem.eql(u8, b.tag, c.tag)) break true;
+                    if (std.mem.eql(u8, b.file, c.file)) break true;
                 } else false;
-                if (!seen) try o.print(g.a, "{s} ", .{c.tag});
+                if (!seen) try o.print(g.a, "{s} ", .{c.file});
             }
             for (names.items, 0..) |n, i| {
                 if (!std.mem.eql(u8, n, o.items)) continue;
@@ -9071,7 +9079,7 @@ pub const Gen = struct {
     /// pass it on (EF4b).
     fn chainText(g: *Gen, chain: []const ChainLink) E![]const u8 {
         var o: std.ArrayList(u8) = .empty;
-        for (chain, 0..) |c, i| try o.print(g.a, "{s}{s}.boink:{d}", .{ if (i == 0) "" else if (i == 1) " through " else ", ", c.tag, c.line });
+        for (chain, 0..) |c, i| try o.print(g.a, "{s}{s}:{d}", .{ if (i == 0) "" else if (i == 1) " through " else ", ", c.file, c.line });
         return o.items;
     }
 
@@ -9081,7 +9089,8 @@ pub const Gen = struct {
         {
             const tag = el.tag.text(g.src);
             if (g.opts.comps) |cs| if (try cs.slotsOf(g.a, tag)) |slots| {
-                const found = try scopem.checkSlots(g.a, g.src, el, tag, slots);
+                const file = try cs.fileOf(g.a, (try cs.keyOf(g.a, tag)).?);
+                const found = try scopem.checkSlots(g.a, g.src, el, tag, file, slots);
                 if (found.len > 0) return g.fail(found[0].start, found[0].title, "{s}", .{found[0].message});
             };
         }
@@ -9120,7 +9129,7 @@ pub const Gen = struct {
                 // it is a cache of the `Model`, not of an item.
                 if (pl.root != .field) {
                     const tag = el.tag.text(g.src);
-                    if (inList(try g.compLoadBinds(tag), at.arg.text(g.src)))
+                    if (inList(try g.compLoadBinds(g.opts.comps, tag), at.arg.text(g.src)))
                         return g.fail(e.span.start, "LOAD CACHE", "`<{s}>` loads into `{s}`, so `bind:{s}` must be a cache of the `Model`, not of an item.", .{ tag, at.arg.text(g.src), at.arg.text(g.src) });
                 }
                 try g.noteName(pp.root, e.span.start, g.scope.items.len, 0);
@@ -9161,7 +9170,12 @@ pub const Gen = struct {
         const n = g.comp_counter;
         g.comp_counter += 1;
         // D9: a component that uses itself is one module: it does not import itself.
-        if (!(g.component and g.opts.route == null and std.mem.eql(u8, tag, g.opts.module))) try g.addImport(try g.print("import {s}", .{tag}));
+        const is_self = g.component and g.opts.route == null and std.mem.eql(u8, tag, g.opts.module);
+        // A second import for a name that the script gives to a module is a duplicate definition.
+        const is_named = for (g.script_imports) |im| {
+            if (std.mem.eql(u8, im.name, tag) and !std.mem.eql(u8, im.path, tag)) break true;
+        } else false;
+        if (!is_self and !is_named) try g.addImport(try g.print("import {s}", .{tag}));
         const binds = try g.componentBinds(el);
         const task_line = try g.useEffectCycle(el, tag, binds);
         const depth: u32 = @intCast(g.each_stack.items.len);
@@ -9307,10 +9321,10 @@ pub const Gen = struct {
         try g.ex_scopes.append(g.a, .{ .pos = el.open, .what = try g.print("<{s}>", .{tag}), .deps = cdeps, .note = tnote });
         // The write base of the use (AW14 D2, named CB1): a KEYED with the base mark around
         // the view (an op 7 with `n` 0 before op 100 in the op list).
-        // A use with content in a component (C3): the base has the module's name, so it keeps
+        // A use with content in a component (C3): the base has the module's key, so it keeps
         // a frame that the content's slot mark finds (`\u(2)names\u(0)Owner`; no names for
         // a use with no bind: the base around it).
-        const wbase = if (give != null and g.component) try g.print("{s}\\u(0){s}", .{ (try g.compBase(binds)) orelse "", g.opts.module }) else try g.compBase(binds);
+        const wbase = if (give != null and g.component) try g.print("{s}\\u(0){s}", .{ (try g.compBase(binds)) orelse "", g.moduleKey() }) else try g.compBase(binds);
         if (wbase) |wb| if (give == null) {
             var w: Buf = .{};
             try w.f(g.a, "Keyed(\"\\u(2){s}\", ", .{wb});
@@ -9399,10 +9413,9 @@ pub const Gen = struct {
     /// `Prop_<name>`: none when its source is not known, or for a route file (the router
     /// gives its props).
     fn declaredProps(g: *Gen, tag: []const u8) E![]const parse.Field {
-        const cs = g.opts.comps orelse return &.{};
-        if (cs.routeOf(tag) != null) return &.{};
-        const decl = try scopem.componentDecl(g.a, cs.read(cs.ctx, tag) orelse return &.{}) orelse return &.{};
-        return decl.props;
+        const c = try (g.opts.comps orelse return &.{}).find(g.a, tag) orelse return &.{};
+        if (c.route != null) return &.{};
+        return if (try scopem.componentDecl(g.a, c.src)) |decl| decl.props else &.{};
     }
 
     /// The slot table of component `tag` (JF7), null without its source.
@@ -10670,6 +10683,11 @@ pub const Gen = struct {
             if (std.mem.indexOf(u8, g.src, load) == null) try out.append(g.a, x);
         }
         return out.items;
+    }
+
+    /// The key of the module (imports.zig), for a name that no other module of the app may have.
+    fn moduleKey(g: *const Gen) []const u8 {
+        return if (g.opts.comps) |c| c.from else g.opts.module;
     }
 
     /// PU2 (docs/SCRIPT_MODULE_DESIGN.md 4.2): the names that private code reaches as
@@ -17122,7 +17140,7 @@ pub const Gen = struct {
             if (n_in > 0) try o.s(g.a, ", ");
             n_in += 1;
             if (g.component) {
-                try o.f(g.a, "Keyed(\"\\u(3){s}\", ", .{g.opts.module});
+                try o.f(g.a, "Keyed(\"\\u(3){s}\", ", .{g.moduleKey()});
                 try g.emitTree(o, r);
                 try o.s(g.a, ")");
             } else {
@@ -17778,11 +17796,12 @@ pub const Gen = struct {
         for (g.imports.items) |im| if (!inList(imports.items, im) and !importsFromPackage(infos, im)) try imports.append(a, im);
         // The op list names `Ctx` and `Template`; the view lowering writes none (step DL).
         if (!g.viewLowering()) for ([_][]const u8{ "import core.Ctx", "import core.Template" }) |im| if (!inList(imports.items, im)) try imports.append(a, im);
-        try checkImportNames(g.opts.module, imports.items, g.src, g.diag);
+        try checkImportNames(a, g.opts.module, imports.items, g.src, g.diag);
         for (imports.items) |im| {
-            // `import "file"`: with its place in the map, for roc's report of a missing file.
+            // The map has the place of `import "file"` and of an import by path, for roc's report.
             const at = @intFromPtr(im.ptr) -% @intFromPtr(g.src.ptr);
-            if (at < g.src.len and importPath(im, 0) != null) {
+            const is_path = if (importsm.parse(im, 0)) |x| x.isPath() else false;
+            if (at < g.src.len and (is_path or importPath(im, 0) != null)) {
                 try g.emitCopy(&o, .{ .start = @intCast(at), .end = @intCast(at + im.len) }, 0);
             } else try o.ln(a, 0, im);
         }
@@ -18370,7 +18389,7 @@ pub const Gen = struct {
         for (roots) |r| {
             if (r != .slot) {
                 if (g.component) {
-                    try out.append(g.a, try g.spec(7, 0, try g.print("\"\\u(3){s}\"", .{g.opts.module}), "\"\"", 0, 0));
+                    try out.append(g.a, try g.spec(7, 0, try g.print("\"\\u(3){s}\"", .{g.moduleKey()}), "\"\"", 0, 0));
                 } else {
                     try out.append(g.a, try g.spec(7, 1, "\"/\"", "\"\"", 0, 0));
                     try out.append(g.a, try g.spec(7, 0, "\"\\u(2)/\"", "\"\"", 0, 0));
@@ -19935,13 +19954,16 @@ fn componentCycle(g: *Gen, uses: []const scopem.CycleUse) E {
     var files: std.ArrayList(u8) = .empty;
     var each: std.ArrayList(u8) = .empty;
     for (uses, 0..) |u, i| {
-        // This file as it is named; a sibling by its module (a route file has no `.boink` of that name).
-        const file = if (i == 0) g.opts.file else if (g.opts.comps.?.routeOf(u.from) == null) try g.print("{s}.boink", .{u.from}) else u.from;
+        // This file as it is named; another by its key (a route file has no `.boink` of that name).
+        const cs = g.opts.comps.?;
+        const is_route = if (cs.route) |f| f(cs.ctx, u.from) != null else false;
+        const file = if (i == 0) g.opts.file else if (is_route) u.from else try g.print("{s}.boink", .{u.from});
         const last = i + 1 == uses.len;
         try files.print(g.a, "{s}`{s}`", .{ if (i == 0) "" else if (last) " and " else ", ", file });
-        try each.print(g.a, "{s}`{s}` uses `<{s}>` (line {d})", .{ if (i == 0) "" else if (last) ", and " else ", ", file, u.to, diagm.lineCol(u.src, u.at).line });
+        try each.print(g.a, "{s}`{s}` uses `<{s}>` (line {d})", .{ if (i == 0) "" else if (last) ", and " else ", ", file, u.tag, diagm.lineCol(u.src, u.at).line });
     }
-    return g.fail(uses[0].at, "COMPONENT CYCLE", "{s} use each other: {s}. A component can use itself; for components that use each other, put them in one file as snippets.", .{ files.items, each.items });
+    const message = try std.mem.concat(g.a, u8, &.{ files.items, " use each other: ", each.items, ". A component can use itself; for components that use each other, put them in one file as snippets." });
+    return g.fail(uses[0].at, "COMPONENT CYCLE", "{s}", .{message});
 }
 
 /// Compile one `.boink` source. Errors are in `diag`.
@@ -20011,23 +20033,24 @@ fn importsFromPackage(infos: []const parse.ScriptInfo, im: []const u8) bool {
 
 /// A generated module cannot import two modules of one name: the template's own or one beside
 /// it (`import Form`), and the one of a package that the module needs (`import core.Form`).
-fn checkImportNames(module: []const u8, imports: []const []const u8, src: []const u8, diag: *Diag) E!void {
-    for (imports) |im| {
-        if (!std.mem.startsWith(u8, im, "import ")) continue;
-        var words = std.mem.tokenizeScalar(u8, im["import ".len..], ' ');
-        const path = words.next() orelse continue;
-        const dot = std.mem.lastIndexOfScalar(u8, path, '.') orelse continue;
-        const name = path[dot + 1 ..];
-        const own = std.mem.eql(u8, name, module);
-        // A template of a name that is always taken says so itself (`checkModuleName`).
-        const beside = takenBy(name) == null and for (imports) |other| {
-            if (std.mem.startsWith(u8, other, "import ") and std.mem.eql(u8, other["import ".len..], name)) break true;
-        } else false;
-        if (!own and !beside) continue;
-        var tag: [256]u8 = undefined;
-        const use = std.fmt.bufPrint(&tag, "<{s}", .{name}) catch "<";
+fn checkImportNames(a: Allocator, module: []const u8, imports: []const []const u8, src: []const u8, diag: *Diag) E!void {
+    for (imports) |line| {
+        const im = importsm.parse(line, 0) orelse continue;
+        if (im.form != .package) continue;
+        const own = std.mem.eql(u8, im.name, module);
+        const other = for (imports) |x| {
+            const o = importsm.parse(x, 0) orelse continue;
+            // A template of a name that is always taken says so itself (`checkModuleName`).
+            if (std.mem.eql(u8, o.name, im.name) and (o.isPath() or (o.form == .plain and takenBy(o.name) == null))) break x;
+        } else if (own) "" else continue;
+        const is_path = !own and importsm.parse(other, 0).?.isPath();
+        const use = if (is_path) other else try std.mem.concat(a, u8, &.{ "<", im.name });
         const at: u32 = if (own) 0 else @intCast(std.mem.indexOf(u8, src, use) orelse 0);
-        return diag.report(at, "NAME TAKEN", "The name `{s}` is taken: this template needs `{s}`, so no template beside it, and not itself, can be `{s}`. Rename your file, for example to `{s}View.boink`.", .{ name, path, name, name });
+        const way: []const []const u8 = if (is_path)
+            &.{ ". Give your import another name: `", other, " as Other", im.name, "`." }
+        else
+            &.{ ", so no template beside it, and not itself, can be `", im.name, "`. Rename your file, for example to `", im.name, "View.boink`." };
+        return diag.report(at, "NAME TAKEN", "{s}", .{try std.mem.concat(a, u8, &.{ "The name `", im.name, "` is taken: this template needs `", im.path, "`", try std.mem.concat(a, u8, way) })});
     }
 }
 
@@ -20072,7 +20095,9 @@ fn compileOnce(a: Allocator, src0: []const u8, opts: Options, diag: *Diag) E!Out
     return out;
 }
 
-fn compileFile(a: Allocator, src0: []const u8, opts: Options, diag: *Diag) E!Output {
+fn compileFile(a: Allocator, src0: []const u8, given: Options, diag: *Diag) E!Output {
+    var opts = given;
+    if (given.comps) |cs| opts.comps = try cs.at(a, if (cs.from.len > 0) cs.from else given.module, src0);
     var ps: parse.Parser = .{ .src = src0, .gpa = a, .diag = diag, .schema = opts.schema };
     var file = try ps.parseFile();
     // NEAR NAME reads the user's text: the load pass moves the scripts.
@@ -20080,8 +20105,7 @@ fn compileFile(a: Allocator, src0: []const u8, opts: Options, diag: *Diag) E!Out
     const loaded = try lowerLoads(a, src0, &file, opts, diag);
     // Before the components of `.js` files, which get their attributes as one record.
     const named = if (opts.npm) |files| try pkgfilem.lower(.{ .a = a, .diag = diag, .src = loaded.src, .file = &file, .files = files, .schema = opts.schema }) else loaded.src;
-    const js: jsfilem.Out = if (opts.js) |files| try jsfilem.lower(.{ .a = a, .diag = diag, .src = named, .file = &file, .files = files, .schema = opts.schema, .module = opts.module }) else .{ .src = named };
-    const src = js.src;
+    const src = if (opts.js) |files| try jsfilem.lower(.{ .a = a, .diag = diag, .src = named, .file = &file, .files = files, .schema = opts.schema, .module = opts.module }) else named;
     try checkMods(opts.schema, a, src, file.nodes, .{}, diag);
     try checkHoleFree(opts.schema, a, src, file.nodes, diag);
     try checkConstPlace(src, file.nodes, diag);
@@ -20090,12 +20114,11 @@ fn compileFile(a: Allocator, src0: []const u8, opts: Options, diag: *Diag) E!Out
     try checkNesting(a, src, file, opts, diag);
     try checkValueEvents(opts.schema, a, src, file.nodes, diag);
     try checkReservedKeys(opts.schema, a, src, file.nodes, diag);
-    var g: Gen = .{ .a = a, .src = src, .user_src = src0, .user_scripts = user_scripts, .opts = opts, .diag = diag, .load_rows = loaded.rows };
+    var g: Gen = .{ .a = a, .src = src, .user_src = src0, .user_scripts = user_scripts, .opts = opts, .diag = diag, .load_rows = loaded.rows, .script_imports = try importsm.scanTemplate(a, src0) };
     var infos: std.ArrayList(parse.ScriptInfo) = .empty;
     var private: ?usize = null;
     for (file.scripts, 0..) |s, k| {
-        var info = try parse.scanScript(a, src, s.body);
-        info.imports = try js.rocImports(a, info.imports);
+        const info = try parse.scanScript(a, src, s.body);
         try infos.append(a, info);
         if (!s.module) {
             private = k;
@@ -20187,7 +20210,7 @@ fn compileFile(a: Allocator, src0: []const u8, opts: Options, diag: *Diag) E!Out
     }
     g.snippets = snippets.items;
     // D9: components that use each other (a Roc import cycle), before the checks that read them.
-    if (opts.comps) |cs| if (try scopem.useCycle(a, opts.schema, opts.module, src, file.nodes, cs)) |uses| return componentCycle(&g, uses);
+    if (opts.comps) |cs| if (try scopem.useCycle(a, opts.schema, src, file.nodes, cs)) |uses| return componentCycle(&g, uses);
     if (g.component) g.own_slots = (try scopem.componentSlotsAs(a, src0, opts.comps, opts.route != null)) orelse &.{};
     if (opts.route) |r| try routeSlots(&g, r);
     // P3b (RS1): the cycles of snippet renders and their checks, before any expansion.
@@ -20266,7 +20289,7 @@ fn compileFile(a: Allocator, src0: []const u8, opts: Options, diag: *Diag) E!Out
     try g.nearNames();
     var root = lowered[0];
     if (opts.static_html) |out_of| {
-        out_of.begin(opts.module);
+        out_of.begin(g.moduleKey());
         // A part does not know how deep in the page it is, and a page has a limit (View.render_at).
         if (g.rec_parts.items.len == 0) {
             try g.partsOut(&root, .any, false);
@@ -21536,7 +21559,7 @@ test "component effects (EF4): writers with the env of each write, relative toke
         }
     };
     var none: u8 = 0;
-    const comps: scopem.Components = .{ .ctx = &none, .read = Sib.read };
+    const comps: scopem.Components = .{ .ctx = &none, .textOf = Sib.read };
     const phead = "<script lang=\"roc\">\nimport Look\nimport Keyed\nModel : { x : Str, y : Str, rows : List({ id : U64, q : Str, a : Str }), ts : List({ id : U64, x : Str, rows : List({ id : U64, q : Str, a : Str }) }) }\n</script>\n";
     const Use = struct { body: []const u8, text: ?[]const u8 = null, warn: ?[]const u8 = null };
     for ([_]Use{
@@ -21593,7 +21616,7 @@ test "component effects (EF4b): a lambda parameter or a local hides a bind, effe
         }
     };
     var none: u8 = 0;
-    const comps: scopem.Components = .{ .ctx = &none, .read = S.read };
+    const comps: scopem.Components = .{ .ctx = &none, .textOf = S.read };
     const phead = "<script lang=\"roc\">\nimport Sh\nimport Mid\nimport Out\nimport Rec\nimport Items\nimport Both\nModel : { x : Str, y : Str, note : Str, rows : List({ id : U64, t : Str }), it : { items : List({ id : U64, name : Str }) } }\n</script>\n";
     const Use = struct { body: []const u8, title: ?[]const u8 = null, text: ?[]const u8 = null, warn: ?[]const u8 = null, at: []const u8 = "", note: ?[]const u8 = null, key: ?[]const u8 = null };
     for ([_]Use{
@@ -21650,7 +21673,7 @@ test "effect tasks (EF4c): the reads of `run` before the task; no `boink_list` s
         }
     };
     var none: u8 = 0;
-    const comps: scopem.Components = .{ .ctx = &none, .read = S.read };
+    const comps: scopem.Components = .{ .ctx = &none, .textOf = S.read };
     const head = "<script lang=\"roc\">\nimport Items\nModel : { q : Str, note : Str, list : List({ id : U64, name : Str }), feed : { url : Str, items : List(Str) } }\n</script>\n";
     const Case = struct { body: []const u8, has: []const []const u8, lacks: []const []const u8 };
     for ([_]Case{
@@ -21684,7 +21707,7 @@ test "a lambda of a handler reads locals, which hold the model at its statement 
         }
     };
     var none: u8 = 0;
-    const comps: scopem.Components = .{ .ctx = &none, .read = S.read };
+    const comps: scopem.Components = .{ .ctx = &none, .textOf = S.read };
     const head = "<script lang=\"roc\">\nimport Items\nModel : { q : Str, n : U64, rows : List(U64), list : List({ id : U64, name : Str }), feed : { url : Str, items : List(Str) } }\nlook! = |x, _, _| echo!(x)\nsum = |f, n| f(n)\npair = |r| r.n\n</script>\n";
     const Case = struct { body: []const u8, has: []const []const u8 = &.{}, lacks: []const []const u8 = &.{} };
     for ([_]Case{
@@ -21734,7 +21757,7 @@ test "await reads (AWH): an `{#await}` task binds each field path it reads, as `
         }
     };
     var none: u8 = 0;
-    const comps: scopem.Components = .{ .ctx = &none, .read = S.read };
+    const comps: scopem.Components = .{ .ctx = &none, .textOf = S.read };
     const head = "<script lang=\"roc\">\nimport core.Io\nimport Items\nRow : { id : U64, name : Str, body : Str }\nModel : { q : Str, list : List(Row), feed : { url : Str, items : List(Str) } }\nlook! : Str, Str, Io({}) => Try(Str, [Canceled])\nlook! = |x, y, _io| Ok(\"${x}${y}\")\n</script>\n";
     const comp = "<script lang=\"roc\" component>\nimport core.Io\nBinds : { feed : { url : Str, items : List(Str) } }\nProps : { who : { name : Str, bio : Str } }\nlook! : Str, Str, Io({}) => Try(Str, [Canceled])\nlook! = |x, y, _io| Ok(\"${x}${y}\")\n</script>\n";
     const Case = struct { src: []const u8, comp: bool = false, has: []const []const u8, lacks: []const []const u8 };
@@ -22788,7 +22811,7 @@ test "nest: an element in the wrong place is NESTING, through blocks, snippets a
         }
     };
     var none: u8 = 0;
-    const comps: scopem.Components = .{ .ctx = &none, .read = Sib.read };
+    const comps: scopem.Components = .{ .ctx = &none, .textOf = Sib.read };
     const head = "<script lang=\"roc\">\nimport Item\nimport Wrap\nimport Pane\nimport Box\nModel : { b : Bool, l : List(Str) }\n</script>\n";
     const Case = struct { body: []const u8, at: []const u8 = "", text: []const u8 = "" };
     for ([_]Case{
@@ -24125,7 +24148,7 @@ test "component prop types (B3): the module exports `Prop_x`, a use is annotated
         }
     };
     var none: u8 = 0;
-    const comps: scopem.Components = .{ .ctx = &none, .read = Sib.read };
+    const comps: scopem.Components = .{ .ctx = &none, .textOf = Sib.read };
     var d: Diag = .{ .gpa = a, .file = "C.boink", .src = "" };
     const Want = struct { src: []const u8, has: []const []const u8, not: []const u8 = "Other.Prop_" };
     const uses = "<main><Lvl level={3} fmt={f} /><Other level={3} /></main>";
@@ -25589,7 +25612,7 @@ test "component cycle (D9): a cycle through the file is COMPONENT CYCLE; a self-
         }
     };
     var none: u8 = 0;
-    const comps: scopem.Components = .{ .ctx = &none, .read = Sib.read, .route = Sib.route };
+    const comps: scopem.Components = .{ .ctx = &none, .textOf = Sib.read, .route = Sib.route };
     const Bad = struct { use: []const u8, has: []const u8 };
     for ([_]Bad{
         .{ .use = "<Back />", .has = "`M.boink` and `Back.boink` use each other: `M.boink` uses `<Back>` (line 3), and `Back.boink` uses `<M>` (line 3)." },

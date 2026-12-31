@@ -409,7 +409,10 @@ check_app() {
 	local work=$1 home=$2 name=$3 app=$1/$3 exe=$1/$3.bin/$3.exe code=0 n src=examples/macos/$3 f
 	[ "$name" != gpu ] || src=tests/macos/gpu
 	mkdir -p "$(dirname "$exe")"
+	# The app file under $app: `boink new` makes a project with the app in src/.
+	local app_file=app.roc
 	if [ "$name" = new ]; then
+		app_file=src/app.roc
 		# BN1: `boink new --platform=macos` with the run's manifest-macos.json; the app must be
 		# templates/new/macos with only its placeholders replaced.
 		"$BOINK" new "$app" --platform=macos --urls="$CHECK_OUT/manifest-macos.json" >&2 || die "check: boink new --platform=macos failed"
@@ -421,17 +424,17 @@ check_app() {
 		replace "$app/app.roc" 'macos: "../../../packages/macos/main.roc",' "macos: \"$5\","
 		replace "$app/app.roc" 'pf: platform "../../../platforms/macos/main.roc",' "pf: platform \"$6\","
 	fi
-	sed -n '1,5p' "$app/app.roc" >&2
+	sed -n '1,5p' "$app/$app_file" >&2
 	# No Xcode and no Command Line Tools: xcrun fails here, and roc links with its own lld, the
 	# bundle's stubs and its own libSystem.tbd. At most 300 s (macOS has no timeout(1)).
 	# boink reads the platform from the bundle's name in the URL (roc-boink-macos-HASH.tar.zst).
 	(cd "$app" && env -i HOME="$home" XDG_CACHE_HOME="$home/.cache" PATH=/usr/bin:/bin DEVELOPER_DIR=/nonexistent TMPDIR="$work/tmp" ROC="$roc" \
-		perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 300 "$BOINK" check app.roc) >&2 || code=$?
+		perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 300 "$BOINK" check "$app_file") >&2 || code=$?
 	[ $code = 0 ] || die "check: boink check of $name from the bundles with no SDK failed (exit $code)"
 	echo "release-macos: check: boink check of $name passed" >&2
 	(cd "$app" && env -i HOME="$home" XDG_CACHE_HOME="$home/.cache" PATH=/usr/bin:/bin DEVELOPER_DIR=/nonexistent TMPDIR="$work/tmp" ROC="$roc" \
 		sh -c 'echo "xcrun --show-sdk-path here: $(xcrun --show-sdk-path 2>&1 | head -1)"; exec "$@"' sh \
-		perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 300 "$BOINK" build --output="$exe" app.roc) >&2 || code=$?
+		perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 300 "$BOINK" build --output="$exe" "$app_file") >&2 || code=$?
 	[ $code = 0 ] && [ -x "$exe" ] || die "check: $name did not build from the bundles with no SDK (exit $code)"
 	[ -s "$(dirname "$exe")/licenses/boink.md" ] || die "check: $name has no licenses/boink.md beside it"
 	for f in $GPU_LIBS licenses/wgpu-native.md; do
@@ -548,7 +551,7 @@ self_test() {
 			mutant $m "licenses/boink/llvm-LICENSE.TXT"
 			;;
 		no-template)
-			rm "$w/m/template/Counter.boink"
+			rm "$w/m/template/src/lib/components/Counter.boink"
 			mutant $m "template/ is not templates/new/macos"
 			;;
 		no-gpu-lib)

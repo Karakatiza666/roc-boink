@@ -2,11 +2,11 @@
 description: "Make routes from files, with pages, layouts, typed parameters, typed links and guards."
 ---
 
-A `routes/` directory next to `app.roc` is the route tree. boink reads it and writes a typed `Route` module and the router. Make a routed app with `boink new my-app --routes`. Add `--platform=blitz` or `--platform=dvui` for a desktop app.
+A `routes/` directory next to `app.roc` (`src/routes/`) is the route tree. A `routes/` with no file, or with hidden files such as `.gitkeep` only, is not one. boink reads it and writes a typed `Route` module and the router. Make a routed app with `boink new my-app --routes`. Add `--platform=blitz` or `--platform=dvui` for a desktop app.
 
 ```
-app.roc
-routes/
+src/app.roc
+src/routes/
   Layout.boink               the root layout
   Page.boink                 /             -> Index
   about/Page.boink           /about        -> About

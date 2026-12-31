@@ -5,8 +5,8 @@ description: "Run a phone app with boink dev on an Android phone, an emulator or
 `boink dev` builds your app, starts it on a phone or a simulator, and pushes every change to it.
 
 ```sh
-boink dev --host=android app.roc    # an Android phone or emulator
-boink dev --host=ios app.roc        # the iOS simulator, on a Mac
+boink dev --host=android    # an Android phone or emulator
+boink dev --host=ios        # the iOS simulator, on a Mac
 ```
 
 boink installs a development app with the id `dev.boink.host`, which does not replace your own installed app.
@@ -47,7 +47,7 @@ The second argument of `load` is the model that `init!` returns, so you can rest
 With one device connected, boink uses it. With several, name one:
 
 ```sh
-boink dev --host=android --device=emulator-5554 app.roc
+boink dev --host=android --device=emulator-5554
 ```
 
 For Android, `--device` takes the serial that `adb devices` shows, or you can set `ANDROID_SERIAL`. For iOS, it takes the UDID or the name of a booted simulator.

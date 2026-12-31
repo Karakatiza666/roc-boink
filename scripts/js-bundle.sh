@@ -92,7 +92,7 @@ says 'check without esbuild' check
 # An app whose component files import nothing needs no esbuild.
 start_app plain
 cp "$test/app/Plain.js" "$dir/"
-sed '/import \(Lines\|Twin\|Late\)$/d; /<\(Lines\|Twin\|Late\) /d; /{[#/]if/d' "$test/app/Page.boink" > "$dir/Page.boink"
+sed '/import .*\(Lines\|Twin\|Late\|LibPlain\)$/d; /<\(Lines\|Twin\|Late\|LibPlain\) /d; /{[#/]if/d' "$test/app/Page.boink" > "$dir/Page.boink"
 says 'no import: no esbuild' build
 [ -n "$(ls "$dir"/dist/_boink/Plain.*.js)" ] || bad 'no Plain.js in the site'
 [ ! -e "$dir/dist/npm-licenses.txt" ] || bad 'licences of no package'

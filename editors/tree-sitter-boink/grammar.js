@@ -84,9 +84,30 @@ module.exports = grammar({
       alias('<script', $.script_open),
       repeat($.attribute),
       '>',
+      // The `import` lines at the top are nodes, so that a path is not highlighted as
+      // operators. The Roc grammar gets the rest.
+      repeat(choice($.import, $.roc_comment)),
       optional($.raw_text),
       alias('</script>', $.script_close),
     ),
+    // `import /lib/ui/Card as Panel`, `import pf.Ctx exposing [x]`, `import "a.txt" as a : Str`.
+    import: $ => seq(
+      alias(token(prec(1, /import[ \t]+/)), 'import'),
+      choice($.import_path, $.import_file),
+      // On the line of the import only: a `_word` here would take the first name of the Roc below.
+      optional(seq(alias(token.immediate(prec(1, /[ \t]+as[ \t]+/)), 'as'), alias(token.immediate(/[A-Za-z_]\w*/), $.identifier))),
+      optional(alias(token.immediate(prec(1, /[ \t]*:[^\n<]*/)), $.import_type)),
+      optional(seq(
+        alias(token.immediate(prec(1, /[ \t]+exposing[ \t]*\[/)), 'exposing'),
+        repeat(choice($._upper_or_word, ',', $.roc_comment)),
+        ']',
+      )),
+    ),
+    import_path: $ => token.immediate(/[^\s<"]+/),
+    import_file: $ => token.immediate(/"[^"\n]*"/),
+    _upper_or_word: $ => choice($._upper, $._word),
+    roc_comment: $ => token(prec(1, /#[^\n]*/)),
+
     raw_text: $ => token(prec(-1, /([^<]|<[^\/]|<\/[^s]|<\/s[^c]|<\/sc[^r]|<\/scr[^i]|<\/scri[^p]|<\/scrip[^t])+/)),
 
     comment: $ => token(seq('<!--', /[^-]*-+([^->][^-]*-+)*/, '>')),

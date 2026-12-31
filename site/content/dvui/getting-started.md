@@ -31,15 +31,15 @@ On Linux the app uses Wayland when `WAYLAND_DISPLAY` is set, and X11 otherwise. 
 ```sh
 boink new my-app --platform=dvui
 cd my-app
-boink dev app.roc
+boink dev
 ```
 
-A window opens with a counter. The project has these files:
+A window opens with a counter. The project has these files, and directories in `src/` for your routes and code, each with only a `.gitkeep` so that git keeps it:
 
 | File | What it is |
 |---|---|
-| `Counter.boink` | The model and the view. This is where you work |
-| `app.roc` | Names the DVUI platform and the packages, and wires the view to them |
+| `src/lib/components/Counter.boink` | The model and the view. This is where you work |
+| `src/app.roc` | Names the DVUI platform and the packages, and wires the view to them |
 | `.gitignore` | Excludes `.boink/`, where boink keeps its generated files |
 
 ```boink Counter.boink
@@ -63,7 +63,7 @@ init! = |_args, _ctx| { count: 0 }
 
 The root element is `<window>`, and its `title` and `size` are those of the desktop window. A `<row>` lays out its children side by side, and a `<column>` stacks them vertically.
 
-`init!` gets the program arguments as a single string, joined by newlines. `boink dev app.roc -- one two` passes them.
+`init!` gets the program arguments as a single string, joined by newlines. `boink dev -- one two` passes them.
 
 ## Change something
 
@@ -79,12 +79,12 @@ For an app with URL routing, add `--routes` to `boink new`. See [Routes in a win
 ## Check, test and build
 
 ```sh
-boink check app.roc
-boink test app.roc
-boink build --output=my-app app.roc
+boink check
+boink test
+boink build --output=my-app
 ```
 
-`check` reports type errors, `test` runs the `expect`s in your modules, then the specs of `specs/`, and `build` writes the executable. See [Release](/docs/dvui/release).
+`check` reports type errors, `test` runs the `expect`s in your modules, then the specs of `src/specs/`, and `build` writes the executable. See [Release](/docs/dvui/release).
 
 ## Next steps
 

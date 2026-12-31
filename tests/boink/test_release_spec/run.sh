@@ -2,7 +2,7 @@
 # `boink test` of an app on a release URL (WT-T6 and WT-T8, zig/boink/src/specrelease.zig): a
 # local stage build of the spec assets (scripts/release-spec.sh, SPEC_HOSTS=dvui) into a small
 # release directory, served on 127.0.0.1 (a port of 8900-8999), and the web and DVUI templates
-# (templates/new/web and dvui, specs/counter.scm) whose headers name that server. Only roc, boink and zig, and the system's curl, tar and gzip,
+# (templates/new/web and dvui, src/specs/counter.scm) whose headers name that server. Only roc, boink and zig, and the system's curl, tar and gzip,
 # on PATH, a new HOME (roc's and boink's caches).
 # The release directory holds what the native and dvui hosts need: roc-boink-core,
 # roc-boink-html and roc-boink-dvui (bundled here as scripts/release.sh bundles them),
@@ -117,9 +117,9 @@ app() {
 	local t=${3:-web} u
 	mkdir -p "$1"
 	cp -r "$root/templates/new/$t/." "$1/"
-	sed -i -e "s|{{roc-boink-web}}|$2|" -e "s|{{roc-boink-dvui-platform}}|$2|" "$1/app.roc"
+	sed -i -e "s|{{roc-boink-web}}|$2|" -e "s|{{roc-boink-dvui-platform}}|$2|" "$1/src/app.roc"
 	for u in core html dvui; do
-		sed -i "s|{{roc-boink-$u}}|$(sed -n "s/^roc-boink-$u //p" "$work/dist/urls.txt")|" "$1/app.roc"
+		sed -i "s|{{roc-boink-$u}}|$(sed -n "s/^roc-boink-$u //p" "$work/dist/urls.txt")|" "$1/src/app.roc"
 	done
 }
 # user NAME DIR ARGS...: boink test in DIR as a user runs it; output in $work/NAME.out, exit in $rc.
@@ -135,7 +135,7 @@ show() { tail -30 "$work/$1.out"; }
 web=$(sed -n 's/^roc-boink-web //p' "$work/dist/urls.txt")
 app "$work/app" "$web"
 # --specs-only: `roc test` of the app would read the platform, which this release has not.
-user native "$work/app" --specs-only app.roc
+user native "$work/app" --specs-only
 hash=${spec##*-}
 if [ $rc = 0 ] && has native "specs (native): counter.scm  passed" && has native "specs (native): 1 of 1 passed" \
 	&& [ -f "$work/home/.cache/roc/packages/${hash%.tar.zst}/targets/x64glibc/host.o" ]; then
@@ -147,7 +147,7 @@ fi
 
 # tools: the archive is fetched and checked before the host stops at the missing web bundle.
 sum=$(sed -n "s/  boink-spec-web-$sys.tar.gz\$//p" "$work/dist/SHA256SUMS")
-user tools "$work/app" --specs-only --host=web app.roc
+user tools "$work/app" --specs-only --host=web
 if [ -x "$work/home/.cache/boink/spec/tools/$sum/bin/web" ] && [ -f "$work/home/.cache/boink/spec/tools/$sum/www/test-clock.js" ] && [ $rc = 2 ] \
 	&& has tools "roc deps did not download $web"; then
 	ok "tools: the spec archive is downloaded, checked and unpacked"
@@ -162,7 +162,7 @@ cp "$work/dist/boink-spec-web-$sys.tar.gz" "$work/dist/t/"
 sed "s/^$sum /$(printf '0%.0s' $(seq 64)) /" "$work/dist/SHA256SUMS" >"$work/dist/t/SHA256SUMS"
 cp "$work/dist/urls.txt" "$work/dist/t/"
 app "$work/app-t" "$base/t/roc-boink-web-6x7K92Jb2rHE9oVei1DSqTwfjNm9UBwzF2ewEkpBKH64.tar.zst"
-user tampered "$work/app-t" --specs-only --host=web app.roc
+user tampered "$work/app-t" --specs-only --host=web
 if [ $rc = 2 ] && has tampered "not the pinned" && [ ! -e "$work/home/.cache/boink/spec/tools/$(printf '0%.0s' $(seq 64))" ]; then
 	ok "tampered: a download with another SHA-256 is not used"
 else
@@ -174,7 +174,7 @@ fi
 mkdir -p "$work/dist/n"
 grep -v '^roc-boink-spec-platform ' "$work/dist/urls.txt" >"$work/dist/n/urls.txt"
 app "$work/app-n" "$base/n/roc-boink-web-6x7K92Jb2rHE9oVei1DSqTwfjNm9UBwzF2ewEkpBKH65.tar.zst"
-user no-row "$work/app-n" --specs-only app.roc
+user no-row "$work/app-n" --specs-only
 if [ $rc = 1 ] && has no-row "has no spec platform"; then
 	ok "no-row: a release with no spec platform says so"
 else
@@ -188,7 +188,7 @@ fi
 dvui_pf=$(sed -n 's/^roc-boink-dvui-platform //p' "$work/dist/urls.txt")
 dvui_sum=$(sed -n "s/  boink-spec-dvui-x86_64-linux.tar.gz\$//p" "$work/dist/SHA256SUMS")
 app "$work/app-d" "$dvui_pf" dvui
-user dvui "$work/app-d" --specs-only app.roc
+user dvui "$work/app-d" --specs-only
 if [ $rc = 0 ] && has dvui "specs (dvui): counter.scm  passed" && has dvui "specs (dvui): 1 of 1 passed" \
 	&& [ -f "$work/home/.cache/boink/spec/tools/$dvui_sum/host.o" ] && ! has dvui "building the dvui spec host"; then
 	ok "dvui: counter.scm passes on the release's dvui spec archive"
@@ -209,7 +209,7 @@ zeros=$(printf '0%.0s' $(seq 64))
 # dvui-tampered: the dvui archive has another sum in SHA256SUMS.
 release dt "s/^$dvui_sum /$zeros /"
 app "$work/app-dt" "$base/dt/roc-boink-dvui-platform-6x7K92Jb2rHE9oVei1DSqTwfjNm9UBwzF2ewEkpBKH66.tar.zst" dvui
-user dvui-tampered "$work/app-dt" --specs-only app.roc
+user dvui-tampered "$work/app-dt" --specs-only
 if [ $rc = 2 ] && has dvui-tampered "not the pinned" && [ ! -e "$work/home/.cache/boink/spec/tools/$zeros" ]; then
 	ok "dvui-tampered: a dvui archive with another SHA-256 is not used"
 else
@@ -220,7 +220,7 @@ fi
 # dvui-no-row: SHA256SUMS has no line of the dvui archive.
 release dn "/  boink-spec-dvui-/d"
 app "$work/app-dn" "$base/dn/roc-boink-dvui-platform-6x7K92Jb2rHE9oVei1DSqTwfjNm9UBwzF2ewEkpBKH67.tar.zst" dvui
-user dvui-no-row "$work/app-dn" --specs-only app.roc
+user dvui-no-row "$work/app-dn" --specs-only
 if [ $rc = 2 ] && has dvui-no-row "has no boink-spec-dvui-x86_64-linux.tar.gz"; then
 	ok "dvui-no-row: a release with no dvui archive says so"
 else

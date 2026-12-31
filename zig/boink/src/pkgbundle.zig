@@ -1,8 +1,8 @@
 //! `boink bundle [dir]` of a Roc package with templates: the archive that its release URL names.
 //!
 //! `boink check` of the package first, which also compiles each template. Then `roc bundle` of
-//! the files of the package's root, in a copy under `.boink/`: the author's files, and beside
-//! each `X.boink` the compiled `X.roc`. `roc bundle` wants a file for each exposed module and
+//! the files of the package's root and those that they import below it, in a copy under `.boink/`:
+//! the author's files, and beside each `X.boink` the compiled `X.roc`. `roc bundle` wants a file for each exposed module and
 //! type checks what it packs; boink compiles the templates again for the app's target
 //! (main.zig `stageAt`), so the `.roc` of the archive is never used by an app.
 //!
@@ -11,6 +11,7 @@
 const std = @import("std");
 const Io = std.Io;
 const app_pathm = @import("app_path.zig");
+const importsm = @import("imports.zig");
 const runnerm = @import("runner.zig");
 
 const archive_suffix = ".tar.zst";
@@ -173,8 +174,32 @@ fn copySources(a: std.mem.Allocator, io: Io, dir: []const u8, check_copy: []cons
         try compiled.copyFile(module, to, module, io, .{});
         try names.put(a, module, {});
     }
+    // The files below the root that the package imports, and the JS and CSS of those directories: an
+    // imported `lib/ui/Card.boink` takes those of all of `lib/`.
+    const record = compiled.readFileAlloc(io, importsm.record_name, a, .limited(16 << 20)) catch "";
+    const recorded = try importsm.recordedFiles(a, record);
+    var files: std.ArrayList([]const u8) = .empty;
+    try files.appendSlice(a, recorded);
+    for (try importsm.assetsOf(a, io, dir)) |asset| {
+        for (recorded) |f| if (std.mem.eql(u8, topDir(f), topDir(asset))) break try files.append(a, asset);
+    }
+    for (files.items) |file| {
+        const parent = std.fs.path.dirname(file) orelse continue;
+        try to.createDirPath(io, parent);
+        try src.copyFile(file, to, file, io, .{});
+        try names.put(a, file, {});
+        if (!std.mem.endsWith(u8, file, ".boink")) continue;
+        const module = try std.mem.concat(a, u8, &.{ file[0 .. file.len - ".boink".len], ".roc" });
+        try compiled.copyFile(module, to, module, io, .{});
+        try names.put(a, module, {});
+    }
     std.mem.sort([]const u8, names.keys(), {}, lessThan);
     return names.keys();
+}
+
+/// The first directory of a path. Empty for a file at the root.
+fn topDir(file: []const u8) []const u8 {
+    return file[0 .. std.mem.indexOfScalar(u8, file, '/') orelse 0];
 }
 
 fn lessThan(_: void, x: []const u8, y: []const u8) bool {

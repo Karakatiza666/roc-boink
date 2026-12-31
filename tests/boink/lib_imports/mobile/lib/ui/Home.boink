@@ -1,0 +1,13 @@
+<script lang="roc">
+import core.Ctx
+
+Model : { n : Str }
+
+init! : Str, Ctx(Model) => Model
+init! = |_, _| { n: "a" }
+</script>
+
+<column>
+	<text-field bind:value={n}>
+	<Icon />
+</column>

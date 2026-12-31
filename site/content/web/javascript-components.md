@@ -215,6 +215,7 @@ A component file can `import` npm packages, other files of the app, and CSS. boi
 Install the packages and esbuild in the directory of `app.roc`:
 
 ```sh
+cd src
 npm install uplot @shoelace-style/shoelace
 npm install --save-dev esbuild
 ```
@@ -307,9 +308,10 @@ The page that boink writes runs scripts of your own site only, so a script from 
 
 ## Files and loading
 
-- Put the component file in the directory of `app.roc`, also when a page in `routes/` uses it.
+- A component file is beside the template that uses it, or in any directory of the app. Then import it by its path, as `import /lib/ui/Chart`. A page in `routes/` needs that form, or the file beside `app.roc`.
 - The name starts with a capital letter and has only letters and digits.
 - A page loads the file when the first element of it is in the page.
+- Two files in different directories can have one name. In a template that uses both, give one another name: `import /lib/misc/Chart as MiscChart`.
 - `boink build` writes the file into `_boink/`, with a hash in its name.
 - `Web.single` puts the file into the one HTML file.
 
@@ -341,7 +343,7 @@ Only the web runs JavaScript. A Blitz window, DVUI, macOS, Android and iOS show 
 | Message | Cause | What to do |
 |---|---|---|
 | `JS NAME` | Two of `Chart.js`, `Chart.ts` and `Chart.boink` are in one directory | Rename one |
-| `JS IMPORT` | A tag has no `import`, or the `import` has `as` | Write `import Chart` |
+| `JS IMPORT` | A tag has no `import`, or a plain `import Chart` has `as` | Write `import Chart`. For another name, write the path: `import ./Chart as Plot`. In `routes/`, the path starts with `/` |
 | `JS IMPORT` | A component file imports a package or a file that is not there, or a module of Node.js | Install the package, or correct the path |
 | `NPM TOOL` | A component file has an `import` or is TypeScript, and the app has no esbuild | Run the command in the message |
 | `JS BUNDLE` | Another error of esbuild, such as wrong syntax | Correct the file |
@@ -354,5 +356,5 @@ Only the web runs JavaScript. A Blitz window, DVUI, macOS, Android and iOS show 
 | `JS UNUSED` (warning) | Nothing in the file uses the tag of an `import` | Remove the `import` |
 | `JS MISSING` | A template of a package imports a module, and the package has no `.boink`, `.roc`, `.js` or `.ts` file of it | Add the file to the package, or remove the `import` |
 | `NPM DEP` | A component file of a package imports an npm package that the app did not install | Install it in the app, or add it to `npm` in `Build.roc` |
-| `ROUTE FILE` | The component file is in `routes/` | Move it to the directory of `app.roc` |
+| `ROUTE FILE` | The component file is in `routes/` | Move it out of `routes/`, for example to `lib/`, and import it by path |
 | `JS TAG` (console) | Nothing defines the element that the file names, 5 seconds after the page has loaded | Check the name, and the script or the `import` that defines it |

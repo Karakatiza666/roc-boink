@@ -49,6 +49,7 @@ await page.goto(`http://127.0.0.1:${server.address().port}${base}/`);
 await is('the package draws, from .js and from .ts', numbers, ['lines 1', 'lines 1']);
 await is('the two components share the module', async () => [await shown('lines'), await shown('twin')].map((t) => t.slice(-1)).sort(), ['1', '2']);
 await is('a file beside runs too', () => shown('plain'), 'plain 1');
+await is('a file of its name in a directory runs beside it', () => shown('lib-plain'), 'from lib 1');
 await is('a file of a directory', () => page.locator('[title="from lib"]').count(), 1);
 await is('the stylesheet has its effect before the start', () => page.locator('.acme-lines').getAttribute('data-width'), '123px');
 await page.click('#add');

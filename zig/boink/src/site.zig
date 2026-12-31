@@ -126,63 +126,57 @@ fn usedAddons(a: Allocator, io: Io, in: Input) !Input {
     return out;
 }
 
-/// The `.js` and `.ts` files of the app directory and of the package copies of this build that are
-/// components: their mark is in the wasm.
+/// The component files of the app and of the package copies of this build: the `.js` and `.ts` files whose
+/// mark is in the wasm.
 fn usedComponents(a: Allocator, io: Io, in: Input) ![]const Component {
     var out: std.ArrayList(Component) = .empty;
-    if (std.mem.indexOf(u8, in.wasm, "boink:js/") == null) return out.items;
-    for (try jsDirs(a, io, in.app_dir, in.name)) |d| {
-        var dir = Io.Dir.cwd().openDir(io, try std.fs.path.join(a, &.{ in.app_dir, d.dir }), .{ .iterate = true }) catch continue;
-        defer dir.close(io);
-        var it = dir.iterate();
-        while (try it.next(io)) |e| {
-            const name = jsfilem.componentName(e.name) orelse continue;
-            const mark = try jsfilem.mark(a, d.key, name);
-            if (std.mem.indexOf(u8, in.wasm, mark) == null) continue;
-            const file = if (d.dir.len == 0) try a.dupe(u8, e.name) else try std.fmt.allocPrint(a, "{s}/{s}", .{ d.dir, e.name });
-            try out.append(a, .{ .name = try a.dupe(u8, name), .key = d.key, .mark = mark, .file = file, .text = try dir.readFileAlloc(io, e.name, a, .limited(16 << 20)) });
-        }
-    }
-    std.mem.sort(Component, out.items, {}, struct {
-        fn lt(_: void, x: Component, y: Component) bool {
-            return std.mem.lessThan(u8, x.mark, y.mark);
-        }
-    }.lt);
+    for (try jsfilem.marked(a, .js, &.{in.wasm})) |path| for (jsfilem.extensions) |ext| {
+        const file = try jsfilem.fileOf(a, in.name, path, ext);
+        const text = try readIn(a, io, in.app_dir, file) orelse continue;
+        try out.append(a, .{ .name = try jsfilem.flatName(a, file, '-'), .mark = try jsfilem.mark(a, .js, path), .file = file, .text = text });
+        break;
+    };
     return out.items;
 }
 
-/// A directory that holds JS files of the app or of a package copy.
-pub const JsDir = struct {
-    /// The key path of the package (jsfile.zig `Place`); empty for the app.
-    key: []const u8,
-    /// From the app directory; empty for the app directory itself.
+/// The text of `file` in the app directory; null when there is no such file.
+fn readIn(a: Allocator, io: Io, app_dir: []const u8, file: []const u8) !?[]const u8 {
+    return Io.Dir.cwd().readFileAlloc(io, try std.fs.path.join(a, &.{ app_dir, file }), a, .limited(16 << 20)) catch |e| switch (e) {
+        error.FileNotFound, error.NotDir => null,
+        else => e,
+    };
+}
+
+/// The copy of a package in the copy of the app.
+pub const PackageDir = struct {
+    /// `maps`, or `maps/ui` for the package `ui` of `maps`.
+    package: []const u8,
+    /// From the app directory.
     dir: []const u8,
 };
 
-/// The app directory, then the copy of each package with templates that the build of the app
-/// `name` staged (`.boink/<name>/pkg/<key>/`, nested ones below it), in name order. The JS files of a
-/// Roc module are in one of them.
-pub fn jsDirs(a: Allocator, io: Io, app_dir: []const u8, name: []const u8) ![]const JsDir {
-    var out: std.ArrayList(JsDir) = .empty;
-    try out.append(a, .{ .key = "", .dir = "" });
-    var todo: std.ArrayList(JsDir) = .empty;
-    try todo.append(a, .{ .key = "", .dir = try std.fs.path.join(a, &.{ ".boink", name }) });
+/// The copy of each package that the build of the app `name` staged (`.boink/<name>/_pkg/<package>/`,
+/// nested ones below it), in name order.
+pub fn packageDirs(a: Allocator, io: Io, app_dir: []const u8, name: []const u8) ![]const PackageDir {
+    var out: std.ArrayList(PackageDir) = .empty;
+    var todo: std.ArrayList(PackageDir) = .empty;
+    try todo.append(a, .{ .package = "", .dir = try std.fs.path.join(a, &.{ ".boink", name }) });
     while (todo.pop()) |parent| {
-        const pkg = try std.fs.path.join(a, &.{ parent.dir, "pkg" });
-        var dir = Io.Dir.cwd().openDir(io, try std.fs.path.join(a, &.{ app_dir, pkg }), .{ .iterate = true }) catch continue;
+        const packages = try std.fs.path.join(a, &.{ parent.dir, jsfilem.packages_dir });
+        var dir = Io.Dir.cwd().openDir(io, try std.fs.path.join(a, &.{ app_dir, packages }), .{ .iterate = true }) catch continue;
         defer dir.close(io);
         var it = dir.iterate();
         while (try it.next(io)) |e| {
             if (e.kind != .directory) continue;
-            const key = if (parent.key.len == 0) try a.dupe(u8, e.name) else try std.fmt.allocPrint(a, "{s}/{s}", .{ parent.key, e.name });
-            const d: JsDir = .{ .key = key, .dir = try std.fmt.allocPrint(a, "{s}/{s}", .{ pkg, e.name }) };
+            const package = if (parent.package.len == 0) try a.dupe(u8, e.name) else try std.fmt.allocPrint(a, "{s}/{s}", .{ parent.package, e.name });
+            const d: PackageDir = .{ .package = package, .dir = try std.fmt.allocPrint(a, "{s}/{s}", .{ packages, e.name }) };
             try out.append(a, d);
             try todo.append(a, d);
         }
     }
-    std.mem.sort(JsDir, out.items[1..], {}, struct {
-        fn lt(_: void, x: JsDir, y: JsDir) bool {
-            return std.mem.lessThan(u8, x.key, y.key);
+    std.mem.sort(PackageDir, out.items, {}, struct {
+        fn lt(_: void, x: PackageDir, y: PackageDir) bool {
+            return std.mem.lessThan(u8, x.package, y.package);
         }
     }.lt);
     return out.items;
@@ -196,7 +190,8 @@ pub const dev_css_dir = boink_dir ++ "/css";
 
 /// A stylesheet `Card.css` of a component that the app uses.
 const Sheet = struct {
-    place: jsfilem.Place,
+    /// jsfile.zig `markPath`.
+    path: []const u8,
     /// From the app directory.
     file: []const u8,
     text: []const u8,
@@ -207,41 +202,26 @@ const Sheet = struct {
 /// specificity. A component is in the app when its mark is in the wasm, or in an exported page (a
 /// component of static content only has nothing in the wasm).
 fn usedSheets(a: Allocator, io: Io, in: Input) ![]const Sheet {
-    var out: std.ArrayList(Sheet) = .empty;
-    const dirs = try jsDirs(a, io, in.app_dir, in.name);
-    const depths = try a.alloc(usize, dirs.len);
-    for (dirs, depths) |d, *n| n.* = if (d.key.len == 0) 0 else 1 + std.mem.count(u8, d.key, "/");
-    var depth = std.mem.max(usize, depths) + 1;
-    while (depth > 0) {
-        depth -= 1;
-        for (dirs, depths) |d, n| {
-            if (n != depth) continue;
-            var dir = Io.Dir.cwd().openDir(io, try std.fs.path.join(a, &.{ in.app_dir, d.dir }), .{ .iterate = true }) catch continue;
-            defer dir.close(io);
-            const first = out.items.len;
-            var it = dir.iterate();
-            while (try it.next(io)) |e| {
-                if (!std.mem.endsWith(u8, e.name, ".css")) continue;
-                const name = try a.dupe(u8, e.name[0 .. e.name.len - ".css".len]);
-                if (!usesMark(in, try jsfilem.cssMark(a, d.key, name))) continue;
-                const file = if (d.dir.len == 0) try a.dupe(u8, e.name) else try std.fmt.allocPrint(a, "{s}/{s}", .{ d.dir, e.name });
-                try out.append(a, .{ .place = .{ .key = d.key, .name = name }, .file = file, .text = try dir.readFileAlloc(io, e.name, a, .limited(16 << 20)) });
-            }
-            std.mem.sort(Sheet, out.items[first..], {}, struct {
-                fn lt(_: void, x: Sheet, y: Sheet) bool {
-                    return std.mem.lessThan(u8, x.file, y.file);
-                }
-            }.lt);
-        }
+    var texts: std.ArrayList([]const u8) = .empty;
+    try texts.append(a, in.wasm);
+    if (in.exported) |x| {
+        for (x.pages) |p| try texts.append(a, p.html.body);
+        if (x.lost) |r| try texts.append(a, r.body);
     }
+    var out: std.ArrayList(Sheet) = .empty;
+    for (try jsfilem.marked(a, .css, texts.items)) |path| {
+        const file = try jsfilem.fileOf(a, in.name, path, ".css");
+        const text = try readIn(a, io, in.app_dir, file) orelse continue;
+        try out.append(a, .{ .path = path, .file = file, .text = text });
+    }
+    std.mem.sort(Sheet, out.items, {}, struct {
+        fn lt(_: void, x: Sheet, y: Sheet) bool {
+            const depth = jsfilem.depthOf(x.path);
+            const other = jsfilem.depthOf(y.path);
+            return if (depth != other) depth > other else std.mem.lessThan(u8, x.path, y.path);
+        }
+    }.lt);
     return out.items;
-}
-
-fn usesMark(in: Input, mark: []const u8) bool {
-    if (std.mem.indexOf(u8, in.wasm, mark) != null) return true;
-    const x = in.exported orelse return false;
-    for (x.pages) |p| if (std.mem.indexOf(u8, p.html.body, mark) != null) return true;
-    return if (x.lost) |r| std.mem.indexOf(u8, r.body, mark) != null else false;
 }
 
 /// Put the component stylesheets into the site; their `<link>` tags.
@@ -249,7 +229,8 @@ fn placeSheets(m: *Maker, prefix: []const u8) ![]const u8 {
     const a = m.a;
     var links: std.ArrayList(u8) = .empty;
     for (try usedSheets(a, m.io, m.in)) |s| {
-        const name = if (m.in.dev) try std.fmt.allocPrint(a, "css/{s}.css", .{try jsfilem.devStem(a, s.place)}) else try hashed(a, try jsfilem.siteStem(a, s.place), s.text, "css");
+        const stem = try jsfilem.flatName(a, s.file, '-');
+        const name = if (m.in.dev) try std.fmt.allocPrint(a, "css/{s}.css", .{stem}) else try hashed(a, stem, s.text, "css");
         const path = try std.fmt.allocPrint(a, "{s}/{s}", .{ boink_dir, name });
         try m.put(path, s.text, s.file);
         try links.print(a, "<link rel=\"stylesheet\" href=\"{s}{s}\">\n", .{ prefix, path });
@@ -273,13 +254,12 @@ fn sheetsAt(t: []const u8) usize {
 /// The directory of `Made.npm` in the site of `boink dev`. Not the place of its URLs.
 pub const dev_npm_dir = "packages";
 
-/// A component of a `.js` file (jsfile.zig).
+/// A component of a `.js` file (jsfile.zig), the ports file, or an effect module (jsfx.zig).
 pub const Component = struct {
-    /// `Chart` for the file `Chart.js`.
+    /// The name in the site before the hash: `Chart` for the file `Chart.js`, `lib-ui-Chart` for
+    /// `lib/ui/Chart.js`. Of an effect module, its id: `maps/Maps`.
     name: []const u8,
-    /// The key path of its package (jsfile.zig `Place`); empty for the app.
-    key: []const u8 = "",
-    /// The path from the app directory: `Chart.js`, or `.boink/app/pkg/charts/Chart.js`.
+    /// The path from the app directory: `Chart.js`, or `.boink/app/_pkg/charts/Chart.js`.
     file: []const u8,
     /// The value of `data-js` on its elements.
     mark: []const u8,
@@ -319,7 +299,7 @@ fn effectModules(m: *Maker) !void {
     if (said.errors > 0 or said.modules.len == 0 or std.mem.indexOf(u8, m.in.wasm, effects_mark) == null) return;
     if (addonOf(m.in.platform, "effects") == null) try m.fail(said.modules[0].file, "JS PLATFORM", "The web platform of this app has no effects.js, which runs JS effects. Use a newer release of the platform.", .{});
     const effects = try m.a.alloc(Component, said.modules.len);
-    for (said.modules, effects) |x, *c| c.* = .{ .name = x.name, .key = x.key, .mark = "", .file = x.file, .text = x.text };
+    for (said.modules, effects) |x, *c| c.* = .{ .name = x.id, .mark = "", .file = x.file, .text = x.text };
     m.in.effects = effects;
 }
 
@@ -331,13 +311,21 @@ fn watchFiles(m: *Maker, modules: []const Component) !void {
     m.sources = all.sorted();
 }
 
+/// The name of the effect module `c` in the directory of the component files, without the hash and the
+/// extension: `fx/maps-Maps` in a site.
+fn fxStem(m: *Maker, c: Component) ![]const u8 {
+    const stem = try m.a.dupe(u8, c.name);
+    if (!m.in.dev) std.mem.replaceScalar(u8, stem, '/', '-');
+    return std.fmt.allocPrint(m.a, "{s}/{s}", .{ jsfilem.fxDir(m.in.dev), stem });
+}
+
 /// Run esbuild on `modules` (bundle.zig), all of them, so that a file that two of them import is
 /// in the site one time. The last `effects` modules go to `jsfile.fxDir`. Null after an error, which `m` has.
 fn bundled(m: *Maker, modules: []const Component, effects: usize, mode: bundlem.Mode) !?bundlem.Made {
     const names = try m.a.alloc([]const u8, modules.len - effects);
     for (modules[0..names.len], names) |c, *n| n.* = c.file;
     const fx = try m.a.alloc(bundlem.Fx, effects);
-    for (modules[names.len..], fx) |c, *e| e.* = .{ .place = .{ .key = c.key, .name = c.name }, .file = c.file };
+    for (modules[names.len..], fx) |c, *e| e.* = .{ .out = try fxStem(m, c), .file = c.file };
     const b = try bundlem.run(m.a, m.io, .{ .app_dir = m.in.app_dir, .name = m.in.name, .files = names, .fx = fx, .mode = mode, .npm = m.in.build_npm });
     try m.out.appendSlice(m.a, b.messages);
     m.errors += b.errors;
@@ -371,9 +359,8 @@ fn placeComponents(m: *Maker) !void {
     }
     if (!try needsBundle(a, modules)) {
         for (modules, 0..) |*c, k| {
-            const place: jsfilem.Place = .{ .key = c.key, .name = c.name };
-            const file = if (m.in.dev) try std.fmt.allocPrint(a, "{s}.js", .{try jsfilem.devStem(a, place)}) else try hashed(a, try jsfilem.siteStem(a, place), c.text, "js");
-            const name = if (k < app.len) file else try std.fmt.allocPrint(a, "{s}/{s}", .{ jsfilem.fxDir(m.in.dev), file });
+            const stem = if (k < app.len) c.name else try fxStem(m, c.*);
+            const name = if (m.in.dev) try std.fmt.allocPrint(a, "{s}.js", .{stem}) else try hashed(a, stem, c.text, "js");
             c.js = try componentUrl(m, name, c.text);
             try m.put(try std.fmt.allocPrint(a, "{s}/{s}", .{ dir, name }), c.text, "");
         }
@@ -634,7 +621,7 @@ pub fn make(a: Allocator, io: Io, all: Input) !Made {
     var addon_files: std.ArrayList(Addon) = .empty;
     for (in.platform.addons) |ad| try addon_files.append(a, .{ .name = ad.name, .text = if (in.dev) try std.fmt.allocPrint(a, "{s}.js", .{ad.name}) else try hashed(a, ad.name, ad.text, "js") });
 
-    if (in.components.len > 0 and addonOf(in.platform, "js") == null) try m.fail(try std.fmt.allocPrint(a, "{s}.js", .{in.components[0].name}), "JS PLATFORM", "The web platform of this app has no js.js, which starts the component. Use a newer release of the platform.", .{});
+    if (in.components.len > 0 and addonOf(in.platform, "js") == null) try m.fail(in.components[0].file, "JS PLATFORM", "The web platform of this app has no js.js, which starts the component. Use a newer release of the platform.", .{});
 
     // `www/`: the files copied as they are, the CSS links, the template.
     var template: ?[]const u8 = null;
@@ -1073,8 +1060,7 @@ fn fxOption(a: Allocator, o: *std.ArrayList(u8), in: Input, here: []const u8, re
     if (in.effects.len == 0) return;
     try o.appendSlice(a, "  fx: {\n");
     for (in.effects) |c| {
-        const id = try jsfilem.devStem(a, .{ .key = c.key, .name = c.name });
-        if (rel) try o.print(a, "    '{s}': new URL('{s}{s}', import.meta.url).href,\n", .{ id, here, c.js }) else try o.print(a, "    '{s}': '{s}{s}',\n", .{ id, here, c.js });
+        if (rel) try o.print(a, "    '{s}': new URL('{s}{s}', import.meta.url).href,\n", .{ c.name, here, c.js }) else try o.print(a, "    '{s}': '{s}{s}',\n", .{ c.name, here, c.js });
     }
     try o.appendSlice(a, "  },\n");
 }
@@ -1301,7 +1287,7 @@ pub fn makeSingle(a: Allocator, io: Io, all: Input) !Made {
     const modules = try appModules(a, in);
     if (try needsBundle(a, modules)) {
         bundle = try bundled(&m, modules, 0, .single);
-        for (modules) |c| try bodies.append(a, try std.fmt.allocPrint(a, "return " ++ bundlem.single_name ++ ".{s}();\n", .{try bundlem.singleId(a, c.file)}));
+        for (modules) |c| try bodies.append(a, try std.fmt.allocPrint(a, "return " ++ bundlem.single_name ++ ".{s}();\n", .{try jsfilem.flatName(a, c.file, '$')}));
     } else for (modules, 0..) |c, k| {
         var named: std.ArrayList([]const u8) = .empty;
         // The ports file has named exports too; a component has its default only.
@@ -2141,9 +2127,28 @@ test "site: js.js and the component files that the wasm uses, and the messages o
     try tmp.dir.writeFile(io, .{ .sub_path = "MyChart.js", .data = "const f = 1;\nexport { f as default };\n" });
     try has((try makeSingle(a, io, in)).messages, "`MyChart.js` cannot go into the one file: it has an export list", true);
 
+    // Two files of one name in directories.
+    try tmp.dir.createDirPath(io, "lib/ui");
+    try tmp.dir.createDirPath(io, "lib/misc");
+    for ([_][]const u8{ "lib/ui/Chart.js", "lib/misc/Chart.js", "lib/ui/Unused.js" }) |f| try tmp.dir.writeFile(io, .{ .sub_path = f, .data = try std.fmt.allocPrint(a, "export default () => '{s}';\n", .{f}) });
+    in.wasm = "boink:js/lib/ui/Chart.js boink:js/lib/misc/Chart.js";
+    const inlined = fileOf((try makeSingle(a, io, in)).files, "a.html");
+    for ([_][]const u8{ "ui", "misc" }) |d| try has(inlined, try std.fmt.allocPrint(a, "  'boink:js/lib/{s}/Chart.js': async () => {{\nconst boink_default = () => 'lib/{s}/Chart.js';\n", .{ d, d }), true);
+    in.web = .{ .base = "/s" };
+    const two = try make(a, io, in);
+    const both = fileOf(two.files, "_boink/boot.js");
+    for ([_][]const u8{ "ui", "misc" }) |d| try has(both, try std.fmt.allocPrint(a, "  'boink:js/lib/{s}/Chart.js': () => import('/s/_boink/lib-{s}-Chart.", .{ d, d }), true);
+    try has(try listOf(a, two.files), "_boink/lib-ui-Chart.", true);
+    try has(try listOf(a, two.files), "Unused", false);
+    in.dev = true;
+    try std.testing.expectEqualStrings("export default () => 'lib/ui/Chart.js';\n", fileOf((try make(a, io, in)).files, "_boink/js/lib-ui-Chart.js"));
+    in.dev = false;
+
     in.platform.addons = in.platform.addons[0..1];
     in.web = .{};
-    try has((try make(a, io, in)).messages, "The web platform of this app has no js.js", true);
+    const old = (try make(a, io, in)).messages;
+    try has(old, "The web platform of this app has no js.js", true);
+    try has(old, "lib/misc/Chart.js:1:1", true);
 }
 
 test "site: ports.js goes into the boot with `ports`; `warn` only in check and dev builds; a missing handler stops the site" {

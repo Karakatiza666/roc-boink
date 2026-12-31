@@ -139,7 +139,7 @@ fi
 
 # A new project of `boink new --platform=dvui`: `boink test` with no option takes the DVUI host.
 fresh=$work/fresh
-frel=$(python3 -I -c 'import os, sys; print(os.path.relpath(sys.argv[1], sys.argv[2]))' "$root" "$fresh")
+frel=$(python3 -I -c 'import os, sys; print(os.path.relpath(sys.argv[1], sys.argv[2]))' "$root" "$fresh/src")
 printf 'roc-boink-dvui-platform %s\nroc-boink-dvui %s\nroc-boink-core %s\n' "$frel/platforms/dvui/main.roc" "$frel/packages/dvui/main.roc" "$frel/packages/core/main.roc" >"$work/urls.txt"
 "$boink" new "$fresh" --platform=dvui --urls="$work/urls.txt" >"$work/new.out" 2>&1 || { cat "$work/new.out"; bad "boink new --platform=dvui"; }
 (cd "$fresh" && timeout 590 "$boink" test --roc="$roc") >"$work/default.out" 2>&1

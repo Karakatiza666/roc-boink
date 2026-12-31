@@ -9,8 +9,8 @@ An app has its own identity: an application id, a name and a version. You give t
 On Linux, build one archive for each processor type, and then package them:
 
 ```sh
-boink build --target=arm64glibc --output=app-arm64.a app.roc
-boink build --target=x64glibc --output=app-x64.a app.roc
+boink build --target=arm64glibc --output=app-arm64.a
+boink build --target=x64glibc --output=app-x64.a
 
 export APP_ID=com.example.notes APP_NAME="Field Notes" VERSION_CODE=1 VERSION_NAME=1.0
 export KEYSTORE=$HOME/keys/upload.jks KEY_ALIAS=upload
@@ -46,7 +46,7 @@ keytool -genkeypair -keystore upload.jks -alias upload -keyalg RSA -keysize 2048
 On a Mac, build the archive and then link it:
 
 ```sh
-boink build --target=arm64mac --output=app.a app.roc
+boink build --target=arm64mac --output=app.a
 sh <platform>/ios/ios.sh link device app.a Notes.app --bundle-id com.example.notes --name "Field Notes" --version 1.0 --build 1 --sign "Apple Distribution: ..."
 ```
 

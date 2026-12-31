@@ -5,8 +5,8 @@ description: "Run a Blitz desktop app with boink dev: markup changes apply with 
 `boink dev` opens your app in a window and watches its files. You see the result of each save without restarting the app by hand.
 
 ```sh
-boink dev app.roc
-boink dev app.roc -- notes.txt    # arguments for the app
+boink dev
+boink dev -- notes.txt    # arguments for the app
 ```
 
 boink reads the platform from the header of `app.roc`, so you do not have to name the host. The released platform includes dev mode, and you need no other tool.
@@ -44,10 +44,10 @@ When the model cannot be restored, the window shows the reason for a few seconds
 
 ## A host other than the default
 
-`boink dev --host=blitz app.roc` selects Blitz. An app whose header already names the Blitz platform needs no option.
+`boink dev --host=blitz` selects Blitz. An app whose header already names the Blitz platform needs no option.
 
 In a checkout of the repository, an app on `platforms/blitz/main.roc` uses a host that boink builds first. The host build needs Rust (`cargo`), and the first build takes a few minutes. If the host is already built, `--no-host-build` skips that step.
 
 ## Without a window
 
-`boink test app.roc` runs the `expect`s in your modules, then the specs of `specs/` on the spec driver of Blitz. It needs no display and no GPU. See [Testing](/docs/boink/testing).
+`boink test` runs the `expect`s in your modules, then the specs of `specs/` on the spec driver of Blitz. It needs no display and no GPU. See [Testing](/docs/boink/testing).

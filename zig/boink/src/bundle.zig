@@ -4,8 +4,9 @@
 //! esbuild is the only program that boink starts for JavaScript. It comes from the `node_modules/` of the
 //! app, or from `.boink/node_modules/` when `Build.roc` has the field `npm` (npm.zig). boink runs it with no shell, with fixed arguments and with an
 //! environment that has only `NODE_PATH`, and only when its real path is inside the app directory. The only text of the app in the
-//! arguments is the path of a component file: `Chart.js` of the app, or a file of a package copy in the app's
-//! `.boink/` (jsfile.zig `copyDir`), each after `./` and an output name of letters, digits, `_`, `-` and `/`.
+//! arguments is the path of a component file, whose parts have letters, digits and `_` only (jsfile.zig),
+//! after `./`, and an output name of letters, digits, `_`, `-` and `/`. A file of a package is in its copy in
+//! the app's `.boink/`.
 //!
 //! | Mode     | esbuild writes                                                                       |
 //! |----------|--------------------------------------------------------------------------------------|
@@ -30,7 +31,8 @@ pub const In = struct {
     app_dir: []const u8,
     /// The app's file name without `.roc`: the work files are in `.boink/<name>/`.
     name: []const u8,
-    /// The component files, from the app directory: `Chart.js`, `.boink/app/pkg/charts/Chart.js`.
+    /// The component files, from the app directory: `Chart.js`, `lib/ui/Chart.js`,
+    /// `.boink/app/_pkg/charts/Chart.js`.
     files: []const []const u8,
     /// The effect modules (jsfx.zig), which go to `jsfile.fxDir`. Not in the mode `single`.
     fx: []const Fx = &.{},
@@ -41,8 +43,8 @@ pub const In = struct {
 
 pub const File = struct { path: []const u8, data: []const u8 };
 
-/// The effect module at `place` of the bundle, made of `file`.
-pub const Fx = struct { place: jsfilem.Place, file: []const u8 };
+/// An effect module: its name in the bundle without the hash and the extension (`fx/Maps`), and its file.
+pub const Fx = struct { out: []const u8, file: []const u8 };
 
 /// What the page loads for one component file.
 pub const Entry = struct { js: []const u8, css: ?[]const u8 = null };
@@ -158,16 +160,12 @@ pub fn run(a: Allocator, io: Io, in: In) !Made {
         try argv.appendSlice(a, &.{ "--format=iife", "--global-name=" ++ single_name, "--minify", try cat(a, &.{ "--outfile=", out_dir, "/" ++ single_js }), try cat(a, &.{ "./", out_dir, "/" ++ entry }) });
     } else {
         try argv.appendSlice(a, &.{ "--format=esm", "--splitting", "--chunk-names=[name].[hash]", "--asset-names=[name].[hash]", try cat(a, &.{ "--outdir=", out_dir }) });
-        // `[dir]` is the directory of the output name (`out=in`): a package's file in `boink dev`,
-        // and of an effect module. `--outbase` keeps it when all entries are in one directory.
+        // `[dir]` is the directory of the output name (`out=in`), which only an effect module has.
+        // `--outbase` keeps it when all entries are in one directory.
         try argv.append(a, "--outbase=.");
         try argv.appendSlice(a, if (in.mode == .dev) &.{"--entry-names=[dir]/[name]"} else &.{ "--entry-names=[dir]/[name].[hash]", "--minify" });
-        for (in.files) |f| try argv.append(a, try cat(a, &.{ try entryStem(a, f, in.mode), "=./", f }));
-        const dev = in.mode == .dev;
-        for (in.fx) |f| {
-            const stem = if (dev) try jsfilem.devStem(a, f.place) else try jsfilem.siteStem(a, f.place);
-            try argv.append(a, try cat(a, &.{ jsfilem.fxDir(dev), "/", stem, "=./", f.file }));
-        }
+        for (in.files) |f| try argv.append(a, try cat(a, &.{ try jsfilem.flatName(a, f, '-'), "=./", f }));
+        for (in.fx) |f| try argv.append(a, try cat(a, &.{ f.out, "=./", f.file }));
     }
 
     var env: std.process.Environ.Map = .init(a);
@@ -198,27 +196,8 @@ pub fn run(a: Allocator, io: Io, in: In) !Made {
 /// The script of `single`: `boink_files.Chart()` runs `Chart.js` at its first call.
 fn singleEntry(a: Allocator, files: []const []const u8) ![]const u8 {
     var o: std.ArrayList(u8) = .empty;
-    for (files) |f| try o.appendSlice(a, try cat(a, &.{ "export const ", try singleId(a, f), " = () => import('../../../", f, "');\n" }));
+    for (files) |f| try o.appendSlice(a, try cat(a, &.{ "export const ", try jsfilem.flatName(a, f, '$'), " = () => import('../../../", f, "');\n" }));
     return o.items;
-}
-
-/// The place of the component file `file` (`In.files`).
-fn placeOf(a: Allocator, file: []const u8) !jsfilem.Place {
-    return try jsfilem.placeOf(a, file) orelse .{ .key = "", .name = std.fs.path.stem(file) };
-}
-
-/// The output name of the component file `file` without the extension: in `boink dev` its path below
-/// `_boink/js/`, else its name in the site before the hash (jsfile.zig).
-fn entryStem(a: Allocator, file: []const u8, mode: Mode) ![]const u8 {
-    const place = try placeOf(a, file);
-    return if (mode == .dev) jsfilem.devStem(a, place) else jsfilem.siteStem(a, place);
-}
-
-/// The name of the component file `file` in the script of `single`: `Chart`, `charts$Chart`.
-pub fn singleId(a: Allocator, file: []const u8) ![]const u8 {
-    const id = try a.dupe(u8, try jsfilem.siteStem(a, try placeOf(a, file)));
-    std.mem.replaceScalar(u8, id, '-', '$');
-    return id;
 }
 
 pub fn cat(a: Allocator, parts: []const []const u8) ![]const u8 {
@@ -460,27 +439,21 @@ pub const Said = struct {
             &.{ "`", path, "` is a module of Node.js, and a browser does not have it." }
         else if (try realPath(s.a, s.io, try std.fs.path.join(s.a, &.{ try packagesDir(s.a, s.app_dir, s.npm), name })) != null)
             &.{ "The package `", name, "` is installed, and it has no `", path, "` that a file can import." }
-        else if (try packageOfCopy(s.a, at.file)) |p|
+        else if (try jsfilem.packageOf(s.a, at.file)) |p|
             return s.failAt(at, "NPM DEP", try s.packageDep(p, std.fs.path.basename(at.file), name))
         else
             &.{ "The package `", name, "` is not installed. ", try s.remedy(name, false) };
         return s.failAt(at, "JS IMPORT", text);
     }
 
-    /// NPM DEP: the JS file `file` of the Boink package `p.key` imports the npm package `name`, which
+    /// NPM DEP: the JS file `file` of the Boink package `package` imports the npm package `name`, which
     /// the app did not install. The app installs the npm packages of its Boink packages.
-    fn packageDep(s: *Said, p: jsfilem.Place, file: []const u8, name: []const u8) ![]const []const u8 {
-        const said = try cat(s.a, &.{ "`", file, "` of the package `", p.key, "` imports `", name, "`. " });
+    fn packageDep(s: *Said, package: []const u8, file: []const u8, name: []const u8) ![]const []const u8 {
+        const said = try cat(s.a, &.{ "`", file, "` of the package `", package, "` imports `", name, "`. " });
         if (s.npm) return s.a.dupe([]const u8, &.{ said, "Add it to `npm` in Build.roc: `{ name: \"", name, "\", version: \"...\" }`." });
         return s.a.dupe([]const u8, &.{ said, "Install it in the app: ", try s.remedy(name, false) });
     }
 };
-
-/// The Boink package whose copy holds `file` (from the app directory); null for a file of the app.
-fn packageOfCopy(a: Allocator, file: []const u8) !?jsfilem.Place {
-    const p = try jsfilem.placeOf(a, file) orelse return null;
-    return if (p.key.len > 0) p else null;
-}
 
 /// A place in a file of the app; `col` counts from 1.
 const Place = struct { file: []const u8, line: u32 = 1, col: u32 = 1 };

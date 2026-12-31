@@ -21,8 +21,8 @@ Put the specs of your app in its `specs/` directory. `boink test` runs them afte
 ## Run them
 
 ```sh
-boink test app.roc
-boink test --spec='counter*' app.roc
+boink test
+boink test --spec='counter*'
 ```
 
 | Where | What runs the spec |

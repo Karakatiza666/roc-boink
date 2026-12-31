@@ -91,7 +91,7 @@ android_stage_check() {
 	grep -qF "core: \"$core_url\"," "$st/main.roc" || { echo "release-android: $st/main.roc does not name core by $core_url" >&2; bad=1; }
 	[ -s "$st/LICENSE" ] || { echo "release-android: no LICENSE in $st" >&2; bad=1; }
 	if [ "$3" = platform ]; then
-		for f in THIRD_PARTY_NOTICES.md NOTICES.md LICENSE-APACHE THIRD_PARTY_LICENSES.md UPSTREAM.md licenses/android-ndk/README.md licenses/android-ndk/bionic-crt-BSD-2-Clause.txt android/apk.sh android/engine/libboink_app.map android/settings.gradle.kts android/host/app/build.gradle.kts android/host/app/src/main/AndroidManifest.xml android/include/boink_engine.h android/wgpu/THIRD_PARTY_LICENSES.md template/app.roc; do
+		for f in THIRD_PARTY_NOTICES.md NOTICES.md LICENSE-APACHE THIRD_PARTY_LICENSES.md UPSTREAM.md licenses/android-ndk/README.md licenses/android-ndk/bionic-crt-BSD-2-Clause.txt android/apk.sh android/engine/libboink_app.map android/settings.gradle.kts android/host/app/build.gradle.kts android/host/app/src/main/AndroidManifest.xml android/include/boink_engine.h android/wgpu/THIRD_PARTY_LICENSES.md template/src/app.roc; do
 			[ -s "$st/$f" ] || { echo "release-android: no $f in $st" >&2; bad=1; }
 		done
 		# GPUREL2: each license text that wgpu-native's list names is in the list, in full.
@@ -299,7 +299,7 @@ android_self_test() {
 	python3 -I scripts/boink-new-check.py compare templates/new/android "$app" "$rel/urls.txt" || rc=1
 	for p in check "build" "build --target=arm64glibc --output=app-arm64.a" "build --target=x64glibc --output=app-x64.a"; do
 		# shellcheck disable=SC2086
-		if log=$(cd "$app" && "${renv[@]}" timeout 500 "$boink" $p --roc=roc app.roc 2>&1); then
+		if log=$(cd "$app" && "${renv[@]}" timeout 500 "$boink" $p --roc=roc src/app.roc 2>&1); then
 			echo "[release-android] self-test: boink $p of the new app on the URLs passed"
 		else
 			printf '%s\n' "$log" | tail -20 >&2
