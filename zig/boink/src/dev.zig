@@ -477,19 +477,24 @@ const Level2 = struct {
     env: *std.process.Environ.Map,
     has_dep: bool,
     roc: []const u8,
+    /// Whether the app had a template when the pick of its stage failed. A pick for the same is not tried
+    /// again, because each good build asks.
+    failed: ?bool = null,
 
     /// Each build (`boink build --dev-keep`, main.zig) picks the same stage. On the web this pick
     /// also downloads a URL platform, whose `dev/www/` the server serves (`findWww`).
-    fn of(l: Level2, a: std.mem.Allocator, io: Io, host: Host, app_path: []const u8, app_src: []const u8) !bool {
+    fn of(l: *Level2, a: std.mem.Allocator, io: Io, host: Host, app_path: []const u8, app_src: []const u8) !bool {
         const app_dir = std.fs.path.dirname(app_path) orelse ".";
         const template = hasBoink(io, app_dir) or hasBuildFile(io, app_dir) or hasRoutes(io, app_dir) or
             try importsm.reachesTemplate(a, io, app_path);
         if (l.has_dep) return false;
         if (host != .web) return template and keepm.appLiteral(app_src) != null;
+        if (l.failed == template) return false;
         switch (try stage.pick(a, io, l.env, l.roc, app_path, app_src, if (template) .dev else .check)) {
             .dep, .own => return template,
             .none => return false,
             .fail => |why| {
+                l.failed = template;
                 try say(io, "boink dev: {s}: level 1 only\n", .{why});
                 return false;
             },
@@ -1568,6 +1573,33 @@ test "stamp: another text of the same size with the old time of the file" {
     try std.testing.expectEqual(old.mtime, new.mtime);
     try std.testing.expect(!std.meta.eql(s0, stamp(io, app_dir, &.{})));
     try std.testing.expect(savedAt(new) > savedAt(old));
+}
+
+test "Level2.of: a pick that failed is not tried again after each build, but for the first template" {
+    const io = std.testing.io;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    const src = "app [main] { pf: platform \"../platforms/web/main.roc\" }\n";
+    try tmp.dir.createDirPath(io, "app");
+    try tmp.dir.createDirPath(io, "platforms/web");
+    try tmp.dir.writeFile(io, .{ .sub_path = "app/app.roc", .data = src });
+    const app = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/app/app.roc", .{tmp.sub_path});
+    var env: std.process.Environ.Map = .init(a);
+    var l: Level2 = .{ .env = &env, .has_dep = false, .roc = "roc" };
+    // With no template the app builds on the platform itself, which has no dev flavor.
+    try std.testing.expect(!try l.of(a, io, .web, app, src));
+    try std.testing.expectEqual(null, l.failed);
+    try tmp.dir.writeFile(io, .{ .sub_path = "app/Home.boink", .data = "<p></p>\n" });
+    try std.testing.expect(!try l.of(a, io, .web, app, src));
+    try std.testing.expectEqual(true, l.failed);
+    // A new pick would find this one.
+    try tmp.dir.writeFile(io, .{ .sub_path = "platforms/web/dev.roc", .data = "" });
+    try std.testing.expect(!try l.of(a, io, .web, app, src));
+    l.failed = null;
+    try std.testing.expect(try l.of(a, io, .web, app, src));
 }
 
 test "rootModule finds the module of the app's ops" {
