@@ -137,12 +137,22 @@ set = |w, map, boxes| Ok({
 	version: w.version + 1,
 	picture: map.picture({ look: Land.look }),
 	grid: w.grid.relayer("areas", boxes, |p| map.at(p).index()).renew(),
-	ground: ground_of(map).taking(w.ground),                     # the mesh, with the houses of the old one
+	wait: 12,                                                    # steps until `navmesh` is made again
 })
 
 # in `show`
 drawn = s.repaint_ground_in(w.version, w.boxes, 0, w.picture.data)   # writes once for each version
+
+# in a step, when `wait` ends
+ground = ground_of(w.map).taking(w.ground)                       # the triangles, with the houses of the old ones
 ```
+
+The triangles of `navmesh` are made for the whole map, so they come last. The longest frame after a moved area, for a map of 512 m with 43 areas in a browser on a laptop:
+
+| Build | Map, picture and grid | Triangles too |
+| --- | --- | --- |
+| `boink dev` | 60 to 70 ms | 560 to 900 ms |
+| `boink dev --opt=speed` | not measured alone | 85 to 100 ms |
 
 [tests/live/field](../../tests/live/field/Walk.roc) is a whole game with it.
 
