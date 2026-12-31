@@ -235,9 +235,10 @@ roc writes a missing name with the path: `../misc/Pad.pud does not exist.` [meas
 | Command | Change |
 |---|---|
 | `check`, `build`, `test`, `run`, `bundle` | None after staging. roc saw an edit of a nested module in its cache: `roc test` failed after the edit and passed after the edit was undone [measured, by hand] |
-| `dev`: watching | The build records the imported files and the paths that were not found. `watchOf` adds them to `code`, as it does for component files. A missing file that appears starts a build |
-| `dev`: reload | An edit in `lib/` is a new build that keeps the state (level 3), as for any component today. Markup without a build (level 2) stays for the root template only. The generated `keep` lines check on the mirrored copy [measured, by hand]. A reload in `boink dev` is not tested |
-| `dev`: root template | `ops = Home.ops` in `app.roc` must find `Home` through the imports of `app.roc` |
+| `dev`: watching | The build records in `.boink/<app>/watch-files` the imported files below the root, the files of their `import "file"` lines, the paths that were not found, and each file of a local package that it followed. `watchOf` watches them. A missing file that appears starts a build. After a failed build the lines of the last good one stay |
+| `dev`: reload | An edit in `lib/` is a new build that keeps the state (level 3), as for any component today. Markup without a build (level 2) stays for the root template only. An imported template below the root counts as a template for level 2 [measured on web, `tests/e2e/dev_lib.mjs`] |
+| `dev`: root template | `ops = Home.ops` in `app.roc` finds `Home` through the imports of `app.roc` |
+| `dev`: level 2 | On when a template is beside `app.roc` or an import reaches one. An app that gets its first template in a session has level 2 from the next good build |
 | `emit`, `explain` | Take `lib/misc/Badge.boink` and find the root upward. `emit --out` writes base names today, so two `Badge.boink` would overwrite each other: files in subdirectories keep their path |
 | `site`, static export | Component files by path (5.3). `static.zig` finds files by module name and must use the key |
 

@@ -2,7 +2,7 @@
 # The D1 and D2 gates of `boink dev` on the web host (docs/TEMPLATES_DESIGN.md 12.1):
 # tests/e2e/dev_web.mjs edits copies of examples/todomvc_l3 (L3) and examples/todomvc (a
 # template) while `boink dev` serves them, in headless Chromium.
-# Usage: dev-web.sh <roc> <port> (uses <port> to <port>+4). Run from the repo root after
+# Usage: dev-web.sh <roc> <port> (uses <port> to <port>+5). Run from the repo root after
 # zig build host boink plugin-host (BOINK: another boink; level 2 needs platforms/web/dev.roc). The copies are .tmp/dev-web-l3/ and .tmp/dev-web-boink/:
 # two levels deep, as examples/<app>/, so the relative paths of the app headers hold. The
 # terminal of each `boink dev` is .tmp/dev-web-l3.log and .tmp/dev-web-boink.log (not in the
@@ -14,7 +14,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 roc=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 port=$2
 cd "$root"
-scripts/free-port.sh --check "$port" 5 || exit 1
+scripts/free-port.sh --check "$port" 6 || exit 1
 export TMPDIR=$root/.tmp/tmp
 mkdir -p "$TMPDIR"
 boink=${BOINK:-zig-out/bin/boink}
@@ -66,6 +66,14 @@ grep -q '?? 2000' "$lz/Rows.boink" && grep -q '?? 1500' "$pl/Rows.boink" && ! gr
 
 pids=()
 trap 'kill "${pids[@]}" 2>/dev/null || true' EXIT
+# The web template of `boink new` as an app of this checkout: its root template is in src/lib/
+# (tests/e2e/dev_lib.mjs).
+lib=.tmp/dev-web-lib
+rm -rf "$lib/src/lib" "$lib/src/routes"
+mkdir -p "$lib"
+cp -r templates/new/web/. "$lib/"
+sed -i -e 's#{{roc-boink-web}}#../../../platforms/web/main.roc#' -e 's#{{roc-boink-core}}#../../../packages/core/main.roc#' -e 's#{{roc-boink-html}}#../../../packages/html/main.roc#' "$lib/src/app.roc"
+
 dev() { # dir port [app file in dir]: boink dev in the background, with a time limit; wait for its first build
   "$boink" dev --roc="$roc" --port="$2" --max-seconds=240 "$1/${3:-app.roc}" > "$1.log" 2>&1 &
   pids+=($!)
@@ -92,6 +100,36 @@ PW="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwrigh
 # The site of the routed copy: the base, the history fallback, www/ subdirectories (RT16d).
 PW="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" \
   timeout 120 node tests/e2e/dev_site.mjs "http://127.0.0.1:$((port + 2))" "$rt/src" || bad=1
+# Files imported by path: edits below src/lib/. The session starts here, so the tests before
+# take none of its time.
+dev "$lib" "$((port + 5))" src/app.roc
+PW="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" \
+  timeout 200 node tests/e2e/dev_lib.mjs "http://127.0.0.1:$((port + 5))/" "$lib/src" "$lib.log" || bad=1
+# An app that starts with no template stays at level 1 only until it has one: the L3 app gets the
+# app.roc and the Counter of the web template, then a markup edit of the Counter runs no build.
+kill "${pids[5]}" 2>/dev/null
+wait "${pids[5]}" 2>/dev/null
+late=.tmp/dev-web-late
+rm -rf "$late/src/lib"
+mkdir -p "$late/src/lib/components"
+sed 's#"\.\./\.\./#"../../../#g' examples/todomvc_l3/app.roc > "$late/src/app.roc"
+dev "$late" "$((port + 5))" src/app.roc
+line() { # pattern: wait for it in the terminal of the last session
+  for _ in $(seq 600); do
+    grep -q "$1" "$late.log" && return
+    sleep 0.1
+  done
+  return 1
+}
+cp "$lib/src/app.roc" "$late/src/app.roc.new"
+cp templates/new/web/src/lib/components/Counter.boink "$late/src/lib/components/"
+mv "$late/src/app.roc.new" "$late/src/app.roc"
+line 'build 2 ok' && sed -i 's#<b>{count}</b>#<b class="n">{count}</b>#' "$late/src/lib/components/Counter.boink"
+if line 'markup 1 with no build'; then
+  echo "PASS $late: level 2 from the first template on"
+else
+  echo "FAIL $late: no level 2 after the app got a template"; cat "$late.log"; bad=1
+fi
 # The terminal has each failed build's report too.
 for d in "$l3" "$tpl"; do
   if grep -q 'failed in .* ms; the page keeps the last good build' "$d.log"; then
