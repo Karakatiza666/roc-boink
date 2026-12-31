@@ -30,6 +30,18 @@ extension EnvironmentValues {
     }
 }
 
+private struct OverKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// The element is over the first child of an `overlay`.
+    var boinkOver: Bool {
+        get { self[OverKey.self] }
+        set { self[OverKey.self] = newValue }
+    }
+}
+
 // MARK: Style
 
 enum Style {
@@ -92,16 +104,23 @@ struct Filled: ViewModifier {
     }
 }
 
-/// SwiftUI gives a finger on the background to the element, so it does not reach what is under it in an `overlay`.
+/// A finger on the ground of an element over a picture stays there. A color or a `contentShape` with no gesture lets it through to a
+/// UIView under it, as the surface of a game.
+private struct Plate: UIViewRepresentable {
+    func makeUIView(context: Context) -> UIView { UIView() }
+    func updateUIView(_ view: UIView, context: Context) {}
+}
+
 private struct Ground: ViewModifier {
     let node: NodeModel
+    @Environment(\.boinkOver) private var over
     @Environment(\.boinkPalette) private var palette
     @Environment(\.colorScheme) private var scheme
 
     func body(content: Content) -> some View {
         if let color = Style.ink(node.prop("fill"), palette, dark: scheme == .dark) {
             content.background(color, in: RoundedRectangle(cornerRadius: CGFloat(node.number("radius") ?? 0)))
-                .contentShape(Rectangle())
+                .background { if over { Plate() } }
         } else {
             content
         }

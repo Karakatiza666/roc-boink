@@ -279,17 +279,17 @@ def game(out, fingers):
 def overlay(out, fingers):
     """Controls over the surface: which fingers the game gets, and the panel that lets the picture through."""
     # Points of the surface, because the probe finds no element without a mark: the panel, the text "free" and the gap between "a" and "b".
-    panel, free, gap = "screen 93% 45%", "screen 50% 90%", "screen 11% 90%"
-    steps = ["press setup", "finger 1 down screen 60 80", f"finger 2 down {panel}", f"finger 2 up {panel}", f"finger 3 down {free}", f"finger 3 up {free}", f"finger 3 down {gap}", f"finger 3 up {gap}", "finger 1 up screen 60 80",
+    panel, button, free, gap = "screen 93% 45%", "screen 50% 45%", "screen 50% 90%", "screen 11% 90%"
+    steps = ["press setup", "finger 1 down screen 60 80", f"finger 2 down {panel}", f"finger 2 up {panel}", f"finger 2 down {button}", f"finger 2 up {button}", f"finger 3 down {free}", f"finger 3 up {free}", f"finger 3 down {gap}", f"finger 3 up {gap}", "finger 1 up screen 60 80",
              f"finger 1 down {panel}", "finger 2 down screen 60 80", "finger 2 up screen 60 80", f"finger 1 up {panel}", "press show", "gate overlay"]
     app = App("game", steps, out, fingers)
-    text = app.step(14)
+    text = app.step(16)
     print("     " + text)
     check(not any(l.endswith(": not done") for l in app.lines), "each finger was made")
     got = [f.split()[1] for f in text.split("fingers ")[-1].split(" / ")]
     want = ["down", "down", "up", "down", "up", "up", "down", "up"]
-    check([g.rstrip(".") for g in got] == want, f"the game gets the fingers on the picture, on a text and in the gap of a row, not those on the panel: {got}")
-    g = app.game(14)
+    check([g.rstrip(".") for g in got] == want, f"the game gets the fingers on the picture, on a text and in the gap of a row, not those on the panel and the button: {got}")
+    g = app.game(16)
     picture, s = app.shot("overlay"), g["scale"]
     # The panel: 40 by 24 points, 8 from the right and from the top of the safe area. Its blue is half over the red picture.
     r, _, b = picture.at((g["x"] + g["w"] - 8 - 20) * s, (g["top"] + 8 + 12) * s)
