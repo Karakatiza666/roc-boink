@@ -2523,6 +2523,25 @@ test "a window that is away before the first target!: the app waits for it" {
     try std.testing.expectEqual([2]u32{ 6, 4 }, fake.size);
 }
 
+test "the numbers of handles follow the requests: a surface and a pipeline that are ready late" {
+    const s = try gpu.Service.start(gpa, .{ .wake = noWake, .host = "the test host", .backends = backend() });
+    defer s.stop();
+    (try open(s)) orelse return error.SkipZigTest;
+    const surface = try s.submit(133, 0, "board\tmark", "", 0);
+    const pipeline = try s.submit(121, 1, slow_kernel, "main\n64\n0 rw 4\n", 0);
+    var b = call(s, 123, 16, "1\tapp", "", 0);
+    defer b.deinit(gpa);
+    try expectStatus(200, &b);
+    s.surfaceReady("board", .none, 8, 4);
+    var x = s.wait(surface);
+    defer x.deinit(gpa);
+    try expectStatus(200, &x);
+    var p = s.wait(pipeline);
+    defer p.deinit(gpa);
+    try expectStatus(200, &p);
+    try std.testing.expectEqual([3]u64{ 1, 2, 3 }, [3]u64{ x.num, p.num, b.num });
+}
+
 // ------------------------------------------------------------------ passes, shapes and textures of a game
 
 const KEEP_COLOR = 1;

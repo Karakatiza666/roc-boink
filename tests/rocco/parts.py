@@ -26,9 +26,22 @@ def drop(text, name):
     return text[:begin] + text[text.index("\n\n", start) + 2:]
 
 
-# Without the pipelines of a part in the early request (`shapes_of`).
+# Without the block `match .?NAME { .. }` of Kit.roc whose branch `Ok(part)` starts with `body`.
+def unmatched(kit, name, body):
+    kit, count = re.subn(rf"\n(\t+)match \w+\.\?{name} \{{\n\t+Ok\(part\) => (?:\{{\n\t+)?{re.escape(body)}.*?\n\1\}}", "", kit, count=1, flags=re.S)
+    if count != 1:
+        sys.exit(f"rocco parts: NOT APPLIED: {name}: {body}")
+    return kit
+
+
+# Without a part in `made_rest!`.
+def unmade(kit, name):
+    return unmatched(kit, name, "(part.make!)")
+
+
+# Without a part in the early request for the pipelines (`shapes_of`).
 def unasked(kit, name):
-    return re.sub(rf"\n(\t+)match \w+\.\?{name} \{{\n\t+Ok\(part\) => \{{\n\t+\$all = .*?\n\1\}}", "", kit, count=1, flags=re.S)
+    return unmatched(kit, name, "$all = ")
 
 
 # Without a field of the spec.
@@ -47,12 +60,12 @@ def passes(files):
 
 
 def objects(files):
-    kit = swap(unfield(files["Kit.roc"], "objects"), "\t\t\t\t\t\tmade_objects!(spec, opened)?\n", "")
+    kit = unmade(unfield(files["Kit.roc"], "objects"), "objects")
     kit = swap(kit, "with_objects(spec, k.game.user, w1)", "w1")
     kit = swap(kit, "with_objects(spec, k.game.user, user)", "user")
     start = kit.index("	## The GPU objects of the game itself. Make")
     kit = kit[:start] + kit[kit.index("	## A frame that is about to be drawn", start):]
-    files["Kit.roc"] = drop(drop(kit, "made_objects!"), "with_objects").replace("import RoccoObjects\n", "")
+    files["Kit.roc"] = drop(kit, "with_objects").replace("import RoccoObjects\n", "")
 
 
 def net(files):
@@ -82,6 +95,7 @@ def troops(files):
     for name, text in (("Kit.roc", kit), ("Show.roc", show), ("Extra.roc", extra)):
         text = text.replace("{ grounds, crowds, panels", "{ grounds, panels")
         files[name] = re.sub(r"import troops\.\w+\n", "", text)
+    files["RoccoMade.roc"] = swap(files["RoccoMade.roc"], "crowds: [], ", "")
 
 
 def water(files):
@@ -89,8 +103,7 @@ def water(files):
     kit = re.sub(r"\n\t\tmatch fixed\.\?water \{.*?\n\t\t\}\n", "\n\t\t{ cells, zone, from, ground: soil }\n", kit, count=1, flags=re.S)
     start = kit.index("	## The water of `terrain`, for the field")
     kit = kit[:start] + kit[kit.index("	## The crowds of the package `troops`. Make", start):]
-    kit = swap(kit, "\tmade_water!(screen, config, spec)?\n", "")
-    kit = drop(drop(kit, "made_water!"), "make_water!")
+    kit = drop(unasked(unmade(kit, "water"), "water"), "make_water!")
     show = files["Show.roc"]
     start = show.index("	## The water on the ground, after `terrain`")
     show = show[:start] + show[show.index("	## Write a part of the paint of the ground again", start):]
@@ -134,7 +147,7 @@ def size_of(name, take_out):
     copied(os.path.join("packages", "rocco"), os.path.join(d, "rocco"), [('"../core/', '"../../../../packages/core/'), ('"../devmode/', '"../../../../packages/devmode/'), ('"../../.tmp/rocconstein/', '"../../../rocconstein/')])
     copied(os.path.join("tests", "rocco", "kit"), os.path.join(d, "kit"), [('"../../../packages/rocco/', '"../rocco/'), ('"../../../packages/', '"../../../../packages/'), ('"../../../platforms/', '"../../../../platforms/'), ('"../../../.tmp/rocconstein/', '"../../../rocconstein/')])
     if take_out:
-        files = {f: open(os.path.join(d, "rocco", f)).read() for f in ("Kit.roc", "Show.roc", "Extra.roc")}
+        files = {f: open(os.path.join(d, "rocco", f)).read() for f in ("Kit.roc", "Show.roc", "Extra.roc", "RoccoMade.roc")}
         take_out(files)
         for f, text in files.items():
             open(os.path.join(d, "rocco", f), "w").write(text)

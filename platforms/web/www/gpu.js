@@ -157,8 +157,8 @@ export function gpu(files, prefix, root, module, signal, addon) {
   }
 
   // A new handle `x` with owner text `o`; a task owner frees it at the end of the task's scope.
-  // A pipeline that compiles takes its number with `reserve` before the first wait, so the
-  // numbers follow the order of the calls and not that of the compiles: a tape needs that.
+  // A pipeline and a surface take their number with `reserve` before the first wait, so the
+  // numbers follow the order of the calls and not of what is ready first: a tape needs that.
   const reserve = () => next++;
   function add(x, o, task, id = reserve()) {
     h.set(id, x);
@@ -259,6 +259,7 @@ export function gpu(files, prefix, root, module, signal, addon) {
       if (t && !s.t) return [9, `"${name}" is a Storage surface`];
       return shown(s);
     }
+    const id = reserve();
     const find = () => root.querySelector(`canvas[data-gpu="${CSS.escape(name)}"]`);
     if (!(await until(() => find()?.clientWidth > 0 && find().clientHeight > 0, ac))) return [2];
     if (names.has(name)) return surface(d, name, ac, t);
@@ -292,7 +293,7 @@ export function gpu(files, prefix, root, module, signal, addon) {
     } catch {
       s.ro.observe(canvas);
     }
-    names.set(name, add(s, 'app'));
+    names.set(name, add(s, 'app', undefined, id));
     // A surface whose element goes is freed, with what it owns.
     watch ??= new MutationObserver(() => {
       for (const [, sid] of names) if (!h.get(sid).canvas.isConnected) free(sid);

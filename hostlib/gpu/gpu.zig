@@ -1330,7 +1330,7 @@ const Obj = union(enum) {
 /// `away`: the system took its window, and the element stays.
 const Known = struct { native: Native, w: u32, h: u32, id: ?u32 = null, away: bool = false };
 
-/// A wait for a host event: 128 for a name, 129 for another size of a surface, 130 for a window.
+/// A wait for a host event: 128 and 133 for a name (`id` the reserved number), 129 for another size of a surface, 130 for a window.
 const Waiter = struct { ticket: u64, kind: u32, name: []u8 = &.{}, id: u32 = 0, w: u32 = 0, h: u32 = 0 };
 
 /// A staging buffer that holds the `ReadBuffer` bytes of one submission.
@@ -1764,6 +1764,8 @@ const Make = struct {
     key: []u8,
     source: []const u8,
     what: union(enum) { render: table.Shape, compute: table.Layout },
+    /// The reserved number of the handle.
+    id: u32,
     /// The requests that wait for it (G only).
     users: u32 = 0,
     /// The helper wrote `result`.
@@ -4490,8 +4492,9 @@ const Gpu = struct {
         const m = try gpa.create(Make);
         errdefer gpa.destroy(m);
         try g.makes.ensureUnusedCapacity(gpa, 1);
+        const id = g.handles.reserve() catch return error.OutOfMemory;
         // The job of `source` ends before the helper does.
-        m.* = .{ .gpa = gpa, .device = g.device, .saved = g.saved, .arena = mine, .key = key, .source = key[key.len - source.len ..], .what = what, .users = 1 };
+        m.* = .{ .gpa = gpa, .device = g.device, .saved = g.saved, .arena = mine, .key = key, .source = key[key.len - source.len ..], .what = what, .id = id, .users = 1 };
         try g.pool.add(m);
         g.makes.appendAssumeCapacity(m);
         kept = true;
@@ -4537,14 +4540,14 @@ const Gpu = struct {
                     switch (m.result) {
                         inline .render, .compute => |p, tag| {
                             const render = tag == .render;
-                            const id = g.handles.addPipeline(if (render) .render_pipeline else .pipeline, m.key, if (render) .{ .render = p } else .{ .pipeline = p }) catch {
+                            g.handles.addPipeline(m.id, if (render) .render_pipeline else .pipeline, m.key, if (render) .{ .render = p } else .{ .pipeline = p }) catch {
                                 if (render) dropRender(g.s.gpa, p) else dropCompute(g.s.gpa, p);
                                 // The table took the key, also here.
                                 m.key = &.{};
                                 m.result = .{ .err = .{ .status = 8 } };
                                 return .{ .status = 8 };
                             };
-                            m.result = .{ .id = id };
+                            m.result = .{ .id = m.id };
                         },
                         .err => |a| return .{ .status = a.status, .text = g.s.gpa.dupe(u8, a.text) catch &.{} },
                         .id => {},
@@ -4842,8 +4845,8 @@ const Gpu = struct {
     }
 
     /// The surface of a name opened before, or a new one: a name is Storage or Target, not both.
-    fn shown(g: *Gpu, name: []const u8, k: *Known, target: bool) Answer {
-        const id = k.id orelse return g.makeSurface(name, k, target);
+    fn shown(g: *Gpu, name: []const u8, k: *Known, target: bool, reserved: ?u32) Answer {
+        const id = k.id orelse return g.makeSurface(name, k, target, reserved orelse g.handles.reserve() catch return .{ .status = 8 });
         const sf = g.handles.get(id, .surface).?.obj.surface;
         if (sf.target != target) return g.textAnswer(9, "\"{s}\" is a {s} surface", .{ name, if (sf.target) "Target" else "Storage" });
         return g.sizeText(id, sf);
@@ -4854,9 +4857,10 @@ const Gpu = struct {
     fn surface(g: *Gpu, j: *Job) ?Answer {
         const target = j.kind == 133;
         const name = if (target) table.field(j.text, 0) else j.text;
-        if (g.known.getPtr(name)) |k| if (!k.away or k.id != null) return g.shown(name, k, target);
+        if (g.known.getPtr(name)) |k| if (!k.away or k.id != null) return g.shown(name, k, target, null);
+        const id = g.handles.reserve() catch return .{ .status = 8 };
         const n = g.s.gpa.dupe(u8, name) catch return .{ .status = 8 };
-        g.waiters.append(g.s.gpa, .{ .ticket = j.ticket, .kind = j.kind, .name = n }) catch {
+        g.waiters.append(g.s.gpa, .{ .ticket = j.ticket, .kind = j.kind, .name = n, .id = id }) catch {
             g.s.gpa.free(n);
             return .{ .status = 8 };
         };
@@ -4873,7 +4877,7 @@ const Gpu = struct {
         return null;
     }
 
-    fn makeSurface(g: *Gpu, name: []const u8, k: *Known, target: bool) Answer {
+    fn makeSurface(g: *Gpu, name: []const u8, k: *Known, target: bool, id: u32) Answer {
         const sf = g.s.gpa.create(Surface) catch return .{ .status = 8 };
         const n = g.s.gpa.dupe(u8, name) catch {
             g.s.gpa.destroy(sf);
@@ -4895,7 +4899,7 @@ const Gpu = struct {
             g.s.gpa.destroy(sf);
             return err;
         }
-        const id = g.handles.add(.surface, .app, .{ .surface = sf }) catch {
+        g.handles.map.put(g.s.gpa, id, .{ .kind = .surface, .owner = .app, .obj = .{ .surface = sf } }) catch {
             g.dropSurfaceTextures(sf);
             if (sf.wsurf != null) lib.wgpuSurfaceRelease(sf.wsurf);
             g.s.gpa.free(n);
@@ -5161,7 +5165,7 @@ const Gpu = struct {
             if ((wt.kind != 128 and wt.kind != 133) or !std.mem.eql(u8, wt.name, name)) continue;
             _ = g.waiters.orderedRemove(i);
             g.s.gpa.free(wt.name);
-            const a = if (!g.opened or g.fail != null) (if (g.fail) |f| g.textAnswer(f.status, "{s}", .{f.text}) else Answer{ .status = 11 }) else g.shown(name, gop.value_ptr, wt.kind == 133);
+            const a = if (!g.opened or g.fail != null) (if (g.fail) |f| g.textAnswer(f.status, "{s}", .{f.text}) else Answer{ .status = 11 }) else g.shown(name, gop.value_ptr, wt.kind == 133, wt.id);
             g.s.answer(wt.ticket, a);
         }
     }

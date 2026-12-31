@@ -375,11 +375,17 @@ pub fn Table(comptime Obj: type) type {
         }
 
         pub fn add(t: *Self, kind: Kind, owner: Owner, obj: Obj) error{ OutOfMemory, TooMany }!u32 {
-            if (t.next == std.math.maxInt(u32)) return error.TooMany;
-            const id = t.next;
+            const id = try t.reserve();
             try t.map.put(t.gpa, id, .{ .kind = kind, .owner = owner, .obj = obj });
-            t.next += 1;
             return id;
+        }
+
+        /// The number of an object that is not there yet. A surface or a pipeline takes it when the
+        /// game asks, so the numbers do not depend on what is ready first: a tape needs that.
+        pub fn reserve(t: *Self) error{TooMany}!u32 {
+            if (t.next == std.math.maxInt(u32)) return error.TooMany;
+            defer t.next += 1;
+            return t.next;
         }
 
         /// The entry of `id` when it is of `kind`; null for a stale or wrong handle.
@@ -399,15 +405,13 @@ pub fn Table(comptime Obj: type) type {
             return t.cache.get(key);
         }
 
-        /// Add a pipeline (`kind` compute or render) under `key` (taken: owned by the table from
+        /// Add a pipeline (`kind` compute or render) with the reserved number `id` under `key` (taken: owned by the table from
         /// here, also on error).
-        pub fn addPipeline(t: *Self, kind: Kind, key: []u8, obj: Obj) error{ OutOfMemory, TooMany }!u32 {
+        pub fn addPipeline(t: *Self, id: u32, kind: Kind, key: []u8, obj: Obj) error{OutOfMemory}!void {
             errdefer t.gpa.free(key);
             try t.cache.ensureUnusedCapacity(t.gpa, 1);
-            const id = try t.add(kind, .app, obj);
-            t.map.getPtr(id).?.key = key;
+            try t.map.put(t.gpa, id, .{ .kind = kind, .owner = .app, .obj = obj, .key = key });
             t.cache.putAssumeCapacity(key, id);
-            return id;
         }
 
         /// Free one handle: false when it is stale. A surface frees what it owns first.
@@ -723,12 +727,14 @@ test "the pipeline cache keys on the layout and the source" {
     defer t.deinit();
     const src = "@compute @workgroup_size(64) fn a() {} @compute @workgroup_size(64) fn b() {}";
     const ka = try pipelineKey(gpa, src, "a\n64\n0 rw 4\n");
-    const pa = try t.addPipeline(.pipeline, ka, 1);
+    const pa = try t.reserve();
+    try t.addPipeline(pa, .pipeline, ka, 1);
     const kb = try pipelineKey(gpa, src, "b\n64\n0 rw 4\n");
     defer gpa.free(kb);
     try testing.expect(t.cached(kb) == null);
     const kb2 = try pipelineKey(gpa, src, "b\n64\n0 rw 4\n");
-    const pb = try t.addPipeline(.pipeline, kb2, 2);
+    const pb = try t.reserve();
+    try t.addPipeline(pb, .pipeline, kb2, 2);
     try testing.expect(pa != pb);
     const again = try pipelineKey(gpa, src, "a\n64\n0 rw 4\n");
     defer gpa.free(again);

@@ -287,12 +287,22 @@ fn service() -> Result<Dev, String> {
 
 impl Gpu {
     pub(crate) fn add(&mut self, obj: Obj, owner: Owner) -> u64 {
-        let id = self.next;
+        let id = self.reserve();
+        self.put(id, obj, owner)
+    }
+
+    /// The number of an object that is not there yet. A surface takes it when the game asks, so the
+    /// numbers do not depend on what is ready first: a tape needs that.
+    fn reserve(&mut self) -> u64 {
         self.next += 1;
+        self.next - 1
+    }
+
+    fn put(&mut self, id: u64, obj: Obj, owner: Owner) -> u64 {
         if let Owner::Surface(s) = owner {
             match self.h.get_mut(&s) {
                 Some((Obj::Surface(sf), _)) => sf.owned.push(id),
-                _ => return self.add(obj, Owner::App),
+                _ => return self.put(id, obj, Owner::App),
             }
         }
         if matches!(obj, Obj::Surface(_)) {
@@ -1488,6 +1498,7 @@ fn surface_texture(d: &wgpu::Device, q: &wgpu::Queue, w: u32, h: u32, old: Optio
 
 /// Kinds 128 and 133 (`target`): the surface of `name`; waits until its canvas is laid out.
 fn surface(name: &str, target: bool, io: &mut dyn TaskIo) -> Reply {
+    let mut number = None;
     loop {
         let r = on_main(|| {
             if let Some(r) = with(|g| g.names.get(name).copied().and_then(|id| match g.h.get(&id) {
@@ -1496,6 +1507,7 @@ fn surface(name: &str, target: bool, io: &mut dyn TaskIo) -> Reply {
             })) {
                 return Some(r);
             }
+            let id = *number.get_or_insert_with(|| with(Gpu::reserve));
             let (k, node) = find(name)?;
             let (w, h) = size_of(k, node, name)?;
             with(|g| {
@@ -1512,8 +1524,8 @@ fn surface(name: &str, target: bool, io: &mut dyn TaskIo) -> Reply {
                 };
                 g.version += 1;
                 let s = Surf { name: name.to_string(), win: k, node, tex, w, h, version: g.version, seen: None, owned: Vec::new(), target, resize: Vec::new(), frames: Vec::new() };
-                let r = surface_reply(g.next, &s);
-                let id = g.add(Obj::Surface(Box::new(s)), Owner::App);
+                let r = surface_reply(id, &s);
+                g.put(id, Obj::Surface(Box::new(s)), Owner::App);
                 g.names.insert(name.to_string(), id);
                 if let Some(v) = crate::ui::win(k) {
                     use blitz_traits::shell::ShellProvider;

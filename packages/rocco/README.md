@@ -91,7 +91,7 @@ objects: Kit.objects({
 }),
 ```
 
-`start` gives the world `Marks.no_handles` and `Canvas.no_handles`, which draw nothing. `Kit` calls `make!` in the load, and gives the objects to each new world (`Kit.play`, `Kit.reload`). So `show` draws with the handles and asks nothing. An error is in `Failed` with the name of the part. `RoccoObjects` has `marks!`, `canvas!`, `streams!`, `gizmo!`, `particles!`, `upload!` for a buffer, and `make!` for any other `Gfx.Kit`.
+`start` gives the world `Marks.no_handles` and `Canvas.no_handles`, which draw nothing. `Kit` calls `make!` in the load, and gives the objects to each new world (`Kit.play`, `Kit.reload`). So `show` draws with the handles and asks nothing. An error is in `Failed` with the name of the part. `Kit` asks for the pipelines of its own parts before the canvas is there, but for those of `make!` only when `make!` runs. So give `make!` few kits with a new pipeline. `RoccoObjects` has `marks!`, `canvas!`, `streams!`, `gizmo!`, `particles!`, `upload!` for a buffer, and `make!` for any other `Gfx.Kit`.
 
 Particles move in `passes`, once in each frame. A step tells what happened with a cue, so a frame with three steps has the smoke of all three, and a step that a rollback runs again makes no second puff:
 

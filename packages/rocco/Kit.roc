@@ -346,7 +346,7 @@ Kit(w, a, ev, c) := {
 			Err(_) => Kit.ground(conf)
 		}
 		match fixed.?water {
-			Ok(part) => { cells, zone, from, ground: { ..soil, shapes: |config, of| (soil.shapes)(config, of).concat((part.shapes)(config)) }, water: part }
+			Ok(part) => { cells, zone, from, ground: soil, water: part }
 			Err(_) => { cells, zone, from, ground: soil }
 		}
 	}
@@ -1136,8 +1136,8 @@ open_stage! = |io, spec| {
 	Ok((screen, config, Stage.parts(config, surface.id, made)))
 }
 
-# The render pipelines of the picture, the book and the parts that the spec has. The pipelines of `objects`,
-# and of a `water` that is not in `made_land`, are missing here. Their own `make!` asks for them.
+# The render pipelines of the picture, the book and the parts that the spec has. The pipelines of `objects`
+# are missing here, because its `make!` asks for them.
 shapes_of : Kit.Spec(w, a, ev, c), Stage.Config, Gfx.Kit -> List(Gfx.Shape)
 shapes_of = |spec, config, stage| {
 	var $all = stage.shapes.concat([Draw.shape(config, Blend(0)), Draw.shape(config, Over)])
@@ -1158,6 +1158,12 @@ shapes_of = |spec, config, stage| {
 			match s.?ground {
 				Ok(part) => {
 					$all = $all.concat((part.shapes)(config, part.conf))
+				}
+				Err(MissingField) => {}
+			}
+			match s.?water {
+				Ok(part) => {
+					$all = $all.concat((part.shapes)(config))
 				}
 				Err(MissingField) => {}
 			}
@@ -1242,8 +1248,7 @@ picture! = |io, spec, opened| {
 							Err(MissingField) => Ok({})
 						}
 					OfRest => {
-						made_objects!(spec, opened)?
-						made_ground!(screen, config, parts, spec)
+						made_rest!(opened, spec)
 					}
 					OfBook => {
 						sprites = book!(own, screen, config, parts, spec, spec.?text_of ?? |text| text)?
@@ -1269,20 +1274,35 @@ picture! = |io, spec, opened| {
 		Err(MissingField) => {}
 	}
 	RoccoAssets.join!(io, branches_of, rest_key)?
-	made_water!(screen, config, spec)?
 	RoccoAssets.join!(io, branches_of, book_key)
+}
+
+# The objects of the game, the ground and the water. The water needs the ground.
+made_rest! : (RoccoGpu.Screen(Kit(w, a, ev, c)), Stage.Config, Stage.Parts), Kit.Spec(w, a, ev, c) => Try({}, Str)
+made_rest! = |(screen, config, parts), spec| {
+	match spec.?objects {
+		Ok(part) => (part.make!)(screen, config, parts)?
+		Err(MissingField) => {}
+	}
+	match spec.?stream {
+		Ok(s) => {
+			match s.?ground {
+				Ok(part) => (part.make!)(screen, config, parts, part.conf)?
+				Err(MissingField) => {}
+			}
+			match s.?water {
+				Ok(part) => (part.make!)(screen, config)?
+				Err(MissingField) => {}
+			}
+		}
+		Err(MissingField) => {}
+	}
+	Ok({})
 }
 
 # The room for the records of a frame, in bytes. A frame with `max_steps` steps writes the most.
 record_room : U64
 record_room = 16384
-
-made_objects! : Kit.Spec(w, a, ev, c), (RoccoGpu.Screen(Kit(w, a, ev, c)), Stage.Config, Stage.Parts) => Try({}, Str)
-made_objects! = |spec, (screen, config, parts)|
-	match spec.?objects {
-		Ok(part) => (part.make!)(screen, config, parts)
-		Err(MissingField) => Ok({})
-	}
 
 with_objects : Kit.Spec(w, a, ev, c), w, w -> w
 with_objects = |spec, old, new|
@@ -1420,18 +1440,6 @@ make_troops! = |screen, config, conf| {
 	Ok({})
 }
 
-# The pipeline of the water, for a game that has it.
-made_water! : RoccoGpu.Screen(Kit(w, a, ev, c)), Stage.Config, Kit.Spec(w, a, ev, c) => Try({}, Str)
-made_water! = |screen, config, spec|
-	match spec.?stream {
-		Ok(s) =>
-			match s.?water {
-				Ok(part) => (part.make!)(screen, config)
-				Err(MissingField) => Ok({})
-			}
-		Err(MissingField) => Ok({})
-	}
-
 make_water! : RoccoGpu.Screen(Kit(w, a, ev, c)), Stage.Config => Try({}, Str)
 make_water! = |screen, config| {
 	io = screen.device.host()
@@ -1439,18 +1447,6 @@ make_water! = |screen, config| {
 	io.write!(|k| { ..k, extra: k.extra.edit(|p| { ..p, grounds: p.grounds.map(|ground| Water.install(ground, made)) }) })
 	Ok({})
 }
-
-# The buffers of the ground, for a game that has one.
-made_ground! : RoccoGpu.Screen(Kit(w, a, ev, c)), Stage.Config, Stage.Parts, Kit.Spec(w, a, ev, c) => Try({}, Str)
-made_ground! = |screen, config, parts, spec|
-	match spec.?stream {
-		Ok(s) =>
-			match s.?ground {
-				Ok(part) => (part.make!)(screen, config, parts, part.conf)
-				Err(MissingField) => Ok({})
-			}
-		Err(MissingField) => Ok({})
-	}
 
 make_ground! : RoccoGpu.Screen(Kit(w, a, ev, c)), Stage.Config, Stage.Parts, Terrain.Config => Try({}, Str)
 make_ground! = |screen, config, parts, conf| {
