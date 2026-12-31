@@ -27,6 +27,7 @@ favicon.svg
 guide.html
 guide/index.html
 index.html
+licenses/boink.md
 login.html
 login/index.html
 posts.html

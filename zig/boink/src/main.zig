@@ -77,6 +77,7 @@ const macosgpum = @import("macosgpu.zig");
 const grantsm = @import("grants.zig");
 const macappm = @import("macapp.zig");
 const dvuigpum = @import("dvuigpu.zig");
+const noticesm = @import("notices.zig");
 const jsstripm = @import("jsstrip.zig");
 const helpm = @import("help.zig");
 const spectestm = @import("spectest.zig");
@@ -1671,7 +1672,7 @@ fn testApp(ctx: *Ctx, args: []const [:0]const u8, opts: spectestm.Options, serve
         if (expects != 0 and expects != 2) return expects;
         if (!opts.run_specs) return expects;
         // The builds of the specs are child processes, which stage the same app.
-        try releaseStageLocks(ctx.io);
+        try stageUnlock(ctx.io);
     }
     const specs = try spectestm.run(ctx.a, ctx.io, ctx.env, .{ .roc = rocOfArgs(ctx, args), .app = appOf(args), .server = server }, opts);
     return if (specs != 0) specs else expects;
@@ -1720,7 +1721,7 @@ fn testProject(ctx: *Ctx, build_path: []const u8, parsed: spectestm.Parsed) !u8 
         var app_ctx: Ctx = .{ .a = ctx.a, .io = ctx.io, .env = ctx.env, .target = ctx.target, .project = &built };
         const code = try testApp(&app_ctx, args.items, app_opts, server);
         flushErr(&app_ctx);
-        try releaseStageLocks(ctx.io);
+        try stageUnlock(ctx.io);
         worst = worseExit(worst, code);
     }
     if (opts.spec_glob) |g| if (opts.run_specs and !matched) {
@@ -1843,11 +1844,11 @@ fn rocCmdBuild(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     if (std.mem.eql(u8, sub, "check")) return checkServer(ctx, args, try rocCmdRun(ctx, sub, args));
     if (!std.mem.eql(u8, sub, "build")) return rocCmdRun(ctx, sub, args);
     const plan = try sitePlan(ctx, args) orelse {
-        if (try dvuiGpu(ctx, args)) |code| return checkProgramGrants(ctx, args, code);
+        if (try dvuiGpu(ctx, args)) |code| return shipNotices(ctx, args, try checkProgramGrants(ctx, args, code));
         const code = try rocCmdRun(ctx, sub, args);
         // 2 is a build with warnings, and here there is none: the program of an earlier build stays.
         if (ctx.static_html.len > 0 and !ctx.made and code == 2) return 1;
-        return macosGpu(ctx, args, try checkProgramGrants(ctx, args, code));
+        return shipNotices(ctx, args, try macosGpu(ctx, args, try checkProgramGrants(ctx, args, code)));
     };
     ctx.site = &plan;
     defer ctx.site = null;
@@ -1911,7 +1912,7 @@ fn projectCmd(ctx: *Ctx, sub: []const u8, build_path: []const u8, args: []const 
         try app_args.append(ctx.a, try std.fmt.allocPrintSentinel(ctx.a, "{s}", .{try std.fs.path.join(ctx.a, &.{ dir, app.path })}, 0));
         const code = try rocCmdBuild(&app_ctx, sub, app_args.items);
         flushErr(&app_ctx);
-        try releaseStageLocks(ctx.io);
+        try stageUnlock(ctx.io);
         if (code != 0 and code != 2) return code;
         worst = @max(worst, code);
     }
@@ -2022,7 +2023,7 @@ pub fn loadProject(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, 
     const plan = try projectPlan(&ctx, roc, build_path);
     flushErr(&ctx);
     // The builds of the apps are child processes.
-    try releaseStageLocks(io);
+    try stageUnlock(io);
     return plan;
 }
 
@@ -2074,7 +2075,7 @@ fn serverCommand(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8, rest: [
     try argv.appendSlice(ctx.a, try appserverm.buildOptions(ctx.a, pass));
     try argv.appendSlice(ctx.a, rest);
     // The child stages an app of the same directory.
-    try releaseStageLocks(ctx.io);
+    try stageUnlock(ctx.io);
     return spawnInherit(ctx, argv.items);
 }
 
@@ -2095,7 +2096,7 @@ fn dvuiGpu(ctx: *Ctx, args: []const [:0]const u8) !?u8 {
         try ctx.err.print(ctx.a, "boink: {s} uses core GpuDevice, but there is no {s} in the platform bundle\n", .{ app, m });
         flushErr(ctx);
     }
-    if (r.placed) |p| try Io.File.stdout().writeStreamingAll(ctx.io, try std.fmt.allocPrint(ctx.a, "boink: {s} uses core GpuDevice: wgpu-native and {s} are beside it; ship them with it\n", .{ p, dvuigpum.notices }));
+    if (r.placed) |p| try Io.File.stdout().writeStreamingAll(ctx.io, try std.fmt.allocPrint(ctx.a, "boink: {s} uses core GpuDevice: wgpu-native is beside it, and licenses/{s}; ship them with it\n", .{ p, dvuigpum.notices }));
     return r.code;
 }
 
@@ -2112,7 +2113,7 @@ const DvuiBuilds = struct {
         try argv.appendSlice(ctx.a, &.{ try std.process.executablePathAlloc(ctx.io, ctx.a), "build", "--replace-dep", d.old, d.new });
         for (b.args) |x| try argv.append(ctx.a, x);
         // The child stages the same app: the lock of the plain build above would block it.
-        try releaseStageLocks(ctx.io);
+        try stageUnlock(ctx.io);
         return spawnInherit(ctx, argv.items);
     }
 };
@@ -2135,7 +2136,30 @@ fn macosGpu(ctx: *Ctx, args: []const [:0]const u8, code: u8) !u8 {
         flushErr(ctx);
         return if (src.bundle) 1 else code;
     }
-    try Io.File.stdout().writeStreamingAll(ctx.io, try std.fmt.allocPrint(ctx.a, "boink: {s} uses core GpuDevice: libboink_gpu.dylib, libwgpu_native.dylib and {s} are beside it; ship them with it\n", .{ exe, macosgpum.notices }));
+    try Io.File.stdout().writeStreamingAll(ctx.io, try std.fmt.allocPrint(ctx.a, "boink: {s} uses core GpuDevice: libboink_gpu.dylib and libwgpu_native.dylib are beside it, and licenses/{s}; ship them with it\n", .{ exe, macosgpum.notices }));
+    return code;
+}
+
+/// After `boink build` (`code`: roc's exit): a Blitz, DVUI or macOS program gets the licenses of the
+/// code in it beside it (notices.zig).
+fn shipNotices(ctx: *Ctx, args: []const [:0]const u8, code: u8) !u8 {
+    if (code != 0 and code != 2) return code;
+    const app = appOf(args);
+    const src = Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20)) catch return code;
+    const which = schemam.forApp(src);
+    if (which != &schemam.macos and which != &schemam.blitz and which != &schemam.dvui) return code;
+    var spec = stagem.platformString(src) orelse return code;
+    // The platform of the build, when `--replace-dep` names another one.
+    for (args, 0..) |x, k| if (std.mem.eql(u8, x, "--replace-dep") and k + 2 < args.len and std.mem.eql(u8, args[k + 1], spec)) {
+        spec = args[k + 2];
+    };
+    var exe = outputArg(args) orelse std.fs.path.stem(app);
+    if (std.mem.endsWith(u8, exe, "/")) exe = try std.fs.path.join(ctx.a, &.{ exe, std.fs.path.stem(app) });
+    // The programs of `boink dev` are in .boink, and go to no one.
+    if (!try noticesm.ship(ctx.a, ctx.io, ctx.env, app, spec, exe) and std.mem.indexOf(u8, exe, ".boink/") == null) {
+        try ctx.err.print(ctx.a, "boink: the platform of {s} has no NOTICES.md, so the program has no licenses/boink.md with the licenses of the code in it. The platform of a release has the file: build with it before you give the program to others\n", .{app});
+        flushErr(ctx);
+    }
     return code;
 }
 
@@ -2355,7 +2379,9 @@ fn writeSite(ctx: *Ctx, plan: SitePlan, code: u8) !u8 {
         try ctx.err.appendSlice(ctx.a, one.messages);
         if (one.errors > 0) return 1;
         const file = try std.fs.path.join(ctx.a, &.{ plan.app_dir, ctx.web.path });
-        try writeOutput(ctx, plan.app_dir, std.fs.path.dirname(ctx.web.path) orelse "", name, &.{.{ .path = std.fs.path.basename(ctx.web.path), .data = one.files[0].data }});
+        const files = try ctx.a.dupe(sitem.File, one.files);
+        files[0].path = std.fs.path.basename(ctx.web.path);
+        try writeOutput(ctx, plan.app_dir, std.fs.path.dirname(ctx.web.path) orelse "", name, files);
         flushErr(ctx);
         try Io.File.stdout().writeStreamingAll(ctx.io, try sitem.singleSummary(ctx.a, file, one.files[0].data.len));
         return code;
@@ -3456,9 +3482,9 @@ fn transformClaimed(ctx: *Ctx, dir: []const u8, app_dir: []const u8, c: Claimed,
     return made;
 }
 
-/// The stage locks this process holds, by path (a lock file of the process stays open
-/// until it ends, or until `releaseStageLocks`). An flock of a second open file conflicts with
-/// the first even in one process, so a second stage of one app waits for no one here.
+/// The stage locks this process holds, by path. A lock file of the process stays open
+/// until it ends or runs another boink (`stageUnlock`). An flock of a second open file conflicts with the first even in one
+/// process, so a second stage of one app waits for no one here.
 var stage_locks: std.StringHashMapUnmanaged(Io.File) = .empty;
 var stage_locks_mutex: std.Io.Mutex = .init;
 
@@ -3471,13 +3497,13 @@ fn stageLock(io: Io, path: []const u8) !void {
     try stage_locks.put(std.heap.page_allocator, abs, file);
 }
 
-/// Close the lock files of `stageLock`: the stages of this process are done, and a child
-/// `boink build` of the same app (the specs of `boink test`) takes them.
-fn releaseStageLocks(io: Io) !void {
+/// Releases every stage lock of this process, so that a boink that it runs and waits for can
+/// stage the same app.
+fn stageUnlock(io: Io) !void {
     try stage_locks_mutex.lock(io);
     defer stage_locks_mutex.unlock(io);
-    var it = stage_locks.valueIterator();
-    while (it.next()) |file| file.close(io);
+    var files = stage_locks.valueIterator();
+    while (files.next()) |file| file.close(io);
     stage_locks.clearRetainingCapacity();
 }
 
@@ -4461,6 +4487,24 @@ fn unstage(ctx: *Ctx, st: *const Stage, line: []const u8) ![]const u8 {
     return l;
 }
 
+test "stageLock: another boink can stage the app after stageUnlock" {
+    const io = std.testing.io;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try std.fmt.allocPrint(arena.allocator(), ".zig-cache/tmp/{s}/app.lock", .{tmp.sub_path});
+    // A lock of a second open file, as another process has it.
+    const other: Io.Dir.CreateFileOptions = .{ .lock = .exclusive, .lock_nonblocking = true, .truncate = false };
+    try stageLock(io, path);
+    try stageLock(io, path);
+    try std.testing.expectError(error.WouldBlock, Io.Dir.cwd().createFile(io, path, other));
+    try stageUnlock(io);
+    (try Io.Dir.cwd().createFile(io, path, other)).close(io);
+    try stageLock(io, path);
+    try std.testing.expectError(error.WouldBlock, Io.Dir.cwd().createFile(io, path, other));
+}
+
 test "PU6: the names that roc says another file cannot reach (SCRIPT_MODULE_DESIGN 4.6)" {
     const Row = struct { line: []const u8, module: []const u8, name: []const u8 };
     const rows = [_]Row{
@@ -5077,6 +5121,7 @@ test {
     _ = @import("macosgpu.zig");
     _ = grantsm;
     _ = @import("dvuigpu.zig");
+    _ = noticesm;
     _ = @import("dvuidev.zig");
     _ = @import("known.zig");
     _ = @import("migrate.zig");

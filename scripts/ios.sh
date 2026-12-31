@@ -32,12 +32,14 @@ if [ -f "$SELF/app/Info.plist" ]; then
 	BOINK=${BOINK:-boink}
 	PLIST=$KIT/app/Info.plist
 	ASSETS=$KIT/app/Assets.xcassets
+	NOTICES=$KIT/app/licenses/boink.md
 else
 	cd "$SELF/.."
 	WORK=.tmp/ios
 	BOINK=${BOINK:-zig-out/bin/boink}
 	PLIST=platforms/ios/host/Live/Info.plist
 	ASSETS=platforms/ios/host/Assets.xcassets
+	NOTICES=platforms/ios/NOTICES.md
 	mkdir -p "$WORK"
 fi
 BUNDLE=boink.ios.replay
@@ -255,6 +257,8 @@ link() {
 	"$BOINK" ios-retag "$which" "$tmp/app.a"
 	# The host has `main` (@main): force_load takes all of it; the engine and the parser give what the app and the host use.
 	xcrun --sdk "$SDK" swiftc -target "$TARGET" -Xlinker -force_load -Xlinker "$host" "$tmp/app.a" "$engine" "$anim" -Xlinker -dead_strip -o "$out/$name"
+	mkdir "$out/licenses"
+	cp "$NOTICES" "$out/licenses/boink.md"
 	assets=$tmp/Assets.xcassets
 	app_assets "$assets" "$icon" "$launch_image"
 	xcrun actool "$assets" --compile "$out" --platform "$SDK" --minimum-deployment-target "${IOS_MIN:-17.0}" \

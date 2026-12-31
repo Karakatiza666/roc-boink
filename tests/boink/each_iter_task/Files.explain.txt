@@ -1,0 +1,16 @@
+Files.boink:13:1  public  init!  known: app template
+Files.boink:17:1  function  rows  files reads all (`rows` uses `files` whole at Files.boink:17:19); s reads active
+Files.boink:28:2  hole  {#each} outer reads: files, session.active  reads files session.active
+Files.boink:28:2  keys  {#each rows(files, session) as file (file.path)}  reads files session.active (iterated: the items are read-only)
+Files.boink:29:20  hole  class:active  reads files session.active
+Files.boink:29:54  handler  click, item  writes nothing
+Files.boink:29:92  hole  text  reads files session.active
+Files.boink:31:2  hole  {#each} outer reads: users  reads users
+Files.boink:31:2  keys  {#each users as { id, name } (id)}  reads users
+Files.boink:32:29  handler  click, item  writes nothing
+Files.boink:32:62  hole  text  reads users.name
+Files.boink:34:2  keys  {#each rows(files, session) as file (file.path)}  reads files session.active (iterated: the items are read-only)
+Files.boink:34:67  hole  class:active  reads files session.active
+Files.boink:34:84  hole  text  reads files session.active
+Files.boink:35:2  keys  {#each session.opened as path (path)}  reads session.opened
+Files.boink:35:43  hole  text  reads session.opened

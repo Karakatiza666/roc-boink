@@ -184,6 +184,8 @@ async function open(at, ...inits) {
     // turn gives `commands`, and `told` has the command numbers of the `CommandInvalid` reports.
     let commands = list();
     let turns = 0;
+    let runOn = 1;
+    let size = [];
     const told = [];
     const memory = new WebAssembly.Memory({ initial: 256 });
     let top = 1024;
@@ -194,7 +196,7 @@ async function open(at, ...inits) {
         top = (at + n + 7) & ~7;
         return at;
       },
-      // p 0: the spec (no surface). p 1: no update ran.
+      // p 0: the spec (the surface `board`). p 1: no update ran.
       frame: (v) => {
         if (v === 0) return 8;
         if (v === 1) return 0;
@@ -203,7 +205,8 @@ async function open(at, ...inits) {
         for (let i = 1; i < w.length && w[i] >>> 16; i += w[i] >>> 16) if ((w[i] & 0xffff) === 0x8001) told.push(w[i + 1]);
         const to = x.js_alloc(commands.length);
         new Uint8Array(memory.buffer, to, commands.length).set(commands);
-        new Uint32Array(memory.buffer, 16, 5).set([to, commands.length, 1, 0, 0]);
+        size = [...new Uint32Array(memory.buffer, new Uint32Array(memory.buffer, v, 1)[0], 12).slice(10)];
+        new Uint32Array(memory.buffer, 16, 5).set([to, commands.length, runOn, 0, 0]);
         turns++;
         return 16;
       },
@@ -211,6 +214,9 @@ async function open(at, ...inits) {
     const after = async (n) => {
       for (const end = turns + n; turns < end; ) await new Promise((r) => requestAnimationFrame(r));
     };
+    const name = text('board');
+    new Uint8Array(memory.buffer, 64, name.length).set(name);
+    new Uint32Array(memory.buffer, 8, 2).set([64, name.length]);
     const kept = await made(123, 16, '1\tapp');
     const [before, scopes] = [stats().bind_groups_made, window.probe.scopes];
     await call(0, x, (f) => f(), () => {});
@@ -221,6 +227,20 @@ async function open(at, ...inits) {
     await ask(127, kept);
     await after(10);
     out.stale = [...new Set(told)];
+
+    // The loop goes idle and stops. A new size of its canvas gives one turn, with that size.
+    commands = list();
+    runOn = 0;
+    const frames = async (n) => {
+      for (let i = 0; i < n; i++) await new Promise((r) => requestAnimationFrame(r));
+    };
+    await frames(10);
+    const idle = turns;
+    await frames(10);
+    out.idle = turns - idle;
+    document.querySelector('canvas').style.width = '96px';
+    await frames(10);
+    out.sized = [turns - idle, ...size.map((n) => Math.round(n / devicePixelRatio))];
     return out;
   });
   const is = (got, want) => Object.entries(want).every(([k, v]) => got[k] === v);
@@ -235,6 +255,7 @@ async function open(at, ...inits) {
   check(r.adapters.join() === '', `an app with no game asks for any adapter (${JSON.stringify(r.adapters)})`);
   check(r.loop.made === 1 && r.loop.scopes === 0 && r.loop.told === 0, `the frame lists of a release build have no error scope (${JSON.stringify(r.loop)})`);
   check(r.stale.join() === '0', `a kept dispatch record goes with a free: the check refuses command 0 (${r.stale})`);
+  check(r.idle === 0 && r.sized.join() === '1,96,64', `a new size of the canvas gives an idle loop one turn (${r.idle} before; turns and size ${r.sized})`);
   check(errors.length === 0, `no page error (${errors.join('; ')})`);
   await browser.close();
 }

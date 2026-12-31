@@ -15,7 +15,9 @@ const tt = std.testing;
 const LIB = @embedFile("lib");
 const opts = @import("opts");
 
-/// The entry points of the Roc app the library calls.
+/// The entry points of the Roc app the library calls. `roc_service`, `roc_fork_join` and `roc_kernel`
+/// are referenced only by the hooks that `roc_services` gives to hostlib/jobs. An app without services
+/// does not call `roc_services`, so its link drops these references.
 const ROC_ENTRIES = [_][]const u8{ "roc_frame", "roc_frame_spec", "roc_init", "roc_view", "roc_render", "roc_inspect", "roc_job", "roc_service", "roc_fork_join", "roc_kernel", "roc_keep_save", "roc_keep_load", "roc_drop_hole", "roc_drop_diff", "roc_drop_keys", "roc_drop_model", "roc_drop_str" };
 /// The host callbacks (Swift, T14).
 const HOST_CALLBACKS = [_][]const u8{ "boink_host_fatal", "boink_host_log", "boink_host_now", "boink_host_http_start", "boink_host_http_cancel", "boink_host_work_wake", "boink_host_storage_write", "boink_host_save", "boink_host_pointer", "boink_host_frame_now", "boink_host_clipboard", "boink_host_desktop", "boink_host_folder", "boink_host_region", "boink_host_media" };

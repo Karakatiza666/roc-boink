@@ -10,6 +10,7 @@
 //! bytes' pointer and length) makes a new texture; the old one goes when no frame uses it.
 //! Main thread only (init and tasks run there; the walk too).
 const std = @import("std");
+const picture = @import("picture.zig");
 
 const gpa = std.heap.c_allocator;
 
@@ -25,6 +26,7 @@ fn oom() noreturn {
 /// Add (or replace) asset `name` with a copy of `bytes`.
 pub fn put(name: []const u8, bytes: []const u8) void {
     const copy = gpa.dupe(u8, bytes) catch oom();
+    picture.turnBmp(copy);
     const gop = table.getOrPut(gpa, name) catch oom();
     if (gop.found_existing) {
         gpa.free(gop.value_ptr.bytes);

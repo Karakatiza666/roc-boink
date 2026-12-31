@@ -299,7 +299,7 @@ pub const MediaDue = struct { node: u32, key: SubKey, feature: []const u8, data:
 /// `lazyRange`, `lazyPin` and `lazyFind`. `start` and `end` (clamped to `len`) are the places
 /// the engine mounts; `pin` the pinned place (`NONE`: none); `range` the subscription of the
 /// range handler (`NONE`: none).
-pub const LazyRec = struct { gen: u32, block: u64, slot: u32, len: u32, start: u32, end: u32, pin: u32, range: u32, initial: u32, overscan: u32, stripe: u32 };
+pub const LazyRec = struct { gen: u32, block: u64, slot: u32, len: u32, start: u32, end: u32, pin: u32, range: u32, initial: u32, overscan: u32, stripe: u32, first: u32 };
 /// The key of a subscription: its block handle (64 bits) and its index in the block.
 pub const SubKey = struct { block: u64, index: u32 };
 const TitleRec = struct { key: SubKey, text: []u8, alive: bool = true };
@@ -680,6 +680,7 @@ pub const Tree = struct {
             .initial = r.initial,
             .overscan = r.overscan,
             .stripe = r.stripe,
+            .first = r.first,
         }) catch oom();
         t.dirty = true;
     }

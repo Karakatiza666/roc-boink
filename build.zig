@@ -1089,6 +1089,8 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
         .{ .name = "stopwatch", .module = "Stopwatch" },
         // MS-SI1: status items with a host stop at the end (two with one key).
         .{ .name = "status_item", .module = "Status", .dir = "tests/macos/status_item", .code = 3 },
+        // A handler and a refresh of the frame loop wake a task in `io.when!`.
+        .{ .name = "frame-when", .module = "Game", .dir = "tests/macos/frame_when" },
         // An L3 app with no `.boink` (MP1: the misplaced item action's report line).
         .{ .name = "misplaced", .module = "", .dir = "tests/macos/misplaced" },
         .{ .name = "do_quiet", .module = "DoQuiet", .dir = "tests/macos/do_quiet" },
@@ -3055,6 +3057,12 @@ fn addDvui(b: *std.Build, roc: []const u8) DvuiOptions {
         if (engine_last != engine_step) t.step.dependOn(engine_last);
         engine_last = &t.step;
     }
+    // The headers of pictures from outside an app.
+    const picture_unit = b.addRunArtifact(b.addTest(.{ .name = "dvui-picture", .root_module = b.createModule(.{
+        .root_source_file = b.path("platforms/dvui/host/picture.zig"),
+        .target = b.graph.host,
+    }) }));
+    engine_step.dependOn(&picture_unit.step);
     const host_obj = b.addObject(.{ .name = "dvui-host", .root_module = b.createModule(.{
         .root_source_file = b.path("platforms/dvui/host/main.zig"),
         .target = target,
@@ -3305,6 +3313,9 @@ fn dvuiPlainWindowHost(b: *std.Build, target: std.Build.ResolvedTarget) ?DvuiGpu
         // u32 vertex indices in every desktop host: with u16, DVUI panics on a run of text of
         // more than 16383 glyphs (a long value in a single-line entry).
         .@"vertex-index" = .u32,
+        // The default. It makes this a dependency of its own: dvuiGpuHost gives the `dvui_sdl3`
+        // module of the other one the GPU backend.
+        .@"log-error-trace" = false,
     }) orelse return null;
     const lib = b.addLibrary(.{ .linkage = .static, .name = "host-window-plain", .root_module = b.createModule(.{
         .root_source_file = b.path("platforms/dvui/host/main_dvui.zig"),
@@ -3354,6 +3365,7 @@ fn addDvuiGpuWindow(b: *std.Build, roc: []const u8, with_dvui: bool, target: std
         .{ "canvas", "tests/dvui/apps/gpu_canvas.roc", false },
         .{ "plain-canvas", "tests/dvui/apps/gpu_canvas.roc", true },
         .{ "loop", "tests/dvui/apps/gpu_loop.roc", false },
+        .{ "odd-images", "tests/dvui/apps/odd_images.roc", false },
     }) |a| {
         const host_lib = if (a[2]) plain.lib else g.lib;
         const host_sdl = if (a[2]) plain.sdl else g.sdl;
@@ -3377,7 +3389,8 @@ fn addDvuiGpuWindow(b: *std.Build, roc: []const u8, with_dvui: bool, target: std
         }
         cc.addArgs(&.{ "-lm", "-ldl", "-lpthread" });
     }
-    for ([_][]const u8{ "run.sh", "counter.txt", "windows.txt", "canvas.txt", "loop.txt", "loop.png", "plain.txt", "fail.txt", "pngdiff.py", "counter.png", "counter-2.png", "windows.png", "canvas.png", "canvas-2.png" }) |f| run.addFileInput(b.path(b.fmt("tests/dvui/gpu/{s}", .{f})));
+    for ([_][]const u8{ "run.sh", "counter.txt", "windows.txt", "canvas.txt", "loop.txt", "loop.png", "plain.txt", "fail.txt", "pngdiff.py", "counter.png", "counter-2.png", "windows.png", "canvas.png", "canvas-2.png", "canvas-3.png" }) |f| run.addFileInput(b.path(b.fmt("tests/dvui/gpu/{s}", .{f})));
+    run.addFileInput(b.path("tests/dvui/window/odd-images.sh"));
     run.addFileInput(b.path("tests/gpu/x11.sh"));
     if (b.graph.environ_map.get("VK_ICD_FILENAMES") == null and b.graph.environ_map.get("VK_DRIVER_FILES") == null) {
         if (swiftshaderIcd(b)) |icd| run.setEnvironmentVariable("VK_ICD_FILENAMES", icd);
@@ -3445,6 +3458,8 @@ fn addDvuiRelease(b: *std.Build, with_dvui: bool, target: std.Build.ResolvedTarg
         .@"tiny-file-dialogs" = false,
         .accesskit = @as(enum { static, off }, if (accessKitOn(b, target)) .static else .off),
         .@"vertex-index" = .u32,
+        // The default. A dependency of its own, as in dvuiPlainWindowHost.
+        .@"log-error-trace" = false,
     }) orelse return;
     const window = b.addLibrary(.{ .linkage = .static, .name = "host-window", .root_module = b.createModule(.{
         .root_source_file = b.path("platforms/dvui/host/main_dvui.zig"),
@@ -4345,14 +4360,47 @@ fn addDvuiWindow(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.Bu
         run.stdio = .inherit;
         walk_step.dependOn(&run.step);
 
+        // A step settles with no frame after it: a lazy list with inputs in its rows, and
+        // the focus of a field that is out of the view of its scroll.
+        var last_app = l.build;
+        for ([_][]const u8{ "lazy_inputs", "off_view" }) |name| {
+            const a = link.app(b, roc, "offscreen", .{ .name = name, .src = b.fmt("tests/dvui/apps/{s}.roc", .{name}) }, host_lib, sdl, ft_lib, ak_lib, last_app);
+            const step_run = b.addSystemCommand(&.{ "env", "SDL_VIDEO_DRIVER=offscreen", "BOINK_LOG=0", "BOINK_CHECK=1", "timeout", "60" });
+            step_run.addFileArg(a.exe);
+            step_run.addArg("--input");
+            step_run.addFileArg(b.path(b.fmt("tests/dvui/apps/{s}.txt", .{name})));
+            step_run.has_side_effects = true;
+            step_run.stdio = .inherit;
+            walk_step.dependOn(&step_run.step);
+            last_app = a.build;
+        }
+
         // A run with no check renders no whole view after an `every` tick.
-        const ticks = link.app(b, roc, "offscreen", .{ .name = "every_law", .src = "tests/dvui/apps/every_law.roc", .warns = true }, host_lib, sdl, ft_lib, ak_lib, l.build);
+        const ticks = link.app(b, roc, "offscreen", .{ .name = "every_law", .src = "tests/dvui/apps/every_law.roc", .warns = true }, host_lib, sdl, ft_lib, ak_lib, last_app);
         const no_law = b.addSystemCommand(&.{ "sh", "tests/dvui/window/every-law.sh" });
         no_law.addFileArg(ticks.exe);
         no_law.addFileInput(b.path("tests/dvui/window/every-law.sh"));
         no_law.has_side_effects = true;
         no_law.stdio = .inherit;
         walk_step.dependOn(&no_law.step);
+
+        // A store that a handler starts just before the exit is in the file.
+        const quitstore = link.app(b, roc, "offscreen", .{ .name = "quitstore", .src = "tests/dvui/apps/quitstore.roc" }, host_lib, sdl, ft_lib, ak_lib, ticks.build);
+        const kept = b.addSystemCommand(&.{ "sh", "tests/dvui/window/quitstore.sh" });
+        kept.addFileArg(quitstore.exe);
+        kept.addFileInput(b.path("tests/dvui/window/quitstore.sh"));
+        kept.has_side_effects = true;
+        kept.stdio = .inherit;
+        walk_step.dependOn(&kept.step);
+
+        // Pictures with odd headers do not stop the app.
+        const odd_app = link.app(b, roc, "offscreen", .{ .name = "odd_images", .src = "tests/dvui/apps/odd_images.roc" }, host_lib, sdl, ft_lib, ak_lib, quitstore.build);
+        const odd = b.addSystemCommand(&.{ "sh", "tests/dvui/window/odd-images.sh" });
+        odd.addFileArg(odd_app.exe);
+        odd.addFileInput(b.path("tests/dvui/window/odd-images.sh"));
+        odd.has_side_effects = true;
+        odd.stdio = .inherit;
+        walk_step.dependOn(&odd.step);
     }
 
     // dvui-test-window: tests/dvui/window/run.sh with the linked apps.

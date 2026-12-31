@@ -780,7 +780,7 @@ pub inline fn rocAlloc(length: usize, alignment: usize) usize {
     ROC_BYTES += length;
     ROC_ALLOCS += 1;
     framestats.note(length);
-    return ofRoc(hostAlloc(length, alignment));
+    return ofRoc(hostAlloc(length, alignment), alignment);
 }
 export fn roc_alloc(length: usize, alignment: usize) callconv(.c) ?*anyopaque {
     return @ptrFromInt(rocAlloc(length, alignment));
@@ -795,7 +795,7 @@ pub inline fn rocRealloc(ptr: usize, new_length: usize, alignment: usize) usize 
     ROC_BYTES += new_length;
     ROC_ALLOCS += 1;
     framestats.note(new_length);
-    return ofRoc(hostRealloc(ptr, new_length, alignment));
+    return ofRoc(hostRealloc(ptr, new_length, alignment), alignment);
 }
 export fn roc_realloc(ptr: ?*anyopaque, new_length: usize, alignment: usize) callconv(.c) ?*anyopaque {
     return @ptrFromInt(rocRealloc(@intFromPtr(ptr), new_length, alignment));
@@ -829,15 +829,25 @@ pub inline fn spanIsSealed(span: usize) bool {
     return capacity != 0 and capacity % 16 == 0 and rdUsize(span + 8) == capacity ^ SPAN_MAGIC;
 }
 
-/// Mark the block of data pointer `p` as Roc's (`block_header`; 0 stays 0).
-inline fn ofRoc(p: usize) usize {
-    if (HDR and p != 0) wrUsize(p - HEADER_SIZE + 4, 1);
+/// Mark the block of data pointer `p` as Roc's, with the alignment that Roc asked for
+/// (`block_header`; 0 stays 0).
+inline fn ofRoc(p: usize, alignment: usize) usize {
+    if (HDR and p != 0) wrUsize(p - HEADER_SIZE + 4, alignment);
     return p;
 }
 
 /// True when Roc made the live block at `span`, false for a block of the host.
 pub inline fn spanIsRoc(span: usize) bool {
-    return rdUsize(span + 4) == 1;
+    return rdUsize(span + 4) != 0;
+}
+
+/// True when the data of the block of Roc at `span` can start at `p`: after the refcount word,
+/// or after an element count too when the elements are refcounted, on the alignment of the data.
+/// In an alignment of 4 both places are possible, and the block does not tell which one it is.
+pub inline fn isDataStart(span: usize, p: usize) bool {
+    const alignment = rdUsize(span + 4);
+    const at = p -% span -% HEADER_SIZE;
+    return at == @max(4, alignment) or at == @max(8, alignment);
 }
 
 /// The block for any pointer `roc_dealloc` receives, or 0 when none is sealed.

@@ -12,6 +12,7 @@ The features of Boink beyond the first app, one section each: shared state, task
 - [Effects: `<boink:effect>`](#effects-boinkeffect)
 - [JS effects](#js-effects)
 - [GPU compute and workers](#gpu-compute-and-workers)
+- [The licenses of an app](#the-licenses-of-an-app)
 - [Games with rocconstein](#games-with-rocconstein)
 - [HTTP](#http)
 - [Loads and the cache](#loads-and-the-cache)
@@ -601,13 +602,13 @@ A job that crashes, or that overflows its stack, answers `Lost` and loses only t
 | Host | What the app ships | Where it comes from |
 |---|---|---|
 | Web | Nothing for the GPU. WebGPU is in the browser | Not needed |
-| macOS | `libboink_gpu.dylib`, `libwgpu_native.dylib` and `wgpu-native.md`, beside the program or in the app's `Frameworks` folder | `boink build` puts them beside an app that calls `GpuDevice.open!`. `boink bundle` does it for [a bundle](#a-macos-app-bundle) |
+| macOS | `libboink_gpu.dylib` and `libwgpu_native.dylib`, beside the program or in the app's `Frameworks` folder, and `licenses/wgpu-native.md` | `boink build` puts them beside an app that calls `GpuDevice.open!`. `boink bundle` does it for [a bundle](#a-macos-app-bundle) |
 | Android | `libwgpu_native.so` for each ABI, and `assets/licenses/wgpu-native.md` in the APK | `apk.sh`, for an app that calls `GpuDevice.open!`. An app with no GPU call has neither file |
-| Blitz | Nothing extra. The GPU code is in the Blitz host, and the Blitz release has its license files | The Blitz release |
-| DVUI | For a window app that calls `GpuDevice.open!`: wgpu-native (`libwgpu_native.so`, `wgpu_native.dll` or `libwgpu_native.dylib`) and `wgpu-native.md`, beside the program. A `--headless` tool that uses `GpuDevice` also needs `libboink_gpu`. An app that does not call `GpuDevice.open!` needs none of these files | `boink build` and `boink dev` put them beside the program. From a checkout, `zig build -Ddvui -Dgpu dvui-release` fills `zig-out/dvui-release/window-gpu/`, and `zig build -Dgpu dvui-gpu` builds `libboink_gpu` for a headless tool |
 | iOS | Nothing. It has no GPU path | Not needed |
+| Blitz | Nothing extra. The GPU code is in the Blitz host, and `licenses/boink.md` has its licenses | `boink build` |
+| DVUI | For a window app that calls `GpuDevice.open!`: wgpu-native (`libwgpu_native.so`, `wgpu_native.dll` or `libwgpu_native.dylib`) beside the program, and `licenses/wgpu-native.md`. A `--headless` tool that uses `GpuDevice` also needs `libboink_gpu`. An app that does not call `GpuDevice.open!` needs none of these files | `boink build` and `boink dev` put them beside the program. From a checkout, `zig build -Ddvui -Dgpu dvui-release` fills `zig-out/dvui-release/window-gpu/`, and `zig build -Dgpu dvui-gpu` builds `libboink_gpu` for a headless tool |
 
-`wgpu-native.md` holds the license texts of the Rust crates of wgpu-native in full, in one file.
+`wgpu-native.md` holds the license texts of the Rust crates of wgpu-native in full, in one file. The other files of the folder are in [The licenses of an app](#the-licenses-of-an-app).
 
 ### GPU in a DVUI window
 
@@ -620,9 +621,9 @@ A window app that calls `GpuDevice.open!` draws its widgets through wgpu-native,
 | `libwgpu_native.so` | Linux x86_64 and arm64 |
 | `wgpu_native.dll` | Windows x64 |
 | `libwgpu_native.dylib` | macOS (Apple silicon) |
-| `wgpu-native.md` | all targets: the license texts of wgpu-native and its Rust crates |
+| `licenses/wgpu-native.md` | all targets: the license texts of wgpu-native and its Rust crates |
 
-Ship the library and `wgpu-native.md` with the program. Plain `roc build` does not add them, and it does not choose the GPU host: the window app then answers each GPU call with `Unsupported` and the text `core GpuDevice: this program has no GPU host (boink build gives it to an app that uses GpuDevice)`. The window still opens.
+Ship the library and the folder `licenses/` with the program. Plain `roc build` does not add them, and it does not choose the GPU host: the window app then answers each GPU call with `Unsupported` and the text `core GpuDevice: this program has no GPU host (boink build gives it to an app that uses GpuDevice)`. The window still opens.
 
 When the machine has no adapter, the app does not open. It writes one line to standard error and exits with code 1. Linux needs a Vulkan driver, Windows a Direct3D 12 or Vulkan driver, and macOS Metal:
 
@@ -650,6 +651,36 @@ Software adapters (lavapipe, SwiftShader, WARP) are not used for an app that a p
 | `examples/blitz/mandelbrot` | The same app in a native window on Blitz, with the same tasks (`examples/mandelbrot/explorer`) |
 
 Both name released bundles in their headers. The package `mandelbrot` (the orbit, the kernels and the render) works by path from a checkout. It imports `core` (a released bundle too) and no platform. Its numbers beyond `F64` are the released packages [bigfloat](https://github.com/Karakatiza666/roc-bigfloat) and [floatexp](https://github.com/Karakatiza666/roc-floatexp).
+
+## The licenses of an app
+
+An app has code of Boink and of other projects in it, such as Zig and Joy. Their licenses ask you to give their texts to each person who gets a copy of the app. Each build puts the texts into a folder `licenses/`:
+
+| Platform | Where the folder is |
+|---|---|
+| Web | `dist/licenses/`. With `Web.single`, beside the HTML file |
+| Blitz, DVUI, macOS | Beside the program. `boink bundle` puts it into `Contents/Resources` of the `.app` |
+| Android | `assets/licenses/` in the APK |
+| iOS | `licenses/` in the app |
+
+| File | When | What it covers |
+|---|---|---|
+| `boink.md` | Always | Boink, and all that the platform links into each app. For Blitz and DVUI also the crates and libraries of the window |
+| `wgpu-native.md` | The app has wgpu-native | wgpu-native and its crates |
+
+What you do with the folder:
+
+- **Web:** upload `licenses/` with the site. No page loads it, so it adds nothing to the download of a page. You can link `licenses/boink.md` from an about page.
+- **Desktop:** put `licenses/` into the archive or the installer with the program.
+- **Phones and `boink bundle`:** nothing, because the folder is in the app.
+
+Add the licenses of your own art, fonts and Roc packages yourself, for example as `www/credits.txt`. The licenses of npm packages are in [`npm-licenses.txt`](#packages-in-a-component-file).
+
+Three builds do not have the whole folder:
+
+- A Blitz or DVUI app on the platform of a checkout has no `boink.md`, and `boink` says so. The platform of a release has the list of the crates.
+- Plain `roc build` makes the program only.
+- A page that you make yourself from the single files of a release. Copy `LICENSE`, `THIRD_PARTY_NOTICES.md` and the `licenses-*` files of the release to your site.
 
 ## Games with rocconstein
 
@@ -3670,7 +3701,7 @@ boink bundle --id=com.example.notes --version=1.0 --opt=size app.roc
 
 The other options are those of `boink build`, without `--output`: the output is always `NAME.app`.
 
-The bundle holds the program, `Info.plist`, the icon and a copy of the app's `assets/`. An app that calls `GpuDevice.open!` also gets the two GPU libraries in `Contents/Frameworks` and their license list in `Contents/Resources`. A second run replaces `NAME.app`. A directory or file of that name that `boink bundle` did not make stays, and the command fails.
+The bundle holds the program, `Info.plist`, the icon and a copy of the app's `assets/`. An app that calls `GpuDevice.open!` also gets the two GPU libraries in `Contents/Frameworks`. The [licenses](#the-licenses-of-an-app) of the code in the bundle are in `Contents/Resources/licenses`. A second run replaces `NAME.app`. A directory or file of that name that `boink bundle` did not make stays, and the command fails.
 
 ### Sign and notarize
 

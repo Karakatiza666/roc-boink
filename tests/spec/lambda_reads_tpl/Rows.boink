@@ -1,0 +1,7 @@
+<script lang="roc" component>
+# The component of tests/spec/specs/lambda_reads.scm: a slot with an argument for each item, and a
+# handler whose lambda reads an item of the component's own.
+Binds : { items : List({ id : U64, name : Str, seen : Str }), said : Str }
+</script>
+
+<ul>{#each items as it (it.id)}<li>{@render row(it)}<button class="own" onclick={|_| said = items.fold(said, |s, i| if i.id > it.id "${s}${i.name};" else s)}>own</button></li>{/each}</ul>

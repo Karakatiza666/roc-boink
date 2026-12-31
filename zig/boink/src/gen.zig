@@ -1,6 +1,7 @@
 //! P5 resolve, P6 analyse, P7 lower, P8 emit (docs/TEMPLATES_DESIGN.md 5.4 to 5.9).
 
 const std = @import("std");
+const builtin = @import("builtin");
 const lex = @import("lex.zig");
 const parse = @import("parse.zig");
 const typewalk = @import("typewalk.zig");
@@ -3414,6 +3415,59 @@ pub const Gen = struct {
         return t.semi or (t.nl_before and !continues(buf, t) and !trails(buf, toks[j - 1]));
     }
 
+    /// For each token, the `|` that opens the innermost lambda around it, or null. A lambda ends
+    /// at a comma, a statement break or a closer of the group it stands in.
+    fn lambdasOf(a: Allocator, buf: []const u8, toks: []const lex.Tok) ![]?u32 {
+        // `body`: the first token after the parameters, 0 while the parameters are read.
+        const Frame = struct { lambda: ?u32, body: usize = 0 };
+        const out = try a.alloc(?u32, toks.len);
+        var stack: std.ArrayList(Frame) = .empty;
+        for (toks, 0..) |t, j| {
+            const closes = isCloseTok(t.kind);
+            while (stack.getLastOrNull()) |f| {
+                if (f.lambda == null or f.body == 0) break;
+                if (!closes and t.kind != .comma and !(j > f.body and breaksAt(buf, toks, j))) break;
+                _ = stack.pop();
+            }
+            if (closes and stack.items.len > 0) _ = stack.pop();
+            var k = stack.items.len;
+            out[j] = while (k > 0) {
+                k -= 1;
+                if (stack.items[k].lambda) |l| break l;
+            } else null;
+            if (isOpenTok(t.kind)) try stack.append(a, .{ .lambda = null });
+            if (t.kind != .pipe) continue;
+            if (stack.items.len > 0) {
+                const f = &stack.items[stack.items.len - 1];
+                if (f.lambda != null and f.body == 0) {
+                    f.body = j + 1;
+                    continue;
+                }
+            }
+            if (!lex.endsOperand(toks, buf, j)) try stack.append(a, .{ .lambda = @intCast(j) });
+        }
+        return out;
+    }
+
+    /// The first use of a `var` inside a lambda that does not declare it, which Roc refuses.
+    fn capturedVar(a: Allocator, roc: []const u8) !?[]const u8 {
+        var lx: lex.Lexer = .{ .src = roc, .gpa = a };
+        _ = lx.until(0, roc.len) catch return null;
+        const toks = lx.toks.items;
+        const lams = try lambdasOf(a, roc, toks);
+        for (toks, 0..) |t, j| {
+            if (t.kind != .lower or roc[t.start] != '$' or j == 0 or isWord(roc, toks[j - 1], "var")) continue;
+            var k = j;
+            while (k > 1) {
+                k -= 1;
+                if (!isWord(roc, toks[k - 1], "var") or !std.mem.eql(u8, roc[toks[k].start..toks[k].end], roc[t.start..t.end])) continue;
+                if (!std.meta.eql(lams[k], lams[j])) return roc[toks[lams[j] orelse k].start..t.end];
+                break;
+            }
+        }
+        return null;
+    }
+
     /// The end (exclusive) of the statement that starts at `i`.
     fn stmtEnd(buf: []const u8, toks: []const lex.Tok, i: usize) usize {
         var j = i + 1;
@@ -5201,6 +5255,26 @@ pub const Gen = struct {
         for (body.uses) |u| {
             if (body.mapped) try g.checkUnbound(u.name, u.start, body.buf, body.toks, true);
             try g.noteUse(c, body.uses, u, usePos(c, u, pos), g.scope.items.len, 0);
+        }
+        for (body.uses) |u| if (g.resolve(u.name)) |b| if (b == .ctx and b.ctx == null) return g.watchCtx(body, usePos(c, u, pos));
+    }
+
+    /// EL1: `body` is a handler in the items of the eaches entered so far and uses the root's
+    /// `Ctx`: a task that it starts has its item as the origin and can write outside of it. The
+    /// items of a read-only each (IT1) are made from its source, so the each watches the source.
+    /// A route file (RT2) has the root's `Ctx` also in an item of a List path, where only
+    /// `ctx.at(rows)` writes the list: the each watches a list that the body names.
+    fn watchCtx(g: *Gen, body: *const Body, pos: u32) E!void {
+        for (g.each_stack.items) |id| {
+            const info = &g.eaches.items[id];
+            if (info.iter != null) {
+                try g.watchBound(info.iter_b, pos);
+            } else if (info.pat != null) {
+                try g.addWatch(id, info.src, pos);
+            } else for (body.uses) |u| {
+                const p = try g.place(u.name, u.path) orelse continue;
+                if (!g.throughItem(p, id) and try g.overlapsList(p, id)) try g.addWatch(id, p, pos);
+            }
         }
     }
 
@@ -13283,12 +13357,11 @@ pub const Gen = struct {
     // ---- handler bodies: the lowering (docs/BOINK_HANDLER_BODIES.md 3.3) ----
 
     /// The lines boink writes before a leaf or a statement: reads of the model into fresh
-    /// locals (`boink_r1 = $boink_m.draft`), so that no closure given to `boink_over_*`
-    /// captures the model (5.8 rule 1). `names`: the template name and its local.
+    /// locals (`boink_r1 = $boink_m.draft`), so that no closure captures the model (5.8 rule 1).
+    /// `names`: the template name and its local.
     const mvar = "$boink_m";
 
-    /// `args`: a read of a slot argument is hoisted too (`Body.bind_start`).
-    const Hoist = struct { lines: std.ArrayList(Buf) = .empty, names: std.ArrayList([2][]const u8) = .empty, args: bool = false };
+    const Hoist = struct { lines: std.ArrayList(Buf) = .empty, names: std.ArrayList([2][]const u8) = .empty };
 
     /// A read of the template name of kind `k` in place, on the current model.
     fn inplaceRead(g: *Gen, name: []const u8, k: BindKind) E![]const u8 {
@@ -13337,15 +13410,18 @@ pub const Gen = struct {
         }
     }
 
+    /// The read of a name of kind `k` has the model in it.
+    fn readsModel(k: BindKind) bool {
+        return switch (k) {
+            .field, .model, .item, .selected, .prop, .alias, .const_, .rec, .lvl, .arg => true,
+            else => false,
+        };
+    }
+
     /// The text that stands for a use of `name` (kind `k`): in place, or, with `hoist` or for
     /// a `{@const}`, a fresh local read before (`h`).
     fn readOf(g: *Gen, name: []const u8, k: BindKind, hoist: bool, h: *Hoist) E![]const u8 {
-        const reads_model = switch (k) {
-            .field, .model, .item, .selected, .prop, .alias, .const_, .rec, .lvl => true,
-            .arg => h.args,
-            else => false,
-        };
-        if (!reads_model or !(hoist or k == .const_)) return g.inplaceRead(name, k);
+        if (!readsModel(k) or !(hoist or k == .const_)) return g.inplaceRead(name, k);
         for (h.names.items) |nl| if (std.mem.eql(u8, nl[0], name)) return nl[1];
         g.r_counter += 1;
         const local = try g.print("boink_r{d}", .{g.r_counter});
@@ -13395,11 +13471,11 @@ pub const Gen = struct {
         };
     }
 
-    /// As `readOf` for a task read (`Body.bind_start`), with the field path of the use: for
+    /// As `readOf` for a read in a lambda or a task, with the field path of the use: for
     /// `feed.url` the local is `$boink_m.feed.url`, so the task holds `url`, not all of `feed`.
     fn readPathOf(g: *Gen, u: lex.Use, k: BindKind, h: *Hoist) E![]const u8 {
         const steps = pathSteps(k, u);
-        if (steps.len == 0 or (k == .arg and !h.args)) return g.readOf(u.name, k, true, h);
+        if (steps.len == 0) return g.readOf(u.name, k, true, h);
         var key: std.ArrayList(u8) = .empty;
         try key.appendSlice(g.a, u.name);
         for (steps) |s| try key.print(g.a, ".{s}", .{s});
@@ -13422,7 +13498,7 @@ pub const Gen = struct {
         g.r_counter = 0;
         defer g.read_mv = saved[0];
         defer g.r_counter = saved[1];
-        var h: Hoist = .{ .args = true };
+        var h: Hoist = .{};
         var whole: std.ArrayList([]const u8) = .empty;
         var pathed: std.ArrayList([]const u8) = .empty;
         // A `{@const}` that the prelude writes in place reads its names whole; one with names
@@ -13459,14 +13535,20 @@ pub const Gen = struct {
     }
 
     /// `c` with each use of a template name (in `uses`, not `exclude`) replaced by its read.
+    /// A read inside a lambda is hoisted without `hoist` too.
     fn subst(g: *Gen, c: Code, luses: []const lex.Use, exclude: ?[]const u8, hoist: bool, h: *Hoist) E!Buf {
         var b: Buf = .{};
         var last = c.start;
+        const lams = try lambdasOf(g.a, c.buf, c.toks);
         for (luses) |u| {
             if (u.start < c.start or u.start >= c.end) continue;
             if (exclude) |x| if (std.mem.eql(u8, x, u.name)) continue;
             const k = g.resolve(u.name) orelse continue;
-            const rep_ = try g.readOf(u.name, k, hoist, h);
+            const at = for (c.toks, 0..) |t, j| {
+                if (t.start == u.start) break j;
+            } else null;
+            const steps = if (!hoist and at != null and lams[at.?] != null) pathSteps(k, u).len else 0;
+            const rep_ = if (steps > 0) try g.readPathOf(u, k, h) else try g.readOf(u.name, k, hoist or (at != null and lams[at.?] != null), h);
             try b.code(g.a, c, last, u.start);
             // A `<script public>` item (DS4): `T.` is not mapped, the name maps to its use.
             const pre = if (k == .module_item) g.arg_names.module else "";
@@ -13475,9 +13557,9 @@ pub const Gen = struct {
             if (isPun(c.toks, u.start)) try b.f(g.a, "{s}: ", .{u.name});
             try b.s(g.a, pre);
             // The read maps to the name it stands for.
-            if (c.srcAt(u.start)) |at| try b.runs.append(g.a, .{ .at = @intCast(b.text.items.len), .src = at, .len = @intCast(@min(rep.len, u.name.len)) });
+            if (c.srcAt(u.start)) |sp| try b.runs.append(g.a, .{ .at = @intCast(b.text.items.len), .src = sp, .len = @intCast(@min(rep.len, u.name.len)) });
             try b.s(g.a, rep);
-            last = u.start + @as(u32, @intCast(u.name.len));
+            last = if (steps > 0) c.toks[at.? + 2 * steps].end else u.start + @as(u32, @intCast(u.name.len));
         }
         try b.code(g.a, c, last, c.end);
         return b;
@@ -13692,9 +13774,7 @@ pub const Gen = struct {
         }
     };
 
-    /// `with`: the act has the `Ctx`, so a lambda of the body can be kept past the act (a
-    /// reply or a task).
-    fn splice(g: *Gen, body: *const Body, o: *Buf, reports: bool, with: bool) E!void {
+    fn splice(g: *Gen, body: *const Body, o: *Buf, reports: bool) E!void {
         const tk = body.toks;
         const buf = body.buf;
         const use_at = try g.a.alloc(?u32, tk.len);
@@ -13709,12 +13789,15 @@ pub const Gen = struct {
         const leaf_at = try g.a.alloc(?u32, tk.len);
         @memset(leaf_at, null);
         for (body.leaves, 0..) |lf, k| leaf_at[lf.first] = @intCast(k);
-        // `{@const}` reads outside the leaves, before their statements; with a `Ctx`, the
-        // reads in lambdas too.
+        // `{@const}` reads outside the leaves, and the reads in lambdas, before their statements.
         const pre = try g.a.alloc(Hoist, tk.len);
         @memset(pre, .{});
-        // EF4c: the reads of a task body, before its first statement.
-        if (body.bind_start and tk.len > 0) pre[0].args = true;
+        const lams = try lambdasOf(g.a, buf, tk);
+        // The condition of a `while` runs again after each turn of the loop, a line before it does
+        // not: a lambda there reads in place.
+        for (lams, 0..) |*l, j| if (isWord(buf, tk[body.hoist[j]], "while")) {
+            l.* = null;
+        };
         {
             var li: usize = 0;
             for (0..tk.len) |j| {
@@ -13722,21 +13805,18 @@ pub const Gen = struct {
                 if (li < body.leaves.len and body.leaves[li].first <= j) continue;
                 const u = use_at[j] orelse continue;
                 const k = g.resolve(body.uses[u].name) orelse continue;
-                if (body.bind_start) {
+                if (body.bind_start or lams[j] != null) {
                     // The places of `.at(...)` are the writers' (`boink_at_N`), not reads.
                     const in_at = for (g.cur_at) |site| {
                         if (j >= site.ctx and j <= site.close) break true;
                     } else false;
-                    if (!in_at) _ = try g.readPathOf(body.uses[u], k, &pre[0]);
+                    if (in_at) continue;
+                    // EF4c: the reads of a task body are before its first statement.
+                    _ = try g.readPathOf(body.uses[u], k, &pre[if (body.bind_start) 0 else body.hoist[j]]);
                     continue;
                 }
-                if (k == .const_) {
-                    _ = try g.readOf(body.uses[u].name, k, true, &pre[body.hoist[j]]);
-                } else if (with and body.uses[u].in_lambda) {
-                    // A lambda that reads `$boink_m` captures the whole model, so a pending
-                    // reply or task would hold it and the next write would copy (5.8 rule 1).
-                    _ = try g.readPathOf(body.uses[u], k, &pre[body.hoist[j]]);
-                }
+                if (k != .const_) continue;
+                _ = try g.readOf(body.uses[u].name, k, true, &pre[body.hoist[j]]);
             }
         }
         var s: Splice = .{ .g = g, .body = body, .o = o, .prev_end = @min(body.start, tk[0].start) };
@@ -13830,16 +13910,16 @@ pub const Gen = struct {
                 // A `{@const}` (or a payload) outside the leaves was read before its statement,
                 // into `pre` (MH1): the same local, not a fresh one that no line binds.
                 var h: Hoist = .{};
-                const by_path = body.bind_start or (with and body.uses[u].in_lambda and k != .const_);
-                const hp = if (body.bind_start) &pre[0] else if (by_path or k == .const_) &pre[body.hoist[i]] else &h;
-                const rep = if (by_path) try g.readPathOf(body.uses[u], k, hp) else try g.readOf(body.uses[u].name, k, false, hp);
+                const in_task = body.bind_start or lams[i] != null;
+                const hp = if (body.bind_start) &pre[0] else if (in_task or k == .const_) &pre[body.hoist[i]] else &h;
+                const rep = if (in_task) try g.readPathOf(body.uses[u], k, hp) else try g.readOf(body.uses[u].name, k, false, hp);
                 // A record pun names the field too, as in `subst` (PN1).
                 if (isPun(tk, t.start)) try s.line.f(g.a, "{s}: ", .{body.uses[u].name});
                 if (body.srcAt(t.start)) |sp| try s.line.runs.append(g.a, .{ .at = @intCast(s.line.text.items.len), .src = sp, .len = @intCast(@min(rep.len, t.end - t.start)) });
                 try s.line.s(g.a, rep);
                 s.span = t.start + @as(u32, @intCast(body.uses[u].name.len));
                 // EF4d: the local stands for the field path too; go past its tokens.
-                const steps = if (by_path and !(k == .arg and !hp.args)) pathSteps(k, body.uses[u]).len else 0;
+                const steps = if (in_task) pathSteps(k, body.uses[u]).len else 0;
                 if (steps > 0) {
                     const last = tk[i + 2 * steps];
                     s.span = last.end;
@@ -13898,7 +13978,7 @@ pub const Gen = struct {
             for (body.leaves) |lf| for (try g.renderLeaf(lf, body.uses)) |l| try blk.lines.append(g.a, l);
         } else {
             var o: Buf = .{};
-            try g.splice(body, &o, reports, with);
+            try g.splice(body, &o, reports);
             try blk.lines.append(g.a, o);
         }
         // The handler's parameter, when the body reads it: `e = ev` (a subscription's value of `ev`).
@@ -19985,6 +20065,14 @@ fn lowerLoads(a: Allocator, src: []const u8, file: *parse.File, opts: Options, d
 }
 
 fn compileOnce(a: Allocator, src0: []const u8, opts: Options, diag: *Diag) E!Output {
+    const out = try compileFile(a, src0, opts, diag);
+    // Every template that a unit test compiles: boink writes no lambda that reads a `var`,
+    // but in the condition of a `while`.
+    if (builtin.is_test) if (try Gen.capturedVar(a, out.roc)) |at| std.debug.panic("{s}: a lambda reads a `var`: {s}", .{ opts.module, at });
+    return out;
+}
+
+fn compileFile(a: Allocator, src0: []const u8, opts: Options, diag: *Diag) E!Output {
     var ps: parse.Parser = .{ .src = src0, .gpa = a, .diag = diag, .schema = opts.schema };
     var file = try ps.parseFile();
     // NEAR NAME reads the user's text: the load pass moves the scripts.
@@ -21583,6 +21671,56 @@ test "effect tasks (EF4c): the reads of `run` before the task; no `boink_list` s
         const em = try compile(a, src, .{ .file = "P.boink", .module = "P", .schema = &schemam.html, .comps = comps }, &d);
         try expectIn(em.roc, c.has, c.lacks);
     }
+}
+
+test "a lambda of a handler reads locals, which hold the model at its statement and no more than the path" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const S = struct {
+        const items = "<script lang=\"roc\" component>\nBinds : { items : List({ id : U64, name : Str }) }\n</script>\n<ul>{#each items as it (it.id)}<li>{@render row(it)}</li>{/each}</ul>";
+        fn read(_: *anyopaque, name: []const u8) ?[]const u8 {
+            return if (std.mem.eql(u8, name, "Items")) items else null;
+        }
+    };
+    var none: u8 = 0;
+    const comps: scopem.Components = .{ .ctx = &none, .read = S.read };
+    const head = "<script lang=\"roc\">\nimport Items\nModel : { q : Str, n : U64, rows : List(U64), list : List({ id : U64, name : Str }), feed : { url : Str, items : List(Str) } }\nlook! = |x, _, _| echo!(x)\nsum = |f, n| f(n)\npair = |r| r.n\n</script>\n";
+    const Case = struct { body: []const u8, has: []const []const u8 = &.{}, lacks: []const []const u8 = &.{} };
+    for ([_]Case{
+        // One local for each path. A method call ends the path.
+        .{ .body = "<button onclick={|_, ctx| ctx.run!(|io, w| look!(feed.url, q.trim(), q, io, w))}>a</button>", .has = &.{ "boink_r1 = $boink_m.feed.url\n", "boink_r2 = $boink_m.q\n", "|io, w| look!(boink_r1, boink_r2.trim(), boink_r2, io, w)" }, .lacks = &.{ "= $boink_m.feed\n", "boink_r3" } },
+        // The local is read at the statement of the lambda: after the write before it, before the write after it.
+        .{ .body = "<button onclick={|_, ctx| { q = \"a\"; ctx.run!(|io, w| look!(q, io, w)); q = \"b\" }}>a</button>", .has = &.{"q: \"a\" }\n\t\t\t\tboink_r1 = $boink_m.q\n\t\t\t\tboink_ctx.run!(|io, w| look!(boink_r1, io, w))\n"} },
+        // Outside a lambda the read stays in place.
+        .{ .body = "<button onclick={|_, ctx| ctx.run!(look!(q))}>a</button>", .has = &.{"look!($boink_m.q)"}, .lacks = &.{"boink_r1"} },
+        // The right side of a write.
+        .{ .body = "<button onclick={|_, _| n = rows.count_if(|r| r > feed.items.len())}>a</button>", .has = &.{ "boink_r1 = $boink_m.feed.items\n", "$boink_m.rows.count_if(|r| r > boink_r1.len())" } },
+        .{ .body = "<button onclick={|_, _| n = sum(|r| pair({ r, n, q }), n)}>a</button>", .has = &.{"pair({ r, n, q: boink_r1 })"} },
+        // A branch of a `match` and a block: the statement around them.
+        .{ .body = "<button onclick={|_, ctx| if n > 1 { ctx.run!(|io, w| look!(q, io, w)) } else { n = 1 }}>a</button>", .has = &.{"{\n\t\t\t\tboink_r1 = $boink_m.q\n\t\t\t\tboink_ctx.run!("} },
+        // An item, a constant and a slot argument.
+        .{ .body = "{#each list as it (it.id)}{@const up = it.name.trim()}<button onclick={|_, ctx| ctx.run!(|io, w| look!(it.name, up, io, w))}>a</button>{/each}", .has = &.{ "boink_env, boink_d).name\n", "|io, w| look!(boink_r" } },
+        .{ .body = "<Items bind:items={list}>{#snippet row(item)}<button onclick={|_, ctx| ctx.run!(|io, w| look!(item.name, io, w))}>a</button>{/snippet}</Items>", .has = &.{ "boink_r1 = (boink_cn.a0.p0)($boink_m, boink_env, boink_d).name\n", "|io, w| look!(boink_r1, io, w)" } },
+        // The writes of one item in one update, and of one item from a slot argument.
+        .{ .body = "<Items bind:items={list}>{#snippet row(item)}{#each list as it (it.id)}<button onclick={|_, _| it.name = item.name}>a</button>{/each}{/snippet}</Items>", .has = &.{ "boink_r1 = (boink_cn.a0.p0)(", "name: boink_r1" } },
+        .{ .body = "<button onclick={|_, _| while n < 9 { n = rows.count_if(|r| r > feed.items.len()) }}>a</button>", .has = &.{ "while $boink_m.n < 9 {\n", "\n\t\t\t\tboink_r1 = $boink_m.feed.items\n\t\t\t\t$boink_m = " } },
+    }) |c| {
+        const src = try std.mem.concat(a, u8, &.{ head, "<main>", c.body, "</main>" });
+        var d: Diag = .{ .gpa = a, .file = "P.boink", .src = src };
+        errdefer std.debug.print("{s}\n{s}\n", .{ c.body, d.out.items });
+        const em = try compile(a, src, .{ .file = "P.boink", .module = "P", .schema = &schemam.html, .comps = comps }, &d);
+        try expectIn(em.roc, c.has, c.lacks);
+    }
+    // The condition of a `while` runs again, so a line before the loop is no place for the read.
+    const loop = head ++ "<main><button onclick={|_, _| while rows.any(|r| r > n) { n = n + 1 }}>a</button></main>";
+    var d: Diag = .{ .gpa = a, .file = "P.boink", .src = loop };
+    const em = try compileFile(a, loop, .{ .file = "P.boink", .module = "P", .schema = &schemam.html, .comps = comps }, &d);
+    try expectIn(em.roc, &.{"while $boink_m.rows.any(|r| r > $boink_m.n) {\n"}, &.{"boink_r1"});
+    // The check that every test compiles with finds the two forms, and no `var` of the lambda itself.
+    try std.testing.expectEqualStrings("|x| x + $n", (try Gen.capturedVar(a, "f = |m| {\n\tvar $n = m\n\tg(1, |x| x + $n)\n}\n")).?);
+    try std.testing.expectEqualStrings("|r| { ..r, a: $n", (try Gen.capturedVar(a, "f = |m| {\n\tvar $n = m\n\tg(|r| { ..r, a: $n }, 1)\n}\n")).?);
+    try std.testing.expectEqual(null, try Gen.capturedVar(a, "f = |m| {\n\tvar $n = m\n\t$n = g(|x| x, $n)\n\t$n\n}\nh = |m| {\n\tvar $n = m\n\t$n\n}\n"));
 }
 
 test "await reads (AWH): an `{#await}` task binds each field path it reads, as `run`; a method call ends the path" {
@@ -25291,7 +25429,7 @@ test "lazy list (WN2): the errors LAZY TARGET, LAZY OPTION, LAZY PLACE, EACH and
         // A schema with no `lazy` entry (ios), and a lazy each of android outside a `list`.
         .{ .sc = &schemam.ios, .body = "<column><list>{#each rows as r (r.id) lazy}<text>{r.name}</text>{/each}</list></column>", .title = "LAZY TARGET", .text = "The ios schema has no lazy list", .at = "lazy}" },
         .{ .sc = &schemam.android, .body = "<column>{#each rows as r (r.id) lazy}<text>{r.name}</text>{/each}</column>", .title = "LAZY PLACE", .text = "On android a lazy each is the only child of a `<list>`, not in `<column>`.", .at = "{#each" },
-        .{ .body = "<div>{#each rows as r (r.id) lazy={{ initial: 5, speed: 2 }}}<p>{r.name}</p>{/each}</div>", .title = "LAZY OPTION", .text = "`lazy={{...}}` has no option `speed`: the options are `initial`, `overscan` and `stripe`.", .at = "speed" },
+        .{ .body = "<div>{#each rows as r (r.id) lazy={{ initial: 5, speed: 2 }}}<p>{r.name}</p>{/each}</div>", .title = "LAZY OPTION", .text = "`lazy={{...}}` has no option `speed`: the options are `initial`, `overscan`, `stripe`, and for a paged list `count`, `offset` and `placeholder`.", .at = "speed" },
         .{ .body = "<div>{#each rows as r (r.id) lazy={{ initial: 5, initial: 6 }}}<p>{r.name}</p>{/each}</div>", .title = "LAZY OPTION", .text = "`initial` is there two times in `lazy={{...}}`.", .at = "initial: 6" },
         .{ .body = "<div>{#each rows as r (r.id) lazy={{ initial: n }}}<p>{r.name}</p>{/each}</div>", .title = "LAZY OPTION", .text = "`initial` of `lazy={{...}}` is a whole number", .at = "n }}" },
         .{ .body = "<div>{#each rows as r (r.id) lazy={{ on_range: 1 }}}<p>{r.name}</p>{/each}</div>", .title = "LAZY OPTION", .text = "`on_range` is the handler of `Lift.each_lazy`", .at = "on_range" },
@@ -25299,7 +25437,7 @@ test "lazy list (WN2): the errors LAZY TARGET, LAZY OPTION, LAZY PLACE, EACH and
         .{ .body = "<div>{#each rows as r (r.id) lazy lazy}<p>{r.name}</p>{/each}</div>", .title = "EACH", .text = "A second `lazy`: each option of `{#each}` is there at most once.", .at = "lazy}" },
         .{ .body = "<div>{#each rows as r (r.id) lazy onrange={|v| shown = v} onrange={|v| shown = v}}<p>{r.name}</p>{/each}</div>", .title = "EACH", .text = "A second `onrange=`", .at = "onrange={|v| shown = v}}" },
         .{ .sc = &schemam.macos, .body = "<vstack><list><text>t</text>{#each rows as r (r.id) lazy}<row><text>{r.name}</text></row>{/each}</list></vstack>", .title = "LAZY PLACE", .text = "A lazy each is the only child of its parent element", .at = "<text>t" },
-        .{ .sc = &schemam.macos, .body = "<vstack>{#each rows as r (r.id) lazy}<row><text>{r.name}</text></row>{/each}</vstack>", .title = "LAZY PLACE", .text = "On macos a lazy each is the only child of a `<list>`, not in `<vstack>`.", .at = "{#each" },
+        .{ .sc = &schemam.macos, .body = "<vstack>{#each rows as r (r.id) lazy}<row><text>{r.name}</text></row>{/each}</vstack>", .title = "LAZY PLACE", .text = "On macos a lazy each is the only child of a `<list>` or `<tiles>`, not in `<vstack>`.", .at = "{#each" },
         .{ .sc = &schemam.dvui, .body = "<window>{#each rows as r (r.id) lazy}<label>{r.name}</label>{/each}</window>", .title = "LAZY PLACE", .text = "On dvui a lazy each is in a `<scroll>`, `<column>` or `<row>`, not in `<window>`.", .at = "{#each" },
         .{ .sc = &schemam.dvui, .body = "<window><scroll><column><label>x</label></column><column>{#each rows as r (r.id) lazy}<label>{r.name}</label>{/each}</column></scroll></window>", .title = "LAZY PLACE", .text = "needs that `<column>` to be the only child of a `<scroll>`", .at = "{#each" },
     };
@@ -26294,8 +26432,8 @@ test "a lambda of a handler with a `Ctx` reads locals bound before it, so it doe
         "boink_r2 = $boink_m.feed.url\n",
         "boink_r3 = $boink_m.n\n",
         "run!(|io| work!(boink_r1, boink_r2, { n: boink_r3, file: boink_r1 }, io))",
-        // No `Ctx`: nothing keeps the lambda, and the read stays in place.
-        "|i| i > $boink_m.n",
+        // No `Ctx`: a lambda reads a local too, which holds the model at the statement.
+        "|i| i > boink_r1)",
     }) |x| if (std.mem.indexOf(u8, out.roc, x) == null) {
         std.debug.print("missing {s} in:\n{s}\n", .{ x, out.roc });
         return error.TestUnexpectedResult;

@@ -70,12 +70,20 @@ frame-state: game 1 running 0
       (button "resume")
       (button "show"))
     (text :id "shown" "vsyncs 3; arrivals 0; reads 0; last none; report unsupported; size 64x32")))
+> frame 1096
+= | views 0 calls 0 blocks 1
+> frame-state
+frame-state: game 1 running 0
+= | views 0 calls 0 blocks 1
+> gpu-surface pic 80 40
+= | views 0 calls 0 blocks 1
 > frame-state
 frame-state: game 1 running 1
 = | views 0 calls 0 blocks 1
-> click button "resume"
+> frame 1112
 = | views 0 calls 0 blocks 1
-> frame 1096
+> frame-state
+frame-state: game 1 running 0
 = | views 0 calls 0 blocks 1
 > click button "show"
 = TEXT 1 | views 0 calls 1 blocks 1
@@ -88,11 +96,27 @@ frame-state: game 1 running 1
       (button "pause")
       (button "resume")
       (button "show"))
-    (text :id "shown" "vsyncs 4; arrivals 0; reads 0; last none; report unsupported; size 64x32")))
+    (text :id "shown" "vsyncs 5; arrivals 0; reads 0; last none; report unsupported; size 80x40")))
+> click button "resume"
+= | views 0 calls 0 blocks 1
+> frame 1128
+= | views 0 calls 0 blocks 1
+> click button "show"
+= TEXT 1 | views 0 calls 1 blocks 1
+> dump
+(window
+  (vstack :spacing "4" :padding "8 8 8 8"
+    (hstack :spacing "4"
+      (button "setup")
+      (button "mark")
+      (button "pause")
+      (button "resume")
+      (button "show"))
+    (text :id "shown" "vsyncs 6; arrivals 0; reads 0; last none; report unsupported; size 80x40")))
 > gpu-surface pic gone
 = | views 0 calls 0 blocks 1
 > frame-state
 frame-state: game 1 running 0
 = | views 0 calls 0 blocks 1
-> frame 1112
+> frame 1144
 = | views 0 calls 0 blocks 1

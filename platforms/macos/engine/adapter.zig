@@ -950,11 +950,6 @@ pub fn Adapter(comptime R: type) type {
             return E.STAT_CALLS;
         }
 
-        /// Bumped by every refresh: a write of the model by a handler, a reply or a task.
-        pub fn epoch() u32 {
-            return E.EPOCH;
-        }
-
         // -------------------------------------------------------------------
         // Read entries and the end
         // -------------------------------------------------------------------

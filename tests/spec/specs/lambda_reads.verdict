@@ -1,0 +1,23 @@
+test "a lambda of a handler reads the model at its statement, and its task does not hold the model"
+ok 1 click css "#task"
+ok 2 expect-text css "#q" "abc"
+ok 3 expect-law
+ok 4 advance 100
+ok 5 expect-text css "#log" "ab;"
+ok 6 click css "#over"
+ok 7 expect-text css "#n" "2"
+ok 8 click css "#next"
+ok 9 click css "#over"
+ok 10 expect-text css "#n" "4"
+ok 11 click css ".item" @1
+ok 12 expect-law
+ok 13 advance 100
+ok 14 expect-text css ".seen" @1 "y;"
+ok 15 click css ".slot" @1
+ok 16 expect-law
+ok 17 advance 100
+ok 18 expect-text css "#log" "ab;y!;"
+ok 19 click css ".own" @0
+ok 20 expect-text css "#log" "ab;y!;y!;"
+ok 21 expect-law
+passed 21 of 21
