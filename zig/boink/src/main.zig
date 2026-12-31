@@ -1,7 +1,8 @@
 //! boink: the Boink template compiler (docs/TEMPLATES_DESIGN.md).
 //!
 //!   boink check|build|test|run [--roc=<roc>] [roc options] [app.roc] [app args]
-//!       (these, `dev` and `site`: without an app file, `app.roc` of the working directory, app_path.zig)
+//!       (these, `dev`, `site`, `bundle` and `plugin pin`: without an app file, `app.roc` of the working
+//!       directory, else `src/app.roc`, app_path.zig)
 //!       compile the app directory's templates into <app dir>/.boink/<app>/ with
 //!       the app's other modules, run roc on that copy, and report its errors at
 //!       the .boink and .roc files they come from (6, 5.9). `run` checks first, then
@@ -77,7 +78,7 @@ pub const parse = @import("parse.zig");
 const usage =
     "usage: " ++ @import("new.zig").usage_line ++ "\n" ++
     \\       boink check|build|test|run [--roc=<roc>] [--target=<target>] [--locked] [roc options] [app.roc] [app args]
-    \\       (check, build, test, run, dev and site: without app.roc in the arguments, app.roc of the working directory)
+    \\       (check, build, test, run, dev, site, bundle, plugin pin: without an app file, app.roc of the working directory, else src/app.roc)
     \\       (--locked: the lock file of the npm packages of Build.roc must fit, for CI)
     \\       boink --version
     \\       boink emit [--target=<target>] <file.boink>
@@ -326,7 +327,10 @@ fn run(ctx: *Ctx, args: []const [:0]const u8) !u8 {
     }
     // `boink plugin pin [app.roc]`: the sha256 of each Exe plugin into Build.roc (PL1 P12).
     if (std.mem.eql(u8, cmd, "plugin") and args.len >= 3 and std.mem.eql(u8, args[2], "pin") and args.len <= 4) {
-        const app_dir = if (args.len == 4) std.fs.path.dirname(args[3]) orelse "." else ".";
+        const found = try app_pathm.resolve(ctx.a, ctx.io, Io.Dir.cwd(), "plugin pin", if (args.len == 4) args[3] else null);
+        // Without an app, the runner reports the missing Build.roc of the working directory.
+        if (found.path != null) try ctx.err.appendSlice(ctx.a, found.line);
+        const app_dir = if (found.path) |app| std.fs.path.dirname(app) orelse "." else ".";
         var out: std.ArrayList(u8) = .empty;
         const code = try runnerm.pin(ctx.a, ctx.io, &ctx.err, &out, app_dir);
         try Io.File.stdout().writeStreamingAll(ctx.io, out.items);
@@ -415,6 +419,22 @@ fn routeLayouts(ctx: *Ctx, text: []const u8) !?[]const gen.Route.Layout {
         try ls.append(ctx.a, .{ .name = one[0..colon], .module = one[colon + 1 ..] });
     }
     return ls.items;
+}
+
+/// Whether `app` imports `Routes` and nothing makes that module: the app has no route tree
+/// (`app_dir` has none) and no file of its own with that name. Says so, because roc reports only
+/// a `Routes.roc` that is not there.
+fn lacksRouteFile(ctx: *Ctx, app: []const u8, app_dir: []const u8) !bool {
+    const src = Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20)) catch return false;
+    if (!routesm.importsRoutes(src)) return false;
+    for ([_][]const u8{ ".roc", ".boink" }) |ext| {
+        const own = try std.fmt.allocPrint(ctx.a, "{s}{s}", .{ routesm.routes_module, ext });
+        Io.Dir.cwd().access(ctx.io, try std.fs.path.join(ctx.a, &.{ app_dir, own }), .{}) catch continue;
+        return false;
+    }
+    const tree = try routesm.shown(ctx.a, app_dir, routesm.dir_name);
+    try ctx.err.print(ctx.a, "boink: {s}: the app imports `{s}`, but {s}/ has no route file: add {s}/Page.boink\n", .{ app, routesm.routes_module, tree, tree });
+    return true;
 }
 
 /// The route tree of `app_dir` (RT3, routes.zig) into `ctx.routes`, its messages into
@@ -1435,7 +1455,7 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, all_args: []const [:0]const u8) !u8 {
     return writeUrlScheme(ctx, code, args, app_path, exe_path, url_scheme, which == &schemam.macos);
 }
 
-/// `args` with an app file: as they are when they name one, else with that of the working
+/// `args` with an app file: as they are when they name one, else with the default of the working
 /// directory (app_path.zig). Null after the error.
 fn withApp(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !?[]const [:0]const u8 {
     const found = try app_pathm.resolve(ctx.a, ctx.io, Io.Dir.cwd(), sub, appArg(args));
@@ -1447,7 +1467,7 @@ fn withApp(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !?[]const [:0
     }
     if (found.line.len == 0) return args;
     flushErr(ctx);
-    return try app_pathm.add(ctx.a, sub, args);
+    return try app_pathm.add(ctx.a, sub, args, found.path.?);
 }
 
 /// The app file of the arguments of a command after `withApp`.
@@ -2208,6 +2228,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     }
     const pkgs = if (Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20))) |app_src| (try templatePackages(ctx, app_dir, app_src)).len > 0 else |_| false;
     const has_routes = (try routesm.readDisk(ctx.a, ctx.io, app_dir)) != null;
+    if (!has_routes and try lacksRouteFile(ctx, app, app_dir)) return 1;
     if (boinks.items.len == 0 and claimed.len == 0 and !virtuals and !dev_keep and !pkgs and !has_routes) {
         // No templates: plain roc, with the terminal.
         ctx.made = true;

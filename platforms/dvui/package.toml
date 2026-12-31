@@ -3,7 +3,7 @@ tags = ["boink", "dvui", "desktop", "gui", "linux", "macos", "windows", "headles
 license = "UPL-1.0"
 docs = "https://github.com/Karakatiza666/roc-boink/blob/master/docs/RECIPES.md#6-desktop-on-dvui"
 examples = '''
-`boink new my-app --platform dvui` writes this `app.roc` and `Counter.boink`:
+`boink new my-app --platform dvui` writes this `src/app.roc` and `src/lib/components/Counter.boink`:
 
 ```roc
 app [Model, main] {
@@ -15,7 +15,7 @@ app [Model, main] {
 import core.App
 import core.View
 import core.Ctx
-import Counter
+import /lib/components/Counter
 
 Model : Counter.Model
 
@@ -28,5 +28,5 @@ view : View(Model)
 view = Counter.view
 ```
 
-`boink build app.roc` makes the window app. `boink build --headless app.roc` makes a command-line tool on the headless platform.
+`boink build` makes the window app. `boink build --headless` makes a command-line tool on the headless platform.
 '''

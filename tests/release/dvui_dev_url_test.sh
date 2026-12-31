@@ -63,8 +63,8 @@ if ! "${renv[@]}" BOINK_RELEASE_BASE="http://127.0.0.1:$(cat "$w/port")/Karakati
 fi
 kill "$api" 2> /dev/null; wait "$api" 2> /dev/null; api=
 url=$(url_of roc-boink-dvui-platform "$rel") || exit 1
-grep -qF "platform \"$url\"" "$w/app/app.roc" && ok "boink new: the app names $url" || bad "boink new: the app does not name the release's DVUI URL"
-tpl=$w/app/Counter.boink steps=$w/steps.txt log=$w/dev.log
+grep -qF "platform \"$url\"" "$w/app/src/app.roc" && ok "boink new: the app names $url" || bad "boink new: the app does not name the release's DVUI URL"
+tpl=$w/app/src/lib/components/Counter.boink steps=$w/steps.txt log=$w/dev.log
 grep -q '>+</button>' "$tpl" && grep -q 'count = count + 1' "$tpl" || { echo "dvui-dev-url: Counter.boink changed (no + button)" >&2; exit 1; }
 
 wait_for() { # seconds regex
@@ -81,7 +81,7 @@ step() { if wait_for "$1" "$2"; then ok "$3"; else bad "$3 (no line matching '$2
 
 # The script is outside the app directory: writing it starts no build.
 printf '%s\n' 'click button#inc' 'click button#inc' 'dev 400000' > "$steps"
-(cd "$w/app" && exec "${renv[@]}" timeout 500 "$boink" dev --roc=roc --max-builds=2 --max-seconds=450 app.roc \
+(cd "$w/app" && exec "${renv[@]}" timeout 500 "$boink" dev --roc=roc --max-builds=2 --max-seconds=450 \
 	-- --script "$steps") > "$log" 2>&1 &
 pid=$!
 step 400 '^dev start' "1: build 1 runs from the release bundle (no checkout, no host build)"
@@ -99,7 +99,7 @@ step 30 '\[host\] dev: model kept \([0-9]+ bytes\)' "3: the model is kept over t
 wait_for 30 'build 2\)' > /dev/null
 sleep 1
 sed -n '/build 2)/,$p' "$log" | sed -n '/^dev start/,/^$/p' | grep -q '>6</label>' && ok "3: the new handler runs on the kept model (6)" || bad "3: no count 6 at build 2's dev start"
-touch "$w/app/app.roc"
+touch "$w/app/src/app.roc"
 code=0
 wait "$pid" || code=$?
 pid=

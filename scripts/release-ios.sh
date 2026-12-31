@@ -272,12 +272,12 @@ user_build() {
 	APP=$w/app
 	diff -r templates/new/ios "$KIT/template" > /dev/null || die "check: the bundle's template/ is not templates/new/ios"
 	log=$("$BOINK" new "$APP" --platform=ios --urls="$out/manifest-ios.json" 2>&1) || die "check: boink new --platform=ios: $log"
-	grep -qF "cd $APP && boink dev --host=ios app.roc" <<< "$log" || die "check: boink new does not name boink dev --host=ios: $log"
+	grep -qF "cd $APP && boink dev --host=ios" <<< "$log" || die "check: boink new does not name boink dev --host=ios: $log"
 	python3 -I scripts/boink-new-check.py compare templates/new/ios "$APP" "$out/manifest-ios.json" >&2 || die "check: the boink new app is not the template"
 	for p in "check" "build --target=arm64mac --output=app.a"; do
 		# shellcheck disable=SC2086
 		if ! log=$(cd "$APP" && env -i HOME="$w/home" XDG_CACHE_HOME="$w/home/.cache" PATH="$w/bin:/usr/bin:/bin" TMPDIR="$w/tmp" \
-			perl -e 'alarm 500; exec @ARGV or exit 127' "$BOINK" $p --roc=roc app.roc 2>&1); then
+			perl -e 'alarm 500; exec @ARGV or exit 127' "$BOINK" $p --roc=roc src/app.roc 2>&1); then
 			printf '%s\n' "$log" | tail -20 >&2
 			die "check: boink $p of the new app on the URLs"
 		fi
@@ -452,7 +452,7 @@ self_test() {
 		no-license-upl) mv "$n/LICENSE-UPL" "$w/moved-$m" ;;
 		no-ios-sh) mv "$n/ios/ios.sh" "$w/moved-$m" ;;
 		no-asset) mv "$n/ios/app/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png" "$w/moved-$m" ;;
-		other-template) mv "$n/template/Counter.boink" "$w/moved-$m" ;;
+		other-template) mv "$n/template/src/lib/components/Counter.boink" "$w/moved-$m" ;;
 		esac
 		if check_stage "$n" "$core_url" 2> "$w/$m.log"; then
 			echo "[release-ios] FAIL: self-test: mutant $m passed the stage check"
