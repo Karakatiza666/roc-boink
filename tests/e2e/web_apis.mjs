@@ -75,14 +75,14 @@ let name = '';
 const contexts = [];
 const errors = [];
 
-async function open({ permissions = [], init, release } = {}) {
+async function open({ permissions = [], init, release, url } = {}) {
   const context = await browser.newContext({ permissions });
   contexts.push(context);
   if (init) await context.addInitScript(init);
   const page = await context.newPage();
   page.on('pageerror', (e) => errors.push(`page: ${e.message}`));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
-  await page.goto(release ? releaseOrigin : origin);
+  await page.goto(url ?? (release ? releaseOrigin : origin));
   return page;
 }
 
@@ -108,6 +108,15 @@ const fixture = Buffer.from(Array.from({ length: 100 }, (_, i) => (i * 7) % 256)
 const pick = (page) => page.setInputFiles('#file', { name: 'fixture.bin', mimeType: 'application/octet-stream', buffer: fixture });
 
 const cases = {
+  // tests/spec/not_here.roc: an app with no media add-on. A desktop kind (189) has no add-on
+  // on the web, a media kind (179) has one that the page did not get, and a Worker (149) and a
+  // file (39) kind are unknown. Each answers 3 (`NotHere`) with no error on the console.
+  async 'not-here'() {
+    const page = await open({ url: await listen(process.env.NOT_HERE, Number(port) + 2) });
+    await page.click('button');
+    await is('each kind with no service answers 3', text(page, '#answers'), '189:3 179:3 149:3 39:3');
+  },
+
   async print() {
     // The dialog of a real `print()` is not in headless Chromium: count the calls.
     const page = await open({ init: () => ((window.printCalls = 0), (window.print = () => window.printCalls++)) });

@@ -2240,12 +2240,12 @@ fn callInner(kind: u32, num: u64, a: *Args) Answer {
         136, 137 => return if (gpuMutant("dvui-frame-no-submit")) answer(3, 0, "not on dvui", "") else gpuCall(i, kind, num, a),
         // 138 `Gpu.wait!` of a list that `Gpu.send!` (136 with `num` 1 to 4) sent.
         138 => return if (gpuMutant("dvui-gpu-no-wait")) answer(3, 0, "not on dvui", "") else gpuCall(i, kind, num, a),
-        139, 143...149, 153...159 => return answer(3, 0, "not on dvui", ""),
         // Core `Print`.
         186, 187 => return answer(3, 0, "print: not on DVUI", ""),
         else => {
+            // A kind with no service here answers 3 (`NotHere`), never 0.
             note("t{d} kind {d}: unknown", .{ i.serial, kind });
-            return answer(0, 0, "unknown host operation", "");
+            return answer(3, 0, "not on dvui", "");
         },
     }
 }
@@ -3708,7 +3708,7 @@ pub fn wsCall(kind: u32, conn: u64, num: u64, a: *Args) Answer {
             if (c.closure) |cl| if (c.head == c.inbox.items.len) return closedAnswer(cl.code, cl.reason, cl.clean, cl.by);
             return answer(200, 0, "", "");
         },
-        else => return answer(0, 0, "unknown WebSocket operation", ""),
+        else => return answer(3, 0, "unknown WebSocket operation", ""),
     }
 }
 
@@ -4274,7 +4274,7 @@ fn resCall(i: *Info, kind: u32, num: u64, a: *Args) Answer {
         51 => spawnCall(i, a),
         52, 55 => procWait(i, kind, num, a),
         53, 54, 56 => procCtl(i, kind, num, a),
-        else => answer(0, 0, "unknown host operation", ""),
+        else => answer(3, 0, "not on dvui", ""),
     };
 }
 
