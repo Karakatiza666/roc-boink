@@ -88,11 +88,10 @@ else
 fi
 rm "$app/specs/ports.scm"
 
-web=$work/web
+web=$work/web/src
 webrel=$(python3 -I -c 'import os, sys; print(os.path.relpath(sys.argv[1], sys.argv[2]))' "$root" "$web")
 printf 'roc-boink-web %s\nroc-boink-core %s\nroc-boink-html %s\n' "$webrel/platforms/web/main.roc" "$webrel/packages/core/main.roc" "$webrel/packages/html/main.roc" >"$work/urls.txt"
-timeout 60 "$boink" new "$web" --urls="$work/urls.txt" >"$work/new.log" 2>&1 || { cat "$work/new.log"; bad "boink new"; exit 1; }
-mkdir -p "$web/specs"
+timeout 60 "$boink" new "$work/web" --urls="$work/urls.txt" >"$work/new.log" 2>&1 || { cat "$work/new.log"; bad "boink new"; exit 1; }
 cat >"$web/specs/counter.scm" <<'SCM'
 (test "counter goes up"
   (setup)

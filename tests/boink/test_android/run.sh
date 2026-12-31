@@ -25,11 +25,12 @@ bad() { echo "FAIL test_android: $1"; fail=1; }
 rm -rf "$work"
 mkdir -p "$work"
 work=$(cd "$work" && pwd)
-app=$work/app
+project=$work/app
+app=$project/src
 rel=$(python3 -I -c 'import os, sys; print(os.path.relpath(sys.argv[1], sys.argv[2]))' "$root" "$app")
 printf '{"files": [{"name": "roc-boink-android", "url": "%s"}, {"name": "roc-boink-core", "url": "%s"}, {"name": "roc-boink-mobile", "url": "%s"}]}\n' \
 	"$rel/platforms/android/main.roc" "$rel/packages/core/main.roc" "$rel/packages/mobile/main.roc" >"$work/local.json"
-"$boink" new "$app" --platform=android --urls="$work/local.json" >"$work/new.out" 2>&1 || { cat "$work/new.out"; bad "boink new"; exit 1; }
+"$boink" new "$project" --platform=android --urls="$work/local.json" >"$work/new.out" 2>&1 || { cat "$work/new.out"; bad "boink new"; exit 1; }
 printf '\nexpect 1 + 1 == 2\n' >>"$app/app.roc"
 
 cat >"$app/specs/named.scm" <<'SCM'

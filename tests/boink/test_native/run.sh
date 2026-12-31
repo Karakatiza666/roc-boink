@@ -23,12 +23,12 @@ bad() { echo "FAIL test_native: $1"; fail=1; }
 rm -rf "$work"
 mkdir -p "$work"
 work=$(cd "$work" && pwd)
-app=$work/app
+project=$work/app
+app=$project/src
 rel=$(python3 -I -c 'import os, sys; print(os.path.relpath(sys.argv[1], sys.argv[2]))' "$root" "$app")
 printf 'roc-boink-web %s\nroc-boink-core %s\nroc-boink-html %s\n' "$rel/platforms/web/main.roc" "$rel/packages/core/main.roc" "$rel/packages/html/main.roc" >"$work/urls.txt"
-timeout 60 "$boink" new "$app" --urls="$work/urls.txt" >"$work/new.log" 2>&1 || { cat "$work/new.log"; bad "boink new"; exit 1; }
+timeout 60 "$boink" new "$project" --urls="$work/urls.txt" >"$work/new.log" 2>&1 || { cat "$work/new.log"; bad "boink new"; exit 1; }
 printf '\nexpect 1 + 1 == 2\n' >>"$app/app.roc"
-mkdir -p "$app/specs"
 cat >"$app/specs/counter.scm" <<'SCM'
 ; The counter of the web template: two clicks up, one down.
 (test "counter goes up and down"
