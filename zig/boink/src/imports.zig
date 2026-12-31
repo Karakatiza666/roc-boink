@@ -300,13 +300,15 @@ pub const Tree = struct {
     root: []const u8,
     /// The name of the file that roc compiles, for messages. Its directory is the root.
     entry_file: []const u8 = app_pathm.name,
+    /// Texts that stand for their files (open buffers of the language server).
+    open: []const nearm.Open = &.{},
     /// The keys of the modules that boink makes and that have no file of that name.
     made: std.StringHashMapUnmanaged(void) = .empty,
     listings: std.StringHashMapUnmanaged([]const []const u8) = .empty,
 
     /// The sorted entries of `dir`, a path from the root. The name of a directory ends in `/`. A
     /// directory that cannot be read has no entries.
-    fn list(t: *Tree, dir: []const u8) E![]const []const u8 {
+    pub fn list(t: *Tree, dir: []const u8) E![]const []const u8 {
         if (t.listings.get(dir)) |l| return l;
         var out: std.ArrayList([]const u8) = .empty;
         read: {
@@ -430,7 +432,9 @@ pub const Tree = struct {
     fn add(t: *Tree, out: *Followed, key: []const u8, kind: Kind) !void {
         if (out.index.contains(key)) return;
         const path = try t.pathOf(key, kind.ext());
-        const src = Io.Dir.cwd().readFileAlloc(t.io, path, t.a, .limited(64 << 20)) catch |e| switch (e) {
+        const src = for (t.open) |o| {
+            if (eql(u8, o.path, path)) break o.text;
+        } else Io.Dir.cwd().readFileAlloc(t.io, path, t.a, .limited(64 << 20)) catch |e| switch (e) {
             error.OutOfMemory => return error.OutOfMemory,
             else => return out.errors.print(t.a, "boink: cannot read {s}: {s}\n", .{ path, @errorName(e) }),
         };
@@ -455,10 +459,20 @@ pub const Tree = struct {
         var stack: std.ArrayList(Step) = .empty;
         for (0..x.files.items.len) |i| if (state[i] == .new) {
             const from = try t.cycleFrom(x, state, &stack, @intCast(i)) orelse continue;
-            try t.printCycle(x, stack.items[from..]);
+            const p = try t.cycleProblem(x, stack.items[from..]);
+            try t.print(x.files.items[stack.items[from].file], &.{p}, x);
             return true;
         };
         return false;
+    }
+
+    /// The IMPORT CYCLE at the first of the files, or null when a search from it finds none through it.
+    pub fn firstCycle(t: *Tree, x: *const Followed) E!?Problem {
+        const state = try t.a.alloc(Visit, x.files.items.len);
+        @memset(state, .new);
+        var stack: std.ArrayList(Step) = .empty;
+        const from = try t.cycleFrom(x, state, &stack, 0) orelse return null;
+        return if (from == 0) try t.cycleProblem(x, stack.items) else null;
     }
 
     const Visit = enum { new, open, done };
@@ -482,7 +496,7 @@ pub const Tree = struct {
         return null;
     }
 
-    fn printCycle(t: *Tree, x: *Followed, steps: []const Step) E!void {
+    fn cycleProblem(t: *Tree, x: *const Followed, steps: []const Step) E!Problem {
         var each: std.ArrayList(u8) = .empty;
         for (steps, 0..) |s, k| {
             const f = x.files.items[s.file];
@@ -491,7 +505,7 @@ pub const Tree = struct {
             try each.print(t.a, "{s}`{s}` imports `{s}` (line {d})", .{ sep, try f.shown(t.a), try next.shown(t.a), diagm.lineCol(f.src, s.use.at).line });
         }
         const message = try std.mem.concat(t.a, u8, &.{ each.items, ". Roc takes no cycle of imports: move what these files share to another module." });
-        try t.print(x.files.items[steps[0].file], &.{.{ .at = steps[0].use.at, .title = "IMPORT CYCLE", .message = message }}, x);
+        return .{ .at = steps[0].use.at, .title = "IMPORT CYCLE", .message = message };
     }
 };
 
