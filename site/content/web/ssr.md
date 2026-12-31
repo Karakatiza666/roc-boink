@@ -29,7 +29,7 @@ cd my-app
 boink dev app.roc
 ```
 
-`--ssr` writes a routed app, a `server.roc` on basic-webserver that renders each page with `Ssr` of the `html` package, and a `Build.roc` that names the server. `boink dev` runs the client and the server, and `boink build` writes the server to `build/server`. See [Your own server](/docs/web/app-server).
+`--ssr` writes a routed app, a `src/server.roc` on basic-webserver that renders each page with `Ssr` of the `html` package, and a `src/Build.roc` that names the server. `boink dev` runs the client and the server, and `boink build` writes the server to `src/build/server`. See [Your own server](/docs/web/app-server).
 
 ## The example
 

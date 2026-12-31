@@ -47,7 +47,7 @@
 # (templates).
 #
 # The spec stages (STAGES has `spec`; scripts/release-spec.sh makes their assets): `boink test`
-# of the web template (templates/new/web, with specs/counter.scm) on the release, the platform
+# of the web template (templates/new/web, with src/specs/counter.scm) on the release, the platform
 # named by the local server's URL, so boink downloads urls.txt, SHA256SUMS and the spec archive
 # from beside the bundle, as from a release page. Only roc, boink and zig (the link of the
 # native host) and the system's curl and tar on PATH, the first home:
@@ -233,11 +233,11 @@ spec_stages() {
   local -a env_run=(env -i PATH="$work/bin:/usr/bin:/bin" HOME="$work/home" TMPDIR="$work/tmp")
   mkdir -p "$d" "$o"
   cp -r templates/new/web/. "$d/"
-  header "$d/app.roc" "pf=$local_web" "core=$(url_of roc-boink-core "$dist")" "html=$(url_of roc-boink-html "$dist")"
+  header "$d/src/app.roc" "pf=$local_web" "core=$(url_of roc-boink-core "$dist")" "html=$(url_of roc-boink-html "$dist")"
   spec_url=$(url_of roc-boink-spec-platform "$dist") || { row web-template spec "urls.txt has a roc-boink-spec-platform row" 0 - - -; return; }
   spec_hash=${spec_url##*-}
   spec_hash=${spec_hash%.tar.zst}
-  (cd "$d" && "${env_run[@]}" boink test app.roc) >"$o/native.log" 2>&1 && ok=1 || ok=0
+  (cd "$d" && "${env_run[@]}" boink test) >"$o/native.log" 2>&1 && ok=1 || ok=0
   grep -q '^specs (native): 1 of 1 passed' "$o/native.log" || ok=0
   row web-template spec "boink test (native host) passes on the release" $ok - - - "$o/native.log"
   [ -f "$work/home/.cache/roc/packages/$spec_hash/targets/x64glibc/host.o" ] && ok=1 || ok=0
@@ -248,7 +248,7 @@ spec_stages() {
   fi
   # The checkout's driver is a Node script: Node on PATH too.
   (cd "$d" && "${env_run[@]}" PATH="$work/bin:$root/tools/node/bin:/usr/bin:/bin" BOINK_SPEC_BROWSER_DIR="$BOINK_SPEC_BROWSER_DIR" \
-    BOINK_SPEC_DRIVER_DIR="$BOINK_SPEC_DRIVER_DIR" boink test --specs-only --host=web app.roc) >"$o/web.log" 2>&1 && ok=1 || ok=0
+    BOINK_SPEC_DRIVER_DIR="$BOINK_SPEC_DRIVER_DIR" boink test --specs-only --host=web) >"$o/web.log" 2>&1 && ok=1 || ok=0
   grep -q '^specs (web): 1 of 1 passed' "$o/web.log" || ok=0
   row web-template spec "boink test --host=web passes on the release (the spec archive's runner)" $ok - - - "$o/web.log"
 }

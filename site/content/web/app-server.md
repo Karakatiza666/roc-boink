@@ -20,7 +20,7 @@ build = Build.{
 | `.env([(name, value)])` | More environment variables for the server in `boink dev` and `boink test` |
 | `.output(path)` | Where `boink build` writes the server program. The default is `build/server` |
 
-`boink new my-app --ssr` makes a server-rendered app with all of this: `app.roc`, `server.roc` on basic-webserver, a `Build.roc` that names the server, `routes/` and a spec.
+`boink new my-app --ssr` makes a server-rendered app with all of this in `src/`: `app.roc`, `server.roc` on basic-webserver, a `Build.roc` that names the server, `routes/` and a spec.
 
 ## In dev mode
 
