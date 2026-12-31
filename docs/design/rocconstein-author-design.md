@@ -743,6 +743,7 @@ As built, edit mode works so:
 - Between two runs, the panel moves the things itself: it compares the numbers of the text with those of the last run. An undo and a typed number move things at once.
 - With an error, the last good world stays. A sentence names the line, and a click goes there.
 - The inspector is below the world: a row for each call of the selected item, with its values as fields (section 5.3).
+- A file with a map of the package `areas` has a view of its own: the map from above, with the outline and the points of the chosen area. The text and the file change once, at the drop, so the running game shows it with no Ctrl+S.
 
 Edit mode does not run the game's own render code. It shows engine items with engine looks. A custom shader shows in the asset preview and in the window of the game.
 
@@ -818,7 +819,7 @@ With 1,000 lines in the level, a frame of a drag took at most 31 ms in 3 runs on
 |---|---|---|
 | 1 | A changed `.rocl` file changes Roc code, so `boink dev` builds and restarts the app. A game with `Kit` starts again, because `Kit` has no codec for the model | Exists |
 | 1a | A changed model, image or sound in `art/` loads in the running game with no Roc build | Exists on the web |
-| 2 | In development the game reads the evaluated rows from a file and watches it. A changed number then needs no build. Release builds use the constant | Exists on the web: `boink dev` with `live` in the `Kit.Spec`. On the desktop each change is a build |
+| 2 | In development the game reads the evaluated rows from a file and watches it. A changed number then needs no build. Release builds use the constant | Exists on the web and on the desktop: `boink dev` with `live` in the `Kit.Spec`. For a moved point of a map of `areas` no compiler runs (`Live.areas`) |
 | 2a | A change in the IDE shows in the running game before the save | New, see below |
 | 3 | The IDE writes `&path` values into the running game | New. It needs a small debug connection, which P5 can carry |
 
