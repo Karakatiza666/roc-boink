@@ -82,7 +82,15 @@ Show :: { stage : Stage, models : Models, speakers : Speakers, library : Library
 	}
 
 	light : Show, Stage.Light -> Show
-	light = |{ stage: a, models: b, speakers: d, library, art, cells, alpha: e, size: f, device: h, groups: i, extra }, l| { stage: a.light(l), models: b, speakers: d, library, art, cells, alpha: e, size: f, device: h, groups: i, extra }
+	light = |{ stage: a, models: b, speakers: d, library, art, cells, alpha: e, size: f, device: h, groups: i, extra }, l| {
+		a2 = a.light(l)
+		# The view then has the light of this lamp too, so the casters in it are drawn.
+		seen = match l {
+			Spot(p) if p.casts => b.seen_by(a2.eye_of())
+			_ => b
+		}
+		{ stage: a2, models: seen, speakers: d, library, art, cells, alpha: e, size: f, device: h, groups: i, extra }
+	}
 
 	## The models of a store, between the last two steps.
 	models : Show, Store(e) -> Show where [e.pose3 : e -> Store.Pose3, e.look : e -> Look]
