@@ -2,7 +2,7 @@
 # zig build spec-native (docs/BOINK_SPECS.md 16): run the specs natively with effects and
 # compare their verdict lines with the goldens beside them (scripts/spec-verdict.sh,
 # BOINK_SPECS 3.4). The specs: examples/*/specs/*.scm and tests/spec/specs/*.scm. Each
-# spec's app is its `(setup (app "PATH"))`; each app is built once on the spec platform
+# spec's app is its `(setup (app "PATH"))` (app_of below); each app is built once on the spec platform
 # (`--replace-dep`, so the app's source does not change), linked with the spec host, and
 # run on each of its specs, 60 s each. Then the mutants: a changed golden line must fail, and
 # so must this script when it skips every spec with a `(hosts ...)`
@@ -27,8 +27,16 @@ if ! "$zig" build-obj platforms/spec/host/main.zig -lc -O ReleaseSafe -femit-bin
   echo "spec-native: the spec host did not build" >&2
   exit 1
 fi
-# The app of a spec: its `(setup (app "PATH"))` of the html vocabulary (not a `dvui` one).
-app_of() { grep -o '(app "[^"]*"[^)]*)' "$1" | grep -v ' dvui *)$' | sed 's/^(app "\([^"]*\)".*/\1/' | head -1; }
+# The app of a spec: its `(setup (app "PATH"))` of the html vocabulary (not a `dvui` one). An
+# example's spec with no `(app ...)` tests the app.roc above its specs/ directory, as under
+# `boink test`.
+app_of() {
+  if grep -q '(app "' "$1"; then
+    grep -o '(app "[^"]*"[^)]*)' "$1" | grep -v ' dvui *)$' | sed 's/^(app "\([^"]*\)".*/\1/' | head -1
+  else
+    case $1 in examples/*/specs/*.scm) echo "${1%/specs/*}/app.roc" ;; esac
+  fi
+}
 specs=(examples/*/specs/*.scm tests/spec/specs/*.scm)
 mutant=1
 if [ -n "${SPECS:-}" ]; then

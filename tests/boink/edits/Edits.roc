@@ -433,7 +433,7 @@ boink_ab = |boink_i| Box.box(|boink_c| Box.box(boink_acts(boink_i, Box.unbox(boi
 boink_op = |boink_o, boink_cx, boink_st| {
 	boink_code = boink_o.c
 	match boink_code {
-		3 | 5 | 11 | 12 | 13 | 14 => { code: boink_code, n: 0, a: boink_o.a, b: boink_o.b, text: boink_tb(boink_o.i), keys: boink_st.keys, act: boink_st.act, branch: boink_st.branch }
+		3 | 5 | 11 | 12 | 13 | 14 | 15 => { code: boink_code, n: 0, a: boink_o.a, b: boink_o.b, text: boink_tb(boink_o.i), keys: boink_st.keys, act: boink_st.act, branch: boink_st.branch }
 		4 => { code: 4, n: 0, a: "", b: boink_o.b, text: boink_st.text, keys: boink_kb(boink_o.i), act: boink_st.act, branch: boink_st.branch }
 		9 => { code: 9, n: boink_o.n, a: "", b: boink_o.b, text: boink_tb(boink_o.j), keys: boink_kb(boink_o.i), act: boink_st.act, branch: boink_st.branch }
 		8 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 27 => { code: boink_code, n: boink_o.n, a: boink_o.a, b: boink_o.b, text: boink_st.text, keys: boink_st.keys, act: if (boink_o.j == 1) Box.box(|boink_c| Box.box(boink_acts_with!(boink_o.i, Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev, boink_cx(boink_c.block)))) else boink_ab(boink_o.i), branch: boink_st.branch }

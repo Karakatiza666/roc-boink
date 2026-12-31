@@ -1,6 +1,6 @@
 ; Words: a JS failure is a line of the page.
 (test "Words: a JS failure is a line of the page"
-  (setup)
+  (setup (hosts native web))
   (steps
     (answer-js "Words.count" throw "no counter")
     (fill (css "#words-field") "x")

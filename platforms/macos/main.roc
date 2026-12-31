@@ -325,7 +325,7 @@ ctx_for = |block| {
 			# the app's `<boink:port name="boink.nav">` after the handler.
 			6 => if (a == "boink.nav") nav!(92, b)
 			# `ctx.scroll_to!` (WN): `a` the selector, `b` "k KEY ALIGN" or "i INDEX ALIGN"; the host
-			# scrolls the first lazy list at or in the first match, after the turn.
+			# scrolls the first lazy list or tiles at or in the first match, after the turn.
 			3 => nav!(94, "${a}\n${b}")
 			# `ctx.focus!` (FM11): `#id` or `[invalid]`; the host moves the first responder after the turn.
 			9 => nav!(93, "${b}\n${a}")

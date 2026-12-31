@@ -2,7 +2,7 @@
 ; and a held call. A JS component's value: the web runs Holder.js, the native runner has
 ; `emit-component`.
 (test "JS effects: staged answers, the inputs, a handle, a component"
-  (setup)
+  (setup (hosts native web))
   (steps
     (answer-js "Fx.echo" ok "{\"text\":\"staged\",\"list\":[7,8]}")
     (answer-js "Fx.refuse" fail "{\"Refused\":\"nope\"}")

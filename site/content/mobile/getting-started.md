@@ -82,7 +82,7 @@ When you make a mistake, a banner in the app reports the error at its line in th
 
 The same `Counter.boink` builds for both Android and iOS, and only the platform in the header of `app.roc` differs. A few features work on one system only, and the pages about phones say which.
 
-`boink check app.roc` reports type errors, and `boink test app.roc` runs the `expect`s in your modules. Neither needs a phone.
+`boink check app.roc` reports type errors, and `boink test app.roc` runs the `expect`s in your modules. For an Android app, it then runs the specs of `specs/` on the Linux test host of the platform. iOS has no spec host yet, so use `boink test --no-specs app.roc` there. Neither command needs a phone.
 
 ## Next steps
 

@@ -90,6 +90,7 @@ const engine = @import("root.zig");
 const adapter = @import("adapter.zig");
 const workers = @import("workers.zig");
 const conn_ids = @import("conn_ids.zig");
+const call_kinds = @import("call_kinds.zig");
 const svc_desktop = @import("svc_desktop.zig");
 const svc_folders = @import("svc_folders.zig");
 const svc_region = @import("svc_region.zig");
@@ -748,7 +749,10 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
         },
         else => {},
     }
-    const i = current() orelse guard.fatal("Host.call!: this kind runs in a task");
+    const i = current() orelse {
+        if (call_kinds.runsInTask(kind)) guard.fatal("Host.call!: this kind runs in a task");
+        return answer(3, 0, not_here);
+    };
     if (@hasDecl(@import("root"), "boink_test_entries")) {
         if (stagedAnswer(i, kind, text)) |a| return a;
     }
@@ -961,7 +965,10 @@ fn fileCall(kind: u32, num: u64, text: []const u8) Answer {
     // A file on disk is read on the IO pool; a spec's file (bytes in memory) and the hosts
     // without a pool read here, at once.
     if (svc_io.on and f.bytes == null) {
-        const i = current() orelse guard.fatal("Host.call!: this kind runs in a task");
+        const i = current() orelse {
+        if (call_kinds.runsInTask(kind)) guard.fatal("Host.call!: this kind runs in a task");
+        return answer(3, 0, not_here);
+    };
         if (kind == 81) return svc_io.digest(i, f.path, text);
         if (!ranged and f.size > Store.MAX_READ) return answer(8, f.size, "");
         return svc_io.read(i, f.path, at, if (ranged) len else f.size);
@@ -1113,7 +1120,7 @@ fn randomBytes(num: u64) Answer {
 }
 
 /// The text of the media kinds 160 to 179 (core `Media`) where `svc_media.zig` is off.
-const media_not_here = if (builtin.abi.isAndroid()) "the microphone and camera: not on Android yet" else "the microphone and camera: not on iOS yet";
+const media_not_here = if (builtin.abi.isAndroid() or @hasDecl(@import("root"), "boink_no_media")) "the microphone and camera: not on Android yet" else "the microphone and camera: not on iOS yet";
 
 // Kinds 40 (`Clipboard.text!`) and 41 (`Clipboard.set_text!`): the host's clipboard
 // (`boink_host_clipboard`, op 0 reads, 1 writes `text`). The host answers at once (200 and

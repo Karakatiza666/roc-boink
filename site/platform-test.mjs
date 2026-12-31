@@ -158,7 +158,7 @@ try {
 
   await on(wide, async (page) => {
     await open(page, '/docs/web/getting-started');
-    equal('the sections of the web', (await look(page)).sections, ['Introduction', 'Model and handlers', 'Template syntax', 'App', 'Styling', 'Special elements', 'Runtime', 'Server', 'Ship', 'Misc', 'Reference']);
+    equal('the sections of the web', (await look(page)).sections, ['Introduction', 'Model and handlers', 'Template syntax', 'App', 'Styling', 'Special elements', 'Runtime', 'Server', 'System', 'Ship', 'Misc', 'Reference']);
   });
 
   // ---- shared pages that a platform does not have ----
@@ -170,34 +170,34 @@ try {
     await on(viewport, async (page) => {
       const at = `${viewport.viewport.width}px`;
       await open(page, '/docs/macos/getting-started');
-      await open(page, '/docs/boink/boink-leave');
+      await open(page, '/docs/boink/boink-frame');
       const shown = await look(page);
       equal(`${at}: a page that MacOS does not have`, [shown.chosen, shown.headings, shown.titles, shown.page, shown.previous, shown.next, shown.crumb], ['macos', ['MacOS'], titles('macos'), [], '', '', 'MacOS']);
       equal(`${at}: it says so`, await notes(page), ['Not available on MacOS.']);
       equal(`${at}: and has its text`, await page.locator('article').innerText().then((t) => t.length > 500), true);
       // In the app, with no load of the page.
-      await follow(page, '/docs/mobile/getting-started');
+      await follow(page, '/docs/blitz/getting-started');
       await follow(page, '/docs/boink/model');
-      await page.evaluate(() => { const a = document.createElement('a'); a.href = '/roc-boink/docs/boink/boink-leave'; document.querySelector('main').append(a); a.click(); a.remove(); });
+      await page.evaluate(() => { const a = document.createElement('a'); a.href = '/roc-boink/docs/boink/boink-frame'; document.querySelector('main').append(a); a.click(); a.remove(); });
       await settle(page);
       const has = await look(page);
-      equal(`${at}: Mobile has it`, [has.url, has.page, has.previous, has.next, await notes(page)], ['/docs/boink/boink-leave', ['<boink:leave>'], '<boink:title>', '<boink:persist>', []]);
+      equal(`${at}: Blitz has it`, [has.url, has.page, has.previous, has.next, await notes(page)], ['/docs/boink/boink-frame', ['<boink:frame>'], '<boink:every>', '<boink:media>', []]);
     });
   }
-  // The neighbors go over the gap: MacOS has no `<boink:leave>` between these two.
+  // The neighbors go over the gap: MacOS has no `<boink:frame>` between these two.
   await on(wide, async (page) => {
     await open(page, '/docs/macos/getting-started');
-    await open(page, '/docs/boink/boink-title');
-    equal('next of a page before a gap', (await look(page)).next, '<boink:persist>');
-    await open(page, '/docs/boink/boink-persist');
-    equal('previous of a page after a gap', (await look(page)).previous, '<boink:title>');
+    await open(page, '/docs/boink/boink-every');
+    equal('next of a page before a gap', (await look(page)).next, '<boink:media>');
+    await open(page, '/docs/boink/boink-media');
+    equal('previous of a page after a gap', (await look(page)).previous, '<boink:every>');
     await open(page, '/docs/boink/style');
     equal('two pages in a row that MacOS does not have', [(await look(page)).previous, (await look(page)).next, await notes(page)], ['', '', ['Not available on MacOS.']]);
   });
   await on({ ...wide, javaScriptEnabled: false }, async (page) => {
-    await page.goto(`${site}/docs/boink/boink-leave`);
+    await page.goto(`${site}/docs/boink/boink-frame`);
     const shown = await look(page);
-    equal('no JavaScript: such a page is that of the web', [shown.headings, shown.titles, shown.page, shown.next, await notes(page)], [['Web'], titles('web'), ['<boink:leave>'], '<boink:persist>', []]);
+    equal('no JavaScript: such a page is that of the web', [shown.headings, shown.titles, shown.page, shown.next, await notes(page)], [['Web'], titles('web'), ['<boink:frame>'], '<boink:media>', []]);
   });
 
   // ---- the name of the platform over the list ----

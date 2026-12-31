@@ -120,7 +120,8 @@ msgs=$work/messages
 python3 -I "$here/dev_sse.py" "$msgs" "$boink" dev --roc="$roc" --port="$port" --max-seconds=500 "$app/app.roc" 2> "$work/dev.log" &
 dev=$!
 url=http://127.0.0.1:$port
-stop_dev() { pkill -INT -P "$dev" 2>/dev/null; wait "$dev" 2>/dev/null; }
+# TERM: a background job of a script ignores INT, and boink dev keeps that, so INT waits for --max-seconds.
+stop_dev() { pkill -TERM -P "$dev" 2>/dev/null; wait "$dev" 2>/dev/null; }
 trap stop_dev EXIT
 if wait_for '"type":"reload","build":1' "$msgs"; then
 	is "dev: the links of the shell" "_boink/css/ui/Badge.css _boink/css/Card.css style.css " "$(curl -s "$url/" | grep -o '<link rel="stylesheet" href="[^"]*"' | sed 's/.*href="//; s/"$//' | tr '\n' ' ')"

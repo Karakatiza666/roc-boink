@@ -1,7 +1,7 @@
 ; JS effect streams (BOINK_SPECS 6.27): `<boink:listen>` and `listen!`, driven by `emit-js`.
 ; A staged `ok` starts a stream without its real JS.
 (test "JS effects: streams of a template and of a task"
-  (setup)
+  (setup (hosts native web))
   (steps
     (answer-js "Fx.named" ok "{}")
     (click (css "#sub-toggle"))

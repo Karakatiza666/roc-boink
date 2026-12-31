@@ -34,7 +34,7 @@
 # | dvui    | platforms/dvui   | host.o: `zig build spec-dvui-host` (main_spec.zig, no DVUI)       |
 # | macos   | platforms/macos  | libhost.a: `zig build macos-linux` (the Linux test host)          |
 # | android | platforms/android| libhost.a: `zig build android-linux` (the same, Android root)    |
-# | blitz   | platforms/blitz  | none: platform/targets/x64glibc/ holds the spec host of `scripts/blitz.sh spec-host` (cargo feature spec) and its C runtime |
+# | blitz   | platforms/blitz  | none: platform/targets/x64glibc/ holds the spec host of `scripts/blitz.sh spec-host dist` (cargo feature spec; profile and path remaps of the release host) and its C runtime |
 #
 # The link inputs are normalized (scripts/release-normalize.py: no debug info, deterministic
 # archives); the archive has the license files of the checkout (blitz: also those of
@@ -138,7 +138,8 @@ spec_host_stage() {
       cp "$out/$made" "$dir/"
       ;;
     blitz)
-      scripts/blitz.sh spec-host >/dev/null || die "scripts/blitz.sh spec-host did not build the blitz spec host"
+      CARGO_ENCODED_RUSTFLAGS=$(dist_rustflags "$SPEC_ROOT") scripts/blitz.sh spec-host dist >/dev/null ||
+        die "scripts/blitz.sh spec-host dist did not build the blitz spec host"
       mkdir -p "$dir/platform/targets/x64glibc"
       cp platforms/blitz/targets/spec/x64glibc/* "$dir/platform/targets/x64glibc/"
       python3 -I scripts/blitz-licenses.py --bundle "$dir/platform" || die "the license files of the blitz spec platform"

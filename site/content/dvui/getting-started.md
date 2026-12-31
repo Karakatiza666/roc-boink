@@ -84,7 +84,7 @@ boink test app.roc
 boink build --output=my-app app.roc
 ```
 
-`check` reports type errors, `test` runs the `expect`s in your modules, and `build` writes the executable. See [Release](/docs/dvui/release).
+`check` reports type errors, `test` runs the `expect`s in your modules, then the specs of `specs/`, and `build` writes the executable. See [Release](/docs/dvui/release).
 
 ## Next steps
 

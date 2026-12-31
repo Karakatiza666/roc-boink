@@ -81,7 +81,7 @@ boink test app.roc
 boink build --output=my-app app.roc
 ```
 
-`check` reports type errors, `test` runs the `expect`s in your modules, and `build` writes the executable. To package it as a `.app` folder, see [Build a .app bundle](/docs/macos/bundle).
+`check` reports type errors, `test` runs the `expect`s in your modules, then the specs of `specs/`, and `build` writes the executable. To package it as a `.app` folder, see [Build a .app bundle](/docs/macos/bundle).
 
 ## What is not checked
 

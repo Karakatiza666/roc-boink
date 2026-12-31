@@ -459,6 +459,8 @@ final class Host: NSObject, NSTextFieldDelegate {
     var framedViews = Set<ObjectIdentifier>()
     /// The views of the `flow` and `grid` elements (Layouts.swift).
     let flowViews = NSHashTable<FlowView>.weakObjects()
+    /// The `<split>` views, whose `first-size` the end of a sync sets (Panes.swift).
+    let splitViews = NSHashTable<SplitBox>.weakObjects()
     /// Whether an attribute that can move or resize a view changed since the last
     /// layout pass (`sync`).
     var relayout = false

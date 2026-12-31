@@ -18,7 +18,7 @@ def main():
         src = h.read()
     d = os.path.abspath(".tmp/mut/app_path")
     shutil.rmtree(d, ignore_errors=True)
-    # app_path.zig imports other files of src/.
+    # The file imports others of src/, so the copy is of the whole directory.
     shutil.copytree("zig/boink/src", d)
 
     def run(text):

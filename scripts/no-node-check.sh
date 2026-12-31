@@ -2,23 +2,20 @@
 # No source of boink names a Node program or script: a string literal of zig/boink/src that is
 # "node", "nodejs", "npm", "npx" or "NODE" (also a command line that starts with one) or that ends
 # in ".mjs" fails. Comments do not count. One file may name them: npm.zig starts the package manager that
-# `npm` of a Build.roc names. Single lines may name them too (ALLOW): the web specs of `boink test`
-# run on the Node of the Playwright driver, and a unit test of devserve.zig writes a serve.mjs.
-# Usage: no-node-check.sh [SRC_DIR] (default zig/boink/src).
+# `npm` of a Build.roc names. Usage: no-node-check.sh [SRC_DIR] (default zig/boink/src).
 # The runtime check is tests/boink/no_node/run.sh.
 set -eu
 src=${1:-$(dirname "$0")/../zig/boink/src}
 exec python3 -I - "$src" <<'PY'
 import os, re, sys
 
-# (file, line) that may name Node.
+# (file, line) that name "node" as something other than a program that boink starts for a build:
+# a field name, the Node of the Playwright driver of the web specs (`boink test --host=web`), and
+# the URLs that a unit test expects to be refused.
 ALLOW = {
-    # "node" is not a program here.
     ("gen.zig", 'return if (g.fields.len > 0) g.fields[0].name else "node";'),
-    # The web specs of `boink test`: Playwright is a Node program. No other command starts it.
     ("specrelease.zig", 'const node = try std.fs.path.join(a, &.{ driver, pins.node_dir, "bin", "node" });'),
     ("spectest.zig", 'node = try std.fs.path.resolveAlloc(a, &.{ d, "..", "..", "..", "node", "bin" });'),
-    # A test that the server does not give out serve.mjs.
     ("devserve.zig", 'try f.write("dir/serve.mjs", "server");'),
     ("devserve.zig", 'for ([_][]const u8{ "/__boink/test/serve.mjs", "/__boink/test/dev-client.js", "/__boink/test/", "/__boink/test/../runtime.js" }) |p| try testing.expectEqual(404, (try f.get(p)).status);'),
 }
