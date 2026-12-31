@@ -137,9 +137,9 @@ pub const Table = struct {
         for (s.extensions) |x| if (!isExtension(x))
             return try std.fmt.allocPrint(a, "The plugin `{s}` has `{s}` in the extensions of its `sources`. An extension is a dot and a name, as `.glb`.", .{ e.name, x });
         for (s.folders, 0..) |f, k| {
-            if (foldersm.problem(f)) |why|
-                return try std.fmt.allocPrint(a, "The plugin `{s}` names the source folder `{s}`, which {s}. Give a directory of the app, as `art`.", .{ e.name, f, why });
-            for (s.folders[0..k]) |o| if (std.mem.eql(u8, o, f) or foldersm.within(o, f) != null or foldersm.within(f, o) != null)
+            if (foldersm.sourcesProblem(f)) |why|
+                return try std.fmt.allocPrint(a, "The plugin `{s}` names the source folder `{s}`, which {s}. Give a directory of the app, as `art`, or `.` for the app directory.", .{ e.name, f, why });
+            for (s.folders[0..k]) |o| if (std.mem.eql(u8, o, f) or foldersm.within(o, f) != null or foldersm.within(f, o) != null or foldersm.isAppFolder(o) or foldersm.isAppFolder(f))
                 return try std.fmt.allocPrint(a, "The plugin `{s}` names the source folders `{s}` and `{s}`, and one is in the other.", .{ e.name, o, f });
         }
         return null;
@@ -570,6 +570,8 @@ test "table: claims, one plugin per extension, boink's own extensions" {
         .{ .folders = &.{"art"}, .extensions = &.{"glb"}, .split = "whole" },
         .{ .folders = &.{"../art"}, .extensions = &.{".glb"}, .split = "whole" },
         .{ .folders = &.{ "art", "art/yard" }, .extensions = &.{".glb"}, .split = "whole" },
+        .{ .folders = &.{ ".", "art" }, .extensions = &.{".glb"}, .split = "whole" },
+        .{ .folders = &.{ "art", "." }, .extensions = &.{".glb"}, .split = "whole" },
     }) |bad| try std.testing.expect(std.mem.indexOf(u8, (try t.add(a, .{ .name = "g", .sources = bad })).?, "plugin `g`") != null);
     const tool: Tool = .{ .name = "x", .path = "x", .sha256 = "" };
     try std.testing.expect(std.mem.indexOf(u8, (try t.add(a, .{ .name = "g", .tools = &.{ tool, tool } })).?, "two tools") != null);
@@ -579,6 +581,7 @@ test "table: claims, one plugin per extension, boink's own extensions" {
     try std.testing.expect(try t.add(a, .{ .name = "g", .sources = good }) == null);
     try std.testing.expect(try t.add(a, .{ .name = "h", .sources = good }) == null);
     try std.testing.expect(try t.add(a, .{ .name = "f", .folders = &.{ "content", "contents" } }) == null);
+    try std.testing.expect(try t.add(a, .{ .name = "l", .sources = .{ .folders = &.{"."}, .extensions = &.{".roc"}, .split = "whole" } }) == null);
 }
 
 test "protocol: requests as lines, replies from lines" {

@@ -1534,7 +1534,8 @@ pub fn watchOf(a: std.mem.Allocator, io: Io, app_dir: []const u8, stage_dir: []c
         const sp = std.mem.indexOfScalar(u8, l, ' ') orelse continue;
         if (l[0] == '.') try claims.append(a, l[0..sp]);
         if (foldersm.recorded(l)) |f| try folders.append(a, f);
-        if (foldersm.recordedSources(l)) |f| try source_dirs.append(a, f);
+        // The files of the app directory are stamped as code: a change is one change.
+        if (foldersm.recordedSources(l)) |f| if (!foldersm.isAppFolder(f)) try source_dirs.append(a, f);
         // `virtual Hello vpage`: the module, then the plugin.
         if (std.mem.startsWith(u8, l, "virtual ")) {
             var parts = std.mem.splitScalar(u8, l["virtual ".len..], ' ');

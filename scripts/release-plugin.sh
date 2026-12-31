@@ -24,6 +24,7 @@
 # | plugin-markdown | plugins/markdown                         | roc-boink-markdown, mermaid-diagram |
 # | plugin-rocl     | plugins/rocl                             | roc-boink-rocl                |
 # | plugin-assets   | .tmp/rocconstein/plugins/assets (rocconstein) | its assets and gltf      |
+# | plugin-lint     | .tmp/rocconstein/plugins/lint (rocconstein) | its lint                   |
 #
 # As a function: source scripts/release-lib.sh and this file, then `release_plugin VERSION BASE`,
 # and after scripts/release.sh `release_plugins VERSION BASE [ROCCONSTEIN_URLS]`.
@@ -67,7 +68,7 @@ release_plugin() {
 
 # release_plugins VERSION BASE [URLS]: bundle each plugin into $new, with its row, and write
 # header-build.roc, the header of a Build.roc with all of them. URLS is the urls.txt of the
-# rocconstein release that the bundle rocco of $new names. Without it there is no plugin-assets.
+# rocconstein release that the bundle rocco of $new names. Without it there is no plugin-assets and no plugin-lint.
 release_plugins() {
   local version=$1 base=${2%/} urls=${3:-} name file d
   plugin_of_boink plugin-markdown plugins/markdown roc-boink-markdown
@@ -75,13 +76,16 @@ release_plugins() {
   local names=(plugin-markdown plugin-rocl)
   if [ -n "$urls" ]; then
     rocconstein_same "$urls"
-    d=$stage/plugin-assets
-    mkdir -p "$d"
-    cp .tmp/rocconstein/plugins/assets/*.roc .tmp/rocconstein/LICENSE .tmp/rocconstein/NOTICE "$d/"
-    replace "$d/main.roc" 'plugin: "../../.tmp/roc-boink/packages/plugin/main.roc"' "plugin: \"$(url_of roc-boink-plugin-api "$new")\""
-    rocconstein_urls "$d/main.roc" "$urls"
+    local plugin
+    for plugin in assets lint; do
+      d=$stage/plugin-$plugin
+      mkdir -p "$d"
+      cp .tmp/rocconstein/plugins/$plugin/*.roc .tmp/rocconstein/LICENSE .tmp/rocconstein/NOTICE "$d/"
+      replace "$d/main.roc" 'plugin: "../../.tmp/roc-boink/packages/plugin/main.roc"' "plugin: \"$(url_of roc-boink-plugin-api "$new")\""
+      rocconstein_urls "$d/main.roc" "$urls"
+      names+=(plugin-$plugin)
+    done
     rocconstein_fetch "$home" "$urls"
-    names+=(plugin-assets)
   fi
   local rows=()
   for name in "${names[@]}"; do
@@ -97,6 +101,7 @@ release_plugins() {
     printf '\tplugin: "%s",\n' "$(url_of roc-boink-plugin-api "$new")"
     printf '\tmarkdown: "%s",\n' "$(url_of plugin-markdown "$new")"
     [ -z "$urls" ] || printf '\tpacks: "%s",\n' "$(url_of plugin-assets "$new")"
+    [ -z "$urls" ] || printf '\tlint: "%s",\n' "$(url_of plugin-lint "$new")"
     printf '\trocl: "%s",\n' "$(url_of plugin-rocl "$new")"
     printf '\troc: "%s",\n}\n' "$(tr -d ' \n' <.roc-version)"
   } >"$new/header-build.roc"
@@ -125,7 +130,7 @@ rocconstein_same() {
   [ -f "$manifest" ] || die "no $manifest: download the manifest.json of the rocconstein release too"
   want=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["commit"])' "$manifest") || die "$manifest has no commit"
   have=$(git -C .tmp/rocconstein rev-parse HEAD) || die "no checkout .tmp/rocconstein (scripts/fetch-rocconstein.sh)"
-  [ "${want%-dirty}" = "$have" ] || die ".tmp/rocconstein is at $have, but the release of $1 is $want: plugin-assets must come from that commit"
+  [ "${want%-dirty}" = "$have" ] || die ".tmp/rocconstein is at $have, but the release of $1 is $want: plugin-assets and plugin-lint must come from that commit"
 }
 
 # plugin_rows DIR VERSION BASE NAME FILE...: the rows of the bundles FILE (in DIR) in

@@ -3328,6 +3328,7 @@ fn noPlugins(ctx: *Ctx, app_dir: []const u8, claims_path: []const u8) !bool {
     var lines = std.mem.splitScalar(u8, record, '\n');
     while (lines.next()) |l| {
         if (foldersm.recordedSources(l)) |folder| {
+            if (foldersm.isAppFolder(folder)) continue;
             try ctx.err.print(ctx.a, "boink: {s}: a plugin makes modules and assets from this directory, and --no-plugins runs no plugin\n", .{try foldersm.shown(ctx.a, app_dir, folder)});
             failed = true;
             continue;

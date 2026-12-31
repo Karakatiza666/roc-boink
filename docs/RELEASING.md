@@ -31,6 +31,7 @@ Every file goes into `dist/VERSION/`, and from there to the release page. A rele
 | `roc-boink-plugin` | platform | `scripts/release-plugin.sh`, called by `scripts/release-platforms.sh VERSION` | yes |
 | `plugin-markdown`, `plugin-rocl` | package | `scripts/release-plugin.sh`, called by `scripts/release-platforms.sh VERSION` | yes |
 | `plugin-assets` | package | the same, with `ROCCONSTEIN_URLS` | yes |
+| `plugin-lint` | package | the same, with `ROCCONSTEIN_URLS` | yes |
 | `roc-boink-dvui` | package | `scripts/release-dvui.sh`, called by `scripts/release-platforms.sh VERSION` | yes |
 | `roc-boink-dvui-platform` | platform | `scripts/release-dvui.sh`, called by `scripts/release-platforms.sh VERSION` | yes |
 | `roc-boink-mobile` | package | `scripts/release-android.sh`, called by `scripts/release-platforms.sh VERSION` | yes |
@@ -175,7 +176,7 @@ export ROCCONSTEIN_URLS=.tmp/rocconstein-release/urls.txt
 tools/zig/zig build release -Dversion=VERSION
 ```
 
-`ROCCONSTEIN_URLS` is required: the `urls.txt` of the rocconstein release that the bundle `rocco` names (a path from the root of the repository, or an absolute path). The script replaces the `core` path of `packages/rocco` by the core URL of this release, and each path into `.tmp/rocconstein` by the URL of that package. It stops when the variable is not set, or when the file has no row for a package that `rocco` names. When the bundle files lie beside `urls.txt`, the checks take them from there; else Roc downloads them. `scripts/release-platforms.sh VERSION` reads the variable too, for `plugin-assets` and the headers of a game. It takes the plugin from the checkout `.tmp/rocconstein`, and stops when that is not at the commit in `manifest.json`.
+`ROCCONSTEIN_URLS` is required: the `urls.txt` of the rocconstein release that the bundle `rocco` names (a path from the root of the repository, or an absolute path). The script replaces the `core` path of `packages/rocco` by the core URL of this release, and each path into `.tmp/rocconstein` by the URL of that package. It stops when the variable is not set, or when the file has no row for a package that `rocco` names. When the bundle files lie beside `urls.txt`, the checks take them from there; else Roc downloads them. `scripts/release-platforms.sh VERSION` reads the variable too, for `plugin-assets`, `plugin-lint` and the headers of a game. It takes the two plugins from the checkout `.tmp/rocconstein`, and stops when that is not at the commit in `manifest.json`.
 
 For a dry run before rocconstein has a release, make the rocconstein release folder first, in a checkout of rocconstein: `scripts/release.sh 0.1.0 '' DIR`, then give `ROCCONSTEIN_URLS=DIR/urls.txt` here. `BOINK_DIR=dist/VERSION scripts/release-check.sh DIR` in that checkout then checks its examples on the two releases. The later steps of this page that fill a Roc cache from `dist/VERSION` download the rocconstein bundles, so they need the published rocconstein release.
 
@@ -258,6 +259,7 @@ Each bundle has `package.toml` at its root, next to `main.roc`. The Talon regist
 | `plugin-markdown` | `plugins/markdown/package.toml` |
 | `plugin-rocl` | `plugins/rocl/package.toml` |
 | `plugin-assets` | `plugins/assets/package.toml` of rocconstein |
+| `plugin-lint` | `plugins/lint/package.toml` of rocconstein |
 | `roc-boink-plugin-api` | `packages/plugin/package.toml` |
 | `roc-boink-dvui` | `packages/dvui/package.toml` |
 | `roc-boink-mobile` | `packages/mobile/package.toml` |

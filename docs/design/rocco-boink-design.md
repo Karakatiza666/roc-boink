@@ -633,13 +633,13 @@ Limit: the counters come from the frame reports of the host.
 
 ### 3.19 lint
 
-`packages/lint/lint.py` reads the source and reports the forms that copy the lists of a game, and two forms that give a wrong game with no message:
+The package `lint` reads the source and reports the forms that copy the lists of a game, and two forms that give a wrong game with no message. It has no effects. The plugin `plugins/lint` (release artifact `plugin-lint`) gives its findings as warnings of `boink check`, `boink dev` and `boink build`:
 
-```sh
-python3 -I packages/lint/lint.py my-game/
+```roc
+build = Build.{ plugins: [BoinkPlugin.use(Lint.plugin, {})] }
 ```
 
-The README of `lint` lists the rules. A comment `# lint: ok, <why>` removes a finding. The Roc package `Lint.system` is not built.
+The README of `lint` lists the rules. A comment `# lint: ok, <why>` removes a finding.
 
 ## 4. The connection to Boink
 
@@ -784,7 +784,7 @@ The IDE is a DVUI app in the folder `ide/` of rocconstein: files, a code editor,
 | `FrameStats` report | `Frame.Input.reports` in the same hosts, and the panel of `debug` | the counts of the last turn |
 | Spec steps `(host expect frame-stats NAME max N)` | specs of any Boink app | a game fails its own test when a turn allocates more |
 | `tests/copies` | rocconstein and roc-boink (`SUITE=kit`) | after the warm-up, no allocation besides the model box, with two entity counts |
-| `lint.py` | rocconstein | forms in the source that copy |
+| `lint` | rocconstein, and each app with the plugin | forms in the source that copy |
 | Browser checks of the examples | rocconstein | pictures, sounds, inputs and allocations of the games |
 | `tests/determinism` | rocconstein | the same state hashes on x64 and wasm32 |
 
@@ -866,7 +866,6 @@ The counts that fit 2 ms of GPU compute a step are in the [README of rocconstein
 | Part | State |
 | --- | --- |
 | Play mode of the IDE, and a change in the running game before the save | the design is `rocconstein-author-design.md` |
-| `Lint.system` and checks at build time | only `lint.py` |
 | A network transport for lockstep and server modes | the simulation supports them, and the game sends the inputs itself |
 | Occlusion culling | `cull` tests the frustum and the distance only |
 | Contact of cloth with itself | none |

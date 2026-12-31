@@ -3591,6 +3591,7 @@ An app with no checkout of roc-boink names these packages by their release URLs.
 | `markdown` | `plugin-markdown` | `Markdown.plugin`: [`.md` files as pages](#the-markdown-plugin) |
 | `rocl` | `plugin-rocl` | `Rocl.plugin`: `.rocl` files, the levels of a game |
 | `packs` | `plugin-assets` | `Assets.plugin`: the models, pictures and sounds of a game, from [rocconstein](https://github.com/Karakatiza666/rocconstein/tree/main/plugins/assets) |
+| `lint` | `plugin-lint` | `Lint.plugin`: warnings about code that copies the lists of a game, from [rocconstein](https://github.com/Karakatiza666/rocconstein/tree/main/plugins/lint) |
 
 A plugin works with the `roc-boink-plugin-api` that its header names. So the plugins, the plugin platform and `boink` are of one release. A plugin of another author names the same `roc-boink-plugin-api` URL.
 
@@ -3919,6 +3920,8 @@ A file that prints a view itself (`Html.render`, `view.render`) needs all of the
 ### Files and modules from bytes
 
 A Roc plugin or an Exe plugin with the hook `emit` gets files as bytes and gives assets and Roc modules. The plugin names the directories and the extensions in `sources`, and boink calls `emit` for one batch of these files at a time:
+
+A source directory is a directory of the app, or `.`, the app directory itself, for a plugin that reads the `.roc` files of an app. In `.`, boink follows no link and reads no name that starts with a dot. `boink dev` takes these files as the code that they are: a change of a module runs the plugin with its build, one time. A change of a template that needs no build does not run it.
 
 | Step | What happens |
 |---|---|
