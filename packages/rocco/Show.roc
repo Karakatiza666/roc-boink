@@ -177,10 +177,12 @@ Show :: { stage : Stage, models : Models, speakers : Speakers, library : Library
 	}
 
 	## `repaint_ground` for data that show another ground only inside of these boxes in metres, as
-	## `Areas.Built.changed` gives them: only the tiles there are drawn again.
-	repaint_ground_in : Show, List({ min : { x : F32, z : F32 }, max : { x : F32, z : F32 } }), U64, List(U8) -> Show
-	repaint_ground_in = |{ stage: a, models: b, speakers: d, library, art, cells, alpha: e, size: f, device: h, groups: i, extra }, boxes, offset, bytes| {
-		(a2, extra2) = repainted(a, extra, |ground, s| ground.repaint_in(s, boxes, offset, bytes))
+	## `Areas.Built.changed` gives them: only the tiles there are drawn again. Call it in each `show`
+	## with the number of changes so far. It writes once for each number, also when a picture shows
+	## more than one step.
+	repaint_ground_in : Show, U64, List({ min : { x : F32, z : F32 }, max : { x : F32, z : F32 } }), U64, List(U8) -> Show
+	repaint_ground_in = |{ stage: a, models: b, speakers: d, library, art, cells, alpha: e, size: f, device: h, groups: i, extra }, version, boxes, offset, bytes| {
+		(a2, extra2) = repainted(a, extra, |ground, s| ground.repaint_in(s, version, boxes, offset, bytes))
 		{ stage: a2, models: b, speakers: d, library, art, cells, alpha: e, size: f, device: h, groups: i, extra: extra2 }
 	}
 
@@ -263,6 +265,6 @@ expect {
 	stage = Stage.new(Stage.flat).install(parts).turn()
 	writes = |s| s.finish().commands().len() > stage.finish().commands().len()
 	(once, extra) = repainted(stage, Extra.new({ grounds: [ground], crowds: [], panels: [] }), |g, s| g.repaint(s, 0, [1, 2, 3, 4]))
-	(twice, _) = repainted(stage, extra, |g, s| g.repaint_in(s, [], 4, [5, 6, 7, 8]))
+	(twice, _) = repainted(stage, extra, |g, s| g.repaint_in(s, 1, [], 4, [5, 6, 7, 8]))
 	writes(once) and writes(twice)
 }

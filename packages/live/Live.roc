@@ -58,7 +58,7 @@ import scene.Thing
 ##
 ## A map of the package `areas` goes into the same list, with what the game makes from it:
 ##
-##     Live.areas("Depot.rows", |w| w.map, |w, map, boxes| Ok({ ..w, map, grid: w.grid.relayer("ground", boxes, |at| map.at(at).number()).renew(), boxes, dirty: 8 }))
+##     Live.areas("Depot.rows", |w| w.map, |w, map, boxes| Ok({ ..w, map, grid: w.grid.relayer("ground", boxes, |at| map.at(at).number()).renew(), boxes, version: w.version + 1 }))
 ##
 ## The map keeps what `set` and `lay` changed on it. The new text of numbers alone reaches the game with no run of
 ## the Roc compiler.

@@ -134,14 +134,14 @@ set = |w, map, boxes| Ok({
 	..w,
 	map,
 	boxes,
-	dirty: 4,                                                    # steps in which `show` calls `repaint_ground_in`
+	version: w.version + 1,
 	picture: map.picture({ look: Land.look }),
 	grid: w.grid.relayer("areas", boxes, |p| map.at(p).index()).renew(),
 	ground: ground_of(map).taking(w.ground),                     # the mesh, with the houses of the old one
 })
 
 # in `show`
-drawn = if (w.dirty > 0) s.repaint_ground_in(w.boxes, 0, w.picture.data) else s
+drawn = s.repaint_ground_in(w.version, w.boxes, 0, w.picture.data)   # writes once for each version
 ```
 
 [tests/live/field](../../tests/live/field/Walk.roc) is a whole game with it.
