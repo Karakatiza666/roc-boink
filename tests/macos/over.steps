@@ -4,6 +4,7 @@ start
 click button "setup"
 await-work
 frame 1000
+drawables screen 1
 # The devices start with the first press, and the runner decides whether the window has the focus.
 devices-mac-press panel
 devices-mac-release
@@ -30,4 +31,5 @@ devices-mac-release
 frame 1096
 click button "show"
 dump
+drawables screen 7
 capture screen
