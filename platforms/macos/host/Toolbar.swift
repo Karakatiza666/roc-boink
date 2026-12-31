@@ -23,7 +23,8 @@ final class Toolbar: NSObject, NSToolbarDelegate {
 
     init(_ node: Node) {
         self.node = node
-        bar = NSToolbar(identifier: "boink.toolbar.\(node.id ?? noHandle)")
+        // AppKit syncs the display mode and items of toolbars that share an identifier, across windows.
+        bar = NSToolbar(identifier: "boink.toolbar.\(UUID().uuidString)")
         super.init()
         bar.delegate = self
         bar.allowsUserCustomization = false
