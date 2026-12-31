@@ -35,6 +35,7 @@ const build_info = @import("build_info");
 const app_pathm = @import("app_path.zig");
 const roc_targetm = @import("roc_target.zig");
 const Io = std.Io;
+const FileHash = @import("file_hash.zig").FileHash;
 const gen = @import("gen.zig");
 const near = @import("near.zig");
 const loadsm = @import("loads.zig");
@@ -2631,7 +2632,7 @@ fn noPlugins(ctx: *Ctx, app_dir: []const u8, claims_path: []const u8) !bool {
 /// The transform cache key (design 6): the plugin's name, version and code (`ident`), the
 /// schema, the file's name and bytes, and the bytes of each dependency of its last run.
 fn transformKey(e: pluginm.Entry, schema: []const u8, file: []const u8, text: []const u8, deps: []const pluginm.Dep) u64 {
-    var h = std.hash.Wyhash.init(0x504c3133);
+    var h = FileHash.init(0x504c3133);
     for ([_][]const u8{ e.name, e.version, e.ident, schema, file, text }) |part| {
         h.update(std.mem.asBytes(&part.len));
         h.update(part);
@@ -4575,6 +4576,7 @@ test {
     _ = noticesm;
     _ = @import("dvuidev.zig");
     _ = @import("known.zig");
+    _ = @import("file_hash.zig");
     _ = @import("migrate.zig");
     _ = @import("retag.zig");
     _ = jsstripm;
