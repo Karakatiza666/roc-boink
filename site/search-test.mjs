@@ -109,7 +109,7 @@ for (const [query, within, wanted] of queries) {
 }
 
 const labels = new Map(index.map(([path, group]) => [path, group]));
-equal('the labels of shared pages', ['each', 'style', 'class', 'boink-leave'].map((slug) => labels.get(`/docs/boink/${slug}`)), ['All platforms', 'Web, Blitz', 'Web, Blitz, DVUI', 'Web, Blitz, DVUI, Mobile']);
+equal('the labels of shared pages', ['each', 'style', 'class', 'boink-window'].map((slug) => labels.get(`/docs/boink/${slug}`)), ['All platforms', 'Web, Blitz', 'Web, Blitz, DVUI', 'Web, Blitz, DVUI, MacOS']);
 for (const platform of ['web', 'blitz', 'dvui', 'macos', 'mobile']) {
   for (const [query, slug] of [['install', 'getting-started'], ['dev mode', 'dev-mode']]) {
     equal(`"${query}" for a reader of ${platform}`, search(site, query, platform)[0].href.split('#')[0], `/docs/${platform}/${slug}`);
