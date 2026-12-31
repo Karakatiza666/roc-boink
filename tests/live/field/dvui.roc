@@ -18,6 +18,7 @@ app [Model, main] {
 	save: "../../../.tmp/rocconstein/packages/save/main.roc",
 	scene: "../../../.tmp/rocconstein/packages/scene/main.roc",
 	stage: "../../../.tmp/rocconstein/packages/stage/main.roc",
+	terrain: "../../../.tmp/rocconstein/packages/terrain/main.roc",
 	text: "../../../.tmp/rocconstein/packages/text/main.roc",
 }
 

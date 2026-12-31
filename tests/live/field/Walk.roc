@@ -1,6 +1,7 @@
 import Field
 import Land
 import areas.Areas
+import areas.Heights
 import debug.Survey
 import devmode.DevMode
 import game.Overhead
@@ -16,8 +17,10 @@ import rb.Game
 import rocco.Kit
 import rocco.RoccoFrame
 import rocco.Show
+import scene.Ref
 import save.Save
 import stage.Stage
+import terrain.Water
 import text.Book
 
 ## A walker on the map of Field.rocl, which the game takes while it runs, for tests/live/field.mjs.
@@ -35,6 +38,11 @@ Walk :: [].{
 		picture : Areas.Layer,
 		boxes : List(Live.Part),
 		version : U64,
+		# The heights that the areas give the ground, the boxes in which they changed last and how often they changed.
+		heights : Heights,
+		risen : List(Live.Part),
+		rises : U64,
+		waters : List(Water.Body),
 		# The steps until the triangles of a new map are made. 0: they are of this map.
 		wait : U32,
 		spot : Ground.Spot,
@@ -59,10 +67,11 @@ Walk :: [].{
 		stream: Kit.made_land({
 			width: 512,
 			depth: 512,
-			height: |_, _| 0,
+			height: |x, z| start.heights.at(flat, x, z),
 			material: |_, _| 0,
 			materials: [{ colour: 0xFF30_6050, rough: 0.9 }],
 			ground: Kit.painted_ground(start.picture),
+			water: Kit.water,
 		}),
 		live: Live.tables({
 			tables: [Live.areas("Field.rows", |w| w.map, taken)],
@@ -85,9 +94,37 @@ Walk :: [].{
 			spot = w.ground.spot(Ground.nowhere, { x, z })
 			"${Land.pace(w.map.at({ x, z })).to_str()}/${((w.grid.pace({ x, z }, 0) * 100).round_to_i64_try() ?? 0).to_str()}/${w.ground.percent(spot, 0).to_str()}"
 		}
-		"${state} fault=${k.fault} steps=${w.steps.to_str()} x=${((w.at.x * 10).round_to_i64_try() ?? 0).to_str()} middle=${point(256, 256)} west=${point(220, 256)} house=${point(300, 256)} said=${Str.join_with(w.survey.said(), " | ")}"
+		"${state} fault=${k.fault} steps=${w.steps.to_str()} x=${((w.at.x * 10).round_to_i64_try() ?? 0).to_str()} middle=${point(256, 256)} west=${point(220, 256)} house=${point(300, 256)} pond=${bed(w, 332, 220)} bank=${bed(w, 303, 220)} said=${Str.join_with(w.survey.said(), " | ")}"
 	}
 }
+
+flat : F32, F32 -> F32
+flat = |_, _| 0
+
+# The depth of the water at a point in cm, and the percent of the pace there in the grid, 0 for no way.
+bed : Walk.W, F32, F32 -> Str
+bed = |w, x, z| {
+	pace = if (w.grid.cost({ x, z }) == 255) 0 else w.grid.pace({ x, z }, 0) * 100
+	"${((depth(w.waters, w.heights, x, z) * 100).round_to_i64_try() ?? 0).to_str()}/${(pace.round_to_i64_try() ?? 0).to_str()}"
+}
+
+depth : List(Water.Body), Heights, F32, F32 -> F32
+depth = |waters, heights, x, z| Water.depth_at(waters, x, z, heights.at(flat, x, z))
+
+# A walker goes through water of less than 1 m, slowly.
+wet : List(Water.Body), Heights -> (Grid.Point -> U32)
+wet = |waters, heights| |p| {
+	deep = depth(waters, heights, p.x, p.z)
+	if (deep <= 0) 0 else if (deep < 1) 1 else 2
+}
+
+# Still water around the area `pond`, wherever the author moves it.
+waters_of : Areas.Built(Land) -> List(Water.Body)
+waters_of = |map|
+	match map.find(Ref.of("pond")) {
+		Ok(number) => map.place(number).map_ok(|at| [{ level: Land.level, area: Water.around(at, 1), look: { ..Water.lake, foam: 0, wave: 0 } }]) ?? []
+		Err(_) => []
+	}
 
 start : Walk.W
 start = started(Field.built)
@@ -95,12 +132,18 @@ start = started(Field.built)
 started : Areas.Built(Land) -> Walk.W
 started = |map| {
 	map,
-	grid: Grid.square({ width: 256, height: 256, cell: 2, x: 0, z: 0 }).layer("areas", Land.all.map(|k| [Land.pace(k)]), |p| map.at(p).index()),
+	grid: Grid.square({ width: 256, height: 256, cell: 2, x: 0, z: 0 })
+		.layer("areas", Land.all.map(|k| [if (k == Water) 100 else Land.pace(k)]), |p| map.at(p).index())
+		.layer("water", [[100], [40], [0]], wet(waters_of(map), map.heights())),
 	# A house of 8 m beside the wood.
 	ground: ground_of(map).build({ corners: [{ x: 296, z: 252 }, { x: 304, z: 252 }, { x: 304, z: 260 }, { x: 296, z: 260 }], kind: 0 }).0,
 	picture: map.picture({ look: Land.look }),
 	boxes: [],
 	version: 0,
+	heights: map.heights(),
+	risen: [],
+	rises: 0,
+	waters: waters_of(map),
 	wait: 0,
 	spot: Ground.nowhere,
 	at: { x: 150, z: 298 },
@@ -116,8 +159,12 @@ ground_of = |map| Ground.new(Mesh.new(map.outlines(0.1), { side: 20, least: 2.5 
 # than all other parts, and only once for many changes in a row.
 taken : Walk.W, Areas.Built(Land), List(Live.Part) -> Try(Walk.W, Str)
 taken = |w, map, boxes| {
-	grid = w.grid.relayer("areas", boxes, |p| map.at(p).index()).renew()
-	Ok({ ..w, map, grid, picture: map.picture({ look: Land.look }), boxes, version: w.version + 1, wait: 12 })
+	(heights, waters) = (map.heights(), waters_of(map))
+	risen = w.heights.changed(heights)
+	grid = w.grid.relayer("areas", boxes, |p| map.at(p).index()).relayer("water", risen, wet(waters, heights)).renew()
+	next = { ..w, map, grid, heights, risen, waters, rises: w.rises + (if (risen.is_empty()) 0 else 1) }
+	# With other heights only, the picture and the triangles stay.
+	Ok(if (boxes.is_empty()) next else { ..next, picture: map.picture({ look: Land.look }), boxes, version: w.version + 1, wait: 12 })
 }
 
 game : Game.Spec(Walk.W, Actions(Walk.Act), {}, [Nothing], RoccoFrame.Lent)
@@ -195,7 +242,7 @@ show = |w, s| {
 		.light(Sun({ toward: { x: 0.3, y: 0.9, z: -0.2 }, colour: { x: 2.4, y: 2.4, z: 2.4 }, casts: False }))
 		.light(Ambient({ up: { x: 0.5, y: 0.5, z: 0.5 }, down: { x: 0.2, y: 0.2, z: 0.2 } }))
 	written = seen.repaint_ground_in(w.version, w.boxes, 0, w.picture.data)
-	drawn = written.terrain()
+	drawn = written.remake_ground(w.rises, w.risen, |x, z| w.heights.at(flat, x, z)).terrain().water(w.waters, 0)
 	match DevMode.only(|{}| author(drawn, w)) {
 		On(next) => next
 		Off => drawn

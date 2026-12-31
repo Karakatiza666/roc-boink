@@ -9,6 +9,8 @@
 // | --- | --- |
 // | a point of the wood | no build. The picture, the grid and the mesh have the new outline, and the walker goes on |
 // | the whole wood goes away and comes back | the meadow shows, and then the same picture as before |
+// | another depth of the pond | no build. The bed, the water and the pace in the water change, and the old depth gives the old picture |
+// | the pond goes 24 m to the west | the same, with the old bed filled |
 // | an outline that crosses itself | no build. The last good map stays, and a report on the page names the line |
 // | the outline is right again | no build, and the report goes |
 // | many changes, one after the other | the last one shows, the same picture as after a new load of the page |
@@ -33,8 +35,10 @@ cpSync(path.join(root, 'tests/live/field'), app, { recursive: true, filter: (p) 
 const map = path.join(app, 'Field.rocl');
 const first = readFileSync(map, 'utf8');
 const WOOD = '[(236, 236), (276, 236), (276, 276), (236, 276)]';
-const save = (outline) => {
-  writeFileSync(map, first.replace(WOOD, outline));
+const POND = '[(316, 200), (350, 204), (348, 240), (314, 238)]';
+const WEST = '[(292, 200), (326, 204), (324, 240), (290, 238)]';
+const save = (outline, pond = POND, depth = 3) => {
+  writeFileSync(map, first.replace(WOOD, outline).replace(POND, pond).replace('depth: 3', `depth: ${depth}`));
   return Date.now();
 };
 
@@ -59,22 +63,29 @@ function paced() {
     queue = this;
     return submit.apply(this, a);
   };
-  // One pixel in the middle of each picture: `turns` has the time of each change between wood and meadow.
+  // One pixel in the middle of each picture: `turns` has the time of each change between wood and meadow. `moves`
+  // has the time of each other colour at the place `spot` of the picture.
   let reads = false;
   window.turns = [];
+  window.moves = [];
+  window.spot = [0.5, 0.5];
   const look = async () => {
     const at = document.querySelector('canvas')?.boinkContext;
     if (reads || !at?.t) return;
     reads = true;
     const { device } = at.c;
-    const b = device.createBuffer({ size: 256, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    const b = device.createBuffer({ size: 512, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
     const e = device.createCommandEncoder();
     e.copyTextureToBuffer({ texture: at.t, origin: [at.t.width >> 1, at.t.height >> 1] }, { buffer: b, bytesPerRow: 256 }, [1, 1]);
+    const [u, v] = window.spot;
+    e.copyTextureToBuffer({ texture: at.t, origin: [Math.floor(at.t.width * u), Math.floor(at.t.height * v)] }, { buffer: b, offset: 256, bytesPerRow: 256 }, [1, 1]);
     device.queue.submit([e.finish()]);
     await b.mapAsync(GPUMapMode.READ);
     const p = new Uint8Array(b.getMappedRange());
     const dark = p[0] + p[1] + p[2] > 60 && p[0] + p[1] + p[2] < 300;
+    const colour = p[256] + p[257] + p[258];
     b.destroy();
+    if (Math.abs((window.moves.at(-1)?.colour ?? -99) - colour) > 4) window.moves.push({ colour, at: Date.now() });
     if (window.turns.at(-1)?.dark !== dark) window.turns.push({ dark, at: Date.now() });
     reads = false;
   };
@@ -100,8 +111,8 @@ try {
   await page.goto(`http://localhost:${port}/`);
   const seen = async () => {
     const text = (await page.evaluate(() => document.getElementById('status')?.textContent)) ?? '';
-    const [, state, fault, steps, x, middle, west, house, said] = /^(.*?) fault=(.*) steps=(\d+) x=(\S+) middle=(\S+) west=(\S+) house=(\S+) said=(.*)$/s.exec(text) ?? [];
-    return { text, state, fault, steps: Number(steps), x: Number(x), middle, west, house, said };
+    const [, state, fault, steps, x, middle, west, house, pond, bank, said] = /^(.*?) fault=(.*) steps=(\d+) x=(\S+) middle=(\S+) west=(\S+) house=(\S+) pond=(\S+) bank=(\S+) said=(.*)$/s.exec(text) ?? [];
+    return { text, state, fault, steps: Number(steps), x: Number(x), middle, west, house, pond, bank, said };
   };
   // The RGB of the ground in the middle.
   const pixels = async () => (await page.evaluate(() => window.boinkPresented([[0.5, 0.5]])))[0].slice(0, 3);
@@ -164,6 +175,37 @@ try {
   console.log(`field: ${times.join(', ')} ms from the save to the picture, load ${loadavg()[0].toFixed(0)}, the longest time between two frames ${(await gaps()).toFixed(0)} ms`);
   check((await rests()) === old, 'the same picture as at the start');
 
+  // The ground: `pond` and `bank` are the depth of the water in cm and the pace in the grid, in the pond and 12 m west of its outline.
+  check((await seen()).pond === '300/0' && (await seen()).bank === '0/100', `the pond is deep, and its bank is dry: ${(await seen()).text}`);
+  // Their places in the picture, where 1 m is 3.08 pixels and x goes to the left.
+  const place = (x, z) => [0.5 - ((x - 256) * 3.08) / 640, 0.5 - ((z - 256) * 3.03) / 360];
+  const SPOTS = { pond: place(332, 220), bank: place(303, 220) };
+  for (const [what, spot, other, there] of [
+    ['another depth', 'pond', [WOOD, POND, 0.6], async (s) => s.pond === '60/40' && s.bank === '0/100'],
+    ['the pond goes west', 'bank', [WOOD, WEST, 3], async (s) => s.bank === '300/0'],
+  ]) {
+    await page.evaluate((at) => void ((window.spot = at), (window.moves = [])), SPOTS[spot]);
+    await sleep(500);
+    const waits = [];
+    for (let i = 0; i < 6; i++) {
+      const away = i % 2 === 0;
+      await page.evaluate(() => window.moves.splice(0, window.moves.length - 1));
+      saved = save(...(away ? other : [WOOD]));
+      const ok = await until(async () => (await page.evaluate(() => window.moves.length)) > 1, 30000);
+      if (!ok) check(false, `${what}: the picture after change ${i}`);
+      // The tiles come one after the other: the last change of the pixel counts.
+      const now = await rests();
+      waits.push((await page.evaluate(() => window.moves.at(-1).at)) - saved);
+      const s = await seen();
+      if (away) {
+        if (i === 0) check((await there(s)) && now !== old, `${what}: the water, the pace and the picture: ${s.text}`);
+      } else if (i === 1) check(s.pond === '300/0' && s.bank === '0/100' && now === old, `${what}, and back: ${s.text}`);
+      if (i === 0) await gaps();
+    }
+    console.log(`field: ${what}: ${waits.join(', ')} ms from the save to the picture, load ${loadavg()[0].toFixed(0)}, the longest time between two frames ${(await gaps()).toFixed(0)} ms`);
+    await goes(what);
+  }
+
   save('[(236, 236), (276, 276), (276, 236), (236, 276)]');
   const report = () => page.evaluate(() => document.getElementById('boink-dev-overlay')?.textContent ?? '');
   check(await until(async () => /Field\.rocl:9: .*crosses itself/s.test(await report()), 30000), `a wrong outline: ${await report()}`);
@@ -176,7 +218,7 @@ try {
     save(`[(${200 + i}, 230), (${270 + i}, ${240 + i}), (276, 280), (${230 - i}, 276)]`);
     await sleep(40);
   }
-  save('[(214, 236), (262, 240), (276, 276), (232, 270)]');
+  save('[(214, 236), (262, 240), (276, 276), (232, 270)]', POND, 2);
   check(await until(async () => /^60/.test((await seen()).middle) && (await seen()).west === '100/100/100', 30000), 'after many changes the last one counts');
   await goes('many changes');
   const last = await rests();
@@ -185,7 +227,7 @@ try {
   await until(async () => (await seen()).state === 'ready', 60000);
   check((await rests()) === last, 'the same picture as after a new load');
   const fresh = await seen();
-  check(fresh.middle === state.middle && fresh.west === state.west && fresh.house === state.house, 'and the same speeds');
+  check(fresh.middle === state.middle && fresh.west === state.west && fresh.house === state.house && fresh.pond === state.pond && fresh.pond === '200/0', 'and the same speeds');
 
   await page.mouse.move(8 + 320, 8 + 180);
   check(await until(async () => /60 % of the full speed \| areas: wood 60 % gives the speed/.test((await seen()).said), 10000), `the ground under the pointer: ${(await seen()).said}`);

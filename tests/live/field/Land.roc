@@ -25,6 +25,10 @@ Land := [Meadow, Road, Wood, Water].{
 			Water => 0
 		}
 
+	## The level of the water of the pond.
+	level : F32
+	level = -0.5
+
 	## The row in the tables of `Walk`.
 	index : Land -> U32
 	index = |land|

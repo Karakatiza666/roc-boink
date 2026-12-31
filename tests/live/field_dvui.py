@@ -9,6 +9,7 @@
 # | the wood goes away | no build and no new start. The map, the grid and the mesh have it, and the meadow shows |
 # | an outline that crosses itself | no build. The last good map stays, and `boink dev` tells the line |
 # | the wood comes back | the picture of the start |
+# | another depth of the pond | no build. The bed, the pace in the water and the picture have it |
 #
 # It needs `zig build -Dgpu dvui-spec-host` and `zig build media-libs`.
 import os, re, shutil, signal, subprocess, sys, time
@@ -68,8 +69,8 @@ def main():
         dev = subprocess.Popen([boink, "dev", "--roc=" + roc, "--max-seconds=600", os.path.join(WORK, "dvui.roc"), "--", "--script", steps], cwd=ROOT, env=env, stdout=out, stderr=out, start_new_session=True)
 
     def status():
-        found = re.findall(r"(\w+) fault=(.*?) steps=(\d+) x=\S+ middle=(\S+) west=(\S+) house=(\S+)", read(log))
-        return found[-1] if found else ("", "", "0", "", "", "")
+        found = re.findall(r"(\w+) fault=(.*?) steps=(\d+) x=\S+ middle=(\S+) west=(\S+) house=(\S+) pond=(\S+)", read(log))
+        return found[-1] if found else ("", "", "0", "", "", "", "")
 
     def until(probe, seconds):
         end = time.time() + seconds
@@ -79,8 +80,8 @@ def main():
             time.sleep(0.05)
         return False
 
-    # The RGB of the middle, of a picture that is complete.
-    def middle():
+    # The RGB at a place of the picture, when it is complete.
+    def colour(u, v):
         try:
             with open(picture, "rb") as f:
                 data = f.read()
@@ -88,10 +89,17 @@ def main():
             w, h = int(head[1]), int(head[2])
             if len(data) - head.end() != w * h * 3:
                 return None
-            at = head.end() + (h // 2 * w + w // 2) * 3
+            at = head.end() + (int(h * v) * w + int(w * u)) * 3
             return tuple(data[at : at + 3])
         except (OSError, TypeError):
             return None
+
+    def middle():
+        return colour(0.5, 0.5)
+
+    # The pond of field.mjs.
+    def water():
+        return colour(0.134, 0.803)
 
     def dark():
         p = middle()
@@ -106,7 +114,7 @@ def main():
 
     try:
         check(until(lambda: status()[3] == "60/60/60" and dark(), 500), f"the wood is in the middle: {status()} {middle()}")
-        builds, start = starts(), middle()
+        builds, start, deep = starts(), middle(), water()
         saved = time.time()
         write(source, first.replace(WOOD, AWAY))
         check(until(lambda: status()[3] == "100/100/100" and bright(), 60), f"the wood goes away: {status()} {middle()}")
@@ -115,6 +123,9 @@ def main():
         check(until(lambda: re.search(r"^Field\.rocl:9: .*crosses itself", read(log), re.M) and "error shown" in read(log), 60) and status()[3] == "100/100/100", f"a wrong outline: {status()}")
         write(source, first)
         check(until(lambda: status()[1] == "" and status()[3] == "60/60/60" and middle() == start, 60), f"the wood comes back: {status()} {middle()}")
+        write(source, first.replace("depth: 3", "depth: 0.6"))
+        shallow = until(lambda: status()[6] == "60/40" and water() and sum(map(abs, (a - b for a, b in zip(water(), deep)))) > 12, 60)
+        check(status()[6] == "60/40" and shallow, f"another depth: {status()} {deep} {water()}")
         check(starts() == builds and int(status()[2]) > 0, "no build")
     finally:
         os.killpg(dev.pid, signal.SIGTERM)
