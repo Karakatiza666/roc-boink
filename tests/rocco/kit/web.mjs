@@ -4,7 +4,7 @@
 // packs.txt is the output of `roc test` of bake/main.roc.
 // Checks of Dots: the load task ends and the game draws, the keys fire, a hit counts, a saved game
 // comes back, each frame allocates at most 8 times and the command list keeps its place, and a
-// missing pack index gives `Failed` with its path.
+// missing pack index gives `Failed` with its path. The load holds nothing that `start` captures.
 // Checks of Cove: a missing pack file gives `Failed` with its path, a restart loads it, the model
 // of the pack has the colour of its texture, a pack loads while the game runs, and a missing file
 // of such a pack is in `fault`.
@@ -122,6 +122,11 @@ if (!DEV) {
 await page.click('#save');
 check(await until(async () => (await score(page)) === 100 + (last % 256)), `a saved score comes back (${last}, then ${await score(page)})`);
 check(errors.length === 0, `no page error (${errors.slice(0, 3).join('; ')})`);
+
+const held = await open('flags=held');
+check(await until(async () => (await textIn(held, 'status')) === 'ready'), 'a game whose `start` captures its world loads');
+check(errors.length === 0, `its load shares no list with the model (${errors.slice(0, 1).join().slice(0, 200)})`);
+await held.close();
 
 const packed = await open('flags=pack');
 check(await until(async () => (await textIn(packed, 'status')).startsWith('failed')), 'a missing pack ends the load');
