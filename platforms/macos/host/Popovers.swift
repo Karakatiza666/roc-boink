@@ -112,21 +112,25 @@ extension Host {
     /// popover behind a dialog or sheet, or in one that waits, is not asked.
     func closePopoverAsked() -> Bool {
         let open = popovers.last { entry in
-            let n = entry.node
-            if n.view == nil || n.listeners["close"] == nil || isBlocked(n) { return false }
-            return !sequence(first: n, next: { $0.parent }).contains { isWaitingModal($0) }
+            entry.node.view != nil && entry.node.listeners["close"] != nil && !isCovered(entry.node)
         }
         guard let entry = open else { return false }
         post("close", at: entry.node, text: "close")
         return true
     }
+
+    /// Whether the popover `n` is behind a dialog or sheet, or in one that waits.
+    private func isCovered(_ n: Node) -> Bool {
+        isBlocked(n) || sequence(first: n, next: { $0.parent }).contains { isWaitingModal($0) }
+    }
 }
 
 extension Host: NSPopoverDelegate {
     /// A click outside (or Escape in the popover): the app hears `close`, and the popover
-    /// stays while it is mounted.
+    /// stays while it is mounted. A covered popover hears nothing: AppKit also asks for the
+    /// Escape that closes the sheet in front of it.
     func popoverShouldClose(_ popover: NSPopover) -> Bool {
-        if let n = popovers.first(where: { $0.popover === popover })?.node, n.listeners["close"] != nil {
+        if let n = popovers.first(where: { $0.popover === popover })?.node, n.listeners["close"] != nil, !isCovered(n) {
             post("close", at: n, text: "close")
         }
         return false

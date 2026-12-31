@@ -1,5 +1,5 @@
 > start
-= TEMPLATE 3 PROTO 44 ATTRDEF 29 HANDLER 6 SLOT 4 CLONE 5 TEXT 9 ATTR 20 PROP 1 | views 28 calls 33 blocks 5
+= TEMPLATE 3 PROTO 44 ATTRDEF 30 HANDLER 6 SLOT 4 CLONE 5 TEXT 9 ATTR 21 PROP 1 | views 28 calls 34 blocks 5
 > dump
 (window
   (app
@@ -18,7 +18,7 @@
         (toolbar-toggle :pane "inspector"))
       (panes :remember "notes"
         (sidebar :min-width "160" :max-width "320"
-          (list
+          (list :opening-height "240"
             (row
               (text "Groceries"))
             (row
@@ -94,7 +94,7 @@ toolbar window 0 style unified display standard
         (toolbar-toggle :pane "inspector"))
       (panes :remember "notes"
         (sidebar :min-width "160" :max-width "320"
-          (list
+          (list :opening-height "240"
             (row
               (text "Ideas"))))
         (split :axis "stacked" :divider "thin" :remember "notes-split" :first-size "120"
@@ -137,7 +137,7 @@ toolbar window 0 style unified display standard
         (toolbar-toggle :pane "inspector"))
       (panes :remember "notes"
         (sidebar :min-width "160" :max-width "320"
-          (list
+          (list :opening-height "240"
             (row
               (text "Ideas"))))
         (split :axis "stacked" :divider "thin" :remember "notes-split" :first-size "120"
@@ -197,7 +197,7 @@ toolbar window 1 style automatic display label-only
         (toolbar-toggle :pane "inspector"))
       (panes :remember "notes"
         (sidebar :min-width "160" :max-width "320"
-          (list))
+          (list :opening-height "240"))
         (split :axis "stacked" :divider "thin" :remember "notes-split" :first-size "120"
           (vstack
             (text "0" " notes, by " "Title" ". Opened: " "Id" ". Sent: " "a message" "."))

@@ -30,7 +30,7 @@ init! = |_args, _ctx| { notes: ["Groceries", "Ideas"], sort: "Date", query: "", 
 	</toolbar>
 	<panes remember="notes">
 		<sidebar min-width={160} max-width={320}>
-			<list>
+			<list opening-height={240}>
 				{#each notes.keep_if(|n| n.contains(query)) as note (note)}
 					<row>
 						<text>{note}</text>

@@ -71,7 +71,6 @@ extension Host {
             let target = (windowPage(of: toolbar.node) ?? main).window
             if owners.contains(where: { $0 === target }) { fatal("<toolbar>: a window has one toolbar; this window has two") }
             owners.append(target)
-            updateItems(toolbar)
             let attrs = toolbar.node.attrs
             switch attrs["display"] ?? "standard" {
             case "standard": toolbar.bar.displayMode = .default
@@ -93,6 +92,9 @@ extension Host {
                 relayout = true
             }
             toolbar.window = target
+            // After the bar is on its window: AppKit can refuse an item of its own (a toggle,
+            // a tracking separator) in a bar that is on none.
+            updateItems(toolbar)
         }
         Menus.showToolbarItems(toolbar: !toolbars.isEmpty, find: toolbars.contains { $0.search != nil }, target: self)
     }
@@ -135,7 +137,8 @@ extension Host {
             if let later = toolbar.bar.items.indices.first(where: { $0 > k && toolbar.bar.items[$0].itemIdentifier == id }) {
                 toolbar.bar.removeItem(at: later)
             }
-            toolbar.bar.insertItem(withItemIdentifier: id, at: k)
+            // A refused item leaves the bar short, and an index past its end is an exception.
+            toolbar.bar.insertItem(withItemIdentifier: id, at: min(k, toolbar.bar.items.count))
         }
         while toolbar.bar.items.count > wanted.count { toolbar.bar.removeItem(at: toolbar.bar.items.count - 1) }
     }

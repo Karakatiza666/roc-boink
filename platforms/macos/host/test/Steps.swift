@@ -8,10 +8,8 @@
 // and links the test variant of the engine (`boink_engine_test.h`); the release host
 // has none of it.
 //
-// Step list, locators, transcript, limits and exit status: as linux_host.zig. `views`
-// counts the elements made in the step that have an AppKit view at its end, after one
-// display pass of the window; a list row has one once the table has shown it (`realize`,
-// Lists.swift).
+// Step list, locators, transcript, limits, exit status and the counts of the `=` line: as
+// linux_host.zig.
 
 import AppKit
 import BoinkEngine
@@ -702,10 +700,11 @@ final class StepRun {
 
     // MARK: Summary
 
-    /// The views of the step: elements it made that are still there and have a view.
+    /// The views of the step: elements it made that are still there.
     func views() -> Int {
-        // The menu elements have no view here, but count as the Linux test host counts them.
-        probe.made.filter { n in (n.view != nil || Host.isMenuElement(n) || Host.isToolbarPart(n)) && n.id.map { host.nodes[$0] === n } == true }.count
+        // As the Linux test host counts them: also the elements with no AppKit view (`app`,
+        // `dock-tile`, the parts of a dialog, a menu or a toolbar).
+        probe.made.filter { n in n.id.map { host.nodes[$0] === n } == true }.count
     }
 
     /// The `=` line of a step.
