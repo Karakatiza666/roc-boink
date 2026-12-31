@@ -164,6 +164,8 @@ const Ctx = struct {
     app_dir: ?[]const u8 = null,
     /// A compile printed NEAR NAME: `boink check` exits 2.
     near_name: bool = false,
+    /// The lines of `devm.watch_file` of the app that is staged, of it and of its packages.
+    watched: std.ArrayList([]const u8) = .empty,
     /// The component files that the templates use (jsfile.zig), for `boink check`.
     js_files: std.ArrayList([]const u8) = .empty,
     /// The files of npm packages that the templates name (pkgfile.zig); null: none so far.
@@ -2560,11 +2562,7 @@ fn claimedFiles(ctx: *Ctx, dir_path: []const u8) !?[]const Claimed {
         }
     };
     if (failed) return null;
-    std.mem.sort(Claimed, out.items, {}, struct {
-        fn less(_: void, x: Claimed, y: Claimed) bool {
-            return std.mem.lessThan(u8, x.path, y.path);
-        }
-    }.less);
+    sortm.unique(Claimed, "path", out.items);
     return out.items;
 }
 
@@ -2957,7 +2955,11 @@ fn stageUnlock(io: Io) !void {
 }
 
 fn stage(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []const u8, claimed: []const Claimed, kp: ?*KeepPlan) !?Stage {
-    return stageAt(ctx, app_dir, name, boinks, claimed, kp, null);
+    ctx.watched.clearRetainingCapacity();
+    const made = try stageAt(ctx, app_dir, name, boinks, claimed, kp, null);
+    // The export build has its own copy, and `boink dev` reads the list of the wasm build.
+    if (!ctx.export_build) try devm.writeLines(ctx.a, ctx.io, try std.fs.path.join(ctx.a, &.{ app_dir, ".boink", name }), devm.watch_file, ctx.watched.items, made == null);
+    return made;
 }
 
 /// The copy of `app_dir`: the app's own (`at` null: `<app dir>/.boink/<name>/`), or a local
@@ -3177,6 +3179,7 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
     }
     if (try importsm.record(&tree, dir, followed, !failed)) try keep.put(ctx.a, importsm.record_name, {});
     // After an error too: `boink dev` waits for a file that is missing.
+    try importsm.watchLines(&tree, followed, at != null, &ctx.watched);
     if (at == null and try writeNpmList(ctx, dir)) try keep.put(ctx.a, devm.npm_file, {});
     if (failed) {
         if (ctx.err.items.len == told) try ctx.err.appendSlice(ctx.a, unread);

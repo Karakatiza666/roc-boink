@@ -2,7 +2,8 @@
 # `boink dev --host=android` with no device (docs/MOBILE_DEV_DESIGN.md 5): the real loop on
 # Linux, with a fake adb (tests/android/fake_adb.py, through ADB=). A copy of
 # examples/android/counter in .tmp/dev-android/app/ (three levels deep, as the example, so the
-# header's paths hold) is built as its x64glibc archive; BOINK_DEV_LINK links it with the
+# header's paths hold), with its template in lib/components/ and imported by path, is built as
+# its x64glibc archive; BOINK_DEV_LINK links it with the
 # Android Linux recording sink; the fake's `am start` runs that program, which polls the dev
 # files of the fake device (the quit file, `dev-specs`, `dev-error`).
 #
@@ -42,13 +43,14 @@ boink=${BOINK:-$root/zig-out/bin/boink}
 zig=${ZIG:-$root/tools/zig/zig}
 
 w=$root/.tmp/dev-android
-app=$w/app/app.roc tpl=$w/app/Counter.boink log=$w/dev.log
+app=$w/app/app.roc tpl=$w/app/lib/components/Counter.boink log=$w/dev.log
 sdir=$w/app/.boink/app
 dev=$w/device
 files=$dev/data/files/boink-dev
 rm -rf "$w"
-mkdir -p "$w/app" "$dev/data" "$dev/bin"
-cp examples/android/counter/app.roc "$app"
+mkdir -p "$w/app/lib/components" "$dev/data" "$dev/bin"
+sed 's#^import Counter$#import /lib/components/Counter#' examples/android/counter/app.roc >"$app"
+grep -qx 'import /lib/components/Counter' "$app" || { echo "dev-android: no import of Counter in examples/android/counter/app.roc" >&2; exit 1; }
 cp examples/android/counter/Counter.boink "$tpl"
 # zig cc takes an archive by its extension: the build's output gets one.
 printf '#!/bin/sh\ncp "$1" "$1.a" && "%s" cc -target x86_64-linux-gnu -o "$2" "%s" "$1.a"; c=$?; rm -f "$1.a"; exit $c\n' "$zig" "$host" >"$w/link.sh"

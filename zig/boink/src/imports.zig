@@ -12,6 +12,7 @@
 //!   - `Tree` has the files of a root. `check` finds the problems of one file. `follow` finds every
 //!     file that the given files import, and the problems of all of them.
 //!   - `record` writes what a build read, and removes the modules that no file imports.
+//!   - `watchLines` gives what `boink dev` watches for those files.
 //!   - `placeOf` gives the root and the key of a file.
 
 const std = @import("std");
@@ -566,6 +567,43 @@ pub fn record(t: *Tree, copy: []const u8, x: Followed, done: bool) !bool {
     return text.items.len > 0;
 }
 
+/// Add to `out` what `boink dev` watches for the files of `x`, one line each (dev.zig `watchOf`):
+///
+///     template lib/ui/Card.boink   a template below the root of the app, as a path from the root
+///     code src/lib/Format.roc      any other file, or the place where a missing module can appear
+///
+/// `boink dev` sees the files beside `app.roc` without a line, so those get none. The files of a
+/// package (`package`) all get a `code` line.
+pub fn watchLines(t: *Tree, x: Followed, package: bool, out: *std.ArrayList([]const u8)) E!void {
+    const a = t.a;
+    for (x.files.items, x.uses.items) |f, uses| {
+        if (package or dirOf(f.key).len > 0) {
+            try out.append(a, if (f.kind == .boink and !package)
+                try std.mem.concat(a, u8, &.{ "template ", f.key, f.kind.ext() })
+            else
+                try std.mem.concat(a, u8, &.{ "code ", f.path }));
+        }
+        // The files of `import "file"`, from the directory of the file that has the line.
+        for (if (f.kind == .boink) try scanTemplate(a, f.src) else try scan(a, f.src)) |im| {
+            if (im.form != .file) continue;
+            const name = std.mem.trim(u8, im.path, "\"");
+            const dir = std.fs.path.dirname(f.path) orelse ".";
+            try out.append(a, try std.mem.concat(a, u8, &.{ "code ", try std.fs.path.join(a, &.{ dir, name }) }));
+        }
+        // The `.js` and `.ts` modules, which `follow` does not read.
+        for (uses) |u| switch (u.found) {
+            .file => |kind| if ((kind == .js or kind == .ts) and (package or dirOf(u.key).len > 0)) {
+                try out.append(a, try std.mem.concat(a, u8, &.{ "code ", try t.pathOf(u.key, kind.ext()) }));
+            },
+            .made, .spelled, .missing => {},
+        };
+    }
+    for (x.missing.items) |key| {
+        if (!package and dirOf(key).len == 0) continue;
+        for (std.enums.values(Kind)) |k| try out.append(a, try std.mem.concat(a, u8, &.{ "code ", try t.pathOf(key, k.ext()) }));
+    }
+}
+
 /// Remove the module `key` of the copy, then each directory on its path that is empty.
 fn removeModule(t: *Tree, copy: []const u8, key: []const u8) void {
     var d = Io.Dir.cwd().openDir(t.io, copy, .{}) catch return;
@@ -900,4 +938,57 @@ test "reachesTemplate: through a module, and not a template that no module impor
     try testing.expect(try reachesTemplate(a, testing.io, try std.fs.path.join(a, &.{ root, "app.roc" })));
     try testing.expect(!try reachesTemplate(a, testing.io, try std.fs.path.join(a, &.{ root, "other.roc" })));
     try testing.expect(!try reachesTemplate(a, testing.io, try std.fs.path.join(a, &.{ root, "none.roc" })));
+}
+
+fn testWatchLines(a: Allocator, root: []const u8, entry: []const u8, package: bool) ![]const u8 {
+    var t: Tree = .{ .a = a, .io = testing.io, .root = root };
+    const path = try t.pathOf(entry, "");
+    const src = try Io.Dir.cwd().readFileAlloc(testing.io, path, a, .limited(1 << 16));
+    const x = try t.follow(&.{.{ .key = std.fs.path.stem(entry), .kind = .roc, .path = path, .src = src }});
+    var out: std.ArrayList([]const u8) = .empty;
+    try watchLines(&t, x, package, &out);
+    // `ROOT` for the temporary directory.
+    const text = try std.mem.join(a, "\n", out.items);
+    return std.mem.replaceOwned(u8, a, text, root, "ROOT");
+}
+
+test "watchLines: templates, modules, `.js`, file imports and missing modules below the root" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    const a = arena.allocator();
+    const root = try testFiles(a, &tmp, &.{
+        .{ "app.roc", "import /lib/Card\nimport /lib/Gone\nimport /lib/Chart\nimport Beside\n" },
+        .{ "lib/Card.boink", "<script lang=\"roc\">\nimport ./Fmt\nimport \"data.txt\" as d : Str\n</script>\n\n<p></p>\n" },
+        .{ "lib/Fmt.roc", "import \"../top.txt\" as t : Str\n" },
+        .{ "lib/Chart.js", "" },
+        .{ "Beside.roc", "" },
+    });
+    const got = try testWatchLines(a, root, "app.roc", false);
+    try testing.expectEqualStrings(
+        \\code ROOT/lib/Chart.js
+        \\template lib/Card.boink
+        \\code ROOT/lib/data.txt
+        \\code ROOT/lib/Fmt.roc
+        \\code ROOT/lib/../top.txt
+        \\code ROOT/lib/Gone.boink
+        \\code ROOT/lib/Gone.roc
+        \\code ROOT/lib/Gone.js
+        \\code ROOT/lib/Gone.ts
+    , got);
+}
+
+test "watchLines: each file of a package, its template as code" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    const a = arena.allocator();
+    const root = try testFiles(a, &tmp, &.{
+        .{ "main.roc", "import inner/Row\n" },
+        .{ "inner/Row.boink", "<p></p>" },
+    });
+    const got = try testWatchLines(a, root, "main.roc", true);
+    try testing.expectEqualStrings("code ROOT/main.roc\ncode ROOT/inner/Row.boink", got);
 }
