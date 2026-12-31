@@ -284,6 +284,63 @@ pub fn devMode(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map
     return words.items;
 }
 
+/// The Roc files on this disk that a build of `app` reads: the modules that the app imports, and those of
+/// its local packages. Not the packages that a URL names: their author builds them.
+pub fn localFiles(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, app: []const u8, replaced: []const []const u8) ![]const []const u8 {
+    var files: std.ArrayList([]const u8) = .empty;
+    for (try reachable(a, io, env, app, replaced, .{ .roc = null, .of_platforms = true }), 0..) |package, at| {
+        if (isUrl(package.name)) continue;
+        const dir = std.fs.path.dirname(package.file) orelse continue;
+        const first = files.items.len;
+        try files.append(a, package.file);
+        const header = Io.Dir.cwd().readFileAlloc(io, package.file, a, .limited(64 << 20)) catch continue;
+        for (if (at > 0) try exposedModules(a, try platformExposes(a, header) orelse header) else &.{}) |name| {
+            if (try moduleFile(a, io, dir, name)) |file| try files.append(a, file);
+        }
+        var i = first;
+        while (i < files.items.len) : (i += 1) {
+            const src = Io.Dir.cwd().readFileAlloc(io, files.items[i], a, .limited(16 << 20)) catch continue;
+            var lines = std.mem.splitScalar(u8, src, '\n');
+            while (lines.next()) |line| {
+                const word = "import ";
+                if (!std.mem.startsWith(u8, line, word)) continue;
+                const end = std.mem.indexOfAnyPos(u8, line, word.len, " \t\r") orelse line.len;
+                if (try moduleFile(a, io, dir, line[word.len..end])) |file| {
+                    if (!contains(files.items, file)) try files.append(a, file);
+                }
+            }
+        }
+    }
+    return files.items;
+}
+
+/// The file of the module `A.B` of a package, or null for a module of another package. `A.B` can also be
+/// the type `B` in `A.roc`.
+fn moduleFile(a: std.mem.Allocator, io: Io, dir: []const u8, name: []const u8) !?[]const u8 {
+    if (name.len == 0 or !std.ascii.isUpper(name[0])) return null;
+    var end: ?usize = name.len;
+    while (end) |e| : (end = std.mem.lastIndexOfScalar(u8, name[0..e], '.')) {
+        const path = try std.fmt.allocPrint(a, "{s}.roc", .{name[0..e]});
+        std.mem.replaceScalar(u8, path[0..e], '.', '/');
+        const file = try std.fs.path.join(a, &.{ dir, path });
+        if (exists(io, file)) return file;
+    }
+    return null;
+}
+
+/// The modules of a platform as the header of a package. Null: no platform.
+fn platformExposes(a: std.mem.Allocator, src: []const u8) !?[]const u8 {
+    if (!std.mem.startsWith(u8, src, "platform ") and std.mem.indexOf(u8, src, "\nplatform ") == null) return null;
+    const word = "\n\texposes";
+    const at = std.mem.indexOf(u8, src, word) orelse return "";
+    return try std.mem.concat(a, u8, &.{ "package", src[at + word.len ..] });
+}
+
+fn contains(texts: []const []const u8, text: []const u8) bool {
+    for (texts) |t| if (std.mem.eql(u8, t, text)) return true;
+    return false;
+}
+
 pub const two_folders = "ONE PACKAGE IN TWO FOLDERS";
 
 /// The warning for an app that reaches one package in two folders, for example two checkouts of a
@@ -454,6 +511,48 @@ test "packageDeps: the paths and the URLs of the header, without a URL platform,
     try std.testing.expectEqualStrings("../devmode/main.roc", deps[1]);
     try std.testing.expectEqualStrings("https://h/r/x-Ab3.tar.zst", deps[2]);
     try std.testing.expectEqual(0, (try packageDeps(arena.allocator(), "app [main] {\n\tpf: platform \"https://h/r/x-Ab3.tar.zst\",\n}\n")).len);
+}
+
+test "localFiles: what the app imports, its packages and its platform" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+    const files = [_][2][]const u8{
+        .{ "app/app.roc", "app [main] {\n\tpf: platform \"../pf/main.roc\",\n\tmath: \"../math/main.roc\",\n\tx: \"https://h/r/x-H1.tar.zst\",\n}\n\nimport Menu.Row\nimport Page exposing [view]\nimport math.Vec\n" },
+        .{ "app/Menu/Row.roc", "import Page\n" },
+        .{ "app/Page.roc", "import Kit.Button as Button\n" },
+        .{ "app/Kit.roc", "" },
+        .{ "app/Other.roc", "" },
+        .{ "math/main.roc", "package [\n\tVec,\n] {}\n" },
+        .{ "math/Vec.roc", "import Inner\n" },
+        .{ "math/Inner.roc", "" },
+        .{ "math/trials.roc", "" },
+        .{ "pf/main.roc", "platform \"\"\n\trequires {} { main : {} }\n\texposes [Host]\n\tpackages {}\n" },
+        .{ "pf/Host.roc", "" },
+        .{ "cache/roc/packages/H1/main.roc", "package [X] {}\n" },
+        .{ "cache/roc/packages/H1/X.roc", "" },
+    };
+    for (files) |f| {
+        try tmp.dir.createDirPath(io, std.fs.path.dirname(f[0]).?);
+        try tmp.dir.writeFile(io, .{ .sub_path = f[0], .data = f[1] });
+    }
+    var env: std.process.Environ.Map = .init(a);
+    try env.put("XDG_CACHE_HOME", try std.fs.path.join(a, &.{ root, "cache" }));
+    var got: std.ArrayList([]const u8) = .empty;
+    for (try localFiles(a, io, &env, try std.fs.path.join(a, &.{ root, "app/app.roc" }), &.{})) |file| {
+        const path = try a.dupe(u8, file[root.len + 1 ..]);
+        std.mem.replaceScalar(u8, path, '\\', '/');
+        try got.append(a, path);
+    }
+    sortm.texts(got.items);
+    try std.testing.expectEqualStrings(
+        "app/Kit.roc app/Menu/Row.roc app/Page.roc app/app.roc math/Inner.roc math/Vec.roc math/main.roc pf/Host.roc pf/main.roc",
+        try std.mem.join(a, " ", got.items),
+    );
 }
 
 test "twoFolders: a package in two checkouts, not through a link, and not two releases" {

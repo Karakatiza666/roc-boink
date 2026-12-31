@@ -57,6 +57,7 @@ const plugin_emitm = @import("plugin_emit.zig");
 const plugin_pathm = @import("plugin_path.zig");
 const foldersm = @import("folders.zig");
 const runnerm = @import("runner.zig");
+const heldm = @import("held.zig");
 const stagem = @import("stage.zig");
 const routesm = @import("routes.zig");
 const staticm = @import("static.zig");
@@ -2604,6 +2605,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     // Of what roc is about to read. A file saved while roc runs gives another key the next time, so at
     // worst roc runs once more; a key made after the run would name the new file for the old program.
     var key: u64 = if (keyed) try rebuild.key(ctx.a, ctx.io, path_env, roc, pass.items, st.dir, std.fs.path.basename(app)) else 0;
+            if (std.mem.eql(u8, sub, "build")) try ctx.err.appendSlice(ctx.a, try heldLists(ctx, app, pass.items, replaced.items));
     const known = if (keyed) try rebuild.stored(ctx.a, ctx.io, output, key) else null;
     if (keyed and known == null) try rebuild.forget(ctx.a, ctx.io, output);
     var res = known orelse try runRoc(ctx, roc, first, sub, pass.items) orelse return 2;
@@ -2625,6 +2627,10 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
             p.on = false;
             p.off = "the build has errors";
             if (v == .only) {
+    if (std.mem.eql(u8, sub, "build") and !dev_keep) {
+        const said = try heldLists(ctx, pass.items[app_at.?], pass.items, replaced.items);
+        if (said.len > 0) try Io.File.stderr().writeStreamingAll(ctx.io, try translate(ctx, &st, said));
+    }
                 p.off = try std.fmt.allocPrint(ctx.a, "no JSON codec for `{s}`", .{v.only});
                 keep_line = try keepm.noCodecLine(ctx.a, v.only);
             } else p.hash = 0;
@@ -2699,6 +2705,19 @@ fn runRoc(ctx: *Ctx, roc: []const u8, first: []const u8, sub: []const u8, pass: 
     var argv = try rocArgv(ctx, roc, first);
     if (std.mem.eql(u8, sub, "run")) {
         try appendCheckOptions(ctx, &argv, pass);
+/// The warnings of held.zig for the files of a build with the options `pass`. A build for `dev` has right values.
+fn heldLists(ctx: *Ctx, app: []const u8, pass: []const []const u8, replaced: []const []const u8) ![]const u8 {
+    for (pass) |x| if (std.mem.eql(u8, x, "--opt=dev")) return "";
+    var out: std.ArrayList(u8) = .empty;
+    const cwd = try std.process.currentPathAlloc(ctx.io, ctx.a);
+    for (try stagem.localFiles(ctx.a, ctx.io, ctx.env, app, replaced)) |file| {
+        const src = Io.Dir.cwd().readFileAlloc(ctx.io, file, ctx.a, .limited(16 << 20)) catch continue;
+        const found = try heldm.find(ctx.a, src);
+        if (found.len > 0) try heldm.report(ctx.a, &out, try std.fs.path.relativeAlloc(ctx.a, cwd, null, cwd, file), src, found);
+    }
+    return out.items;
+}
+
     } else {
         try argv.appendSlice(ctx.a, pass);
     }
@@ -5439,6 +5458,7 @@ test {
 }
 
 test "wording: the sources write `a boink`, never `an boink` (E8)" {
+    _ = @import("held.zig");
     const bad = " an " ++ "boink";
     for ([_][]const u8{ @embedFile("main.zig"), @embedFile("lsp.zig"), @embedFile("gen.zig"), @embedFile("diag.zig"), @embedFile("parse.zig") }) |text|
         try std.testing.expect(std.mem.indexOf(u8, text, bad) == null);
