@@ -697,7 +697,7 @@ fn scanModule(a: Allocator, path: []const u8, src: []const u8, boink: bool) !Mod
     const last = std.mem.lastIndexOf(u8, src, "</script>") orelse return m;
     const head = src[0 .. last + "</script>".len];
     var d: diagm.Diag = .{ .gpa = a, .file = "", .src = head };
-    var ps: parse.Parser = .{ .src = head, .gpa = a, .diag = &d };
+    var ps: parse.Parser = .{ .src = head, .gpa = a, .diag = &d, .check_indent = false };
     const file = ps.parseFile() catch |e| switch (e) {
         error.OutOfMemory => return error.OutOfMemory,
         error.Reported => return m,
@@ -762,7 +762,7 @@ const Tree = struct {
 
 fn parseTree(a: Allocator, src: []const u8) ?parse.File {
     var d: diagm.Diag = .{ .gpa = a, .file = "", .src = src };
-    var ps: parse.Parser = .{ .src = src, .gpa = a, .diag = &d };
+    var ps: parse.Parser = .{ .src = src, .gpa = a, .diag = &d, .check_indent = false };
     return ps.parseFile() catch null;
 }
 
@@ -1107,6 +1107,11 @@ fn loadHover(scope: *Scope, l: loadsm.Other) Allocator.Error![]const u8 {
     return std.fmt.allocPrint(a, "```roc\n{s} : {s}\n```\na load on the cache `{s}`\n", .{ head, try loadType(scope, l), l.cache });
 }
 
+/// The body of the script whose tag ends at `gt`.
+fn bodyAt(src: []const u8, gt: usize) parse.Span {
+    return .{ .start = @intCast(gt + 1), .end = @intCast(std.mem.indexOfPos(u8, src, gt, "</script>") orelse src.len) };
+}
+
 /// The definition of the script around `off`: its tokens up to `off`, when it is `name = ..`.
 const DefHead = struct {
     name: []const u8,
@@ -1118,9 +1123,10 @@ const DefHead = struct {
     at: u32,
 };
 
-fn defHead(a: Allocator, src: []const u8, off: u32) Allocator.Error!?DefHead {
-    const open = std.mem.lastIndexOf(u8, src[0..off], "<script") orelse return null;
-    const gt = std.mem.indexOfScalarPos(u8, src, open, '>') orelse return null;
+fn defHead(a: Allocator, text: []const u8, off: u32) Allocator.Error!?DefHead {
+    const open = std.mem.lastIndexOf(u8, text[0..off], "<script") orelse return null;
+    const gt = std.mem.indexOfScalarPos(u8, text, open, '>') orelse return null;
+    const src = try parse.outdent(a, text, bodyAt(text, gt));
     const tag = src[open..gt];
     if (gt >= off or std.mem.indexOf(u8, tag, " public") != null or std.mem.indexOf(u8, tag, " module") != null) return null;
     if (std.mem.indexOf(u8, src[gt..off], "</script>") != null) return null;
@@ -1281,9 +1287,14 @@ fn knownItems(an: *Analyzer, out: *std.ArrayList(Item), off: u32) !void {
     const src = an.req.text;
     var ls: usize = off;
     while (ls > 0 and src[ls - 1] != '\n') ls -= 1;
-    for (src[ls..off]) |c| if (!isWord(c) and c != '!') return;
     const open = std.mem.lastIndexOf(u8, src[0..off], "<script") orelse return;
-    const tag = src[open .. std.mem.indexOfScalarPos(u8, src, open, '>') orelse return];
+    const gt = std.mem.indexOfScalarPos(u8, src, open, '>') orelse return;
+    const tag = src[open..gt];
+    var ws: usize = ls;
+    while (ws < off and (src[ws] == ' ' or src[ws] == '\t')) ws += 1;
+    // A script with no code yet has no indentation.
+    if (parse.indentOf(src, bodyAt(src, gt))) |i| if (!std.mem.eql(u8, i.text(src), src[ls..ws])) return;
+    for (src[ws..off]) |c| if (!isWord(c) and c != '!') return;
     const public = std.mem.indexOf(u8, tag, " public") != null or std.mem.indexOf(u8, tag, " module") != null;
     const role = roleOf(an);
     const names = knownm.table.get(role);
@@ -2619,6 +2630,55 @@ test "PU6: completion and hover of the known names; NEAR NAME as a diagnostic (S
     const d = diagnose(a, "App.boink", "<script lang=\"roc\">\nModel : { n : U64 }\n\nintit! = 2\n</script>\n<p>{n}</p>") catch unreachable;
     try testing.expectEqualStrings("NEAR NAME", d.diagnostics[0].code);
     try testing.expectEqual(@as(u8, 2), d.diagnostics[0].severity);
+}
+
+test "an indented script: completion, hover, definition and diagnostics at the places of the source" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const app =
+        \\<script lang="roc">
+        \\  import core.Loaded
+        \\  Model : {
+        \\    n : U64,
+        \\    users : Loaded(U64, Str, Str),
+        \\  }
+        \\
+        \\  get! = |_id, _io| Ok("a")
+        \\  user = users.at(n).from(get!)
+        \\  in
+        \\</script>
+        \\<p>{n}</p>
+    ;
+    var req: Request = .{ .op = "complete", .path = "/nowhere/App.boink", .text = app, .position = .{ .line = 9, .character = 4 } };
+    try testing.expect(hasLabel(try complete(a, testing.io, req), "init!"));
+    req.position = pointAfter(app, "users.at(");
+    try testing.expect(hasLabel(try complete(a, testing.io, req), "n"));
+    req.op = "define";
+    req.position = pointAfter(app, "<p>{");
+    const field = try define(a, testing.io, req);
+    try testing.expectEqual(Position{ .line = 3, .character = 4 }, field[0].range.start);
+    req.position = pointAfter(app, "from(ge");
+    const func = try define(a, testing.io, req);
+    try testing.expectEqual(Position{ .line = 7, .character = 2 }, func[0].range.start);
+    req.op = "hover";
+    req.position = pointAfter(app, "  Mod");
+    try testing.expect(std.mem.indexOf(u8, (try hover(a, testing.io, req)).?.contents.value, "`Model` is a type that boink reads") != null);
+    // A script with no code yet, and a line that goes on with a definition.
+    const empty = "<script lang=\"roc\" component>\n\t\n</script>\n<p></p>";
+    req = .{ .op = "complete", .path = "/nowhere/App.boink", .text = empty, .position = pointAfter(empty, "component>\n\t") };
+    try testing.expect(hasLabel(try complete(a, testing.io, req), "Binds"));
+    const inner = "<script lang=\"roc\">\n\tx =\n\t\tin\n</script>\n<p></p>";
+    req.text = inner;
+    req.position = pointAfter(inner, "\tin");
+    try testing.expectEqual(@as(usize, 0), (try complete(a, testing.io, req)).len);
+    const near_name = "<script lang=\"roc\">\n\tModel : { n : U64 }\n\n\tintit! = 2\n</script>\n<p>{n}</p>";
+    const d = try diagnose(a, "App.boink", near_name);
+    try testing.expectEqualStrings("NEAR NAME", d.diagnostics[0].code);
+    try testing.expectEqual(Position{ .line = 3, .character = 1 }, d.diagnostics[0].range.start);
+    const mixed = try diagnose(a, "App.boink", "<script lang=\"roc\">\n\tModel : { n : U64 }\n  x = 2\n</script>\n<p>{n}</p>");
+    try testing.expectEqualStrings("INDENTATION", mixed.diagnostics[0].code);
+    try testing.expectEqual(Position{ .line = 2, .character = 2 }, mixed.diagnostics[0].range.start);
 }
 
 test "LD7: completion in a load line, hover as `Loaded.Load(..)`, definition of a load" {

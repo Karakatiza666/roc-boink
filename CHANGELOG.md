@@ -11,6 +11,7 @@
 
 ### Fixed
 
+- The body of a `<script>` can be indented, with tabs or spaces, as in HTML. Before, boink did not find the definitions of an indented script, so `Binds`, `Props` or `Model` was missing with no clear message. A definition with another indentation than the first one is the new error INDENTATION.
 - An `import` of a `.js` or `.ts` component file works after a comment too. Before, boink said that the import was missing.
 - `boink migrate` follows imports by path, so an alias that a file in another directory names goes to `<script public>`.
 - `boink dev` and `boink build` could keep an old build after an edit that did not change the size of a file: the hash of the build lost the edit when a file after it, such as a program, had certain bytes. The keys are now XxHash64, and each build is made again once.

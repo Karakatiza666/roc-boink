@@ -67,7 +67,7 @@ A template has at most two script blocks. They differ in one thing: what other f
 | `<script lang="roc">` | Imports, types, constants, functions, loads | See only the names that boink knows (below) |
 | `<script public lang="roc">` | Definitions and types of your own that another file uses | See all of them, as `Card.empty` and `Card.Counted` |
 
-Most templates need only the `<script>`.
+Most templates need only the `<script>`. You can indent its body, with the same tabs or spaces before each definition.
 
 ### The names that boink knows
 
