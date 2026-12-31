@@ -550,9 +550,8 @@ Kit(w, a, ev, c) := {
 	## cells of the old world are dropped.
 	reload : Kit(w, a, ev, c), Kit.Spec(w, a, ev, c), (Game.State(w, Actions(a), ev, c) -> Try(Game.State(w, Actions(a), ev, c), err)) -> Try(Kit(w, a, ev, c), err)
 	reload = |k, spec, read| {
-		{ user, events, cues, engine } = read(k.game)?
-		game = { user: with_objects(spec, k.game.user, user), events, cues, engine }
-		Ok({ ..k, game, parts: k.parts.edit(|p| { ..p, cells: cells_for(spec, p.cells, game.user) }) })
+		next = with_game(k, spec, read)?
+		Ok({ ..next, parts: next.parts.edit(|p| { ..p, cells: cells_for(spec, p.cells, next.game.user) }) })
 	}
 
 	world : Kit(w, a, ev, c) -> w
@@ -867,6 +866,13 @@ no_handles : Models.Handles
 no_handles = { vertices: 0, skinned: 0, indices: 0, materials: 0, joints: 0, keys: 0, poses: 0, pose: 0, posed: 0, sampler: 0, blank: 0, records: 0, kinds: [], skinned_kinds: [], heads: { still: 0, skinned: 0 }, plain: 0, sheets: [] }
 
 # ------------------------------------------------------------ the parts of a turn
+
+# The game that `read` makes, in the same land: its cells stay.
+with_game : Kit(w, a, ev, c), Kit.Spec(w, a, ev, c), (Game.State(w, Actions(a), ev, c) -> Try(Game.State(w, Actions(a), ev, c), err)) -> Try(Kit(w, a, ev, c), err)
+with_game = |k, spec, read| {
+	{ user, events, cues, engine } = read(k.game)?
+	Ok({ ..k, game: { user: with_objects(spec, k.game.user, user), events, cues, engine } })
+}
 
 cells_for : Kit.Spec(w, a, ev, c), Cells, w -> Cells
 cells_for = |spec, cells, world|
@@ -1743,7 +1749,8 @@ take_data! = |io, spec, part, names|
 			Ok(bytes) =>
 				io.write!(
 					|k|
-						match Kit.reload(k, spec, |game| (part.take)(game, name, bytes)) {
+						# The land stays in the picture. A map with other heights asks for its tiles with `Show.remake_ground`.
+						match with_game(k, spec, |game| (part.take)(game, name, bytes)) {
 							Ok(next) => if (k.fault.starts_with(old_value(name))) { ..next, fault: "" } else next
 							Err(why) => { ..k, fault: "${old_value(name)}${why}" }
 						},

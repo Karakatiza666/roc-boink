@@ -84,7 +84,9 @@ Walk :: [].{
 		}),
 	}
 
-	## The state of the kit and what the parts of the game know of the map.
+	## The state of the kit and what the parts of the game know of the map. `rest` is `yes` when no part of the map and no
+	## tile of the heights is still of an old one. The tiles of the picture come in the next 16 frames at most
+	## (`Terrain.paint_budget`). `fine` is the number of tiles of the finest level in the picture.
 	status : Kit(Walk.W, Walk.Act, {}, [Nothing]) -> Str
 	status = |k| {
 		state =
@@ -98,8 +100,21 @@ Walk :: [].{
 			spot = w.ground.spot(Ground.nowhere, { x, z })
 			"${Land.pace(w.map.at({ x, z })).to_str()}/${((w.grid.pace({ x, z }, 0) * 100).round_to_i64_try() ?? 0).to_str()}/${w.ground.percent(spot, 0).to_str()}"
 		}
-		"${state} fault=${k.fault} steps=${w.steps.to_str()} x=${((w.at.x * 10).round_to_i64_try() ?? 0).to_str()} middle=${point(256, 256)} west=${point(220, 256)} house=${point(300, 256)} pond=${bed(w, 332, 220)} bank=${bed(w, 303, 220)} said=${Str.join_with(w.survey.said(), " | ")}"
+		"${state} fault=${k.fault} steps=${w.steps.to_str()} x=${((w.at.x * 10).round_to_i64_try() ?? 0).to_str()} middle=${point(256, 256)} west=${point(220, 256)} house=${point(300, 256)} pond=${bed(w, 332, 220)} bank=${bed(w, 303, 220)} rest=${if (rests(k)) "yes" else "no"} fine=${fine_tiles(k).to_str()} said=${Str.join_with(w.survey.said(), " | ")}"
 	}
+}
+
+fine_tiles : Kit(Walk.W, Walk.Act, {}, [Nothing]) -> U64
+fine_tiles = |k| k.parts.get().cells.fold_shown(0, |n, cell, _| if (cell.level == 0) n + 1 else n)
+
+rests : Kit(Walk.W, Walk.Act, {}, [Nothing]) -> Bool
+rests = |k| {
+	w = Kit.world(k)
+	fits = match w.mesh {
+		Fits => True
+		_ => False
+	}
+	fits and !w.is_new and !w.has_old_heights and w.unpainted.is_empty() and w.cells.areas.is_empty() and w.cells.water.is_empty() and !w.cells.renews and !k.parts.get().cells.has_next()
 }
 
 flat : F32, F32 -> F32

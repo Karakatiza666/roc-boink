@@ -14,6 +14,7 @@
 // | an outline that crosses itself | no build. The last good map stays, and a report on the page names the line |
 // | the outline is right again | no build, and the report goes |
 // | many changes, one after the other | the last one shows, the same picture as after a new load of the page |
+// | all changes so far | the ground stays in the picture with all of its fine tiles |
 // | the pointer over the wood, two clicks | `Survey` says the pace and the layer, and draws |
 //
 // The times from the save to the picture, and the longest time between two frames, go to stdout.
@@ -69,6 +70,7 @@ function paced() {
   // One pixel in the middle of each picture: `turns` has the time of each change between wood and meadow. `moves`
   // has the time of each other colour at the place `spot` of the picture.
   let reads = false;
+  window.frames = 0;
   window.turns = [];
   window.moves = [];
   window.spot = [0.5, 0.5];
@@ -94,6 +96,7 @@ function paced() {
   };
   const frame = (f) => (t) => {
     f(t);
+    window.frames++;
     look();
   };
   window.requestAnimationFrame = (f) => void (queue ? queue.onSubmittedWorkDone() : Promise.resolve()).then(() => request(frame(f)));
@@ -114,8 +117,8 @@ try {
   await page.goto(`http://localhost:${port}/`);
   const seen = async () => {
     const text = (await page.evaluate(() => document.getElementById('status')?.textContent)) ?? '';
-    const [, state, fault, steps, x, middle, west, house, pond, bank, said] = /^(.*?) fault=(.*) steps=(\d+) x=(\S+) middle=(\S+) west=(\S+) house=(\S+) pond=(\S+) bank=(\S+) said=(.*)$/s.exec(text) ?? [];
-    return { text, state, fault, steps: Number(steps), x: Number(x), middle, west, house, pond, bank, said };
+    const [, state, fault, steps, x, middle, west, house, pond, bank, rest, fine, said] = /^(.*?) fault=(.*) steps=(\d+) x=(\S+) middle=(\S+) west=(\S+) house=(\S+) pond=(\S+) bank=(\S+) rest=(\S+) fine=(\d+) said=(.*)$/s.exec(text) ?? [];
+    return { text, state, fault, steps: Number(steps), x: Number(x), middle, west, house, pond, bank, rest, fine: Number(fine), said };
   };
   // The page tells its state before its first frame.
   const drawn = async () => (await seen()).state === 'ready' && (await page.evaluate(() => window.boinkFrames?.length > 0));
@@ -123,16 +126,17 @@ try {
   const pixels = async () => (await page.evaluate(() => window.boinkPresented([[0.5, 0.5]])))[0].slice(0, 3);
   const dark = (p) => p[0] + p[1] + p[2] > 60 && p[0] + p[1] + p[2] < 300;
   const picture = async () => (await page.evaluate(() => window.boinkPixels())).hex;
-  // The picture when the coarse and the fine tiles are drawn.
-  const rests = async () => {
-    let last = await picture();
-    for (let same = 0; same < 4; ) {
-      await sleep(250);
-      const next = await picture();
-      same = next === last ? same + 1 : 0;
-      last = next;
-    }
-    return last;
+  // The picture when the page has the state `there` and all tiles of it. It counts frames and no time, because a frame
+  // can take long. After `rest`, the tiles of the picture need at most 16 frames (6 levels of 64 tiles, 24 in a frame).
+  const rests = async (there = () => true) => {
+    const whole = async () => {
+      const s = await seen();
+      return s.state === 'ready' && s.rest === 'yes' && there(s);
+    };
+    if (!(await until(whole, 60000))) check(false, `the page comes to rest: ${(await seen()).text}`);
+    const from = await page.evaluate(() => window.frames);
+    if (!(await until(() => page.evaluate((n) => window.frames >= n, from + 20), 60000))) check(false, '20 frames more');
+    return picture();
   };
 
   const ready = await until(async () => (await drawn()) && dark(await pixels()), 120000);
@@ -141,6 +145,13 @@ try {
   console.log(`field: ${await page.evaluate(async () => { const { vendor, architecture, description } = (await navigator.gpu.requestAdapter()).info; return `${vendor} ${architecture} ${description}`; })}`);
   check(start.middle === '60/60/60' && start.west === '100/100/100' && start.house.endsWith('/0'), 'the map, the grid and the mesh agree, and the house stops');
   const old = await rests();
+  // The fewest fine tiles of the ground that a turn has from now on.
+  await page.evaluate(() => {
+    const status = document.getElementById('status');
+    const fine = () => Number(/ fine=(\d+)/.exec(status.textContent)[1]);
+    window.fine = [fine(), fine()];
+    new MutationObserver(() => (window.fine[1] = Math.min(window.fine[1], fine()))).observe(status, { childList: true, characterData: true, subtree: true });
+  });
   await page.evaluate(() => (window.same = true));
   const goes = async (what) => check(builds() === 1 && (await page.evaluate(() => window.same === true)), `${what}: no build, the same page`);
   const gaps = () =>
@@ -178,7 +189,7 @@ try {
   check(times.length === 6, 'the wood goes away and comes back in the picture');
   await goes('six moves of the wood');
   console.log(`field: ${times.join(', ')} ms from the save to the picture, load ${loadavg()[0].toFixed(0)}, the longest time between two frames ${(await gaps()).toFixed(0)} ms`);
-  check((await rests()) === old, 'the same picture as at the start');
+  check((await rests((s) => s.middle === '60/60/60')) === old, 'the same picture as at the start');
 
   // The ground: `pond` and `bank` are the depth of the water in cm and the pace in the grid, in the pond and 12 m west of its outline.
   check((await seen()).pond === '300/0' && (await seen()).bank === '0/100', `the pond is deep, and its bank is dry: ${(await seen()).text}`);
@@ -186,8 +197,8 @@ try {
   const place = (x, z) => [0.5 - ((x - 256) * 3.08) / 640, 0.5 - ((z - 256) * 3.03) / 360];
   const SPOTS = { pond: place(332, 220), bank: place(303, 220) };
   for (const [what, spot, other, there] of [
-    ['another depth', 'pond', [WOOD, POND, 0.6], async (s) => s.pond === '60/40' && s.bank === '0/100'],
-    ['the pond goes west', 'bank', [WOOD, WEST, 3], async (s) => s.bank === '300/0'],
+    ['another depth', 'pond', [WOOD, POND, 0.6], (s) => s.pond === '60/40' && s.bank === '0/100'],
+    ['the pond goes west', 'bank', [WOOD, WEST, 3], (s) => s.bank === '300/0'],
   ]) {
     await page.evaluate((at) => void ((window.spot = at), (window.moves = [])), SPOTS[spot]);
     await sleep(500);
@@ -204,11 +215,11 @@ try {
       await sleep(300);
       if (i > 0) longest = Math.max(longest, await gaps());
       // The tiles come one after the other: the last change of the pixel counts.
-      const now = await rests();
+      const now = await rests(away ? there : (s) => s.pond === '300/0' && s.bank === '0/100');
       waits.push((await page.evaluate(() => window.moves.at(-1).at)) - saved);
       const s = await seen();
       if (away) {
-        if (i === 0) check((await there(s)) && now !== old, `${what}: the water, the pace and the picture: ${s.text}`);
+        if (i === 0) check(there(s) && now !== old, `${what}: the water, the pace and the picture: ${s.text}`);
       } else if (i === 1) check(s.pond === '300/0' && s.bank === '0/100' && now === old, `${what}, and back: ${s.text}`);
     }
     console.log(`field: ${what}: ${waits.join(', ')} ms from the save to the picture, load ${loadavg()[0].toFixed(0)}, the longest time between two frames ${longest.toFixed(0)} ms`);
@@ -228,9 +239,11 @@ try {
     await sleep(40);
   }
   save('[(214, 236), (262, 240), (276, 276), (232, 270)]', POND, 2);
-  check(await until(async () => /^60/.test((await seen()).middle) && (await seen()).west === '100/100/100', 30000), 'after many changes the last one counts');
+  check(await until(async () => /^60/.test((await seen()).middle) && (await seen()).west === '100/100/100' && (await seen()).pond === '200/0', 30000), 'after many changes the last one counts');
   await goes('many changes');
   const last = await rests();
+  const [whole, least] = await page.evaluate(() => window.fine);
+  check(whole > 50 && least === whole, `the ground stays whole in all changes: ${least} of ${whole} fine tiles`);
   const state = await seen();
   await page.reload();
   await until(drawn, 60000);
