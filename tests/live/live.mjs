@@ -11,6 +11,7 @@
 // | one more crate, and one goes | no build. The new one falls, the other one is gone |
 // | a size is negative | no build. The text names the line, and the game goes on |
 // | the size is right again | no build, and the text goes |
+// | a size is a loop with no end | roc stops at the limit of memory. The text names the file, no build follows, and the game goes on |
 // | Place.roc changes | a build. The game goes on, because its state goes over the build |
 // | a level is saved, and `boink check` runs before `boink dev` sees it | no build. The page has the new level |
 // | the page loads again after a change with no build | the level is the newest |
@@ -60,7 +61,7 @@ const until = async (probe, ms) => {
 };
 
 let log = '';
-const dev = spawn(boink, ['dev', `--roc=${roc}`, `--port=${port}`, '--max-seconds=900', path.join(app, 'app.roc')], { cwd: root });
+const dev = spawn(boink, ['dev', `--roc=${roc}`, `--port=${port}`, '--max-seconds=900', path.join(app, 'app.roc')], { cwd: root, env: { ...process.env, BOINK_ROC_MEMORY_MB: '3500' } });
 for (const out of [dev.stdout, dev.stderr]) out.on('data', (d) => (log += d));
 const builds = () => [...log.matchAll(/build (\d+) (ok|failed) in (\d+) ms/g)].length;
 const browser = await chromium.launch({ env: browserEnv() });
@@ -129,6 +130,20 @@ try {
   check((await until(async () => /Yard\.rocl:13: /.test(await report()), 5000)) && (await same()) && (await seen()).state === 'ready', 'the page shows the report and goes on');
   level('wall(1, -0.5, 1)', 'wall(1, 0.5, 1)');
   check((await until(async () => !(await report()), 60000)) && builds() === old && (await same()), 'the repaired file needs no build, and the report goes');
+  const made = 'built : Level.Built(Kind)\n';
+  const loop = 'grow : U64 -> List(U64)\ngrow = |n| {\n\tvar $l = [n]\n\twhile $l.len() > 0 {\n\t\t$l = $l.append(n)\n\t}\n\t$l\n}\n\n';
+  const refused = () => log.split('boink dev: the values failed').length - 1;
+  const before_loop = refused();
+  const told = /ROC LIMIT[^]*Yard\.rocl:1[^]*more than 3\.5 GB[^]*Changed since the last good build: Yard\.rocl/;
+  level(made, loop + made);
+  level('wall(1, 0.5, 1)', 'wall(grow(1).len().to_f32(), 0.5, 1)');
+  check(await until(() => told.test(log), 90000), 'a loop with no end in a level reaches the limit of memory');
+  check((await until(async () => told.test(await report()), 5000)) && (await same()) && (await seen()).state === 'ready', 'the page shows this too and goes on');
+  await new Promise((r) => setTimeout(r, 1500));
+  check(builds() === old && refused() === before_loop + 1, `nothing runs into the limit again: ${builds() - old} builds, ${refused() - before_loop} reports`);
+  level('wall(grow(1).len().to_f32(), 0.5, 1)', 'wall(1, 0.5, 1)');
+  level(loop, '');
+  check((await until(async () => !(await report()), 60000)) && builds() === old && (await same()), 'the level with no loop needs no build');
   place('steps: 0 }', 'steps: 0 + 0 }');
   check(await until(async () => builds() === old + 1 && !(await same()) && (await seen()).state === 'ready', 300000), 'a change of Place.roc builds');
   check((await seen()).steps > steps, `the steps go on after the build: ${(await seen()).text}`);
