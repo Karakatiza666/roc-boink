@@ -212,13 +212,27 @@ const shoot = () => {
 function game() {
   if (!last) throw new Error('the app has drawn no frame of a game');
 }
+// The model as text, or nothing when no app runs.
+async function model() {
+  const x = (await app())?.exports;
+  return x?.keep_text ? triple(x, x.keep_text()).text : undefined;
+}
+// A game of `Kit` (rocconstein) that did not load shows its start values. Its record has `status` just before `told`.
+const NOT_LOADED = /\bstatus: (?:Loading\(([^)]*)\)|Failed\("((?:[^"\\]|\\.)*)"\)), told: (?:Nothing|View|Net)\b/;
+function loaded(text) {
+  const [found, part, why] = NOT_LOADED.exec(text ?? '') ?? [];
+  if (!found) return text;
+  const how = why === undefined ? `the load is at ${Math.round(100 * part)} %` : `the load failed: ${why}`;
+  throw new Error(`the game has not loaded: ${how}. Its state has only start values`);
+}
 const asks = {
   async state() {
-    const x = (await app())?.exports;
-    if (!x?.keep_text) throw new Error('the app does not run');
-    return triple(x, x.keep_text()).text;
+    const text = loaded(await model());
+    if (text === undefined) throw new Error('the app does not run');
+    return text;
   },
   async picture() {
+    loaded(await model());
     if (!paused) await frame(500);
     const png = await (paused ? still : shoot());
     if (!png) throw new Error('the page has no canvas with a picture, and a page cannot take a picture of its text');
@@ -240,6 +254,7 @@ const asks = {
     return 'the game goes on';
   },
   async step(n) {
+    loaded(await model());
     game();
     if (!paused) throw new Error('the game runs: pause it first');
     steps = Number(n);
