@@ -50,7 +50,7 @@ extension Host {
     @objc func textSelectionChanged(_ note: Notification) {
         guard let editor = note.object as? NSTextView, let n = editedByEditor(editor),
               n.listeners["selectionchange"] != nil else { return }
-        DispatchQueue.main.async { [weak self, weak n, weak editor] in
+        onNextPass { [weak self, weak n, weak editor] in
             guard let self, let n, let editor, self.editedByEditor(editor) === n, !editor.hasMarkedText() else { return }
             self.tellSelection(of: n, in: editor)
         }

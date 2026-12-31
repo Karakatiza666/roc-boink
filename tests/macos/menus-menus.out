@@ -1,5 +1,5 @@
 > start
-= TEMPLATE 3 PROTO 43 ATTRDEF 15 HANDLER 9 SLOT 3 CLONE 5 TEXT 9 ATTR 9 | views 28 calls 20 blocks 5
+= TEMPLATE 3 PROTO 44 ATTRDEF 18 HANDLER 10 SLOT 3 CLONE 5 TEXT 9 ATTR 10 | views 29 calls 21 blocks 5
 > key-window
 window key
 > menu-bar
@@ -29,7 +29,7 @@ menu "Edit"
   item "Delete" disabled
   item "Select All" cmd+a disabled
 menu "View"
-  item "Enter Full Screen" ctrl+cmd+f enabled
+  item "Enter Full Screen" fn+f enabled
 menu "Go"
   item "Back" cmd+[ disabled
   item "Forward" cmd+] disabled
@@ -78,7 +78,7 @@ menu "Edit"
   item "Delete" disabled
   item "Select All" cmd+a disabled
 menu "View"
-  item "Enter Full Screen" ctrl+cmd+f enabled
+  item "Enter Full Screen" fn+f enabled
 menu "Go"
   item "Back" cmd+[ disabled
   item "Forward" cmd+] disabled

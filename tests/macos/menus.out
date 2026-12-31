@@ -1,5 +1,5 @@
 > start
-= TEMPLATE 3 PROTO 43 ATTRDEF 15 HANDLER 9 SLOT 3 CLONE 5 TEXT 9 ATTR 9 | views 28 calls 20 blocks 5
+= TEMPLATE 3 PROTO 44 ATTRDEF 18 HANDLER 10 SLOT 3 CLONE 5 TEXT 9 ATTR 10 | views 29 calls 21 blocks 5
 > dump
 (window
   (vstack :padding "16 16 16 16"
@@ -15,7 +15,8 @@
           (menu-item :checked "true" "Date")
           (menu-item :checked "false" "Title"))))
     (shortcut :keys "cmd+k")
-    (list
+    (shortcut :keys "cmd+j shift+cmd+l" :no-repeat "")
+    (list :opening-height "160"
       (row
         (text "Groceries")
         (context-menu
@@ -53,7 +54,8 @@
           (menu-item :checked "false" "Date")
           (menu-item :checked "true" "Title"))))
     (shortcut :keys "cmd+k")
-    (list
+    (shortcut :keys "cmd+j shift+cmd+l" :no-repeat "")
+    (list :opening-height "160"
       (row
         (text "Groceries")
         (context-menu
@@ -91,7 +93,8 @@
           (menu-item :checked "false" "Date")
           (menu-item :checked "true" "Title"))))
     (shortcut :keys "cmd+k")
-    (list
+    (shortcut :keys "cmd+j shift+cmd+l" :no-repeat "")
+    (list :opening-height "160"
       (row
         (text "Groceries")
         (context-menu

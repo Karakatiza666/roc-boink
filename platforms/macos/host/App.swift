@@ -54,6 +54,13 @@ final class HostWindow: NSWindow {
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
         driven ? frameRect : super.constrainFrameRect(frameRect, to: screen)
     }
+
+    /// The window takes Paste only while a `<boink:paste>` listens (`paste`, Paste.swift), so
+    /// the menu item is grey without one.
+    override func responds(to selector: Selector!) -> Bool {
+        if selector == #selector(paste(_:)) { return (NSApp.delegate as? AppDelegate)?.host?.pasteSubs.isEmpty == false }
+        return super.responds(to: selector)
+    }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {

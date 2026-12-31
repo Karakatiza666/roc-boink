@@ -35,7 +35,7 @@ log_keys = [Cmd(K)]
 	</menu-bar>
 	<shortcut keys={log_keys} onkey={|_| log = "shortcut"} />
 	<boink:key event="shortcut" keys="mod+j, mod+shift+l" on={|k| log = k} />
-	<list>
+	<list opening-height={160}>
 		{#each notes as note (note)}
 			<row>
 				<text>{note}</text>

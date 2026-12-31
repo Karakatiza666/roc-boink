@@ -12,6 +12,12 @@
 
 import AppKit
 
+/// Run `body` on the next pass of the run loop. A run loop block, not the main queue: a driven
+/// run works inside applicationDidFinishLaunching, where the main queue is not drained.
+func onNextPass(_ body: @escaping () -> Void) {
+    RunLoop.main.perform(inModes: [.common], block: body)
+}
+
 /// The offsets of a selection count Unicode scalars. AppKit counts UTF-16 code units.
 struct ScalarSelection: Equatable {
     let start: UInt64
@@ -140,8 +146,7 @@ extension Host {
             if let c = composition(of: n) {
                 c.ending = false
             } else {
-                let before = (editor.string as NSString).replacingCharacters(in: editor.markedRange(), with: "")
-                compositions[ObjectIdentifier(n)] = TextEditing(n, before: before)
+                beginComposition(of: n, in: editor)
             }
             return
         }
@@ -152,7 +157,7 @@ extension Host {
         if c.isBefore(editor.string) {
             guard !c.ending else { return }
             c.ending = true
-            DispatchQueue.main.async { [weak self, weak n] in
+            onNextPass { [weak self, weak n] in
                 guard let self, let n, self.composition(of: n) === c, c.ending else { return }
                 self.endComposition(of: n)
             }
@@ -161,6 +166,12 @@ extension Host {
         compositions.removeValue(forKey: ObjectIdentifier(n))
         report(editor.string)
         if c.held { showModelValue(at: n) }
+    }
+
+    /// Record the composition of the marked text that `editor` holds for node `n`.
+    private func beginComposition(of n: Node, in editor: NSTextView) {
+        let before = (editor.string as NSString).replacingCharacters(in: editor.markedRange(), with: "")
+        compositions[ObjectIdentifier(n)] = TextEditing(n, before: before)
     }
 
     /// The composition of node `n` is over, with the text the control shows now: a commit when
@@ -192,6 +203,11 @@ extension Host {
     /// True when node `n` composes, so a value the app writes now is held, not shown
     /// (`applyAttr` of `value`).
     func holdsValue(of n: Node) -> Bool {
+        // Marked text that no change notification told of is a composition too: a write now
+        // would end it with a commit.
+        if composition(of: n) == nil, let editor = textEditor(of: n), editor.hasMarkedText() {
+            beginComposition(of: n, in: editor)
+        }
         guard let c = composition(of: n) else { return false }
         if !c.ending, textEditor(of: n)?.hasMarkedText() != true {
             // AppKit ended the composition and told no delegate (the focus left): it is over.
@@ -206,7 +222,7 @@ extension Host {
     /// a batch, the commit's `input` waits in the queue, so this waits for the next pass.
     func showModelValue(at n: Node) {
         if applying {
-            DispatchQueue.main.async { [weak self, weak n] in
+            onNextPass { [weak self, weak n] in
                 guard let self, let n, n.view != nil else { return }
                 self.showModelValue(at: n)
             }
@@ -254,8 +270,7 @@ extension Host {
                     }
                     return
                 }
-                guard composition(of: n) != nil, !(n.control is NSSecureTextField),
-                      let editor = textEditor(of: n), editor.hasMarkedText() else { return }
+                guard !(n.control is NSSecureTextField), let editor = textEditor(of: n), editor.hasMarkedText() else { return }
                 let lost = LostText(editor.string, from: n.view?.window, host: self)
                 compositions.removeValue(forKey: ObjectIdentifier(n))
                 lostTexts.append(lost)

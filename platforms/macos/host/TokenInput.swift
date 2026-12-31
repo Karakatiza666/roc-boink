@@ -45,8 +45,10 @@ final class TokenInput: NSTokenField {
 
     /// The text that is typed and is no token yet.
     var draft: String {
-        guard currentEditor() != nil else { return "" }
-        return contents.compactMap { $0 as? String }.map { TokenInput.clean($0[...]) }.filter { !$0.isEmpty }.joined(separator: " ")
+        guard let editor = currentEditor() as? NSTextView else { return "" }
+        // In the field editor each token is one attachment character; the rest is typed text.
+        // `objectValue` need not have the typed text while the field edits.
+        return editor.string.split(separator: "\u{fffc}").map { TokenInput.clean($0) }.filter { !$0.isEmpty }.joined(separator: " ")
     }
 
     private func same(_ a: [String], _ b: [String]) -> Bool {

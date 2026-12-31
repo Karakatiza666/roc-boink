@@ -184,6 +184,8 @@ final class StepRun {
         // (a runner may have Reduce motion set).
         fputs("boink-macos: the Mac's reduce motion setting: \(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)\n", __stderrp)
         host.anim.reduceOverride = false
+        // Nor on the accessibility display options: each is off until a `host-event "media"`.
+        host.mediaOverride = ["prefers-contrast": "no-preference", "prefers-reduced-transparency": "no-preference", "inverted-colors": "none"]
     }
 
     /// The fake clock's start: the animation player's time is seconds since then, plus 1000

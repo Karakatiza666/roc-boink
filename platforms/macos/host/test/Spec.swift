@@ -150,7 +150,8 @@ extension StepRun {
         case "checkbox": return ["checkbox"]
         case "textbox": return ["textfield", "textarea"]
         case "slider": return ["slider"]
-        case "switch": return ["checkbox", "switch"]
+        // An NSSwitch is AXCheckBox, and AXButton from macOS 15, each with the subrole switch.
+        case "switch": return ["button", "checkbox", "switch"]
         case "radio": return ["radiobutton"]
         case "link": return ["link"]
         case "spinbutton": return ["incrementor"]
@@ -949,12 +950,16 @@ extension StepRun {
                 let replacing = editor.hasMarkedText() ? atMarks : NSRange(location: NSMaxRange(editor.selectedRange()), length: 0)
                 editor.setMarkedText(text, selectedRange: NSRange(location: head.utf16.count, length: 0), replacementRange: replacing)
                 if text.isEmpty { editor.unmarkText() }
+                // A direct call of setMarkedText tells no delegate; the key path of an input
+                // method does.
+                editor.didChangeText()
             case ("commit", 2):
                 // With no preedit, the text goes in at the caret, as a preedit does.
                 let at = editor.hasMarkedText() ? atMarks : NSRange(location: NSMaxRange(editor.selectedRange()), length: 0)
                 editor.insertText(text, replacementRange: at)
             case ("clear-commit", 2):
                 editor.setMarkedText("", selectedRange: NSRange(location: 0, length: 0), replacementRange: atMarks)
+                editor.didChangeText()
                 editor.insertText(text, replacementRange: atMarks)
             default:
                 throw Stop.bad
@@ -1584,7 +1589,14 @@ extension StepRun {
         // bar gets it here, when no `shortcut` took it and no item of the app ran.
         if Menus.barHasKeys && !host.keyTaken && Menus.chosen == chosen,
             let menuEvent = StepRun.menuKeyEvent(word, windowNumber: host.window.windowNumber) {
-            _ = NSApp.mainMenu?.performKeyEquivalent(with: menuEvent)
+            var took = NSApp.mainMenu?.performKeyEquivalent(with: menuEvent) == true
+            // AppKit matches the DEL of a real Delete key to an equivalent of backspace; for a
+            // made event it may not.
+            if !took, menuEvent.charactersIgnoringModifiers == "\u{7f}", let other = StepRun.backspaceEvent(menuEvent) {
+                fputs("boink-macos: press \(word): no item took DEL, sending backspace\n", __stderrp)
+                took = NSApp.mainMenu?.performKeyEquivalent(with: other) == true
+            }
+            if !took { fputs("boink-macos: press \(word): no item of the menu bar took it\n", __stderrp) }
         }
     }
 

@@ -25,7 +25,7 @@ menu "Edit"
   item "Delete" disabled
   item "Select All" cmd+a disabled
 menu "View"
-  item "Enter Full Screen" ctrl+cmd+f enabled
+  item "Enter Full Screen" fn+f enabled
 menu "Go"
   item "Back" cmd+[ disabled
   item "Forward" cmd+] disabled

@@ -239,6 +239,14 @@ extension StepRun {
             isARepeat: false, keyCode: letterCodes[key] ?? base.keyCode)
     }
 
+    /// `event` with backspace as its character, the key equivalent of a Delete key item.
+    static func backspaceEvent(_ event: NSEvent) -> NSEvent? {
+        NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: event.modifierFlags, timestamp: event.timestamp,
+            windowNumber: event.windowNumber, context: nil, characters: "\u{8}", charactersIgnoringModifiers: "\u{8}",
+            isARepeat: false, keyCode: event.keyCode)
+    }
+
     /// `key WORD`: the key equivalent through the main menu.
     func menuKey(_ word: String) throws {
         guard let menu = NSApp.mainMenu else {
