@@ -123,7 +123,11 @@ pub fn on() bool {
 
 /// `p` is in the arena: a block of some heap.
 pub inline fn owns(p: usize) bool {
-    return p -% @atomicLoad(usize, &arena_base, .monotonic) < arena_len;
+    // The base first: `reserveArena` sets the length before it publishes the base, so without
+    // the check every low address would be in the arena for that moment, and the free of a
+    // block of the shared heap on another thread would be lost.
+    const base = @atomicLoad(usize, &arena_base, .acquire);
+    return base != 0 and p -% base < arena_len;
 }
 
 fn slabAt(p: usize) *Slab {
@@ -458,6 +462,20 @@ test "heap: the classes cover every small size with at most a quarter of waste" 
         try testing.expect(classSize(c) % ALIGN == 0);
         if (c > 0) try testing.expect(classSize(c - 1) < n);
     }
+}
+
+test "heap: no pointer is owned until the arena's base is published" {
+    const base = arena_base;
+    const len = arena_len;
+    defer {
+        arena_len = len;
+        @atomicStore(usize, &arena_base, base, .release);
+    }
+    // The state inside `reserveArena`: the length is set, the base is not yet.
+    @atomicStore(usize, &arena_base, 0, .release);
+    arena_len = 1 << 30;
+    // A block of the shared heap, at a low address: its free must not come to the arena.
+    try testing.expect(!owns(0x1000));
 }
 
 test "heap: small blocks of each class, reuse after free, 16-byte alignment" {
