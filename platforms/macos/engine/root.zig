@@ -869,6 +869,11 @@ fn testFrameArrivals() callconv(.c) u64 {
     return if (frames_on) frames.arrival_turns else 0;
 }
 
+/// The source `audio.level` of a test run (`svc_media.testLevel`).
+fn testAudioLevel() callconv(.c) f32 {
+    return svc_media.testLevel();
+}
+
 /// Storage and picked files in a test run (M11, M13): saves are recorded, no panel.
 fn testFilesSim(on: u32) callconv(.c) void {
     tasks.filesSim(on != 0);
@@ -937,6 +942,7 @@ comptime {
         @export(&testHostUnexpected, .{ .name = "boink_engine_test_host_unexpected" });
         @export(&testFolderFile, .{ .name = "boink_engine_test_folder_file" });
         @export(&testFilesSim, .{ .name = "boink_engine_test_files_sim" });
+        @export(&testAudioLevel, .{ .name = "boink_engine_test_audio_level" });
         @export(&testFileAdd, .{ .name = "boink_engine_test_file_add" });
         @export(&testFileName, .{ .name = "boink_engine_test_file_name" });
         @export(&testStorageGet, .{ .name = "boink_engine_test_storage_get" });

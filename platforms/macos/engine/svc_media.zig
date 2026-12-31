@@ -100,6 +100,13 @@ fn recordingIndex(id: u64) ?usize {
     return null;
 }
 
+/// The level that `audio.level` draws in a test run, which captures nothing: fixed while an
+/// audio capture is open, 0 without one.
+pub fn testLevel() f32 {
+    for (captures.items) |c| if (c.audio) return 0.5;
+    return 0;
+}
+
 fn gone(what: []const u8, id: u64) Answer {
     var buf: [48]u8 = undefined;
     return answer(4, 0, std.fmt.bufPrint(&buf, "{s} {d}", .{ what, id }) catch what);

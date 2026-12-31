@@ -13,14 +13,17 @@
 //!
 //! The synthetic sources are those of upstream SurfaceSource.swift under a spec's clock:
 //! `synthetic.wave`, nine values of one sine cycle, and `synthetic.level`, a scalar from 0 up
-//! to just under 1; each moves on one step (an eighth of a cycle) per `step-source`. Any
+//! to just under 1; each moves on one step (an eighth of a cycle) per `step-source`.
+//! `audio.level` is the number that the engine's media stub gives (`Sources.audio_level`). Any
 //! other source is not registered: its marks draw nothing and its numbers read 0.
 const std = @import("std");
 
-/// The steps each synthetic source has moved on (`step-source`).
+/// The state of the sources: the steps each synthetic one has moved on (`step-source`), and
+/// the value of `audio.level`.
 pub const Sources = struct {
     wave: i64 = 0,
     level: i64 = 0,
+    audio_level: f32 = 0,
 
     /// The step counter of a synthetic source, or null for a name that is not one.
     pub fn steps(s: *Sources, name: []const u8) ?*i64 {
@@ -43,6 +46,7 @@ fn sample(src: *const Sources, name: []const u8) Sample {
         const turns = @as(f64, @floatFromInt(src.level)) / 8;
         return .{ .scalar = @floatCast(turns - @floor(turns)) };
     }
+    if (std.mem.eql(u8, name, "audio.level")) return .{ .scalar = src.audio_level };
     return .none;
 }
 
@@ -334,4 +338,11 @@ test "a scene's forms" {
     const wave = resolve(gpa, "stroke green 3 wave synthetic.wave 0 20 640 120 -1 1", &src);
     defer gpa.free(wave);
     try std.testing.expectEqualStrings("(stroke green 3.0 0.0,20.0 80.0,37.6 160.0,80.0 240.0,122.4 320.0,140.0 400.0,122.4 480.0,80.0 560.0,37.6 640.0,20.0)", wave);
+}
+
+test "audio.level reads the value of the sources" {
+    const gpa = std.testing.allocator;
+    const got = resolve(gpa, "translate @audio.level:320:20 80", &.{ .audio_level = 0.5 });
+    defer gpa.free(got);
+    try std.testing.expectEqualStrings("(transform 1.000 0.000 0.000 1.000 180.000 80.000)", got);
 }

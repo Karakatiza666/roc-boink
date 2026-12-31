@@ -36,6 +36,22 @@ The root is one element, usually a stack. Then the app has one window, which tak
 | Files | `file-button`, `drop-zone`, `drag-source` |
 | Other | `shortcut`, `hover`, `surface` (drawing), `gpu-surface` |
 
+## Surface sources
+
+A `surface` draws the marks of its `scene` attribute (`List(Mac.Mark)`). A mark can read a source by name, with no turn of the app. A surface with `pacing="display"` follows the source. A surface with `pacing="on-demand"` reads it only when the surface draws again.
+
+| Source | Value |
+|---|---|
+| `audio.level` | A number from 0 to 1: the loudness of the open audio captures of [`core.Media`](/docs/boink/media). With several captures it is the loudest. With no capture it is 0 |
+| `synthetic.wave` | A test series of nine values of one sine cycle |
+| `synthetic.level` | A test number from 0 to 1 |
+
+```roc
+Translate(Source({ source: "audio.level", scale: 320, offset: 20 }), Value(80))
+```
+
+Example: `examples/macos/visualizer`, mode Level.
+
 ## Attributes
 
 Attributes with braces take Roc values, and the compiler checks their types. Every element has `width`, `height`, `squeeze`, `id` and `tooltip`.

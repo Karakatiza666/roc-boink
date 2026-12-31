@@ -249,6 +249,7 @@ extern fn boink_engine_test_frame_wait(ms: u64) u32;
 extern fn boink_engine_test_frame_arrivals() u64;
 extern fn boink_engine_storage_put(area: u32, k: [*]const u8, kn: usize, v: [*]const u8, vn: usize) void;
 extern fn boink_engine_test_files_sim(on: u32) void;
+extern fn boink_engine_test_audio_level() f32;
 extern fn boink_engine_test_file_add(n: [*]const u8, nn: usize, m: [*]const u8, mn: usize, b: [*]const u8, bn: usize) u32;
 extern fn boink_engine_test_storage_get(k: [*]const u8, kn: usize, len: *usize) ?[*]const u8;
 extern fn boink_engine_test_saved(n: [*]const u8, nn: usize, len: *usize) ?[*]const u8;
@@ -2178,6 +2179,12 @@ const Sink = struct {
             const f = s.frames.get(h) orelse return "";
             return if (f.gen == n.gen) f.forms else "";
         }
+        return s.drawScene(n);
+    }
+
+    /// The forms of surface node `n` with the sources as they are now.
+    fn drawScene(s: *Sink, n: *const Node) []u8 {
+        s.sources.audio_level = boink_engine_test_audio_level();
         return scene.resolve(gpa, attrOf(n, "scene") orelse "", &s.sources);
     }
 
@@ -2190,7 +2197,7 @@ const Sink = struct {
         for (list.items) |h| {
             const n = s.node(h);
             if (!displayPaced(n)) continue;
-            s.frames.put(gpa, h, .{ .gen = n.gen, .forms = scene.resolve(gpa, attrOf(n, "scene") orelse "", &s.sources) }) catch oom();
+            s.frames.put(gpa, h, .{ .gen = n.gen, .forms = s.drawScene(n) }) catch oom();
         }
     }
 

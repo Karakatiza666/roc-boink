@@ -1744,6 +1744,8 @@ extension StepRun {
         boink_engine_test_http_sim(1)
         // A save is recorded under its suggested name, with no save panel (store.zig).
         boink_engine_test_files_sim(1)
+        // The stub captures nothing, so `audio.level` reads the engine's test value.
+        SurfaceSources.shared.register(AudioLevelSource { [boink_engine_test_audio_level()] })
         specFlags = flags
         // The app ends when its last `<window>` goes (MS-W2): `expect-quit done`.
         host.takeAppEnd = { [weak self] in self?.appEnded() }

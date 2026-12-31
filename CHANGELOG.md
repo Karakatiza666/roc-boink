@@ -1,5 +1,9 @@
 ## Unreleased
 
+### macOS: audio level in drawings
+
+- A `surface` scene can read the source `audio.level`: the loudness of the open audio captures, 0 to 1 (the loudest of several, 0 with none). Example: `examples/macos/visualizer`, mode Level. [Surface sources](site/content/macos/templates.md#surface-sources).
+
 ### macOS: entitlements of the hardened runtime
 
 - `boink bundle --sign=IDENTITY` without `sandbox` signs an app that has `Grant.microphone` or `Grant.camera` with the entitlement of the device. Before, the hardened runtime blocked the capture. [Bundle](site/content/macos/bundle.md).

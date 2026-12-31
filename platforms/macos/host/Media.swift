@@ -156,6 +156,12 @@ private func device(_ type: AVMediaType, id: String, camera: String) -> AVCaptur
 
 // MARK: - Captures
 
+/// The average power of the meter's audio channel, as an amplitude from 0 to 1.
+private func amplitude(_ meter: AVCaptureAudioDataOutput) -> Float {
+    let db = meter.connection(with: .audio)?.audioChannels.first?.averagePowerLevel ?? -160
+    return min(1, max(0, pow(10, db / 20)))
+}
+
 /// The meter's output needs a delegate for its samples to flow; the level is read from the
 /// connection's channel.
 private final class MeterSink: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate {
@@ -350,6 +356,8 @@ private final class Media {
                 }
                 self.nextId += 1
                 self.captures[self.nextId] = c
+                // Again for a later capture: `register` also redraws the surfaces that read it.
+                if c.meter != nil { SurfaceSources.shared.register(AudioLevelSource { media.levels() }) }
                 answerLater(call, 200, num: self.nextId, size)
             }
         }
@@ -363,16 +371,18 @@ private final class Media {
         guard let c = captures.removeValue(forKey: id) else { return }
         let session = c.session
         sessionQueue.async { session.stopRunning() }
+        if c.meter != nil { SurfaceSources.shared.changed("audio.level") }
     }
+
+    /// The level of each open audio capture now.
+    func levels() -> [Float] { captures.values.compactMap { $0.meter.map(amplitude) } }
 
     /// Kind 161: the level about 50 ms later.
     func level(_ call: UInt32, _ id: UInt64) -> (UInt32, String) {
         guard let c = captures[id] else { return gone("capture", id) }
         guard let meter = c.meter else { return (3, "the capture has no audio") }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-            let db = meter.connection(with: .audio)?.audioChannels.first?.averagePowerLevel ?? -160
-            let amplitude = min(1, max(0, pow(10, Double(db) / 20)))
-            answerLater(call, 200, String(amplitude))
+            answerLater(call, 200, String(amplitude(meter)))
         }
         return (0, "")
     }
