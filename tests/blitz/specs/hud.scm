@@ -2,7 +2,7 @@
 ; `pointer-events: none`, is on the canvas; one on the panel or on the button is not. The host's
 ; `drag` presses at a place of the element's box, whatever lies over it there.
 (test "Hud: the pointer on a canvas and on the controls over it"
-  (setup (app "tests/blitz/specs/hud.roc"))
+  (setup (app "tests/blitz/specs/hud.roc") (hosts blitz))
   (steps
     (only blitz
       (drag (css "#pic") 0.5 0.5 0.6 0.5)
