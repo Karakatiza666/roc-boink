@@ -37,6 +37,9 @@ final class Toolbar: NSObject, NSToolbarDelegate {
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { wanted }
 }
 
+/// The toolbar search field takes Host as its delegate; NSSearchFieldDelegate has no required method.
+extension Host: NSSearchFieldDelegate {}
+
 extension Host {
     static let toolbarName = elementName("toolbar")
     static let toolbarButtonName = elementName("toolbar-button")
