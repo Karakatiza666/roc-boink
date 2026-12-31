@@ -12,6 +12,7 @@ import sound.Speakers
 import stage.Stage
 import stream.Cells
 import terrain.Terrain
+import terrain.Water
 import text.Book
 import troops.Fallen
 import troops.Troop
@@ -154,6 +155,17 @@ Show :: { stage : Stage, models : Models, speakers : Speakers, library : Library
 			}
 			Err(_) => crash "Show.terrain: the spec has no `ground: Kit.ground(..)` in its field `stream`"
 		}
+	}
+
+	## The water on the ground, after `terrain`: the bodies of `Water` of the package `terrain`. The
+	## field `stream` of the spec has `water: Kit.water`. `now_ns` moves the ripples: the time of the game.
+	water : Show, List(Water.Body), U64 -> Show
+	water = |{ stage: a, models: b, speakers: d, library, art, cells, alpha: e, size: f, device: h, groups: i, extra }, bodies, now_ns| {
+		a2 = match extra.get().grounds.first() {
+			Ok(ground) => Water.draw(ground, a, cells, bodies, now_ns)
+			Err(_) => crash "Show.water: the spec has no `ground: Kit.ground(..)` in its field `stream`"
+		}
+		{ stage: a2, models: b, speakers: d, library, art, cells, alpha: e, size: f, device: h, groups: i, extra }
 	}
 
 	## Write a part of the paint of the ground again (`Terrain.repaint`): after a change of the

@@ -22,6 +22,7 @@ Games of [rocconstein](https://github.com/Karakatiza666/rocconstein) on Boink.
 - `rocco`: the function `view` of `Kit.Spec` runs once in each frame, for what one player sees and does with no step, such as a camera and a selection.
 - `rocco`: the state of the optional parts of `Kit` is in one place (`Extra`), and their code is in the part itself. A game is about 17 KB smaller, also one that uses no such part. `Show.make` takes `extra` in place of `grounds` and `crowds`.
 - `rocco`: `objects` of `Kit.Spec` makes the GPU objects of the game's own draws in the load of `Kit`, such as marks, a small map or particles, so a game needs no load task for them. `passes` gets the cues of the frame.
+- `rocco`: `water: Kit.water` in a stream or in `Kit.made_land`, and `Show.water(bodies, now_ns)`, draw lakes, rivers and the sea of `terrain`.
 - `rocco`: `Kit.made_land` is the ground of a map of a fixed size from a function for the height and one for the material, with no worker service, cells or `Zone` in the game. `Kit.painted_ground` draws a ground with the colours of a paint function, such as that of `areas`, and `Show.repaint_ground` writes a part of the paint again.
 - `rocco`: in `boink dev`, `fault` names a model that is drawn as a box because the game does not load its pack. `Kit.unasked` tells a test.
 - `rocco`: the load of `Kit` no longer keeps what `start` of the spec captures, so a world can use a list of its setup and `boink dev` tells no broken promise

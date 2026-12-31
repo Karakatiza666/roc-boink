@@ -30,6 +30,7 @@ import stage.Stage
 import stream.Cells
 import stream.Zone
 import terrain.Terrain
+import terrain.Water
 import text.Book
 import troops.Troops
 import Extra
@@ -172,7 +173,7 @@ Kit(w, a, ev, c) := {
 	## | `objects` | write `Kit.objects({ of, put, make! })`: the GPU objects that only this game draws with, such as marks or a small map (`RoccoObjects`). `Kit` makes them in the load, and gives them to each new world. Before that, and with no GPU, the world has those of `start`, such as `Marks.no_handles`, which draw nothing |
 	## | `menu` | the actions that move the focus of the page: `\|out, acts\| Menu.write(out, acts, [(Up, Up), ..])` |
 	## | `room` | instances of models and voices at once, before a list grows. The default is 4,096 and 64 |
-	## | `stream` | the cells of a large world and its `Zone`. `from`: write `Kit.workers(lanes!)` for cells that workers make, where `lanes!` opens the workers and gives their ports, or `Kit.land(Vale.vale)` for a land that the plugin `assets` baked. For a map of a fixed size write `stream: Kit.made_land(..)` in place of the record. `seed`: of the world, for the workers. Another seed makes another world, and the old cells go at once. `looks`: write it in place of `seed` when the number changes only how the cells look, such as snow or a season. Each cell then stays in the picture until its new one is here. No step may read what differs. `ground`: write `Kit.ground` with the config of `Terrain`, and call `Show.terrain` |
+	## | `stream` | the cells of a large world and its `Zone`. `from`: write `Kit.workers(lanes!)` for cells that workers make, where `lanes!` opens the workers and gives their ports, or `Kit.land(Vale.vale)` for a land that the plugin `assets` baked. For a map of a fixed size write `stream: Kit.made_land(..)` in place of the record. `seed`: of the world, for the workers. Another seed makes another world, and the old cells go at once. `looks`: write it in place of `seed` when the number changes only how the cells look, such as snow or a season. Each cell then stays in the picture until its new one is here. No step may read what differs. `ground`: write `Kit.ground` with the config of `Terrain`, and call `Show.terrain`. `water`: write `Kit.water`, and call `Show.water` after it |
 	## | `troops` | write `Kit.troops({ figures: 4096, fallen: 8192 })` for crowds of animated figures, and call `Show.troops` and `Show.fallen` |
 	## | `net` | `RoccoNet.part` with the room of a match with other players. `Kit.online!` in `init!` then keeps its line to the relay |
 	Spec(w, a, ev, c) : {
@@ -287,7 +288,7 @@ Kit(w, a, ev, c) := {
 	packs = |first| { first, index!: pack_index!, open!: open_packs!, load!: load_packs!, later!: watch_packs! }
 
 	## A world in cells. Write the record, or make it with `made_land`.
-	CellStream(w, s) : { cells : Cells.Config, zone : w -> Zone, seed ?: w -> U64, looks ?: w -> U64, from : Kit.CellSource(s), ground ?: Kit.GroundPart(s) }
+	CellStream(w, s) : { cells : Cells.Config, zone : w -> Zone, seed ?: w -> U64, looks ?: w -> U64, from : Kit.CellSource(s), ground ?: Kit.GroundPart(s), water ?: Kit.WaterPart(s) }
 
 	## Where the cells of a streamed world come from. Make it with `workers` or `land`.
 	CellSource(s) : {
@@ -321,26 +322,28 @@ Kit(w, a, ev, c) := {
 	## and `Show.terrain` in `show`. `height` gives the height at (x, z), and the steps of the game can call
 	## the same function. `material` gives the number of an entry of `materials`, of 1 to 64. The turns make the
 	## tiles, four in each and the coarse ones first, so there is no service in `App`. `Kit.workers` is for a world
-	## with no border, or for a function that takes milliseconds for a tile. `ground` is for another kind of
+	## with no border, or for a function that takes milliseconds for a tile. `water: Kit.water` is for lakes,
+	## rivers or a sea (`Show.water`). `ground` is for another kind of
 	## ground than `Kit.ground`, such as `Kit.painted_ground(map.picture({ look: look }))` for a map of `areas`.
-	made_land : { width : F32, depth : F32, height : (F32, F32 -> F32), material : (F32, F32 -> U8), materials : List(Terrain.Material), ground ?: (Terrain.Config -> Kit.GroundPart(Kit(w, a, ev, c))) } -> Kit.CellStream(w, Kit(w, a, ev, c))
+	made_land : { width : F32, depth : F32, height : (F32, F32 -> F32), material : (F32, F32 -> U8), materials : List(Terrain.Material), ground ?: (Terrain.Config -> Kit.GroundPart(Kit(w, a, ev, c))), water ?: Kit.WaterPart(Kit(w, a, ev, c)) } -> Kit.CellStream(w, Kit(w, a, ev, c))
 	made_land = |fixed| {
 		{ width, depth, height, material, materials, .. } = fixed
 		made = { width, depth, height, material }
 		cells = RoccoMade.cells(made)
 		conf = { edge: RoccoMade.edge, slots: cells.capacity, materials }
-		{
-			cells,
-			zone: |_| RoccoMade.zone,
-			from: {
-				is_open: |open| open.has_only(),
-				open!: |_, of| Ok({ cells: { ..of, only: These(RoccoMade.keys(made, of.radii.len())) }, load!: |_, _| {} }),
-				take: |state, open, extra, stage| RoccoMade.take(made, state, open, extra, stage),
-			},
-			ground: match fixed.?ground {
-				Ok(other) => other(conf)
-				Err(_) => Kit.ground(conf)
-			},
+		zone = |_| RoccoMade.zone
+		from = {
+			is_open: |open| open.has_only(),
+			open!: |_, of| Ok({ cells: { ..of, only: These(RoccoMade.keys(made, of.radii.len())) }, load!: |_, _| {} }),
+			take: |state, open, extra, stage| RoccoMade.take(made, state, open, extra, stage),
+		}
+		soil = match fixed.?ground {
+			Ok(other) => other(conf)
+			Err(_) => Kit.ground(conf)
+		}
+		match fixed.?water {
+			Ok(part) => { cells, zone, from, ground: soil, water: part }
+			Err(_) => { cells, zone, from, ground: soil }
 		}
 	}
 
@@ -374,6 +377,12 @@ Kit(w, a, ev, c) := {
 			make!: |screen, config, parts, of| make_painted!(screen, config, parts, of, { data, source, level }),
 			take: take_ground,
 		}
+
+	## The water of `terrain`, for the field `water` of a stream. `Show.water` gets the bodies.
+	WaterPart(s) : { make! : RoccoGpu.Screen(s), Stage.Config => Try({}, Str) }
+
+	water : Kit.WaterPart(Kit(w, a, ev, c))
+	water = { make!: make_water! }
 
 	## The crowds of the package `troops`. Make it with `troops`.
 	TroopsPart(s) : {
@@ -1173,7 +1182,8 @@ picture! = |io, spec, (screen, config, parts)| {
 		Err(MissingField) => {}
 	}
 	RoccoAssets.join!(io, branches_of, book_key)?
-	made_ground!(screen, config, parts, spec)
+	made_ground!(screen, config, parts, spec)?
+	made_water!(screen, config, spec)
 }
 
 # The room for the records of a frame, in bytes. A frame with `max_steps` steps writes the most.
@@ -1317,6 +1327,26 @@ make_troops! = |screen, config, conf| {
 	io = screen.device.host()
 	made = RoccoGpu.make!(screen, Troops.kit(config, conf, loaded!(io).art.models())) ? GpuDevice.message
 	io.write!(|k| { ..k, extra: k.extra.edit(|p| { ..p, crowds: p.crowds.map(|c| c.install(made)) }) })
+	Ok({})
+}
+
+# The pipeline of the water, for a game that has it.
+made_water! : RoccoGpu.Screen(Kit(w, a, ev, c)), Stage.Config, Kit.Spec(w, a, ev, c) => Try({}, Str)
+made_water! = |screen, config, spec|
+	match spec.?stream {
+		Ok(s) =>
+			match s.?water {
+				Ok(part) => (part.make!)(screen, config)
+				Err(MissingField) => Ok({})
+			}
+		Err(MissingField) => Ok({})
+	}
+
+make_water! : RoccoGpu.Screen(Kit(w, a, ev, c)), Stage.Config => Try({}, Str)
+make_water! = |screen, config| {
+	io = screen.device.host()
+	made = RoccoGpu.make!(screen, Water.kit(config)) ? GpuDevice.message
+	io.write!(|k| { ..k, extra: k.extra.edit(|p| { ..p, grounds: p.grounds.map(|ground| Water.install(ground, made)) }) })
 	Ok({})
 }
 

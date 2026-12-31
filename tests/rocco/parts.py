@@ -63,6 +63,7 @@ def troops(files):
     kit = swap(unfield(files["Kit.roc"], "troops"), "extra: timed(spec, extra, game, alpha, Box.unbox(rules).step_ns)", "extra")
     kit = swap(kit, "trooped(spec, seen.extra, seen.stage, seen.library, art)", "(seen.extra, seen.stage)")
     kit = swap(kit, "\tmade_troops!(screen, config, spec)?\n", "")
+    kit = swap(kit, "figure = k.extra.get().crowds.map(|c| c.absent()).find_first(|id| id != 0) ?? 0", "figure = 0.U32")
     for name in ("timed", "trooped", "made_troops!", "begin_troops", "draw_troops", "make_troops!"):
         kit = drop(kit, name)
     kit = re.sub(r"\n(\t+)crowds: match spec\.\?troops \{.*?\n\1\},", "", kit, count=1, flags=re.S)
@@ -78,9 +79,22 @@ def troops(files):
         files[name] = re.sub(r"import troops\.\w+\n", "", text)
 
 
+def water(files):
+    kit = files["Kit.roc"].replace(", water ?: Kit.WaterPart(s)", "").replace(", water ?: Kit.WaterPart(Kit(w, a, ev, c))", "")
+    kit = re.sub(r"\n\t\tmatch fixed\.\?water \{.*?\n\t\t\}\n", "\n\t\t{ cells, zone, from, ground: soil }\n", kit, count=1, flags=re.S)
+    start = kit.index("	## The water of `terrain`, for the field")
+    kit = kit[:start] + kit[kit.index("	## The crowds of the package `troops`. Make", start):]
+    kit = swap(kit, "made_ground!(screen, config, parts, spec)?\n\tmade_water!(screen, config, spec)", "made_ground!(screen, config, parts, spec)")
+    kit = drop(drop(kit, "made_water!"), "make_water!")
+    show = files["Show.roc"]
+    start = show.index("	## The water on the ground, after `terrain`")
+    show = show[:start] + show[show.index("	## Write a part of the paint of the ground again", start):]
+    files["Kit.roc"], files["Show.roc"] = (text.replace("import terrain.Water\n", "") for text in (kit, show))
+
+
 # The most bytes that a part costs a game without it. `troops` has more: the functions that free its
 # lists are in each game, because its state is in the type of the model.
-parts = {"view": (view, 200), "passes": (passes, 200), "objects": (objects, 200), "net": (net, 200), "troops": (troops, 700)}
+parts = {"view": (view, 200), "passes": (passes, 200), "objects": (objects, 200), "net": (net, 200), "troops": (troops, 700), "water": (water, 200)}
 
 
 def sections(wasm):
