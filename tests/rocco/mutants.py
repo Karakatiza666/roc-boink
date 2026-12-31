@@ -60,7 +60,7 @@ muts = [
     ("kit: the groups of the panel do not reach show", K, "groups: panel_groups(spec, extra)", "groups: 0"),
     ("kit: a game with no panel is changed by it", K, "if (k.extra.get().panels.is_empty()) k else", "if (k.extra.get().panels.is_empty() and k.paused) k else"),
     ("kit: a turn closes the panel", K, "panels: room.append(panel) }), game1)", "panels: room.append(if (Debug.is_open(panel)) Debug.none else panel) }), game1)"),
-    ("made: a tile is not on the metres of the function", M, "(land.height)(i.to_f32(), k.to_f32())", "(land.height)(k.to_f32(), i.to_f32())"),
+    ("made: a tile is not on the metres of the function", M, "|_, i, k| height(i.to_f32(), k.to_f32())", "|_, i, k| height(k.to_f32(), i.to_f32())"),
     ("made: all tiles come in one turn", M, "extra, uploaded, left - 1)", "extra, uploaded, left)"),
     ("made: the last tile of a side is missing", M, "ceiling_to_u32_try", "floor_to_u32_try"),
     ("extra: a part for an empty place is lost", X, "if (place.is_empty()) Extra.new(parts) else", "if (place.is_empty()) Extra.none else"),

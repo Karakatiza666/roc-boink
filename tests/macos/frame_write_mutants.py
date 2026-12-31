@@ -9,9 +9,9 @@ import os, shutil, subprocess, sys
 
 F = "platforms/macos/engine/frame_loop.zig"
 muts = [
-    ("no labeled refresh", "    _ = A.E.frameTurn(r.out.changed, turn.now_ns, ui_every_ns, idle);\n", ""),
-    ("no rate limit", "turn.now_ns, ui_every_ns, idle);", "turn.now_ns, 0, idle);"),
-    ("an Idle turn does not show at once", "ui_every_ns, idle);", "ui_every_ns, false);"),
+    ("no labeled refresh", '    _ = A.E.frameTurn(r.out.changed, turn.now_ns, ui_every_ns, r.out.run != .@"continue");\n', ""),
+    ("no rate limit", "frameTurn(r.out.changed, turn.now_ns, ui_every_ns,", "frameTurn(r.out.changed, turn.now_ns, 0,"),
+    ("an Idle turn does not show at once", 'ui_every_ns, r.out.run != .@"continue");', "ui_every_ns, false);"),
     ("no labels", "    for (r.spec.labels.items()) |*l| A.E.frameLabel(str(l));\n", ""),
     ("no part path", "A.E.frameInit(str(&r.spec.at));", 'A.E.frameInit("");'),
     ("a text of the page is lost", "    tasks.tell_game = &tellGame;\n", "", "frame-tell"),
