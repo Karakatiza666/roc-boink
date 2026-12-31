@@ -143,9 +143,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-mac
+      # plugin-host: boink check runs the Build.roc of voice_memo and visualizer.
       - name: build boink
         shell: bash
-        run: tools/zig/zig build boink 2>&1 | tee boink-build.log
+        run: tools/zig/zig build boink plugin-host 2>&1 | tee boink-build.log
       - name: boink check
         env:
           ROC: ${{ github.workspace }}/tools/roc/roc

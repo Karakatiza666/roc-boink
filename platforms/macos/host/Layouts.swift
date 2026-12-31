@@ -98,7 +98,6 @@ struct FlowLayout {
 
 /// `ui-flow` and `ui-grid`: the children in lines. It has no width of its own; its height
 /// follows from the width its stack or frame gives it.
-@MainActor
 final class FlowView: NSView {
     var rules: FlowLayout { didSet { needsLayout = true } }
     let isGrid: Bool
@@ -222,7 +221,6 @@ final class FlowView: NSView {
 /// `ui-form-grid`: each `ui-form-row` is a row, its children the cells. The first column is
 /// trailing, the others leading. In a row with fewer cells than the grid has columns, the last
 /// cell takes the rest of the row.
-@MainActor
 final class FormGridView: NSGridView {
     /// The views of each row, as the grid holds them.
     private var held: [[NSView]] = []
