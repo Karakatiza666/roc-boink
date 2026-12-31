@@ -49,7 +49,7 @@ if out=$("$boink" migrate --check examples templates tutorial editors tests/rele
 # (scripts/roc-ok.sh): boink writes `Row : Rows.Row` above a module `Rows` with a type `Row`.
 roc_check() {
   local out status
-  out=$(scripts/roc-ok.sh timeout 300 "$roc" check $ROC_LOWER "$1" 2>&1); status=$?
+  out=$(timeout 300 scripts/roc-ok.sh "$roc" check $ROC_LOWER "$1" 2>&1); status=$?
   if [ $status -eq 0 ] && printf '%s\n' "$out" | grep -qE '^No errors found|^── 0 errors and '; then
     echo "PASS roc check $1"
   else
@@ -71,7 +71,7 @@ roc_check_clean() {
 roc_test() {
   local out
   grep -q '^expect' "$1" || return 0
-  if out=$(scripts/roc-ok.sh timeout 300 "$roc" test $ROC_LOWER "$1" 2>&1) && printf '%s\n' "$out" | grep -q '^All ([0-9]*) tests passed'; then
+  if out=$(timeout 300 scripts/roc-ok.sh "$roc" test $ROC_LOWER "$1" 2>&1) && printf '%s\n' "$out" | grep -q '^All ([0-9]*) tests passed'; then
     echo "PASS roc test $1"
   else
     echo "FAIL roc test $1"; printf '%s\n' "$out" | tail -40; fail=1
