@@ -13,6 +13,26 @@ pub const src_name = "src/" ++ name;
 /// The files that a command looks for, in this order.
 const defaults = [_][]const u8{ name, src_name };
 
+/// The app file of the directory `dir_path`: `app.roc`, `main.roc` (also the one of a package), else a
+/// `.roc` file whose header is `app`.
+pub fn of(a: std.mem.Allocator, io: Io, dir_path: []const u8) ?[]const u8 {
+    var dir = Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true }) catch return null;
+    defer dir.close(io);
+    for ([_][]const u8{ name, "main.roc" }) |n| {
+        dir.access(io, n, .{}) catch continue;
+        return n;
+    }
+    var it = dir.iterate();
+    while (it.next(io) catch null) |e| {
+        if (!std.mem.endsWith(u8, e.name, ".roc")) continue;
+        const text = dir.readFileAlloc(io, e.name, a, .limited(1 << 20)) catch continue;
+        var t = std.mem.trimStart(u8, text, " \t\r\n");
+        while (std.mem.startsWith(u8, t, "#")) t = std.mem.trimStart(u8, t[(std.mem.indexOfScalar(u8, t, '\n') orelse t.len)..], " \t\r\n");
+        if (std.mem.startsWith(u8, t, "app ") or std.mem.startsWith(u8, t, "app[")) return a.dupe(u8, e.name) catch null;
+    }
+    return null;
+}
+
 pub const Found = struct {
     /// Null: no argument and none of `defaults` in the directory.
     path: ?[]const u8,

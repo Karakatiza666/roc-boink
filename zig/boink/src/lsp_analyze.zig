@@ -35,6 +35,7 @@ const tw = @import("typewalk.zig");
 const routesm = @import("routes.zig");
 const importsm = @import("imports.zig");
 const app_pathm = @import("app_path.zig");
+const runnerm = @import("runner.zig");
 
 pub const Position = struct { line: u32, character: u32 };
 pub const Range = struct { start: Position, end: Position };
@@ -238,8 +239,8 @@ pub fn diagnoseUses(a: Allocator, io: Io, req: Request) Allocator.Error!Diagnose
 /// that its tags name, then a cycle of imports through it. The result is `Diagnosed.uses`.
 fn checkImports(an: *Analyzer, open: []const near.Open, out: *std.ArrayList(Diagnostic)) Allocator.Error![]const []const u8 {
     const a = an.a;
-    var tree: importsm.Tree = .{ .a = a, .io = an.io, .root = an.root, .open = open };
-    if (an.read(try an.pathOf(app_pathm.name)) == null) tree.entry_file = "main.roc";
+    var tree: importsm.Tree = .{ .a = a, .io = an.io, .root = an.root, .entry_file = an.entry, .open = open, .schema = an.req.schema };
+    tree.plugins = an.read(try an.pathOf(runnerm.build_file)) != null;
     // A buffer that is not on the disk yet is a module too.
     const prefix = if (std.mem.eql(u8, an.root, ".")) "" else try std.mem.concat(a, u8, &.{ an.root, "/" });
     for (open) |o| {
@@ -531,6 +532,8 @@ const Analyzer = struct {
     /// The place of the template (imports.zig): the directory that `/` of an import means, its key
     /// there, and the names that its imports give.
     root: []const u8,
+    /// The app file of the root.
+    entry: []const u8,
     key: []const u8,
     binds: []const importsm.Binding,
     self: *Module,
@@ -542,13 +545,14 @@ const Analyzer = struct {
     fn init(a: Allocator, io: Io, req: Request) !Analyzer {
         const self = try a.create(Module);
         self.* = try scanModule(a, req.path, req.text, true);
-        const place = importsm.placeOf(a, io, req.path) catch importsm.Place{ .root = std.fs.path.dirname(req.path) orelse ".", .key = std.fs.path.stem(req.path) };
-        var an: Analyzer = .{ .a = a, .io = io, .req = req, .root = place.root, .key = place.key, .binds = &.{}, .self = self, .walker = .{ .a = a, .loader = .{ .ctx = undefined, .read = readFor, .sibling = siblingFor } } };
+        const place = importsm.placeOf(a, io, req.path, req.text) catch importsm.Place{ .root = std.fs.path.dirname(req.path) orelse ".", .key = std.fs.path.stem(req.path) };
+        var an: Analyzer = .{ .a = a, .io = io, .req = req, .root = place.root, .entry = place.entry, .key = place.key, .binds = &.{}, .self = self, .walker = .{ .a = a, .loader = .{ .ctx = undefined, .read = readFor, .sibling = siblingFor } } };
         // A route file (RT3): a component whose names are its `Model` fields, the layouts above
         // it, `params`, `route` and `nav` (scope.zig `routeDecl`), beside the app's modules.
         if (try routeHit(a, io, req)) |h| {
             an.route = h;
             an.root = h.app_dir;
+            an.entry = app_pathm.of(a, io, h.app_dir) orelse an.entry;
             const f = h.file orelse return an;
             an.key = f.module;
             self.component = true;
@@ -563,7 +567,7 @@ const Analyzer = struct {
         an.binds = try importsm.bindingsOf(a, an.key, try importsm.scanTemplate(a, req.text));
         an.walker.root = an.root;
         // A package module (`core.Mod`) of a template: the packages of its app.
-        if (an.read(try an.pathOf(app_pathm.name))) |app| an.walker.packages = tw.appHeader(app);
+        if (an.read(try an.pathOf(an.entry))) |app| an.walker.packages = tw.appHeader(app);
         return an;
     }
 
