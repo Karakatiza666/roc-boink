@@ -165,6 +165,8 @@ final class StepRun {
     /// outline Right and Left, MC-S21) goes to while no text has the focus (a driven window is
     /// not key).
     weak var lastTable: NSView?
+    /// `noteResponders` (Window.swift).
+    var loggedResponders = ""
 
     enum Stop: Error { case bad, failed }
 
@@ -228,9 +230,11 @@ final class StepRun {
             do {
                 let w = try StepRun.words(line)
                 try step(w)
+                noteResponders("step \(lineNo)")
                 // One display pass, as the window server would give a shown window: a
                 // table makes the views of the rows in sight then (`realize`).
                 host.window.display()
+                noteResponders("display after step \(lineNo)")
                 lists()
                 if !["dump", "render", "select", "caret"].contains(w[0]), !StepRun.quietVerbs.contains(w[0]) { summary() }
             } catch Stop.bad {

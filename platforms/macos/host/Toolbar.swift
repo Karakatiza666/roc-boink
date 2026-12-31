@@ -215,6 +215,28 @@ extension Host {
         dispatch("click", at: n)
     }
 
+    /// The toolbar search fields that edit now, each with its selection (`apply`).
+    func editingSearches() -> [(Toolbar, NSSearchField, NSRange)] {
+        toolbars.compactMap { toolbar in
+            guard let field = toolbar.search?.searchField, let editor = field.currentEditor() else { return nil }
+            return (toolbar, field, editor.selectedRange)
+        }
+    }
+
+    /// A batch moves no focus, as on the Linux test host: a search field of `typing` that
+    /// stopped editing, with nothing else focused in its window, edits again.
+    func keepSearchFocus(_ typing: [(Toolbar, NSSearchField, NSRange)]) {
+        for (toolbar, field, selection) in typing where field.currentEditor() == nil {
+            guard toolbars.contains(where: { $0 === toolbar }), toolbar.search?.searchField === field,
+                  let window = toolbar.window, windowPages.contains(where: { $0.window === window }),
+                  window.attachedSheet == nil, window.firstResponder === window else { continue }
+            #if BOINK_TEST
+            fputs("boink-macos: a batch took the focus of a toolbar search field; it gets it again\n", __stderrp)
+            #endif
+            if window.makeFirstResponder(field) { field.currentEditor()?.selectedRange = selection }
+        }
+    }
+
     /// The toolbar of the key window, when it has a search field.
     var keyToolbarSearch: (window: NSWindow, item: NSSearchToolbarItem)? {
         let window = keyPage.window

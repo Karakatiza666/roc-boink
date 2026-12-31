@@ -100,10 +100,6 @@ extension Host {
         let live = windowNodes()
         let hadWindows = !pages.isEmpty
         if !live.isEmpty { stopOutsideWindows() }
-        // A window that goes takes no focus from another: the toolbar search field that
-        // edits in a window that stays edits after the closes too.
-        let closes = pages.contains { page in !live.contains { $0 === page.node } }
-        let typing = closes ? editingSearches(of: live) : []
         for gone in pages where !live.contains(where: { $0 === gone.node }) {
             pages.removeAll { $0 === gone }
             raised.removeAll { $0 === gone }
@@ -111,24 +107,9 @@ extension Host {
             lostTextsLeave(gone.window)
             gone.window.close()
         }
-        for (window, field, selection) in typing where field.currentEditor() == nil {
-            #if BOINK_TEST
-            fputs("boink-macos: a window closed and the search field of another lost the focus; it gets it again\n", __stderrp)
-            #endif
-            if window.makeFirstResponder(field) { field.currentEditor()?.selectedRange = selection }
-        }
         for n in live where page(of: n) == nil { openPage(n) }
         for page in pages { showCloseButton(page) }
         if hadWindows && pages.isEmpty && !keepsRunning() { endApp() }
-    }
-
-    /// The toolbar search fields that edit in the windows of `live`, each with its selection.
-    private func editingSearches(of live: [Node]) -> [(NSWindow, NSSearchField, NSRange)] {
-        toolbars.compactMap { toolbar in
-            guard let window = toolbar.window, pages.contains(where: { page in page.window === window && live.contains { $0 === page.node } }),
-                  let field = toolbar.search?.searchField, let editor = field.currentEditor() else { return nil }
-            return (window, field, editor.selectedRange)
-        }
     }
 
     static let shortcutName = elementName("shortcut")
