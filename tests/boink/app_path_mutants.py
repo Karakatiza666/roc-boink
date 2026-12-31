@@ -21,7 +21,8 @@ def main():
         src = h.read()
     d = os.path.abspath(".tmp/mut/app_path")
     shutil.rmtree(d, ignore_errors=True)
-    os.makedirs(d)
+    # app_path.zig imports other files of the compiler.
+    shutil.copytree("zig/boink/src", d)
 
     def run(text):
         with open(os.path.join(d, "app_path.zig"), "w", encoding="utf-8") as h:

@@ -69,4 +69,4 @@ boink bundle --output-dir=dist charts
 | Dependencies | Name `core`, `html` and other packages by URL. `roc bundle` refuses a path out of the package |
 | Output | The archive in the working folder, or in `--output-dir=DIR`. boink prints its path |
 
-`boink bundle app.roc` of a macOS app is another command: it writes a [`.app` bundle](/docs/macos/bundle). boink makes a package archive when you give a folder or a `.roc` file with a `package` header, or when the working folder has no `app.roc`.
+`boink bundle` in the folder of a macOS app is another command: it writes a [`.app` bundle](/docs/macos/bundle). boink makes a package archive when you give a folder or a `.roc` file with a `package` header. With no argument, it makes one when the working folder has no `app.roc` and its `main.roc` has a `package` header.
