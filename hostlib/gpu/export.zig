@@ -46,11 +46,27 @@ const Host = struct { svc: *gpu.Service, wake: api.Wake, ctx: ?*anyopaque };
 
 /// The service options of the next `start` (the DVUI GPU host sets them; the defaults are those of
 /// Android and macOS).
-pub var options: struct { backends: gpu.Backends = .os, software: bool = true, fail_device: bool = false, no_screen: bool = false } = .{};
+pub var options: struct { backends: gpu.Backends = .os, software: bool = true, fail_device: bool = false, no_screen: bool = false, cache_folder: ?[]const u8 = null, app_version: u64 = 0 } = .{};
 
 /// The service of a handle of `start` (the DVUI GPU host, which links this file).
 pub fn serviceOf(s: *anyopaque) *gpu.Service {
     return hostOf(s).svc;
+}
+
+const DlInfo = extern struct { fname: ?[*:0]const u8, fbase: ?*anyopaque, sname: ?[*:0]const u8, saddr: ?*anyopaque };
+extern fn dladdr(addr: *const anyopaque, info: *DlInfo) c_int;
+
+/// Android 13 and later set `TMPDIR` to the cache folder of the app. An older one keeps no pipelines, and
+/// this way an app with no GPU has no code for it. Each installation of a version of the app is in a
+/// folder of another name, so the path of this library is the version.
+fn androidCache() void {
+    options.cache_folder = std.mem.span(std.c.getenv("TMPDIR") orelse return);
+    var info: DlInfo = undefined;
+    if (dladdr(&boink_gpu_api, &info) != 0) if (info.fname) |f| {
+        options.app_version = std.hash.Wyhash.hash(0, std.mem.span(f));
+        return;
+    };
+    options.cache_folder = null;
 }
 
 fn wakeOf(ctx: ?*anyopaque, ticket: u64) void {
@@ -69,7 +85,8 @@ fn start(wake: api.Wake, ctx: ?*anyopaque, host: [*]const u8, host_len: usize) c
         return null;
     };
     h.* = .{ .svc = undefined, .wake = wake, .ctx = ctx };
-    h.svc = gpu.Service.start(heap, .{ .wake = &wakeOf, .ctx = h, .host = name, .backends = options.backends, .software = options.software, .fail_device = options.fail_device, .no_screen = options.no_screen }) catch {
+    if (comptime builtin.abi.isAndroid()) androidCache();
+    h.svc = gpu.Service.start(heap, .{ .wake = &wakeOf, .ctx = h, .host = name, .backends = options.backends, .software = options.software, .fail_device = options.fail_device, .no_screen = options.no_screen, .cache_folder = options.cache_folder, .app_version = options.app_version }) catch {
         heap.free(name);
         heap.destroy(h);
         return null;

@@ -10,6 +10,8 @@ Games of [rocconstein](https://github.com/Karakatiza666/rocconstein) on Boink.
 - `rocco`: the field `net` of `Kit.Spec` and `Kit.online!` connect the players of a game over a relay of rocconstein. `core.Frame` has the answer `Wake`: a turn that a waiting task has to see at once.
 - `pf.WebSocket` on Android and iOS, with the API that it has on the web and DVUI. An app that opens no connection has neither the client nor the connections of the engine.
 - Android 13 and later: the frame loop of a game tells the system how long its threads work for a frame, and the cores run fast enough for the display. Without it a game with a step in every third turn could miss refreshes at a low clock.
+- Android and DVUI: threads beside the GPU thread make the pipelines of a game, so frames and uploads go on while the driver compiles them.
+- Android 13 and later, and DVUI on Linux with Vulkan: the pipelines that the driver compiled are in a file `gpu-pipelines` in the cache folder of the app. From the second start on, the first picture of a game comes much sooner. Another driver, another version of the app or a broken file starts a new one.
 - Android: `FRAME_TIMES=1` of `apk.sh` writes the times of the frames of a game to the log, also in a release APK: the turn, the commands, the wait for the window and each render pass on the GPU. Another app has no report.
 - `GpuDevice.TextureUsage` has `Transient`, for a depth texture or a picture with 4 samples that no pass keeps. On a phone it takes no memory: 68 MB less for a game with a full screen on a Pixel 8 Pro.
 - Android: `Gpu` takes its memory in blocks of 4 to 8 MiB in place of 8 to 16: 8 MB less for a game on a Pixel 8 Pro.

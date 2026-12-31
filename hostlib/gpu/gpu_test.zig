@@ -495,9 +495,9 @@ const Fixture = struct {
     fn initWith(n: u32, frame_scopes: ?bool, log: ?*gpu.EventLog) !?Fixture {
         return initOpts(n, .{ .frame_scopes = frame_scopes, .log = log });
     }
-    const Opts = struct { frame_scopes: ?bool = null, log: ?*gpu.EventLog = null, no_ring: bool = false };
+    const Opts = struct { frame_scopes: ?bool = null, log: ?*gpu.EventLog = null, no_ring: bool = false, pipeline_threads: ?u32 = null, cache_folder: ?[]const u8 = null, app_version: u64 = 0 };
     fn initOpts(n: u32, o: Opts) !?Fixture {
-        const s = try gpu.Service.start(gpa, .{ .wake = countWake, .host = "the test host", .backends = backend(), .frame_scopes = o.frame_scopes, .log = o.log, .no_ring = o.no_ring });
+        const s = try gpu.Service.start(gpa, .{ .wake = countWake, .host = "the test host", .backends = backend(), .frame_scopes = o.frame_scopes, .log = o.log, .no_ring = o.no_ring, .pipeline_threads = o.pipeline_threads, .cache_folder = o.cache_folder, .app_version = o.app_version });
         errdefer s.stop();
         (try open(s)) orelse {
             s.stop();
@@ -1642,7 +1642,10 @@ const Scene = struct {
     }
     /// `no_ring`: every payload through the queue (`gpu.Options.no_ring`).
     fn initWith(no_ring: bool) !?Scene {
-        const f = try Fixture.initOpts(4, .{ .no_ring = no_ring }) orelse return null;
+        return initOpts(.{ .no_ring = no_ring });
+    }
+    fn initOpts(o: Fixture.Opts) !?Scene {
+        const f = try Fixture.initOpts(4, o) orelse return null;
         errdefer f.s.stop();
         var x: Scene = .{ .f = f, .target = 0, .reader = 0, .out = 0 };
         x.target = try x.texture("Rgba8\t21\t1\tapp", 4);
@@ -1665,6 +1668,10 @@ const Scene = struct {
     }
     /// Kind 134 with a count of `n`: the source and the shape of each pipeline.
     fn pipelines(x: *Scene, n: u64, shapes: []const [2][]const u8) gpu.Answer {
+        return x.f.s.wait(x.ask(n, shapes));
+    }
+    /// `pipelines` that does not wait: the ticket.
+    fn ask(x: *Scene, n: u64, shapes: []const [2][]const u8) u64 {
         var body: std.ArrayList(u8) = .empty;
         defer body.deinit(gpa);
         for (shapes) |s| {
@@ -1675,7 +1682,7 @@ const Scene = struct {
             }
             for (s) |part| body.appendSlice(gpa, part) catch unreachable;
         }
-        return call(x.f.s, 134, n, "boink:core.Render", body.items, 0);
+        return x.f.s.submit(134, n, "boink:core.Render", body.items, 0) catch unreachable;
     }
     fn group(x: *Scene, p: u64, index: []const u8, comptime fmt: []const u8, args: anytype) gpu.Answer {
         var buf: [256]u8 = undefined;
@@ -3118,6 +3125,213 @@ test "kind 145: bytes into a buffer, levels of a layer and a part with its small
             if (ch == '#') try text.print(gpa, "{d}", .{pages}) else try text.append(gpa, ch);
         }
         try refused(call(s, 145, 0, text.items, &four, 0), case.status, case.part);
+    }
+}
+
+/// A shader that takes long to compile: `n` lines of its own in the fragment stage.
+fn slowShader(buf: *std.ArrayList(u8), n: u32, seed: u32) ![]const u8 {
+    buf.clearRetainingCapacity();
+    try buf.appendSlice(gpa, "@vertex fn vs(@builtin(vertex_index) i : u32) -> @builtin(position) vec4<f32> { return vec4<f32>(f32(i), 0.0, 0.0, 1.0); }\n" ++
+        "@fragment fn fs(@builtin(position) p : vec4<f32>) -> @location(0) vec4<f32> {\n  var v = p;\n");
+    for (0..n) |i| try buf.print(gpa, "  v = v * {d}.5 + vec4<f32>(v.yzwx);\n", .{seed * n + i});
+    try buf.appendSlice(gpa, "  return v;\n}\n");
+    return buf.items;
+}
+
+const plain_shape = fullShape("NoDepth", "target\tRgba8\tReplace");
+
+test "pipes: the first wrong shape of a request is the answer, whoever ends first" {
+    for ([_]u32{ 0, 1, 3 }) |threads| {
+        var x = try Scene.initOpts(.{ .pipeline_threads = threads }) orelse return error.SkipZigTest;
+        defer x.f.s.stop();
+        const good = [2][]const u8{ filler("1.0, 0.0, 0.0, 1.0", "0.0"), plain_shape };
+        // The first wrong one takes long, so with helpers the second is ready before it.
+        var text: std.ArrayList(u8) = .empty;
+        defer text.deinit(gpa);
+        _ = try slowShader(&text, 3000, 1);
+        text.items.len -= "  return v;\n}\n".len;
+        try text.appendSlice(gpa, "  return first_wrong;\n}\n");
+        const first = [2][]const u8{ text.items, plain_shape };
+        const second = [2][]const u8{ "fn second_wrong( {", plain_shape };
+        try refused(x.pipelines(3, &.{ good, first, second }), 9, "first_wrong");
+        try refused(x.pipelines(3, &.{ good, second, first }), 9, "second_wrong");
+        try refused(x.pipelines(3, &.{ first, good, .{ good[0], "nonsense" } }), 9, "first_wrong");
+        try refused(x.pipelines(2, &.{ good, .{ good[0], "nonsense" } }), 9, "a shape that this host does not know");
+        // An error of a helper is no error of G, and the good one stays.
+        const p = try x.pipeline(good[0], good[1]);
+        try std.testing.expectEqual(p, try x.pipeline(good[0], good[1]));
+        try std.testing.expectEqual(@as(u32, 0), x.f.s.uncapturedErrors());
+    }
+}
+
+test "pipes: the GPU thread goes on while pipelines are made; equal shapes are made once; a request can be cancelled" {
+    var x = try Scene.initOpts(.{ .pipeline_threads = 2 }) orelse return error.SkipZigTest;
+    defer x.f.s.stop();
+    var texts: [6]std.ArrayList(u8) = @splat(.empty);
+    defer for (&texts) |*t| t.deinit(gpa);
+    var shapes: [6][2][]const u8 = undefined;
+    for (&texts, &shapes, 0..) |*t, *to, i| to.* = .{ try slowShader(t, 3000, @intCast(i)), plain_shape };
+
+    const a = x.ask(6, &shapes);
+    const b = x.ask(2, &.{ shapes[5], shapes[0] });
+    const c = x.ask(1, &.{shapes[1]});
+    // G has the request, and it waits for its pipeline.
+    x.f.s.sync();
+    x.f.s.cancel(c);
+    var gone = x.f.s.wait(c);
+    defer gone.deinit(gpa);
+    try expectStatus(2, &gone);
+    // A kernel (kind 121) waits for a helper too.
+    const kernel = "@group(0) @binding(0) var<storage, read_write> d : array<u32>;\n@compute @workgroup_size(1) fn main() { d[0] = 7u; }";
+    const kernels = [2]u64{ x.f.s.submit(121, 1, kernel, "main\n1\n0 rw 4\n", 0) catch unreachable, x.f.s.submit(121, 1, kernel, "main\n1\n0 rw 4\n", 0) catch unreachable };
+    _ = try x.upload("4", &.{ 1, 2, 3 });
+    try std.testing.expectEqual(@as(?gpu.Answer, null), x.f.s.take(kernels[0]));
+    try std.testing.expectEqual(@as(?gpu.Answer, null), x.f.s.take(a));
+    const made_kernel = try made(x.f.s.wait(kernels[0]));
+    try std.testing.expectEqual(made_kernel, try made(x.f.s.wait(kernels[1])));
+    try refused(call(x.f.s, 121, 1, "fn wrong_kernel( {", "main\n1\n0 rw 4\n", 0), 9, "wrong_kernel");
+
+    var first = x.f.s.wait(a);
+    defer first.deinit(gpa);
+    try expectStatus(200, &first);
+    var both = x.f.s.wait(b);
+    defer both.deinit(gpa);
+    try expectStatus(200, &both);
+    try std.testing.expectEqual(u32At(first.body, 5), u32At(both.body, 0));
+    try std.testing.expectEqual(u32At(first.body, 0), u32At(both.body, 1));
+    for (0..6) |i| for (0..i) |k| try std.testing.expect(u32At(first.body, i) != u32At(first.body, k));
+}
+
+test "pipes: a service that stops while helpers work" {
+    var x = try Scene.initOpts(.{ .pipeline_threads = 3 }) orelse return error.SkipZigTest;
+    var texts: [6]std.ArrayList(u8) = @splat(.empty);
+    defer for (&texts) |*t| t.deinit(gpa);
+    var shapes: [6][2][]const u8 = undefined;
+    for (&texts, &shapes, 0..) |*t, *to, i| to.* = .{ try slowShader(t, 3000, @intCast(i)), plain_shape };
+    _ = x.ask(6, &shapes);
+    x.f.s.sync();
+    x.f.s.stop();
+}
+
+/// A folder of the test for the pipeline cache.
+const CacheFolder = struct {
+    tmp: std.testing.TmpDir,
+    buf: [128]u8 = undefined,
+    len: usize = 0,
+
+    fn init() !CacheFolder {
+        var f: CacheFolder = .{ .tmp = std.testing.tmpDir(.{}) };
+        f.len = (try std.fmt.bufPrint(&f.buf, ".zig-cache/tmp/{s}", .{f.tmp.sub_path})).len;
+        return f;
+    }
+    fn path(f: *const CacheFolder) []const u8 {
+        return f.buf[0..f.len];
+    }
+    fn bytes(f: *const CacheFolder, name: []const u8) !?[]u8 {
+        return f.tmp.dir.readFileAlloc(std.testing.io, name, gpa, .limited(32 << 20)) catch |e| if (e == error.FileNotFound) null else e;
+    }
+    fn has(f: *const CacheFolder, name: []const u8) !bool {
+        const b = try f.bytes(name) orelse return false;
+        gpa.free(b);
+        return true;
+    }
+};
+
+test "pipe file: broken, foreign and too large files are thrown away, and one that a crash left" {
+    if (!gpu.pipe_file.on) return error.SkipZigTest;
+    var folder = try CacheFolder.init();
+    defer folder.tmp.cleanup();
+    const name = gpu.pipe_file.file_name;
+    var f: gpu.pipe_file.File = .{ .gpa = gpa, .folder = folder.path(), .key = 7 };
+    try std.testing.expectEqual(@as(?[]u8, null), f.read());
+
+    f.write("the data");
+    const same = f.read() orelse return error.TestUnexpectedResult;
+    defer gpa.free(same);
+    try std.testing.expectEqualStrings("the data", same);
+    // Nobody wrote it back: the driver ended the process.
+    try std.testing.expect(!try folder.has(name));
+    try std.testing.expectEqual(@as(?[]u8, null), f.read());
+
+    f.write("the data");
+    gpa.free(f.read() orelse return error.TestUnexpectedResult);
+    f.giveBack();
+    const good = (try folder.bytes(name)).?;
+    defer gpa.free(good);
+    // The same data: the old file gets its name back.
+    gpa.free(f.read() orelse return error.TestUnexpectedResult);
+    f.write("the data");
+    try std.testing.expect(try folder.has(name) and !try folder.has(name ++ ".used"));
+
+    for ([_]usize{ 0, 10, 17, good.len - 1 }) |at| {
+        const bad = try gpa.dupe(u8, good);
+        defer gpa.free(bad);
+        bad[at] ^= 1;
+        try folder.tmp.dir.writeFile(std.testing.io, .{ .sub_path = name, .data = bad });
+        try std.testing.expectEqual(@as(?[]u8, null), f.read());
+        try folder.tmp.dir.writeFile(std.testing.io, .{ .sub_path = name, .data = good[0..at] });
+        try std.testing.expectEqual(@as(?[]u8, null), f.read());
+    }
+    f.write("the data");
+    var other: gpu.pipe_file.File = .{ .gpa = gpa, .folder = folder.path(), .key = 8 };
+    try std.testing.expectEqual(@as(?[]u8, null), other.read());
+
+    f.write("the data");
+    const large = try gpa.alloc(u8, gpu.pipe_file.most + 1);
+    defer gpa.free(large);
+    @memset(large, 1);
+    f.write(large);
+    try std.testing.expect(!try folder.has(name));
+    var nowhere: gpu.pipe_file.File = .{ .gpa = gpa, .folder = "/nowhere/at/all", .key = 7 };
+    nowhere.write("the data");
+    try std.testing.expectEqual(@as(?[]u8, null), nowhere.read());
+}
+
+test "pipe file: the second start of a service takes the cache of the first, another version of the app does not" {
+    if (!gpu.pipe_file.on) return error.SkipZigTest;
+    var folder = try CacheFolder.init();
+    defer folder.tmp.cleanup();
+    const name = gpu.pipe_file.file_name;
+    var first: ?[]u8 = null;
+    defer if (first) |b| gpa.free(b);
+    for ([_]u64{ 1, 1, 2 }, 0..) |version, run| {
+        var x = try Scene.initOpts(.{ .pipeline_threads = 3, .cache_folder = folder.path(), .app_version = version }) orelse return error.SkipZigTest;
+        // Scene made a compute pipeline: the file of the last run is in use.
+        try std.testing.expectEqual(run > 0, try folder.has(name ++ ".used"));
+        const red = [2][]const u8{ filler("1.0, 0.0, 0.0, 1.0", "0.0"), plain_shape };
+        var a = x.pipelines(3, &.{ red, .{ filler("0.0, 1.0, 0.0, 1.0", "0.0"), plain_shape }, .{ filler("0.0, 0.0, 1.0, 1.0", "0.0"), plain_shape } });
+        defer a.deinit(gpa);
+        try expectStatus(200, &a);
+        var l = try List.init();
+        defer l.deinit();
+        try x.fill(&l, .{ .color = x.target }, &.{u32At(a.body, 0)});
+        try std.testing.expectEqual([_]u32{0xFF0000FF}, try x.shot(&l, 1, .{5}));
+        try std.testing.expectEqual(@as(u32, 0), x.f.s.uncapturedErrors());
+        x.f.s.stop();
+        const now = try folder.bytes(name) orelse {
+            std.debug.print("[gpu-zig-test] SKIP: this driver has no pipeline cache\n", .{});
+            return error.SkipZigTest;
+        };
+        // The key is in the bytes 8 to 15.
+        if (first) |b| {
+            defer gpa.free(now);
+            try std.testing.expectEqual(version == 1, std.mem.eql(u8, b[8..16], now[8..16]));
+        } else first = now;
+    }
+}
+
+test "pipe file: it is written while the app runs, 1 s after the last pipeline" {
+    if (!gpu.pipe_file.on) return error.SkipZigTest;
+    var folder = try CacheFolder.init();
+    defer folder.tmp.cleanup();
+    var x = try Scene.initOpts(.{ .cache_folder = folder.path() }) orelse return error.SkipZigTest;
+    defer x.f.s.stop();
+    _ = try x.pipeline(filler("1.0, 0.0, 0.0, 1.0", "0.0"), plain_shape);
+    var n: u32 = 0;
+    while (!try folder.has(gpu.pipe_file.file_name)) : (n += 1) {
+        if (n == 1000) return error.TestUnexpectedResult;
+        x.f.s.testSleep(10);
+        x.f.s.sync();
     }
 }
 

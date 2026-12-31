@@ -47,6 +47,8 @@ pub const uiframe = @import("uiframe.zig");
 pub const uirec = @import("uirec.zig");
 /// The start lines of the DVUI GPU host.
 pub const start = @import("start.zig");
+const pipes = @import("pipes.zig");
+pub const pipe_file = @import("pipe_file.zig");
 
 /// A native surface that the host gives for an element name (6.6). `none`: no window (a test or a
 /// headless host); `frame!` then draws into an offscreen screen texture.
@@ -104,10 +106,16 @@ pub const Options = struct {
     /// The DVUI GPU host: a `none` surface has no screen texture, kind 130 draws nothing (P draws the
     /// canvas) and `screen` answers an error.
     no_screen: bool = false,
-    /// Error scopes around each frame list (perf-010 P7). Off: a frame list pushes no scope and
-    /// its errors come from the uncaptured-error callback while G encodes and submits it, with
-    /// no spin on the events. Null: on in Debug builds only. Task lists always have scopes.
+    /// On: an error of the submission of a frame list is an uncaptured error, as for a task list. Off: it
+    /// is in the report of the list (perf-010 P7). Null: on in Debug builds only.
     frame_scopes: ?bool = null,
+    /// The threads that make render pipelines, at most `pipes.max_helpers`. 0: G makes them, one in
+    /// each round. Null: by the cores of the machine.
+    pipeline_threads: ?u32 = null,
+    /// The folder of the pipeline cache (pipe_file.zig); null: none is kept.
+    cache_folder: ?[]const u8 = null,
+    /// Another number for each version of the app: the cache of an old one is thrown away.
+    app_version: u64 = 0,
     /// Tests: the event log of G and P (frame-pipelining.md 12.1). Null: no log.
     log: ?*EventLog = null,
     /// Tests: no staging ring; every payload goes through the queue (the path of a full ring).
@@ -378,8 +386,7 @@ pub const Service = struct {
     g_done: bool = false,
     /// Under the lock: G waits at a closed test latch.
     at_latch: bool = false,
-    /// Errors outside an error scope (P pushes none), less those of a frame list that G
-    /// encodes with no scope (they are its report).
+    /// Errors with no `Sink` open: P's calls and bugs.
     uncaptured: std.atomic.Value(u32) = .init(0),
     /// Under the lock.
     stats: ListStats = .{},
@@ -391,6 +398,8 @@ pub const Service = struct {
     canvas_tab: std.AutoHashMapUnmanaged(u64, c.WGPUTexture) = .empty,
     /// The canvas references that P holds now (`canvasTake` less `canvasGive`).
     canvas_refs: std.atomic.Value(i64) = .init(0),
+    /// Under the lock: a helper made a pipeline since the last round of G.
+    made: bool = false,
     /// GPU thread state.
     gpu: Gpu = undefined,
 
@@ -399,7 +408,7 @@ pub const Service = struct {
         const s = try gpa.create(Service);
         s.* = .{ .gpa = gpa, .opts = opts };
         s.gpu = Gpu.init(s);
-        s.thread = Thread.spawn(s) catch |e| {
+        s.thread = Thread.spawn(threadMain, s) catch |e| {
             gpa.destroy(s);
             return e;
         };
@@ -842,6 +851,14 @@ pub const Service = struct {
         s.lock.unlock();
         s.opts.wake(s.opts.ctx, ticket);
     }
+    /// A helper made a pipeline (`pipes.Pool.woken`).
+    fn onMade(ctx: *anyopaque) void {
+        const s: *Service = @ptrCast(@alignCast(ctx));
+        s.lock.lock();
+        s.made = true;
+        s.jobs_cv.broadcast();
+        s.lock.unlock();
+    }
 
     /// A frame list with a gate waits for P's count of records: up to the records that sample a
     /// surface that the list writes (G, under the lock, at the head of the queue).
@@ -858,7 +875,8 @@ pub const Service = struct {
         return done >= need;
     }
 
-    fn threadMain(s: *Service) void {
+    fn threadMain(ctx: *anyopaque) void {
+        const s: *Service = @ptrCast(@alignCast(ctx));
         // A round that could not run: the device lock was P's, or the first job waits for P. Then
         // G waits for a kick (`kicks` changes): P's count of records or the device lock changed.
         var deferred = false;
@@ -870,7 +888,7 @@ pub const Service = struct {
                 if (s.jobs.items.len > 0 and s.jobs.items[0].op == .stop) break;
                 if (deferred) {
                     if (s.kicks != seen_kicks) break;
-                } else if (s.jobs.items.len > 0) break;
+                } else if (s.jobs.items.len > 0 or s.made or !s.gpu.pool.idle()) break;
                 // While a map is pending the thread polls every millisecond; it never waits on one
                 // (wgpu-native gives no event to wait on).
                 if (s.gpu.inflight.items.len > 0 or s.parked.items.len > 0) {
@@ -908,7 +926,7 @@ pub const Service = struct {
                 continue;
             }
             // Each round (a job, a poll, the parked jobs) holds the device locks that it needs; G
-            // never waits for them. Only a frame list with no error scope needs no `scope`.
+            // never waits for them. Only a frame list with `frame_scopes` off needs no `scope`.
             seen_kicks = s.kicks;
             // (A round with no job only polls the maps: no scope either.)
             const scopeless = s.parked.items.len == 0 and (s.jobs.items.len == 0 or (s.jobs.items[0].op == .frame_list and !s.gpu.frameScopes()));
@@ -919,6 +937,7 @@ pub const Service = struct {
                 deferred = true;
                 continue;
             }
+            s.made = false;
             var job: ?Job = null;
             var gate_wait: ?u64 = null;
             if (s.jobs.items.len > 0) {
@@ -953,6 +972,7 @@ pub const Service = struct {
             }
             s.gpu.poll();
             s.gpu.unpark();
+            s.gpu.settle();
             s.dev.unlockG();
             // After the poll: the arrivals of the list are out before the waiters wake.
             const lost = s.gpu.isLost() and !lost_woken;
@@ -1004,21 +1024,23 @@ const win = struct {
     extern "kernel32" fn QueryPerformanceFrequency(f: *i64) callconv(.winapi) i32;
 };
 
-const Thread = if (windows) struct {
+pub const Thread = if (windows) struct {
     t: std.Thread,
-    fn spawn(s: *Service) !@This() {
-        return .{ .t = try std.Thread.spawn(.{}, Service.threadMain, .{s}) };
+    pub fn spawn(comptime f: fn (*anyopaque) void, ctx: *anyopaque) !@This() {
+        return .{ .t = try std.Thread.spawn(.{}, f, .{ctx}) };
     }
-    fn join(t: @This()) void {
+    pub fn join(t: @This()) void {
         t.t.join();
     }
 } else struct {
     t: posix.pthread_t,
-    fn entry(arg: ?*anyopaque) callconv(.c) ?*anyopaque {
-        Service.threadMain(@ptrCast(@alignCast(arg.?)));
-        return null;
-    }
-    fn spawn(s: *Service) !@This() {
+    pub fn spawn(comptime f: fn (*anyopaque) void, ctx: *anyopaque) !@This() {
+        const entry = struct {
+            fn entry(arg: ?*anyopaque) callconv(.c) ?*anyopaque {
+                f(arg.?);
+                return null;
+            }
+        }.entry;
         var t: posix.pthread_t = undefined;
         // A secondary thread of Darwin has 512 KiB; the WGSL compiler of wgpu-native runs here.
         var attr: std.c.pthread_attr_t = undefined;
@@ -1030,10 +1052,10 @@ const Thread = if (windows) struct {
         defer if (darwin) {
             _ = std.c.pthread_attr_destroy(&attr);
         };
-        if (posix.pthread_create(&t, if (darwin) &attr else null, entry, s) != 0) return error.ThreadSpawn;
+        if (posix.pthread_create(&t, if (darwin) &attr else null, entry, ctx) != 0) return error.ThreadSpawn;
         return .{ .t = t };
     }
-    fn join(t: @This()) void {
+    pub fn join(t: @This()) void {
         _ = posix.pthread_join(t.t, null);
     }
 };
@@ -1092,7 +1114,7 @@ pub const Cond = if (windows) struct {
 ///
 /// | Lock | Why | P holds it around | G holds it |
 /// | --- | --- | --- | --- |
-/// | `scope` (ScopeLock) | the error scopes of a device are one stack for all threads (wgpu-native v29.0.1.1 and v30.0.0-rb.1, `ErrorSinkRaw.scopes`) | its create, write and encode calls and its submit | in a round that may push a scope: every round but a frame list with no scope (P7) |
+/// | `scope` (ScopeLock) | the error scopes of a device are one stack for all threads. G has none since `Sink`; the lock is left from then | its create, write and encode calls and its submit | in every round but a frame list with `frame_scopes` off (P7) |
 /// | `surface` (SurfaceLock) | `wgpuSurfaceConfigure` waits for the device to be idle, and wgpu-native aborts when another thread submits during that wait | configure (resize, Outdated, Lost), window add and remove, its teardown (with `scope`) | in every round |
 ///
 /// On wgpu-core 30 (the pin v30.0.0-rb.1) acquire and present hold no device lock of wgpu-core
@@ -1116,7 +1138,7 @@ pub const DeviceLock = struct {
     pub const Owner = enum { none, g, p };
     pub const Which = enum { scope, surface, both };
 
-    /// G: take `surface`, and `scope` when the round may push an error scope; false when P has one
+    /// G: take `surface`, and `scope` when the round needs it; false when P has one
     /// of them (G wants a round then).
     fn tryG(d: *DeviceLock, need_scope: bool) bool {
         d.m.lock();
@@ -1417,12 +1439,385 @@ fn failed(status: u16, index: u32, comptime fmt: []const u8, args: anytype) Fail
     return f;
 }
 
-/// A frame list with no error scope (P7): the uncaptured-error callback writes here when it runs
-/// on G while G encodes or submits the list (wgpu-native calls it in the call that failed).
-const FrameSink = struct { hit: bool = false, oom: bool = false, buf: [256]u8 = undefined, len: usize = 0 };
+/// The errors of the calls between `open` and `close` on one thread: wgpu-native calls the
+/// uncaptured-error callback in the call that failed. An error scope would not do: a device has one stack
+/// of them for all threads, so a scope of G would take the error of a helper (pipes.zig). Sinks nest.
+pub const Sink = struct {
+    hit: bool = false,
+    oom: bool = false,
+    buf: [1024]u8 = undefined,
+    len: usize = 0,
+    up: ?*Sink = null,
 
-/// Set on G while it encodes and submits a frame list with no error scope.
-threadlocal var frame_sink: ?*FrameSink = null;
+    pub fn open(k: *Sink) void {
+        k.* = .{ .up = sink_now };
+        sink_now = k;
+    }
+
+    pub fn close(k: *Sink) void {
+        sink_now = k.up;
+    }
+
+    /// 8 (out of memory) or 9 with the first message; null: no error.
+    pub fn answer(k: *const Sink, gpa: std.mem.Allocator) ?Answer {
+        if (!k.hit) return null;
+        return textAnswerOf(gpa, if (k.oom) 8 else 9, "{s}", .{k.buf[0..k.len]});
+    }
+};
+
+threadlocal var sink_now: ?*Sink = null;
+
+fn textAnswerOf(gpa: std.mem.Allocator, status: u16, comptime fmt: []const u8, args: anytype) Answer {
+    const t = std.fmt.allocPrint(gpa, fmt, args) catch return .{ .status = status };
+    return .{ .status = status, .text = t };
+}
+
+fn dropRender(gpa: std.mem.Allocator, x: RenderPipeline) void {
+    if (x.p != null) lib.wgpuRenderPipelineRelease(x.p);
+    for (x.layouts) |l| if (l != null) lib.wgpuBindGroupLayoutRelease(l);
+    for (x.groups) |slots| gpa.free(slots);
+    gpa.free(x.layouts);
+    gpa.free(x.groups);
+}
+
+fn dropCompute(gpa: std.mem.Allocator, x: Pipeline) void {
+    lib.wgpuComputePipelineRelease(x.p);
+    gpa.free(x.bindings);
+}
+
+/// On any thread. Its errors are in its answer.
+fn makeCompute(gpa: std.mem.Allocator, device: c.WGPUDevice, saved: ?*Saved, layout: table.Layout, source: []const u8) !union(enum) { ok: Pipeline, err: Answer } {
+    var wgsl = std.mem.zeroes(c.WGPUShaderSourceWGSL);
+    wgsl.chain.sType = c.WGPUSType_ShaderSourceWGSL;
+    wgsl.code = view(source);
+    var md = std.mem.zeroes(c.WGPUShaderModuleDescriptor);
+    md.nextInChain = @ptrCast(&wgsl);
+    const bindings = try gpa.dupe(table.Binding, layout.bindings);
+    var sink: Sink = undefined;
+    sink.open();
+    defer sink.close();
+    const module = lib.wgpuDeviceCreateShaderModule(device, &md);
+    var pd = std.mem.zeroes(c.WGPUComputePipelineDescriptor);
+    pd.compute.module = module;
+    pd.compute.entryPoint = view(layout.entry);
+    var extras = std.mem.zeroes(c.WGPUComputePipelineDescriptorExtras);
+    if (saved) |v| {
+        extras.chain.sType = c.WGPUSType_ComputePipelineDescriptorExtras;
+        extras.cache = v.cache;
+        pd.nextInChain = @ptrCast(&extras);
+        v.share.enter();
+    }
+    const p = lib.wgpuDeviceCreateComputePipeline(device, &pd);
+    if (saved) |v| {
+        v.share.leave();
+        v.note();
+    }
+    if (module != null) lib.wgpuShaderModuleRelease(module);
+    const wrong = sink.answer(gpa) orelse if (p == null) textAnswerOf(gpa, 9, "no pipeline for entry {s}", .{layout.entry}) else null;
+    if (wrong) |err| {
+        gpa.free(bindings);
+        if (p != null) lib.wgpuComputePipelineRelease(p);
+        return .{ .err = err };
+    }
+    return .{ .ok = .{ .p = p, .workgroup = layout.workgroup, .bindings = bindings } };
+}
+
+/// On any thread. Its errors are in its answer.
+fn makeRender(gpa: std.mem.Allocator, device: c.WGPUDevice, saved: ?*Saved, arena: std.mem.Allocator, shape: table.Shape, source: []const u8) !union(enum) { ok: RenderPipeline, err: Answer } {
+    var x: RenderPipeline = .{ .p = null, .layouts = &.{}, .groups = &.{} };
+    errdefer dropRender(gpa, x);
+    x.layouts = try gpa.alloc(c.WGPUBindGroupLayout, shape.groups.len);
+    @memset(x.layouts, null);
+    x.groups = try gpa.alloc([]table.Slot, shape.groups.len);
+    for (x.groups) |*slots| slots.* = &.{};
+    for (x.groups, shape.groups) |*to, from| to.* = try gpa.dupe(table.Slot, from);
+
+    const buffers = try arena.alloc(c.WGPUVertexBufferLayout, shape.buffers.len);
+    for (buffers, shape.buffers) |*to, from| {
+        const attributes = try arena.alloc(c.WGPUVertexAttribute, from.attributes.len);
+        for (attributes, from.attributes) |*a, b| {
+            a.* = std.mem.zeroes(c.WGPUVertexAttribute);
+            a.shaderLocation = b.location;
+            a.offset = b.offset;
+            a.format = switch (b.format) {
+                .F32 => c.WGPUVertexFormat_Float32,
+                .F32x2 => c.WGPUVertexFormat_Float32x2,
+                .F32x3 => c.WGPUVertexFormat_Float32x3,
+                .F32x4 => c.WGPUVertexFormat_Float32x4,
+                .U32 => c.WGPUVertexFormat_Uint32,
+                .U8x4 => c.WGPUVertexFormat_Uint8x4,
+                .U8x4Norm => c.WGPUVertexFormat_Unorm8x4,
+                .U16x2 => c.WGPUVertexFormat_Uint16x2,
+                .U16x2Norm => c.WGPUVertexFormat_Unorm16x2,
+                .I16x2Norm => c.WGPUVertexFormat_Snorm16x2,
+                .I16x4Norm => c.WGPUVertexFormat_Snorm16x4,
+            };
+        }
+        to.* = std.mem.zeroes(c.WGPUVertexBufferLayout);
+        to.arrayStride = from.stride;
+        to.stepMode = if (from.instanced) c.WGPUVertexStepMode_Instance else c.WGPUVertexStepMode_Vertex;
+        to.attributeCount = attributes.len;
+        to.attributes = attributes.ptr;
+    }
+    const targets = try arena.alloc(c.WGPUColorTargetState, shape.targets.len);
+    const blends = try arena.alloc(c.WGPUBlendState, shape.targets.len);
+    for (targets, blends, shape.targets) |*to, *blend, from| {
+        to.* = std.mem.zeroes(c.WGPUColorTargetState);
+        to.format = switch (from.format) {
+            .Screen, .Rgba8 => c.WGPUTextureFormat_RGBA8Unorm,
+            .Rgba8Srgb => c.WGPUTextureFormat_RGBA8UnormSrgb,
+            .Rgba16Float => c.WGPUTextureFormat_RGBA16Float,
+            .Rg11b10Float => c.WGPUTextureFormat_RG11B10Ufloat,
+        };
+        to.writeMask = c.WGPUColorWriteMask_All;
+        if (from.blend != .Replace) {
+            blend.* = Gpu.blendOf(from.blend);
+            to.blend = blend;
+        }
+    }
+
+    var sink: Sink = undefined;
+    sink.open();
+    defer sink.close();
+    var wgsl = std.mem.zeroes(c.WGPUShaderSourceWGSL);
+    wgsl.chain.sType = c.WGPUSType_ShaderSourceWGSL;
+    wgsl.code = view(source);
+    var md = std.mem.zeroes(c.WGPUShaderModuleDescriptor);
+    md.nextInChain = @ptrCast(&wgsl);
+    const module = lib.wgpuDeviceCreateShaderModule(device, &md);
+    for (x.layouts, x.groups) |*layout, slots| {
+        const entries = arena.alloc(c.WGPUBindGroupLayoutEntry, slots.len) catch {
+            if (module != null) lib.wgpuShaderModuleRelease(module);
+            return error.OutOfMemory;
+        };
+        for (entries, slots) |*e, slot| e.* = Gpu.layoutEntry(slot);
+        var bd = std.mem.zeroes(c.WGPUBindGroupLayoutDescriptor);
+        bd.entryCount = entries.len;
+        bd.entries = entries.ptr;
+        layout.* = lib.wgpuDeviceCreateBindGroupLayout(device, &bd);
+    }
+    var ld = std.mem.zeroes(c.WGPUPipelineLayoutDescriptor);
+    ld.bindGroupLayoutCount = x.layouts.len;
+    ld.bindGroupLayouts = x.layouts.ptr;
+    const layout = lib.wgpuDeviceCreatePipelineLayout(device, &ld);
+
+    var frag = std.mem.zeroes(c.WGPUFragmentState);
+    frag.module = module;
+    frag.entryPoint = view(shape.fragment);
+    frag.targetCount = targets.len;
+    frag.targets = targets.ptr;
+    var depth = std.mem.zeroes(c.WGPUDepthStencilState);
+    var d = std.mem.zeroes(c.WGPURenderPipelineDescriptor);
+    d.layout = layout;
+    d.vertex.module = module;
+    d.vertex.entryPoint = view(shape.vertex);
+    d.vertex.bufferCount = buffers.len;
+    d.vertex.buffers = buffers.ptr;
+    d.primitive.topology = switch (shape.topology) {
+        .Triangles => c.WGPUPrimitiveTopology_TriangleList,
+        .TriangleStrip => c.WGPUPrimitiveTopology_TriangleStrip,
+        .Lines => c.WGPUPrimitiveTopology_LineList,
+        .Points => c.WGPUPrimitiveTopology_PointList,
+    };
+    d.primitive.cullMode = switch (shape.cull) {
+        .None => c.WGPUCullMode_None,
+        .Back => c.WGPUCullMode_Back,
+        .Front => c.WGPUCullMode_Front,
+    };
+    if (shape.depth) |z| {
+        depth.format = c.WGPUTextureFormat_Depth32Float;
+        depth.depthWriteEnabled = if (z.write) c.WGPUOptionalBool_True else c.WGPUOptionalBool_False;
+        depth.depthCompare = Gpu.compareOf(z.compare);
+        depth.depthBias = shape.bias.constant;
+        depth.depthBiasSlopeScale = shape.bias.slope;
+        d.depthStencil = &depth;
+    }
+    d.multisample.count = shape.samples;
+    d.multisample.mask = 0xFFFFFFFF;
+    if (shape.fragment.len > 0) d.fragment = &frag;
+    var extras = std.mem.zeroes(c.WGPURenderPipelineDescriptorExtras);
+    if (saved) |v| {
+        extras.chain.sType = c.WGPUSType_RenderPipelineDescriptorExtras;
+        extras.cache = v.cache;
+        d.nextInChain = @ptrCast(&extras);
+        v.share.enter();
+    }
+    x.p = lib.wgpuDeviceCreateRenderPipeline(device, &d);
+    if (saved) |v| {
+        v.share.leave();
+        v.note();
+    }
+    if (layout != null) lib.wgpuPipelineLayoutRelease(layout);
+    if (module != null) lib.wgpuShaderModuleRelease(module);
+    if (sink.answer(gpa)) |err| {
+        dropRender(gpa, x);
+        return .{ .err = err };
+    }
+    if (x.p == null) {
+        dropRender(gpa, x);
+        return .{ .err = textAnswerOf(gpa, 9, "no render pipeline", .{}) };
+    }
+    return .{ .ok = x };
+}
+
+/// The pipeline cache of the driver, and its saver thread, which writes the file 1 s after the last new
+/// pipeline (pipe_file.zig).
+const Saved = struct {
+    cache: c.WGPUPipelineCache,
+    file: pipe_file.File,
+    share: pipe_file.Share = .{},
+    m: Lock = .{},
+    cv: Cond = .{},
+    /// Pipelines that were made.
+    made: u64 = 0,
+    stopping: bool = false,
+    saver: ?Thread = null,
+
+    fn open(gpa: std.mem.Allocator, device: c.WGPUDevice, folder: []const u8, key: u64) ?*Saved {
+        const v = gpa.create(Saved) catch return null;
+        v.* = .{ .cache = null, .file = .{ .gpa = gpa, .folder = gpa.dupe(u8, folder) catch {
+            gpa.destroy(v);
+            return null;
+        }, .key = key } };
+        const data = v.file.read();
+        defer if (data) |x| gpa.free(x);
+        var d = std.mem.zeroes(c.WGPUPipelineCacheDescriptor);
+        if (data) |x| {
+            d.data = x.ptr;
+            d.dataSize = x.len;
+        }
+        // Data that the driver refuses gives an empty cache.
+        d.fallback = 1;
+        var sink: Sink = undefined;
+        sink.open();
+        defer sink.close();
+        v.cache = lib.wgpuDeviceCreatePipelineCache(device, &d);
+        if (sink.hit or v.cache == null) {
+            v.close();
+            return null;
+        }
+        return v;
+    }
+
+    /// Any thread that made a pipeline.
+    fn note(v: *Saved) void {
+        v.m.lock();
+        defer v.m.unlock();
+        v.made += 1;
+        v.cv.broadcast();
+        if (v.saver == null) v.saver = Thread.spawn(run, v) catch null;
+    }
+
+    fn run(ctx: *anyopaque) void {
+        const v: *Saved = @ptrCast(@alignCast(ctx));
+        var kept: u64 = 0;
+        v.m.lock();
+        defer v.m.unlock();
+        while (true) {
+            while (v.made == kept and !v.stopping) v.cv.wait(&v.m);
+            if (v.made == kept) return;
+            while (!v.stopping) {
+                const before = v.made;
+                v.cv.timedWait(&v.m, 1000);
+                if (v.made == before) break;
+            }
+            kept = v.made;
+            v.m.unlock();
+            defer v.m.lock();
+            const data = v.take() orelse continue;
+            defer v.file.gpa.free(data);
+            v.file.write(data);
+        }
+    }
+
+    fn take(v: *Saved) ?[]u8 {
+        v.share.enterAlone();
+        defer v.share.leaveAlone();
+        const n = lib.wgpuPipelineCacheGetData(v.cache, null);
+        if (n > pipe_file.most) return v.file.gpa.alloc(u8, 0) catch null;
+        const data = v.file.gpa.alloc(u8, n) catch return null;
+        _ = lib.wgpuPipelineCacheGetData(v.cache, data.ptr);
+        return data;
+    }
+
+    /// With no helper at work.
+    fn close(v: *Saved) void {
+        v.m.lock();
+        v.stopping = true;
+        v.cv.broadcast();
+        v.m.unlock();
+        if (v.saver) |t| t.join() else v.file.giveBack();
+        if (v.cache != null) lib.wgpuPipelineCacheRelease(v.cache);
+        v.file.gpa.free(v.file.folder);
+        v.file.gpa.destroy(v);
+    }
+};
+
+/// One pipeline to make. Its strings are parts of `key`.
+const Make = struct {
+    gpa: std.mem.Allocator,
+    device: c.WGPUDevice,
+    saved: ?*Saved,
+    arena: std.heap.ArenaAllocator,
+    key: []u8,
+    source: []const u8,
+    what: union(enum) { render: table.Shape, compute: table.Layout },
+    /// The requests that wait for it (G only).
+    users: u32 = 0,
+    /// The helper wrote `result`.
+    done: std.atomic.Value(bool) = .init(false),
+    /// `id`: it is in the handle table, which has the key.
+    result: union(enum) { none, render: RenderPipeline, compute: Pipeline, id: u32, err: Answer } = .none,
+
+    fn work(m: *Make) void {
+        m.result = switch (m.what) {
+            .render => |shape| if (makeRender(m.gpa, m.device, m.saved, m.arena.allocator(), shape, m.source)) |r| switch (r) {
+                .ok => |x| .{ .render = x },
+                .err => |a| .{ .err = a },
+            } else |_| .{ .err = .{ .status = 8 } },
+            .compute => |layout| if (makeCompute(m.gpa, m.device, m.saved, layout, m.source)) |r| switch (r) {
+                .ok => |x| .{ .compute = x },
+                .err => |a| .{ .err = a },
+            } else |_| .{ .err = .{ .status = 8 } },
+        };
+        m.done.store(true, .release);
+    }
+
+    fn deinit(m: *Make) void {
+        switch (m.result) {
+            .render => |x| dropRender(m.gpa, x),
+            .compute => |x| dropCompute(m.gpa, x),
+            .err => |*a| a.deinit(m.gpa),
+            .none, .id => {},
+        }
+        if (m.result != .id) m.gpa.free(m.key);
+        m.arena.deinit();
+        m.gpa.destroy(m);
+    }
+};
+
+/// A request of kind 134, or 121 (`one`), that waits: what it has for each shape, in order. The first error is the
+/// last part, and it is the answer when everything before it was made.
+const Ask = struct {
+    ticket: u64,
+    /// The answer has the handle in `num`, not in `body`.
+    one: bool = false,
+    parts: std.ArrayList(Part) = .empty,
+
+    const Part = union(enum) { id: u32, make: *Make, err: Answer };
+
+    fn ready(a: Ask) bool {
+        for (a.parts.items) |x| switch (x) {
+            .make => |m| {
+                if (!m.done.load(.acquire)) return false;
+                // Nothing after an error counts.
+                if (m.result == .err) return true;
+            },
+            else => {},
+        };
+        return true;
+    }
+};
 
 /// What `check` finds for `encode`, so `encode` walks the list once (perf-010 P11).
 const Plan = struct {
@@ -1496,9 +1891,16 @@ const Gpu = struct {
     cache: bindcache.Cache(c.WGPUBindGroup, c.WGPUTextureView) = undefined,
     /// The generation counter of the cache keys.
     gen: u32 = 0,
-    /// A frame list with no error scope: what the uncaptured-error callback said while G encoded
-    /// and submitted it.
-    sink: FrameSink = .{},
+    /// A frame list with `frame_scopes` off: the errors while G encoded and submitted it.
+    sink: Sink = .{},
+    /// The sinks of `push` and `pop`.
+    sinks: [4]Sink = undefined,
+    depth: usize = 0,
+    pool: pipes.Pool(Make, Make.work) = undefined,
+    saved: ?*Saved = null,
+    /// The pipelines that a helper has or that wait for one, and the requests that wait for them.
+    makes: std.ArrayList(*Make) = .empty,
+    asks: std.ArrayList(Ask) = .empty,
     /// The counts of the list that runs now.
     made_now: u32 = 0,
     dispatched_now: u32 = 0,
@@ -1518,6 +1920,7 @@ const Gpu = struct {
         var g: Gpu = .{ .s = s };
         g.handles = table.Table(Obj).init(s.gpa, releaseObj, null);
         g.cache = .init(s.gpa, releaseGroup, releaseView);
+        g.pool = .{ .gpa = s.gpa, .woken = Service.onMade, .ctx = s };
         return g;
     }
 
@@ -1570,6 +1973,12 @@ const Gpu = struct {
     }
 
     fn deinit(g: *Gpu) void {
+        g.pool.stop();
+        if (g.saved) |v| v.close();
+        for (g.asks.items) |a| g.dropAsk(a);
+        g.asks.deinit(g.s.gpa);
+        for (g.makes.items) |m| m.deinit();
+        g.makes.deinit(g.s.gpa);
         // A map that is pending calls back into `slabs`: wait for it.
         for (&g.slabs) |*sl| if (sl.used and !sl.done.load(.acquire) and g.device != null) {
             _ = lib.wgpuDevicePoll(g.device, 1, null, 0);
@@ -1624,11 +2033,10 @@ const Gpu = struct {
                 lib.wgpuTextureRelease(t.t);
             },
             .pipeline => |p| {
-                lib.wgpuComputePipelineRelease(p.p);
-                g.s.gpa.free(p.bindings);
+                dropCompute(g.s.gpa, p);
             },
             .sampler => |x| lib.wgpuSamplerRelease(x),
-            .render => |x| g.dropRender(x),
+            .render => |x| dropRender(g.s.gpa, x),
             .group => |x| {
                 if (x.group != null) lib.wgpuBindGroupRelease(x.group);
                 if (x.recipe) |r| g.dropRecipe(r);
@@ -1678,6 +2086,11 @@ const Gpu = struct {
                     g.s.answer(j.ticket, .{ .status = 2 });
                 };
                 // A canceled wait (138): the list stays for another wait.
+                for (g.asks.items, 0..) |a, i| if (a.ticket == j.ticket) {
+                    g.dropAsk(g.asks.orderedRemove(i));
+                    g.s.answer(j.ticket, .{ .status = 2 });
+                    break;
+                };
                 for (g.sent.items) |*x| if (x.waiter == j.ticket) {
                     x.waiter = 0;
                     g.s.answer(j.ticket, .{ .status = 2 });
@@ -1829,9 +2242,9 @@ const Gpu = struct {
         return g.lost.load(.acquire);
     }
 
-    /// Errors outside an error scope: P's calls (P pushes no scope) and bugs. Any thread.
+    /// An error of the library, on the thread of the call that made it: for its `Sink`, else it is counted.
     fn onUncaptured(_: [*c]const c.WGPUDevice, kind_: c.WGPUErrorType, message: c.WGPUStringView, ud1: ?*anyopaque, _: ?*anyopaque) callconv(.c) void {
-        if (frame_sink) |fs| {
+        if (sink_now) |fs| {
             if (!fs.hit) fs.len = copyView(&fs.buf, message);
             fs.hit = true;
             if (kind_ == c.WGPUErrorType_OutOfMemory) fs.oom = true;
@@ -1869,6 +2282,7 @@ const Gpu = struct {
             return g.setFail(6, "no GPU adapter (backends: {s}){s}{s}. Install a GPU driver; on Linux without a GPU, Mesa's software Vulkan (lavapipe, package mesa-vulkan-drivers)", .{ backendNames(bits), if (why.len > 0) ": " else "", why });
         }
 
+        var cache_key: u64 = 0;
         var info = std.mem.zeroes(c.WGPUAdapterInfo);
         if (lib.wgpuAdapterGetInfo(g.adapter, &info) == c.WGPUStatus_Success) {
             const be: []const u8 = switch (info.backendType) {
@@ -1881,6 +2295,12 @@ const Gpu = struct {
             };
             var dev: [160]u8 = undefined;
             const dn = copyView(&dev, info.device);
+            const app = [_]u64{ g.s.opts.app_version, lib.wgpuGetVersion(), @as(u64, info.vendorID) << 32 | info.deviceID };
+            var hash: std.hash.Wyhash = .init(0);
+            hash.update(std.mem.sliceAsBytes(&app));
+            var text: [256]u8 = undefined;
+            for ([_]c.WGPUStringView{ info.device, info.description, info.vendor, info.architecture }) |x| hash.update(text[0..copyView(&text, x)]);
+            cache_key = hash.final();
             const t = std.fmt.bufPrint(&g.adapter_text, "{s} ({s})", .{ dev[0..dn], be }) catch g.adapter_text[0..0];
             g.adapter_len = t.len;
             lib.wgpuAdapterInfoFreeMembers(info);
@@ -1914,8 +2334,9 @@ const Gpu = struct {
             .astc = g.adapterHas(c.WGPUFeatureName_TextureCompressionASTC) and g.adapterHas(c.WGPUFeatureName_TextureCompressionETC2),
             .rg11b10 = g.adapterHas(c.WGPUFeatureName_RG11B10UfloatRenderable),
         };
-        var wanted: [5]c.WGPUFeatureName = undefined;
-        for ([_]bool{ timestamps, g.features.bc, g.features.astc, g.features.astc, g.features.rg11b10 }, [_]c.WGPUFeatureName{ c.WGPUFeatureName_TimestampQuery, c.WGPUFeatureName_TextureCompressionBC, c.WGPUFeatureName_TextureCompressionASTC, c.WGPUFeatureName_TextureCompressionETC2, c.WGPUFeatureName_RG11B10UfloatRenderable }) |has, feature| if (has) {
+        const caches = pipe_file.on and g.s.opts.cache_folder != null and g.adapterHas(c.WGPUNativeFeature_PipelineCache);
+        var wanted: [6]c.WGPUFeatureName = undefined;
+        for ([_]bool{ timestamps, g.features.bc, g.features.astc, g.features.astc, g.features.rg11b10, caches }, [_]c.WGPUFeatureName{ c.WGPUFeatureName_TimestampQuery, c.WGPUFeatureName_TextureCompressionBC, c.WGPUFeatureName_TextureCompressionASTC, c.WGPUFeatureName_TextureCompressionETC2, c.WGPUFeatureName_RG11B10UfloatRenderable, c.WGPUNativeFeature_PipelineCache }) |has, feature| if (has) {
             wanted[ddesc.requiredFeatureCount] = feature;
             ddesc.requiredFeatureCount += 1;
         };
@@ -1938,6 +2359,11 @@ const Gpu = struct {
         g.queue = lib.wgpuDeviceGetQueue(g.device);
         _ = lib.wgpuDeviceGetLimits(g.device, &g.limits);
         if (timestamps) g.times = g.newTimes(1);
+        if (caches) g.saved = Saved.open(g.s.gpa, g.device, g.s.opts.cache_folder.?, cache_key);
+        // OpenGL has one context for all threads: a helper would only make G wait.
+        const gl = g.backend == c.WGPUBackendType_OpenGL or g.backend == c.WGPUBackendType_OpenGLES;
+        const cores = std.Thread.getCpuCount() catch 1;
+        g.pool.helpers = @min(pipes.max_helpers, g.s.opts.pipeline_threads orelse if (gl) 0 else @as(u32, @intCast(cores - 1)));
     }
 
     fn adapterHas(g: *Gpu, feature: c.WGPUFeatureName) bool {
@@ -2116,59 +2542,24 @@ const Gpu = struct {
         while (!req.done and n < 1000) : (n += 1) lib.wgpuInstanceProcessEvents(g.instance);
     }
 
-    // ---------------------------------------------------------------- error scopes
+    // ---------------------------------------------------------------- errors
 
-    const ScopeResult = struct { done: std.atomic.Value(bool) = .init(false), kind: c.WGPUErrorType = c.WGPUErrorType_NoError, msg: [1024]u8 = undefined, len: usize = 0 };
-
-    fn onPop(status: c.WGPUPopErrorScopeStatus, kind_: c.WGPUErrorType, message: c.WGPUStringView, ud1: ?*anyopaque, _: ?*anyopaque) callconv(.c) void {
-        const r: *ScopeResult = @ptrCast(@alignCast(ud1.?));
-        if (status == c.WGPUPopErrorScopeStatus_Success) {
-            r.kind = kind_;
-            r.len = copyView(&r.msg, message);
-        }
-        r.done.store(true, .release);
-    }
-
+    /// Take the errors of G's calls until `pop`.
     fn push(g: *Gpu) void {
-        lib.wgpuDevicePushErrorScope(g.device, c.WGPUErrorFilter_OutOfMemory);
-        lib.wgpuDevicePushErrorScope(g.device, c.WGPUErrorFilter_Validation);
+        g.sinks[g.depth].open();
+        g.depth += 1;
     }
 
-    /// Pop both scopes: null, or the answer 9 (validation) or 8 (out of memory).
+    /// Null, or the answer 9 (validation) or 8 (out of memory).
     fn pop(g: *Gpu) ?Answer {
-        var v: ScopeResult = .{};
-        var m: ScopeResult = .{};
-        g.popOne(&v);
-        g.popOne(&m);
-        if (m.kind == c.WGPUErrorType_OutOfMemory) return g.textAnswer(8, "{s}", .{m.msg[0..m.len]});
-        if (v.kind == c.WGPUErrorType_Validation or v.kind == c.WGPUErrorType_Internal) return g.textAnswer(9, "{s}", .{v.msg[0..v.len]});
-        return null;
+        g.depth -= 1;
+        g.sinks[g.depth].close();
+        return g.sinks[g.depth].answer(g.s.gpa);
     }
 
-    fn popOne(g: *Gpu, r: *ScopeResult) void {
-        var info = std.mem.zeroes(c.WGPUPopErrorScopeCallbackInfo);
-        info.mode = c.WGPUCallbackMode_AllowProcessEvents;
-        info.callback = onPop;
-        info.userdata1 = r;
-        _ = lib.wgpuDevicePopErrorScope(g.device, info);
-        var n: usize = 0;
-        while (!r.done.load(.acquire) and n < 1000) : (n += 1) lib.wgpuInstanceProcessEvents(g.instance);
-    }
-
-    /// Frame lists push error scopes (P7): in Debug builds, or when the options say so.
+    /// `Options.frame_scopes`.
     fn frameScopes(g: *const Gpu) bool {
         return g.s.opts.frame_scopes orelse (builtin.mode == .debug);
-    }
-
-    fn openSink(g: *Gpu) void {
-        g.sink = .{};
-        frame_sink = &g.sink;
-    }
-
-    /// The error that the callback gave since `openSink`, as `pop` gives it.
-    fn sinkError(g: *Gpu) ?Answer {
-        if (!g.sink.hit) return null;
-        return g.textAnswer(if (g.sink.oom) 8 else 9, "{s}", .{g.sink.buf[0..g.sink.len]});
     }
 
     // ---------------------------------------------------------------- kinds
@@ -2248,49 +2639,32 @@ const Gpu = struct {
         return .{ .status = 200 };
     }
 
-    // Kind 121: `num` the contract, `text` WGSL, `body` the layout.
-    fn pipeline(g: *Gpu, j: *Job) Answer {
+    // Kind 121: `num` the contract, `text` WGSL, `body` the layout. Null: `settle` answers.
+    fn pipeline(g: *Gpu, j: *Job) ?Answer {
         if (j.num != 1) return g.textAnswer(9, "kernel contract {d}: this host knows contract 1", .{j.num});
         if (g.limits.maxComputeInvocationsPerWorkgroup == 0) return g.textAnswer(3, "no compute shaders on this adapter: {s}", .{g.adapter_text[0..g.adapter_len]});
-        var layout = table.parseLayout(g.s.gpa, j.body) catch return g.textAnswer(9, "kernel layout: {s}", .{j.body});
-        defer layout.deinit(g.s.gpa);
-        const key = table.pipelineKey(g.s.gpa, j.text, j.body) catch return .{ .status = 8 };
-        if (g.handles.cached(key)) |id| {
-            g.s.gpa.free(key);
-            return .{ .status = 200, .num = id };
-        }
-        var wgsl = std.mem.zeroes(c.WGPUShaderSourceWGSL);
-        wgsl.chain.sType = c.WGPUSType_ShaderSourceWGSL;
-        wgsl.code = view(j.text);
-        var md = std.mem.zeroes(c.WGPUShaderModuleDescriptor);
-        md.nextInChain = @ptrCast(&wgsl);
-        g.push();
-        const module = lib.wgpuDeviceCreateShaderModule(g.device, &md);
-        var pd = std.mem.zeroes(c.WGPUComputePipelineDescriptor);
-        pd.compute.module = module;
-        pd.compute.entryPoint = view(layout.entry);
-        const p = lib.wgpuDeviceCreateComputePipeline(g.device, &pd);
-        if (module != null) lib.wgpuShaderModuleRelease(module);
-        if (g.pop()) |err| {
-            g.s.gpa.free(key);
-            if (p != null) lib.wgpuComputePipelineRelease(p);
-            return err;
-        }
-        if (p == null) {
-            g.s.gpa.free(key);
-            return g.textAnswer(9, "no pipeline for entry {s}", .{layout.entry});
-        }
-        const binds = g.s.gpa.dupe(table.Binding, layout.bindings) catch {
-            g.s.gpa.free(key);
-            lib.wgpuComputePipelineRelease(p);
+        var arena: std.heap.ArenaAllocator = .init(g.s.gpa);
+        const body = arena.allocator().dupe(u8, j.body) catch return .{ .status = 8 };
+        const layout = table.parseLayout(arena.allocator(), body) catch {
+            arena.deinit();
+            return g.textAnswer(9, "kernel layout: {s}", .{j.body});
+        };
+        const key = table.pipelineKey(g.s.gpa, j.text, j.body) catch {
+            arena.deinit();
             return .{ .status = 8 };
         };
-        const id = g.handles.addPipeline(.pipeline, key, .{ .pipeline = .{ .p = p, .workgroup = layout.workgroup, .bindings = binds } }) catch {
-            g.s.gpa.free(binds);
-            lib.wgpuComputePipelineRelease(p);
+        var ask: Ask = .{ .ticket = j.ticket, .one = true };
+        ask.parts.ensureUnusedCapacity(g.s.gpa, 1) catch {
+            g.s.gpa.free(key);
+            arena.deinit();
             return .{ .status = 8 };
         };
-        return .{ .status = 200, .num = id };
+        const part = g.partOf(key, arena, .{ .compute = layout }, j.text) catch {
+            g.dropAsk(ask);
+            return .{ .status = 8 };
+        };
+        ask.parts.appendAssumeCapacity(part);
+        return g.start(ask);
     }
 
     // Kind 125: `num` the pipeline, `text` "ID,ID,...\tITEMS". The answer comes when the GPU is
@@ -3128,16 +3502,14 @@ const Gpu = struct {
             };
         }
         // The payloads: once into a free chunk of the staging ring; with none, through the queue
-        // (P5). Before the error scope: the ring may poll the device.
+        // (P5). Before the sink: the ring may poll the device.
         const chunk: ?*Chunk = if (plan.upload > 0) g.takeChunk(plan.upload) else null;
         g.ring_miss_now = plan.upload > 0 and chunk == null;
         g.queued.clearRetainingCapacity();
         const serial = g.cache.nextList();
-        // P7: a frame list pushes no error scope (but in Debug builds); its errors come through
-        // the sink, with no spin on the events.
         const scoped = ticket != 0 or g.frameScopes();
-        if (scoped) g.push() else g.openSink();
-        defer frame_sink = null;
+        if (scoped) g.push() else g.sink.open();
+        defer sink_now = null;
         var ok = plan.upload == 0 or chunk != null or g.sizeUpload(plan.upload);
         // The staging buffer of the copy commands: the chunk, else the upload buffer.
         const up_buf = if (chunk) |ch| ch.buf else g.upload;
@@ -3330,7 +3702,7 @@ const Gpu = struct {
         const last = finish(enc);
         defer lib.wgpuCommandBufferRelease(last);
         defer if (first != null) lib.wgpuCommandBufferRelease(first);
-        const err = if (scoped) g.pop() else g.sinkError();
+        const err = if (scoped) g.pop() else g.sink.answer(g.s.gpa);
         if (err != null or !ok) {
             // Its new bind groups may be error objects.
             g.cache.evictBorn(serial);
@@ -3371,7 +3743,7 @@ const Gpu = struct {
         g.submitted_now = scoped or !g.sink.hit;
         if (!scoped and g.sink.hit) {
             // An error that only the submission found: the report, and the reads answer 9.
-            frame_sink = null;
+            sink_now = null;
             g.cache.evictBorn(serial);
             g.report(commands.command_invalid, commands.no_index, g.sink.buf[0..g.sink.len]);
             for (reads.items) |*x| if (x.status == 200) {
@@ -3962,14 +4334,6 @@ const Gpu = struct {
 
     // ---------------------------------------------------------------- render (kinds 132, 134, 135)
 
-    fn dropRender(g: *Gpu, x: RenderPipeline) void {
-        if (x.p != null) lib.wgpuRenderPipelineRelease(x.p);
-        for (x.layouts) |l| if (l != null) lib.wgpuBindGroupLayoutRelease(l);
-        for (x.groups) |slots| g.s.gpa.free(slots);
-        g.s.gpa.free(x.layouts);
-        g.s.gpa.free(x.groups);
-    }
-
     fn compareOf(x: ?table.Compare) c.WGPUCompareFunction {
         return switch (x orelse return c.WGPUCompareFunction_Undefined) {
             .Less => c.WGPUCompareFunction_Less,
@@ -4055,185 +4419,155 @@ const Gpu = struct {
 
     // Kind 134: `num` the count, `body` the shapes (`table.Shapes`). The answer has a U32 handle for
     // each, in `body`. Each is cached by its shape and source, so the shapes before a wrong one
-    // stay in the cache, but this call gives no handle.
-    fn renderPipelines(g: *Gpu, j: *Job) Answer {
-        var out: std.ArrayList(u8) = .empty;
-        defer out.deinit(g.s.gpa);
+    // stay in the cache, but this call gives no handle. Null: `settle` answers.
+    fn renderPipelines(g: *Gpu, j: *Job) ?Answer {
+        var ask: Ask = .{ .ticket = j.ticket };
+        g.shapesOf(j, &ask.parts) catch {
+            g.dropAsk(ask);
+            return .{ .status = 8 };
+        };
+        return g.start(ask);
+    }
+
+    /// The answer, or null and `settle` answers.
+    fn start(g: *Gpu, ask: Ask) ?Answer {
+        if (ask.ready()) return g.answerAsk(ask);
+        g.asks.append(g.s.gpa, ask) catch {
+            g.dropAsk(ask);
+            return .{ .status = 8 };
+        };
+        return null;
+    }
+
+    fn shapesOf(g: *Gpu, j: *Job, parts: *std.ArrayList(Ask.Part)) error{OutOfMemory}!void {
+        const gpa = g.s.gpa;
         var shapes: table.Shapes = .{ .body = j.body };
         var n: u64 = 0;
-        while (shapes.next() catch return g.textAnswer(9, "the shapes do not fit their body", .{})) |x| : (n += 1) {
-            const a = g.renderPipeline(x.source, x.text);
-            if (a.status != 200) return a;
+        while (shapes.next() catch {
+            return parts.append(gpa, .{ .err = g.textAnswer(9, "the shapes do not fit their body", .{}) });
+        }) |x| : (n += 1) {
+            try parts.ensureUnusedCapacity(gpa, 1);
+            const part = try g.renderPipeline(x.source, x.text);
+            parts.appendAssumeCapacity(part);
+            if (part == .err) return;
+        }
+        if (n != j.num) return parts.append(gpa, .{ .err = g.textAnswer(9, "{d} shapes for a count of {d}", .{ n, j.num }) });
+    }
+
+    fn renderPipeline(g: *Gpu, source: []const u8, text: []const u8) error{OutOfMemory}!Ask.Part {
+        var arena: std.heap.ArenaAllocator = .init(g.s.gpa);
+        errdefer arena.deinit();
+        const shape = table.parseShape(arena.allocator(), try arena.allocator().dupe(u8, text)) catch |e| {
+            if (e == error.OutOfMemory) return error.OutOfMemory;
+            arena.deinit();
+            return .{ .err = g.textAnswer(9, "a shape that this host does not know", .{}) };
+        };
+        if (!g.features.rg11b10) for (shape.targets) |t| if (t.format == .Rg11b10Float) {
+            arena.deinit();
+            return .{ .err = g.textAnswer(3, "Rg11b10Float: this device cannot draw into this format on {s}", .{g.s.opts.host}) };
+        };
+        const key = try std.mem.concat(g.s.gpa, u8, &.{ "render\x00", text, "\x00", source });
+        return g.partOf(key, arena, .{ .render = shape }, source);
+    }
+
+    /// The pipeline of `key`: a handle that is there, or one that is made. Takes `key` and `arena`, also on
+    /// an error.
+    fn partOf(g: *Gpu, key: []u8, arena: std.heap.ArenaAllocator, what: @FieldType(Make, "what"), source: []const u8) error{OutOfMemory}!Ask.Part {
+        const gpa = g.s.gpa;
+        var kept = false;
+        var mine = arena;
+        defer if (!kept) {
+            gpa.free(key);
+            mine.deinit();
+        };
+        if (g.handles.cached(key)) |id| return .{ .id = id };
+        for (g.makes.items) |m| if ((!m.done.load(.acquire) or m.result != .id) and std.mem.eql(u8, m.key, key)) {
+            m.users += 1;
+            return .{ .make = m };
+        };
+        const m = try gpa.create(Make);
+        errdefer gpa.destroy(m);
+        try g.makes.ensureUnusedCapacity(gpa, 1);
+        // The job of `source` ends before the helper does.
+        m.* = .{ .gpa = gpa, .device = g.device, .saved = g.saved, .arena = mine, .key = key, .source = key[key.len - source.len ..], .what = what, .users = 1 };
+        try g.pool.add(m);
+        g.makes.appendAssumeCapacity(m);
+        kept = true;
+        return .{ .make = m };
+    }
+
+    /// Answer the requests whose pipelines are made (each round).
+    fn settle(g: *Gpu) void {
+        g.pool.step();
+        var i: usize = 0;
+        while (i < g.asks.items.len) {
+            if (!g.asks.items[i].ready()) {
+                i += 1;
+                continue;
+            }
+            const ask = g.asks.orderedRemove(i);
+            g.s.answer(ask.ticket, g.answerAsk(ask));
+        }
+        i = 0;
+        while (i < g.makes.items.len) {
+            const m = g.makes.items[i];
+            if (m.users > 0 or !m.done.load(.acquire)) {
+                i += 1;
+                continue;
+            }
+            _ = g.makes.orderedRemove(i);
+            m.deinit();
+        }
+    }
+
+    /// The answer of a request that is ready. Its pipelines go into the handle table here, so a
+    /// handle is never older than the answer that gives it.
+    fn answerAsk(g: *Gpu, ask: Ask) Answer {
+        defer g.dropAsk(ask);
+        if (g.isLost()) return g.textAnswer(11, "{s}", .{g.lost_buf[0..g.lost_len]});
+        var out: std.ArrayList(u8) = .empty;
+        defer out.deinit(g.s.gpa);
+        for (ask.parts.items) |x| {
+            const handle: u32 = switch (x) {
+                .id => |id| id,
+                .err => |a| return .{ .status = a.status, .text = g.s.gpa.dupe(u8, a.text) catch &.{} },
+                .make => |m| made: {
+                    switch (m.result) {
+                        inline .render, .compute => |p, tag| {
+                            const render = tag == .render;
+                            const id = g.handles.addPipeline(if (render) .render_pipeline else .pipeline, m.key, if (render) .{ .render = p } else .{ .pipeline = p }) catch {
+                                if (render) dropRender(g.s.gpa, p) else dropCompute(g.s.gpa, p);
+                                // The table took the key, also here.
+                                m.key = &.{};
+                                m.result = .{ .err = .{ .status = 8 } };
+                                return .{ .status = 8 };
+                            };
+                            m.result = .{ .id = id };
+                        },
+                        .err => |a| return .{ .status = a.status, .text = g.s.gpa.dupe(u8, a.text) catch &.{} },
+                        .id => {},
+                        .none => unreachable,
+                    }
+                    break :made m.result.id;
+                },
+            };
+            if (ask.one) return .{ .status = 200, .num = handle };
             var word: [4]u8 = undefined;
-            std.mem.writeInt(u32, &word, @intCast(a.num), .little);
+            std.mem.writeInt(u32, &word, handle, .little);
             out.appendSlice(g.s.gpa, &word) catch return .{ .status = 8 };
         }
-        if (n != j.num) return g.textAnswer(9, "{d} shapes for a count of {d}", .{ n, j.num });
         return .{ .status = 200, .body = out.toOwnedSlice(g.s.gpa) catch return .{ .status = 8 } };
     }
 
-    fn renderPipeline(g: *Gpu, source: []const u8, text: []const u8) Answer {
-        const key = std.mem.concat(g.s.gpa, u8, &.{ "render\x00", text, "\x00", source }) catch return .{ .status = 8 };
-        if (g.handles.cached(key)) |id| {
-            g.s.gpa.free(key);
-            return .{ .status = 200, .num = id };
-        }
-        var arena = std.heap.ArenaAllocator.init(g.s.gpa);
-        defer arena.deinit();
-        const shape = table.parseShape(arena.allocator(), text) catch |e| {
-            g.s.gpa.free(key);
-            return if (e == error.OutOfMemory) .{ .status = 8 } else g.textAnswer(9, "a shape that this host does not know", .{});
+    /// `settle` frees a pipeline that no request waits for any more.
+    fn dropAsk(g: *Gpu, ask: Ask) void {
+        var parts = ask.parts;
+        for (parts.items) |*x| switch (x.*) {
+            .id => {},
+            .make => |m| m.users -= 1,
+            .err => |*a| a.deinit(g.s.gpa),
         };
-        if (!g.features.rg11b10) for (shape.targets) |t| if (t.format == .Rg11b10Float) {
-            g.s.gpa.free(key);
-            return g.textAnswer(3, "Rg11b10Float: this device cannot draw into this format on {s}", .{g.s.opts.host});
-        };
-        const made = g.makeRender(arena.allocator(), shape, source) catch {
-            g.s.gpa.free(key);
-            return .{ .status = 8 };
-        };
-        switch (made) {
-            .err => |a| {
-                g.s.gpa.free(key);
-                return a;
-            },
-            .ok => |x| {
-                const id = g.handles.addPipeline(.render_pipeline, key, .{ .render = x }) catch {
-                    g.dropRender(x);
-                    return .{ .status = 8 };
-                };
-                return .{ .status = 200, .num = id };
-            },
-        }
-    }
-
-    fn makeRender(g: *Gpu, arena: std.mem.Allocator, shape: table.Shape, source: []const u8) !union(enum) { ok: RenderPipeline, err: Answer } {
-        const gpa = g.s.gpa;
-        var x: RenderPipeline = .{ .p = null, .layouts = &.{}, .groups = &.{} };
-        errdefer g.dropRender(x);
-        x.layouts = try gpa.alloc(c.WGPUBindGroupLayout, shape.groups.len);
-        @memset(x.layouts, null);
-        x.groups = try gpa.alloc([]table.Slot, shape.groups.len);
-        for (x.groups) |*slots| slots.* = &.{};
-        for (x.groups, shape.groups) |*to, from| to.* = try gpa.dupe(table.Slot, from);
-
-        const buffers = try arena.alloc(c.WGPUVertexBufferLayout, shape.buffers.len);
-        for (buffers, shape.buffers) |*to, from| {
-            const attributes = try arena.alloc(c.WGPUVertexAttribute, from.attributes.len);
-            for (attributes, from.attributes) |*a, b| {
-                a.* = std.mem.zeroes(c.WGPUVertexAttribute);
-                a.shaderLocation = b.location;
-                a.offset = b.offset;
-                a.format = switch (b.format) {
-                    .F32 => c.WGPUVertexFormat_Float32,
-                    .F32x2 => c.WGPUVertexFormat_Float32x2,
-                    .F32x3 => c.WGPUVertexFormat_Float32x3,
-                    .F32x4 => c.WGPUVertexFormat_Float32x4,
-                    .U32 => c.WGPUVertexFormat_Uint32,
-                    .U8x4 => c.WGPUVertexFormat_Uint8x4,
-                    .U8x4Norm => c.WGPUVertexFormat_Unorm8x4,
-                    .U16x2 => c.WGPUVertexFormat_Uint16x2,
-                    .U16x2Norm => c.WGPUVertexFormat_Unorm16x2,
-                    .I16x2Norm => c.WGPUVertexFormat_Snorm16x2,
-                    .I16x4Norm => c.WGPUVertexFormat_Snorm16x4,
-                };
-            }
-            to.* = std.mem.zeroes(c.WGPUVertexBufferLayout);
-            to.arrayStride = from.stride;
-            to.stepMode = if (from.instanced) c.WGPUVertexStepMode_Instance else c.WGPUVertexStepMode_Vertex;
-            to.attributeCount = attributes.len;
-            to.attributes = attributes.ptr;
-        }
-        const targets = try arena.alloc(c.WGPUColorTargetState, shape.targets.len);
-        const blends = try arena.alloc(c.WGPUBlendState, shape.targets.len);
-        for (targets, blends, shape.targets) |*to, *blend, from| {
-            to.* = std.mem.zeroes(c.WGPUColorTargetState);
-            to.format = switch (from.format) {
-                .Screen, .Rgba8 => c.WGPUTextureFormat_RGBA8Unorm,
-                .Rgba8Srgb => c.WGPUTextureFormat_RGBA8UnormSrgb,
-                .Rgba16Float => c.WGPUTextureFormat_RGBA16Float,
-                .Rg11b10Float => c.WGPUTextureFormat_RG11B10Ufloat,
-            };
-            to.writeMask = c.WGPUColorWriteMask_All;
-            if (from.blend != .Replace) {
-                blend.* = blendOf(from.blend);
-                to.blend = blend;
-            }
-        }
-
-        g.push();
-        var wgsl = std.mem.zeroes(c.WGPUShaderSourceWGSL);
-        wgsl.chain.sType = c.WGPUSType_ShaderSourceWGSL;
-        wgsl.code = view(source);
-        var md = std.mem.zeroes(c.WGPUShaderModuleDescriptor);
-        md.nextInChain = @ptrCast(&wgsl);
-        const module = lib.wgpuDeviceCreateShaderModule(g.device, &md);
-        for (x.layouts, x.groups) |*layout, slots| {
-            const entries = arena.alloc(c.WGPUBindGroupLayoutEntry, slots.len) catch {
-                if (g.pop()) |err| {
-                    var e = err;
-                    e.deinit(gpa);
-                }
-                if (module != null) lib.wgpuShaderModuleRelease(module);
-                return error.OutOfMemory;
-            };
-            for (entries, slots) |*e, slot| e.* = layoutEntry(slot);
-            var bd = std.mem.zeroes(c.WGPUBindGroupLayoutDescriptor);
-            bd.entryCount = entries.len;
-            bd.entries = entries.ptr;
-            layout.* = lib.wgpuDeviceCreateBindGroupLayout(g.device, &bd);
-        }
-        var ld = std.mem.zeroes(c.WGPUPipelineLayoutDescriptor);
-        ld.bindGroupLayoutCount = x.layouts.len;
-        ld.bindGroupLayouts = x.layouts.ptr;
-        const layout = lib.wgpuDeviceCreatePipelineLayout(g.device, &ld);
-
-        var frag = std.mem.zeroes(c.WGPUFragmentState);
-        frag.module = module;
-        frag.entryPoint = view(shape.fragment);
-        frag.targetCount = targets.len;
-        frag.targets = targets.ptr;
-        var depth = std.mem.zeroes(c.WGPUDepthStencilState);
-        var d = std.mem.zeroes(c.WGPURenderPipelineDescriptor);
-        d.layout = layout;
-        d.vertex.module = module;
-        d.vertex.entryPoint = view(shape.vertex);
-        d.vertex.bufferCount = buffers.len;
-        d.vertex.buffers = buffers.ptr;
-        d.primitive.topology = switch (shape.topology) {
-            .Triangles => c.WGPUPrimitiveTopology_TriangleList,
-            .TriangleStrip => c.WGPUPrimitiveTopology_TriangleStrip,
-            .Lines => c.WGPUPrimitiveTopology_LineList,
-            .Points => c.WGPUPrimitiveTopology_PointList,
-        };
-        d.primitive.cullMode = switch (shape.cull) {
-            .None => c.WGPUCullMode_None,
-            .Back => c.WGPUCullMode_Back,
-            .Front => c.WGPUCullMode_Front,
-        };
-        if (shape.depth) |z| {
-            depth.format = c.WGPUTextureFormat_Depth32Float;
-            depth.depthWriteEnabled = if (z.write) c.WGPUOptionalBool_True else c.WGPUOptionalBool_False;
-            depth.depthCompare = compareOf(z.compare);
-            depth.depthBias = shape.bias.constant;
-            depth.depthBiasSlopeScale = shape.bias.slope;
-            d.depthStencil = &depth;
-        }
-        d.multisample.count = shape.samples;
-        d.multisample.mask = 0xFFFFFFFF;
-        if (shape.fragment.len > 0) d.fragment = &frag;
-        x.p = lib.wgpuDeviceCreateRenderPipeline(g.device, &d);
-        if (layout != null) lib.wgpuPipelineLayoutRelease(layout);
-        if (module != null) lib.wgpuShaderModuleRelease(module);
-        if (g.pop()) |err| {
-            g.dropRender(x);
-            return .{ .err = err };
-        }
-        if (x.p == null) {
-            g.dropRender(x);
-            return .{ .err = g.textAnswer(9, "no render pipeline", .{}) };
-        }
-        return .{ .ok = x };
+        parts.deinit(g.s.gpa);
     }
 
     // Kind 135: `num` the pipeline, `text` the group index, `body` one line for each slot.
@@ -5181,6 +5515,7 @@ const Dyn = struct {
     pub var wgpuDeviceCreateBuffer: *const @TypeOf(c.wgpuDeviceCreateBuffer) = undefined;
     pub var wgpuDeviceCreateCommandEncoder: *const @TypeOf(c.wgpuDeviceCreateCommandEncoder) = undefined;
     pub var wgpuDeviceCreateComputePipeline: *const @TypeOf(c.wgpuDeviceCreateComputePipeline) = undefined;
+    pub var wgpuDeviceCreatePipelineCache: *const @TypeOf(c.wgpuDeviceCreatePipelineCache) = undefined;
     pub var wgpuDeviceCreatePipelineLayout: *const @TypeOf(c.wgpuDeviceCreatePipelineLayout) = undefined;
     pub var wgpuDeviceCreateQuerySet: *const @TypeOf(c.wgpuDeviceCreateQuerySet) = undefined;
     pub var wgpuDeviceCreateRenderPipeline: *const @TypeOf(c.wgpuDeviceCreateRenderPipeline) = undefined;
@@ -5190,13 +5525,14 @@ const Dyn = struct {
     pub var wgpuDeviceGetLimits: *const @TypeOf(c.wgpuDeviceGetLimits) = undefined;
     pub var wgpuDeviceGetQueue: *const @TypeOf(c.wgpuDeviceGetQueue) = undefined;
     pub var wgpuDevicePoll: *const @TypeOf(c.wgpuDevicePoll) = undefined;
-    pub var wgpuDevicePopErrorScope: *const @TypeOf(c.wgpuDevicePopErrorScope) = undefined;
-    pub var wgpuDevicePushErrorScope: *const @TypeOf(c.wgpuDevicePushErrorScope) = undefined;
     pub var wgpuDeviceRelease: *const @TypeOf(c.wgpuDeviceRelease) = undefined;
+    pub var wgpuGetVersion: *const @TypeOf(c.wgpuGetVersion) = undefined;
     pub var wgpuInstanceCreateSurface: *const @TypeOf(c.wgpuInstanceCreateSurface) = undefined;
     pub var wgpuInstanceProcessEvents: *const @TypeOf(c.wgpuInstanceProcessEvents) = undefined;
     pub var wgpuInstanceRelease: *const @TypeOf(c.wgpuInstanceRelease) = undefined;
     pub var wgpuInstanceRequestAdapter: *const @TypeOf(c.wgpuInstanceRequestAdapter) = undefined;
+    pub var wgpuPipelineCacheGetData: *const @TypeOf(c.wgpuPipelineCacheGetData) = undefined;
+    pub var wgpuPipelineCacheRelease: *const @TypeOf(c.wgpuPipelineCacheRelease) = undefined;
     pub var wgpuPipelineLayoutRelease: *const @TypeOf(c.wgpuPipelineLayoutRelease) = undefined;
     pub var wgpuQueueGetTimestampPeriod: *const @TypeOf(c.wgpuQueueGetTimestampPeriod) = undefined;
     pub var wgpuQuerySetRelease: *const @TypeOf(c.wgpuQuerySetRelease) = undefined;
@@ -5282,6 +5618,7 @@ const Dyn = struct {
         "wgpuDeviceCreateBuffer",
         "wgpuDeviceCreateCommandEncoder",
         "wgpuDeviceCreateComputePipeline",
+        "wgpuDeviceCreatePipelineCache",
         "wgpuDeviceCreatePipelineLayout",
         "wgpuDeviceCreateQuerySet",
         "wgpuDeviceCreateRenderPipeline",
@@ -5291,13 +5628,14 @@ const Dyn = struct {
         "wgpuDeviceGetLimits",
         "wgpuDeviceGetQueue",
         "wgpuDevicePoll",
-        "wgpuDevicePopErrorScope",
-        "wgpuDevicePushErrorScope",
         "wgpuDeviceRelease",
+        "wgpuGetVersion",
         "wgpuInstanceCreateSurface",
         "wgpuInstanceProcessEvents",
         "wgpuInstanceRelease",
         "wgpuInstanceRequestAdapter",
+        "wgpuPipelineCacheGetData",
+        "wgpuPipelineCacheRelease",
         "wgpuPipelineLayoutRelease",
         "wgpuQueueGetTimestampPeriod",
         "wgpuQuerySetRelease",
