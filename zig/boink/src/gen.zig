@@ -9321,10 +9321,10 @@ pub const Gen = struct {
         try g.ex_scopes.append(g.a, .{ .pos = el.open, .what = try g.print("<{s}>", .{tag}), .deps = cdeps, .note = tnote });
         // The write base of the use (AW14 D2, named CB1): a KEYED with the base mark around
         // the view (an op 7 with `n` 0 before op 100 in the op list).
-        // A use with content in a component (C3): the base has the module's name, so it keeps
+        // A use with content in a component (C3): the base has the module's key, so it keeps
         // a frame that the content's slot mark finds (`\u(2)names\u(0)Owner`; no names for
         // a use with no bind: the base around it).
-        const wbase = if (give != null and g.component) try g.print("{s}\\u(0){s}", .{ (try g.compBase(binds)) orelse "", g.opts.module }) else try g.compBase(binds);
+        const wbase = if (give != null and g.component) try g.print("{s}\\u(0){s}", .{ (try g.compBase(binds)) orelse "", g.moduleKey() }) else try g.compBase(binds);
         if (wbase) |wb| if (give == null) {
             var w: Buf = .{};
             try w.f(g.a, "Keyed(\"\\u(2){s}\", ", .{wb});
@@ -10683,6 +10683,11 @@ pub const Gen = struct {
             if (std.mem.indexOf(u8, g.src, load) == null) try out.append(g.a, x);
         }
         return out.items;
+    }
+
+    /// The key of the module (imports.zig), for a name that no other module of the app may have.
+    fn moduleKey(g: *const Gen) []const u8 {
+        return if (g.opts.comps) |c| c.from else g.opts.module;
     }
 
     /// PU2 (docs/SCRIPT_MODULE_DESIGN.md 4.2): the names that private code reaches as
@@ -17135,7 +17140,7 @@ pub const Gen = struct {
             if (n_in > 0) try o.s(g.a, ", ");
             n_in += 1;
             if (g.component) {
-                try o.f(g.a, "Keyed(\"\\u(3){s}\", ", .{g.opts.module});
+                try o.f(g.a, "Keyed(\"\\u(3){s}\", ", .{g.moduleKey()});
                 try g.emitTree(o, r);
                 try o.s(g.a, ")");
             } else {
@@ -18384,7 +18389,7 @@ pub const Gen = struct {
         for (roots) |r| {
             if (r != .slot) {
                 if (g.component) {
-                    try out.append(g.a, try g.spec(7, 0, try g.print("\"\\u(3){s}\"", .{g.opts.module}), "\"\"", 0, 0));
+                    try out.append(g.a, try g.spec(7, 0, try g.print("\"\\u(3){s}\"", .{g.moduleKey()}), "\"\"", 0, 0));
                 } else {
                     try out.append(g.a, try g.spec(7, 1, "\"/\"", "\"\"", 0, 0));
                     try out.append(g.a, try g.spec(7, 0, "\"\\u(2)/\"", "\"\"", 0, 0));
@@ -20284,7 +20289,7 @@ fn compileFile(a: Allocator, src0: []const u8, given: Options, diag: *Diag) E!Ou
     try g.nearNames();
     var root = lowered[0];
     if (opts.static_html) |out_of| {
-        out_of.begin(opts.module);
+        out_of.begin(g.moduleKey());
         // A part does not know how deep in the page it is, and a page has a limit (View.render_at).
         if (g.rec_parts.items.len == 0) {
             try g.partsOut(&root, .any, false);
