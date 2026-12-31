@@ -1,0 +1,5 @@
+<script lang="roc">
+import /lib/ui/Badge
+</script>
+
+<h1><Badge label={"post ${params.id.to_str()}"} /></h1>

@@ -1,0 +1,7 @@
+<script lang="roc" component>
+import /lib/functions/Fmt
+
+Props : { label : Str }
+</script>
+
+<b>{Fmt.quote(label)}</b>
