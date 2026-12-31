@@ -1,8 +1,8 @@
 //! `boink bundle [dir]` of a Roc package with templates: the archive that its release URL names.
 //!
 //! `boink check` of the package first, which also compiles each template. Then `roc bundle` of
-//! the files of the package's root, in a copy under `.boink/`: the author's files, and beside
-//! each `X.boink` the compiled `X.roc`. `roc bundle` wants a file for each exposed module and
+//! the files of the package's root and those that they import below it, in a copy under `.boink/`:
+//! the author's files, and beside each `X.boink` the compiled `X.roc`. `roc bundle` wants a file for each exposed module and
 //! type checks what it packs; boink compiles the templates again for the app's target
 //! (main.zig `stageAt`), so the `.roc` of the archive is never used by an app.
 //!
@@ -11,6 +11,7 @@
 const std = @import("std");
 const Io = std.Io;
 const app_pathm = @import("app_path.zig");
+const importsm = @import("imports.zig");
 const runnerm = @import("runner.zig");
 
 const archive_suffix = ".tar.zst";
@@ -170,6 +171,19 @@ fn copySources(a: std.mem.Allocator, io: Io, dir: []const u8, check_copy: []cons
     defer compiled.close(io);
     for (templates.items) |template| {
         const module = try std.mem.concat(a, u8, &.{ std.fs.path.stem(template), ".roc" });
+        try compiled.copyFile(module, to, module, io, .{});
+        try names.put(a, module, {});
+    }
+    // The files below the root that the package imports, and its JS and CSS there.
+    const record = compiled.readFileAlloc(io, importsm.record_name, a, .limited(16 << 20)) catch "";
+    const recorded = try importsm.recordedFiles(a, record);
+    for (try std.mem.concat(a, []const u8, &.{ recorded, try importsm.assetsOf(a, io, dir) })) |file| {
+        const parent = std.fs.path.dirname(file) orelse continue;
+        try to.createDirPath(io, parent);
+        try src.copyFile(file, to, file, io, .{});
+        try names.put(a, file, {});
+        if (!std.mem.endsWith(u8, file, ".boink")) continue;
+        const module = try std.mem.concat(a, u8, &.{ file[0 .. file.len - ".boink".len], ".roc" });
         try compiled.copyFile(module, to, module, io, .{});
         try names.put(a, module, {});
     }
