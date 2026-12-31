@@ -322,7 +322,7 @@ Kit(w, a, ev, c) := {
 	## the same function. `material` gives the number of an entry of `materials`, of 1 to 64. The turns make the
 	## tiles, four in each and the coarse ones first, so there is no service in `App`. `Kit.workers` is for a world
 	## with no border, or for a function that takes milliseconds for a tile. `ground` is for another kind of
-	## ground than `Kit.ground`, such as `Kit.painted_ground(map.picture({ look }))` for a map of `areas`.
+	## ground than `Kit.ground`, such as `Kit.painted_ground(map.picture({ look: look }))` for a map of `areas`.
 	made_land : { width : F32, depth : F32, height : (F32, F32 -> F32), material : (F32, F32 -> U8), materials : List(Terrain.Material), ground ?: (Terrain.Config -> Kit.GroundPart(Kit(w, a, ev, c))) } -> Kit.CellStream(w, Kit(w, a, ev, c))
 	made_land = |fixed| {
 		{ width, depth, height, material, materials, .. } = fixed
