@@ -62,7 +62,8 @@ Project :: [].{
 	##
 	## With `Typed` the kind of the game must have a codec, and only a program that knows its type can
 	## read it. With `Text` each kind is the text of its value, so any program can read the rows as
-	## `List(Level.Row(Str))`.
+	## `List(Level.Row(Str))`. `MapText` does the same for a map of `areas`, as `Areas.Rows(Str)`: a field that `map_text`
+	## does not write makes all rows unreadable.
 	eval_text : { module : Str, name : Str, kinds : [Typed, Text, Map(Str), MapText(Str)] }, List(Dependency) -> Str
 	eval_text = |level, list| {
 		rows =
@@ -89,7 +90,7 @@ Project :: [].{
 		\\}
 		\\
 		\\map_text = |m| {
-		\\	area = |a| { name: a.name, line: a.line, owner: a.owner, form: a.form, kind: Str.inspect(a.kind), round: a.round, soft: a.soft }
+		\\	area = |a| { name: a.name, line: a.line, owner: a.owner, form: a.form, kind: Str.inspect(a.kind), round: a.round, soft: a.soft, does: a.does }
 		\\	{ side: m.side, below: Str.inspect(m.below), areas: m.areas.map(area) }
 		\\}
 		\\
