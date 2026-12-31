@@ -98,29 +98,35 @@ struct PaletteScope: ViewModifier {
 /// `fill` and `radius`, with the element's own `palette`.
 struct Filled: ViewModifier {
     let node: NodeModel
+    private static let controls: Set = ["button", "checkbox", "switch", "slider", "picker", "text-field"]
 
     func body(content: Content) -> some View {
-        if node.attrs["fill"] != nil { content.modifier(Ground(node: node)).modifier(PaletteScope(node: node)) } else { content }
+        if node.attrs["fill"] != nil { content.modifier(Ground(node: node)).modifier(PaletteScope(node: node)) } else if Self.controls.contains(node.tag) { content.modifier(Held()) } else { content }
     }
 }
 
-/// A finger on the ground of an element over a picture stays there. A color or a `contentShape` with no gesture lets it through to a
-/// UIView under it, as the surface of a game.
+/// A finger on a control or on the ground of an element over a picture stays there. The hit test of UIKit does not see a color, a
+/// `contentShape` or a button of SwiftUI, and finds the UIView under it, as the surface of a game.
 private struct Plate: UIViewRepresentable {
     func makeUIView(context: Context) -> UIView { UIView() }
     func updateUIView(_ view: UIView, context: Context) {}
 }
 
+private struct Held: ViewModifier {
+    @Environment(\.boinkOver) private var over
+
+    func body(content: Content) -> some View { content.background { if over { Plate() } } }
+}
+
 private struct Ground: ViewModifier {
     let node: NodeModel
-    @Environment(\.boinkOver) private var over
     @Environment(\.boinkPalette) private var palette
     @Environment(\.colorScheme) private var scheme
 
     func body(content: Content) -> some View {
         if let color = Style.ink(node.prop("fill"), palette, dark: scheme == .dark) {
             content.background(color, in: RoundedRectangle(cornerRadius: CGFloat(node.number("radius") ?? 0)))
-                .background { if over { Plate() } }
+                .modifier(Held())
         } else {
             content
         }
