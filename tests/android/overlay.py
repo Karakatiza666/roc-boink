@@ -16,6 +16,9 @@ class Run:
         root = self.d.ui()
         self.box = {n.get("text"): self.d.box(n) for n in root.iter("node") if n.get("text")}
         self.window = self.d.box(root.find("node"))
+        missing = {"Tap", "Show", "free", "Upper", "Lower", "Jump"} - self.box.keys()
+        if missing:
+            raise Fail(f"{sorted(missing)}: not on the screen, or under another control")
         note = getattr(self, "t_" + name)()
         self.d.no_crash(pid)
         return note
