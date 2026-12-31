@@ -166,6 +166,11 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate, RowCells {
 
     // MARK: The window
 
+    /// The part of the table that the list itself shows. Not the table's `visibleRect`: that is
+    /// empty while the page has the list outside the window, where a scroll of the list must
+    /// still mount the rows of its new place.
+    private var shownRect: NSRect { contentView.documentVisibleRect }
+
     /// The node table row `i` shows, or nil for a placeholder.
     func node(at i: Int) -> Node? {
         guard windowed else { return i >= 0 && i < rows.count ? rows[i] : nil }
@@ -259,7 +264,7 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate, RowCells {
     @discardableResult
     func report() -> Bool {
         guard windowed, let owner, total > 0, !halted else { return false }
-        let visible = table.rows(in: table.visibleRect)
+        let visible = table.rows(in: shownRect)
         guard visible.length > 0 else { return false }
         return reportLazy(owner, visible)
     }
@@ -272,7 +277,7 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate, RowCells {
         let first = visible.location
         let end = visible.location + visible.length
         anchorPlace = first
-        anchorOffset = Double(table.rect(ofRow: first).minY - table.visibleRect.minY)
+        anchorOffset = Double(table.rect(ofRow: first).minY - shownRect.minY)
         var moved = false
         let start = max(first - lz.overscan, 0)
         let stop = min(end + lz.overscan, lz.len)
@@ -301,7 +306,7 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate, RowCells {
     }
 
     /// The rows in sight, and the rows that have a view (the test build's counts).
-    var inSight: Int { table.rows(in: table.visibleRect).length }
+    var inSight: Int { table.rows(in: shownRect).length }
     var viewCount: Int {
         (0..<table.numberOfRows).filter { i in
             table.view(atColumn: 0, row: i, makeIfNecessary: false).map { $0.identifier != ListBox.placeholderID } ?? false
@@ -586,7 +591,7 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate, RowCells {
     /// Redraw the rows the table holds views for (those in sight and the few it prepared
     /// around them) whose view is not the one the row's node has.
     private func redrawStale() {
-        let visible = table.rows(in: table.visibleRect)
+        let visible = table.rows(in: shownRect)
         let from = max(visible.location - visible.length - 4, 0)
         let to = min(visible.location + 2 * visible.length + 4, shownTotal)
         let place = columnPlace(table.tableColumns.first)
@@ -764,7 +769,9 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate, RowCells {
     private func keepAnchor(_ owner: Node) {
         guard let lz = owner.lazyEach, lz.shift != 0 else { return }
         owner.lazyEach?.shift = 0
-        guard let was = anchorPlace else { return }
+        // At the top nothing is anchored (as CSS scroll anchoring and the Blitz host): a row that
+        // comes first, as after a sort, shows.
+        guard let was = anchorPlace, was > 0 || anchorOffset < 0 else { return }
         let place = was + lz.shift
         guard place >= 0, place < shownTotal else { return }
         scrollOffset(to: table.rect(ofRow: place).minY - CGFloat(anchorOffset))

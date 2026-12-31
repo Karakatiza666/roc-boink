@@ -678,7 +678,7 @@ export fn boink_engine_file_add(path_ptr: ?[*]const u8, path_len: usize, name_pt
     const path = bytes(path_ptr, path_len);
     const name = bytes(name_ptr, name_len);
     const mime = bytes(mime_ptr, mime_len);
-    if (std.mem.eql(u8, mime, Store.FOLDER_MIME)) return store.addFolder(path, name);
+    if (std.mem.eql(u8, mime, Store.FOLDER_MIME)) return svc_folders.addPickedFolder(path, name);
     return store.addPath(path, name, mime, size);
 }
 

@@ -1,5 +1,11 @@
 ## Unreleased
 
+### macOS: lazy lists and picked folders
+
+- A lazy `list` that the page has outside the window mounts the rows of its new place after a scroll.
+- A lazy `list` at its top stays at the top after a write, as after a sort. Before, it kept the first row in view and scrolled with it.
+- A folder of a `file-button` or a drop with a path through a symbolic link, such as `/tmp`, now works. Before, the calls in it answered `Denied`.
+
 ### macOS: microphone and camera of an app without grants
 
 - `boink bundle` now gives an app without `grants` that uses `Media` the Camera and Microphone entitlement of each usage text of `MacBundle`. With `--sign` and without a sandbox, the hardened runtime blocked the device before. With `sandbox`, a missing entitlement is now an error. [Bundle](/docs/macos/bundle#entitlements-of-the-hardened-runtime)

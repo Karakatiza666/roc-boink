@@ -3,7 +3,7 @@ ok 1 stub-http "page0" "/people/0" 200 "Person"
 ok 2 click role button "People"
 ok 3 expect-visible text "Loading page 0"
 ok 4 expect-rows role table "People" 1000000
-ok 5 expect-count text "Loading" 50
+ok 5 expect-visible text "Loading" @0
 ok 6 expect-pending-effects 1
 ok 7 run-effect 1
 ok 8 expect-visible text "Page 0"
@@ -12,7 +12,7 @@ ok 10 stub-http "page5000" "/people/5000" 200 "Person"
 ok 11 scroll css "#people" 500010 10
 ok 12 expect-visible text "Loading page 5000"
 ok 13 expect-absent text "Person 3"
-ok 14 expect-count text "Loading" 10
+ok 14 expect-visible text "Loading" @0
 ok 15 expect-pending-effects 1
 ok 16 run-effect 2
 ok 17 expect-visible text "Page 5000"
