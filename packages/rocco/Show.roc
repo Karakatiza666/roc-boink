@@ -1,4 +1,5 @@
 import anim.Anim
+import assets.Handle
 import assets.Library
 import assets.Look
 import draw.Draw
@@ -67,6 +68,17 @@ Show :: { stage : Stage, models : Models, speakers : Speakers, library : Library
 			Field({ width, height }) => d.hear_picture({ x: width / 2, y: height / 2, width })
 		}
 		{ stage: a2, models: b2, speakers: d2, library, art, cells, alpha: e, size: f, device: h, groups: i, extra }
+	}
+
+	## The light of a sky: a `.hdr` panorama of a pack, with `shine: Stage.sky_map` in the `Stage.Config`.
+	## Call it in each `show`. The light is black until the pack is loaded.
+	sky : Show, Handle.Data -> Show
+	sky = |{ stage: a, models: b, speakers: d, library, art, cells, alpha: e, size: f, device: h, groups: i, extra }, panorama| {
+		a2 = match library.data(panorama) {
+			Ok(map) => a.sky(map)
+			Err(NotReady) => a
+		}
+		{ stage: a2, models: b, speakers: d, library, art, cells, alpha: e, size: f, device: h, groups: i, extra }
 	}
 
 	light : Show, Stage.Light -> Show

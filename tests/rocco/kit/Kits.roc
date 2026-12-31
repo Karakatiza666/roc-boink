@@ -1,4 +1,5 @@
 import assets.Library
+import assets.Pack
 import core.Encoder
 import core.Frame
 import core.Lens
@@ -290,6 +291,26 @@ expect {
 	(_, heard) = seen.speakers.finish(Encoder.new({}))
 	(_, own) = speakers.hear_picture({ x: 320, y: 180, width: 640 }).finish(Encoder.new({}))
 	seen.stage.finish().commands() == drawn.commands() and heard.bytes() == own.bytes() and own.bytes().len() > 4
+}
+
+# `Show.sky` writes the bytes of a loaded panorama, and nothing before its pack is loaded.
+expect {
+	k = Fake.ready(Dots.spec, Dots.start(1))
+	{ models, cells, speakers, .. } = k.parts.get()
+	stage = Stage.new({ ..Stage.light_solid, shine: Stage.sky_map }).install({ ..Fake.parts, map: { texture: 40, numbers: 41 } }).turn()
+	entry = { name: "sky", ids: 7, needs: [], files: [{ variant: Any, path: "sky.pack", size: 174224 }], blocks: [], sheets: [], models: [], images: [], sounds: [], fonts: [], clips: [], data: [{ file: 0, at: 0, len: 174224, size: 174224, codec: Raw }] }
+	pack = { id: 1, ids: 7 }
+	panorama = List.repeat(7.U8, 174224)
+	library = match Library.new({ ..Library.defaults, packs: [pack] }).indexed(Pack.write_index({ packs: [entry] }) ?? []) {
+		Ok(l) => l.want({ owner: 0, pack, priority: 1 })
+		Err(_) => crash "the index of the pack"
+	}
+	loaded = match library.next() {
+		Ok(job) => library.begin(job).finish(job, Ok({ clips: [], data: job.keep.map(|_| panorama), textures: [] }))
+		Err(Nothing) => library
+	}
+	shown = |l| Show.make({ stage, models, speakers, library: l, art: k.art, cells, alpha: 0, size: { width: 640, height: 360, scale: 1 }, device: KeyboardMouse, groups: 0, extra: Extra.none }).sky({ id: 65536 }).parts().stage.finish().commands()
+	shown(library) == stage.finish().commands() and shown(loaded) == stage.sky(panorama).finish().commands() and shown(loaded) != shown(library)
 }
 
 # A pause stops the steps and not the picture.

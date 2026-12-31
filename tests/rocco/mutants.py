@@ -49,6 +49,7 @@ muts = [
     ("kit: the cues go out in each frame", K, "game: Game.sent(game)", "game"),
     ("kit: the part of an empty pack", K, "if (p.total == 0) 0", "if (p.total == 0) 1"),
     ("show: the picture is at the last step", H, "stage: Draw.batch(a, art.sprites(), Blend(depth), all, e)", "stage: Draw.batch(a, art.sprites(), Blend(depth), all, 1)"),
+    ("show: the map of the sky is not written", H, "Ok(map) => a.sky(map)", "Ok(_) => a"),
     ("show: the ear is in the corner of the field", H, "x: width / 2, y: height / 2", "x: 0, y: height / 2"),
     ("kit: the models are not drawn", K, "Ok(part) => (part.draw)(models, stage, handles)", "Ok(_) if handles.records > 0 => (models.skip(), stage)\n\t\tOk(part) => (part.draw)(models, stage, handles)"),
     ("kit: a 3D game without `models` starts", K, "if spec.picture.picture != Flat and !spec.?models.is_ok() {", "if spec.picture.picture != Flat and !spec.?models.is_ok() and spec.canvas == \"\" {"),
