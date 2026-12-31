@@ -279,6 +279,78 @@ test "changed files" {
     try testing.expect(!h.s.changed("e"));
 }
 
+test "two tasks get each changed file once, also when one of them is busy" {
+    const h = try Host.init(.{});
+    defer h.deinit();
+    const Task = struct {
+        h: *Host,
+        scope: u64,
+
+        fn ask(t: @This()) !u64 {
+            return t.h.s.submit(146, 0, "", "", t.scope);
+        }
+
+        fn expect(t: @This(), ticket: u64, paths: []const u8) !void {
+            const a = try t.h.wait(ticket);
+            defer a.deinit();
+            try testing.expectEqual(200, a.status);
+            try testing.expectEqualStrings(paths, a.text);
+        }
+
+        fn waiting(t: @This(), count: usize) !void {
+            for (0..5000) |_| {
+                t.h.s.lock.lock();
+                const there = t.h.s.waiting.items.len;
+                t.h.s.lock.unlock();
+                if (there == count) return;
+                sys.sleepMs(1);
+            }
+            return error.TestUnexpectedResult;
+        }
+    };
+    const packs: Task = .{ .h = h, .scope = 7 };
+    const levels: Task = .{ .h = h, .scope = 8 };
+
+    // Both wait.
+    const both = [2]u64{ try packs.ask(), try levels.ask() };
+    try packs.waiting(2);
+    try testing.expect(h.s.changed("a\nb"));
+    try packs.expect(both[0], "a\nb");
+    try levels.expect(both[1], "a\nb");
+
+    // One is busy with its last change. The other reads two changes in that time.
+    for ([_][]const u8{ "c", "d" }) |path| {
+        const ticket = try packs.ask();
+        try packs.waiting(1);
+        try testing.expect(h.s.changed(path));
+        try packs.expect(ticket, path);
+    }
+    try levels.expect(try levels.ask(), "c\nd");
+
+    // Neither has a path twice.
+    const again = [2]u64{ try packs.ask(), try levels.ask() };
+    try packs.waiting(2);
+    try testing.expect(h.s.changed("e"));
+    try packs.expect(again[0], "e");
+    try levels.expect(again[1], "e");
+
+    // A call that ends before the host takes its answer gives the paths to the next one.
+    const ended = try packs.ask();
+    try packs.waiting(1);
+    try testing.expect(h.s.changed("f"));
+    h.s.cancel(ended);
+    try testing.expectEqual(2, (try h.wait(ended)).status);
+    try packs.expect(try packs.ask(), "f");
+    try levels.expect(try levels.ask(), "f");
+
+    // A task that ends takes only its own paths with it.
+    try testing.expect(h.s.changed("g"));
+    h.s.endScope(7);
+    try levels.expect(try levels.ask(), "g");
+    h.s.endScope(8);
+    try testing.expect(!h.s.changed("h"));
+}
+
 test "sounds" {
     const h = try Host.init(.{});
     defer h.deinit();

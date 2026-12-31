@@ -141,9 +141,9 @@ pub const Service = struct {
     last_file: u64 = 0,
     paths: std.StringHashMapUnmanaged(*Shared) = .empty,
 
-    /// Kind 146: the changed paths that no task has read, the scopes that read them, the calls that wait.
-    news: std.ArrayList(u8) = .empty,
-    watchers: std.AutoHashMapUnmanaged(u64, void) = .empty,
+    /// Kind 146: the scopes that read changed paths, each with those that it has not read, one on each line,
+    /// and the calls that wait.
+    watchers: std.AutoHashMapUnmanaged(u64, std.ArrayList(u8)) = .empty,
     waiting: Queue = .empty,
 
     budget: Budget = .{},
@@ -192,7 +192,8 @@ pub const Service = struct {
         while (open_files.next()) |f| s.leave(f.*);
         s.files.deinit(gpa);
         s.paths.deinit(gpa);
-        s.news.deinit(gpa);
+        var news = s.watchers.valueIterator();
+        while (news.next()) |x| x.deinit(gpa);
         s.watchers.deinit(gpa);
         gpa.free(s.layout);
         gpa.destroy(s);
@@ -272,7 +273,7 @@ pub const Service = struct {
         };
         s.turn.broadcast();
         s.lock.unlock();
-        if (old) |a| s.discard(j.kind, a) else s.options.wake(s.options.ctx, ticket);
+        if (old) |a| s.discard(j, a) else s.options.wake(s.options.ctx, ticket);
     }
 
     /// Give a job its answer, and leave it.
@@ -283,7 +284,7 @@ pub const Service = struct {
         if (!canceled and std.mem.endsWith(u8, a.text, older_host)) s.tellOlder(j.num);
         const ticket = j.ticket;
         s.lock.unlock();
-        if (canceled) s.discard(j.kind, a) else s.options.wake(s.options.ctx, ticket);
+        if (canceled) s.discard(j, a) else s.options.wake(s.options.ctx, ticket);
         s.unuse(j);
     }
 
@@ -297,9 +298,15 @@ pub const Service = struct {
     }
 
     /// Nobody gets this answer.
-    fn discard(s: *Service, kind: u32, a: Answer) void {
-        if (a.status == 200 and kind == 143) s.close(a.num);
-        if (a.status == 200 and kind == 154) if (s.audio.load(.acquire)) |x| s.sound.free(x, @intCast(a.num));
+    fn discard(s: *Service, j: *Job, a: Answer) void {
+        if (a.status == 200 and j.kind == 143) s.close(a.num);
+        // The next call of the task gets the paths.
+        if (a.status == 200 and j.kind == 146) {
+            s.lock.lock();
+            defer s.lock.unlock();
+            if (s.watchers.getPtr(j.scope)) |news| addNews(news, a.text) catch {};
+        }
+        if (a.status == 200 and j.kind == 154) if (s.audio.load(.acquire)) |x| s.sound.free(x, @intCast(a.num));
         a.deinit();
     }
 
@@ -356,7 +363,10 @@ pub const Service = struct {
     pub fn endScope(s: *Service, scope: u64) void {
         s.lock.lock();
         defer s.lock.unlock();
-        _ = s.watchers.remove(scope);
+        if (s.watchers.fetchRemove(scope)) |x| {
+            var news = x.value;
+            news.deinit(gpa);
+        }
     }
 
     // ------------------------------------------------------------ the loaders
@@ -603,20 +613,37 @@ pub const Service = struct {
     // ------------------------------------------------------------ changed files
 
     fn awaitChanges(s: *Service, j: *Job) void {
-        const a: Answer = blk: {
-            s.lock.lock();
-            defer s.lock.unlock();
-            if (j.scope != 0) s.watchers.put(gpa, j.scope, {}) catch break :blk .{ .status = 8 };
-            if (s.news.items.len > 0) break :blk .{ .status = 200, .text = s.news.toOwnedSlice(gpa) catch break :blk .{ .status = 8 } };
-            if (j.answer != null) break :blk .{ .status = 2 };
-            s.waiting.append(gpa, j) catch break :blk .{ .status = 8 };
-            return;
+        s.lock.lock();
+        if (j.answer == null) s.askChanges(j) catch {
+            j.answer = .{ .status = 8 };
         };
-        s.finish(j, a);
+        const answered = j.answer != null;
+        s.lock.unlock();
+        if (answered) s.told(j);
+    }
+
+    /// The paths that the task has not read, or the call waits. With `lock` held.
+    fn askChanges(s: *Service, j: *Job) !void {
+        if (j.scope != 0) {
+            const news = (try s.watchers.getOrPutValue(gpa, j.scope, .empty)).value_ptr;
+            if (news.items.len > 0) {
+                j.answer = .{ .status = 200, .text = try news.toOwnedSlice(gpa) };
+                return;
+            }
+        }
+        try s.waiting.append(gpa, j);
+    }
+
+    /// A call has its answer. It gets it with `lock` held, so a call that ends at that moment cannot lose
+    /// the paths (`discard`).
+    fn told(s: *Service, j: *Job) void {
+        s.options.wake(s.options.ctx, j.ticket);
+        s.unuse(j);
     }
 
     /// `boink dev` has new files. `paths`: a path in assets/ on each line. True when a task of the app
-    /// takes them. A file that is open keeps its old bytes.
+    /// takes them. Each task gets each path once: a call that waits gets them here, and a task that is busy
+    /// at its next call. A file that is open keeps its old bytes.
     pub fn changed(s: *Service, paths: []const u8) bool {
         s.lock.lock();
         var it = std.mem.splitScalar(u8, paths, '\n');
@@ -629,21 +656,26 @@ pub const Service = struct {
         }
         var waiting = s.waiting;
         s.waiting = .empty;
-        if (waiting.items.len == 0) s.addNews(paths) catch {};
+        var readers = s.watchers.iterator();
+        next: while (readers.next()) |x| {
+            for (waiting.items) |j| if (j.scope == x.key_ptr.*) continue :next;
+            addNews(x.value_ptr, paths) catch {};
+        }
+        for (waiting.items) |j| j.answer = .{ .status = 200, .text = gpa.dupe(u8, paths) catch &.{} };
         s.lock.unlock();
         defer waiting.deinit(gpa);
-        for (waiting.items) |j| s.finish(j, .{ .status = 200, .text = gpa.dupe(u8, paths) catch &.{} });
+        for (waiting.items) |j| s.told(j);
         return true;
     }
 
     /// Each path is there once. With `lock` held.
-    fn addNews(s: *Service, paths: []const u8) !void {
+    fn addNews(news: *std.ArrayList(u8), paths: []const u8) !void {
         var it = std.mem.splitScalar(u8, paths, '\n');
         next: while (it.next()) |path| {
-            var old = std.mem.splitScalar(u8, s.news.items, '\n');
+            var old = std.mem.splitScalar(u8, news.items, '\n');
             while (old.next()) |x| if (std.mem.eql(u8, x, path)) continue :next;
-            if (s.news.items.len > 0) try s.news.append(gpa, '\n');
-            try s.news.appendSlice(gpa, path);
+            if (news.items.len > 0) try news.append(gpa, '\n');
+            try news.appendSlice(gpa, path);
         }
     }
 
