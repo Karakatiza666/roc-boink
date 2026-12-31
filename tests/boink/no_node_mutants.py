@@ -7,7 +7,9 @@ import os, shutil, subprocess, sys
 
 SRC = "zig/boink/src"
 SPAWN = '_ = std.process.run(a, io, .{ .argv = &.{ %s, "-v" } }) catch {};'
-SELF = "const self = try std.process.executablePathAlloc(io, a);"
+# The line of a session of one app (a project has the same `self` line).
+SELF = ('const next = try std.fs.path.join(a, &.{ out_abs, if (host == .web) "next.wasm" else if (host.remote()) "next.a" else "next" });\n'
+        "    const self = try std.process.executablePathAlloc(io, a);")
 STRIP = "if (!repo) return text;"
 # (name, file, old, new, the check that must fail). The runtime mutants hide the name from the static one.
 muts = [

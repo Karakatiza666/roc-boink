@@ -6,7 +6,7 @@ import os, shutil, subprocess, sys
 
 muts = [
     ("name: the default is main.roc", 'pub const name = "app.roc";', 'pub const name = "main.roc";'),
-    ("given: the argument is not read", 'if (given) |path| return', 'if (false) if (given) |path| return'),
+    ("given: the argument is not read", 'if (given) |path| return .{', 'if (false) if (given) |path| return .{'),
     ("kind: a directory is an app file", " and st.?.kind == .file", ""),
     ("run: the app goes after --", 'std.mem.eql(u8, x, "--")', 'std.mem.eql(u8, x, "++")'),
 ]
@@ -18,7 +18,8 @@ def main():
         src = h.read()
     d = os.path.abspath(".tmp/mut/app_path")
     shutil.rmtree(d, ignore_errors=True)
-    os.makedirs(d)
+    # The file imports others of src/, so the copy is of the whole directory.
+    shutil.copytree("zig/boink/src", d)
 
     def run(text):
         with open(os.path.join(d, "app_path.zig"), "w", encoding="utf-8") as h:
