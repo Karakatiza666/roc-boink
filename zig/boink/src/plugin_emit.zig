@@ -20,6 +20,7 @@
 
 const std = @import("std");
 const Io = std.Io;
+const FileHash = @import("file_hash.zig").FileHash;
 const diagm = @import("diag.zig");
 const foldersm = @import("folders.zig");
 const plugin_diagm = @import("plugin_diag.zig");
@@ -97,8 +98,8 @@ const Record = struct {
 
 const Batch = struct { name: []const u8, files: []const Source };
 
-fn wyhash(parts: []const []const u8) u64 {
-    var h = std.hash.Wyhash.init(0x504c454d);
+fn hashParts(parts: []const []const u8) u64 {
+    var h = FileHash.init(0x504c454d);
     for (parts) |part| {
         h.update(std.mem.asBytes(&part.len));
         h.update(part);
@@ -272,11 +273,11 @@ const Bake = struct {
             } else {
                 const bytes = try b.readSource(b.a, p) orelse return null;
                 defer b.a.free(bytes);
-                s.hash = std.hash.Wyhash.hash(0, bytes);
+                s.hash = FileHash.hash(0, bytes);
             }
             try out.append(b.a, s);
             // A file that was changed just now can change again with the same time.
-            if (now - s.mtime > 2 * std.time.ns_per_s) try trusted.append(b.a, s);
+            if (now - @max(s.mtime, s.ctime) > 2 * std.time.ns_per_s) try trusted.append(b.a, s);
         }
         try b.writeJson(record, trusted.items);
         return out.items;
@@ -311,7 +312,7 @@ const Bake = struct {
         var kept: std.StringHashMapUnmanaged(void) = .empty;
         for ([_][]const u8{ "sources", "join" }) |name| try kept.put(b.a, name, {});
         for (batches, facts) |batch, *fact| {
-            const name = try std.fmt.allocPrint(b.a, "{x:0>16}.batch", .{wyhash(&.{batch.name})});
+            const name = try std.fmt.allocPrint(b.a, "{x:0>16}.batch", .{hashParts(&.{batch.name})});
             try kept.put(b.a, name, {});
             const facts_of = b.step(p, .{ .batch = batch }, try b.path_(&.{ store, name })) catch |x| switch (x) {
                 // The runner has ended.
@@ -356,7 +357,7 @@ const Bake = struct {
                 },
                 .join => |facts| for (facts) |f| try parts.appendSlice(a, &.{ f.name, f.facts }),
             }
-            return wyhash(parts.items);
+            return hashParts(parts.items);
         }
 
         /// For the messages.
@@ -441,7 +442,7 @@ const Bake = struct {
         const files = try arena.alloc(@typeInfo(@FieldType(Record, "files")).pointer.child, got.reply.files.len);
         for (got.reply.files, got.blobs[0..files.len], files) |path, bytes, *f| {
             if (!try b.claimAsset(e, who, path)) return null;
-            f.* = .{ .path = path, .hash = std.hash.Wyhash.hash(0, bytes) };
+            f.* = .{ .path = path, .hash = FileHash.hash(0, bytes) };
             b.writeAsset(path, bytes, f.hash) catch |x| switch (x) {
                 error.OutOfMemory => return x,
                 else => {
@@ -524,7 +525,7 @@ const Bake = struct {
             try parts.append(arena, tool.sha256);
             try parts.appendSlice(arena, args);
             try parts.append(arena, input);
-            output.* = try std.fmt.allocPrint(arena, "{s}{c}{x:0>16}", .{ store, std.fs.path.sep, wyhash(parts.items) });
+            output.* = try std.fmt.allocPrint(arena, "{s}{c}{x:0>16}", .{ store, std.fs.path.sep, hashParts(parts.items) });
             if (Io.Dir.cwd().access(b.io, output.*, .{})) |_| continue else |_| {}
             if ((try started.getOrPut(arena, output.*)).found_existing) continue;
             // Another copy of the app may run the same op now.
@@ -998,7 +999,7 @@ test "sources: the hash of an old file is from the record while its times stay" 
     try std.testing.expectEqual(changed.hash, (try bake.sources(ArtPlugin.plugin.entry, app_dir)).?[0].hash);
     // The same size and another time: the file is read.
     try write(tmp.dir, "two", .{ .modify_timestamp = .{ .new = .{ .nanoseconds = 1_700_000_001 * std.time.ns_per_s } } });
-    try std.testing.expectEqual(std.hash.Wyhash.hash(0, "two"), (try bake.sources(ArtPlugin.plugin.entry, app_dir)).?[0].hash);
+    try std.testing.expectEqual(FileHash.hash(0, "two"), (try bake.sources(ArtPlugin.plugin.entry, app_dir)).?[0].hash);
 }
 
 test "isThere: only the asset with the bytes of the record" {

@@ -68,6 +68,8 @@ Games of [rocconstein](https://github.com/Karakatiza666/rocconstein) on Boink.
 - `rocl check` after a crash of the compiler runs `check --no-cache` again, and no longer reads `check` as the name of a shorthand.
 - `rocl check`, `eval` and `fmt` give an error with its reason when the compiler dies, prints nothing or stops after a part of its output. Before, a check could end with `0 errors`. A compiler that cannot run is an error of `check` too.
 - `boink check`, `build`, `test` and `dev`, the build of the plugins and the check on save of the language server fail when roc stops before its last line, also with exit code 0, and say so.
+- An edit of `Build.roc` or of a file of a plugin that kept its size could be lost, and `boink` ran the plugins as before the edit.
+- `boink dev` builds a file that got another text of the same size and its old time, as `cp -p` gives it.
 - `rocl`: the compile time and memory of a `.rocl` file grow with the number of its named items, and no longer with its square. `boink check` of 2,000 named things takes 1.3 s and 390 MB in place of 7.0 s and 2.5 GB, and 8,000 take 3.7 s and 850 MB.
 - The check of a captured model could tell of a capture that was not there, when a number in the model had the value of an address, as the nanoseconds of a frame loop can.
 - `boink dev`: a file that was saved while a build ran was not built until the next change. It is now built after that build.

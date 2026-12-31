@@ -1580,6 +1580,8 @@ fn stampFile(io: Io, dir: Io.Dir, name: []const u8) u64 {
     h.update(name);
     h.update(std.mem.asBytes(&st.size));
     h.update(std.mem.asBytes(&st.mtime.nanoseconds));
+    // `cp -p` keeps the old time of the text.
+    h.update(std.mem.asBytes(&st.ctime.nanoseconds));
     return h.final();
 }
 
@@ -1656,6 +1658,11 @@ fn sourceText(a: std.mem.Allocator, io: Io, dir: Io.Dir, claims: []const []const
     return out.items;
 }
 
+/// When a file was saved, also when a copy kept its old time.
+pub fn savedAt(st: Io.File.Stat) i96 {
+    return @max(st.mtime.nanoseconds, st.ctime.nanoseconds);
+}
+
 /// Whether a template or a source of a plugin was saved at `time` or later.
 fn savedSince(io: Io, dir_path: []const u8, w: *const Watch, time: i96) !bool {
     var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
@@ -1670,7 +1677,7 @@ fn savedSince(io: Io, dir_path: []const u8, w: *const Watch, time: i96) !bool {
         var walk = try sub.walk(a);
         while (try walk.next(io)) |e| if (e.kind != .directory) try names.append(a, try std.fs.path.join(a, &.{ s, e.path }));
     }
-    for (names.items) |n| if ((dir.statFile(io, n, .{}) catch continue).mtime.nanoseconds >= time) return true;
+    for (names.items) |n| if (savedAt(dir.statFile(io, n, .{}) catch continue) >= time) return true;
     return false;
 }
 
@@ -1944,6 +1951,25 @@ test "stamp: a file that is written before its rename is no change" {
         try tmp.dir.writeFile(io, .{ .sub_path = f, .data = "x" });
         try std.testing.expectEqual(s0, stamp(io, app_dir, &.{}));
     }
+}
+
+test "stamp: another text of the same size with the old time of the file" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "app.roc", .data = "x = 1.5" });
+    var buf: [128]u8 = undefined;
+    const app_dir = try std.fmt.bufPrint(&buf, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const old = try tmp.dir.statFile(io, "app.roc", .{});
+    const s0 = stamp(io, app_dir, &.{});
+    // The clock of the file system has steps of some milliseconds.
+    try io.sleep(.fromMilliseconds(20), .awake);
+    try tmp.dir.writeFile(io, .{ .sub_path = "app.roc", .data = "x = 1.7" });
+    try tmp.dir.setTimestamps(io, "app.roc", .{ .modify_timestamp = .{ .new = old.mtime } });
+    const new = try tmp.dir.statFile(io, "app.roc", .{});
+    try std.testing.expectEqual(old.mtime, new.mtime);
+    try std.testing.expect(!std.meta.eql(s0, stamp(io, app_dir, &.{})));
+    try std.testing.expect(savedAt(new) > savedAt(old));
 }
 
 test "rootModule finds the module of the app's ops" {

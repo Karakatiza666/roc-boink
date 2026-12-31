@@ -6,6 +6,7 @@
 const std = @import("std");
 const sortm = @import("sort.zig");
 const Io = std.Io;
+const FileHash = @import("file_hash.zig").FileHash;
 const Allocator = std.mem.Allocator;
 const runnerm = @import("runner.zig");
 const statichtml = @import("statichtml.zig");
@@ -15,7 +16,7 @@ const statichtml = @import("statichtml.zig");
 /// import, and the hosts of the platforms.
 pub fn key(a: Allocator, io: Io, path_env: []const u8, roc: []const u8, args: []const []const u8, dir: []const u8, app: []const u8) !u64 {
     const cwd = Io.Dir.cwd();
-    var h = std.hash.Wyhash.init(0x4539);
+    var h = FileHash.init(0x4539);
     for (args) |x| text(&h, x);
     text(&h, try program(a, io, path_env, roc));
     const src = try cwd.readFileAlloc(io, try std.fs.path.join(a, &.{ dir, app }), a, .limited(64 << 20));
@@ -44,7 +45,7 @@ pub fn key(a: Allocator, io: Io, path_env: []const u8, roc: []const u8, args: []
         if ((try seen.getOrPut(a, path)).found_existing) continue;
         text(&h, path);
         const data = cwd.readFileAlloc(io, path, a, .limited(1 << 30)) catch "";
-        if (std.mem.startsWith(u8, path, copy) and std.mem.endsWith(u8, path, ".roc")) number(&h, statichtml.codeHash(data)) else number(&h, std.hash.Wyhash.hash(0, data));
+        if (std.mem.startsWith(u8, path, copy) and std.mem.endsWith(u8, path, ".roc")) number(&h, statichtml.codeHash(data)) else number(&h, FileHash.hash(0, data));
         // The host of a platform: `targets/` beside its module.
         const at = std.fs.path.dirname(path) orelse ".";
         const targets = try std.fs.path.join(a, &.{ at, "targets" });
@@ -53,24 +54,24 @@ pub fn key(a: Allocator, io: Io, path_env: []const u8, roc: []const u8, args: []
     return h.final();
 }
 
-fn number(h: *std.hash.Wyhash, n: u64) void {
+fn number(h: *FileHash, n: u64) void {
     h.update(std.mem.asBytes(&n));
 }
 
-fn text(h: *std.hash.Wyhash, s: []const u8) void {
+fn text(h: *FileHash, s: []const u8) void {
     number(h, s.len);
     h.update(s);
 }
 
 /// The names, sizes and times of the files below `dir`; their order does not count.
-fn tree(a: Allocator, io: Io, h: *std.hash.Wyhash, dir: []const u8, depth: u8) !void {
+fn tree(a: Allocator, io: Io, h: *FileHash, dir: []const u8, depth: u8) !void {
     if (depth > 8) return;
     var d = Io.Dir.cwd().openDir(io, dir, .{ .iterate = true }) catch return;
     defer d.close(io);
     var sum: u64 = 0;
     var it = d.iterate();
     while (try it.next(io)) |e| {
-        var one = std.hash.Wyhash.init(depth);
+        var one = FileHash.init(depth);
         const path = try std.fs.path.join(a, &.{ dir, e.name });
         if (e.kind == .directory) try tree(a, io, &one, path, depth + 1) else text(&one, try stamp(a, io, path));
         sum +%= one.final();
@@ -80,7 +81,7 @@ fn tree(a: Allocator, io: Io, h: *std.hash.Wyhash, dir: []const u8, depth: u8) !
 
 fn stamp(a: Allocator, io: Io, path: []const u8) ![]const u8 {
     const st = Io.Dir.cwd().statFile(io, path, .{}) catch return "";
-    return std.fmt.allocPrint(a, "{s} {d} {d}", .{ path, st.size, st.mtime.nanoseconds });
+    return std.fmt.allocPrint(a, "{s} {d} {d} {d}", .{ path, st.size, st.mtime.nanoseconds, st.ctime.nanoseconds });
 }
 
 /// The stamp of the program `name`, found as a shell does.

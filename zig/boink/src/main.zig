@@ -34,6 +34,7 @@ const build_info = @import("build_info");
 const app_pathm = @import("app_path.zig");
 const roc_targetm = @import("roc_target.zig");
 const Io = std.Io;
+const FileHash = @import("file_hash.zig").FileHash;
 const gen = @import("gen.zig");
 const near = @import("near.zig");
 const loadsm = @import("loads.zig");
@@ -687,7 +688,7 @@ fn emitClaimed(ctx: *Ctx, app: []const u8, file: []const u8, explain: @FieldType
 const modules_record = "plugins/modules";
 
 fn modulesHash(a: std.mem.Allocator, made: []const plugin_emitm.Made) ![]const u8 {
-    var h = std.hash.Wyhash.init(0);
+    var h = FileHash.init(0);
     for (made) |m| for ([_][]const u8{ m.name, if (m.value) |v| v.key else m.text }) |part| {
         h.update(std.mem.asBytes(&part.len));
         h.update(part);
@@ -811,7 +812,7 @@ fn emitLive(ctx: *Ctx, app: []const u8) !u8 {
     defer src_dir.close(ctx.io);
     var it = src_dir.iterate();
     while (try it.next(ctx.io)) |e| if (e.kind != .directory and std.mem.endsWith(u8, e.name, ".boink")) {
-        if ((try src_dir.statFile(ctx.io, e.name, .{})).mtime.nanoseconds > since.nanoseconds) return 3;
+        if (devm.savedAt(try src_dir.statFile(ctx.io, e.name, .{})) > since.nanoseconds) return 3;
     };
     // The modules of the app. A module with a value is not read: only the value goes to the app.
     // Another module that a plugin made reads a value only to check its own (live.zig).
@@ -3294,7 +3295,7 @@ fn noPlugins(ctx: *Ctx, app_dir: []const u8, claims_path: []const u8) !bool {
 /// The transform cache key (design 6): the plugin's name, version and code (`ident`), the
 /// schema, the file's name and bytes, and the bytes of each dependency of its last run.
 fn transformKey(e: pluginm.Entry, schema: []const u8, file: []const u8, text: []const u8, deps: []const pluginm.Dep) u64 {
-    var h = std.hash.Wyhash.init(0x504c3133);
+    var h = FileHash.init(0x504c3133);
     for ([_][]const u8{ e.name, e.version, e.ident, schema, file, text }) |part| {
         h.update(std.mem.asBytes(&part.len));
         h.update(part);
@@ -5598,6 +5599,7 @@ test {
     _ = sortm;
     _ = @import("macosgpu.zig");
     _ = @import("media.zig");
+    _ = @import("file_hash.zig");
     _ = @import("dvuigpu.zig");
     _ = @import("notices.zig");
     _ = @import("dvuidev.zig");
