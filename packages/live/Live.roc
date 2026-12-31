@@ -429,6 +429,7 @@ form_of = |kind, numbers| {
 		("outline", _) => Ok(Outline(points(numbers)))
 		("line", [width, .. as rest]) => Ok(Line(points(rest), width))
 		("circle", [x, z, radius]) => Ok(Circle(x, z, radius))
+		("hill", [x, z, radius, high]) => Ok(Hill(x, z, radius, high))
 		_ => Err("no form `${kind}`")
 	}
 }
@@ -816,6 +817,12 @@ expect {
 	height = |heights| shapes_of("7 circle 0 0 ${heights} 20 20 5".to_utf8()).map_ok(|list| field_map(10, 0).build().reshaped(list).map_ok(|b| b.heights().at(|_, _| 1, 20, 20)) ?? 99)
 	height("-") == Ok(1) and height("cut:2:3") == Ok(-1) and height("raise:2:3") == Ok(3) and height("level:4:3,raise:1:3").map_ok(|h| h > 4) == Ok(True)
 		and height("cut:2").is_err() and height("dig:2:3").is_err() and height("cut:x:3").is_err()
+}
+
+# A hill with other numbers.
+expect {
+	map = Areas.new({ side: 64, below: Soil.Grass }).add([Areas.hill({ x: 20, z: 20, radius: 5, height: 1 }).at_line(7)]).build()
+	shapes_of("7 hill 0 0 - 20 30 5 -3".to_utf8()).map_ok(|list| map.reshaped(list).map_ok(|b| b.heights().at(|_, _| 1, 20, 30)) ?? 99) == Ok(-2)
 }
 
 # `Live.land` calls `changed` with a box around the samples that differ and with the new heights there, those of the
