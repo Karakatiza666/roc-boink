@@ -34,6 +34,11 @@ The root is one element, usually a stack. Then the app has one window, which tak
 | Text and pictures | `text`, `image` (an SF Symbol), `asset-image` |
 | Controls | `button`, `link`, `text-field`, `text-area`, `search-field`, `combo-box`, `token-field`, `editable-text`, `checkbox`, `radio`, `switch`, `stepper`, `slider`, `dropdown`, `segmented`, `date-picker`, `time-picker`, `color-picker`, `meter`, `progress` |
 | Files | `file-button`, `drop-zone`, `drag-source` |
+| Windows | `window` ([Windows](/docs/macos/windows)), `split`, `panes`, `sidebar`, `inspector` ([Split views and panes](/docs/macos/panes)) |
+| Dialogs | `dialog`, `sheet`, `popover` ([Dialogs and sheets](/docs/macos/dialogs)) |
+| Menus | `menu-bar`, `menu`, `menu-item`, `context-menu`, `menu-button` ([Menu bar](/docs/macos/menus)) |
+| Toolbar | `toolbar`, `toolbar-button`, `toolbar-menu`, `toolbar-search`, `toolbar-space`, `toolbar-toggle` ([Toolbar](/docs/macos/toolbar)) |
+| App | `status-item`, `dock-tile` ([Menu bar apps](/docs/macos/menu-bar-apps)) |
 | Other | `shortcut`, `hover`, `surface` (drawing), `gpu-surface` |
 
 ## Surface sources
@@ -51,6 +56,29 @@ Translate(Source({ source: "audio.level", scale: 320, offset: 20 }), Value(80))
 ```
 
 Example: `examples/macos/visualizer`, mode Level.
+
+## Shaders on macOS
+
+A `surface` draws with Core Graphics. `shader-warp`, `shader-composite` and `shader-params` compile, but the surface does not run them. `onshader` reports `Fallback`, which `Mac.shader_status` reads.
+
+For custom pixel work, use `<gpu-surface name="...">`. It is the surface of `GpuDevice.surface!(name)`, which runs WGSL compute kernels on Metal and a frame loop (`core.Frame`). Put native controls over it with `overlay`. See [Workers and GPU](/docs/boink/gpu).
+
+## System services
+
+An app calls these from a task. Each page says what macOS does.
+
+| Service | Page |
+|---|---|
+| Open a URL, programs, environment, announce, print and PDF | [Open, environment and programs](/docs/boink/system) |
+| Clipboard | [Clipboard](/docs/boink/clipboard) |
+| Folders, remembered files, paste, files from Finder, drag out | [Folders and files](/docs/boink/files) |
+| Notifications | [Notifications](/docs/boink/notifications) |
+| Microphone, camera, sounds | [Camera, microphone, playback](/docs/boink/media) |
+| Region formats | [Region formats](/docs/boink/region) |
+| SQLite | [SQLite](/docs/boink/sqlite) |
+| TCP and TLS | [TCP and TLS](/docs/boink/tcp) |
+| Background jobs and services | [pf.Worker](/docs/macos/workers), [Tasks](/docs/boink/tasks) |
+| Permissions of the app | [Grants](/docs/boink/grants) |
 
 ## Attributes
 
@@ -112,6 +140,10 @@ An `asset-image` shows a picture from the app's `assets/` folder (`asset`), or a
 
 ### Tint and fonts
 
+<!-- with
+Model : {}
+-->
+
 ```boink
 <button tint={Green}>Go</button>
 <text design={Rounded}>12:30</text>
@@ -138,6 +170,10 @@ AppKit has no color for a `switch`, a `stepper` or a `progress` bar, so they tak
 
 ### Scroll areas
 
+<!-- with
+Model : {}
+-->
+
 ```boink
 <scroll axis={Both} opening-width={480} opening-height={240}>
 	<image symbol="star.fill" />
@@ -151,6 +187,10 @@ AppKit has no color for a `switch`, a `stepper` or a `progress` bar, so they tak
 
 ### Passwords
 
+<!-- with
+Model : { password : Str, new_password : Str, show : Bool }
+-->
+
 ```boink
 <text-field secure autofill={Password} placeholder="Password" bind:value={password} />
 <text-field secure={!show} autofill={NewPassword} bind:value={new_password} />
@@ -160,6 +200,10 @@ AppKit has no color for a `switch`, a `stepper` or a `progress` bar, so they tak
 `secure` with no value makes a secure field. `secure={Bool}` hides or shows the text of one field. The text, the caret and the focus stay. The names are those of the [mobile](/docs/mobile/controls) `text-field`.
 
 ### Switch and stepper
+
+<!-- with
+Model : { wifi : Bool, copies : I64, level : I64 }
+-->
 
 ```boink
 <switch title="Wi-Fi" bind:checked={wifi} />
@@ -174,6 +218,11 @@ A `stepper` has no text of its own, so put a `text` beside it and give it an `ar
 
 ### Radio buttons and checkbox groups
 
+<!-- with
+Size : [Small, Large]
+Model : { size : Size, topics : List(Str) }
+-->
+
 ```boink
 <vstack aria-label="Size">
 	<radio value={Small} bind:group={size}>Small</radio>
@@ -187,6 +236,10 @@ Each radio has a `value`, and `bind:group` writes the picked one, so `size` can 
 
 ### Live text
 
+<!-- with
+Model : { status : Str, problem : Str }
+-->
+
 ```boink
 <text aria-live="polite">{status}</text>
 <text aria-live="assertive">{problem}</text>
@@ -195,6 +248,10 @@ Each radio has a `value`, and `bind:group` writes the picked one, so `size` can 
 VoiceOver says the new text of a `text` with `aria-live` when the text changes. `polite` waits for the speech in progress, `assertive` interrupts it, and `off` (or no attribute) says nothing. As on the web, the first text of a new element is not a change, and an empty text says nothing. To say a text that no view shows, use [`Os.announce!`](/docs/boink/system).
 
 ### Search field and combo box
+
+<!-- with
+Model : { query : Str, searches : U64, city : Str, cities : List(Str) }
+-->
 
 ```boink
 <search-field placeholder="Search" aria-label="Search" bind:value={query} onsubmit={|_| searches = searches + 1} />
@@ -205,6 +262,10 @@ A `search-field` has an icon and a clear button. Return sends its `submit`, not 
 
 ### Token field
 
+<!-- with
+Model : { tags : List(Str) }
+-->
+
 ```boink
 <token-field aria-label="Tags" placeholder="Tags" bind:value={tags} />
 ```
@@ -213,6 +274,12 @@ A `search-field` has an icon and a clear button. Return sends its `submit`, not 
 
 ### Caret and selection
 
+<!-- with
+import core.Input
+
+Model : { code : Str, sel : Input.TextSelection }
+-->
+
 ```boink
 <text-field bind:value={code} selection={sel} onselectionchange={|s| sel = s} />
 ```
@@ -220,6 +287,10 @@ A `search-field` has an icon and a clear button. Return sends its `submit`, not 
 `selection` is an `Input.TextSelection`: `{ start, end }` in Unicode scalars. A caret has equal ends. The host writes it after the value. `onselectionchange` gives the selection that the user makes. If the app does not save it, the field keeps what the user selected until the app writes another selection.
 
 ### Editable label
+
+<!-- with
+Model : { title : Str }
+-->
 
 ```boink
 <editable-text aria-label="Title" bind:value={title} />
@@ -230,6 +301,10 @@ It reads as a label. A click or Return opens a field. In a list row, a click on 
 If the element goes while it holds text that the app does not have (a token that is still typed, or a changed draft), macOS shows the text on a [recovery sheet](/docs/macos/events).
 
 ### Link, meter and spinner
+
+<!-- with
+Model : { more : U64, disk : F64, stars : F64 }
+-->
 
 ```boink
 <link href="/settings">Settings</link>
@@ -248,6 +323,10 @@ A `meter` takes the numbers of the web `meter` (`F64`). `optimum` decides which 
 
 ### Group box and disclosure
 
+<!-- with
+Model : { advanced : Bool }
+-->
+
 ```boink
 <group-box title="Network">
 	<vstack>...</vstack>
@@ -261,6 +340,10 @@ Each holds one element. A `group-box` draws a box with a title. A `disclosure` s
 
 ### Tabs
 
+<!-- with
+Model : { page : Str }
+-->
+
 ```boink
 <tabs bind:value={page}>
 	<tab title="General"><vstack>...</vstack></tab>
@@ -271,6 +354,10 @@ Each holds one element. A `group-box` draws a box with a title. A `disclosure` s
 `value` is the title of the selected tab, and `change` sends the title that the user picks. Each `tab` holds one element, and a `tab` is only a child of `tabs`. Every page stays mounted. For a page that costs much, put its content in `{#if page == "Advanced"}`.
 
 ### Date, time and color
+
+<!-- with
+Model : { day : Str, at : Str, color : Str }
+-->
 
 ```boink
 <date-picker bind:value={day} min="2026-01-01" look={Calendar} />
@@ -289,6 +376,10 @@ Each value is the text of the web `input` of the same kind, so the same model wo
 A picker sends `change` with the new value. A value that does not read changes nothing on the screen, and the host logs it once. A date is a calendar date, so the pickers do not use a time zone.
 
 ### Flow and grid
+
+<!-- with
+Model : { tags : List(Str) }
+-->
 
 ```boink
 <flow spacing={8} line-spacing={4}>
@@ -313,6 +404,10 @@ A `flow` puts its children in a line, from the leading edge. When the width ends
 A `flow` and a `grid` have no width of their own: they take the width of their stack. In a `box`, give the `box` a width.
 
 ### Form grid
+
+<!-- with
+Model : { name : Str, email : Str }
+-->
 
 ```boink
 <form-grid>

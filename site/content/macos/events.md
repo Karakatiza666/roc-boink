@@ -6,10 +6,19 @@ The attribute of a handler is `on` followed by the name of the event. [on events
 
 | Element | Events |
 |---|---|
-| `button` | `onclick` |
-| `text-field`, `text-area` | `oninput`, `onblur` |
-| `checkbox`, `dropdown`, `segmented` | `onchange` |
-| `slider` | `oninput` |
+| `button`, `link`, `toolbar-button`, `menu-item` | `onclick` |
+| `status-item` | `onclick`, when it has no menu |
+| `text-field`, `text-area` | `oninput`, `onblur`, `onselectionchange` ([Caret and selection](/docs/macos/templates#caret-and-selection)) |
+| `search-field` | `oninput`, `onsubmit`, `onblur` |
+| `combo-box` | `oninput`, `onchange` (a pick from the list), `onblur` |
+| `toolbar-search` | `oninput`, `onsubmit` |
+| `checkbox`, `radio`, `switch`, `dropdown`, `segmented`, `tabs`, `date-picker`, `time-picker`, `color-picker`, `token-field`, `editable-text` | `onchange` |
+| `slider`, `stepper` | `oninput` |
+| `meter` with `editable` | `onchange` |
+| `disclosure` | `ontoggle` |
+| `window` | `onclose`, `onactivate`, `onstate` ([Windows](/docs/macos/windows)) |
+| `dialog`, `sheet`, `popover` | `onclose` ([Dialogs and sheets](/docs/macos/dialogs)) |
+| `surface` | `onshader` |
 | `form` | `onsubmit`: Return, or a button with `submit` |
 | `row` | `onselect`, `onactivate`: a double click, or Return on the selected rows; in an `outline`, `ontoggle`: `True` to open the row, `False` to close it ([Outline](/docs/macos/lazy-lists#outline)) |
 | `list` | `onselectionchange`: the places of the selected rows ([Selection](/docs/macos/lazy-lists#selection)), `onsort`, `onreorder` ([Drag reorder](/docs/macos/lazy-lists#drag-reorder)) |
@@ -24,7 +33,7 @@ AppKit sends `click` from a button's action only. So `onclick` on a checkbox, a 
 
 ## Input methods
 
-An input method (for example Japanese or Chinese) composes text in a field before the person commits it. The text controls (`text-field`, `secure` fields, `search-field`, `combo-box`, `text-area`) follow the rule of all platforms ([recipes](/docs/boink/recipes), "Form fields"):
+An input method (for example Japanese or Chinese) composes text in a field before the person commits it. The text controls (`text-field`, `secure` fields, `search-field`, `combo-box`, `text-area`) follow the rule of all platforms ([recipes](https://github.com/Karakatiza666/roc-boink/blob/master/docs/RECIPES.md#form-fields)):
 
 | Case | What happens |
 |---|---|
@@ -121,8 +130,8 @@ init! = |_args, _ctx| { open: False, last: "" }
 
 ## System events
 
-`<boink:paste>` and `<boink:open>` give a paste that no text field takes, and the files opened from Finder ([files](/docs/boink/files)). `<boink:title>`, `<boink:every>`, `<boink:media>` (`prefers-color-scheme` only), `<boink:effect>` and `<boink:persist>` work on macOS. `<boink:window>` has one event, `reopen` ([hidden windows and reopen](/docs/macos/menu-bar-apps)). `<boink:leave>` holds the router, the close of the window and Quit ([windows](/docs/macos/windows#close-and-quit)). `<boink:frame>` does not work. `<boink:port>` compiles, but nothing sends to it.
+`<boink:paste>` and `<boink:open>` give a paste that no text field takes, and the files opened from Finder ([files](/docs/boink/files)). `<boink:title>`, `<boink:every>`, `<boink:effect>` and `<boink:persist>` work on macOS. `<boink:media>` takes [five features](/docs/boink/boink-media). `<boink:region>` gives the [region formats](/docs/boink/region), `<boink:notification>` the click on a [notification](/docs/boink/notifications), and `<boink:key>` [shortcuts](#boinkkey). `<boink:window>` has one event, `reopen` ([hidden windows and reopen](/docs/macos/menu-bar-apps)). `<boink:leave>` holds the router, the close of the window and Quit ([windows](/docs/macos/windows#close-and-quit)). `<boink:frame>` does not work. `<boink:port>` compiles, but nothing sends to it.
 
-The app has the [standard menu bar](/docs/macos/menus). A template cannot add menus.
+The app has the [standard menu bar](/docs/macos/menus), and `<menu-bar>` adds menus to it.
 
 To practice this in a small app, do the lesson [Keyboard shortcuts](/tutorial/macos/shortcuts).

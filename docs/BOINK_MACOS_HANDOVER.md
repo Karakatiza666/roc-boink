@@ -133,6 +133,22 @@ Budget practice: one push per real attempt, with only the jobs the step needs in
 | Metal (D12) | `SurfaceMetal.swift`, `SurfaceShaders.swift`, `AVTiming.swift` are not taken: a surface with shader sources reports `fallback` |
 | Cleanup queue, open items | Lazy each: no animation on scroll (user decision 2026-11-28): the engine must emit no animation record for rows a lazy each mounts or unmounts by scrolling (a shared-engine change, cleared with the engine owner, not built). The Linux `zig build macos-engine-test` nm-check step failed locally in an earlier run (log `.tmp/mac-eng.log`, 2026-11-28) while the CI `engine` job was green. At 88d574b it passes (23 of 23 tests) in a fresh worktree on three paths: `zig build macos-engine-test` with the warm cache, the same with a cold `--cache-dir`, and `scripts/ci.sh --only macos-engine`. Cause not found, not reproducible now; the old log lists 15 undefined symbols of a library older than M9, M13 and M18, so a stale library or an outdated `LIBSYSTEM` list is the likely cause. Proposals for the owners: check only the blocks a select write could change in the convention check (spec runs only), a node mirror as an array by handle with attributes by index (`tests/macos/bench.md`). Unsettled: `store_struct` and `store_tag` add no visibility edge in the Roc compiler's `arc_solve.zig`, so a value stored into a struct that later crosses to a worker might keep a non-atomic count |
 
+### 1.3c Design 0010: the macOS gaps (2026-12-31)
+
+Built on branch `mac-gaps`. The Linux test host and the specs check these parts. No Linux check compiles Swift, so only the macOS runner checks the Swift layer. The rows of 1.3 and 1.3b are older than this section.
+
+| Part | State | Docs |
+|---|---|---|
+| Controls: text fields, `switch`, `radio`, `stepper`, pickers, `tabs`, groups, `link`, `meter`, looks, fonts, layouts, `asset-image src` | built | `site/content/macos/templates.md` |
+| Lists: tables, selection, drag reorder, `outline`, `tiles`, paged lazy lists | built | `site/content/macos/lazy-lists.md` |
+| Shell: windows, close and quit guard, menus, toolbar, dialogs, sheets, popover, panes, status items, Dock tile, hidden windows | built | `windows.md`, `menus.md`, `toolbar.md`, `dialogs.md`, `panes.md`, `menu-bar-apps.md` in `site/content/macos/` |
+| Services: clipboard, files and folders, paste, open, drag out, notifications, print, region, announce, accessibility settings, media | built | `site/content/boink/` |
+| `core.Process`, `core.Sqlite`, `core.Tcp`, grants | built | `site/content/boink/system.md`, `sqlite.md`, `tcp.md`, `grants.md` |
+| `core.Worker` streams, file folds, heap for each job, finish on quit | built | `site/content/macos/workers.md` |
+| Bundle: `MacBundle`, sandbox, hardened runtime entitlements, notarize | built. CI cannot check real notarization | `site/content/macos/bundle.md` |
+| Surface shaders (Metal) | not built, by decision. `gpu-surface` covers custom pixel work | `site/content/macos/templates.md` |
+| Audio player session (`host/Audio*.swift`), ports | not built | `platforms/macos/UPSTREAM.md` |
+
 ### 1.4 What was never run on a real Mac by a person
 
 Every Swift file compiles and runs on the runner (`macos-15`, Xcode 26.3), and the step and spec modes drive the real AppKit applier there. What no check covers:

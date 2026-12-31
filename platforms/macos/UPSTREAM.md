@@ -68,7 +68,7 @@ Header line, the first line of each taken file (`#` in Roc):
 | `host/Templates.swift`, `host/Engine.swift`, `host/RocGlue.swift`, `host/roc_swift_abi.h`, `glue/SwiftGlue.roc`; the rest of `host/Host.swift`, `host/Model.swift` and `host/Runtime.swift` | the roc-signals wire, its node mirror and the Roc glue; the `boink_engine_*` C header, `Host.swift` and the applier (step M2, `Applier.swift`) replace them |
 | `platform/` other than the `*_word` encoders (`Engine.roc`, `Wire.roc`, `Worker.roc`, `Layout.roc`, `main.roc`, `Hosted.roc`, `Effects.roc`, `Files.roc`, `Audio.roc`) | roc-signals facades and the upstream platform; T12 writes `platforms/macos/main.roc` |
 | `platform/Ui.roc`: `shader_source` and the `Shader` type | step M19: a surface takes its stages as three attributes (`shader-warp`, `shader-composite`, `shader-params`), so a template passes each as it is |
-| `host/SurfaceMetal.swift`, `host/SurfaceShaders.swift`, `host/AVTiming.swift` | the Metal renderer and the shader stages (D12), and the frame pacing measures: not built; a surface draws with Core Graphics and reports `fallback` for shaders |
+| `host/SurfaceMetal.swift`, `host/SurfaceShaders.swift`, `host/AVTiming.swift` | the Metal renderer and the shader stages (D12), and the frame pacing measures: not built; a surface draws with Core Graphics and reports `fallback` for shaders. Design 0010 keeps these Metal parts out by decision: `gpu-surface` covers custom pixel work |
 | `host/Audio*.swift` | audio (D9): needs the ports (D8); not built |
 | `host/Effects.swift`, `host/Ports.swift`, `host/Runtime.swift` | effects: the timers, HTTP and tasks are the engine's (`tasks.zig`, `Http.swift` above); files and storage are `hostlib/store.zig` and `Files.swift` (above); ports are step M19 d |
 | `host/Workers.swift`, `platform/Worker.roc` | step M18: the pool, the threads and the stop and crash containment are the engine's (`platforms/macos/engine/workers.zig`, new), the Roc API is `platforms/macos/Worker.roc` (new, upstream's names where they fit); `host/Workers.swift` here is new (the main-thread wake only). The deviations are listed below |
@@ -92,6 +92,27 @@ Not taken from upstream, with no row above: the code is new, in the places where
 | `platforms/macos/host/Dev.swift` | D3 | dev mode (`boink dev`): the window's frame restored, the poll of the engine's dev mode, the save on SIGTERM (upstream's Reload and Command-R are dropped, decision O6) |
 | `platforms/macos/host/test/Steps.swift`, `Editing.swift`, `UndoProbe.swift`, `TabProbe.swift`, `Spec.swift` | M2 to M17 | the test build's step mode and spec mode (upstream's counterparts are `Script.swift` and `Spec.swift`, not taken) |
 | `platforms/macos/engine/` | T13, M0 to M18 | the Zig engine adapter and the Linux test host; `scene_eval.zig` has a header line (a port of `Drawing.swift`, row above) |
+| `platforms/macos/host/AnimTurn.swift` | M16 | where a new play starts when it takes over from a running one (no AppKit, tested on Linux) |
+| `platforms/macos/host/Choices.swift` | 0010 | `switch`, `radio`, `stepper` and the `step` of a `slider` |
+| `platforms/macos/host/Fields.swift` | 0010 | `secure` and `autofill` of `text-field`, and `search-field` and `combo-box` |
+| `platforms/macos/host/Groups.swift` | 0010 | `link`, `meter`, `progress spinner`, `group-box`, `disclosure`, `tabs` and `tab` |
+| `platforms/macos/host/Pickers.swift` | 0010 | `date-picker`, `time-picker` and `color-picker` |
+| `platforms/macos/host/Dialogs.swift` | 0010 | `dialog` (NSAlert) and `sheet` |
+| `platforms/macos/host/Popovers.swift` | 0010 | `popover` (NSPopover) |
+| `platforms/macos/host/Toolbar.swift` | 0010 | `toolbar` and its items (NSToolbar) |
+| `platforms/macos/host/Panes.swift` | 0010 | `split` and `panes` (NSSplitView, NSSplitViewController) |
+| `platforms/macos/host/DragSource.swift` | 0010 | `drag-source`: the drag of a file out of the app |
+| `platforms/macos/host/Paste.swift` | 0010 | `<boink:paste>` and `<boink:open>` |
+| `platforms/macos/host/Clipboard.swift` | 0010 | core `Clipboard` on the general pasteboard |
+| `platforms/macos/host/Media.swift` | 0010 | core `Media`: microphone, camera, recordings and sounds on AVFoundation |
+| `platforms/macos/host/Notify.swift` | 0010 | core `Notify` and the clicks of `<boink:notification>` |
+| `platforms/macos/host/Print.swift` | 0010 | core `Print`: the print panel and PDF |
+| `platforms/macos/host/Region.swift` | 0010 | core `Region` and `<boink:region>` |
+| `platforms/macos/host/Router.swift` | FM11, RT6 | the router of the host: back, forward, scroll position and focus |
+| `platforms/macos/host/Deeplink.swift` | RT13 | the URL schemes of deep links |
+| `platforms/macos/host/FrameLoop.swift` | GPU | the display link of the frame loop of core `Frame` |
+| `platforms/macos/host/GpuSurface.swift` | GPU15 | `gpu-surface`: the CAMetalLayer of core `GpuDevice.surface!` |
+| `platforms/macos/host/test/MenuSteps.swift`, `PaneSteps.swift`, `StatusSteps.swift`, `ToolbarSteps.swift`, `Window.swift`, `Accessibility.swift` | M2, 0010 | the steps and checks of the test build for menus, panes, status items, toolbars, windows and accessibility |
 | `platforms/macos/Worker.roc` | M18 | the worker API (upstream's `platform/Worker.roc`, not taken) |
 | `platforms/macos/engine/svc_sqlite.zig` | design 0010, MV-SV23 | SQLite (`Io` kinds 220 to 226) on `hostlib/sqlite` with the system `libsqlite3` (upstream has no SQLite) |
 | `packages/macos/MacAnim.roc` | M15 | the animation engine of the macOS schema (no upstream counterpart) |
@@ -124,9 +145,9 @@ counts of `expect-workers`.
 |---|---|---|
 | W1 | No heap per worker: what a stopped or crashed job allocated leaks (upstream frees the instance's whole heap). Only `pf.Worker`: the byte jobs and services of `core.Worker` (hostlib/jobs) each have a heap of their own since design 0010 step SV28 (`hostlib/jobs/heap.zig`), freed whole at a stop, a crash or the drop of the answer, with the limit `memory_mib` | the job shares the process heap with the page; its allocations cannot be told apart without a header on every allocation of the app |
 | W2 | The input and the answer are shared Roc values, not bytes through the `Wire` codec: no `TooDeep`, `NanKeys` | there is no codec on this platform, and sharing is safe with atomic counts |
-| W3 | No preparations (`Worker.preparation`, kind 8), no file jobs (`Files.build!`, `File.read!`), no `TooManyFiles`; the example has no file panel | a job is pure (W5): picked files (M13) are read by the page's tasks, not by a job |
+| W3 | No preparations (`Worker.preparation`, kind 8), no file jobs (`Files.build!`, `File.read!`), no `TooManyFiles`; the example has no file panel. Only `pf.Worker`: `core.Worker` gives a picked file to a service with `fold_file!` (step SV27) | a job is pure (W5): picked files (M13) are read by the page's tasks, not by a job |
 | W4 | A job that overflows its stack without an allocation ends the app (a canary in `roc_alloc` catches one that allocates). So does a release by the worker thread (the thunk of a lost or unstarted job, an answer nobody takes) that needs more than the job's 16 MiB fiber stack: the thread releases on that fiber, not on its own 512 KiB stack | the guard's signal handler knows only the main thread's fibers |
-| W5 | A job is pure: it calls no hosted function (upstream: files and builders in a job) | a worker thread must not reach the scheduler or Swift |
+| W5 | A `pf.Worker` job is pure: it calls no hosted function (upstream: files and builders in a job) | a worker thread must not reach the scheduler or Swift |
 | W6 | A spec checks a timeout with `advance` on the fake clock (upstream: real time in `await-work`) | runner checks do not depend on wall-clock timing. An answer enters the engine only at `await-work` in a test build, so a job is still running when the clock passes its deadline, in every run |
 | W7 | The specs check texts and counts, not upstream's laid-out `expect-dump` | decision O5 |
 | W8 | The API: `Worker.submit!`, `Worker.await!` and `Worker.ask!` in an `Io` task, with `{ name, timeout_ms, on_cancel }`; upstream's `Worker.task(...)` registrations and `task.ask(input)` at an `Engine.watch_latest` site. A site's supersede and dispose are the asking task's cancel (a `latest!` key, `ctx.cancel!`, its block going) | boink has tasks, not sites |
@@ -137,8 +158,8 @@ counts of `expect-workers`.
 
 | # | Deviation | Why |
 |---|---|---|
-| F1 | A picked file's reads, digests and saved copies run on the IO pool of the native hosts (`hostlib/io`, `engine/svc_io.zig`), not on a Swift queue (upstream: a concurrent background queue). A spec's file in memory is read at once | the engine owns the handles, and the pool is shared with DVUI. A whole read over 256 MiB is `TooLarge` (a range reads less); a digest reads the file in 64 KiB chunks, with no size bound (MC7) |
-| F2 | A handle is a number the engine gives (`boink_engine_file_add`) and lives until `Ctx.release_file!` or a fresh start (upstream: a `Box(U64)` that Roc's reference count frees) | the core design (`.tmp/design/core-storage-files.md`): the same handle on every platform |
+| F1 | A picked file's reads, digests and saved copies run on the IO pool of the native hosts (`hostlib/io`, `engine/svc_io.zig`), not on a Swift queue (upstream: a concurrent background queue). A spec's file in memory is read at once | the engine owns the handles, and the pool is shared with DVUI. A whole read over 256 MiB is `TooLarge` (a range reads less); a digest reads the file in 64 KiB chunks, with no size bound (MC7). The folder calls of core `Files` (step SV12, `engine/svc_folders.zig`) use the same pool |
+| F2 | A handle, of a file or of a folder, is a number the engine gives (`boink_engine_file_add`) and lives until `Ctx.release_file!` or a fresh start (upstream: a `Box(U64)` that Roc's reference count frees) | the core design (`.tmp/design/core-storage-files.md`): the same handle on every platform. `Files.remember!` keeps a security-scoped bookmark, which `Files.recall!` turns into a new handle (design 0010, `Folders.swift`) |
 | F3 | A save answers the task (`Saved(path)`, `Dismissed`, a failure) and the spec mode records it with no panel (`expect-saved`); upstream's save has no result | the core `save_file!` and `save_copy!` |
 
 ## Names the taken files use but do not define

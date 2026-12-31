@@ -211,7 +211,7 @@ Nav :: {}.{
 				("boink/grants", "Grants"),
 				("boink/notifications", "Notifications"),
 				("blitz/system", "Files and programs"),
-				("blitz/notifications", "Notifications"),
+				("blitz/notifications", "Desktop.notify!"),
 				("blitz/no-gpu", "No usable GPU"),
 				("dvui/system", "Files and programs"),
 				("macos/workers", "pf.Worker"),
@@ -603,6 +603,6 @@ Nav :: {}.{
 
 expect Nav.page("boink/each").of == ""
 expect Nav.page("web/ssr").of == "web"
-expect Nav.page("boink/boink-leave").of == "web blitz dvui mobile"
+expect Nav.page("boink/boink-window").of == "web blitz dvui macos"
 expect Nav.missing_on("boink/style").map(|p| p.slug) == ["dvui", "macos", "mobile"]
-expect Nav.beside("boink/boink-leave", "macos") == { before: [], after: [] }
+expect Nav.beside("boink/class", "macos") == { before: [], after: [] }
