@@ -250,25 +250,22 @@ fn checkImports(an: *Analyzer, open: []const near.Open, out: *std.ArrayList(Diag
     if (an.route) |h| for (h.tree.files) |f| try tree.made.put(a, f.module, {});
     const self: importsm.File = .{ .key = an.key, .kind = .boink, .path = an.req.path, .src = an.req.text, .route = if (an.route) |h| h.rel else null };
     const checked = try tree.check(self);
-    var problems: std.ArrayList(importsm.Problem) = .empty;
-    try problems.appendSlice(a, checked.problems);
+    for (checked.problems) |p| try out.append(a, fromProblem(an.req.text, p));
     // A cycle of tags alone has the message of the compile.
     const clean = for (out.items) |d| {
         if (d.severity == 1) break false;
-    } else problems.items.len == 0;
+    } else true;
     if (clean and checked.uses.len > 0) {
         const followed = try tree.follow(&.{self});
-        if (try tree.firstCycle(&followed)) |p| try problems.append(a, p);
+        if (try tree.firstCycle(&followed)) |p| try out.append(a, fromProblem(an.req.text, p));
     }
-    for (problems.items) |p| try out.append(a, .{
-        .range = rangeOf(an.req.text, p.at, wordEnd(an.req.text, p.at)),
-        .severity = 1,
-        .code = p.title,
-        .message = p.message,
-    });
     const uses = try a.alloc([]const u8, checked.uses.len);
     for (checked.uses, uses) |u, *path| path.* = try an.pathOf(u.key);
     return uses;
+}
+
+fn fromProblem(src: []const u8, p: importsm.Problem) Diagnostic {
+    return .{ .range = rangeOf(src, p.at, wordEnd(src, p.at)), .severity = 1, .code = p.title, .message = p.message };
 }
 
 fn withoutExt(path: []const u8) []const u8 {
@@ -587,6 +584,13 @@ const Analyzer = struct {
     fn fileOf(an: *Analyzer, key: []const u8, ext: []const u8) ?[]const u8 {
         const path = an.pathOf(std.mem.concat(an.a, u8, &.{ key, ext }) catch return null) catch return null;
         return if (an.read(path) != null) path else null;
+    }
+
+    /// Where the file of the module `key` is defined, when there is one.
+    fn start(an: *Analyzer, out: *std.ArrayList(Location), key: []const u8) Allocator.Error!void {
+        for (std.enums.values(importsm.Kind)) |kind| if (an.fileOf(key, kind.ext())) |path| {
+            return out.append(an.a, .{ .path = path, .range = rangeOf("", 0, 0) });
+        };
     }
 
     /// The key of the module that the template calls `name`, null for one of a package.
@@ -1800,14 +1804,10 @@ pub fn define(a: Allocator, io: Io, req: Request) Allocator.Error![]const Locati
     for (try importsm.scanTemplate(a, src)) |im| {
         const at = offsetIn(src, im.path) orelse continue;
         if (off < at or off > at + im.path.len) continue;
-        const key = switch (try importsm.targetOf(a, importsm.dirOf(an.key), im)) {
-            .key => |k| k,
-            else => return out.items,
-        };
-        for (std.enums.values(importsm.Kind)) |kind| if (an.fileOf(key, kind.ext())) |path| {
-            try out.append(a, .{ .path = path, .range = rangeOf("", 0, 0) });
-            break;
-        };
+        switch (try importsm.targetOf(a, importsm.dirOf(an.key), im)) {
+            .key => |key| try an.start(&out, key),
+            else => {},
+        }
         return out.items;
     }
     switch (contextAt(req.schema, src, off)) {
@@ -1815,10 +1815,7 @@ pub fn define(a: Allocator, io: Io, req: Request) Allocator.Error![]const Locati
             var s = off;
             while (s > 0 and (isWord(src[s - 1]) or src[s - 1] == '.')) s -= 1;
             const name = src[s..we];
-            if (name.len > 0 and std.ascii.isUpper(name[0])) if (an.module(name)) |m| try out.append(a, fileStart(m)) else {
-                const key = an.keyOf(name) orelse return out.items;
-                for (jsfilem.extensions) |ext| if (an.fileOf(key, ext)) |path| try out.append(a, .{ .path = path, .range = rangeOf("", 0, 0) });
-            };
+            if (name.len > 0 and std.ascii.isUpper(name[0])) if (an.keyOf(name)) |key| try an.start(&out, key);
         },
         .attr_name => |t| {
             if (t.tag.len == 0 or !std.ascii.isUpper(t.tag[0])) return out.items;
@@ -1967,8 +1964,7 @@ fn pathItems(an: *Analyzer, out: *std.ArrayList(Item), off: u32) Allocator.Error
         .key => |k| importsm.dirOf(k),
         else => return true,
     };
-    var seen: std.ArrayList([]const u8) = .empty;
-    for (try filesIn(an, dir)) |name| {
+    next: for (try filesIn(an, dir)) |name| {
         if (std.mem.endsWith(u8, name, "/")) {
             const sub = name[0 .. name.len - 1];
             if (importsm.mayHoldModules(sub)) try out.append(a, .{ .label = sub, .kind = K.folder, .detail = "directory" });
@@ -1979,9 +1975,9 @@ fn pathItems(an: *Analyzer, out: *std.ArrayList(Item), off: u32) Allocator.Error
         for (std.enums.values(importsm.Kind)) |kind| {
             if (!std.mem.eql(u8, ext, kind.ext()) or !std.ascii.isUpper(stem[0])) continue;
             if (std.mem.eql(u8, try importsm.inDir(a, dir, stem), an.key)) continue;
-            const known = seen.items.len;
-            try addName(a, &seen, stem);
-            if (seen.items.len > known) try out.append(a, .{ .label = stem, .kind = K.module, .detail = name });
+            // `X.boink` and `X.roc` are one module.
+            for (out.items) |i| if (std.mem.eql(u8, i.label, stem)) continue :next;
+            try out.append(a, .{ .label = stem, .kind = K.module, .detail = name });
         }
     }
     return true;
