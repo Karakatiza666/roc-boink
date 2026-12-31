@@ -31,9 +31,13 @@ const BIONIC = [_][]const u8{
     // GPU14: the wait of the GPU kinds (tasks.zig).
     "pthread_cond_broadcast", "pthread_cond_timedwait", "clock_gettime",
 };
-/// GPU14: the table of libboink_gpu.a, a weak reference (linked only into an app that calls core GpuDevice).
-/// The table of libboink_media.a is one too, for an app with files, sounds, saves or texts.
-const GPU_WEAK = [_][]const u8{ "boink_gpu_api", "boink_media_api" };
+/// libdl.so: work_hint.zig looks up the clock hint of Android 13. The app also runs on older versions, where a library
+/// with a reference to the names themselves (`APerformanceHint_*`) does not load. So they are not allowed here.
+const LIBDL = [_][]const u8{ "dlopen", "dlsym" };
+/// The tables of the libraries that only some apps link. Each is a weak reference, null in every other app:
+/// libboink_gpu.a for an app that calls core GpuDevice (GPU14), libboink_media.a for files, sounds, saves or texts,
+/// and libboink_times.a for an app built with FRAME_TIMES=1. All apps link the same archive, so it has all three names.
+const WEAK = [_][]const u8{ "boink_gpu_api", "boink_media_api", "boink_times_api" };
 /// The Roc runtime and the hosted functions (platforms/android/Host.roc).
 const ROC_DEFINED = [_][]const u8{
     "roc_alloc",      "roc_dealloc", "roc_realloc", "roc_dbg",       "roc_expect_failed", "roc_crashed", "roc_timer", "roc_cancel",
@@ -42,7 +46,8 @@ const ROC_DEFINED = [_][]const u8{
 };
 
 const Set = std.StringArrayHashMapUnmanaged(void);
-const Syms = struct { undef: Set = .empty, def: Set = .empty, hidden: Set = .empty, funcs: Set = .empty, objects: usize = 0 };
+/// `strong`: the undefined names that are not weak.
+const Syms = struct { undef: Set = .empty, strong: Set = .empty, def: Set = .empty, hidden: Set = .empty, funcs: Set = .empty, objects: usize = 0 };
 
 fn rd(comptime T: type, b: []const u8, off: usize) T {
     return std.mem.readInt(T, b[off..][0..@sizeOf(T)], .little);
@@ -77,6 +82,7 @@ fn readElf(gpa: std.mem.Allocator, o: []const u8, s: *Syms) !void {
             const visible = o[y + 5] & 3 == 0; // STV_DEFAULT
             if (rd(u16, o, y + 6) == 0) {
                 try s.undef.put(gpa, name, {});
+                if (bind == 1) try s.strong.put(gpa, name, {});
             } else if (visible) {
                 try s.def.put(gpa, name, {});
             } else try s.hidden.put(gpa, name, {});
@@ -152,10 +158,14 @@ test "android libboink_engine.a: the header's entries and the Roc symbols are de
     };
     for (s.undef.keys()) |n| {
         if (s.def.contains(n) or s.hidden.contains(n)) continue;
-        if (contains(&ROC_ENTRIES, n) or contains(&BIONIC, n) or contains(&GPU_WEAK, n) or callbacks.contains(n)) continue;
+        if (contains(&ROC_ENTRIES, n) or contains(&BIONIC, n) or contains(&LIBDL, n) or contains(&WEAK, n) or callbacks.contains(n)) continue;
         std.debug.print("undefined and not allowed: {s}\n", .{n});
         bad = true;
     }
+    for (WEAK) |n| if (s.strong.contains(n)) {
+        std.debug.print("not a weak reference, so an app without its library does not link: {s}\n", .{n});
+        bad = true;
+    };
     try tt.expect(!bad);
 }
 

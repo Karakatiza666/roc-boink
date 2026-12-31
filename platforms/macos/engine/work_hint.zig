@@ -45,7 +45,6 @@ const Library = struct {
 
 extern fn dlopen(name: [*:0]const u8, flags: c_int) ?*anyopaque;
 extern fn dlsym(library: *anyopaque, name: [*:0]const u8) ?*anyopaque;
-extern fn gettid() i32;
 const rtld_now = 2;
 
 pub const Hint = struct {
@@ -87,7 +86,7 @@ pub const Hint = struct {
         };
         h.library = library;
         h.target_ns = h.turns.target();
-        h.session = library.create(manager_of() orelse return, &.{ gettid(), gpu_thread }, 2, @intCast(h.target_ns));
+        h.session = library.create(manager_of() orelse return, &.{ std.os.linux.gettid(), gpu_thread }, 2, @intCast(h.target_ns));
     }
 
     pub fn stop(h: *Hint) void {
