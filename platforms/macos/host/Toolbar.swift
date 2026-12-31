@@ -86,6 +86,9 @@ extension Host {
             case "expanded": target.toolbarStyle = .expanded
             case let word: fatal("style \(word) is not automatic, unified, unified-compact or expanded")
             }
+            #if BOINK_TEST
+            noteSearchFocus("the display mode or style of a toolbar")
+            #endif
             if target.toolbar !== toolbar.bar {
                 if toolbar.window?.toolbar === toolbar.bar { toolbar.window?.toolbar = nil }
                 target.toolbar = toolbar.bar
@@ -95,6 +98,9 @@ extension Host {
             // After the bar is on its window: AppKit can refuse an item of its own (a toggle,
             // a tracking separator) in a bar that is on none.
             updateItems(toolbar)
+            #if BOINK_TEST
+            noteSearchFocus("the items of a toolbar")
+            #endif
         }
         Menus.showToolbarItems(toolbar: !toolbars.isEmpty, find: toolbars.contains { $0.search != nil }, target: self)
     }
@@ -223,17 +229,40 @@ extension Host {
         }
     }
 
+    #if BOINK_TEST
+    /// Log `phase` of a batch once a watched search field no longer edits after it.
+    func noteSearchFocus(_ phase: String) {
+        for field in watchedSearches where field.currentEditor() == nil {
+            fputs("boink-macos: search focus lost by \(phase): \(searchState(field))\n", __stderrp)
+            watchedSearches.removeAll { $0 === field }
+        }
+    }
+
+    private func searchState(_ field: NSSearchField) -> String {
+        let window = field.window
+        let responder = window?.firstResponder.map { String(describing: type(of: $0)) } ?? "none"
+        let size = window?.contentView?.frame.size
+        return "in window \(window != nil), key \(window?.isKeyWindow == true), first responder \(responder), editing \(field.currentEditor() != nil), hidden \(field.isHiddenOrHasHiddenAncestor), accepts \(field.acceptsFirstResponder), width \(Double(field.frame.width)), window width \(Double(size?.width ?? 0))"
+    }
+    #endif
+
     /// A batch moves no focus, as on the Linux test host: a search field of `typing` that
     /// stopped editing, with nothing else focused in its window, edits again.
     func keepSearchFocus(_ typing: [(Toolbar, NSSearchField, NSRange)]) {
         for (toolbar, field, selection) in typing where field.currentEditor() == nil {
-            guard toolbars.contains(where: { $0 === toolbar }), toolbar.search?.searchField === field,
+            guard toolbars.contains(where: { $0 === toolbar }), let item = toolbar.search, item.searchField === field,
                   let window = toolbar.window, windowPages.contains(where: { $0.window === window }),
                   window.attachedSheet == nil, window.firstResponder === window else { continue }
             #if BOINK_TEST
-            fputs("boink-macos: a batch took the focus of a toolbar search field; it gets it again\n", __stderrp)
+            fputs("boink-macos: search focus restore: before: \(searchState(field))\n", __stderrp)
             #endif
-            if window.makeFirstResponder(field) { field.currentEditor()?.selectedRange = selection }
+            // As Edit > Find... (`findInToolbar`): the item can have its field collapsed.
+            item.beginSearchInteraction()
+            let taken = window.makeFirstResponder(field)
+            if taken { field.currentEditor()?.selectedRange = selection }
+            #if BOINK_TEST
+            fputs("boink-macos: search focus restore: makeFirstResponder \(taken), after: \(searchState(field))\n", __stderrp)
+            #endif
         }
     }
 

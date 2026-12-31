@@ -250,11 +250,11 @@ extension StepRun {
         host.drain()
     }
 
-    /// Log each window's first responder when it differs from the last one logged, for a
-    /// focus that goes with no step asking for it.
-    func noteResponders(_ when: String) {
+    /// Log each window's first responder (with `changed`, only when it differs from the last
+    /// one logged), for a focus that goes with no step asking for it.
+    func noteResponders(_ when: String, changed: Bool = false) {
         let words = host.windowPages.map { "\(StepRun.className($0.window.firstResponder))\($0.window.isKeyWindow ? " (key)" : "")" }.joined(separator: ", ")
-        if words == loggedResponders { return }
+        if changed && words == loggedResponders { return }
         loggedResponders = words
         fputs("boink-macos: \(when): first responders \(words)\n", __stderrp)
     }

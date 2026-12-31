@@ -476,6 +476,10 @@ final class Host: NSObject, NSTextFieldDelegate {
     var popovers: [Popover] = []
     /// The mounted `toolbar` elements, in mount order (Toolbar.swift).
     var toolbars: [Toolbar] = []
+    #if BOINK_TEST
+    /// The search fields that edited before the batch that applies now (`noteSearchFocus`).
+    var watchedSearches: [NSSearchField] = []
+    #endif
     /// The mounted `panes` elements, in mount order (Panes.swift).
     var panesList: [Panes] = []
 
