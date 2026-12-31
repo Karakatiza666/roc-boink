@@ -73,6 +73,8 @@ const State = struct {
     began: i64 = 0,
     memory_max: u64 = 0,
     roc_seconds: i64 = 20 * 60,
+    /// Where `roc_seconds` is from, for the message.
+    seconds_name: []const u8 = "BOINK_ROC_SECONDS",
     /// 0: no such limit.
     build_seconds: i64 = 0,
 };
@@ -97,6 +99,13 @@ pub fn session() void {
 /// From a signal handler too.
 pub fn notify(sig: u32) void {
     signal.store(sig, .seq_cst);
+}
+
+/// `name` gives a shorter time to roc. It cannot give a longer one.
+pub fn shorten(n: u32, name: []const u8) void {
+    if (n >= state.roc_seconds) return;
+    state.roc_seconds = n;
+    state.seconds_name = name;
 }
 
 pub fn devSeconds(env: *const std.process.Environ.Map) i64 {
@@ -273,12 +282,12 @@ fn tell(io: Io, e: Entry, why: Reason) !void {
     const a = arena.allocator();
     const file = e.about.file;
     var d: diagm.Diag = .{ .gpa = a, .file = file, .src = Io.Dir.cwd().readFileAlloc(io, file, a, .limited(16 << 20)) catch "" };
-    const text = try message(a, e.about, why, .{ .memory_max = state.memory_max, .roc_seconds = state.roc_seconds, .build_seconds = state.build_seconds, .ran = @divFloor(now(io) - e.began, 1000) });
+    const text = try message(a, e.about, why, .{ .memory_max = state.memory_max, .roc_seconds = state.roc_seconds, .seconds_name = state.seconds_name, .build_seconds = state.build_seconds, .ran = @divFloor(now(io) - e.began, 1000) });
     d.report(0, title, "{s}", .{text}) catch {};
     try Io.File.stderr().writeStreamingAll(io, d.out.items);
 }
 
-const Numbers = struct { memory_max: u64, roc_seconds: i64, build_seconds: i64, ran: i64 };
+const Numbers = struct { memory_max: u64, roc_seconds: i64, seconds_name: []const u8, build_seconds: i64, ran: i64 };
 
 fn message(a: std.mem.Allocator, about: About, why: Reason, n: Numbers) ![]const u8 {
     const what = switch (why) {
@@ -288,7 +297,7 @@ fn message(a: std.mem.Allocator, about: About, why: Reason, n: Numbers) ![]const
     };
     const name = switch (why) {
         .memory => "BOINK_ROC_MEMORY_MB",
-        .roc_time => "BOINK_ROC_SECONDS",
+        .roc_time => n.seconds_name,
         .build_time => "BOINK_DEV_SECONDS",
     };
     return std.fmt.allocPrint(a, "{s} {s}{s}{s} sets another limit.", .{ what, about.hint, if (about.hint.len > 0) " " else "", name });
@@ -577,7 +586,7 @@ test "message: what was stopped, why, and the variable" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const about: About = .{ .name = "`roc build`", .file = "app.roc", .hint = "Look." };
-    const n: Numbers = .{ .memory_max = 6_250_000_000, .roc_seconds = 1200, .build_seconds = 300, .ran = 280 };
+    const n: Numbers = .{ .memory_max = 6_250_000_000, .roc_seconds = 1200, .seconds_name = "BOINK_ROC_SECONDS", .build_seconds = 300, .ran = 280 };
     const wanted = [_][]const u8{
         "`roc build` took more than 6.2 GB of memory, so boink stopped it. Look. BOINK_ROC_MEMORY_MB sets another limit.",
         "`roc build` did not end within 1200 s, so boink stopped it. Look. BOINK_ROC_SECONDS sets another limit.",

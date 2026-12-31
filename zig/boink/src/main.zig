@@ -91,6 +91,8 @@ const usage =
     \\       (--locked: the lock file of the npm packages of Build.roc must fit, for CI)
     \\       (limits of each run of roc: BOINK_ROC_MEMORY_MB, without it 8 GB or three quarters of the RAM but not below 3 GB,
     \\        and BOINK_ROC_SECONDS, without it 1200)
+    \\       boink roc [--roc=<roc>] [--seconds=N] <command of roc> [arguments of roc]
+    \\       (roc as it is, with the limits BOINK_ROC_MEMORY_MB and BOINK_ROC_SECONDS. --seconds gives it less time)
     \\       boink --version
     \\       boink emit [--target=<target>] <file.boink>
     \\       boink emit [--target=<target>] --out=<dir> <file.boink>...
@@ -365,6 +367,7 @@ fn run(ctx: *Ctx, args: []const [:0]const u8) !u8 {
     for ([_][]const u8{ "check", "build", "test", "run" }) |sub| {
         if (std.mem.eql(u8, cmd, sub)) return rocCmd(ctx, sub, args[2..]);
     }
+    if (std.mem.eql(u8, cmd, "roc")) return plainRoc(ctx, args[2..]);
     if (std.mem.eql(u8, cmd, "bundle")) {
         const rest = try withApp(ctx, cmd, args[2..]) orelse return 2;
         flushErr(ctx);
@@ -3170,6 +3173,37 @@ fn appendCheckOptions(ctx: *Ctx, argv: *std.ArrayList([]const u8), pass: []const
             try argv.append(ctx.a, x);
         }
     }
+}
+
+/// `boink roc`: roc with the arguments as they are, in the limits of limit.zig. Its output and its exit code are
+/// those of roc. At a limit the exit code is 1, and the message is on standard error.
+fn plainRoc(ctx: *Ctx, args: []const [:0]const u8) !u8 {
+    var roc: []const u8 = ctx.env.get("ROC") orelse "roc";
+    var rest = args;
+    while (rest.len > 0) : (rest = rest[1..]) {
+        if (std.mem.startsWith(u8, rest[0], "--roc=")) {
+            roc = rest[0]["--roc=".len..];
+        } else if (std.mem.startsWith(u8, rest[0], "--seconds=")) {
+            const text = rest[0]["--seconds=".len..];
+            const n = std.fmt.parseInt(u32, text, 10) catch 0;
+            if (n == 0) {
+                try ctx.err.print(ctx.a, "boink roc: --seconds takes a number above 0, not `{s}`\n", .{text});
+                return 2;
+            }
+            limitm.shorten(n, "--seconds");
+        } else break;
+    }
+    if (rest.len == 0) {
+        try ctx.err.appendSlice(ctx.a, "boink roc: give a command of roc, such as `boink roc check app.roc`\n");
+        return 2;
+    }
+    var argv: std.ArrayList([]const u8) = .empty;
+    try argv.append(ctx.a, roc);
+    for (rest) |x| try argv.append(ctx.a, x);
+    ctx.app = for (rest) |x| {
+        if (std.mem.endsWith(u8, x, ".roc")) break x;
+    } else app_pathm.name;
+    return spawnInherit(ctx, try aboutRoc(ctx, argv.items), argv.items);
 }
 
 const run_about: limitm.About = .{ .kind = .app, .name = "`roc run`" };

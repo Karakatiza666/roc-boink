@@ -94,7 +94,6 @@ pub fn main(io: Io, env: *std.process.Environ.Map, args: []const [:0]const u8) !
         break :blk 1;
     };
     // The reader may still wait on stdin: end the process, not the thread.
-    limitm.end(io);
     std.process.exit(code);
 }
 

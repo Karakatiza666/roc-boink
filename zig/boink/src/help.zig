@@ -3,7 +3,7 @@
 const std = @import("std");
 
 /// The commands, as the first word after `boink`.
-const commands = [_][]const u8{ "new", "check", "build", "test", "run", "dev", "emit", "explain", "site", "lsp", "migrate", "plugin", "ios-retag", "strip-js", "flavor", "bundle" };
+const commands = [_][]const u8{ "new", "check", "build", "test", "run", "roc", "dev", "emit", "explain", "site", "lsp", "migrate", "plugin", "ios-retag", "strip-js", "flavor", "bundle" };
 
 pub fn isCommand(cmd: []const u8) bool {
     for (commands) |c| if (std.mem.eql(u8, c, cmd)) return true;
@@ -11,11 +11,12 @@ pub fn isCommand(cmd: []const u8) bool {
 }
 
 /// Whether the arguments of `cmd` ask boink for help. What follows `--` is the app's, and so
-/// is what follows the app file of `boink run`.
+/// is what follows the app file of `boink run`. What follows the command of roc in `boink roc` is for roc.
 pub fn wanted(cmd: []const u8, args: []const [:0]const u8) bool {
     for (args) |x| {
         if (std.mem.eql(u8, x, "--")) return false;
         if (std.mem.eql(u8, x, "--help") or std.mem.eql(u8, x, "-h")) return true;
+        if (std.mem.eql(u8, cmd, "roc") and x.len > 0 and x[0] != '-') return false;
         if (std.mem.eql(u8, cmd, "run") and std.mem.endsWith(u8, x, ".roc") and x[0] != '-') return false;
     }
     return false;

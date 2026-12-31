@@ -120,6 +120,44 @@ out = flat(output(p, 30))
 check(p.returncode == 1 and "`roc check` took more than 0.3 GB of memory" in out and "BOINK_ROC_MEMORY_MB" in out and runs() == 1, "the memory of a child of roc counts", f"exit {p.returncode}, {runs()} runs, {out}")
 left("memory limit")
 
+# `boink roc` passes the arguments, the two outputs, standard input and the exit code.
+echoes = write("echoes", """#!/bin/sh
+echo "$@"
+cat
+echo problem >&2
+exit 7
+""", 0o755)
+p = start(["roc", f"--roc={echoes}", "--seconds=5", "test", "--help", "--seconds=9", "a b.roc"], stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+got = p.communicate("a text", timeout=20)
+check((p.returncode, *got) == (7, "test --help --seconds=9 a b.roc\na text", "problem\n"), "roc: all is that of roc", f"exit {p.returncode}, {got}")
+killed = write("killed", "#!/bin/sh\nkill -9 $$\n", 0o755)
+p = start(["roc", f"--roc={killed}", "check"])
+output(p, 20)
+check(p.returncode == 137, "roc: a signal that ends roc is 128 and its number", f"exit {p.returncode}")
+for given, limits, wanted in [
+    (["--seconds=1"], {}, "`roc check` did not end within 1 s, so boink stopped it. A constant or an `expect` can have a loop with no end. --seconds sets"),
+    (["--seconds=60"], {"BOINK_ROC_SECONDS": "1"}, "within 1 s, so boink stopped it. A constant or an `expect` can have a loop with no end. BOINK_ROC_SECONDS sets"),
+]:
+    p = start(["roc", f"--roc={hangs}", *given, "check", app], limits)
+    out = flat(output(p, 30))
+    check(p.returncode == 1 and "app.roc:1" in out and wanted in out and runs() == 1, f"roc: the time limit with {given[0]} {limits}", f"exit {p.returncode}, {out}")
+    left("roc, time limit")
+p = start(["roc", f"--roc={eats}", "check", app], {"BOINK_ROC_MEMORY_MB": "300"})
+out = flat(output(p, 30))
+check(p.returncode == 1 and "`roc check` took more than 0.3 GB" in out, "roc: the memory limit", f"exit {p.returncode}, {out}")
+left("roc, memory limit")
+for sig in SIGNALS:
+    p = start(["roc", f"--roc={hangs}", "check", app])
+    ran = until(runs, 20)
+    p.send_signal(sig)
+    out = output(p, 20)
+    check(ran and p.returncode == -sig, f"roc: {sig.name}", f"exit {p.returncode}, {out}")
+    left(f"roc, {sig.name}")
+for given in [["--seconds=0", "check"], ["--seconds=-1", "check"], ["--seconds=", "check"], []]:
+    p = start(["roc", f"--roc={hangs}", *given])
+    out = output(p, 20)
+    check(p.returncode == 2 and "boink roc: " in out and runs() == 0, f"roc: refuses {given}", f"exit {p.returncode}, {out}")
+
 # A signal to boink alone. Its caller sees the signal.
 for command in ["check", "build"]:
     for sig in SIGNALS:

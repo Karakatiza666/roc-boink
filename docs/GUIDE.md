@@ -3209,6 +3209,12 @@ roc computes the constants of your app while it compiles, and it runs each `expe
 
 The message names the app, a `.rocl` file, or `Build.roc` with its plugins. roc does not tell which constant it was at. `boink dev` adds the files that changed since the last good build, keeps the running app, and builds again after the next save.
 
+`boink roc` runs roc with the arguments that you give, in the same limits. It is for a program that starts roc. The output and the exit code are those of roc. At a limit the exit code is 1, and the message is on standard error. `--seconds` gives roc less time than `BOINK_ROC_SECONDS`, not more:
+
+```sh
+boink roc --seconds=180 check app.roc
+```
+
 The app that `boink run` starts has no limit. The limits of a plugin are in [Files and modules from bytes](#files-and-modules-from-bytes).
 
 When boink ends, also after Ctrl+C, it stops roc, the plugins and their child processes. On Linux and macOS they go on when boink itself is killed with SIGKILL.
