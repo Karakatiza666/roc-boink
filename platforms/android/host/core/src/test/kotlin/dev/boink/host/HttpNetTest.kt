@@ -560,10 +560,10 @@ class HttpNetTest {
         }
     }
 
-    @Test fun fileUploadIsRefused() = Rig().use { rig ->
+    @Test fun fileUploadOfAMissingFileFails() = Rig().use { rig ->
         val a = rig.get(u("/echo"), "boink-file" to "/x/y")
         assertEquals(0, a.status)
-        assertEquals("files: not on android", a.headText)
+        assertEquals("files: cannot read the file", a.headText)
     }
 
     @Test fun unknownMethodIsRefusedOnTheJdk() = Rig().use { rig ->

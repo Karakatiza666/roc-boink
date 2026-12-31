@@ -1113,7 +1113,7 @@ fn randomBytes(num: u64) Answer {
 }
 
 /// The text of the media kinds 160 to 179 (core `Media`) where `svc_media.zig` is off.
-const media_not_here = if (builtin.abi.isAndroid()) "the microphone and camera: not on Android yet" else "the microphone and camera: not on iOS yet";
+const media_not_here = if (builtin.abi.isAndroid() or @hasDecl(@import("root"), "boink_no_media")) "the microphone and camera: not on Android yet" else "the microphone and camera: not on iOS yet";
 
 // Kinds 40 (`Clipboard.text!`) and 41 (`Clipboard.set_text!`): the host's clipboard
 // (`boink_host_clipboard`, op 0 reads, 1 writes `text`). The host answers at once (200 and

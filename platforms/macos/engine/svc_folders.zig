@@ -298,6 +298,8 @@ pub fn addSetupFolder(name: []const u8) u32 {
 /// calls in a folder start from its real path (`hostio.folder`), as `probe` gives it for a
 /// panel's pick: on macOS `/tmp` and the temp directory are links into `/private`.
 pub fn addPickedFolder(path: []const u8, name: []const u8) u32 {
+    // No folder call runs here (Android, iOS), and the Android library has no `realpath`.
+    if (!svc_io.on) return store.addFolder(path, name);
     const linked = gpa.dupeSentinel(u8, path, 0) catch oom();
     defer gpa.free(linked);
     var buf: [4096]u8 = undefined;

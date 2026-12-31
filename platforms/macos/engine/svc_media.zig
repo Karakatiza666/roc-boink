@@ -18,7 +18,8 @@
 //! permission stays, as macOS keeps it), and `host-answer "media-play"` the next sound (`:hold`
 //! plays until a cancel, recorded as `media stop URL`).
 //!
-//! iOS and Android answer status 3 (`tasks.zig`).
+//! iOS and Android answer status 3 (`tasks.zig`), and so does the Android recording sink, whose
+//! root declares `boink_no_media`.
 const std = @import("std");
 const hostio = @import("hostio");
 const tasks = @import("tasks.zig");
@@ -29,7 +30,7 @@ const svc_folders = @import("svc_folders.zig");
 const conn_ids = @import("conn_ids.zig");
 const sched_mod = @import("sched");
 
-pub const on = svc_io.on;
+pub const on = svc_io.on and !@hasDecl(@import("root"), "boink_no_media");
 const TRACE = @hasDecl(@import("root"), "boink_test_entries");
 const Answer = tasks.Answer;
 const answer = tasks.answer;
