@@ -323,6 +323,105 @@ test "a surface with no window: wait, kernel, frame, resize, cancel" {
     try expectStatus(9, &gone_buf);
 }
 
+/// A surface with a red picture, whose window the system took.
+const Away = struct {
+    s: *gpu.Service,
+    id: u64,
+
+    fn init() !?Away {
+        const s = try gpu.Service.start(gpa, .{ .wake = noWake, .backends = backend() });
+        errdefer s.stop();
+        (try open(s)) orelse {
+            s.stop();
+            return null;
+        };
+        s.surfaceReady("fractal", .{ .unseen = 1 }, 8, 4);
+        const w: Away = .{ .s = s, .id = try w0(s) };
+        var p = call(s, 121, 1, paint, "main\n64\n0 s 0\n", 0);
+        defer p.deinit(gpa);
+        try expectStatus(200, &p);
+        var buf: [64]u8 = undefined;
+        var d = call(s, 125, p.num, try std.fmt.bufPrint(&buf, "{d}\t32", .{w.id}), "", 0);
+        defer d.deinit(gpa);
+        try expectStatus(200, &d);
+        s.surfaceReady("fractal", .none, 0, 0);
+        return w;
+    }
+    fn w0(s: *gpu.Service) !u64 {
+        var a = call(s, 128, 0, "fractal", "", 0);
+        defer a.deinit(gpa);
+        try expectStatus(200, &a);
+        return a.num;
+    }
+    /// `ticket` waits: the jobs before it are done, and it has no answer.
+    fn waits(w: Away, ticket: u64) !void {
+        w.s.sync();
+        try std.testing.expect(w.s.take(ticket) == null);
+    }
+    /// The answer of `ticket`, which the jobs queued before must give.
+    fn answers(w: Away, ticket: u64, status: u16) !void {
+        w.s.sync();
+        var a = w.s.take(ticket) orelse return error.NoAnswer;
+        defer a.deinit(gpa);
+        try expectStatus(status, &a);
+    }
+};
+
+test "a window that goes and comes back: the surface keeps its handle and its picture" {
+    const w = try Away.init() orelse return error.SkipZigTest;
+    const s = w.s;
+    defer s.stop();
+    const frame = try s.submit(130, w.id, "", "", 0);
+    const size = try s.submit(129, w.id, "8\t4", "", 0);
+    // Gone twice is gone.
+    s.surfaceReady("fractal", .none, 0, 0);
+    try w.waits(frame);
+    try w.waits(size);
+    try std.testing.expectEqual(w.id, try Away.w0(s));
+    s.surfaceReady("fractal", .{ .unseen = 2 }, 16, 4);
+    // The new window has the picture with no new frame.
+    var scr = try s.screen("fractal");
+    defer scr.deinit(gpa);
+    try expectStatus(200, &scr);
+    try std.testing.expectEqual(@as(usize, 16 * 4 * 4), scr.body.len);
+    try std.testing.expectEqualSlices(u8, &.{ 0, 0, 255, 255 }, scr.body[0..4]);
+    try w.answers(frame, 200);
+    try w.answers(size, 200);
+    try std.testing.expectEqual(w.id, try Away.w0(s));
+}
+
+test "a window that is away: frame! ends with the element, the task or the device" {
+    for ([_]u16{ 9, 2, 11 }) |status| {
+        const w = try Away.init() orelse return error.SkipZigTest;
+        const s = w.s;
+        defer s.stop();
+        const frame = try s.submit(130, w.id, "", "", 0);
+        try w.waits(frame);
+        switch (status) {
+            9 => s.surfaceGone("fractal"),
+            2 => s.cancel(frame),
+            else => {
+                s.testLose();
+                s.surfaceReady("fractal", .{ .unseen = 2 }, 8, 4);
+            },
+        }
+        try w.answers(frame, status);
+    }
+}
+
+test "a window that is away before the first surface!: the app waits for it" {
+    const s = try gpu.Service.start(gpa, .{ .wake = noWake, .backends = backend() });
+    defer s.stop();
+    (try open(s)) orelse return error.SkipZigTest;
+    const w: Away = .{ .s = s, .id = 0 };
+    s.surfaceReady("fractal", .{ .unseen = 1 }, 8, 4);
+    s.surfaceReady("fractal", .none, 0, 0);
+    const first = try s.submit(128, 0, "fractal", "", 0);
+    try w.waits(first);
+    s.surfaceReady("fractal", .{ .unseen = 2 }, 8, 4);
+    try w.answers(first, 200);
+}
+
 test "no adapter: status 6 with a clear text (design 6.13)" {
     // Metal does not exist on Linux, so no backend has an adapter.
     const s = try gpu.Service.start(gpa, .{ .wake = noWake, .backends = .metal });
