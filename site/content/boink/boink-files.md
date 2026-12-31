@@ -109,7 +109,7 @@ Price := [].{
 
 The directory names under `lib/` are a convention. A `.roc` file uses the same paths, but `roc check`, `roc test` and the Roc language server take `/` from the file that you give them. On a file inside `lib/`, they report false errors for `/` and `../` imports. Run `boink check` and `boink test`, which check the whole app.
 
-The imports work the same way on each platform, but they are not yet tried on Blitz, macOS, Android, iOS or Windows.
+The imports work the same way on each platform. They have not run on a Mac, an Android or iOS device, or Windows yet.
 
 ## Kinds of file
 

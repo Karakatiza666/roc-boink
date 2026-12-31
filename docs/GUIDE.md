@@ -227,7 +227,7 @@ A directory name in a path starts with a letter and has letters, digits and `_`.
 
 A route file has no relative imports, because boink writes its module at the top of the copy of the app. Write `import /lib/components/Card`. A plain `import Card` in a route file means `Card` beside `app.roc`.
 
-The example is `examples/lib`. The imports work the same way on each platform, but they are not yet tried on Blitz, macOS, Android, iOS or Windows.
+The example is `examples/lib`. The imports work the same way on each platform. They have not run on a Mac, an Android or iOS device, or Windows yet.
 
 ### Local packages
 
