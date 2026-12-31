@@ -44,8 +44,9 @@ For iOS, use `--platform=ios` and `--host=ios`. The app starts on the phone or t
 |---|---|
 | `src/lib/components/Counter.boink` | The model and the view. This is where you work |
 | `src/app.roc` | Names the platform and the packages, and wires the view to them |
+| `.gitignore` | Excludes `.boink/`, where boink keeps its generated files |
 
-boink keeps its generated files in `src/.boink/`, so leave that directory out of git. The counter looks the same on both systems:
+The counter looks the same on both systems:
 
 ```boink Counter.boink
 <script lang="roc">

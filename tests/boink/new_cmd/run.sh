@@ -69,7 +69,7 @@ for p in web blitz dvui macos android ios; do
 done
 # In a git repository: the empty directories are kept, and what boink writes beside the app is
 # ignored at its depth.
-for p in web blitz dvui macos; do
+for p in web blitz dvui macos android ios; do
   g=$work/git-$p; cp -r "$work/$p" "$g"; git -C "$g" init -q && git -C "$g" add -A
   kept=$(git -C "$g" ls-files)
   for d in routes lib/functions lib/types lib/services; do grep -qxF "src/$d/.gitkeep" <<< "$kept" || bad "$p: git does not keep src/$d/"; done

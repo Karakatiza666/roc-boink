@@ -357,6 +357,10 @@ test "every template has its app in src/ and every directory of the layout" {
             } else false;
             try std.testing.expect(has);
         }
+        const ignored = for (t.files) |f| {
+            if (std.mem.eql(u8, f.name, ".gitignore")) break f.text;
+        } else "";
+        try std.testing.expect(std.mem.startsWith(u8, ignored, ".boink/\n"));
         // Nothing of the app is at the top of the project.
         for (t.files) |f| try std.testing.expect(std.mem.startsWith(u8, f.name, "src/") or std.mem.eql(u8, f.name, ".gitignore"));
     }
