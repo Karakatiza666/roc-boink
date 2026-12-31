@@ -6,11 +6,11 @@
 //! What it gives:
 //!   - diagnostics as you type: boink's passes on the open buffer (the messages of
 //!     section 7, from `Diag.items`), debounced, no roc run; and each use of a
-//!     sibling component checked against its `Props`;
-//!   - across files: an edit of a component (`Counter.boink`) diagnoses again, with
-//!     the same debounce, the open templates that use it (each document keeps the
-//!     components its last parse used, `scope.componentsUsed`); its save checks the
-//!     whole app directory, users included;
+//!     component checked against its `Props`;
+//!   - across files: an edit of a module (`Counter.boink`) diagnoses again, with
+//!     the same debounce, the open templates that import it or name it by a tag (each
+//!     document keeps the modules of its last parse, `Diagnosed.uses`); its save checks
+//!     the whole app, users included;
 //!   - diagnostics on save: `boink check` of the app directory in a child process
 //!     with a time limit, roc's report mapped to the `.boink` lines (5.9), published
 //!     for each file it names; typing never waits for it;
@@ -46,6 +46,8 @@ const builtin = @import("builtin");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const analyze = @import("lsp_analyze.zig");
+const importsm = @import("imports.zig");
+const routesm = @import("routes.zig");
 const srcmap = @import("srcmap.zig");
 const foldersm = @import("folders.zig");
 
@@ -290,7 +292,7 @@ const Document = struct {
     due: ?i96 = null,
     /// The typing diagnostics, a JSON array.
     typing: []u8,
-    /// The components (sibling modules) its last text that parsed uses.
+    /// The modules that its last text that parsed uses (`Diagnosed.uses`).
     uses: [][]u8 = &.{},
     /// PL1b: a file a plugin may claim (not `.boink` or `.roc`, beside a `Build.roc` and an
     /// app file, or below them): the app file. Its typing diagnostics are boink's, through the plugin.
@@ -314,8 +316,8 @@ const Document = struct {
         d.uses = &.{};
     }
 
-    fn usesModule(d: *const Document, name: []const u8) bool {
-        for (d.uses) |u| if (std.mem.eql(u8, u, name)) return true;
+    fn usesModule(d: *const Document, stem: []const u8) bool {
+        for (d.uses) |u| if (std.mem.eql(u8, u, stem)) return true;
         return false;
     }
 };
@@ -458,27 +460,16 @@ const Server = struct {
         return out;
     }
 
-    /// The open `.boink` buffers beside `d` (its components' text wins over their files).
-    fn siblingDocs(s: *const Server, a: Allocator, d: *const Document) []const analyze.Doc {
-        var out: std.ArrayList(analyze.Doc) = .empty;
-        const dir = std.fs.path.dirname(d.app orelse d.path) orelse ".";
-        for (s.docs.items) |o| {
-            if (o.path.ptr == d.path.ptr or !std.mem.endsWith(u8, o.path, ".boink")) continue;
-            if (!std.mem.eql(u8, std.fs.path.dirname(o.path) orelse ".", dir)) continue;
-            out.append(a, .{ .path = o.path, .text = o.text }) catch return out.items;
-        }
-        return out.items;
-    }
-
-    /// `path` (a component, say) changed: the open templates beside it that use it
-    /// get their diagnostics at `due` (or sooner, if theirs were due before).
+    /// `path` (a component, say) changed: the open templates that use it get their
+    /// diagnostics at `due` (or sooner, if theirs were due before).
     fn dueUsers(s: *Server, path: []const u8, due: i96) void {
-        if (!std.mem.endsWith(u8, path, ".boink")) return;
-        const name = std.fs.path.stem(path);
-        const dir = std.fs.path.dirname(path) orelse ".";
+        const ext = std.fs.path.extension(path);
+        for (std.enums.values(importsm.Kind)) |k| {
+            if (std.mem.eql(u8, ext, k.ext())) break;
+        } else return;
+        const stem = path[0 .. path.len - ext.len];
         for (s.docs.items) |*u| {
-            if (std.mem.eql(u8, u.path, path) or !u.usesModule(name)) continue;
-            if (!std.mem.eql(u8, std.fs.path.dirname(u.path) orelse ".", dir)) continue;
+            if (std.mem.eql(u8, u.path, path) or !u.usesModule(stem)) continue;
             u.due = if (u.due) |x| @min(x, due) else due;
         }
     }
@@ -486,7 +477,7 @@ const Server = struct {
     fn diagnoseDoc(s: *Server, a: Allocator, d: *Document) void {
         d.due = null;
         if (d.app != null) return s.startClaimed(d, false);
-        const answer = s.ask(a, .{ .op = "diagnose", .path = d.path, .text = d.text, .open = s.siblingDocs(a, d) });
+        const answer = s.ask(a, .{ .op = "diagnose", .path = d.path, .text = d.text, .open = s.openDocs(a) });
         var typing: []const u8 = "[]";
         if (answer) |json| {
             const Diagnosed = struct { parsed: bool, diagnostics: std.json.Value, uses: []const []const u8 = &.{} };
@@ -730,7 +721,7 @@ const Server = struct {
         const lc = lineCol(l.text, p.position);
         const at = map.inverse(lc.line, lc.col) orelse return null;
         const pos = posOf(l.boink, at.line, at.col) orelse return null;
-        return s.ask(a, .{ .op = op, .path = gen, .text = l.boink, .position = pos, .open = s.siblingDocs(a, d) });
+        return s.ask(a, .{ .op = op, .path = gen, .text = l.boink, .position = pos, .open = s.openDocs(a) });
     }
 
     fn claimedHover(s: *Server, a: Allocator, d: *Document, p: At) ?[]const u8 {
@@ -771,8 +762,7 @@ const Server = struct {
         // A claimed file is checked as a template is: roc's report through the plugin's map.
         const app = if (s.find(p.textDocument.uri)) |d| d.app else null;
         if (!std.mem.endsWith(u8, path, ".boink") and app == null) return;
-        const dir = std.fs.path.dirname(app orelse path) orelse return;
-        try s.startCheck(dir);
+        try s.startCheck(if (app) |x| std.fs.path.dirname(x) orelse return else appDirOf(a, s.io, path));
     }
 
     // -- a file a plugin claims (PL1b) --
@@ -952,6 +942,13 @@ const Server = struct {
         return null;
     }
 };
+
+/// The directory of the app of a template: above its route tree, else the root of its imports.
+fn appDirOf(a: Allocator, io: Io, path: []const u8) []const u8 {
+    if (routesm.appOf(path)) |r| return r.app_dir;
+    const place = importsm.placeOf(a, io, path) catch return std.fs.path.dirname(path) orelse ".";
+    return place.root;
+}
 
 fn dupeAll(gpa: Allocator, xs: []const []const u8) ![][]u8 {
     const out = try gpa.alloc([]u8, xs.len);

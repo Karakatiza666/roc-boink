@@ -207,7 +207,8 @@ pub const Walker = struct {
             const q0 = at + key.len;
             const q1 = std.mem.indexOfScalarPos(u8, pk, q0, '"') orelse return null;
             const pdir = std.fs.path.dirname(pk[q0..q1]) orelse ".";
-            const file = std.fmt.allocPrint(w.a, "{s}{s}/{s}.roc", .{ dirPrefix(w.a, from.dir) catch return null, pdir, target[d + 1 ..] }) catch return null;
+            // The header of the app names its packages from the root.
+            const file = std.fmt.allocPrint(w.a, "{s}{s}/{s}.roc", .{ dirPrefix(w.a, w.root orelse from.dir) catch return null, pdir, target[d + 1 ..] }) catch return null;
             return w.load(file, pk);
         }
         if (w.loader.sibling) |f| if (f(w.loader.ctx, dir, target)) |m| return m;

@@ -1,7 +1,7 @@
 //! What `boink lsp` says about one template (docs/TEMPLATES_DESIGN.md 12.2): its
 //! diagnostics as it is typed, completions and definitions. Everything here is
-//! a pure function of the template's text (and its sibling modules, read from
-//! the open buffers or the disk), so the server can run it in-process or in a
+//! a pure function of the template's text (and the modules that it imports or
+//! that are beside it, read from the open buffers or the disk), so the server can run it in-process or in a
 //! child process (`boink lsp --worker`, lsp.zig) that guards against a crash
 //! or a hang of the parser.
 //!
@@ -33,6 +33,8 @@ const contentm = @import("content.zig");
 const ariam = @import("aria.zig");
 const tw = @import("typewalk.zig");
 const routesm = @import("routes.zig");
+const importsm = @import("imports.zig");
+const app_pathm = @import("app_path.zig");
 
 pub const Position = struct { line: u32, character: u32 };
 pub const Range = struct { start: Position, end: Position };
@@ -107,8 +109,8 @@ pub const Diagnosed = struct {
     /// The markup parsed (P1, P2): the text can serve completion later.
     parsed: bool,
     diagnostics: []const Diagnostic,
-    /// The components the template uses (`scope.componentsUsed`), when it parsed:
-    /// the server checks it again after an edit of one of them.
+    /// The modules that the template imports or names by a tag, each as its path with no
+    /// extension: the server checks it again after an edit of one of them.
     uses: []const []const u8 = &.{},
 };
 
@@ -182,28 +184,23 @@ pub fn diagnoseUses(a: Allocator, io: Io, req: Request) Allocator.Error!Diagnose
     var an = try Analyzer.init(a, io, req);
     const open = try a.alloc(near.Open, req.open.len);
     for (req.open, open) |d, *o| o.* = .{ .path = d.path, .text = d.text };
-    var app_files: near.Files = .{ .a = a, .io = io, .dir = if (an.route) |h| h.app_dir else an.dir, .self = req.text, .open = open };
+    var app_files: near.Files = .{ .a = a, .io = io, .dir = an.root, .self = req.text, .open = open };
     // The public names of a package are for its consumers.
-    const own = near.belongs(a, io, an.dir, if (an.route) |h| h.app_dir else null) catch false;
-    const app_dir = if (an.route) |h| h.app_dir else an.dir;
-    var npm: pkgfilem.Store = .{ .a = a, .io = io, .app_dir = app_dir, .mode = .look };
+    const dir = std.fs.path.dirname(req.path) orelse ".";
+    const own = near.belongs(a, io, if (an.route) |h| h.app_dir else dir, if (an.route) |h| h.app_dir else null) catch false;
+    var npm: pkgfilem.Store = .{ .a = a, .io = io, .app_dir = an.root, .mode = .look };
     const all: scopem.Components = .{ .ctx = &an, .textOf = Analyzer.componentFor, .route = Analyzer.routeFor };
-    const siblings = try all.at(a, std.fs.path.stem(req.path), req.text);
-    const c = try diagnoseText(a, req.schema, req.path, req.text, siblings, an.route, if (own) app_files.uses() else null, .{ .a = a, .io = io, .dir = app_dir }, .{ .store = &npm, .dir = if (an.route) |h| std.fs.path.dirname(h.rel) orelse "" else "", .prefix = "" });
+    const siblings = try all.at(a, an.key, req.text);
+    const js_dir = if (an.route != null) an.root else dir;
+    const c = try diagnoseText(a, req.schema, req.path, req.text, siblings, an.route, if (own) app_files.uses() else null, .{ .a = a, .io = io, .dir = js_dir }, .{ .store = &npm, .dir = if (an.route) |h| std.fs.path.dirname(h.rel) orelse "" else importsm.dirOf(an.key), .prefix = "" });
     var r = c.r;
-    const file = c.file orelse return r;
-    const uses = try scopem.componentsUsed(a, req.text, file.nodes);
-    var names: std.ArrayList([]const u8) = .empty;
-    for (uses) |u| {
-        for (names.items) |n| {
-            if (std.mem.eql(u8, n, u.name)) break;
-        } else try names.append(a, u.name);
-    }
-    r.uses = names.items;
-    // boink checks the uses only once the template compiled (main.zig `compileFile`).
-    if (!c.compiled) return r;
     var out: std.ArrayList(Diagnostic) = .empty;
     try out.appendSlice(a, r.diagnostics);
+    r.uses = try checkImports(&an, open, &out);
+    r.diagnostics = out.items;
+    const file = c.file orelse return r;
+    // boink checks the uses only once the template compiled (main.zig `compileFile`).
+    if (!c.compiled) return r;
     for (try scopem.checkUses(a, req.schema, req.text, file.nodes, try scopem.componentsOf(a, req.text, file.nodes, siblings))) |x| try out.append(a, .{
         .range = rangeOf(req.text, x.start, x.end),
         .severity = switch (x.severity) {
@@ -236,6 +233,46 @@ pub fn diagnoseUses(a: Allocator, io: Io, req: Request) Allocator.Error!Diagnose
     });
     r.diagnostics = out.items;
     return r;
+}
+
+/// What boink checks before it runs roc (imports.zig): the imports of the template and the files
+/// that its tags name, then a cycle of imports through it. The result is `Diagnosed.uses`.
+fn checkImports(an: *Analyzer, open: []const near.Open, out: *std.ArrayList(Diagnostic)) Allocator.Error![]const []const u8 {
+    const a = an.a;
+    var tree: importsm.Tree = .{ .a = a, .io = an.io, .root = an.root, .open = open };
+    if (an.read(try an.pathOf(app_pathm.name)) == null) tree.entry_file = "main.roc";
+    // A buffer that is not on the disk yet is a module too.
+    const prefix = if (std.mem.eql(u8, an.root, ".")) "" else try std.mem.concat(a, u8, &.{ an.root, "/" });
+    for (open) |o| {
+        if (!std.mem.startsWith(u8, o.path, prefix)) continue;
+        Io.Dir.cwd().access(an.io, o.path, .{}) catch try tree.made.put(a, withoutExt(o.path[prefix.len..]), {});
+    }
+    if (an.route) |h| for (h.tree.files) |f| try tree.made.put(a, f.module, {});
+    const self: importsm.File = .{ .key = an.key, .kind = .boink, .path = an.req.path, .src = an.req.text, .route = if (an.route) |h| h.rel else null };
+    const checked = try tree.check(self);
+    var problems: std.ArrayList(importsm.Problem) = .empty;
+    try problems.appendSlice(a, checked.problems);
+    // A cycle of tags alone has the message of the compile.
+    const clean = for (out.items) |d| {
+        if (d.severity == 1) break false;
+    } else problems.items.len == 0;
+    if (clean and checked.uses.len > 0) {
+        const followed = try tree.follow(&.{self});
+        if (try tree.firstCycle(&followed)) |p| try problems.append(a, p);
+    }
+    for (problems.items) |p| try out.append(a, .{
+        .range = rangeOf(an.req.text, p.at, wordEnd(an.req.text, p.at)),
+        .severity = 1,
+        .code = p.title,
+        .message = p.message,
+    });
+    const uses = try a.alloc([]const u8, checked.uses.len);
+    for (checked.uses, uses) |u, *path| path.* = try an.pathOf(u.key);
+    return uses;
+}
+
+fn withoutExt(path: []const u8) []const u8 {
+    return path[0 .. path.len - std.fs.path.extension(path).len];
 }
 
 /// The one place that turns a message of boink into a diagnostic.
@@ -495,7 +532,11 @@ const Analyzer = struct {
     a: Allocator,
     io: Io,
     req: Request,
-    dir: []const u8,
+    /// The place of the template (imports.zig): the directory that `/` of an import means, its key
+    /// there, and the names that its imports give.
+    root: []const u8,
+    key: []const u8,
+    binds: []const importsm.Binding,
     self: *Module,
     modules: std.StringHashMapUnmanaged(*Module) = .empty,
     walker: tw.Walker,
@@ -505,13 +546,15 @@ const Analyzer = struct {
     fn init(a: Allocator, io: Io, req: Request) !Analyzer {
         const self = try a.create(Module);
         self.* = try scanModule(a, req.path, req.text, true);
-        var an: Analyzer = .{ .a = a, .io = io, .req = req, .dir = std.fs.path.dirname(req.path) orelse ".", .self = self, .walker = .{ .a = a, .loader = .{ .ctx = undefined, .read = readFor, .sibling = siblingFor } } };
+        const place = importsm.placeOf(a, io, req.path) catch importsm.Place{ .root = std.fs.path.dirname(req.path) orelse ".", .key = std.fs.path.stem(req.path) };
+        var an: Analyzer = .{ .a = a, .io = io, .req = req, .root = place.root, .key = place.key, .binds = &.{}, .self = self, .walker = .{ .a = a, .loader = .{ .ctx = undefined, .read = readFor, .sibling = siblingFor } } };
         // A route file (RT3): a component whose names are its `Model` fields, the layouts above
         // it, `params`, `route` and `nav` (scope.zig `routeDecl`), beside the app's modules.
         if (try routeHit(a, io, req)) |h| {
             an.route = h;
-            an.dir = h.app_dir;
+            an.root = h.app_dir;
             const f = h.file orelse return an;
+            an.key = f.module;
             self.component = true;
             self.model = "Model";
             // Its imports and layouts are modules of the app directory (`root.users`).
@@ -521,8 +564,10 @@ const Analyzer = struct {
                 self.props = decl.props;
             }
         }
+        an.binds = try importsm.bindingsOf(a, an.key, try importsm.scanTemplate(a, req.text));
+        an.walker.root = an.root;
         // A package module (`core.Mod`) of a template: the packages of its app.
-        if (an.read(try std.fmt.allocPrint(a, "{s}/app.roc", .{an.dir}))) |app| an.walker.packages = tw.appHeader(app);
+        if (an.read(try an.pathOf(app_pathm.name))) |app| an.walker.packages = tw.appHeader(app);
         return an;
     }
 
@@ -532,11 +577,28 @@ const Analyzer = struct {
         return &an.walker;
     }
 
-    /// The text of the sibling component `name` (`Counter.boink`): scope.zig `Components`.
-    fn componentFor(p: *anyopaque, name: []const u8) ?[]const u8 {
+    /// The path of `rel`, a path from the root.
+    fn pathOf(an: *const Analyzer, rel: []const u8) Allocator.Error![]const u8 {
+        if (rel.len == 0) return an.root;
+        return if (std.mem.eql(u8, an.root, ".")) rel else std.fs.path.join(an.a, &.{ an.root, rel });
+    }
+
+    /// The path of the file of the module `key` with the extension `ext`, when it has a text.
+    fn fileOf(an: *Analyzer, key: []const u8, ext: []const u8) ?[]const u8 {
+        const path = an.pathOf(std.mem.concat(an.a, u8, &.{ key, ext }) catch return null) catch return null;
+        return if (an.read(path) != null) path else null;
+    }
+
+    /// The key of the module that the template calls `name`, null for one of a package.
+    fn keyOf(an: *Analyzer, name: []const u8) ?[]const u8 {
+        return importsm.resolve(an.a, an.key, an.binds, name) catch null;
+    }
+
+    /// The text of the template with the key `key`: scope.zig `Components`.
+    fn componentFor(p: *anyopaque, key: []const u8) ?[]const u8 {
         const an: *Analyzer = @ptrCast(@alignCast(p));
-        if (an.route) |h| if (h.tree.byModule(name)) |f| return f.src;
-        return an.read(std.fmt.allocPrint(an.a, "{s}/{s}.boink", .{ an.dir, name }) catch return null);
+        if (an.route) |h| if (h.tree.byModule(key)) |f| return f.src;
+        return an.read(an.pathOf(std.mem.concat(an.a, u8, &.{ key, ".boink" }) catch return null) catch return null);
     }
 
     /// The role and names of the route file `name` of the tree (scope.zig `Components.route`).
@@ -551,11 +613,10 @@ const Analyzer = struct {
         return an.read(path);
     }
 
-    /// A sibling of the template: `Counter.boink`, else `Counter.roc` (`module`).
+    /// A module that the type walk names: a template before a `.roc` file (`moduleIn`).
     fn siblingFor(p: *anyopaque, dir: []const u8, name: []const u8) ?*const tw.Mod {
         const an: *Analyzer = @ptrCast(@alignCast(p));
-        if (!std.mem.eql(u8, dir, an.dir)) return null;
-        const m = an.module(name) orelse return null;
+        const m = an.moduleIn(dir, name) orelse return null;
         return &m.types;
     }
 
@@ -565,26 +626,33 @@ const Analyzer = struct {
         return Io.Dir.cwd().readFileAlloc(an.io, path, an.a, .limited(16 << 20)) catch null;
     }
 
-    /// The sibling module `name` (`Counter`): `Counter.boink`, else `Counter.roc`.
+    /// The module that the template calls `name` (`Counter`).
     fn module(an: *Analyzer, name: []const u8) ?*Module {
-        if (an.modules.get(name)) |m| return m;
+        const key = an.keyOf(name) orelse return null;
+        return an.moduleIn(an.pathOf(importsm.dirOf(key)) catch return null, importsm.lastPart(key));
+    }
+
+    /// The module `name` of the directory `dir`: `Counter.boink`, else `Counter.roc`.
+    fn moduleIn(an: *Analyzer, dir: []const u8, name: []const u8) ?*Module {
+        const stem = if (std.mem.eql(u8, dir, ".")) name else std.fs.path.join(an.a, &.{ dir, name }) catch return null;
+        if (an.modules.get(stem)) |m| return m;
         const m = an.a.create(Module) catch return null;
         // A route file of the tree (`RoutesLayout`, RT3), by its module name.
-        if (an.route) |h| if (h.tree.byModule(name)) |f| {
-            m.* = scanModule(an.a, std.fs.path.join(an.a, &.{ h.app_dir, f.rel }) catch return null, f.src, true) catch return null;
-            m.types.dir = h.app_dir;
-            an.modules.put(an.a, name, m) catch return null;
-            return m;
-        };
-        const boink = std.fmt.allocPrint(an.a, "{s}/{s}.boink", .{ an.dir, name }) catch return null;
-        if (an.read(boink)) |text| {
-            m.* = scanModule(an.a, boink, text, true) catch return null;
+        const route = if (an.route) |h| if (std.mem.eql(u8, dir, an.root)) h.tree.byModule(name) else null else null;
+        if (route) |f| {
+            m.* = scanModule(an.a, an.pathOf(f.rel) catch return null, f.src, true) catch return null;
+            m.types.dir = an.root;
         } else {
-            const roc = std.fmt.allocPrint(an.a, "{s}/{s}.roc", .{ an.dir, name }) catch return null;
-            const text = an.read(roc) orelse return null;
-            m.* = scanModule(an.a, roc, text, false) catch return null;
+            const boink = std.mem.concat(an.a, u8, &.{ stem, ".boink" }) catch return null;
+            if (an.read(boink)) |text| {
+                m.* = scanModule(an.a, boink, text, true) catch return null;
+            } else {
+                const roc = std.mem.concat(an.a, u8, &.{ stem, ".roc" }) catch return null;
+                const text = an.read(roc) orelse return null;
+                m.* = scanModule(an.a, roc, text, false) catch return null;
+            }
         }
-        an.modules.put(an.a, name, m) catch return null;
+        an.modules.put(an.a, stem, m) catch return null;
         return m;
     }
 
@@ -917,6 +985,7 @@ const K = struct {
     const variable = 6;
     const class = 7;
     const module = 9;
+    const folder = 19;
     const property = 10;
     const keyword = 14;
     const snippet = 15;
@@ -939,6 +1008,7 @@ pub fn complete(a: Allocator, io: Io, req: Request) Allocator.Error![]const Item
     switch (contextAt(req.schema, src, off)) {
         .none => {},
         .script => {
+            if (try pathItems(&an, &out, off)) return out.items;
             try knownItems(&an, &out, off);
             try loadLineItems(&an, &out, off);
         },
@@ -1726,16 +1796,28 @@ pub fn define(a: Allocator, io: Io, req: Request) Allocator.Error![]const Locati
             return out.items;
         };
     };
+    // The path of an import.
+    for (try importsm.scanTemplate(a, src)) |im| {
+        const at = offsetIn(src, im.path) orelse continue;
+        if (off < at or off > at + im.path.len) continue;
+        const key = switch (try importsm.targetOf(a, importsm.dirOf(an.key), im)) {
+            .key => |k| k,
+            else => return out.items,
+        };
+        for (std.enums.values(importsm.Kind)) |kind| if (an.fileOf(key, kind.ext())) |path| {
+            try out.append(a, .{ .path = path, .range = rangeOf("", 0, 0) });
+            break;
+        };
+        return out.items;
+    }
     switch (contextAt(req.schema, src, off)) {
         .tag_name => {
             var s = off;
             while (s > 0 and (isWord(src[s - 1]) or src[s - 1] == '.')) s -= 1;
             const name = src[s..we];
             if (name.len > 0 and std.ascii.isUpper(name[0])) if (an.module(name)) |m| try out.append(a, fileStart(m)) else {
-                for (jsfilem.extensions) |ext| {
-                    const path = try std.fmt.allocPrint(a, "{s}/{s}{s}", .{ an.dir, name, ext });
-                    if (an.read(path)) |text| try out.append(a, .{ .path = path, .range = rangeOf(text, 0, 0) });
-                }
+                const key = an.keyOf(name) orelse return out.items;
+                for (jsfilem.extensions) |ext| if (an.fileOf(key, ext)) |path| try out.append(a, .{ .path = path, .range = rangeOf("", 0, 0) });
             };
         },
         .attr_name => |t| {
@@ -1834,32 +1916,75 @@ fn fileStart(m: *const Module) Location {
     return .{ .path = m.path, .range = rangeOf(m.src, 0, 0) };
 }
 
-/// The component modules next to the template: the other `.boink` files of
-/// its directory, from the disk and the open buffers.
+/// The components that a tag can name with no new import: the other `.boink` files of the
+/// template's directory, from the disk and the open buffers, and the imported components.
 fn siblingNames(an: *Analyzer) ![]const []const u8 {
     var out: std.ArrayList([]const u8) = .empty;
     const self_base = std.fs.path.stem(an.req.path);
-    var dir = Io.Dir.cwd().openDir(an.io, an.dir, .{ .iterate = true }) catch null;
-    if (dir) |*d| {
-        defer d.close(an.io);
-        var it = d.iterate();
-        while (it.next(an.io) catch null) |e| {
-            if (!std.mem.endsWith(u8, e.name, ".boink")) continue;
-            const stem = std.fs.path.stem(e.name);
-            if (std.mem.eql(u8, stem, self_base) or stem.len == 0 or !std.ascii.isUpper(stem[0])) continue;
-            try out.append(an.a, try an.a.dupe(u8, stem));
-        }
+    for (try filesIn(an, importsm.dirOf(an.key))) |name| {
+        if (!std.mem.endsWith(u8, name, ".boink")) continue;
+        const stem = std.fs.path.stem(name);
+        if (std.mem.eql(u8, stem, self_base) or !std.ascii.isUpper(stem[0])) continue;
+        try addName(an.a, &out, stem);
     }
-    for (an.req.open) |doc| {
-        if (!std.mem.eql(u8, std.fs.path.dirname(doc.path) orelse ".", an.dir) or !std.mem.endsWith(u8, doc.path, ".boink")) continue;
-        const stem = std.fs.path.stem(doc.path);
-        if (std.mem.eql(u8, stem, self_base)) continue;
-        for (out.items) |o| {
-            if (std.mem.eql(u8, o, stem)) break;
-        } else try out.append(an.a, stem);
+    for (an.binds) |b| {
+        const key = b.key orelse continue;
+        for ([_][]const u8{ ".boink", ".js", ".ts" }) |ext| if (an.fileOf(key, ext) != null) try addName(an.a, &out, b.name);
     }
     sortm.texts(out.items);
     return out.items;
+}
+
+fn addName(a: Allocator, out: *std.ArrayList([]const u8), name: []const u8) Allocator.Error!void {
+    for (out.items) |o| if (std.mem.eql(u8, o, name)) return;
+    try out.append(a, name);
+}
+
+/// The names in the directory `dir` (from the root), from the disk and the open buffers. The name
+/// of a directory ends in `/`.
+fn filesIn(an: *Analyzer, dir: []const u8) Allocator.Error![]const []const u8 {
+    var tree: importsm.Tree = .{ .a = an.a, .io = an.io, .root = an.root };
+    var out: std.ArrayList([]const u8) = .empty;
+    for (try tree.list(dir)) |name| try out.append(an.a, name);
+    const path = try an.pathOf(dir);
+    for (an.req.open) |d| if (std.mem.eql(u8, std.fs.path.dirname(d.path) orelse ".", path)) try addName(an.a, &out, std.fs.path.basename(d.path));
+    return out.items;
+}
+
+/// In the path of an `import` line (`import /lib/`, `import ./`): the directories and the modules
+/// of the directory that is typed. False elsewhere.
+fn pathItems(an: *Analyzer, out: *std.ArrayList(Item), off: u32) Allocator.Error!bool {
+    const a = an.a;
+    const before = an.req.text[0..off];
+    const line = std.mem.trimStart(u8, before[if (std.mem.lastIndexOfScalar(u8, before, '\n')) |n| n + 1 else 0..], " \t");
+    if (!std.mem.startsWith(u8, line, "import ")) return false;
+    const path = std.mem.trimStart(u8, line["import ".len..], " \t");
+    const slash = std.mem.lastIndexOfScalar(u8, path, '/') orelse return false;
+    if (std.mem.indexOfAny(u8, path, " \t\"") != null) return false;
+    // A module of the typed directory, for its key.
+    const typed = importsm.parse(try std.mem.concat(a, u8, &.{ "import ", path[0 .. slash + 1], "X" }), 0).?;
+    const dir = switch (try importsm.targetOf(a, importsm.dirOf(an.key), typed)) {
+        .key => |k| importsm.dirOf(k),
+        else => return true,
+    };
+    var seen: std.ArrayList([]const u8) = .empty;
+    for (try filesIn(an, dir)) |name| {
+        if (std.mem.endsWith(u8, name, "/")) {
+            const sub = name[0 .. name.len - 1];
+            if (importsm.mayHoldModules(sub)) try out.append(a, .{ .label = sub, .kind = K.folder, .detail = "directory" });
+            continue;
+        }
+        const ext = std.fs.path.extension(name);
+        const stem = withoutExt(name);
+        for (std.enums.values(importsm.Kind)) |kind| {
+            if (!std.mem.eql(u8, ext, kind.ext()) or !std.ascii.isUpper(stem[0])) continue;
+            if (std.mem.eql(u8, try importsm.inDir(a, dir, stem), an.key)) continue;
+            const known = seen.items.len;
+            try addName(a, &seen, stem);
+            if (seen.items.len > known) try out.append(a, .{ .label = stem, .kind = K.module, .detail = name });
+        }
+    }
+    return true;
 }
 
 // ---- hover: the type P3 knows, and the read or write set (`boink explain`) ----
@@ -3112,7 +3237,7 @@ test "lsp_analyze: a use of a component checked against its Props and Binds, fro
     const req: Request = .{ .op = "diagnose", .path = "/x/Shop.boink", .text = user, .open = &.{.{ .path = "/x/Counter.boink", .text = counter }} };
     const good = try diagnoseUses(a, testing.io, req);
     try testing.expectEqual(@as(usize, 1), good.uses.len);
-    try testing.expectEqualStrings("Counter", good.uses[0]);
+    try testing.expectEqualStrings("Counter", std.fs.path.basename(good.uses[0]));
     for (good.diagnostics) |d| try testing.expect(!std.mem.eql(u8, d.code, "COMPONENT PROP"));
     var r2 = req;
     r2.open = &.{.{ .path = "/x/Counter.boink", .text = renamed }};
