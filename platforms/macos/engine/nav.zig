@@ -593,7 +593,7 @@ pub fn askFocus(selector: []const u8) void {
 /// `SELECTOR\ni INDEX ALIGN`, owned.
 var scrolls: std.ArrayList([]u8) = .empty;
 
-/// `ctx.scroll_to!(selector, target, align)`: the host scrolls the first lazy list at or in the
+/// `ctx.scroll_to!(selector, target, align)`: the host scrolls the first lazy list or tiles at or in the
 /// first element that `selector` matches, after the turn.
 pub fn askScroll(request: []const u8) void {
     scrolls.append(gpa, dupe(request)) catch oom();

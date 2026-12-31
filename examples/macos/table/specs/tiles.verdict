@@ -27,4 +27,7 @@ ok 25 expect-absent role cell "Photo 200"
 ok 26 scroll css "#pictures" 190 10
 ok 27 expect-attr role cell "Photo 200" "selected" "true"
 ok 28 expect-absent role cell "Photo 151"
-passed 28 of 28
+ok 29 click role button "Go to picture 101"
+ok 30 expect-visible role cell "Photo 101"
+ok 31 expect-absent role cell "Photo 200"
+passed 31 of 31

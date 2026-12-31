@@ -159,6 +159,7 @@ load_people! = |n, io| {
 		{/each}
 	</list>
 	<Folders bind:open={folders_open} bind:picked={folders_picked} />
+	<button onclick={|_, ctx| ctx.scroll_to!("#pictures", Index(100), Start)}>Go to picture 101</button>
 	<Pictures bind:picked={pictures_picked} bind:opened={pictures_opened} />
 	<button onclick={|_| people_shown = Bool.True}>People</button>
 	{#if people_shown}

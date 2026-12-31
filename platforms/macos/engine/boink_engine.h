@@ -272,7 +272,7 @@ uint32_t boink_engine_quit_work(void);
  * system (a `Router.load!`, or a push to another origin); 5: `ctx.focus!`, `text` the
  * "first\nSELECTOR" or "last\nSELECTOR" (`#id` or `[invalid]`): the first (or last) matching view in key-view order becomes the first
  * responder; 6: `ctx.scroll_to!`, `text` "SELECTOR\nk KEY ALIGN" or "SELECTOR\ni INDEX ALIGN" (ALIGN
- * `start`, `center`, `end` or `nearest`): the first lazy list at or in the first element that
+ * `start`, `center`, `end` or `nearest`): the first lazy list or tiles at or in the first element that
  * SELECTOR (`#id`) matches scrolls so that the row shows (boink_engine_lazy_find gives the place
  * of a key); 7: the active tab changed to tab `to` from tab `from` (equal when the router starts its
  * tabs: the entries so far are of that tab), `text` the URL of its top entry, and the entries of 1 to 3

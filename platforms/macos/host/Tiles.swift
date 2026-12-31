@@ -420,13 +420,26 @@ final class TilesBox: Box, NSCollectionViewDataSource, NSCollectionViewDelegate 
         return moved
     }
 
-    /// Scroll so that the line of `place` is at the top (the spec's `scroll`).
-    func scroll(toPlace place: Int) {
+    /// Scroll so that the line of `place` is at the top (`start`; the spec's `scroll`), in the
+    /// middle (`center`) or at the bottom (`end`) of the tiles in sight, or as little as shows the
+    /// whole line (`nearest`; not at all when it shows). The tiles have one size, so a place
+    /// does not move when its tile mounts.
+    func scroll(toPlace place: Int, align: String = "start") {
         guard place >= 0, place < total else { return }
         let pitch = flow.itemSize.height + flow.minimumLineSpacing
-        let y = flow.sectionInset.top + CGFloat(place / perLine) * pitch
-        let most = max(collection.frame.height - clip.bounds.height, 0)
-        clip.scroll(to: NSPoint(x: 0, y: min(y, most)))
+        let top = flow.sectionInset.top + CGFloat(place / perLine) * pitch
+        let bottom = top + flow.itemSize.height
+        let view = clip.bounds
+        let y: CGFloat
+        switch align {
+        case "start": y = top
+        case "center": y = (top + bottom - view.height) / 2
+        case "end": y = bottom - view.height
+        default:
+            if top < view.minY { y = top } else if bottom > view.maxY { y = bottom - view.height } else { return }
+        }
+        let most = max(collection.frame.height - view.height, 0)
+        clip.scroll(to: NSPoint(x: 0, y: min(max(y, 0), most)))
         reflectScrolledClipView(clip)
     }
 

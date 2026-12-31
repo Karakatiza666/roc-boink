@@ -1004,8 +1004,8 @@ extension Host {
         drain()
     }
 
-    /// `ctx.scroll_to!` (`SELECTOR\nk KEY ALIGN` or `SELECTOR\ni INDEX ALIGN`): the first lazy list at or
-    /// in the first element that `SELECTOR` (`#id`, or an element's name) matches scrolls so that the row
+    /// `ctx.scroll_to!` (`SELECTOR\nk KEY ALIGN` or `SELECTOR\ni INDEX ALIGN`): the first lazy list or tiles at or
+    /// in the first element that `SELECTOR` (`#id`, or an element's name) matches scrolls so that the place
     /// shows. A key that the list does not show does nothing.
     func scrollTo(_ text: String) {
         guard let nl = text.firstIndex(of: "\n") else { return }
@@ -1017,10 +1017,10 @@ extension Host {
         func hit(_ n: Node) -> Bool {
             selector.hasPrefix("#") ? n.attrs["id"] == String(selector.dropFirst()) : n.name == Host.elementName(selector)
         }
-        // The first lazy list at or in a match.
+        // The first lazy list or tiles at or in a match.
         func lazyIn(_ n: Node, _ inside: Bool) -> Node? {
             let here = inside || hit(n)
-            if here, n.lazyEach != nil, n.view is ListBox { return n }
+            if here, n.lazyEach != nil, n.view is ListBox || n.view is TilesBox { return n }
             for child in n.children {
                 if let found = lazyIn(child, here) { return found }
             }
@@ -1036,7 +1036,7 @@ extension Host {
         }
         var target: Node?
         if let match = firstMatch(root) { target = lazyIn(match, true) }
-        guard let list = target, let lz = list.lazyEach, let box = list.view as? ListBox, lz.len > 0 else { return }
+        guard let list = target, let lz = list.lazyEach, lz.len > 0 else { return }
         let place: Int
         if request.hasPrefix("i") {
             place = min(Int(what) ?? 0, lz.len - 1)
@@ -1046,7 +1046,8 @@ extension Host {
         } else {
             return
         }
-        box.scroll(toPlace: place, align: align)
+        (list.view as? ListBox)?.scroll(toPlace: place, align: align)
+        (list.view as? TilesBox)?.scroll(toPlace: place, align: align)
     }
 
     /// Give a list row that has none its views, with every attribute and

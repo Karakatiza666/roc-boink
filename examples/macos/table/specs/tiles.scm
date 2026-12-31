@@ -4,7 +4,7 @@
 ; Shift click adds the tiles from the last click, a Command click puts one tile in or takes it
 ; out; `onselectionchange` gives the places, and each tile shows `selected` from the app's ids.
 ; A double click or Return opens tiles (`onactivate`). Only the tiles in view are mounted: the
-; scroll step mounts others, and a place that is not mounted can be selected (`select-rows`).
+; scroll step and `ctx.scroll_to!` mount others, and a place that is not mounted can be selected (`select-rows`).
 ; Picture i is "Photo 00i" at place i - 1.
 (test "tiles"
   (setup
@@ -37,4 +37,8 @@
     (expect-absent (role cell :name "Photo 200"))
     (only macos (scroll (css "#pictures") 190 10))
     (expect-attr (role cell :name "Photo 200") "selected" "true")
-    (expect-absent (role cell :name "Photo 151"))))
+    (expect-absent (role cell :name "Photo 151"))
+    ; `ctx.scroll_to!` brings a place of the tiles in view.
+    (click (role button :name "Go to picture 101"))
+    (expect-visible (role cell :name "Photo 101"))
+    (expect-absent (role cell :name "Photo 200"))))
