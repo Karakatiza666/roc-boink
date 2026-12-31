@@ -2556,11 +2556,7 @@ fn claimedFiles(ctx: *Ctx, dir_path: []const u8) !?[]const Claimed {
         }
     };
     if (failed) return null;
-    std.mem.sort(Claimed, out.items, {}, struct {
-        fn less(_: void, x: Claimed, y: Claimed) bool {
-            return std.mem.lessThan(u8, x.path, y.path);
-        }
-    }.less);
+    sortm.unique(Claimed, "path", out.items);
     return out.items;
 }
 

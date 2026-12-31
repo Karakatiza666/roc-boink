@@ -1336,7 +1336,7 @@ fn savedSince(io: Io, dir_path: []const u8, w: *const Watch, time: i96) !bool {
     defer dir.close(io);
     const names = try templateNames(a, io, dir_path, w);
     for (names.items) |n| if ((dir.statFile(io, n, .{}) catch continue).mtime.nanoseconds >= time) return true;
-    // Also the other files that only that build named, such as an imported module.
+    // The other files that the build read, such as an imported module.
     for (w.code) |p| if ((Io.Dir.cwd().statFile(io, p, .{}) catch continue).mtime.nanoseconds >= time) return true;
     return false;
 }

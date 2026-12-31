@@ -105,8 +105,8 @@ PW="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwrigh
 dev "$lib" "$((port + 5))" src/app.roc
 PW="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" \
   timeout 200 node tests/e2e/dev_lib.mjs "http://127.0.0.1:$((port + 5))/" "$lib/src" "$lib.log" || bad=1
-# An app that starts with no template stays at level 1 only until it has one: the L3 app gets the
-# app.roc and the Counter of the web template, then a markup edit of the Counter runs no build.
+# An app that starts with no template gets level 2 with its first one: the L3 app gets the app.roc
+# and the Counter of the web template, then a markup edit of the Counter runs no build.
 kill "${pids[5]}" 2>/dev/null
 wait "${pids[5]}" 2>/dev/null
 late=.tmp/dev-web-late
