@@ -1,4 +1,4 @@
-# The shared tapes of contract 2 of core `Tape`, and the listing that each reader must give for them.
+# The shared tapes of contracts 2 and 3 of core `Tape`, and the listing that each reader must give for them.
 #
 #   python3 -I tests/unit/tapes/make.py [--check]
 #
@@ -45,8 +45,11 @@ def hexed(b):
 
 
 class Tape:
-    def __init__(self, host=b"web", code=b"0badcafe", holds=0, flags=b""):
-        self.bytes = b"tape" + u32(2) + some(host) + some(code) + v(holds) + some(flags)
+    def __init__(self, host=b"web", code=b"0badcafe", holds=0, flags=b"", contract=3):
+        self.contract = contract
+        self.bodies = {}
+        self.old = b""
+        self.bytes = b"tape" + u32(contract) + some(host) + some(code) + v(holds) + some(flags)
         self.lines = [f"head {hexed(host)} {hexed(code)} {holds} {hexed(flags)}"]
         self.block = [0] * 200
         self.vsync = 0
@@ -56,6 +59,22 @@ class Tape:
         if n is None:
             return self.block[i] | self.block[i + 1] << 32
         self.block[i], self.block[i + 1] = n & 0xFFFFFFFF, n >> 32 & 0xFFFFFFFF
+
+    # `parts`: bytes, and numbers of calls whose answer has a body that is in `mail` as hex text.
+    def mail(self, parts):
+        if self.contract == 2:
+            return some(parts), parts
+        refs, own, all = [], b"", b""
+        since = 0
+        for part in [parts] if isinstance(parts, bytes) else parts:
+            if isinstance(part, bytes):
+                own, all, since = own + part, all + part, since + len(part)
+            else:
+                refs.append(v(since) + v(self.asks - 1 - part))
+                all, since = all + self.bodies[part].hex().encode(), 0
+        same = len(os.path.commonprefix([own, self.old]))
+        self.old = own
+        return v(len(refs)) + b"".join(refs) + v(len(own)) + (v(same) + some(own[same:]) if own else b""), all
 
     # `words`: those that do not follow from the turn before.
     def turn(self, gap, words={}, arrival=False, wide=True, events=b"", readbacks=b"", mail=b"", hash=7):
@@ -77,8 +96,11 @@ class Tape:
             out += v(i - last - 1) + v(2 * d if d >= 0 else -2 * d - 1)
             self.block[i] = words[i]
             last = i
-        for l in (events, readbacks, mail):
+        for l in (events, readbacks):
             out += some(l) if l else b""
+        if mail:
+            coded, mail = self.mail(mail)
+            out += coded
         self.bytes += out + u32(hash)
         shown = " ".join(f"{i}={w:x}" for i, w in enumerate(self.block) if w)
         self.lines.append(f"turn {self.turns} {'arrival' if arrival else 'vsync'} {200 if wide else 37} {hash:08x} {shown} | {hexed(events)} {hexed(readbacks)} {hexed(mail)}")
@@ -99,6 +121,7 @@ class Tape:
             line += f"own {hash:08x}"
         else:
             self.bytes += v(num) + some(text) + some(body)
+            self.bodies[number] = body
             line += f"{['', 'both', 'taped'][form]} {num} {hexed(text)} {hexed(body)}"
         self.lines.append(line)
         return self
@@ -126,14 +149,19 @@ class Tape:
 first = {10: 1280, 11: 720, 12: 0x3F800000}
 
 
-def load():
+def load(contract=3):
     return (
-        Tape(holds=5, flags="/é?a=1".encode())
+        Tape(holds=5, flags="/é?a=1".encode(), contract=contract)
         .ask(120).ask(5).answer(1, 200, 2, num=1798500000123)
         .answer(0, 200, 0, hash=0xFFFFFFFF).turn(0, {**first, 4: 0x80000000, 5: 3}, wide=False)
         .ask(143).ask(149).turn(16600000).answer(3, 200, 1, num=9, text=b"", body=bytes(range(20)))
         .page().answer(2, 2, 0).turn(16700000)
     )
+
+
+# A turn with `mail` whose bytes are `coded`.
+def mailed(coded):
+    return load().ask(24).answer(4, 200, 2, body=b"abcdefgh").bad(b"\x20\x01" + coded + u32(7))
 
 
 tapes = {
@@ -148,11 +176,29 @@ tapes = {
         .end(),
         "whole",
     ),
+    # Packets of the network: the answers have them, and `mail` has them again as hex text.
+    "packets": (
+        Tape(holds=6).ask(24).answer(0, 200, 2, num=2, body=bytes(range(0, 256, 5))).ask(24)
+        .turn(0, first, mail=[b"\1\0\0\0head:m", 0, b"\0\0"]).answer(1, 200, 2, num=2, body=b"\xff" * 9).ask(24).ask(22)
+        .answer(2, 200, 2, num=2, body=b"").answer(3, 200, 2, body=b"12345678")
+        .turn(1, mail=[b"\1\0\0\0head:m", 3, b"\0\0longer than the last", 1, 2]).turn(1, mail=b"\1\0\0\0hEad").turn(1)
+        .turn(1, mail=b"\1\0\0\0hEad").end(),
+        "whole",
+    ),
+    # A tape of an older recorder.
+    "contract-2": (load(2).turn(1, mail=b"\0\4mail").turn(1, mail=b"\0\4mail").end(), "whole"),
     "empty": (Tape().end(), "whole"),
     # The game stopped while it recorded.
     "open": (load(), "open"),
     "cut-turn": (load().turn(1, {14: 5}).cut(1), "cut"),
     "cut-list": (load().turn(1, mail=bytes(300)).cut(200), "cut"),
+    "cut-mail": (mailed(b"\1\0\0\3\0\3a"), "cut"),
+    "bad-mail-own": (mailed(b"\1\0\4\0"), "damaged"),
+    "bad-mail-call": (mailed(b"\1\0\5\0"), "damaged"),
+    "bad-mail-twice": (mailed(b"\2\0\0\0\0\0"), "damaged"),
+    "bad-mail-place": (mailed(b"\1\4\0\3\0\3abc"), "damaged"),
+    "bad-mail-same": (mailed(b"\0\3\1\2ab"), "damaged"),
+    "bad-mail-more": (mailed(b"\0\3\0\4abcd"), "damaged"),
     "cut-answer": (load().ask(1).answer(4, 200, 2, text=b"abc").cut(3), "cut"),
     "cut-number": (load().bad(b"\x80\x80"), "cut"),
     "bad-record": (load().bad(b"\x84\x00"), "damaged"),

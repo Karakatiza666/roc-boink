@@ -16,8 +16,8 @@
 //   testTape.waits()      the record of the tape that the page waits for
 //   testTape.result()     '' when every turn played had the hash of the tape, else the first that
 //                         differs and what else differs from the recording
-//   testTape.sizes(turn)  the bytes of the tape by source, from this turn on: { turns, net, calls }
 //   testTape.parse(bytes) { host, code, holds, flags, records, end }, or a string: no tape at all
+//   testTape.sizes(turn)  the bytes of the tape by source, from this turn on: { turns, net, calls }
 //
 // A replay keeps the order of the tape: a call of a task gets its answer, and a turn runs, only when
 // each record before it has happened.
@@ -33,7 +33,8 @@
   function parse(bytes) {
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     if (bytes.length < 8 || view.getUint32(0, true) !== 0x65706174) return 'not a tape';
-    if (view.getUint32(4, true) !== 2) return `tape contract ${view.getUint32(4, true)}, this page plays contract 2`;
+    const contract = view.getUint32(4, true);
+    if (contract !== 2 && contract !== 3) return `tape contract ${contract}, this page plays contracts 2 and 3`;
     let p = 8;
     const need = (n) => {
       if (n > bytes.length - p) throw 'cut';
@@ -62,6 +63,41 @@
     let turns = 0;
     let asks = 0;
     const answered = new Set();
+    // Of the answers that no `mail` has referred to: number to body. And the own bytes of the last `mail`.
+    const bodies = new Map();
+    let old = [];
+    let refers = false;
+    const mail = () => {
+      const refs = [];
+      for (let n = v(); n > 0; n--) {
+        const place = v();
+        const number = asks - 1 - v();
+        if (!bodies.has(number)) throw 'damaged';
+        refs.push([place, hex(bodies.get(number))]);
+        bodies.delete(number);
+        refers = true;
+      }
+      const size = v();
+      const own = [];
+      while (own.length < size) {
+        const same = v();
+        if (same > Math.max(0, Math.min(size, old.length) - own.length)) throw 'damaged';
+        for (let k = 0; k < same; k++) own.push(old[own.length]);
+        const more = v();
+        if (more > size - own.length) throw 'damaged';
+        for (let k = need(more), end = k + more; k < end; k++) own.push(bytes[k]);
+      }
+      old = own;
+      const out = [];
+      let at = 0;
+      for (const [place, text] of refs) {
+        if (place > size - at) throw 'damaged';
+        for (const end = at + place; at < end; at++) out.push(own[at]);
+        for (let k = 0; k < text.length; k++) out.push(text.charCodeAt(k));
+      }
+      for (; at < size; at++) out.push(own[at]);
+      return Uint8Array.from(out);
+    };
     const record = (tag) => {
       if (tag < 128) {
         if (tag > 63) throw 'damaged';
@@ -76,8 +112,10 @@
           if (z >= 2 ** 32) throw 'damaged';
           at.block[i] += (z >>> 1) ^ -(z & 1);
         }
-        const lists = [TURN.events, TURN.readbacks, TURN.mail].map((bit) => (tag & bit ? list() : new Uint8Array()));
-        return { tag: 0, arrival: !!(tag & TURN.arrival), block: at.block.slice(), words, lists, hash: u32(), turn: turns++ };
+        const from = p;
+        refers = false;
+        const lists = [TURN.events, TURN.readbacks, TURN.mail].map((bit) => (!(tag & bit) ? new Uint8Array() : bit === TURN.mail && contract === 3 ? mail() : list()));
+        return { tag: 0, arrival: !!(tag & TURN.arrival), block: at.block.slice(), words, lists, net: refers ? p - from : 0, hash: u32(), turn: turns++ };
       }
       if (tag === R.ASK) return { tag, kind: v(), number: asks++ };
       if (tag === R.PAGE) return { tag };
@@ -88,6 +126,7 @@
       if (r.form > R.TAPED) throw 'damaged';
       if (r.form === R.OWN) r.hash = u32();
       else (r.num = v()), (r.text = text()), (r.body = list());
+      if (r.form !== R.OWN) bodies.set(number, r.body);
       answered.add(number);
       return r;
     };
@@ -335,12 +374,13 @@
     refused: () => refused,
     left: () => (tape ? turnCount - played : 0),
     turns: () => (tape ? played : R.now.turns()),
-    // `net`: the calls of WebSockets.
+    // `net`: the calls of WebSockets, and the lists of a turn that refer to their answers.
     sizes(turn) {
       const out = { turns: 0, net: 0, calls: 0 };
       let passed = 0;
       for (const r of records) {
-        if (passed >= turn) out[r.tag === 0 ? 'turns' : [R.ASK, R.ANSWER].includes(r.tag) && kinds[r.number] >= 20 && kinds[r.number] <= 28 ? 'net' : 'calls'] += r.size;
+        if (passed >= turn && r.tag === 0) (out.turns += r.size - r.net), (out.net += r.net);
+        else if (passed >= turn) out[[R.ASK, R.ANSWER].includes(r.tag) && kinds[r.number] >= 20 && kinds[r.number] <= 28 ? 'net' : 'calls'] += r.size;
         if (r.tag === 0) passed++;
       }
       return out;

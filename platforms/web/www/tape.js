@@ -86,6 +86,42 @@
   }
   const start = () => ({ block: new Uint32Array(FIXED_WORDS), vsync: 0 });
 
+  // `mail` without the texts that are the body of an answer in hex: { own, refs }, where a ref is
+  // [the own bytes before it, the number of the call]. `heard`: the answers that no turn had yet.
+  function without(mail, heard) {
+    if (!heard.length) return { own: mail, refs: [] };
+    const all = Array.from(mail, (b) => String.fromCharCode(b)).join('');
+    const refs = [];
+    const own = writer();
+    const found = heard.map((h) => ({ h, at: all.indexOf(h.hex) })).filter((f) => f.at >= 0).sort((a, b) => a.at - b.at);
+    let end = 0;
+    for (const { h, at } of found) {
+      if (at < end) continue;
+      own.raw(mail.subarray(end, at));
+      refs.push([at - end, h.number]);
+      end = at + h.hex.length;
+      heard.splice(heard.indexOf(h), 1);
+    }
+    own.raw(mail.subarray(end));
+    return { own: own.done(), refs };
+  }
+  // The bytes `own` as runs: how many are as in `old` at the same place, how many are new, and those.
+  function runs(w, own, old) {
+    w.v(own.length);
+    for (let i = 0; i < own.length; ) {
+      const from = i;
+      while (i < own.length && own[i] === old[i]) i++;
+      const start = i;
+      // A run of fewer than 3 equal bytes is not shorter than those bytes.
+      let same = 0;
+      while (i < own.length && same < 3) same = own[i] === old[i++] ? same + 1 : 0;
+      if (same === 3) i -= 3;
+      w.v(start - from);
+      w.v(i - start);
+      w.raw(own.subarray(start, i));
+    }
+  }
+
   // One tape: `flags` of the page, and its records.
   function tape(flags) {
     const w = writer();
@@ -94,6 +130,9 @@
     let holds = 0;
     let asks = 0;
     let last = -1;
+    // The last answers whose body can come back in `mail`, and the own bytes of the last `mail`.
+    const heard = [];
+    let old = new Uint8Array();
     const tag = (t) => (w.byte(t), (last = t));
     return {
       turns: () => turns,
@@ -116,6 +155,9 @@
         w.v(a.num);
         w.text(a.text);
         w.list(a.body);
+        if (a.body.length < 8 || a.body.length > 4096) return;
+        heard.push({ number, hex: Array.from(a.body, (b) => b.toString(16).padStart(2, '0')).join('') });
+        if (heard.length > 32) heard.shift();
       },
       // `words`: the input block of 37 or 200 words. `lists`: `events`, `readbacks` and `mail`.
       turn(words, lists, hash) {
@@ -137,14 +179,21 @@
           at.block[i] = words[i] ?? 0;
           before = i;
         }
-        for (const l of lists) if (l.length) w.list(l);
+        for (const l of lists.slice(0, 2)) if (l.length) w.list(l);
+        if (lists[2].length) {
+          const { own, refs } = without(lists[2], heard);
+          w.v(refs.length);
+          for (const [place, number] of refs) w.v(place), w.v(asks - 1 - number);
+          runs(w, own, old);
+          old = own;
+        }
         w.u32(hash);
         turns++;
       },
       bytes(ended = true) {
         const out = writer();
         out.raw(utf8.encode('tape'));
-        out.u32(2);
+        out.u32(3);
         out.text('web');
         out.text(R.code);
         out.v(holds);

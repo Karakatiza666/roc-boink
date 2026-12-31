@@ -131,15 +131,63 @@ const Block = struct {
     }
 };
 
+/// `mail` of contract 3: its own bytes, which are runs of those of the last `mail` and new ones, and
+/// between them the bodies of answers as hex text.
+const Mail = struct {
+    gpa: std.mem.Allocator,
+    /// Of each call: the body of its answer, until a `mail` refers to it.
+    bodies: std.ArrayList(?[]const u8) = .empty,
+    old: []const u8 = "",
+
+    const Ref = struct { place: u64, body: []const u8 };
+
+    fn read(m: *Mail, r: *Reader) (Reader.Error || error{OutOfMemory})![]const u8 {
+        var refs: std.ArrayList(Ref) = .empty;
+        defer refs.deinit(m.gpa);
+        var left = try r.number();
+        while (left > 0) : (left -= 1) {
+            const place = try r.number();
+            const after = try r.number();
+            if (after >= m.bodies.items.len) return error.Damaged;
+            const slot = &m.bodies.items[m.bodies.items.len - 1 - @as(usize, @intCast(after))];
+            try refs.append(m.gpa, .{ .place = place, .body = slot.* orelse return error.Damaged });
+            slot.* = null;
+        }
+        const size = try r.number();
+        var own: std.ArrayList(u8) = .empty;
+        while (own.items.len < size) {
+            const at = own.items.len;
+            const same = try r.number();
+            if (same > @min(size, m.old.len) -| at) return error.Damaged;
+            try own.appendSlice(m.gpa, m.old[@min(at, m.old.len)..][0..@intCast(same)]);
+            const more = try r.number();
+            if (more > size - own.items.len) return error.Damaged;
+            try own.appendSlice(m.gpa, try r.take(more));
+        }
+        m.old = own.items;
+        if (refs.items.len == 0) return own.items;
+        var out: std.ArrayList(u8) = .empty;
+        var rest: []const u8 = own.items;
+        for (refs.items) |ref| {
+            if (ref.place > rest.len) return error.Damaged;
+            try out.appendSlice(m.gpa, rest[0..@intCast(ref.place)]);
+            rest = rest[@intCast(ref.place)..];
+            for (ref.body) |b| try out.appendSlice(m.gpa, &std.fmt.hex(b));
+        }
+        try out.appendSlice(m.gpa, rest);
+        return out.items;
+    }
+};
+
 const Flags = packed struct(u8) { arrival: bool, wide: bool, words: bool, events: bool, readbacks: bool, mail: bool, _: u2 };
 
-/// The tape in `bytes`, which it borrows. `contract` gets the contract of a tape that has another one.
+/// The tape in `bytes`, which it borrows. `gpa` also has each `mail` of contract 3, until the end of `gpa`. `contract` gets the contract of a tape that has another one.
 pub fn parse(gpa: std.mem.Allocator, bytes: []const u8, contract: *u32) error{ NotATape, OtherContract, OutOfMemory }!Tape {
     if (bytes.len < 8 or !std.mem.eql(u8, bytes[0..4], "tape")) return error.NotATape;
     contract.* = std.mem.readInt(u32, bytes[4..8], .little);
-    if (contract.* != 2) return error.OtherContract;
+    if (contract.* != 2 and contract.* != 3) return error.OtherContract;
     var t: Tape = .{};
-    read(gpa, bytes, &t) catch |e| switch (e) {
+    read(gpa, bytes, contract.* == 3, &t) catch |e| switch (e) {
         error.Cut => t.end = .cut,
         error.Damaged => t.end = .damaged,
         error.OutOfMemory => return error.OutOfMemory,
@@ -147,7 +195,7 @@ pub fn parse(gpa: std.mem.Allocator, bytes: []const u8, contract: *u32) error{ N
     return t;
 }
 
-fn read(gpa: std.mem.Allocator, bytes: []const u8, t: *Tape) (Reader.Error || error{OutOfMemory})!void {
+fn read(gpa: std.mem.Allocator, bytes: []const u8, refers: bool, t: *Tape) (Reader.Error || error{OutOfMemory})!void {
     var r: Reader = .{ .b = bytes, .at = 8 };
     t.host = try r.list();
     t.code = try r.list();
@@ -158,16 +206,19 @@ fn read(gpa: std.mem.Allocator, bytes: []const u8, t: *Tape) (Reader.Error || er
     // Whether each call has its answer.
     var answered: std.ArrayList(bool) = .empty;
     defer answered.deinit(gpa);
+    var mail: Mail = .{ .gpa = gpa };
+    defer mail.bodies.deinit(gpa);
     while (r.at < bytes.len) {
         const tag = try r.byte();
         switch (tag) {
             0...63 => {
-                try t.records.append(gpa, .{ .turn = try readTurn(&r, &block, @bitCast(tag)) });
+                try t.records.append(gpa, .{ .turn = try readTurn(&r, &block, @bitCast(tag), if (refers) &mail else null) });
                 turns += 1;
             },
             128 => {
                 const kind = try r.small();
                 try answered.append(gpa, false);
+                try mail.bodies.append(gpa, null);
                 try t.records.append(gpa, .{ .ask = kind });
             },
             129 => {
@@ -188,6 +239,7 @@ fn read(gpa: std.mem.Allocator, bytes: []const u8, t: *Tape) (Reader.Error || er
                     a.body = try r.list();
                 }
                 answered.items[number] = true;
+                if (a.form != .own) mail.bodies.items[number] = a.body;
                 try t.records.append(gpa, .{ .answer = a });
             },
             130 => try t.records.append(gpa, .page),
@@ -200,7 +252,7 @@ fn read(gpa: std.mem.Allocator, bytes: []const u8, t: *Tape) (Reader.Error || er
     }
 }
 
-fn readTurn(r: *Reader, block: *Block, flags: Flags) Reader.Error!Turn {
+fn readTurn(r: *Reader, block: *Block, flags: Flags, mail: ?*Mail) (Reader.Error || error{OutOfMemory})!Turn {
     const gap = try r.number();
     const words: u32 = if (flags.wide) word_count else base_words;
     block.step(words, gap, flags.arrival);
@@ -221,7 +273,7 @@ fn readTurn(r: *Reader, block: *Block, flags: Flags) Reader.Error!Turn {
         .lists = .{
             if (flags.events) try r.list() else "",
             if (flags.readbacks) try r.list() else "",
-            if (flags.mail) try r.list() else "",
+            if (!flags.mail) "" else if (mail) |m| try m.read(r) else try r.list(),
         },
         .hash = try r.word(),
     };

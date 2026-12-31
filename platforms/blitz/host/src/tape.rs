@@ -144,23 +144,80 @@ impl Block {
     }
 }
 
+/// `mail` of contract 3: its own bytes, which are runs of those of the last `mail` and new ones, and
+/// between them the bodies of answers as hex text.
+#[derive(Default)]
+struct Mail {
+    /// Of each call: the body of its answer, until a `mail` refers to it.
+    bodies: Vec<Option<Vec<u8>>>,
+    old: Vec<u8>,
+}
+
+impl Mail {
+    fn read(&mut self, r: &mut Reader) -> Result<Vec<u8>, End> {
+        let mut refs = Vec::new();
+        for _ in 0..r.number()? {
+            let place = r.number()?;
+            let after = r.number()?;
+            if after >= self.bodies.len() as u64 {
+                return Err(End::Damaged);
+            }
+            let number = self.bodies.len() - 1 - after as usize;
+            refs.push((place, self.bodies[number].take().ok_or(End::Damaged)?));
+        }
+        let size = r.number()?;
+        let mut own: Vec<u8> = Vec::new();
+        while (own.len() as u64) < size {
+            let at = own.len();
+            let same = r.number()?;
+            if same > size.min(self.old.len() as u64).saturating_sub(at as u64) {
+                return Err(End::Damaged);
+            }
+            if same > 0 {
+                own.extend_from_slice(&self.old[at..at + same as usize]);
+            }
+            let more = r.number()?;
+            if more > size - own.len() as u64 {
+                return Err(End::Damaged);
+            }
+            own.extend_from_slice(r.take(more)?);
+        }
+        let mut out = Vec::new();
+        let mut rest = &own[..];
+        for (place, body) in refs {
+            if place > rest.len() as u64 {
+                return Err(End::Damaged);
+            }
+            let (before, after) = rest.split_at(place as usize);
+            out.extend_from_slice(before);
+            for b in body {
+                out.extend_from_slice(format!("{b:02x}").as_bytes());
+            }
+            rest = after;
+        }
+        out.extend_from_slice(rest);
+        self.old = own;
+        Ok(out)
+    }
+}
+
 /// The tape in `bytes`, or why it is none.
 pub fn parse(bytes: &[u8]) -> Result<Tape, String> {
     if bytes.len() < 8 || &bytes[..4] != b"tape" {
         return Err("not a tape".into());
     }
     let contract = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
-    if contract != 2 {
-        return Err(format!("tape contract {contract}, this host plays contract 2"));
+    if contract != 2 && contract != 3 {
+        return Err(format!("tape contract {contract}, this host plays contracts 2 and 3"));
     }
     let mut tape = Tape::default();
-    if let Err(end) = read(&mut Reader { b: &bytes[8..] }, &mut tape) {
+    if let Err(end) = read(&mut Reader { b: &bytes[8..] }, contract == 3, &mut tape) {
         tape.end = end;
     }
     Ok(tape)
 }
 
-fn read(r: &mut Reader, t: &mut Tape) -> Result<(), End> {
+fn read(r: &mut Reader, refers: bool, t: &mut Tape) -> Result<(), End> {
     t.host = r.list()?;
     t.code = r.list()?;
     t.holds = r.number()?;
@@ -169,16 +226,18 @@ fn read(r: &mut Reader, t: &mut Tape) -> Result<(), End> {
     let mut turns = 0;
     // Whether each call has its answer.
     let mut answered: Vec<bool> = Vec::new();
+    let mut mail = Mail::default();
     while !r.b.is_empty() {
         let tag = r.byte()?;
         match tag {
             0..=63 => {
-                t.records.push(Record::Turn(Rc::new(read_turn(r, &mut block, tag)?)));
+                t.records.push(Record::Turn(Rc::new(read_turn(r, &mut block, tag, refers.then_some(&mut mail))?)));
                 turns += 1;
             }
             128 => {
                 t.records.push(Record::Ask(r.small()?));
                 answered.push(false);
+                mail.bodies.push(None);
             }
             129 => {
                 let after = r.number()?;
@@ -205,6 +264,9 @@ fn read(r: &mut Reader, t: &mut Tape) -> Result<(), End> {
                     a.body = r.list()?;
                 }
                 answered[number] = true;
+                if form != Form::Own {
+                    mail.bodies[number] = Some(a.body.clone());
+                }
                 t.records.push(Record::Answer(Rc::new(a)));
             }
             130 => t.records.push(Record::Page),
@@ -220,7 +282,7 @@ fn read(r: &mut Reader, t: &mut Tape) -> Result<(), End> {
     Ok(())
 }
 
-fn read_turn(r: &mut Reader, block: &mut Block, flags: u8) -> Result<Turn, End> {
+fn read_turn(r: &mut Reader, block: &mut Block, flags: u8, mut mail: Option<&mut Mail>) -> Result<Turn, End> {
     let arrival = flags & 1 != 0;
     let words = if flags & 2 != 0 { FIXED_WORDS } else { BASE_WORDS };
     let gap = r.number()?;
@@ -238,7 +300,10 @@ fn read_turn(r: &mut Reader, block: &mut Block, flags: u8) -> Result<Turn, End> 
     let mut lists: [Vec<u8>; 3] = Default::default();
     for (k, list) in lists.iter_mut().enumerate() {
         if flags & (8 << k) != 0 {
-            *list = r.list()?;
+            *list = match &mut mail {
+                Some(mail) if k == 2 => mail.read(r)?,
+                _ => r.list()?,
+            };
         }
     }
     Ok(Turn { arrival, words, fixed: block.words, lists, hash: r.word()? })

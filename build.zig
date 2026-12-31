@@ -2713,7 +2713,7 @@ fn addFrameTest(b: *std.Build, parent: *std.Build.Step) void {
     const tape = b.createModule(.{ .root_source_file = b.path("hostlib/tape/tape.zig"), .target = b.graph.host });
     tape.addAnonymousImport("tapes", .{ .root_source_file = b.path("tests/unit/tapes/tapes.zig") });
     step.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "hostlib-tape", .root_module = tape })).step);
-    for ([_][]const []const u8{ &.{ "python3", "-I", "tests/unit/tapes/make.py", "--check" }, &.{ "node", "tests/unit/tapes/read.mjs" }, &.{ "node", "tests/unit/tapes/code.mjs" } }) |argv| {
+    for ([_][]const []const u8{ &.{ "python3", "-I", "tests/unit/tapes/make.py", "--check" }, &.{ "node", "tests/unit/tapes/read.mjs" }, &.{ "node", "tests/unit/tapes/code.mjs" }, &.{ "node", "tests/unit/tapes/record.mjs" } }) |argv| {
         const run = b.addSystemCommand(argv);
         run.has_side_effects = true;
         step.dependOn(&run.step);
