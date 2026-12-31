@@ -151,8 +151,8 @@ The triangles of `navmesh` are made for the whole map, so they come last. The lo
 
 | Build | Map, picture and grid | Triangles too |
 | --- | --- | --- |
-| `boink dev` | 60 to 70 ms | 560 to 900 ms |
-| `boink dev --opt=speed` | not measured alone | 85 to 100 ms |
+| `boink dev` | 70 to 160 ms | 560 to 980 ms |
+| `boink dev --opt=speed` | 25 to 35 ms | 120 to 140 ms |
 
 [tests/live/field](../../tests/live/field/Walk.roc) is a whole game with it.
 
