@@ -26,6 +26,11 @@ def drop(text, name):
     return text[:begin] + text[text.index("\n\n", start) + 2:]
 
 
+# Without the pipelines of a part in the early request (`shapes_of`).
+def unasked(kit, name):
+    return re.sub(rf"\n(\t+)match \w+\.\?{name} \{{\n\t+Ok\(part\) => \{{\n\t+\$all = .*?\n\1\}}", "", kit, count=1, flags=re.S)
+
+
 # Without a field of the spec.
 def unfield(kit, name):
     return re.sub(rf"\n\t\t{name} \?: [^\n]*", "", kit, count=1)
@@ -42,7 +47,7 @@ def passes(files):
 
 
 def objects(files):
-    kit = swap(unfield(files["Kit.roc"], "objects"), "\t\t\tmade_objects!(spec, opened)?\n", "")
+    kit = swap(unfield(files["Kit.roc"], "objects"), "\t\t\t\t\t\tmade_objects!(spec, opened)?\n", "")
     kit = swap(kit, "with_objects(spec, k.game.user, w1)", "w1")
     kit = swap(kit, "with_objects(spec, k.game.user, user)", "user")
     start = kit.index("	## The GPU objects of the game itself. Make")
@@ -62,7 +67,7 @@ def net(files):
 def troops(files):
     kit = swap(unfield(files["Kit.roc"], "troops"), "extra: timed(spec, extra, game, alpha, Box.unbox(rules).step_ns)", "extra")
     kit = swap(kit, "trooped(spec, seen.extra, seen.stage, seen.library, art)", "(seen.extra, seen.stage)")
-    kit = swap(kit, "\tmade_troops!(screen, config, spec)?\n", "")
+    kit = unasked(swap(kit, "\tmade_troops!(screen, config, spec)?\n", ""), "troops")
     kit = swap(kit, "figure = k.extra.get().crowds.map(|c| c.absent()).find_first(|id| id != 0) ?? 0", "figure = 0.U32")
     for name in ("timed", "trooped", "made_troops!", "begin_troops", "draw_troops", "make_troops!"):
         kit = drop(kit, name)
@@ -84,7 +89,7 @@ def water(files):
     kit = re.sub(r"\n\t\tmatch fixed\.\?water \{.*?\n\t\t\}\n", "\n\t\t{ cells, zone, from, ground: soil }\n", kit, count=1, flags=re.S)
     start = kit.index("	## The water of `terrain`, for the field")
     kit = kit[:start] + kit[kit.index("	## The crowds of the package `troops`. Make", start):]
-    kit = swap(kit, "made_ground!(screen, config, parts, spec)?\n\tmade_water!(screen, config, spec)", "made_ground!(screen, config, parts, spec)")
+    kit = swap(kit, "\tmade_water!(screen, config, spec)?\n", "")
     kit = drop(drop(kit, "made_water!"), "make_water!")
     show = files["Show.roc"]
     start = show.index("	## The water on the ground, after `terrain`")

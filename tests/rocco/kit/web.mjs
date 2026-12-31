@@ -57,9 +57,17 @@ const until = async (probe, ms = 30000) => {
   return false;
 };
 
-// An init script: the allocations of each turn and the places of its command list.
+// An init script: the allocations of each turn, the places of its command list, the number of
+// render pipelines, and how many of them the page asked for before the first one was ready.
 function probe() {
-  const p = (window.probe = { turns: 0, allocs: [], places: [] });
+  const p = (window.probe = { turns: 0, allocs: [], places: [], pipelines: 0, together: 0 });
+  const make = GPUDevice.prototype.createRenderPipelineAsync;
+  let some = false;
+  GPUDevice.prototype.createRenderPipelineAsync = function (d) {
+    p.pipelines++;
+    if (!some) p.together++;
+    return make.call(this, d).finally(() => { some = true; });
+  };
   const real = WebAssembly.instantiate;
   WebAssembly.instantiate = async (m, imports) => {
     const r = await real(m, imports);
@@ -94,6 +102,11 @@ const score = async (page) => Number((await textIn(page, 'score')).split(' ')[1]
 
 const page = await open('');
 check(await until(async () => (await textIn(page, 'status')) === 'ready'), `the load ends (status "${await textIn(page, 'status')}")`);
+const inOneRound = async (p, name, count) => {
+  const { pipelines, together } = await p.evaluate(() => window.probe);
+  check(pipelines === count && together === count, `${name} asks for its ${count} pipelines at once (${pipelines}, ${together} at once)`);
+};
+await inOneRound(page, 'Dots', 2);
 check(await until(async () => (await page.evaluate(() => window.probe.turns)) > 30), 'the loop runs');
 // A rock at (315, 90) and the ship at (320, 340), of a field of 640 by 360.
 const at = [[315 / 640, 90 / 360], [320 / 640, 340 / 360], [600 / 640, 200 / 360]];
@@ -167,6 +180,7 @@ check(errors.length === loads() && loads() === 2, `no page error but the two mis
 missing = '-';
 const full = await open('app=cove');
 check(await until(async () => (await textIn(full, 'status')) === 'ready'), 'a second page loads');
+await inOneRound(full, 'Cove', 18);
 await full.click('#later');
 check(await until(async () => (await textIn(full, 'status')) === 'ready with later'), `a pack loads while the game runs ("${await textIn(full, 'status')}")`);
 if (process.env.SHOT) await full.screenshot({ path: process.env.SHOT });

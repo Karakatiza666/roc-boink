@@ -9,6 +9,7 @@ import core.Frame
 import core.GpuDevice
 import core.Io
 import core.Lens
+import core.Render
 import core.Saves
 import debug.Debug
 import devmode.DevMode
@@ -248,6 +249,7 @@ Kit(w, a, ev, c) := {
 	ModelsPart(s) : {
 		on : Bool,
 		built_in : Library -> Library,
+		shapes : Stage.Config, Library.Config -> List(Gfx.Shape),
 		make! : RoccoGpu.Screen(s), Stage.Config, Stage.Parts, Library.Config => Try(Models.Handles, Str),
 		sheet_kit : RoccoAssets.SheetKit,
 		draw : Models, Stage, Models.Handles -> (Models, Stage),
@@ -257,6 +259,7 @@ Kit(w, a, ev, c) := {
 	draw_models = {
 		on: Bool.True,
 		built_in: |library| library.builtin(Models.built_in({})),
+		shapes: |config, room| Models.kit(config, room).shapes,
 		make!: make_models!,
 		sheet_kit: Models.sheet_kit,
 		draw: Models.draw,
@@ -267,6 +270,7 @@ Kit(w, a, ev, c) := {
 	no_models = {
 		on: Bool.False,
 		built_in: |library| library,
+		shapes: |_, _| [],
 		make!: |_, _, _, _| Ok(no_handles),
 		sheet_kit: RoccoAssets.no_sheets,
 		draw: |all, stage, _| (all.skip(), stage),
@@ -342,7 +346,7 @@ Kit(w, a, ev, c) := {
 			Err(_) => Kit.ground(conf)
 		}
 		match fixed.?water {
-			Ok(part) => { cells, zone, from, ground: soil, water: part }
+			Ok(part) => { cells, zone, from, ground: { ..soil, shapes: |config, of| (soil.shapes)(config, of).concat((part.shapes)(config)) }, water: part }
 			Err(_) => { cells, zone, from, ground: soil }
 		}
 	}
@@ -352,6 +356,7 @@ Kit(w, a, ev, c) := {
 		conf : Terrain.Config,
 		# With no GPU objects it draws nothing: the ground before the load, and with no GPU.
 		new : Terrain.Config -> Terrain,
+		shapes : Stage.Config, Terrain.Config -> List(Gfx.Shape),
 		make! : RoccoGpu.Screen(s), Stage.Config, Stage.Parts, Terrain.Config => Try({}, Str),
 		take : Extra, Cells, Frame.Arrivals, Stage -> (Cells, Stage),
 	}
@@ -362,6 +367,7 @@ Kit(w, a, ev, c) := {
 	ground = |conf| {
 		conf,
 		new: Terrain.new,
+		shapes: |config, of| Terrain.kit(config, of).shapes,
 		make!: make_ground!,
 		take: take_ground,
 	}
@@ -380,22 +386,24 @@ Kit(w, a, ev, c) := {
 			{
 				conf,
 				new: Terrain.new,
+				shapes: |config, of| Terrain.painted(Terrain.kit(config, of), { data, source, level, rough }).shapes,
 				make!: |screen, config, parts, of| make_painted!(screen, config, parts, of, { data: room, source, level, rough }),
 				take: take_ground,
 			}
 		}
 
 	## The water of `terrain`, for the field `water` of a stream. `Show.water` gets the bodies.
-	WaterPart(s) : { make! : RoccoGpu.Screen(s), Stage.Config => Try({}, Str) }
+	WaterPart(s) : { shapes : Stage.Config -> List(Gfx.Shape), make! : RoccoGpu.Screen(s), Stage.Config => Try({}, Str) }
 
 	water : Kit.WaterPart(Kit(w, a, ev, c))
-	water = { make!: make_water! }
+	water = { shapes: |config| Water.kit(config).shapes, make!: make_water! }
 
 	## The crowds of the package `troops`. Make it with `troops`.
 	TroopsPart(s) : {
 		figures : U64,
 		conf : Troops.Config,
 		new : U64 -> Troops,
+		shapes : Stage.Config, Troops.Config -> List(Gfx.Shape),
 		make! : RoccoGpu.Screen(s), Stage.Config, Troops.Config => Try({}, Str),
 		begin : Extra, F32 -> Extra,
 		draw : Extra, Stage, Library, Show.Art -> (Extra, Stage),
@@ -404,7 +412,7 @@ Kit(w, a, ev, c) := {
 	## `figures`: the figures of a picture before the lists grow. `fallen`: the bodies that the field holds,
 	## the number that `Fallen.new` gets. The packs are those of `packs`, and the spec needs `models: Kit.draw_models`.
 	troops : { figures : U64, fallen : U32 } -> Kit.TroopsPart(Kit(w, a, ev, c))
-	troops = |{ figures, fallen }| { figures, conf: { fallen }, new: Troops.new, make!: make_troops!, begin: begin_troops, draw: draw_troops }
+	troops = |{ figures, fallen }| { figures, conf: { fallen }, new: Troops.new, shapes: |config, of| Troops.kit(config, of, no_handles).shapes, make!: make_troops!, begin: begin_troops, draw: draw_troops }
 
 	## The debug panel of the package `debug`. Make it with `debug`.
 	DebugPart(w, a, ev, c) : {
@@ -1099,20 +1107,84 @@ load_of = |k| { library: k.library, art: k.art, status: k.status, fault: k.fault
 
 open_stage! : Io(Kit(w, a, ev, c)), Kit.Spec(w, a, ev, c) => Try((RoccoGpu.Screen(Kit(w, a, ev, c)), Stage.Config, Stage.Parts), Str)
 open_stage! = |io, spec| {
-	screen = RoccoGpu.open!(io, spec.canvas) ? GpuDevice.message
-	{ config, parts } = RoccoGpu.stage!(screen, spec.picture) ? GpuDevice.message
-	Ok((screen, config, parts))
+	device = GpuDevice.open!(io) ? GpuDevice.message
+	config = Stage.fit(spec.picture, Render.on(device).caps!() ? GpuDevice.message)
+	# On Android `target!` waits for the window, so the pipelines and the sound start before that call.
+	stage = Stage.kit(config)
+	shapes = shapes_of(spec, config, stage)
+	for part in [EarlyPipelines, EarlyAudio] {
+		io.latest!(
+			if (part == EarlyAudio) "rocco.Kit.audio" else "rocco.Kit.pipelines",
+			|own|
+				match part {
+					# Equal shapes share one pipeline, so the later `make!` of a kit gets this pipeline or its error.
+					EarlyPipelines => {
+						_ = Render.on(device).pipelines!(shapes)
+						Ok({})
+					}
+					# The later `Audio.open!` waits for this call and gets its port. The call takes 50 ms on a Pixel 8 Pro.
+					EarlyAudio => {
+						_ = audio!(own, spec)
+						Ok({})
+					}
+				},
+		)
+	}
+	surface = device.target!(spec.canvas) ? GpuDevice.message
+	screen = { device, render: Render.on(device), surface }
+	made = RoccoGpu.make!(screen, stage) ? GpuDevice.message
+	Ok((screen, config, Stage.parts(config, surface.id, made)))
 }
+
+# The render pipelines of the picture, the book and the parts that the spec has. The pipelines of `objects`,
+# and of a `water` that is not in `made_land`, are missing here. Their own `make!` asks for them.
+shapes_of : Kit.Spec(w, a, ev, c), Stage.Config, Gfx.Kit -> List(Gfx.Shape)
+shapes_of = |spec, config, stage| {
+	var $all = stage.shapes.concat([Draw.shape(config, Blend(0)), Draw.shape(config, Over)])
+	match spec.?models {
+		Ok(part) => {
+			$all = $all.concat((part.shapes)(config, room_of(spec)))
+		}
+		Err(MissingField) => {}
+	}
+	match spec.?troops {
+		Ok(part) => {
+			$all = $all.concat((part.shapes)(config, part.conf))
+		}
+		Err(MissingField) => {}
+	}
+	match spec.?stream {
+		Ok(s) => {
+			match s.?ground {
+				Ok(part) => {
+					$all = $all.concat((part.shapes)(config, part.conf))
+				}
+				Err(MissingField) => {}
+			}
+		}
+		Err(MissingField) => {}
+	}
+	$all
+}
+
+first_of : Kit.Spec(w, a, ev, c) -> List(Handle.Pack)
+first_of = |spec|
+	match spec.?packs {
+		Ok(part) => part.first
+		Err(MissingField) => []
+	}
+
+room_of : Kit.Spec(w, a, ev, c) -> Library.Config
+room_of = |spec| spec.?library ?? { ..Library.defaults, packs: first_of(spec) }
 
 # Everything that the first scene needs.
 first_load! : Io(Kit(w, a, ev, c)), Kit.Spec(w, a, ev, c) => Try([Drawn, NoGpu], Str)
 first_load! = |io, spec| {
-	change!(io, |l| { ..l, status: Loading(0), fault: "", branches: l.branches.drop_if(|b| b.left == 0 or [models_key, index_key, book_key].contains(b.key)) })
+	change!(io, |l| { ..l, status: Loading(0), fault: "", branches: l.branches.drop_if(|b| b.left == 0 or [models_key, index_key, book_key, rest_key].contains(b.key)) })
 	Kit.complete(spec)?
 	picture = match open_stage!(io, spec) {
 		Ok(opened) => {
 			picture!(io, spec, opened)?
-			made_objects!(spec, opened)?
 			Drawn
 		}
 		Err(why) =>
@@ -1144,18 +1216,14 @@ enter_without_gpu! = |io, picture, why|
 # The GPU objects, the packs, the texts and the audio. What does not wait for another part of the load
 # runs beside it.
 picture! : Io(Kit(w, a, ev, c)), Kit.Spec(w, a, ev, c), (RoccoGpu.Screen(Kit(w, a, ev, c)), Stage.Config, Stage.Parts) => Try({}, Str)
-picture! = |io, spec, (screen, config, parts)| {
-	packs = match spec.?packs {
-		Ok(part) => part.first
-		Err(MissingField) => []
-	}
-	room = spec.?library ?? { ..Library.defaults, packs }
+picture! = |io, spec, opened| {
+	(screen, config, parts) = opened
 	models = spec.?models ?? Kit.no_models
 	variant = if (config.caps.bc) Bc else if (config.caps.astc) Astc else Plain
 	# The task of an earlier load would put the packs of the new library into the old buffers.
 	io.cancel!(jobs_key)
-	change!(io, |l| { ..l, parts: l.parts.edit(|p| { ..p, stage: Stage.new(config).install(parts) }), library: Library.restart(l.library, { ..room, variant }) |> models.built_in })
-	for (key, part) in [(models_key, OfModels), (index_key, OfIndex), (book_key, OfBook)] {
+	change!(io, |l| { ..l, parts: l.parts.edit(|p| { ..p, stage: Stage.new(config).install(parts) }), library: Library.restart(l.library, { ..room_of(spec), variant }) |> models.built_in })
+	for (key, part) in [(models_key, OfModels), (index_key, OfIndex), (book_key, OfBook), (rest_key, OfRest)] {
 		RoccoAssets.branch!(
 			io,
 			branches_of,
@@ -1164,15 +1232,19 @@ picture! = |io, spec, (screen, config, parts)| {
 			|own|
 				match part {
 					OfModels => {
-						made = (models.make!)(screen, config, parts, room)?
+						made = (models.make!)(screen, config, parts, room_of(spec))?
 						change!(own, |l| { ..l, art: ShowArt.make(made, l.art.sprites()) })
 						Ok({})
 					}
 					OfIndex =>
 						match spec.?packs {
-							Ok(code) => (code.open!)(own, packs)
+							Ok(code) => (code.open!)(own, code.first)
 							Err(MissingField) => Ok({})
 						}
+					OfRest => {
+						made_objects!(spec, opened)?
+						made_ground!(screen, config, parts, spec)
+					}
 					OfBook => {
 						sprites = book!(own, screen, config, parts, spec, spec.?text_of ?? |text| text)?
 						change!(own, |l| { ..l, art: ShowArt.make(l.art.models(), sprites) })
@@ -1192,13 +1264,13 @@ picture! = |io, spec, (screen, config, parts)| {
 	match spec.?packs {
 		Ok(part) => {
 			RoccoAssets.join!(io, branches_of, index_key)?
-			(part.load!)(io, packs, { screen, config, sound, handles: loaded!(io).art.models(), sheet_kit: models.sheet_kit, branches: branches_of })?
+			(part.load!)(io, part.first, { screen, config, sound, handles: loaded!(io).art.models(), sheet_kit: models.sheet_kit, branches: branches_of })?
 		}
 		Err(MissingField) => {}
 	}
-	RoccoAssets.join!(io, branches_of, book_key)?
-	made_ground!(screen, config, parts, spec)?
-	made_water!(screen, config, spec)
+	RoccoAssets.join!(io, branches_of, rest_key)?
+	made_water!(screen, config, spec)?
+	RoccoAssets.join!(io, branches_of, book_key)
 }
 
 # The room for the records of a frame, in bytes. A frame with `max_steps` steps writes the most.
@@ -1232,6 +1304,9 @@ index_key = "index"
 
 book_key : Str
 book_key = "book"
+
+rest_key : Str
+rest_key = "rest"
 
 has_models : Kit.Spec(w, a, ev, c) -> Bool
 has_models = |spec|
