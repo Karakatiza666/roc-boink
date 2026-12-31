@@ -6,7 +6,7 @@
 //! | `version` | nothing | a text that changes with the code of the encoders |
 //! | `bytes` | any bytes | a slice |
 //! | `mesh` | the number of models, the bytes of the vertices, of the skinned vertices and of the indices; for each model the vertices, the indices, 1 for a skin plus 2 for an order, and then the numbers of `mesh.Model` from `grid` on; the three blocks | the place and the length of the three slices, then their bytes, in which they overlap |
-//! | `picture`, role, effort | the width, the height and the levels of the texture; the first of its small levels, or 0; the texel where no file is, red in the lowest byte; the number of PNG or JPEG files; for each file the channels it gives (1 red, 2 green, 4 blue, 8 alpha) plus 16 times the texels around it that repeat its outer ones, its left, top, width and height in the texture, and its length; the files | the length of the slice with the small levels, this slice, and the slice with all levels. For a file that is damaged, or no PNG or JPEG: only its number, from 0 |
+//! | `picture`, role, effort | the width, the height and the levels of the texture; the first of its small levels, or 0; the texel where no file is, red in the lowest byte; the number of PNG or JPEG files; for each file the channels it gives (1 red, 2 green, 4 blue, 8 alpha) plus 16 times the texels around it that repeat its outer ones, plus 256 when alpha gets 255 minus red, its left, top, width and height in the texture, and its length; the files | the length of the slice with the small levels, this slice, and the slice with all levels. For a file that is damaged, or no PNG or JPEG: only its number, from 0 |
 //! | `land` | see `land.zig` | see `land.zig` |
 //! | `motion`, effort | the number of models and of clips, the bytes of the keys, of the joints and of the skinned vertices; for each model and each clip the fields of `motion.Model` and `motion.Clip`; the three blocks | a slice |
 const std = @import("std");
@@ -161,8 +161,8 @@ fn packPicture(arena: Allocator, input: []const u8, role: []const u8, effort: pa
     try in.check(count, 24);
     const parts = try arena.alloc(struct { place: files.Place, len: u32 }, count);
     for (parts) |*p| {
-        const how = try in.small(u8);
-        p.* = .{ .place = .{ .channels = @truncate(how), .edge = @intCast(how >> 4), .left = try in.number(), .top = try in.number(), .width = try in.number(), .height = try in.number() }, .len = try in.number() };
+        const how = try in.small(u9);
+        p.* = .{ .place = .{ .channels = @truncate(how), .edge = @truncate(how >> 4), .turned = how >> 8 == 1, .left = try in.number(), .top = try in.number(), .width = try in.number(), .height = try in.number() }, .len = try in.number() };
         const at = p.place;
         if (!fits(at.left, at.width, at.edge, width) or !fits(at.top, at.height, at.edge, height)) return error.BadInput;
     }

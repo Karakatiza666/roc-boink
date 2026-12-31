@@ -152,6 +152,15 @@ test "the tool puts picture files into a texture" {
     };
 }
 
+test "alpha gets 255 minus red of a file" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const slice = slicesOf(try tool.run(arena, &.{ "picture", "pixels" }, try inputOf(arena, .{ .width = 8, .height = 8, .fill = 0x04030201 }, &.{.{ .channels = 256 + 8, .width = 8, .height = 8, .bytes = ramp }})))[1];
+    const got = try texelsOf(arena, slice, 8, 8, 1);
+    for (0..64) |i| try testing.expectEqualSlices(u8, &.{ 1, 2, 3, 255 - ramp_rgba[4 * i] }, got[4 * i ..][0..4]);
+}
+
 test "the outer texels of a part go on around it" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
