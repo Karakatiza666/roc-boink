@@ -129,6 +129,8 @@ A cue that finds no room is dropped, so give `cues.room` of the `Game.Spec` the 
 | Change | In the running game |
 | --- | --- |
 | a value in `Yard.rocl` | no build. The new walls are there, and each thing that did not change goes on from its state. A thing whose own place, kind, body or look changed enters again |
+| an item of a level with thousands of items | the same, and the compiler reads only the changed items when `Yard.rocl` has `built = yard.build()` with nothing after it. The first change after a checkout compiles all of them |
+| a new name of an item | no build, but for an app that reads `Yard.names` |
 | a table (`scene.Table`) in a `.rocl` file | no build. The world has the new table, and the game makes again what it takes from it |
 | a type in `Yard.rocl`, or code | a build. The game goes on |
 | a second use of `Yard.built`, or a use of another value of `Yard` | each change of a value is a build, because this code has the old value. A line of `boink dev` says so |

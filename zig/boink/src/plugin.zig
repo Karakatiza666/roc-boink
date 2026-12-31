@@ -230,12 +230,30 @@ pub const Data = struct {
     program: []const u8 = "",
     key: []const u8 = "",
     quick: Quick = .{},
+    items: Items = .{},
+    names: []const u8 = "",
 
     /// No file: a change needs a run of `program`.
     pub const Quick = struct {
         file: []const u8 = "",
         text: []const u8 = "",
         key: []const u8 = "",
+    };
+
+    /// `BoinkPlugin.Items`. No piece: only `program` gives the value.
+    pub const Items = struct {
+        program: []const u8 = "",
+        spans_word: []const u8 = "",
+        line_name: []const u8 = "",
+        pieces: []const Piece = &.{},
+
+        pub const Piece = struct {
+            kind: enum { always, part, item } = .always,
+            text: []const u8 = "",
+            needs: []const u32 = &.{},
+            line: u32 = 0,
+            end: u32 = 0,
+        };
     };
 };
 

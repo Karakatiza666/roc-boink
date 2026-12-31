@@ -140,3 +140,61 @@ expect {
 	}
 	at("B.b(", 2) == Ok({ line: 3, col: 8 }) and at("x, ", 0) == Ok({ line: 4, col: 5 }) and at("b\")).named", 0) == Ok({ line: 4, col: 9 }) and at("\$p1.own", 4) == Ok({ line: 3, col: 2 }) and at(".named(", 1) == Ok({ line: 3, col: 2 }) and at("import", 0) == Ok({ line: 3, col: 2 })
 }
+
+# The pieces of a level. `b` moved: only its lines are other ones. The `let` of a pattern is in each module, and `hut` with `size`
+# only where an item needs them.
+pieces_of : List(Str) -> Try(Lower.Pieces, [Whole])
+pieces_of = |lines| Lower.pieces(Doc.read(Str.join_with(lines, "\n")), { module: "Yard", ref: "scene.Ref" }, "built")
+
+level_lines : List(Str)
+level_lines = [
+	"import a.B",
+	"size = 2",
+	"hut : F32 -> C",
+	"hut = |h| B.wall(size, h)",
+	"yard : Level(K)",
+	"yard = Level.new({})",
+	"\tlet w = 3",
+	"\ta = B.wall(1, 2)",
+	"\tb = hut(w)",
+	"\t\tB.ball(&a)",
+	"\tif w > 2",
+	"\t\tB.ball(1)",
+	"\telse",
+	"\t\tB.ball(2)",
+	"built : Level.Built(K)",
+	"built = yard.build()",
+]
+
+expect match pieces_of(level_lines) {
+	Err(Whole) => False
+	Ok({ level, line_name, pieces }) => {
+		items = pieces.keep_if(|p| p.kind == Item)
+		needs = items.map(|p| p.needs.map(|n| pieces.get(n).map_ok(|q| q.text.trim()) ?? "?"))
+		moved = pieces_of(level_lines.take_first(7).concat(["", "\tB.new"]).concat(level_lines.drop_first(7))).map_ok(|other| other.pieces.keep_if(|p| p.kind == Item).drop_first(1)) ?? []
+
+		level == "yard"
+			and line_name == "\$l0"
+			and items.map(|p| (p.line, p.end)) == [(8, 9), (9, 11), (11, 15)]
+			and items.map(|p| p.text) == [
+				"\t\t\$p1 = \$p1.own(\$l0, B.wall(1, 2).named(Ref.of(\"a\")))",
+				"\t\t\$p1 = \$p1.own(\$l0, {\n\t\t\tvar \$p2 = hut(w).named(Ref.of(\"b\"))\n\t\t\t\$p2 = \$p2.own(\$l0 + 1, B.ball(Ref.of(\"a\")))\n\t\t\t\$p2\n\t\t})",
+				"\t\tif w > 2 {\n\t\t\t\$p1 = \$p1.own(\$l0 + 1, B.ball(1))\n\t\t} else {\n\t\t\t\$p1 = \$p1.own(\$l0 + 3, B.ball(2))\n\t\t}",
+			]
+			and needs == [[], ["size = 2", "hut : F32 -> C", "hut = |h| B.wall(size, h)", "w = 3"], ["w = 3"]]
+			# Nothing reads the record `names`.
+			and !pieces.any(|p| p.text.contains("names :"))
+			and moved.map(|p| (p.text, p.needs)) == items.map(|p| (p.text, p.needs))
+	}
+}
+
+# All pieces give the module of `Lower.module`, but for the lines and the value `built`.
+expect {
+	made = pieces_of(level_lines).map_ok(|p| Str.join_with(p.pieces.map(|q| q.text), "\n")) ?? ""
+	made.contains("import scene.Ref\nimport a.B\nYard :: [].{") and made.contains("\tyard : Level(K)\n\tyard = {\n\t\tvar \$p1 = Level.new({})\n\t\tvar \$l0 = 0.U32\n\t\tw = 3") and made.ends_with("\t\t\$p1\n\t}\n}\n")
+}
+
+expect {
+	other = |from, to| pieces_of(level_lines.map(|l| if (l == from) to else l)).is_err()
+	other("built = yard.build()", "built = yard.build().resolve(f)") and other("\tb = hut(w)", "\tb = yard.hut") and other("size = 2", "size = built.len()") and !other("size = 2", "size = 3")
+}

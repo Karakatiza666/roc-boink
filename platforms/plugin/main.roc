@@ -462,7 +462,34 @@ diag_infos = |diags|
 	)
 
 # No quick file has the name "".
-data_info = |data| { name: data.name, file: data.file, program: data.program, key: data.key, quick: data.?quick ?? { file: "", text: "", key: "" } }
+data_info = |data| {
+	name: data.name,
+	file: data.file,
+	program: data.program,
+	key: data.key,
+	quick: data.?quick ?? { file: "", text: "", key: "" },
+	items: items_info(data.?items ?? { program: "", spans_word: "", line_name: "", pieces: [] }),
+	names: data.?names ?? "",
+}
+
+items_info = |items| {
+	program: items.program,
+	spans_word: items.spans_word,
+	line_name: items.line_name,
+	pieces: items.pieces.map(
+		|p| {
+			kind: match p.kind {
+				Always => "always"
+				Part => "part"
+				Item => "item"
+			},
+			text: p.text,
+			needs: p.needs,
+			line: p.line,
+			end: p.end,
+		},
+	),
+}
 
 ## The reply line of a `transform` (or `load`): the output with its map as text, or the
 ## plugin's messages.
@@ -487,6 +514,6 @@ reply = |file, got|
 		Err(diags) => refused(diags)
 	}
 
-expect reply("P.up", Ok({ kind: Boink, text: "<p>A</p>", runs: [{ out_line: 1, out_col: 4, src_line: 1, src_col: 1, len: 1 }], anchors: [{ out_line: 1, out_col: 1, src_line: 1, src_col: 1 }], deps: ["a.txt"] })) == "{\"data\":{\"file\":\"\",\"key\":\"\",\"name\":\"\",\"program\":\"\",\"quick\":{\"file\":\"\",\"key\":\"\",\"text\":\"\"}},\"deps\":[\"a.txt\"],\"diags\":[],\"kind\":\"boink\",\"ok\":true,\"runs\":\"# source P.up\\n1 4 1 1 1\\na 1 1 1 1\\n\",\"text\":\"<p>A</p>\"}"
+expect reply("P.up", Ok({ kind: Boink, text: "<p>A</p>", runs: [{ out_line: 1, out_col: 4, src_line: 1, src_col: 1, len: 1 }], anchors: [{ out_line: 1, out_col: 1, src_line: 1, src_col: 1 }], deps: ["a.txt"] })) == "{\"data\":{\"file\":\"\",\"items\":{\"line_name\":\"\",\"pieces\":[],\"program\":\"\",\"spans_word\":\"\"},\"key\":\"\",\"name\":\"\",\"names\":\"\",\"program\":\"\",\"quick\":{\"file\":\"\",\"key\":\"\",\"text\":\"\"}},\"deps\":[\"a.txt\"],\"diags\":[],\"kind\":\"boink\",\"ok\":true,\"runs\":\"# source P.up\\n1 4 1 1 1\\na 1 1 1 1\\n\",\"text\":\"<p>A</p>\"}"
 expect reply("P.up", Err([{ line: 2, col: 3, title: "EMPTY", text: "x" }])) == "{\"diags\":[{\"col\":3,\"file\":\"\",\"line\":2,\"severity\":\"error\",\"text\":\"x\",\"title\":\"EMPTY\"}],\"ok\":false}"
 expect refused([{ line: 1, col: 1, title: "T", text: "x", severity: Warning, file: "a/b.txt" }]) == "{\"diags\":[{\"col\":1,\"file\":\"a/b.txt\",\"line\":1,\"severity\":\"warning\",\"text\":\"x\",\"title\":\"T\"}],\"ok\":false}"

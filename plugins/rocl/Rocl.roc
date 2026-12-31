@@ -1,4 +1,4 @@
-import plugin.BoinkPlugin exposing [Config, Data, Diag, Env, Input, Output, Plugin]
+import plugin.BoinkPlugin exposing [Config, Data, Diag, Env, Input, Items, Output, Plugin]
 import rocl.Doc
 import rocl.Forms
 import rocl.Lower
@@ -46,7 +46,14 @@ transform = |st, input| {
 						Err(Slow) => Ok({ ..output, data })
 					}
 				}
-				([(name, Rows)], _) => Ok({ ..output, data: value_data(module, name, Typed, made.text) })
+				([(name, Level)], _) => {
+					data = { ..value_data(module, name, Typed, made.text), names: names_of(made.text) }
+					match Lower.pieces(doc, { module, ref: st.ref }, name) {
+						Ok(found) => Ok({ ..output, data: { ..data, items: items_of(module, found) } })
+						Err(Whole) => Ok({ ..output, data })
+					}
+				}
+				([(name, Table)], _) => Ok({ ..output, data: { ..value_data(module, name, Typed, made.text), names: names_of(made.text) } })
 				_ => Ok(output)
 			}
 		} else {
@@ -59,14 +66,16 @@ transform = |st, input| {
 
 # The constants of a module that a running game can take: built levels, tables and maps of `areas`. The
 # definitions of a module of `Lower` have one tab before them.
-value_names : Str -> List((Str, [Rows, Map]))
+value_names : Str -> List((Str, [Level, Table, Map]))
 value_names = |text|
 	text.split_on("\n").map(
 		|line|
 			match line.split_on(" : ") {
 				[name, value_type] if name.starts_with("\t") and is_name(name.drop_prefix("\t")) =>
-					if value_type.starts_with("Level.Built(") or value_type.starts_with("Table.Built(") {
-						Ok((name.drop_prefix("\t"), Rows))
+					if value_type.starts_with("Level.Built(") {
+						Ok((name.drop_prefix("\t"), Level))
+					} else if value_type.starts_with("Table.Built(") {
+						Ok((name.drop_prefix("\t"), Table))
 					} else if value_type.starts_with("Areas.Built(") {
 						Ok((name.drop_prefix("\t"), Map))
 					} else {
@@ -79,7 +88,22 @@ value_names = |text|
 value_data : Str, Str, [Typed, Text, Map(Str), MapText(Str)], Str -> Data
 value_data = |module, name, kinds, text| { name, file: "${module}.rows", program: Project.eval_text({ module, name, kinds }, []), key: types_of(text) }
 
-# The imports, the types with their methods, and the names of the items, which other modules use.
+items_of : Str, Lower.Pieces -> Items
+items_of = |module, { level, line_name, pieces }| {
+	program: Project.items_text({ module, level, spans_word }, []),
+	spans_word,
+	line_name,
+	pieces,
+}
+
+spans_word : Str
+spans_word = "SPANS"
+
+# The record `names`, which has two lines.
+names_of : Str -> Str
+names_of = |text| Str.join_with(text.split_on("\n").keep_if(|line| line.starts_with("\tnames ")), "\n")
+
+# The imports and the types with their methods, which other modules use.
 types_of : Str -> Str
 types_of = |text| {
 	kept = text.split_on("\n").fold(
@@ -88,7 +112,7 @@ types_of = |text| {
 			keeps =
 				match line.to_utf8() {
 					['\t', '\t', ..] | ['\t', '}', ..] | ['\t', ')', ..] | ['\t', ']', ..] | [] => in_type
-					['\t', first, ..] => (first >= 'A' and first <= 'Z') or line.starts_with("\tnames")
+					['\t', first, ..] => first >= 'A' and first <= 'Z'
 					_ => True
 				}
 			{ lines: if (keeps) lines.append(line) else lines, in_type: keeps }
@@ -141,18 +165,32 @@ expect {
 		and key(level("1", "A", "2")) == key(base) and key(level("2", "A", "1")) != key(base) and key(level("1", "B", "1")) != key(base)
 }
 
-# A new name is a new key, because other modules use the names.
+# A new name changes only `names`, because only modules that read `names` see it.
 expect {
-	key : Str -> Try((Str, Str), [NoData])
-	key = |name| match test_input("Rules.rocl", "import scene.Table\n\nrules : Table(K)\nrules = Table.new({})\n\t${name} = Table.row(A)\n\nbuilt : Table.Built(K)\nbuilt = rules.build()\n") {
-		Ok({ data: Ok(d), .. }) => Ok((d.file, d.key))
+	data : Str -> Try((Str, Str, Str), [NoData])
+	data = |name| match test_input("Rules.rocl", "import scene.Table\n\nrules : Table(K)\nrules = Table.new({})\n\t${name} = Table.row(A)\n\nbuilt : Table.Built(K)\nbuilt = rules.build()\n") {
+		Ok({ data: Ok(d), .. }) => Ok((d.file, d.key, d.?names ?? ""))
 		_ => Err(NoData)
 	}
-	key("one") != key("two") and key("one").map_ok(|(file, _)| file) == Ok("Rules.rows")
+	match (data("one"), data("two")) {
+		(Ok((file, key, names)), Ok((_, other_key, other_names))) => file == "Rules.rows" and key == other_key and names != other_names and names.contains("one: Ref.of")
+		_ => False
+	}
 }
 
 # With two values, or none, there is no `data`.
-expect value_names("X :: [].{\n\ta : Level.Built(K)\n\tb : Table.Built(K)\n\t\tc : Level.Built(K)\n}\n") == [("a", Rows), ("b", Rows)]
+expect value_names("X :: [].{\n\ta : Level.Built(K)\n\tb : Table.Built(K)\n\t\tc : Level.Built(K)\n}\n") == [("a", Level), ("b", Table)]
+
+# A level comes in pieces, and a level that is changed after its build does not.
+expect {
+	items : Str -> Try(Items, [NoItems])
+	items = |built| match test_input("Yard.rocl", "import scene.Level\n\nyard : Level(K)\nyard = Level.new({})\n\tThing.wall(1, 1, 1)\n\tThing.wall(2, 1, 1)\n\nbuilt : Level.Built(K)\nbuilt = ${built}\n") {
+		Ok({ data: Ok({ items: Ok(found), .. }), .. }) => Ok(found)
+		_ => Err(NoItems)
+	}
+	items("yard.build()").map_ok(|i| (i.program.contains("Yard.yard.build().parts([SPANS])"), i.pieces.keep_if(|p| p.kind == Item).map(|p| (p.line, p.end)))) == Ok((True, [(5, 6), (6, 8)]))
+		and items("yard.build().resolve(f)").is_err()
+}
 
 # A map gives its numbers with no run of the compiler. Other text needs the run, and so does an outline
 # that crosses itself.

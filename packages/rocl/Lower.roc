@@ -1,6 +1,7 @@
 import Doc
 import Lex
 import Scan
+import Words
 
 ## The Roc module of a `.rocl` file, and the way back from a place in the module to the file.
 ##
@@ -25,20 +26,37 @@ Lower :: [].{
 	module : Doc, Options -> Output
 	module = |doc, options| {
 		alias = ref_alias(doc, options.ref)
-		w = {
-			doc,
-			src: Doc.bytes(doc),
-			items: Doc.items(doc),
-			names: Doc.names(doc),
-			counters: counters_of(Doc.items(doc)),
-			bars: Str.repeat("_", Doc.locals(doc)),
-			ref: alias ?? last_name(options.ref),
-			has_items: True,
-		}
+		w = work_of(doc, options, alias)
 		parts = file(w, options, alias.is_ok())
 		made = write(w.src, parts)
 		{ text: made.text, runs: made.runs, anchors: made.anchors, errors: Doc.errors(doc).concat(name_errors(w, options)) }
 	}
+
+	## A piece of a module that has only some items of a level. The pieces in their order, with a line end after each,
+	## are the module.
+	##
+	## | `kind` | The piece |
+	## | --- | --- |
+	## | `Always` | each module has it |
+	## | `Part` | a definition, a `let` or the record `names`. A module without it is right when no item needs it |
+	## | `Item` | an item at the top of the level with all that it owns, a `for`, or an `if` with its `else` |
+	##
+	## `needs`: the numbers of the parts that the item uses, also through others. `line` and `end`: the lines of
+	## an item in the file, up to before `end`. The text has no line number of the item: it counts from the
+	## variable `line_name`, so an item that only moved has the same text. A record `names` that no piece
+	## reads is `""`.
+	Piece : { kind : [Always, Part, Item], text : Str, needs : List(U64), line : U64, end : U64 }
+
+	## The pieces for the level whose rows the constant `built` has. `level`: the name of the level.
+	Pieces : { level : Str, line_name : Str, pieces : List(Piece) }
+
+	## For a tool that compiles only the changed items. `Whole`: the file needs all of its items at once,
+	## because `built` is more than `level.build()`, or an item uses the level itself.
+	##
+	## A part that `needs` lacks is an error of the compiler and never another value, because the module of the item
+	## does not have it.
+	pieces : Doc, Options, Str -> Try(Pieces, [Whole])
+	pieces = |doc, options, built| level_pieces(work_of(doc, options, ref_alias(doc, options.ref)), options, built)
 
 	## The place in the file of a place in the module: exact inside of a run, else the last anchor
 	## before it.
@@ -56,12 +74,26 @@ Lower :: [].{
 
 ## What all functions below read. `bars`: the end of each generated local name. `ref`: the name of
 ## the type `Ref` in this file. `counters`: for each `for` whose turns need a number, its number in the
-## definition, else 0. `has_items`: whether the definition that is written now owns items (`name_of`).
-Work : { doc : Doc, src : List(U8), items : List(Doc.Item), names : Dict(Str, U64), counters : List(U64), bars : Str, ref : Str, has_items : Bool }
+## definition, else 0. `has_items`: whether the definition that is written now owns items (`name_of`). `lines`: how `own` writes
+## the line of an item, `From` with the variable that has the line `at`.
+Work : { doc : Doc, src : List(U8), items : List(Doc.Item), names : Dict(Str, U64), counters : List(U64), bars : Str, ref : Str, has_items : Bool, lines : [Fixed, From({ name : Str, at : U64 })] }
 
 ## A part of the module. `Copy` and `Mark` have byte offsets of the file. A `Mark` gives the
 ## source of the text after it. `Line` starts a line with this number of tabs.
 Part : [Text(Str), Copy(U64, U64), Mark(U64), Line(U64)]
+
+work_of : Doc, Lower.Options, Try(Str, [NotImported]) -> Work
+work_of = |doc, options, alias| {
+	doc,
+	src: Doc.bytes(doc),
+	items: Doc.items(doc),
+	names: Doc.names(doc),
+	counters: counters_of(Doc.items(doc)),
+	bars: Str.repeat("_", Doc.locals(doc)),
+	ref: alias ?? last_name(options.ref),
+	has_items: True,
+	lines: Fixed,
+}
 
 no_piece : Scan.Piece
 no_piece = Scan.piece(['\n'])
@@ -120,7 +152,7 @@ import_of = |w, item| {
 ## The name that the file has for the module `ref`, when it imports it.
 ref_alias : Doc, Str -> Try(Str, [NotImported])
 ref_alias = |doc, ref| {
-	w = { doc, src: Doc.bytes(doc), items: Doc.items(doc), names: Dict.empty(), counters: [], bars: "", ref: "", has_items: False }
+	w = { doc, src: Doc.bytes(doc), items: Doc.items(doc), names: Dict.empty(), counters: [], bars: "", ref: "", has_items: False, lines: Fixed }
 	match w.items.keep_if(|i| i.piece.kind == Import and !i.is_left_out).map(|i| import_of(w, i)).find_first(|i| i.path == ref) {
 		Ok(found) => Ok(found.name)
 		Err(_) => Err(NotImported)
@@ -296,10 +328,17 @@ owned = |w, parts, from, end, tabs, level| {
 own : Work, List(Part), U64, Doc.Item, U64, U64 -> List(Part)
 own = |w, parts, i, item, tabs, level| {
 	value = local(w, "$p", level)
-	open = parts.append(Line(tabs)).append(Mark(item.at + item.piece.head)).append(Text("${value} = ${value}.own(${item.line.to_str()}, "))
+	open = parts.append(Line(tabs)).append(Mark(item.at + item.piece.head)).append(Text("${value} = ${value}.own(${line_of(w, item)}, "))
 	inside = if (has_owned(w, i, item)) block(w, open, i, item, tabs, level + 1, True) else expression(w, open, item, tabs)
 	inside.append(Text(")"))
 }
+
+line_of : Work, Doc.Item -> Str
+line_of = |w, item|
+	match w.lines {
+		Fixed => item.line.to_str()
+		From({ name, at }) => if (item.line == at) name else "${name} + ${(item.line - at).to_str()}"
+	}
 
 ## The expression of an item, with its name.
 expression : Work, List(Part), Doc.Item, U64 -> List(Part)
@@ -585,3 +624,190 @@ place = |starts, at| {
 	}
 	{ line: $low.to_u32_wrap(), col: (at - (starts.get($low - 1) ?? 0) + 1).to_u32_wrap() }
 }
+
+## A piece before the parts that it needs are known. `name`: what other pieces call it, `""` for none. `has_level`: it
+## is the level or `built`, so it may name the level.
+Draft : { kind : [Always, Part, Item], name : Str, text : Str, line : U64, end : U64, has_level : Bool }
+
+level_pieces : Work, Lower.Options, Str -> Try(Lower.Pieces, [Whole])
+level_pieces = |w, options, built| {
+	at = level_of(w, built)?
+	level = item_at(w, at)
+	line_name = local(w, "$l", 0)
+	fixed = |kind, name, text| { kind, name, text, line: 0, end: 0, has_level: False }
+	var $types = []
+	var $drafts = []
+	var $i = 0
+	while $i < w.items.len() {
+		item = item_at(w, $i)
+		match item.piece.kind {
+			Type => {
+				$types = definition(w, $types, $i, item)
+			}
+			Annotation | Define | Expect => if item.piece.name != level.piece.name {
+				draft = fixed(Part, item.piece.name, text_of(w.src, definition(w, [], $i, item)))
+				$drafts = $drafts.append(if (item.piece.name == built) { ..draft, name: "", has_level: True } else draft)
+			}
+			_ => {}
+		}
+		$i = item.next
+	}
+	# The module always imports `ref`, so the first name of the file changes no other piece.
+	imports = w.items.keep_if(|i| i.piece.kind == Import)
+	head = imports.fold(
+		if (imports.any(|i| import_of(w, i).path == options.ref)) [] else [Line(0), Text("import ${options.ref}")],
+		|parts, i| whole(w, parts.append(Line(0)), i, 0),
+	)
+	value = local(w, "$p", 1)
+	type_of = w.items.find_first(|i| i.depth == 0 and i.piece.kind == Annotation and i.piece.name == level.piece.name).map_err(|_| Whole)?
+	start = whole(w, [Line(1)], type_of, 1).append(Line(1))
+	open = copy(w, copy(w, start, level, level.piece.head, level.piece.body, 1).concat([Text("{"), Line(2), Text("var ${value} = ")]), level, level.piece.body, level.piece.end, 2)
+	before = [
+		fixed(Always, "", text_of(w.src, head.concat([Line(0), Text("${options.module} :: [].{")]).concat($types))),
+		fixed(Part, "names", ""),
+	]
+	opened = { ..fixed(Always, "", text_of(w.src, open.concat([Line(2), Text("var ${line_name} = 0.U32")]))), has_level: True }
+	closed = fixed(Always, "", text_of(w.src, [Line(2), Text(value), Line(1), Text("}"), Line(0), Text("}"), Line(0)]))
+	drafts = before.concat($drafts).append(opened).concat(items_of(w, at, line_name)).append(closed)
+	pieces = needed(drafts, [level.piece.name, built], |{}| text_of(w.src, names_record(w, [])))?
+	Ok({ level: level.piece.name, line_name, pieces })
+}
+
+## The level `x` of `built = x.build()`, a constant with items.
+level_of : Work, Str -> Try(U64, [Whole])
+level_of = |w, built| {
+	defines = |name| |item| item.depth == 0 and item.piece.kind == Define and item.piece.name == name
+	value = w.items.find_first(defines(built)).map_err(|_| Whole)?
+	match Words.of(w.doc, value) {
+		[name, ".", "build", "(", ")"] => {
+			at = w.items.find_first_index(defines(name)).map_err(|_| Whole)?
+			level = item_at(w, at)
+			if (level.piece.body == level.piece.expr and level.next > at + 1 and Doc.lenses(w.doc).is_empty()) Ok(at) else Err(Whole)
+		}
+		_ => Err(Whole)
+	}
+}
+
+items_of : Work, U64, Str -> List(Draft)
+items_of = |w, level, line_name| {
+	end = item_at(w, level).next
+	last_line = if (end < w.items.len()) item_at(w, end).line else 0x7FFF_FFFF
+	var $drafts = []
+	var $i = level + 1
+	while $i < end {
+		item = item_at(w, $i)
+		var $next = item.next
+		if item.piece.kind == If {
+			while $next < end and is_else(item_at(w, $next)) {
+				$next = item_at(w, $next).next
+			}
+		}
+		lines = { name: line_name, at: item.line }
+		text = text_of(w.src, owned({ ..w, lines: From(lines) }, [], $i, $next, 2, 1))
+		$drafts = $drafts.append(
+			if item.piece.kind == Let {
+				# A pattern has no single name to look for.
+				{ kind: if (item.piece.name == "") Always else Part, name: item.piece.name, text, line: 0, end: 0, has_level: False }
+			} else {
+				{ kind: Item, name: "", text, line: item.line, end: if ($next < end) item_at(w, $next).line else last_line, has_level: False }
+			},
+		)
+		$i = $next
+	}
+	$drafts
+}
+
+is_else : Doc.Item -> Bool
+is_else = |item| item.piece.kind == ElseIf or item.piece.kind == Else
+
+## The pieces with what each needs. `Whole`: one has a name of `never` and may not. `names`: the text of the record
+## `names`. Its thousands of names cost the compiler the most, so it is there only when a piece reads it.
+needed : List(Draft), List(Str), ({} -> Str) -> Try(List(Lower.Piece), [Whole])
+needed = |drafts, never, names| {
+	# The number behind the last piece stands for the names of `never`.
+	level = drafts.len()
+	parts = drafts.map_with_index(|d, i| (d, i)).keep_if(|(d, _)| d.kind == Part and d.name != "").map(|(d, i)| (d.name.to_utf8(), i))
+	known = by_first_byte(parts.concat(never.map(|name| (name.to_utf8(), level))))
+	found = drafts.map(|d| used(d.text.to_utf8(), known, []))
+	if drafts.map_with_index(|d, i| !d.has_level and (found.get(i) ?? []).contains(level)).any(|x| x) {
+		return Err(Whole)
+	}
+	direct = found.map(|list| list.drop_if(|n| n == level))
+	all = |from| closure(direct, from, [])
+	# What each module has, each module needs.
+	always = all(drafts.map_with_index(|d, i| (d, i)).keep_if(|(d, _)| d.kind == Always).join_map(|(_, i)| direct.get(i) ?? []))
+	needs = direct.map(all)
+	is_used = |part| direct.any(|list| list.contains(part))
+	Ok(
+		drafts.map_with_index(
+			|d, i| {
+				kind: if (always.contains(i)) Always else d.kind,
+				text: if (d.kind == Part and d.name == "names" and is_used(i)) names({}) else d.text,
+				needs: if (d.kind == Item) (needs.get(i) ?? []).keep_if(|n| !always.contains(n)).sort_with(|a, b| if (a < b) Before else if (a > b) After else Same) else [],
+				line: d.line,
+				end: d.end,
+			},
+		),
+	)
+}
+
+## The names with their numbers, at the number of their first byte.
+by_first_byte : List((List(U8), U64)) -> List(List((List(U8), U64)))
+by_first_byte = |names|
+	names.fold(
+		List.repeat([], 256),
+		|table, (name, number)| {
+			at = (name.first() ?? 0).to_u64()
+			table.set(at, (table.get(at) ?? []).append((name, number))) ?? table
+		},
+	)
+
+closure : List(List(U64)), List(U64), List(U64) -> List(U64)
+closure = |direct, open, found|
+	match open {
+		[] => found
+		[i, .. as rest] => if (found.contains(i)) closure(direct, rest, found) else closure(direct, rest.concat(direct.get(i) ?? []), found.append(i))
+	}
+
+## The numbers of the names that stand in the text as whole words, also in a comment or in a string. `known`: from
+## `by_first_byte`.
+used : List(U8), List(List((List(U8), U64))), List(U64) -> List(U64)
+used = |text, known, found| {
+	var $found = found
+	var $at = 0
+	while $at < text.len() {
+		if is_word(text.get($at) ?? 0) {
+			start = $at
+			while is_word(text.get($at) ?? 0) {
+				$at = $at + 1
+			}
+			for (name, number) in known.get((text.get(start) ?? 0).to_u64()) ?? [] {
+				if name.len() == $at - start and text.sublist({ start, len: name.len() }) == name and !$found.contains(number) {
+					$found = $found.append(number)
+				}
+			}
+		} else {
+			$at = $at + 1
+		}
+	}
+	$found
+}
+
+is_word : U8 -> Bool
+is_word = |b| (b >= 'a' and b <= 'z') or (b >= 'A' and b <= 'Z') or (b >= '0' and b <= '9') or b == '_' or b >= 0x80
+
+## The parts as text, with no map.
+text_of : List(U8), List(Part) -> Str
+text_of = |src, parts|
+	Str.from_utf8_lossy(
+		parts.fold(
+			[],
+			|out, part|
+				match part {
+					Text(text) => out.concat(text.to_utf8())
+					Copy(start, len) => out.append_sublist(src, { start, len })
+					Mark(_) => out
+					Line(tabs) => (if (out.is_empty()) out else out.append('\n')).concat(List.repeat('\t', tabs))
+				},
+		),
+	)

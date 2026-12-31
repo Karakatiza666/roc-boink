@@ -78,6 +78,7 @@ const macappm = @import("macapp.zig");
 const dvuigpum = @import("dvuigpu.zig");
 const jsstripm = @import("jsstrip.zig");
 const helpm = @import("help.zig");
+const itemsm = @import("items.zig");
 
 pub const lex = @import("lex.zig");
 pub const parse = @import("parse.zig");
@@ -761,6 +762,7 @@ fn startLive(ctx: *Ctx, dir: []const u8, mod: []const u8, data: pluginm.Data) !v
         try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ live, sitem.assets_dir, file }), "");
     };
     try writeIfChanged(ctx, try textm.print(ctx.a, "{s}/{s}.quick", .{ live, mod }), data.quick.key);
+    try writeIfChanged(ctx, try textm.print(ctx.a, "{s}/{s}.names", .{ live, mod }), data.names);
     // Its time is that of the build (`emitLive`).
     try Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = try std.fs.path.join(ctx.a, &.{ live, try textm.print(ctx.a, "{s}.key", .{mod}) }), .data = data.key });
 }
@@ -841,6 +843,13 @@ fn emitLive(ctx: *Ctx, app: []const u8) !u8 {
             return x.changed.len < y.changed.len;
         }
     };
+    for (seen.keys()) |mod| {
+        const m = made.get(mod) orelse continue;
+        const names = readText(ctx, try textm.print(a, "{s}/{s}.names", .{ live, mod })) orelse "";
+        if (std.mem.eql(u8, names, m.data.names)) continue;
+        const word = try textm.print(a, "{s}.names", .{mod});
+        for (texts.items) |text| if (std.mem.indexOf(u8, text, word) != null) return livePrint(ctx, try textm.print(a, "the app uses `{s}`", .{word}));
+    }
     var order: std.ArrayList(Valued) = .empty;
     for (seen.keys()) |mod| {
         const m = made.get(mod) orelse continue;
@@ -880,13 +889,17 @@ fn emitLive(ctx: *Ctx, app: []const u8) !u8 {
             try writeIfChanged(ctx, quick_asset, quick.text);
             continue;
         };
+        if (try itemRows(ctx, live, mod, m.data.items, app_src, roc)) |rows| {
+            try writeIfChanged(ctx, asset, rows);
+            continue;
+        }
         const program = try livem.withPackages(a, m.data.program, app_src) orelse return 3;
         const path = try std.fs.path.join(a, &.{ live, "live.roc" });
         try writeIfChanged(ctx, path, program);
         var argv: std.ArrayList([]const u8) = .empty;
         try argv.appendSlice(a, &.{ roc, "--no-color", path });
         const res = try spawnAgain(ctx, &argv, 1) orelse return 3;
-        const bytes = try livem.bytesOf(a, res.stdout) orelse {
+        const bytes = (if (ranWhole(res)) try livem.bytesOf(a, res.stdout) else null) orelse {
             const wrong = if (m.changed or valued.changed.len == 0) mod else valued.changed[0];
             const rel = for (claimed) |c| {
                 if (std.mem.eql(u8, c.module, wrong)) break c.rel;
@@ -902,6 +915,62 @@ fn emitLive(ctx: *Ctx, app: []const u8) !u8 {
         try writeIfChanged(ctx, quick_key, if (others) "" else quick.key);
     }
     return 0;
+}
+
+/// The bytes of the value of `mod` for the app, with a run of only the items that the store lacks (items.zig). `live`
+/// has the whole module and those that it imports, and has them again after it. Null: the whole module must run,
+/// because the value has no items, or a problem that only the whole module tells right.
+fn itemRows(ctx: *Ctx, live: []const u8, mod: []const u8, items: pluginm.Data.Items, app_src: []const u8, roc: []const u8) !?[]const u8 {
+    if (items.pieces.len == 0) return null;
+    const a = ctx.a;
+    const text = try livem.withPackages(a, items.program, app_src) orelse return null;
+    const module_path = try std.fs.path.resolve(a, &.{try textm.print(a, "{s}/{s}.roc", .{ live, mod })});
+    const base = try itemBase(ctx, live, module_path, text, roc) orelse return null;
+    const keys = try itemsm.Keys.of(a, base, items) orelse return null;
+    const store_path = try textm.print(a, "{s}/{s}.items", .{ live, mod });
+    var store = try itemsm.Store.read(a, readText(ctx, store_path) orelse "");
+    const missing = try itemsm.missing(a, store, keys);
+    if (missing.len == 0 and store.entries.contains(keys.parts)) return try itemsm.joined(a, items, store, keys);
+
+    const whole = readText(ctx, module_path) orelse return null;
+    const path = try std.fs.path.join(a, &.{ live, "live.roc" });
+    try writeIfChanged(ctx, path, try itemsm.program(a, items, text, missing) orelse return null);
+    try writeIfChanged(ctx, module_path, try itemsm.module(a, items, missing));
+    var argv: std.ArrayList([]const u8) = .empty;
+    try argv.appendSlice(a, &.{ roc, "--no-color", path });
+    const res = try spawnAgain(ctx, &argv, 1);
+    try writeIfChanged(ctx, module_path, whole);
+    const done = res orelse return null;
+    if (!ranWhole(done)) return null;
+    const rows = try itemsm.printed(a, done.stdout, missing.len) orelse return null;
+    // A file that changed while roc read it: these rows are not those of the keys.
+    const after = try itemBase(ctx, live, module_path, text, roc) orelse return null;
+    if (!std.mem.eql(u8, &base.key(), &after.key())) return null;
+    for (missing, rows) |i, bytes| try store.entries.put(a, keys.items[i], bytes);
+    // A store that is half written has a wrong checksum. The next change then compiles all items.
+    try Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = store_path, .data = try store.write(a, keys) });
+    return try itemsm.joined(a, items, store, keys);
+}
+
+/// The hash of what all items of a module share: the compiler, the program `text`, and each file that they import. The
+/// module itself (`module_path`) is not in it, because the keys have its pieces. Null: one of them cannot be read.
+fn itemBase(ctx: *Ctx, live: []const u8, module_path: []const u8, text: []const u8, roc: []const u8) !?itemsm.Texts {
+    const a = ctx.a;
+    var base: itemsm.Texts = .{};
+    base.add(try itemsm.compiler(a, ctx.io, roc, try std.fs.path.join(a, &.{ live, "roc.id" })) orelse return null);
+    base.add(text);
+    for (try runnerm.allSources(a, ctx.io, live, text)) |f| {
+        if (std.mem.eql(u8, try std.fs.path.resolve(a, &.{f.path}), module_path)) continue;
+        base.add(f.name);
+        base.add(readText(ctx, f.path) orelse return null);
+    }
+    return base;
+}
+
+/// Whether a program of `emitLive` has no error. With an error in a definition that it does not reach, roc still runs it.
+fn ranWhole(res: std.process.RunResult) bool {
+    // 2: there are only warnings.
+    return res.term == .exited and (res.term.exited == 0 or res.term.exited == 2);
 }
 
 /// The changed modules of `made` that the module `mod` reads, itself with them, the nearest first.
@@ -5605,6 +5674,7 @@ test {
     _ = @import("dvuidev.zig");
     _ = @import("packlook.zig");
     _ = @import("known.zig");
+    _ = @import("items.zig");
     _ = @import("migrate.zig");
     _ = @import("retag.zig");
     _ = jsstripm;

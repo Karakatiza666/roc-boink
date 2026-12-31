@@ -7,6 +7,7 @@
 # | roc test, mutants.py | which entities go on, enter or go |
 # | `boink check` | the games get each package from one folder |
 # | release.py | a release build of a game with `live` and `keep` is the same program as one without them |
+# | items.py | the rows of a level from the store of items are those of the whole file, also after random edits |
 # | live.mjs | yard/ under `boink dev` in headless Chromium. No Playwright: it does not run |
 # | mood.mjs | mood/ takes the value of a plugin's module, in Chromium, on Blitz and on DVUI |
 # | field.mjs | the same for a map of areas, with the picture on the GPU |
@@ -23,6 +24,7 @@ for app in yard/app field/app field/dvui; do
   said=$(timeout 600 zig-out/bin/boink check --roc="$roc" "tests/live/$app.roc" 2>&1) || [ $? = 2 ] || { printf '%s\n' "$said" >&2; exit 1; }
   ! grep -A8 "ONE PACKAGE IN TWO FOLDERS" <<<"$said" >&2 || { echo "live: $app gets one package from two folders, and roc crashes on that" >&2; exit 1; }
 done
+python3 -I tests/live/items.py zig-out/bin/boink "$roc"
 python3 -I tests/live/release.py zig-out/bin/boink "$roc"
 node=tools/node/bin/node
 [ -x "$node" ] || node=node

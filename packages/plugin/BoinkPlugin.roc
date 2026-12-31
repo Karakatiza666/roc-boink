@@ -33,14 +33,41 @@ BoinkPlugin :: [].{
 	## `name`: the value (`built`). The app names it at one place (`Yard.built`), and has the text
 	## `"Yard.rows"` of `file` in its code. `file`: the path of the bytes, from the asset
 	## directory. It is empty after each build. `program`: an app with an empty header (`app [main!] {`,
-	## a new line, `}`) that prints the bytes in hexadecimal digits. boink writes the packages of
-	## the app into the header. `key`: the part of the module that reaches the app beside the value,
+	## a new line, `}`) that prints the bytes in hexadecimal digits, and `.` at the end. boink writes the packages
+	## of the app into the header. `key`: the part of the module that reaches the app beside the value,
 	## such as its types. Another `key` needs a build.
 	##
 	## `quick`: a second file, for a change of numbers that the plugin can give with no run of `program`.
 	## The app takes `text` after the bytes of `file`. The `key` of `quick` is all of the source but these numbers.
 	## With another one, `program` runs, and the second file is empty.
-	Data : { name : Str, file : Str, program : Str, key : Str, quick ?: { file : Str, text : Str, key : Str } }
+	##
+	## `items`: the module in pieces, for a value that is a list of independent items. boink keeps the bytes of each
+	## item, and compiles only the changed ones. With any problem it runs `program`. The app must also take the file
+	## that `items` gives (`Items`).
+	##
+	## `names`: the part of the module that only `Yard.names` shows, the names of the items. When it changes, a build runs
+	## only if a module of the app reads `Yard.names`.
+	Data : { name : Str, file : Str, program : Str, key : Str, quick ?: { file : Str, text : Str, key : Str }, items ?: Items, names ?: Str }
+
+	## A module as pieces. All pieces in order, with a line end after each, are the module.
+	##
+	## | `kind` | The piece |
+	## |---|---|
+	## | `Always` | stands in each module |
+	## | `Part` | a definition. `needs` of an item says whether the item reads it |
+	## | `Item` | one item. A module can have some of them |
+	##
+	## `needs`: the numbers of the parts that decide the bytes of the item. The bytes depend on nothing else but the
+	## `Always` pieces, the modules that the module imports and the packages. An item counts its lines from the variable
+	## `line_name`, which boink sets before it, so the text and the bytes stay when the item only moves. `line`, `end`: its lines
+	## in the file, up to before `end`.
+	##
+	## `program` is as in `Data`. It prints the bytes of each item on a line, in hexadecimal digits, and `.` at the end. boink writes
+	## the lines of the items over `spans_word`: `{ line: 8, end: 9 }, { line: 12, end: 20 }`.
+	##
+	## The app gets a file with all items: `BITM1`, their number, and for each its line, the
+	## number of its bytes and its bytes. The numbers have 4 bytes, the lowest first.
+	Items : { program : Str, spans_word : Str, line_name : Str, pieces : List({ kind : [Always, Part, Item], text : Str, needs : List(U64), line : U64, end : U64 }) }
 
 	## What `configure` gives besides the state: the extensions the plugin claims (`.md`)
 	## and the modules with no file that it makes. It gets the files beside the app file with

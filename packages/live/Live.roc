@@ -232,14 +232,66 @@ part = |config| {
 			if name != config.data {
 				return taken_table(tables, game, name, bytes)
 			}
-			rows = Save.read([Save.part("rows", |r| r, |_, r| Ok(r))], [], bytes) ? why
-			built = Level.of_rows(rows) ? |Bad(text)| text
+			built = level_of(bytes)?
 			# Before the first step nothing of the level is in the game.
 			old = if (Game.tick(game) == 0) [] else (config.level)(game.user).rows()
 			renewed(config, game, { old, built, file: Save.write_game((config.sections)({}), game) })
 		},
 	}
 }
+
+# A level from its file: a file of `save` with all rows, or one for each item of the level, as
+# `BoinkPlugin.Items` says.
+level_of : List(U8) -> Try(Level.Built(k), Str)
+	where [
+		k.MsgPack.Encodable([]),
+		k.MsgPack.Parseable(MsgPack.Err),
+	]
+level_of = |bytes| {
+	built = if bytes.starts_with(items_head) {
+		at = items_head.len()
+		Level.of_parts(level_parts(bytes, at + 4, u32_at(bytes, at)?, [])?)
+	} else {
+		Level.of_rows(read_rows(bytes)?)
+	}
+	built.map_err(|Bad(text)| text)
+}
+
+items_head : List(U8)
+items_head = "BITM1".to_utf8()
+
+read_rows : List(U8) -> Try(List(Level.Row(k)), Str)
+	where [
+		k.MsgPack.Encodable([]),
+		k.MsgPack.Parseable(MsgPack.Err),
+	]
+read_rows = |file| {
+	rows = Save.read([Save.part("rows", |r| r, |_, r| Ok(r))], [], file) ? why
+	Ok(rows)
+}
+
+# `count` parts from `at` to the end of the file.
+level_parts : List(U8), U64, U32, List(Level.Part(k)) -> Try(List(Level.Part(k)), Str)
+	where [
+		k.MsgPack.Encodable([]),
+		k.MsgPack.Parseable(MsgPack.Err),
+	]
+level_parts = |bytes, at, count, parts|
+	if count == 0 {
+		if (at == bytes.len()) Ok(parts) else Err("the file of the level is longer than its items")
+	} else {
+		line = u32_at(bytes, at)?
+		len = u32_at(bytes, at + 4)?.to_u64()
+		rows = read_rows(bytes.sublist({ start: at + 8, len }))?
+		level_parts(bytes, at + 8 + len, count - 1, parts.append({ line, rows }))
+	}
+
+u32_at : List(U8), U64 -> Try(U32, Str)
+u32_at = |bytes, at|
+	match bytes.sublist({ start: at, len: 4 }) {
+		[a, b, c, d] => Ok(a.to_u32() + b.to_u32() * 0x100 + c.to_u32() * 0x1_0000 + d.to_u32() * 0x100_0000)
+		_ => Err("the file of the level is cut")
+	}
 
 tables_part : Live.Tables(w, ev, c) -> Kit.LivePart(w, a, ev, c)
 	where [
@@ -558,6 +610,23 @@ expect (part(test_config({})).take)(played([crate(2, 9)]), "Yard.rows", rows_fil
 expect {
 	bad = Save.write([Save.part("rows", |r| r, |_, r| Ok(r))], test_level([crate(2, 9)]).rows().map(|r| { ..r, number: 4 }))
 	(part(test_config({})).take)(played([crate(2, 9)]), "Yard.rows", bad).map_ok(|_| {}) == Err("row 0 has the number 4")
+}
+
+# A level in items: `wall(0)` alone, then the boxes with a line that counts from that of the item.
+item_file : List(U8)
+item_file = {
+	own = |list| rows_file(test_level(list))
+	number = |n| [n.to_u8_wrap(), (n // 256).to_u8_wrap(), 0, 0]
+	item = |line, file| [line, 0, 0, 0].concat(number(file.len())).concat(file)
+	items_head.concat([2, 0, 0, 0]).concat(item(5, own([wall(0)]))).concat(item(9, own([crate(3, 9), crate(6, 9)])))
+}
+
+expect {
+	live = part(test_config({}))
+	take = |bytes| (live.take)(played([wall(0), crate(3, 9)]), "Yard.rows", bytes)
+	whole = seen(take(rows_file(test_level([wall(0), crate(3, 9), crate(6, 9)]))))
+	cut = |n| take(item_file.take_first(n)).is_err()
+	seen(take(item_file)) == whole and whole.is_ok() and cut(3) and cut(5) and cut(9) and cut(40) and cut(item_file.len() - 1) and take(item_file.append(0)).is_err()
 }
 
 # A table of the file goes into the world, and what the game makes from it with it.

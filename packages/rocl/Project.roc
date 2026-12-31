@@ -111,6 +111,36 @@ Project :: [].{
 		\\
 	}
 
+	## A program that prints some items of a level: a line for each, with the bytes of a file of the package
+	## `save` with the rows of the item (`Level.Part`) as in `eval_text`, and a `.` at the end. `spans_word` stands
+	## where the program needs the lines of the items, such as `{ line: 8, end: 9 }, { line: 12, end: 20 }`.
+	items_text : { module : Str, level : Str, spans_word : Str }, List(Dependency) -> Str
+	items_text = |{ module, level, spans_word }, list|
+		\\app [main!] {
+		\\${lines_of(list)}}
+		\\
+		\\import save.Save
+		\\import ${module}
+		\\
+		\\rows = |w, b, f| {
+		\\	(a, c) = f(w.rows, b)
+		\\	({ rows: a }, c)
+		\\}
+		\\
+		\\digits = "0123456789abcdef".to_utf8()
+		\\
+		\\digit = |n| digits.get(n.to_u64()) ?? '0'
+		\\
+		\\hex = |bytes| bytes.fold(List.with_capacity(2 * bytes.len()), |out, b| out.append(digit(b // 16)).append(digit(b % 16)))
+		\\
+		\\main! = |_| {
+		\\	parts = ${module}.${level}.build().parts([${spans_word}])
+		\\	lines = parts.map(|part| Str.from_utf8_lossy(hex(Save.write([Save.value("rows", rows)], { rows: part.rows }))))
+		\\	echo!("\${Str.join_with(lines, "\\n")}.")
+		\\	Ok({})
+		\\}
+		\\
+
 	## The bytes of hexadecimal digits before a `.`, which the output of a program that died does not have.
 	## White space does not count.
 	from_hex : Str -> Try(List(U8), [NotHex])
