@@ -3027,7 +3027,7 @@ The type of the bind decides what `send` can write. A value of another type chan
 ### Files
 
 - A file that imports nothing goes into the site as it is, and needs no other tool. A file that imports a package, another file or CSS is bundled: see [Packages](#packages-in-a-component-file).
-- The page loads a file when the first element of it is in the page. `boink build` writes it as `_boink/Chart.<hash>.js`. `Web.single` puts it into the one file. There, `export` can only be before a declaration or `default`.
+- The page loads a file when the first element of it is in the page. `boink build` writes it as `_boink/Chart.<hash>.js`, and `lib/ui/Chart.js` as `_boink/lib-ui-Chart.<hash>.js`. `Web.single` puts it into the one file. There, `export` can only be before a declaration or `default`.
 - `boink dev` builds again and reloads the page when you save the file.
 - In a static export the page has the content between the tags of a function component. The function starts in the browser.
 - Only the web runs JavaScript. Blitz, DVUI, macOS and the phones show the content between the tags, with the warning JS PLATFORM. Without content it is an error.
@@ -3070,7 +3070,7 @@ export default (node, { data }) => {
 | Message | Cause |
 |---|---|
 | JS NAME | Two of `Chart.js`, `Chart.ts` and `Chart.boink` are there |
-| JS IMPORT | A tag without its `import`, or an `import` with another name. In a component file, a package that is not installed, or a file that is not there |
+| JS IMPORT | A tag without its `import`, or a plain `import Chart` with `as`. Only an import by path gives another name: `import ./Chart as Plot`. In a component file, a package that is not installed, or a file that is not there |
 | NPM TOOL | A component file needs esbuild, and the app has none for this system. The message has the command |
 | JS BUNDLE | Another error of esbuild, such as wrong syntax |
 | NPM LICENSE (warning) | A package in the bundle has no licence file |

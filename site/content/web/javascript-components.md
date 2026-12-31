@@ -246,6 +246,7 @@ The page that boink writes runs scripts of your own site only, so a script from 
 - A component file is beside the template that uses it, or in any directory of the app. Then import it by its path, as `import /lib/ui/Chart`. A page in `routes/` needs that form, or the file beside `app.roc`.
 - The name starts with a capital letter and has only letters and digits.
 - A page loads the file when the first element of it is in the page.
+- Two files in different directories can have one name. In a template that uses both, give one another name: `import /lib/misc/Chart as MiscChart`.
 - `boink build` writes the file into `_boink/`, with a hash in its name.
 - `Web.single` puts the file into the one HTML file.
 
@@ -279,7 +280,7 @@ Only the web runs JavaScript. A Blitz window, DVUI, macOS, Android and iOS show 
 | Message | Cause | What to do |
 |---|---|---|
 | `JS NAME` | Two of `Chart.js`, `Chart.ts` and `Chart.boink` are in one directory | Rename one |
-| `JS IMPORT` | A tag has no `import`, or the `import` has `as` | Write `import Chart` |
+| `JS IMPORT` | A tag has no `import`, or a plain `import Chart` has `as` | Write `import Chart`. For another name, write the path: `import ./Chart as Plot`. In `routes/`, the path starts with `/` |
 | `JS IMPORT` | A component file imports a package or a file that is not there, or a module of Node.js | Install the package, or correct the path |
 | `NPM TOOL` | A component file has an `import` or is TypeScript, and the app has no esbuild | Run the command in the message |
 | `JS BUNDLE` | Another error of esbuild, such as wrong syntax | Correct the file |
