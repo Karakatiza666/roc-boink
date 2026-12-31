@@ -26,7 +26,7 @@ Because the server runs the router, it can also answer with the right status: 40
 ```sh
 boink new my-app --ssr
 cd my-app
-boink dev app.roc
+boink dev
 ```
 
 `--ssr` writes a routed app, a `src/server.roc` on basic-webserver that renders each page with `Ssr` of the `html` package, and a `src/Build.roc` that names the server. `boink dev` runs the client and the server, and `boink build` writes the server to `src/build/server`. See [Your own server](/docs/web/app-server).

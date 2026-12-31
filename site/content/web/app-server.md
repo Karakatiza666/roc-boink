@@ -24,7 +24,7 @@ build = Build.{
 
 ## In dev mode
 
-`boink dev app.roc` builds the server, starts it on a free port and sends requests to it. The [dev server](/docs/web/dev-mode) stays in front, on its own port.
+`boink dev` builds the server, starts it on a free port and sends requests to it. The [dev server](/docs/web/dev-mode) stays in front, on its own port.
 
 | Request | `answers(All)` | `answers(Paths([...]))` |
 |---|---|---|
@@ -58,11 +58,11 @@ The server runs in the app directory. A file that it writes there, in `routes/` 
 
 ## Build and run
 
-`boink build app.roc` writes the site, then the server program, with `--opt=speed`. `--server-opt=OPTION` gives other Roc options to the server build. `boink check` and `boink test` check the server file too.
+`boink build` writes the site, then the server program, with `--opt=speed`. `--server-opt=OPTION` gives other Roc options to the server build. `boink check` and `boink test` check the server file too.
 
 ```sh
-boink build app.roc
-BOINK_WWW=dist build/server
+boink build
+BOINK_WWW=src/dist src/build/server
 ```
 
 The server of `boink new --ssr` reads `HOST`, `PORT` and `BOINK_WWW`. It serves `_boink/`, `favicon.svg` and `favicon.ico`. Add the other files of `www/` to `site_files` in `server.roc`.

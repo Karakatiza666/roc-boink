@@ -220,7 +220,7 @@ jobs:
           BOINK_NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
         run: |
           echo "$NOTARY_KEY_P8" > "$RUNNER_TEMP/notary.p8"
-          BOINK_NOTARY_KEY="$RUNNER_TEMP/notary.p8" boink bundle --name=Notes --sign="$SIGN_IDENTITY" --notarize app.roc
+          BOINK_NOTARY_KEY="$RUNNER_TEMP/notary.p8" boink bundle --name=Notes --sign="$SIGN_IDENTITY" --notarize
       - uses: actions/upload-artifact@v4
         with:
           name: Notes

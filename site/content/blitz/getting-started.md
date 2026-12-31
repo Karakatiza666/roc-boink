@@ -78,7 +78,7 @@ boink test
 boink build --output=my-window
 ```
 
-`check` reports type errors. `test` runs the `expect`s in your modules, then the specs of `specs/`, and needs no display. `build` writes the executable. To distribute it, see [Release bundle](/docs/blitz/release).
+`check` reports type errors. `test` runs the `expect`s in your modules, then the specs of `src/specs/`, and needs no display. `build` writes the executable. To distribute it, see [Release bundle](/docs/blitz/release).
 
 ## What differs from the web
 

@@ -8,7 +8,7 @@ A DVUI app has three kinds of tests.
 |---|---|---|
 | `expect` in a script | Your Roc functions | `boink test` |
 | A test script | The window: texts, clicks, typing, tasks | The built program with `--boink-test` |
-| A spec in `specs/` | The app on the spec driver of DVUI, with no window | `boink test app.roc`, after the `expect`s. See [Testing](/docs/boink/testing#specs) |
+| A spec in `specs/` | The app on the spec driver of DVUI, with no window | `boink test`, after the `expect`s. See [Testing](/docs/boink/testing#specs) |
 
 [Testing](/docs/boink/testing) explains `expect`.
 

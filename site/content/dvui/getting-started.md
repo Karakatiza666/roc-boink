@@ -84,7 +84,7 @@ boink test
 boink build --output=my-app
 ```
 
-`check` reports type errors, `test` runs the `expect`s in your modules, then the specs of `specs/`, and `build` writes the executable. See [Release](/docs/dvui/release).
+`check` reports type errors, `test` runs the `expect`s in your modules, then the specs of `src/specs/`, and `build` writes the executable. See [Release](/docs/dvui/release).
 
 ## Next steps
 

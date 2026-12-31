@@ -93,7 +93,7 @@ boink test
 boink build
 ```
 
-`check` reports type errors, `test` runs the `expect`s in your modules, then the specs of `specs/`, and `build` produces a deployable site.
+`check` reports type errors, `test` runs the `expect`s in your modules, then the specs of `src/specs/`, and `build` produces a deployable site.
 
 ## Build the site
 
