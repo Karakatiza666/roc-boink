@@ -3,10 +3,17 @@
 ### macOS: audio level in drawings
 
 - A `surface` scene can read the source `audio.level`: the loudness of the open audio captures, 0 to 1 (the loudest of several, 0 with none). Example: `examples/macos/visualizer`, mode Level. [Surface sources](site/content/macos/templates.md#surface-sources).
+### Paged lazy lists
+
+- `lazy={{ count: total, offset: first, placeholder: blank }}` on a lazy `{#each}` makes a paged list: the list has `count` places, the each's list is one page that starts at place `offset`, and a row at a place outside the page shows the constant `placeholder`. The app loads the page of the places in view with a `Loaded` cache keyed by the page (`onrange` writes the first place). New `Lazy.count`, `Lazy.offset`, `Lift.each_paged` (L3), `Lift.lazy_paged_keys`, `Lift.lazy_paged_header`, `Lazy.pick_paged`. The engine and the hosts are the same: they see a lazy list of `count` places. Example: `examples/macos/table` (the People button, specs/paged.scm). [Lazy lists](docs/GUIDE.md#paged-lists).
 
 ### macOS: entitlements of the hardened runtime
 
 - `boink bundle --sign=IDENTITY` without `sandbox` signs an app that has `Grant.microphone` or `Grant.camera` with the entitlement of the device. Before, the hardened runtime blocked the capture. [Bundle](site/content/macos/bundle.md).
+### macOS: tiles
+
+- New `<tiles>`, an `NSCollectionView` with a flow layout. Each `<row>` child is one tile of `tile-width` by `tile-height` points (`U32`, 96 each), `spacing` points apart (8). `{#each ... lazy}` works as in a `<list>`: only the tiles in view are mounted, and `onrange` gets the places in view. `selection`, `selected`, `onselectionchange` (places), `onselect` and `onactivate` (a double click, or Return) are those of a `<list>`. `reorder` on tiles is refused (no drag yet). Spec roles `list` and `cell`; `(scroll LOC FIRST COUNT)` and `(host select-rows "#ID" PLACE...)` work on tiles. Example: `examples/macos/table` (Pictures.boink, specs/tiles.scm). [Lazy lists](site/content/macos/lazy-lists.md#tiles).
+
 ### macOS: outline
 
 - New `<outline>`, an `NSOutlineView`. The app gives the rows it shows in pre-order. Each `<row>` has `depth={U32}` (0 at the top), `branch={Bool}` (a disclosure triangle) and `open={Bool}` (or `bind:open`). A click on the triangle, or Right and Left on the selected rows, sends `toggle` (`ontoggle={|open| ...}`); the app sets `open` and gives the children of the row or takes them away. Left on a row that is not open selects its parent. `selection`, `selected`, `onselectionchange` (places among the rows shown), `onactivate`, `column` children and `sort` are those of a `<list>`. `reorder` on an outline is refused, and an outline has no lazy rows. Spec roles `tree` and `treeitem`, `(press "ArrowRight")` and `(press "ArrowLeft")`. Example: `examples/macos/table` (Folders.boink, specs/outline.scm). [Lazy lists](site/content/macos/lazy-lists.md#outline).
@@ -81,6 +88,17 @@
 ### macOS: flow and grid
 
 - New `<flow>`: children in lines that wrap at the width. New `<grid columns={Fixed(3)}>` or `columns={AtLeast(160)}`: equal columns. Specs for macOS have `expect-rect`, which only the Mac runner checks. [Templates](site/content/macos/templates.md).
+### Web: paste
+
+- `<boink:paste on={|p| ...} />` works on the web, with the same `Files.Pasted` record as on macOS: files and pictures as picked-file handles, or a text. A focused text field pastes by itself. A site gets the new add-on `paste.js` only when the app has a `<boink:paste>`. [Events](site/content/web/events.md).
+### JavaScript effects: examples and recipe
+
+- New example `examples/js_effects`: `Words`, one call to JS with no npm package, and `Notes`, an IndexedDB store whose handle lives for the whole page. Its specs run on the native host (`Words`) and on the web (`Notes`, which needs a task that waits).
+- The JavaScript effects page has three worked examples in full: one call to pdf.js, a map SDK with a JS component and a stream, and a store for the whole app. [JavaScript effects](site/content/web/javascript-effects.md).
+- New recipe "Use a JS SDK" in docs/RECIPES.md. [Ports](site/content/web/boink-port.md) says when to use a port and when to use a JS effect.
+### Specs for JavaScript effects
+
+- New spec steps `answer-js`, `emit-js`, `expect-js-call`, `expect-js-listening` and `emit-component`, on the native runner and on `boink test --host=web`. [JavaScript effects](site/content/web/javascript-effects.md), docs/BOINK_SPECS.md 6.26.
 
 ### macOS: several windows
 
@@ -107,6 +125,7 @@
 
 - `core.Worker` has `unfold` and `stream!`: a service that gives items one ask at a time, with progress, on the web, macOS, iOS, Android, DVUI and Blitz. `fold_file!` gives a picked file to a service in pieces of 1 MiB. [Workers](site/content/macos/workers.md#streams-and-file-folds).
 - Web: a canceled task can close its service. Before, the close was dropped and the worker stayed.
+- New `<boink:paste on={|p| ...} />`: a paste that no text field takes, of files, a picture (as `Pasted picture.png`) or a text (`Files.Pasted`). New `<boink:open on={|got| ...} />`: the files that Finder or the Dock opens with the app, also those opened before it mounts. Both need `Grant.files` when the app has `grants`. Blitz, DVUI and mobile refuse both; the web has `<boink:paste>` (below) and refuses `<boink:open>`. Example: `examples/macos/paste_board`. [Files](site/content/boink/files.md).
 
 ### macOS: dialogs and sheets
 

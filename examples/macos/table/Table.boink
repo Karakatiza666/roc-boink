@@ -2,8 +2,12 @@
 import core.Ctx
 import core.Input
 import core.Lazy
+import core.Loaded
+import core.Http
+import core.Io
 import macos.Mac
 import Folders
+import Pictures
 
 # A table with columns (design 0010, mac-controls 3.14, step MC-S18): 300 files in a lazy
 # list whose `column` children make its header. A click on a sortable header sends `sort`
@@ -19,9 +23,44 @@ import Folders
 #
 # The outline (MC-S21) is the component Folders.boink below the table: a tree of folders that
 # the app opens and closes. `folders_open` and `folders_picked` are its ids.
+#
+# The tiles (MC-S22) are the component Pictures.boink below it: 200 pictures in a lazy grid.
+# `pictures_picked` holds the ids of the selected pictures, `pictures_opened` the names opened.
+#
+# The paged list (MC-S23), behind the button People: 1,000,000 people, of which the app holds
+# one page of 100 in a `Loaded` cache keyed by the page number. `onrange` keeps the first place
+# in view (`first`); the load `page` asks for the page of that place. A place outside the page
+# shows `nobody` until its page lands.
 File : { id : U64, name : Str, size : U64, kind : Str }
 
-Model : { files : List(File), sort : Mac.SortState, chosen : Str, picked : List(U64), places : List(U64), opened : List(Str), folders_open : List(U64), folders_picked : List(U64) }
+Person : { id : U64, name : Str }
+
+PageErr : [Canceled, Failed(Str)]
+
+Model : { files : List(File), sort : Mac.SortState, chosen : Str, picked : List(U64), places : List(U64), opened : List(Str), folders_open : List(U64), folders_picked : List(U64), pictures_picked : List(U64), pictures_opened : List(Str), people_shown : Bool, first : U64, people : Loaded(U64, List(Person), PageErr) }
+
+people_count : U64
+people_count = 1_000_000
+
+page_size : U64
+page_size = 100
+
+# The row of a place whose page is not loaded.
+nobody : Person
+nobody = { id: 0, name: "Loading" }
+
+# The page that holds place `at`, and its first place.
+page_of : U64 -> U64
+page_of = |at| at // page_size
+
+page_start : U64 -> U64
+page_start = |at| page_of(at) * page_size
+
+# The people of the page of place `at`, if it is loaded.
+held : Loaded(U64, List(Person), PageErr), U64 -> List(Person)
+held = |cache, at| cache.at(page_of(at)).ready() ?? []
+
+page = people.at(page_of(first)).from(load_people!)
 
 kinds : List(Str)
 kinds = ["Text", "Picture", "Movie"]
@@ -68,7 +107,23 @@ line : List(Str) -> Str
 line = |items| if (items.is_empty()) "none" else Str.join_with(items, ", ")
 
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { files: (1.U64..<301).iter().map(file).collect(), sort: NoSort, chosen: "", picked: [], places: [], opened: [], folders_open: [], folders_picked: [] }
+init! = |_args, _ctx| { files: (1.U64..<301).iter().map(file).collect(), sort: NoSort, chosen: "", picked: [], places: [], opened: [], folders_open: [], folders_picked: [], pictures_picked: [], pictures_opened: [], people_shown: Bool.False, first: 0, people: Loaded.empty({ keep: 4, max_age: 60_000 }) }
+</script>
+
+<script public lang="roc">
+# One page of people: the source answers with the word of the names ("Person"); person `i` is
+# "Person i".
+load_people! : U64, Io({}) => Try(List(Person), PageErr)
+load_people! = |n, io| {
+	word = Http.get("/people/${n.to_str()}").send!(io, Http.as_text).map_err(
+		|e|
+			match e {
+				Canceled => Canceled
+				HttpErr(p) => Failed(Http.message(HttpErr(p)))
+			},
+	)?
+	Ok(((n * page_size)..<((n + 1) * page_size)).iter().map(|i| { id: i, name: "${word} ${i.to_str()}" }).collect())
+}
 </script>
 
 <!-- Three columns: Name fills the room, Size is 90 points wide with its numbers at the
@@ -103,4 +158,15 @@ init! = |_args, _ctx| { files: (1.U64..<301).iter().map(file).collect(), sort: N
 		{/each}
 	</list>
 	<Folders bind:open={folders_open} bind:picked={folders_picked} />
+	<Pictures bind:picked={pictures_picked} bind:opened={pictures_opened} />
+	<button onclick={|_| people_shown = Bool.True}>People</button>
+	{#if people_shown}
+		{@load page}
+		<text color={SecondaryLabel}>{if (people.loading(page_of(first))) "Loading page ${page_of(first).to_str()}" else "Page ${page_of(first).to_str()}"}</text>
+		<list id="people" aria-label="People" width={Fill} height={Fill}>
+			{#each held(people, first) as p (p.id) lazy={{ count: people_count, offset: page_start(first), placeholder: nobody }} onrange={|r| first = r.start}}
+				<row><text>{p.name}</text></row>
+			{/each}
+		</list>
+	{/if}
 </vstack>

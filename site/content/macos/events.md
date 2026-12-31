@@ -13,6 +13,7 @@ The attribute of a handler is `on` followed by the name of the event. [on events
 | `form` | `onsubmit`: Return, or a button with `submit` |
 | `row` | `onselect`, `onactivate`: a double click, or Return on the selected rows; in an `outline`, `ontoggle`: `True` to open the row, `False` to close it ([Outline](/docs/macos/lazy-lists#outline)) |
 | `list` | `onselectionchange`: the places of the selected rows ([Selection](/docs/macos/lazy-lists#selection)), `onsort`, `onreorder` ([Drag reorder](/docs/macos/lazy-lists#drag-reorder)) |
+| `tiles` | `onselectionchange`: the places of the selected tiles ([Tiles](/docs/macos/lazy-lists#tiles)) |
 | `outline` | `onselectionchange`: the places of the selected rows among the rows shown, `onsort` ([Outline](/docs/macos/lazy-lists#outline)) |
 | `hover` | `onhover`: `True` when the pointer enters, `False` when it leaves |
 | `file-button`, `drop-zone` | `onfiles` |

@@ -252,6 +252,10 @@ extension Host {
             let box = OutlineBox(host: self)  // Outline.swift
             box.setContentHuggingPriority(.init(1), for: .vertical)
             view = box
+        case "ui-tiles":
+            let box = TilesBox(host: self)  // Tiles.swift
+            box.setContentHuggingPriority(.init(1), for: .vertical)
+            view = box
         case "ui-text":
             let label = Label(labelWithString: "")
             setOverflow(label, "truncate-tail")  // upstream's default, which a template that omits `overflow` relies on
@@ -1249,6 +1253,8 @@ extension Host {
         case let box as ListBox:
             box.finish(owner)
         case let box as OutlineBox:
+            box.finish(owner)
+        case let box as TilesBox:
             box.finish(owner)
         case let surface as Surface:
             surface.hold(childViews(owner).first)

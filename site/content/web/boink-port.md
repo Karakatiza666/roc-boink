@@ -67,6 +67,20 @@ Model : { theme : Str }
 
 A page that has no `ports.js` can register a function in its own script with `window.app.onPort("theme", ...)`. A value that is sent before the function is registered is lost, and that includes values sent while the app mounts.
 
+## Ports and JS effects
+
+A port is for the page around the app: the page's own script and the app send text to each other, and the app does not own the other side. For a typed request to your own JavaScript or to an SDK, write a [JS effect](/docs/web/javascript-effects) instead.
+
+| Need | Use |
+|---|---|
+| A message from the page to the app, with no answer | `<boink:port>`, or a value sent with `window.app.sendPort` |
+| A message from the app to the page, with no answer | `ctx.port_send!` and `ports.js` |
+| A request from the app that waits for a typed answer | A JS effect: `Js.call` and `ask!` |
+| A stream of values from JavaScript | A JS effect: `Js.events` and `<boink:listen>` |
+| A call with a text answer, as `Await.port_call!` | A JS effect. `Await.port_call!` is deprecated, and a JS effect replaces it |
+
+Ports have no types, no cancel, and no error type. JS effects have all three.
+
 ## Warnings
 
 `boink dev` and `boink build --check` print a warning in the browser console, one time for each case. A release build prints nothing.

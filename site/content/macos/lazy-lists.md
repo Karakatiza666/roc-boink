@@ -48,6 +48,27 @@ init! = |_args, _ctx| {
 
 Without `lazy`, the app mounts a block for each item at the start, and the table makes the views of a row when it first shows the row. Use `lazy` from about a thousand rows.
 
+## Paged lists
+
+When the list is too long for the model (a million rows on a server), the app holds one page and the list still has a place for each row. `count` is the number of places, `offset` the place of the first item of the page, and `placeholder` the item of a row whose page is not loaded:
+
+```boink People.boink
+{@load page}
+<list id="people" opening-height={320}>
+	{#each held(people, first) as p (p.id) lazy={{ count: 1_000_000, offset: first // 100 * 100, placeholder: nobody }} onrange={|r| first = r.start}}
+		<row><text>{p.name}</text></row>
+	{/each}
+</list>
+```
+
+| Part | On macOS |
+|---|---|
+| The table | It has `count` rows. A row out of sight is an empty placeholder, as for any lazy list. A row in sight whose page is not loaded shows `placeholder` |
+| The load | `page = people.at(first // 100).from(load_people!)` in the script, on a `Loaded` cache. `onrange` writes `first`, and the load of the new page starts |
+| The selection | Places of `[0, count)`. `Lazy.pick_paged(list, offset, places)` gives the loaded items |
+
+The full example is `examples/macos/table` (the People button) with the spec `specs/paged.scm`.
+
 ## Tables with columns
 
 A `list` with `column` children is a table with a header. The columns come first. The children of each `row` are its cells, one for each column in order. A row with fewer children has empty cells.
@@ -215,5 +236,49 @@ visible = |folders, open| {
 Left on a row that is not open selects its parent. `selection`, `selected`, `onselectionchange`, `onactivate`, `column` children and `sort` are as on a `list`. A place is the index of the row among the rows in sight, so `Lazy.pick(visible(folders, open), places)` gives the items. The selected rows stay selected when rows come and go. An outline has no lazy rows: give only the rows in sight. `reorder` is not on an outline, because a drop can go into a row.
 
 The spec roles are `tree` for the outline and `treeitem` for its rows. `(press "ArrowRight")` and `(press "ArrowLeft")` go to the outline of the last row click. Example: `examples/macos/table` (Folders.boink, specs/outline.scm).
+
+## Tiles
+
+`tiles` shows items in a grid, as Finder and Photos do. Each `row` child is one tile. The tiles fill a line, then go on in the next line.
+
+```boink Pictures.boink
+<script lang="roc">
+import core.Ctx
+import core.Lazy
+
+Picture : { id : U64, name : Str }
+
+Model : { pictures : List(Picture), picked : List(U64), opened : Str }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| {
+	pictures: (1.U64..<1001).iter().map(|i| { id: i, name: "Photo ${i.to_str()}" }).collect(),
+	picked: [],
+	opened: "",
+}
+</script>
+
+<tiles aria-label="Pictures" tile-width={120} tile-height={90} spacing={8} opening-height={300}
+	selection={Multiple} onselectionchange={|places| picked = Lazy.pick(pictures, places).map(|p| p.id)}>
+	{#each pictures as p (p.id) lazy}
+		<row selected={picked.contains(p.id)} onactivate={|_| opened = p.name}>
+			<text>{p.name}</text>
+		</row>
+	{/each}
+</tiles>
+```
+
+| Attribute or event | On | Values |
+|---|---|---|
+| `tile-width`, `tile-height` | `tiles` | `U32`, points, more than 0 (96 each). Each tile has this size. The tile holds the row as a horizontal stack. Put a `vstack` in the row for a picture above a name |
+| `spacing` | `tiles` | `U32`, points (8): the gap between two tiles. Half of it is around the tiles |
+| `selection` | `tiles` | `Mac.Selection`, as on a `list` |
+| `onselectionchange` | `tiles` | The places of the selected tiles, from 0, in order |
+| `selected` | `row` | `Bool`, as on a `list` |
+| `onactivate` | `row` | A double click, or Return on the selected tiles |
+
+`{#each ... lazy}` works as in a `list`: the collection has one item for each place and mounts only the tiles in view. A place that is not mounted shows an empty tile until it comes in view. `onrange` gets the places in view. Tiles have no row animations, and `reorder` is not on tiles yet: use a `list` with `reorder`.
+
+The spec roles are `list` for the tiles and `cell` for a tile. `(scroll LOC FIRST COUNT)` puts the line of place `FIRST` at the top. `(host select-rows "#ID" PLACE...)` selects places, also places that are not mounted. Example: `examples/macos/table` (Pictures.boink, specs/tiles.scm).
 
 To practice this in a small app, do the lesson [Lists](/tutorial/macos/lists).

@@ -1207,6 +1207,8 @@ pub const macos: Schema = resolve(macos_file);
 /// them: this is a copy of `html` that names `platforms/blitz`, so a change of `html` is a
 /// change of Blitz too.
 pub const blitz: Schema = blk: {
+    // The loops over the lists of html are more than the 1000 branches of the default.
+    @setEvalBranchQuota(10_000);
     var s = html;
     s.name = "blitz";
     s.platforms = &.{"platforms/blitz"};
@@ -1224,6 +1226,8 @@ pub const blitz: Schema = blk: {
         if (eql(x.word(), "match")) continue;
         // No region formats in the Blitz host yet (`refused_subs` below).
         if (eql(x.word(), "region")) continue;
+        // No paste outside a text field in the Blitz host yet (`refused_subs` below).
+        if (eql(x.word(), "paste")) continue;
         // JS runs on the web only (`refused_subs` below).
         if (eql(x.word(), "listen")) continue;
         var k = x;
@@ -2034,8 +2038,9 @@ test "schema: target selection from the platform line (D6)" {
     for ([_]*const Schema{ &dvui, &mobile, &android, &ios, &macos }) |t| try std.testing.expect(t.refusedDirective("play") == null and t.directive("play") != null);
     // RT5: the port stays, for the router's name only.
     try std.testing.expect(blitz.sub("port").?.check == .words and eql(blitz.sub("port").?.words[0].name, "boink.nav") and html.sub("port").?.check == .any);
-    // Blitz refuses `<boink:match>` (web-apis 3.1.4), `<boink:listen>` and `<boink:region>`.
-    try std.testing.expectEqual(html.subs.len, blitz.subs.len + 3);
+    // Blitz refuses `<boink:match>` (web-apis 3.1.4), `<boink:listen>`, `<boink:region>` and
+    // `<boink:paste>`.
+    try std.testing.expectEqual(html.subs.len, blitz.subs.len + 4);
     try std.testing.expect(targets[0] == &html);
 }
 
@@ -2227,7 +2232,8 @@ test "schema: the lazy entries (WN2, WN4, WN8): html, blitz, macos, dvui and and
     const h = html.lazy.?;
     try std.testing.expect(h.parents.len == 0 and !h.only and h.within.len == 0 and h.doc.len > 0);
     const m = macos.lazy.?;
-    try std.testing.expect(m.only and m.parents.len == 1 and eql(m.parents[0], "list") and m.doc.len > 0);
+    // MC-S22: the each is also the only child of `tiles`.
+    try std.testing.expect(m.only and m.parents.len == 2 and eql(m.parents[0], "list") and eql(m.parents[1], "tiles") and m.doc.len > 0);
     const v = dvui.lazy.?;
     try std.testing.expect(!v.only and v.parents.len == 3 and eql(v.within, "scroll") and has(v.parents, "scroll") and has(v.parents, "column") and has(v.parents, "row"));
     // Blitz has the html entry (its host has the lazy hook, WN4).

@@ -47,4 +47,15 @@ init! = |_args, _ctx| { names: ["a", "b"], sort: Sorted({ column: 0, direction: 
 		<row depth="0" branch="true" bind:open={root}><text>root</text></row>
 		<row depth="1" branch="false"><text>leaf</text></row>
 	</outline>
+	<!-- MC-S22: tiles with a lazy each, the size of a tile, the selection with its places, a
+	     tile's `selected` and its activate. -->
+	<tiles aria-label="Pictures" tile-width={96} tile-height={64} spacing={8} selection={mode} onselectionchange={|places| picked = places}>
+		{#each names as n, i (n) lazy}
+			<row selected={picked.contains(i)} onactivate={|_| opened = n}><text>{n}</text></row>
+		{/each}
+	</tiles>
+	<!-- Static words. -->
+	<tiles selection="single" tile-width="80" tile-height="80">
+		<row><text>x</text></row>
+	</tiles>
 </vstack>

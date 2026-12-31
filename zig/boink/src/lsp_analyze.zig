@@ -1537,6 +1537,9 @@ fn exprItems(an: *Analyzer, out: *std.ArrayList(Item), start: u32, off: u32, own
             .{ "initial", "initial: N, the rows mounted before the host knows the layout, and on a host with no layout (default 50)" },
             .{ "overscan", "overscan: N, the rows mounted past each edge of the view (default 4)" },
             .{ "stripe", "stripe: N, the host keeps :nth-child(An+B) true for each A that divides N (default 2)" },
+            .{ "count", "count: EXPR, a paged list: the number of places; the list holds one page" },
+            .{ "offset", "offset: EXPR, a paged list: the place of the first item of the page (default 0)" },
+            .{ "placeholder", "placeholder: NAME, a paged list: the constant item of a place outside the page" },
         }) |w| try out.append(a, .{ .label = w[0], .kind = K.property, .detail = w[1] });
         return;
     }

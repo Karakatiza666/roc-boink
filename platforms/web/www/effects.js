@@ -32,6 +32,8 @@
 // becomes the object again. A JS component makes handles too (js.js), so the table is on `root`.
 export function effects(files, _prefix, root, _module, signal, _addon, fx = {}, warn) {
   const modules = new Map();
+  // The hook of the web spec runner (test-js.js), in dev and check builds.
+  const test = warn ? globalThis.testJs : undefined;
   const handles = (root[Symbol.for('boink.handles')] ??= Object.assign(new Map(), { next: 1 }));
   const listeners = new Map();
   let nextListener = 1;
@@ -122,7 +124,7 @@ export function effects(files, _prefix, root, _module, signal, _addon, fx = {}, 
       return { done: [9, `${name}: the input: ${e.message}`] };
     }
     if (gone.length) return { done: [4, `handle ${gone[0]}`] };
-    return { name, run, input };
+    return { name, run: test ? test.run(name, text.slice(at + 1), run) : run, input };
   }
 
   // The `fx` of one call or stream: `made` keeps its `own` values, so the ones that never reach Roc

@@ -82,8 +82,10 @@ extension StepRun {
         case "meter": return ["meter"]
         case "img": return ["image", "asset-image"]
         case "separator": return ["divider"]
-        case "list": return ["list"]
+        // MC-S22: tiles are a list to VoiceOver, each tile a cell.
+        case "list": return ["list", "tiles"]
         case "listitem": return ["row"]
+        case "cell": return ["row"]
         // MC-S18: a `list` with columns is a table; a column is its header.
         case "table", "grid": return ["list"]
         case "row": return ["row"]
@@ -223,6 +225,8 @@ extension StepRun {
             guard let tags = StepRun.roleTags(l.name), tags.contains(StepRun.tag(n)) else { return false }
             // A tree's item is a row of an outline (MC-S21), not of a list.
             if l.name == "treeitem", n.parent?.name != Host.outlineName { return false }
+            // A cell is a tile (MC-S22), not a row of a list.
+            if l.name == "cell", n.parent?.name != Host.tilesName { return false }
             if StepRun.axTags.contains(StepRun.tag(n)) {
                 // The element's AX role and name, not the node's.
                 guard let e = axElement(n) else { return false }
@@ -906,8 +910,9 @@ extension StepRun {
                 RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
                 return
             }
-            // Return at the list or outline of the last row click (MC-S19), and Right and Left at
-            // an outline (MC-S21): the table's key, after the shortcuts, while no text has the focus.
+            // Return at the list, outline or tiles of the last row click (MC-S19, MC-S22), and Right
+            // and Left at an outline (MC-S21): the table's key, after the shortcuts, while no text
+            // has the focus.
             let tableKey = word == "return" || ((word == "right" || word == "left") && lastTable is OutlineTable)
             if tableKey, let table = lastTable, table.window != nil, !(host.window.firstResponder is NSText) {
                 if !host.hearKey(word, isRepeat: false), let event = StepRun.keyEvent(word, windowNumber: host.window.windowNumber) {
@@ -1140,6 +1145,14 @@ extension StepRun {
                 (n.parent?.view as? OutlineBox)?.pressColumn(n)
                 break
             }
+            if verb == "click", n.name == Host.elementName("row"), let box = n.parent?.view as? TilesBox {
+                // A click on a tile (MC-S22) selects it as on a table row.
+                let (i, _, _) = try pointerOptions(args, at: n)
+                guard i.mods & ~3 == 0 else { throw Stop.bad }
+                box.select(n, extend: i.mods & 2 != 0, toggle: i.mods & 1 != 0)
+                lastTable = box.collection
+                break
+            }
             if verb == "click", n.name == Host.elementName("row"), n.parent?.view is ListBox || n.parent?.view is OutlineBox {
                 // A click on a table row selects it, as the user does: the table's selection;
                 // `:mods "Shift"` extends it from the last click, `:mods "Primary"` toggles the row.
@@ -1190,6 +1203,13 @@ extension StepRun {
             // the rows it sees (A5; a lazy list asks the engine for them). COUNT is the Linux
             // test host's, which has no table: the places it mounts.
             guard args.count == 2, let first = Int(args[0]), Int(args[1]) != nil else { throw Stop.bad }
+            if let tiles = n.view as? TilesBox {
+                // Tiles (MC-S22): the line of place FIRST at the top.
+                host.window.display()
+                tiles.scroll(toPlace: first)
+                settleLists()
+                break
+            }
             guard let box = n.view as? ListBox else { throw fail("not a list") }
             host.window.display()
             box.scroll(toRow: first)
@@ -1254,6 +1274,14 @@ extension StepRun {
             // `doubleAction` activates it.
             guard args.isEmpty else { throw Stop.bad }
             guard n.name == Host.elementName("row") else { throw fail("the macOS runner double clicks a list row only, not \(StepRun.tag(n))") }
+            if let box = n.parent?.view as? TilesBox, let at = box.index(of: n) {
+                // A tile (MC-S22): the collection's double click.
+                box.select(place: at)
+                lastTable = box.collection
+                RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+                if !box.activate(places: [at]) { throw fail("no activate handler on the row") }
+                break
+            }
             if let box = n.parent?.view as? OutlineBox, let at = box.index(of: n) {
                 box.select(row: at)
                 lastTable = box.table
@@ -1317,6 +1345,15 @@ extension StepRun {
         }
         let n = try specOne(SpecLoc(by: .css, name: "css", arg: words[1], nth: nil))
         if places.count > 1, n.attrs["selection"] != "multiple" { throw fail("the list takes one selected row (selection is not multiple)") }
+        if let box = n.view as? TilesBox {
+            // Tiles (MC-S22): a place of a lazy each that is not mounted too.
+            if let last = places.max(), last >= box.total { throw fail("the list has no place \(last)") }
+            probe.reset()
+            box.select(places: places)
+            lastTable = box.collection
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+            return true
+        }
         if let box = n.view as? OutlineBox {
             // An outline (MC-S21): its places are the rows it shows.
             if let last = places.max(), last >= box.rows.count { throw fail("the list has no place \(last)") }
@@ -1589,10 +1626,15 @@ extension StepRun {
     func settleLists() {
         for _ in 0..<4 {
             var lists: [ListBox] = []
-            host.root.walk { n in if let box = n.view as? ListBox, box.windowed { lists.append(box) } }
+            var tiles: [TilesBox] = []
+            host.root.walk { n in
+                if let box = n.view as? ListBox, box.windowed { lists.append(box) }
+                if let box = n.view as? TilesBox, box.windowed { tiles.append(box) }
+            }
             host.window.display()
             var sent = false
             for box in lists where box.report() { sent = true }
+            for box in tiles where box.report() { sent = true }
             if !sent { return }
         }
     }

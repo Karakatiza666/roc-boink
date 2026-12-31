@@ -133,6 +133,7 @@ const test_scripts = [_]struct { word: []const u8, file: []const u8 }{
     .{ .word = "", .file = "check-repairs.js" },
     .{ .word = "http", .file = "test-http.js" },
     .{ .word = "ports", .file = "test-ports.js" },
+    .{ .word = "js", .file = "test-js.js" },
     .{ .word = "template", .file = "test-template.js" },
     .{ .word = "resub", .file = "test-resub.js" },
     .{ .word = "manual-time", .file = "test-clock.js" },
@@ -2384,8 +2385,8 @@ test "devserve testing: a page gets the test scripts of its query words, no dev 
     const plain = try f.get("/");
     try testing.expectEqualStrings("<head><style>b{}</style><link rel=\"stylesheet\" href=\"/s.css\">" ++ repairs ++ boot ++ "</head><body><div id=\"app\"></div></body>", plain.body);
     // The words of the web runner's URL, in the order of serve.mjs; a route of the app too.
-    const clocked = try f.get("/items/3?manual-time&bare&ports&spec-store=2");
-    try testing.expectEqualStrings("<head>" ++ repairs ++ "<script src=\"/__boink/test/test-ports.js\"></script>\n  <script src=\"/__boink/test/test-clock.js\"></script>\n  " ++ boot ++ "</head><body><div id=\"app\"></div></body>", clocked.body);
+    const clocked = try f.get("/items/3?manual-time&bare&ports&js=%5B%5D&spec-store=2");
+    try testing.expectEqualStrings("<head>" ++ repairs ++ "<script src=\"/__boink/test/test-ports.js\"></script>\n  <script src=\"/__boink/test/test-js.js\"></script>\n  <script src=\"/__boink/test/test-clock.js\"></script>\n  " ++ boot ++ "</head><body><div id=\"app\"></div></body>", clocked.body);
     try testing.expect(!contains(clocked.body, "dev.js"));
     try testing.expectEqualStrings("clock", (try f.get("/__boink/test/test-clock.js")).body);
     // Only the test scripts are served there.

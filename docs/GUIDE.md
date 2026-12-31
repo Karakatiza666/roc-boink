@@ -2393,6 +2393,7 @@ A lazy list mounts only the rows in view of its scroll box, plus a few rows past
 |---|---|
 | `lazy` | The bare word: every option has its default. It is an option of the `{#each}` header, after the key. With `select=` and `onrange=`, the options are in any order, each at most once |
 | `lazy={{ initial: 100, overscan: 8, stripe: 6 }}` | The options, each optional, whole numbers. `initial` (50): the rows that are mounted before the host knows the layout, and on a host with no layout. `overscan` (4): the rows that are mounted past each edge of the view. `stripe` (2): the host keeps `:nth-child(An+B)` true for each `A` that divides `stripe` (`odd`, `even`, Tailwind `odd:`) |
+| `lazy={{ count: total, offset: first, placeholder: blank }}` | A paged list: see "Paged lists" below |
 | `onrange={\|r\| shown = r}` | The handler of the rows in view. `r : Lazy.Shown` is `{ start, end, len, pinned }`: places `start` to `end` (exclusive) of `len`, and the place of the row that has the focus. It runs after the range settles, once for each frame at most, and only when one of the four values changed. No handler, no event. `import core.Lazy` for the type |
 | Scroll box | On the web and Blitz: the nearest ancestor with `overflow-y` of `auto` or `scroll`, else the document. Give the box a height. Siblings before and after the each are allowed |
 | Rows | A row may have any height and more than one root node. The host measures the rows. The rows that it has not measured count with the mean of the measured rows |
@@ -2417,12 +2418,52 @@ Scroll from code with `ctx.scroll_to!(selector, target, align)`. `selector` is a
 
 | Error | When |
 |---|---|
-| `LAZY OPTION` | a field of `lazy={{...}}` that is not `initial`, `overscan` or `stripe`, a field two times, or a value that is not a whole number |
+| `LAZY OPTION` | a field of `lazy={{...}}` that is not `initial`, `overscan`, `stripe`, `count`, `offset` or `placeholder`, a field two times, a value of the first three that is not a whole number, `offset` or `placeholder` with no `count`, `count` with no `placeholder`, a `placeholder` that is not the name of a constant, or `count` with `keep_if` or an index |
 | `LAZY PLACE` | macOS and Android: the each is not the only child of a `list`. DVUI: the each is not in a `scroll`, `column` or `row`, or its `column` or `row` is not the only child of a `scroll` |
 | `LAZY TARGET` | the target has no lazy list (iOS) |
 | `EACH` | `onrange=` with no `lazy`, or a second `lazy` or `onrange=` |
 | `LAZY HANDLER` | the `onrange` handler writes a model field past the 28th: its write set does not fit the op of the handler |
 | `WINDOW GONE` | `window=`: the windowed list was replaced by `lazy` |
+
+### Paged lists
+
+A paged list has more places than the model holds: the app holds one page of rows and loads the page of the places in view. Declare the load in the script on a `Loaded` cache, keyed by the page. The template only mounts it (`{@load page}`) and shows the page:
+
+```
+<script lang="roc">
+Person : { id : U64, name : Str }
+
+Model : { first : U64, people : Loaded(U64, List(Person), [Canceled, Failed(Str)]) }
+
+nobody : Person
+nobody = { id: 0, name: "Loading" }
+
+held : Loaded(U64, List(Person), e), U64 -> List(Person)
+held = |cache, at| cache.at(at // 100).ready() ?? []
+
+page = people.at(first // 100).from(load_people!)
+</script>
+
+{@load page}
+<list id="people">
+	{#each held(people, first) as p (p.id) lazy={{ count: 1_000_000, offset: first // 100 * 100, placeholder: nobody }} onrange={|r| first = r.start}}
+		<row><text>{p.name}</text></row>
+	{/each}
+</list>
+```
+
+| Part | Rule |
+|---|---|
+| `count` | The number of places of the list (a Roc expression, it may read the model). `onrange` gets it as `len` |
+| `offset` | The place of the first item of the each's list (default 0). Place `p` shows item `p - offset` when the list has it |
+| `placeholder` | The name of a constant of the script (or `Module.name`): the item of a row at a place that the list does not have. An item write or `drop` from that row does nothing |
+| Loads | `onrange` writes the first place in view; the load of its page starts because its key changed. A page that lands replaces the placeholder rows (they mount again, with no animation) |
+| Selection | `onselectionchange` gives places of `[0, count)`. `Lazy.pick_paged(list, offset, places)` gives the items of the page at those places |
+| Sort | Put the sort in the key of the load (`(sort, page)`): the source gives the sorted page |
+| `scroll_to!` | `Key(k)` finds a row of the page only. `Index(i)` works for every place |
+| Render law | `expect-law` renders every place: do not use it with a large `count` |
+| L3 | `Lift.each_paged(lens, key, placeholder, Lazy.{ count: \|m\| m.total, offset: \|m\| m.first }, item)` |
+| Hosts | The engine and every host see a lazy list of `count` places: no host has its own code for it |
 
 From a windowed list (before 0.0.5):
 
