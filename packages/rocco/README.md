@@ -30,6 +30,8 @@ init! = |_, ctx| { kit: Kit.start!(ctx, spec, kit) }
 
 `game` is the `Game.Spec` of the engine: the stores, the phases of a step and the events. The page has the canvas `<canvas data-gpu="board">`. [tests/rocco/kit](../../tests/rocco/kit) has a whole 2D game (`Dots.roc`, `app.roc`) and a 3D game with physics, models and sounds (`Cove.roc`, `cove_app.roc`).
 
+To lay a HUD over the picture, put controls on the canvas in the page: an `<overlay>` on Android, iOS and macOS, `Dvui.stack` on DVUI, and CSS on the web and Blitz ([the table](../../docs/GUIDE.md#phone-elements-overlay-controls-over-a-picture)). Their buttons send texts with `Frame.tell!`, or hold a virtual button with `data-control`.
+
 Give `loop` a name and a type, as above. A call of `Kit.loop` inside `App.{ .. }` runs in each turn and makes 7 more allocations.
 
 `Kit.loop` is the form that makes no list of the spec again. A turn of your own that names the spec, as in `Kit.turn(spec, k, i)`, `Kit.step` or `Kit.show`, makes the three lists of the `Game.Spec` (stores, phases, huds) again in each turn: 3 more allocations. So write one only for what no field of the spec does. `packages/lint` of rocconstein reports such a call of `Kit.turn` (L7).
@@ -116,13 +118,31 @@ A cue that finds no room is dropped, so give `cues.room` of the `Game.Spec` the 
 
 | Change | In the running game |
 | --- | --- |
-| a value in `Yard.rocl`, on the web | no build. The new walls are there, and each thing that did not change goes on from its state. A thing whose own place, kind, body or look changed enters again |
-| a value in `Yard.rocl`, on the desktop | a build, then the same |
-| a table (`scene.Table`) in a `.rocl` file, on the web | no build. The world has the new table, and the game makes again what it takes from it |
+| a value in `Yard.rocl` | no build. The new walls are there, and each thing that did not change goes on from its state. A thing whose own place, kind, body or look changed enters again |
+| a table (`scene.Table`) in a `.rocl` file | no build. The world has the new table, and the game makes again what it takes from it |
 | a type in `Yard.rocl`, or code | a build. The game goes on |
 | a second use of `Yard.built`, or a use of another value of `Yard` | each change of a value is a build, because this code has the old value. A line of `boink dev` says so |
 
 A game with `open!` starts again after a build, because `open!` makes its world. Without a build it goes on.
+
+A map of `areas` in a `.rocl` file goes to the running game with `tables: [Live.areas("Field.rows", |w| w.map, set)]`. `set` gets the world, the new map and the boxes in which it changed, and makes again only what lies there. A change of numbers in literals takes no compiler. A map with a fault, such as an outline that crosses itself, leaves the old one, and `Kit.fault` or the report of `boink dev` names its line.
+
+```roc
+set = |w, map, boxes| Ok({
+	..w,
+	map,
+	boxes,
+	dirty: 4,                                                    # steps in which `show` calls `repaint_ground_in`
+	picture: map.picture({ look: Land.look }),
+	grid: w.grid.relayer("areas", boxes, |p| map.at(p).index()).renew(),
+	ground: ground_of(map).taking(w.ground),                     # the mesh, with the houses of the old one
+})
+
+# in `show`
+drawn = if (w.dirty > 0) s.repaint_ground_in(w.boxes, 0, w.picture.data) else s
+```
+
+[tests/live/field](../../tests/live/field/Walk.roc) is a whole game with it.
 
 Game data with no place, such as costs and lessons, is a `scene.Table`. `Live.table("Rules.rows", get, set)` names the table of the world, and `set` also makes what the game takes from it, such as flat lists of numbers. A game with a level writes `tables: [..]` in `Live.level`, and a game with no level writes `live: Live.tables({ tables, sections, rejoin })`. Each table needs `encoder_for : _` and `parser_for : _` in its tags, `Rules.built` at one place of the app outside of the `.rocl` files, and its name of the file in the code. A `.rocl` file may read `Rules.built` to check its own rows, but it must keep no number of that table. A new or a renamed row needs a build.
 

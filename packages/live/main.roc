@@ -3,6 +3,7 @@
 package
 	[Live]
 	{
+		areas: "../../.tmp/rocconstein/packages/areas/main.roc",
 		devmode: "../devmode/main.roc",
 		game: "../../.tmp/rocconstein/packages/game/main.roc",
 		input: "../../.tmp/rocconstein/packages/input/main.roc",

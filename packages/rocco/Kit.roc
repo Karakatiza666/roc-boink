@@ -368,14 +368,21 @@ Kit(w, a, ev, c) := {
 
 	## `ground` with colours from a paint function on the GPU (`Terrain.painted`): for the field
 	## `ground` of `made_land`, or `Kit.painted_ground(layer)(config)` for a streamed world.
-	## `Show.repaint_ground` writes a part of the data again.
+	## `Show.repaint_ground` writes a part of the data again. In `boink dev` there is room for a map that gets
+	## three times as many points (`Live.areas`).
 	painted_ground : { data : List(U8), source : Str, level : U32, .. } -> (Terrain.Config -> Kit.GroundPart(Kit(w, a, ev, c)))
 	painted_ground = |{ data, source, level, .. }|
 		|conf| {
-			conf,
-			new: Terrain.new,
-			make!: |screen, config, parts, of| make_painted!(screen, config, parts, of, { data, source, level }),
-			take: take_ground,
+			room = match DevMode.only(|{}| List.repeat(0, 2 * data.len() + 65536)) {
+				On(bytes) => data.concat(bytes)
+				Off => data
+			}
+			{
+				conf,
+				new: Terrain.new,
+				make!: |screen, config, parts, of| make_painted!(screen, config, parts, of, { data: room, source, level }),
+				take: take_ground,
+			}
 		}
 
 	## The water of `terrain`, for the field `water` of a stream. `Show.water` gets the bodies.
@@ -1572,8 +1579,9 @@ take_data! = |io, spec, part, names|
 		}
 	}
 
+# All files of a module, such as Field.rows and Field.shapes, have one text.
 old_value : Str -> Str
-old_value = |name| "the new ${name} does not fit, the old one stays: "
+old_value = |name| "the new ${name.split_on(".").first() ?? name} does not fit, the old one stays: "
 
 level_key : Str
 level_key = "rocco.Kit.level"
