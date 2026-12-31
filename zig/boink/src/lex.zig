@@ -281,9 +281,6 @@ pub const Use = struct {
     start: u32,
     path: []const []const u8,
     effect: bool,
-    /// The use can be in a lambda body. Never false in one; true too after a lambda that
-    /// no `,` or closing bracket ended.
-    in_lambda: bool = false,
 };
 
 fn isOpen(k: Kind) bool {
@@ -460,10 +457,7 @@ pub fn freeUsesBinders(gpa: std.mem.Allocator, src: []const u8, toks: []const To
                     if (j + 2 < toks.len and toks[j + 2].kind == .lparen and toks[j + 2].start == toks[j + 1].end) break;
                     try path.append(gpa, src[toks[j + 1].start..toks[j + 1].end]);
                 }
-                const in_lambda = for (lambda_marks.items) |mark| {
-                    if (mark != std.math.maxInt(usize)) break true;
-                } else false;
-                try uses.append(gpa, .{ .name = text, .start = t.start, .path = try path.toOwnedSlice(gpa), .effect = t.effect, .in_lambda = in_lambda });
+                try uses.append(gpa, .{ .name = text, .start = t.start, .path = try path.toOwnedSlice(gpa), .effect = t.effect });
             },
             else => {},
         }

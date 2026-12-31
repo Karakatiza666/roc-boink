@@ -438,7 +438,6 @@
 - A template beside yours whose name is the last part of a module that boink imports (`Io` and `core.Io`) is `NAME TAKEN` again. boink no longer drops its import without a message.
 - Fixed: a `role` locator on a page with a `<section>` crashed the native spec runner (the region role asked for the name, which asked for the role). `boink test` reported it as a runner that did not end in time; a crash now gives its exit code (128 and the signal).
 - Fixed: `boink build` of a DVUI template app that uses core `GpuDevice` waited for ever for its own stage lock.
-- A handler with a `ctx` that reads a value in a lambda, such as `ctx.run!(|io| save!(name, io))`, no longer captures the whole model in the task or reply. boink reads the value into a local first.
 - A record pun of a model name in a statement of a handler (`{ file, name }`) compiles.
 - `Io(Model)` in a route page or layout is a boink error that says what to write, not a type mismatch in the generated router.
 - Web: on a busy page, a vsync turn of `App.game` could have an earlier time than the arrival turn before it. Its `gap_ns` then was a huge number, and an app that added it to a clock stopped with "Integer addition overflowed". The time of a turn now never goes back.
