@@ -1,5 +1,9 @@
 ## Unreleased
 
+### Paged lazy lists
+
+- `lazy={{ count: total, offset: first, placeholder: blank }}` on a lazy `{#each}` makes a paged list: the list has `count` places, the each's list is one page that starts at place `offset`, and a row at a place outside the page shows the constant `placeholder`. The app loads the page of the places in view with a `Loaded` cache keyed by the page (`onrange` writes the first place). New `Lazy.count`, `Lazy.offset`, `Lift.each_paged` (L3), `Lift.lazy_paged_keys`, `Lift.lazy_paged_header`, `Lazy.pick_paged`. The engine and the hosts are the same: they see a lazy list of `count` places. Example: `examples/macos/table` (the People button, specs/paged.scm). [Lazy lists](docs/GUIDE.md#paged-lists).
+
 ### macOS: entitlements of the hardened runtime
 
 - `boink bundle --sign=IDENTITY` without `sandbox` signs an app that has `Grant.microphone` or `Grant.camera` with the entitlement of the device. Before, the hardened runtime blocked the capture. [Bundle](site/content/macos/bundle.md).

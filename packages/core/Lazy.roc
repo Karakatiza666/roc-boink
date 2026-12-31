@@ -15,6 +15,13 @@ Lazy(s) := {
 
 	## L3 only: the range handler (the rows in view, `Lazy.Shown`). A template uses `onrange=` (with write labels).
 	on_range ?: (Lazy.Shown, s -> s),
+
+	## L3 only, a paged list (`Lift.each_paged`): the number of places, of which the app holds one
+	## page. A template writes `lazy={{ count: total, offset: first, placeholder: blank }}`.
+	count ?: (s -> U64),
+
+	## L3 only, a paged list: the place of the first item of the page the app holds (default 0).
+	offset ?: (s -> U64),
 }.{
 
 	## The rows in view: places `start` to `end` (exclusive) of `len`. `pinned` is the
@@ -25,6 +32,11 @@ Lazy(s) := {
 	## selection names, mounted or not). A place past the end is left out.
 	pick : List(a), List(U64) -> List(a)
 	pick = |list, places| places.keep_oks(|place| list.get(place))
+
+	## The items at `places` of a paged list whose page `list` starts at place `offset`, in the
+	## order of `places`. A place outside the page is left out.
+	pick_paged : List(a), U64, List(U64) -> List(a)
+	pick_paged = |list, offset, places| places.keep_oks(|place| if (place < offset) Err(OutOfBounds) else list.get(place - offset))
 
 	## The static options text of a lazy each (`View.EachBy` kind 3): "<initial> <overscan> <stripe> <flags>".
 	## Flag 1: the items read outer fields (as an `each_with`); flag 2: a selection.
@@ -88,3 +100,4 @@ expect {
 	none = []
 	Lazy.pick(none, [0]) == []
 }
+expect Lazy.pick_paged(["a", "b", "c"], 10, [9, 10, 12, 13]) == ["a", "c"] and Lazy.pick_paged(["a", "b"], 0, [1, 0]) == ["b", "a"]

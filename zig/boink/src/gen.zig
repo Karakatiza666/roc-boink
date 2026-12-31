@@ -1593,6 +1593,9 @@ const EachInfo = struct {
     /// IT1: the source of an iterated each (a value with `iter` that is not a List path), the
     /// bindings of its reads (`iter_b`), and the pattern after `as` with the names it binds.
     iter: ?Code = null,
+    /// MC-S23: the `placeholder` of a paged lazy each (`lazy={{ count: ... }}`), the item of a
+    /// place outside the page; null for any other each.
+    paged: ?Code = null,
     iter_b: []const Gen.Bound = &.{},
     /// The source, when it is a literal with numbers (`isNumbers`): `iter` is then the name of a
     /// constant that has it. A literal in each function of the each would get a type in each,
@@ -5348,7 +5351,12 @@ pub const Gen = struct {
         if (ea.lazy) |lz| {
             const sc = g.opts.schema;
             if (sc.lazy == null) return g.fail(lz.at, "LAZY TARGET", "The {s} schema has no lazy list: `lazy` needs a frontend whose host mounts only the rows in view (the `lazy` entry of its schema, docs/BOINK_SCHEMA.md 22).", .{sc.name});
-            _ = try g.lazyOptions(lz);
+            const lo = try g.lazyOptions(lz);
+            if (lo.count != null) {
+                if (keep != null) return g.fail(lz.at, "LAZY OPTION", "`count` with `keep_if`: the places of a paged list are its pages' places, not the kept items. Filter the page in the loader, or drop `count`.", .{});
+                if (info.index_name != null) return g.fail(lz.at, "LAZY OPTION", "`count` with an index: a row of a paged list has its place, not an index. Drop the index; `onrange` gives the places in view.", .{});
+                info.paged = lo.placeholder;
+            }
         }
         // Types, when the script declares them.
         var ty: ?[]const u8 = switch (src.root) {
@@ -16499,17 +16507,35 @@ pub const Gen = struct {
 
     /// The options of `lazy={{ ... }}`: `initial`, `overscan` and `stripe`, each a whole number
     /// (the defaults are those of `Lazy` in packages/core/Lazy.roc: 50, 4 and 2). The options are
-    /// the static text of the each, so a value is a literal.
-    fn lazyOptions(g: *Gen, lz: parse.LazyOpt) E![3]u64 {
-        var out: [3]u64 = .{ 50, 4, 2 };
+    /// the static text of the each, so a value is a literal. A paged list (MC-S23) adds `count`
+    /// and `offset` (Roc expressions that read the model; they go to the holes) and `placeholder`
+    /// (a constant: the item of a place outside the page).
+    const LazyOpts = struct { nums: [3]u64 = .{ 50, 4, 2 }, count: ?Code = null, offset: ?Code = null, placeholder: ?Code = null };
+
+    fn lazyOptions(g: *Gen, lz: parse.LazyOpt) E!LazyOpts {
+        var out: LazyOpts = .{};
         const names = [3][]const u8{ "initial", "overscan", "stripe" };
         const fe = lz.fields orelse return out;
         const toks = fe.toks;
+        const all = g.exprCode(fe);
+        const list = "`initial`, `overscan`, `stripe`, and for a paged list `count`, `offset` and `placeholder`";
         var seen: [3]bool = .{ false, false, false };
         var k: usize = 0;
         while (k < toks.len) {
-            if (toks[k].kind != .lower) return g.fail(toks[k].start, "LAZY OPTION", "`lazy={{{{...}}}}` takes `name: number` options: `initial`, `overscan` and `stripe`, as in `lazy={{{{ initial: 100, overscan: 8 }}}}`.", .{});
+            if (toks[k].kind != .lower) return g.fail(toks[k].start, "LAZY OPTION", "`lazy={{{{...}}}}` takes `name: value` options: {s}, as in `lazy={{{{ initial: 100, overscan: 8 }}}}`.", .{list});
             const name = g.src[toks[k].start..toks[k].end];
+            if (pagedOption(&out, name)) |slot| {
+                if (slot.* != null) return g.fail(toks[k].start, "LAZY OPTION", "`{s}` is there two times in `lazy={{{{...}}}}`.", .{name});
+                if (k + 2 >= toks.len or toks[k + 1].kind != .colon) return g.fail(toks[k].start, "LAZY OPTION", "`{s}` of `lazy={{{{...}}}}` takes a value: `{s}: ...`.", .{ name, name });
+                // The value: the tokens up to the next comma outside brackets.
+                var e = k + 2;
+                while (e < toks.len and toks[e].kind != .comma) : (e += 1) {
+                    if (toks[e].kind == .lparen or toks[e].kind == .lbrack or toks[e].kind == .lbrace) e = lex.matching(toks, e) orelse return g.fail(toks[e].start, "LAZY OPTION", "Unclosed bracket in `{s}` of `lazy={{{{...}}}}`.", .{name});
+                }
+                slot.* = all.sub(toks[k + 2 .. e]);
+                k = if (e < toks.len) e + 1 else e;
+                continue;
+            }
             var which: ?usize = null;
             for (names, 0..) |nm, i| if (std.mem.eql(u8, nm, name)) {
                 which = i;
@@ -16517,23 +16543,45 @@ pub const Gen = struct {
             const i = which orelse {
                 if (std.mem.eql(u8, name, "on_range"))
                     return g.fail(toks[k].start, "LAZY OPTION", "`on_range` is the handler of `Lift.each_lazy`: a template writes `onrange={{|r| ...}}` after `lazy`.", .{});
-                return g.fail(toks[k].start, "LAZY OPTION", "`lazy={{{{...}}}}` has no option `{s}`: the options are `initial`, `overscan` and `stripe`.", .{name});
+                return g.fail(toks[k].start, "LAZY OPTION", "`lazy={{{{...}}}}` has no option `{s}`: the options are {s}.", .{ name, list });
             };
             if (seen[i]) return g.fail(toks[k].start, "LAZY OPTION", "`{s}` is there two times in `lazy={{{{...}}}}`.", .{name});
             seen[i] = true;
             if (k + 2 >= toks.len or toks[k + 1].kind != .colon or toks[k + 2].kind != .num)
-                return g.fail(toks[@min(k + 2, toks.len - 1)].start, "LAZY OPTION", "`{s}` of `lazy={{{{...}}}}` is a whole number: `{s}: {d}`.", .{ name, name, out[i] });
+                return g.fail(toks[@min(k + 2, toks.len - 1)].start, "LAZY OPTION", "`{s}` of `lazy={{{{...}}}}` is a whole number: `{s}: {d}`.", .{ name, name, out.nums[i] });
             var num: std.ArrayList(u8) = .empty;
             for (g.src[toks[k + 2].start..toks[k + 2].end]) |c| if (c != '_') try num.append(g.a, c);
-            out[i] = std.fmt.parseInt(u64, num.items, 10) catch
-                return g.fail(toks[k + 2].start, "LAZY OPTION", "`{s}` of `lazy={{{{...}}}}` is a whole number: `{s}: {d}`.", .{ name, name, out[i] });
+            out.nums[i] = std.fmt.parseInt(u64, num.items, 10) catch
+                return g.fail(toks[k + 2].start, "LAZY OPTION", "`{s}` of `lazy={{{{...}}}}` is a whole number: `{s}: {d}`.", .{ name, name, out.nums[i] });
             k += 3;
             if (k < toks.len) {
-                if (toks[k].kind != .comma) return g.fail(toks[k].start, "LAZY OPTION", "`lazy={{{{...}}}}` takes `name: number` options with a comma between them.", .{});
+                if (toks[k].kind != .comma) return g.fail(toks[k].start, "LAZY OPTION", "`lazy={{{{...}}}}` takes `name: value` options with a comma between them.", .{});
                 k += 1;
             }
         }
+        if (out.count == null) {
+            const extra = out.offset orelse out.placeholder;
+            if (extra) |c| return g.fail(c.start, "LAZY OPTION", "`offset` and `placeholder` are options of a paged list: they need `count`, as in `lazy={{{{ count: total, offset: first, placeholder: blank }}}}`.", .{});
+        } else {
+            const ph = out.placeholder orelse return g.fail(out.count.?.start, "LAZY OPTION", "A paged list (`count`) needs `placeholder`: the item that a row shows at a place outside the page, as in `lazy={{{{ count: total, offset: first, placeholder: blank }}}}`.", .{});
+            if (!isConstName(ph)) return g.fail(ph.start, "LAZY OPTION", "`placeholder` is the name of a constant of the script (or `Module.name`): the rows outside the page show it, so it reads no model field.", .{});
+        }
         return out;
+    }
+
+    /// The slot of a paged option (`count`, `offset`, `placeholder`) of `o`, or null.
+    fn pagedOption(o: *LazyOpts, name: []const u8) ?*?Code {
+        if (std.mem.eql(u8, name, "count")) return &o.count;
+        if (std.mem.eql(u8, name, "offset")) return &o.offset;
+        if (std.mem.eql(u8, name, "placeholder")) return &o.placeholder;
+        return null;
+    }
+
+    /// `c` is a name (`blank`) or a module's name (`Row.blank`).
+    fn isConstName(c: Code) bool {
+        const t = c.toks;
+        if (t.len == 1) return t[0].kind == .lower;
+        return t.len == 3 and t[0].kind == .upper and t[1].kind == .dot and t[2].kind == .lower;
     }
 
     /// The place checks of a lazy each (pass 2, the schema's `lazy` entry): its parent is one of
@@ -16591,13 +16639,19 @@ pub const Gen = struct {
     fn lowerLazy(g: *Gen, out: *std.ArrayList(VNode), ea: *const parse.Each, id: u32, flags: u32, sel: ?Buf, extra_deps: u64, pre: bool, parent: ?*const parse.Element, siblings: []const parse.Node) E!void {
         const lz_entry = g.opts.schema.lazy.?;
         try g.lazyPlace(ea, lz_entry, parent, siblings);
-        const opt = try g.lazyOptions(ea.lazy.?);
+        const lo = try g.lazyOptions(ea.lazy.?);
+        const opt = lo.nums;
         const info = &g.eaches.items[id];
         try g.addImport("import core.Lift");
         const kc = g.exprCode(ea.key.?);
         try g.scope.append(g.a, .{ .name = info.item_name, .kind = .{ .item = id } });
         g.pat_skip = info.pat_names;
-        const kb = if (info.keep) |pc| try g.bindings(&.{ kc, pc }, info.item_name) else if (info.iter) |ic| try g.bindings(&.{ kc, ic }, info.item_name) else try g.bindings(&.{kc}, info.item_name);
+        // A paged list (MC-S23): its holes also read `count` and `offset`.
+        var codes: std.ArrayList(Code) = .empty;
+        try codes.append(g.a, kc);
+        if (info.keep orelse info.iter) |c| try codes.append(g.a, c);
+        for ([2]?Code{ lo.count, lo.offset }) |c| if (c) |x| try codes.append(g.a, x);
+        const kb = try g.bindings(codes.items, info.item_name);
         g.pat_skip = &.{};
         g.scope.shrinkRetainingCapacity(g.scope.items.len - 1);
         // The key as a function of the item (or of the pattern, IT1), and the env depth of the each.
@@ -16613,14 +16667,15 @@ pub const Gen = struct {
         } else if (info.depth == 0) "boink_d" else try g.print("boink_d + {d}", .{info.depth});
         const deps = if (g.component) ALL_FIELDS else (try g.boundBits(kb)) | (try g.placeBits(info.src)) | (try g.enclosingBits(kb));
         // The keys hole.
-        const kp = try g.lazyPlan(.keys, "keys", id, kb, at, keyfn);
+        const kp = try g.lazyPlan(.keys, "keys", id, kb, at, keyfn, lo);
         g.next_deps = deps;
         if (!g.component) g.next_why = boundWhy(kb);
         const keys = try g.addArm(&g.keys, false, ea.open, try g.tagText(ea), kp.lines, kp.r);
         // The stored mark (W5), as for a plain each.
-        const stored = g.markedEach(info.*) and !info.key_list and g.keys.items[keys].deps == try g.placeBits(info.src);
+        // A paged list has none: its rows' indexes are of the page, not of a stored list.
+        const stored = lo.count == null and g.markedEach(info.*) and !info.key_list and g.keys.items[keys].deps == try g.placeBits(info.src);
         // The header hole: the length, the edge keys and the pinned key, then ` <selected key>` (flag 2).
-        const hp = try g.lazyPlan(.texts, "header", id, kb, at, keyfn);
+        const hp = try g.lazyPlan(.texts, "header", id, kb, at, keyfn, lo);
         var hr = hp.r;
         if (sel) |sb| {
             var w: Buf = .{};
@@ -16658,14 +16713,14 @@ pub const Gen = struct {
         try g.indexNote(keys, id);
         const stored_list = if (stored and g.eaches.items[id].src.root == .field) g.eaches.items[id].src.root.field else "";
         try out.append(g.a, .{ .each = .{ .keys = keys, .by = .{ .kind = 3, .hole = header }, .kid = carrier, .stored = stored, .ix = ix, .list = stored_list } });
-        try g.ex_leaves.append(g.a, .{ .pos = ea.lazy.?.at, .kind = "lazy", .what = try g.print("initial {d}, overscan {d}, stripe {d}{s}", .{ opt[0], opt[1], opt[2], if (ea.onrange != null) ", onrange" else "" }), .deps = 0 });
+        try g.ex_leaves.append(g.a, .{ .pos = ea.lazy.?.at, .kind = "lazy", .what = try g.print("initial {d}, overscan {d}, stripe {d}{s}{s}", .{ opt[0], opt[1], opt[2], if (lo.count != null) ", paged" else "", if (ea.onrange != null) ", onrange" else "" }), .deps = 0 });
         try g.lowerElse(out, ea, id, pre);
     }
 
     /// The prelude and the code of one hole of a lazy each: `Lift.lazy_<part>(LIST, boink_env,
     /// AT, KEY)`, over the kept items with `keep_if` (`Lift.lazy_kept_<part>`) and over the list
     /// that an iterated source makes (IT1).
-    fn lazyPlan(g: *Gen, table: Table, part: []const u8, id: u32, kb: []const Bound, at: []const u8, keyfn: Buf) E!struct { lines: []const Buf, r: Buf } {
+    fn lazyPlan(g: *Gen, table: Table, part: []const u8, id: u32, kb: []const Bound, at: []const u8, keyfn: Buf, lo: LazyOpts) E!struct { lines: []const Buf, r: Buf } {
         g.table = table;
         const info = &g.eaches.items[id];
         // The list is read in the table of the hole: a prop or an item it reads is marked there.
@@ -16677,11 +16732,26 @@ pub const Gen = struct {
         if (info.keep) |pc| {
             lines = try g.withKeep(lines, pc);
             try r.f(g.a, "Lift.lazy_kept_{s}({s}, boink_keep, boink_env, {s}, ", .{ part, list, at });
-        } else if (info.iter) |ic| {
-            try r.f(g.a, "Lift.lazy_{s}(List.from_iter((", .{part});
-            try r.code(g.a, ic, ic.start, ic.end);
-            try r.f(g.a, ").iter()), boink_env, {s}, ", .{at});
-        } else try r.f(g.a, "Lift.lazy_{s}({s}, boink_env, {s}, ", .{ part, list, at });
+        } else {
+            // A paged list (MC-S23): `Lift.lazy_paged_<part>(LIST, COUNT, OFFSET, ...)`.
+            try r.f(g.a, "Lift.lazy_{s}{s}(", .{ if (lo.count != null) "paged_" else "", part });
+            if (info.iter) |ic| {
+                try r.s(g.a, "List.from_iter((");
+                try r.code(g.a, ic, ic.start, ic.end);
+                try r.s(g.a, ").iter())");
+            } else try r.s(g.a, list);
+            if (lo.count) |c| {
+                try r.s(g.a, ", (");
+                try r.code(g.a, c, c.start, c.end);
+                try r.s(g.a, "), ");
+                if (lo.offset) |o| {
+                    try r.s(g.a, "(");
+                    try r.code(g.a, o, o.start, o.end);
+                    try r.s(g.a, ")");
+                } else try r.s(g.a, "0");
+            }
+            try r.f(g.a, ", boink_env, {s}, ", .{at});
+        }
         try r.buf(g.a, keyfn);
         try r.s(g.a, ")");
         return .{ .lines = lines, .r = r };
@@ -17832,13 +17902,16 @@ pub const Gen = struct {
             const loc = try g.locStr(info.node.open);
             const crash_ = try g.print("crash \"boink: stale each index ({s})\"", .{loc});
             const idx = try g.eachIdx(@intCast(id));
+            // A paged lazy each (MC-S23): a place outside the page reads the placeholder, and a
+            // write there does nothing (its index is `paged_none` of packages/core/Lift.roc).
+            const missing = if (info.paged) |ph| ph.text() else crash_;
             try o.ln(a, 0, "");
             try o.ln(a, 0, try g.print("# ---- {s}, {s}, depth {d} ----", .{ try g.tagText(info.node), loc, info.depth }));
             var sep = false;
             if (info.used_item) if (info.iter != null) {
                 // IT1: the list is made from the source each time: the names it reads, then
                 // `List.from_iter((SRC).iter()).get(index)`.
-                const tail = try g.print(".get({s}) ?? {s}", .{ idx, crash_ });
+                const tail = try g.print(".get({s}) ?? {s}", .{ idx, missing });
                 const body = try g.iterExpr(@intCast(id), tail);
                 // The model's type is known; the item's is the source's, which Roc finds.
                 // No annotation when the list reads no model field: roc crashes on `-> _` with a constant of the script.
@@ -17858,7 +17931,7 @@ pub const Gen = struct {
                 sep = true;
             } else {
                 if (info.item_type != null and !g.component and !ecn) try o.ln(a, 0, try g.print("boink_item_{d} : {s}, List(U64), U64 -> {s}", .{ id, g.model, info.item_type.? }));
-                const body = try g.print("{s}.get({s}) ?? {s}", .{ try g.listExpr(@intCast(id), "boink_m"), idx, crash_ });
+                const body = try g.print("{s}.get({s}) ?? {s}", .{ try g.listExpr(@intCast(id), "boink_m"), idx, missing });
                 // An inner list of an item of an iterated each over a part value takes the value.
                 const vals = try g.valueList(try g.eachValues(@intCast(id)));
                 try o.ln(a, 0, try g.print("boink_item_{d} = |{s}{s}boink_m, boink_env, boink_d| {s}", .{ id, if (g.placeArg(info.src)) "boink_cn, " else try g.accHead(body, ecn), vals, body }));
@@ -17869,7 +17942,7 @@ pub const Gen = struct {
                 if (sep) try o.ln(a, 0, "");
                 if (info.item_type != null and !g.component and !ecn) try o.ln(a, 0, try g.print("boink_over_{d} : {s}, List(U64), U64, ({s} -> {s}) -> {s}", .{ id, g.model, info.item_type.?, info.item_type.?, g.model }));
                 const upd = try g.print(".update({s}, boink_f) ?? {s}", .{ idx, crash_ });
-                const body = try g.listWrite(info, upd);
+                const body = try g.pagedWrite(info, idx, try g.listWrite(info, upd));
                 try o.ln(a, 0, try g.print("boink_over_{d} = |{s}boink_m, boink_env, boink_d, boink_f| {s}", .{ id, try g.accHead(body, ecn), body }));
                 sep = true;
             }
@@ -17877,7 +17950,7 @@ pub const Gen = struct {
                 if (sep) try o.ln(a, 0, "");
                 if (!g.component and !ecn) try o.ln(a, 0, try g.print("boink_drop_{d} : {s}, List(U64), U64 -> {s}", .{ id, g.model, g.model }));
                 const upd = try g.print(".drop_at({s})", .{idx});
-                const body = try g.listWrite(info, upd);
+                const body = try g.pagedWrite(info, idx, try g.listWrite(info, upd));
                 try o.ln(a, 0, try g.print("boink_drop_{d} = |{s}boink_m, boink_env, boink_d| {s}", .{ id, try g.accHead(body, ecn), body }));
                 sep = true;
             }
@@ -19501,6 +19574,13 @@ pub const Gen = struct {
     }
 
     /// The model with the list of `info` changed by `op` (`.update(...)`).
+    /// The write `body` of an item of each `info`; for a paged lazy each (MC-S23) none at a place
+    /// outside the page (index `paged_none` of packages/core/Lift.roc).
+    fn pagedWrite(g: *Gen, info: EachInfo, idx: []const u8, body: []const u8) ![]const u8 {
+        if (info.paged == null) return body;
+        return g.print("if (({s}) == 4294967295) boink_m else {s}", .{ idx, body });
+    }
+
     fn listWrite(g: *Gen, info: EachInfo, op: []const u8) ![]const u8 {
         const sa = g.sargs();
         switch (info.src.root) {

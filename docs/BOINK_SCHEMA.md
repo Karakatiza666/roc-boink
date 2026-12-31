@@ -1386,6 +1386,7 @@ gen reads the entry for `{#each xs as x (x.id) lazy}` (docs/TEMPLATES_DESIGN.md 
 | Part | Rule |
 |---|---|
 | Options | `lazy={{ initial, overscan, stripe }}`: whole numbers, each optional, each at most once (`LAZY OPTION`). The `on_range` field of the L3 type is not an option of the template (`onrange=`) |
+| Paged (MC-S23) | `count` and `offset`: Roc expressions that the keys and header holes read (`Lift.lazy_paged_keys`, `lazy_paged_header`); `placeholder`: a constant name, the item accessor's value past the page. `count` needs `placeholder`; not with `keep_if` or an index; no stored mark (`LAZY OPTION`) |
 | `onrange=` | a handler with `r : Lazy.Shown`; only with `lazy` (`EACH`); its write set must fit the op (`LAZY HANDLER`) |
 | `window=` | `WINDOW GONE` at the word, with the text that tells to write `lazy` |
 

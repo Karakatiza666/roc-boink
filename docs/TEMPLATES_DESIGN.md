@@ -1132,7 +1132,7 @@ Errors (boink, at the place):
 | Code | When |
 |---|---|
 | `EACH` | `onrange=` with no `lazy`, a second `lazy`, `onrange=` or `select=` |
-| `LAZY OPTION` | a field that is not `initial`, `overscan` or `stripe`, a field two times, a value that is not a whole number, or `on_range` (the L3 field; a template uses `onrange=`) |
+| `LAZY OPTION` | a field that is not `initial`, `overscan`, `stripe`, `count`, `offset` or `placeholder`, a field two times, a value of the first three that is not a whole number, a paged option that breaks its rules (docs/GUIDE.md "Paged lists"), or `on_range` (the L3 field; a template uses `onrange=`) |
 | `LAZY PLACE` | the place rule of the schema entry |
 | `LAZY TARGET` | the schema has no `lazy` entry |
 | `LAZY HANDLER` | the write set of `onrange` does not fit the op |
