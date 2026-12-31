@@ -285,7 +285,7 @@ def overlay(out, fingers):
     app = App("game", steps, out, fingers)
     text = app.step(18)
     print("     " + text)
-    # The button beside the picture tells whether a made finger can press a button at all.
+    # On iOS 26 a made finger presses no button of SwiftUI, also not beside the picture. So this shows only that both are the same.
     over, beside = app.step(6).endswith("showtap"), app.step(8).endswith("showpage")
     check(over == beside, f"a finger presses a button over the picture as one beside it: {over}, {beside}")
     check(not any(l.endswith(": not done") for l in app.lines), "each finger was made")
