@@ -1583,7 +1583,7 @@ fn stampOf(io: Io, dir_path: []const u8, w: *const Watch, files: enum { all, sou
     const text = if (files == .sources) sourceText(arena.allocator(), io, dir, w.claims) catch "" else "";
     var it = dir.iterate();
     while (it.next(io) catch null) |e| {
-        if (e.name.len == 0 or e.name[0] == '.') continue;
+        if (isUnseen(e.name)) continue;
         if (!(e.kind == .file or e.kind == .sym_link)) continue;
         // A dep of a plugin in the app directory is counted once, with the templates.
         if (isDep(dir_path, e.name, w.deps)) continue;
@@ -1599,6 +1599,12 @@ fn stampOf(io: Io, dir_path: []const u8, w: *const Watch, files: enum { all, sou
     stampTree(io, dir, sitem.assets_dir, &sum.assets, 0);
     stampFolders(io, dir, dir_path, w, &sum.boink) catch {};
     return sum;
+}
+
+/// A hidden file, or the file that a boink app (`File.write!`) writes before its rename. A slow disk can keep it there
+/// for more than one look.
+fn isUnseen(name: []const u8) bool {
+    return name.len == 0 or name[0] == '.' or std.mem.indexOf(u8, name, ".boink-tmp-") != null;
 }
 
 fn isCode(name: []const u8) bool {
@@ -1739,7 +1745,7 @@ fn stampTree(io: Io, dir: Io.Dir, rel: []const u8, sum: *u64, depth: u8) void {
     defer sub.close(io);
     var it = sub.iterate();
     while (it.next(io) catch null) |e| {
-        if (e.name.len == 0 or e.name[0] == '.') continue;
+        if (isUnseen(e.name)) continue;
         var h = std.hash.Wyhash.init(depth);
         h.update(rel);
         sum.* +%= h.final();
@@ -1902,6 +1908,21 @@ test "stampWww: an edit, a new file and a removed file, also below a subdirector
     try std.testing.expect(stampWww(io, www) != s1);
     try tmp.dir.deleteFile(io, "www/css/b.css");
     try std.testing.expectEqual(s1, stampWww(io, www));
+}
+
+test "stamp: a file that is written before its rename is no change" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "assets");
+    try tmp.dir.writeFile(io, .{ .sub_path = "app.roc", .data = "x = 1" });
+    var buf: [128]u8 = undefined;
+    const app_dir = try std.fmt.bufPrint(&buf, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const s0 = stamp(io, app_dir, &.{});
+    for ([_][]const u8{ "Yard.rocl.boink-tmp-12-3", "assets/a.png.boink-tmp-12-4" }) |f| {
+        try tmp.dir.writeFile(io, .{ .sub_path = f, .data = "x" });
+        try std.testing.expectEqual(s0, stamp(io, app_dir, &.{}));
+    }
 }
 
 test "rootModule finds the module of the app's ops" {

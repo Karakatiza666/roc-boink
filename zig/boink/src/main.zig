@@ -765,7 +765,8 @@ fn emitLive(ctx: *Ctx, app: []const u8) !u8 {
     const claimed = try claimedFiles(ctx, app_dir) orelse return 1;
     for (claimed) |c| {
         const r = try transformClaimed(ctx, dir, app_dir, c, .none) orelse return 3;
-        const old = readText(ctx, try textm.print(a, "{s}/{s}.roc", .{ dir, c.module })) orelse return 3;
+        // Not the module in `dir`: a `boink check` beside `boink dev` can have written the new one there.
+        const old = readText(ctx, try textm.print(a, "{s}/{s}.built", .{ live, c.module })) orelse return 3;
         const data = if (ctx.claimed_kind == .roc) ctx.claimed_data else pluginm.Data{};
         try made.put(a, c.module, .{ .roc = r.roc, .data = data, .changed = !std.mem.eql(u8, old, r.roc) });
         if (data.name.len == 0) continue;
@@ -801,9 +802,24 @@ fn emitLive(ctx: *Ctx, app: []const u8) !u8 {
         try texts.append(a, text);
         if (made.contains(mod)) try of_plugins.append(a, text);
     };
+    // A value that reads fewer changed modules comes first, so a wrong one is told with its own file, not with
+    // the file of a value that reads it.
+    const Valued = struct {
+        mod: []const u8,
+        changed: []const []const u8,
+        fn before(_: void, x: @This(), y: @This()) bool {
+            return x.changed.len < y.changed.len;
+        }
+    };
+    var order: std.ArrayList(Valued) = .empty;
     for (seen.keys()) |mod| {
         const m = made.get(mod) orelse continue;
-        if (m.data.name.len == 0) continue;
+        if (m.data.name.len > 0) try order.append(a, .{ .mod = mod, .changed = try changedOf(ctx, made, dir, mod) });
+    }
+    std.mem.sort(Valued, order.items, {}, Valued.before);
+    for (order.items) |valued| {
+        const mod = valued.mod;
+        const m = made.get(mod).?;
         var uses: livem.Uses = .{ .module = mod, .name = m.data.name, .file = m.data.file };
         for (texts.items) |text| if (!livem.has(of_plugins.items, text)) try uses.read(a, text);
         // The program, with the modules that the value needs.
@@ -841,9 +857,10 @@ fn emitLive(ctx: *Ctx, app: []const u8) !u8 {
         try argv.appendSlice(a, &.{ roc, "--no-color", path });
         const res = try spawnAgain(ctx, &argv, 1) orelse return 3;
         const bytes = try livem.bytesOf(a, res.stdout) orelse {
+            const wrong = if (m.changed or valued.changed.len == 0) mod else valued.changed[0];
             const rel = for (claimed) |c| {
-                if (std.mem.eql(u8, c.module, mod)) break c.rel;
-            } else mod;
+                if (std.mem.eql(u8, c.module, wrong)) break c.rel;
+            } else wrong;
             // The build tells the other errors at their places.
             const fault = try livem.faultOf(a, rel, try std.mem.concat(a, u8, &.{ res.stdout, res.stderr })) orelse return 3;
             try Io.File.stderr().writeStreamingAll(ctx.io, fault);
@@ -855,6 +872,22 @@ fn emitLive(ctx: *Ctx, app: []const u8) !u8 {
         try writeIfChanged(ctx, quick_key, if (others) "" else quick.key);
     }
     return 0;
+}
+
+/// The changed modules of `made` that the module `mod` reads, itself with them, the nearest first.
+fn changedOf(ctx: *Ctx, made: anytype, dir: []const u8, mod: []const u8) ![]const []const u8 {
+    const a = ctx.a;
+    var needs: std.StringArrayHashMapUnmanaged(void) = .empty;
+    try needs.put(a, mod, {});
+    var changed: std.ArrayList([]const u8) = .empty;
+    var i: usize = 0;
+    while (i < needs.count()) : (i += 1) {
+        const at = needs.keys()[i];
+        const text = if (made.get(at)) |x| x.roc else readText(ctx, try textm.print(a, "{s}/{s}.roc", .{ dir, at })) orelse continue;
+        if (made.get(at)) |x| if (x.changed) try changed.append(a, at);
+        for (try livem.imports(a, text)) |x| try needs.put(a, x, {});
+    }
+    return changed.items;
 }
 
 fn isEmpty(ctx: *Ctx, path: []const u8) bool {
@@ -3644,6 +3677,9 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
     if (!exported) if (!try runUpdate(ctx, try changedClaims(ctx, dir, app_dir, claimed))) {
         failed = true;
     };
+    // The modules of the build for `emitLive`, when one of them has a value.
+    var of_build: std.ArrayList([2][]const u8) = .empty;
+    var has_live = false;
     for (claimed) |c| {
         const mod = c.module;
         const roc_name = try std.fmt.allocPrint(ctx.a, "{s}.roc", .{mod});
@@ -3669,8 +3705,12 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
                 continue;
             }
             try st.made.put(ctx.a, roc_name, .{ .plugin = c.plugin.entry.name, .file = c.path });
-            if (kp != null and ctx.claimed_data.name.len > 0) try startLive(ctx, dir, mod, ctx.claimed_data);
+            if (kp != null and ctx.claimed_data.name.len > 0) {
+                has_live = true;
+                try startLive(ctx, dir, mod, ctx.claimed_data);
+            }
         }
+        if (kp != null) try of_build.append(ctx.a, .{ mod, r.roc });
         const map_name = try std.fmt.allocPrint(ctx.a, "{s}.roc.map", .{mod});
         types +%= hashTypes(r.roc);
         try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, roc_name }), r.roc);
@@ -3679,6 +3719,9 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
         try keep.put(ctx.a, map_name, {});
         if (ctx.claimed_kind == .boink) try keep.put(ctx.a, try std.fmt.allocPrint(ctx.a, "{s}.boink", .{mod}), {});
     }
+    if (has_live) for (of_build.items) |x| {
+        try writeIfChanged(ctx, try textm.print(ctx.a, "{s}/{s}.built", .{ try livem.liveDir(ctx.a, dir), x[0] }), x[1]);
+    };
     // Virtual modules (PL1 P15): no file; `load` gives their text.
     for (ctx.plugins) |*t| for (t.entry.virtual) |mod| {
         const roc_name = try std.fmt.allocPrint(ctx.a, "{s}.roc", .{mod});

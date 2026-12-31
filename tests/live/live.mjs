@@ -12,6 +12,7 @@
 // | a size is negative | no build. The text names the line, and the game goes on |
 // | the size is right again | no build, and the text goes |
 // | Place.roc changes | a build. The game goes on, because its state goes over the build |
+// | a level is saved, and `boink check` runs before `boink dev` sees it | no build. The page has the new level |
 // | the page loads again after a change with no build | the level is the newest |
 // | Shed.rocl, which the game draws and does not take while it runs | a build. While it is the same, the rows above need none |
 // | the kind of the level gets a tag | a build, and a line says why |
@@ -20,7 +21,7 @@
 // | the game crashes at a step | `boink dev` says the message, once for the page |
 //
 // The times from the save to the new state in the page go to stdout.
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { loadavg } from 'node:os';
 import path from 'node:path';
@@ -133,9 +134,13 @@ try {
   check((await seen()).steps > steps, `the steps go on after the build: ${(await seen()).text}`);
   await rests([[0, 4], [40, 4]], 10000, 'the crates are where they were');
 
+  // `boink check` writes the new module of the level into .boink/app before `boink dev` looks.
   await mark();
+  dev.kill('SIGSTOP');
   saved = level('at(4, 6, 0)', 'at(2, 6, 0)');
-  await values('a value after that build', saved, (s) => s.crates.some(([x]) => x === 20));
+  spawnSync(boink, ['check', `--roc=${roc}`, path.join(app, 'app.roc')], { cwd: root });
+  dev.kill('SIGCONT');
+  await values('a value after that build, with a `boink check` that was first', saved, (s) => s.crates.some(([x]) => x === 20));
   await page.reload();
   await rests([[0, 4], [20, 4]], 60000, 'a page that loads again has the newest level');
 
