@@ -7,15 +7,14 @@
 # | quick         | PyYAML, the tree-sitter CLI                                    |
 # | phone         | NDK 27.2, SDK 36, JDK 21, swiftc                               |
 # | macos-tools   | nothing (the macOS apps on the Linux test host)                |
-# | web, web-more | the headless shell with its sandbox                            |
+# | boink         | nothing                                                        |
+# | web, web-*    | the headless shell with its sandbox                            |
 # | dvui          | Xvfb, the Vulkan loader                                        |
 # | blitz         | Rust                                                           |
 # | blitz-windows | Rust, bubblewrap, weston, lavapipe, AT-SPI                     |
 #
-# Not here, over 5 minutes: android-apk, blitz-cross-*, blitz-release-smoke, blitz-test-1, dvui-test-walk,
-# dvui-tpl, game-tapes, games-release, gpu-packages-test, gpu-zig-test, js-component, macos-engine,
-# plugin-e2e, release, release-boink-tool, release-dvui (dvui-release-smoke needs it), release-tools, rocco,
-# spec-dvui-1, spec-dvui-walk, spec-web-mutants-*.
+# LOCAL of scripts/ci-steps-check.py names the steps that are not here, with the reason. The step
+# package-toml fails for a new step that is in no workflow and not in that list.
 #
 # RELEASE_GATE=1: a skipped step is a failure. A step that timed out runs a second time on warm caches.
 name: linux-steps
@@ -41,21 +40,29 @@ jobs:
       matrix:
         include:
           - group: quick
-            steps: pins,fmt,boink-build,package-toml,glue,roc-repros,plugin-cross,test-roc,test-roc-host,test-native,test-node,e2e-native,macos-upstream,macos-artifacts,grammar,vscode
+            steps: pins,fmt,boink-build,package-toml,glue,roc-repros,plugin-cross,test-roc,test-roc-host,test-native,test-node,core-marks,sound-pins-check,tailwind-check,e2e-native,macos-upstream,macos-artifacts,grammar,vscode
           - group: phone
-            steps: mobile-check,anim-test,ios-core-test,ios-engine,ios-archive,ios-release-test,mobile-mutants,android-archive,android-engine-test,android-linux-test,dev-android,dev-ios,dev-android-assets,dev-ios-assets,android-runtime-test,mobile-parity,android-batch-replay,tutorial-phone
+            steps: mobile-check,anim-test,ios-core-test,ios-engine,ios-archive,ios-release-test,mobile-mutants,android-archive,android-engine-test,android-linux-test,android-gpu-test,dev-android,dev-ios,dev-android-assets,dev-ios-assets,android-runtime-test,mobile-parity,android-batch-replay,tutorial-phone
           - group: macos-tools
-            steps: boink-lsp-1,boink-lsp-2,boink-lsp-3,tutorial,tutorial-macos,macos-linux,macos-linux-spec
+            steps: boink-lsp-1,boink-lsp-2,boink-lsp-3,tutorial,tutorial-macos,macos-linux,macos-linux-spec,macos-gpu-test
+          - group: boink
+            steps: boink-test-1,boink-test-2,boink-test-3
           - group: web
             steps: apps-1,apps-2,apps-3,e2e-web-1,e2e-web-2,e2e-web-3,e2e-web-4,e2e-web-5,e2e-web-6,e2e-web-7,spec-web-build,spec-web,spec-web-apps,sizes
           - group: web-more
             steps: e2e-deploy,e2e-templates-1,e2e-templates-2,e2e-templates-3,e2e-templates-4,l3-sets,browser-env,wgsl-gpu-test,dev-web,js-bundle,npm-files,npm-field,jfb,release-apps
+          - group: web-addons
+            steps: worker-web,web-addons-device,web-addons-asset,web-addons-audio,web-addons-text,web-addons-saves,tape
+          - group: web-gpu
+            steps: gpu-web,spec-web-gpu-1,spec-web-gpu-2,spec-web-gpu-3,spec-web-gpu-4,spec-web-gpu-5,spec-web-gpu-6,spec-web-gpu-7,spec-web-gpu-8,spec-web-gpu-9,spec-web-gpu-10
+          - group: web-gpu-mandelbrot
+            steps: spec-web-gpu-11,spec-web-gpu-12,spec-web-gpu-13,spec-web-gpu-14
           - group: dvui
             steps: tutorial-dvui,dvui-check,dvui-smoke,dvui-test-fiber,dvui-test-net,dvui-test-engine,dvui-test-sched,dvui-test-real,dvui-hello,dvui-test,spec-dvui-2,spec-dvui-3,spec-dvui-mutants,spec-dvui-gpu
           - group: blitz
             steps: tutorial-desktop,blitz-host,blitz-test-2,blitz-test-3,spec-blitz-1,spec-blitz-2,spec-blitz-3,spec-blitz-mutants-1,spec-blitz-mutants-2
           - group: blitz-windows
-            steps: blitz-window,blitz-windows,blitz-dev-window,blitz-a11y,blitz-wayland,blitz-window-wayland,blitz-windows-wayland,blitz-dev-window-wayland
+            steps: blitz-window,blitz-windows,blitz-dev-window,blitz-a11y,blitz-wayland,blitz-window-wayland,blitz-windows-wayland,blitz-dev-window-wayland,blitz-gpu-surface
     env:
       GROUP: ${{ matrix.group }}
       STEPS: ${{ matrix.steps }}

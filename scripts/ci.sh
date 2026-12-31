@@ -31,6 +31,8 @@
 #                      and scripts/check-mutants.py: the search text of every mutant is in its file,
 #                      as its harness needs it, so a stale mutant fails here (0.1 s)
 #                      and tests/mutant_test.py: a red start, a compile error and a run with no end are no kill
+#                      and scripts/ci-steps-check.py: each step of this file and of build.zig is in a
+#                      workflow, or in a list with the reason
 #                      and scripts/no-node-check.sh: no literal of boink's sources names a Node program
 #                      and scripts/roc-hazards.py (self-test, then the .roc files): no nominal type has a
 #                      type parameter that it does not use (roc-lang/roc#14731)
@@ -86,6 +88,8 @@
 #                      one job it took 472 to 547 s and reached the 600 s cap under load, 76 % of
 #                      it fixed waits, which the sweep no longer has (LS1). `--only boink-lsp`
 #                      and `--skip boink-lsp` name all three
+#   boink-test-1..3    zig build boink-test-1 to -3: 1 the unit tests of boink and all mutants, 2 and 3 each
+#                      half of the cases of tests/boink and of the examples
 #   macos-upstream     scripts/macos-upstream-check.sh (the roc-native-macos import: UPSTREAM.md,
 #                      licence files, header lines, no roc-signals name; TEMPLATE_TARGETS T10)
 #   macos-artifacts    scripts/macos-artifacts-check.py: no upload path of .github/workflows/macos.yml can
@@ -198,6 +202,9 @@
 #                      static export and `boink dev`; skipped without Playwright)
 #   npm-field          scripts/npm-field.sh  (`npm` of Build.roc: the npm of tools/node installs from a registry of
 #                      the test, with no network; skipped without Playwright, as the tools come together)
+#   gpu-web, spec-web-gpu-1..14, worker-web, web-addons-NAME, tape   zig build with the same name: the browser
+#                      tests of gpu.js and game.js, jobs.js, the add-ons (device, asset, audio, text, saves) and
+#                      a tape, with their mutants
 #   release            zig build release into .tmp/ci/release (a staged dist/<version>/ is not
 #                      touched), with its check of the bundles from an empty Roc cache and
 #                      the stages of the one web URL (scripts/release-stages.sh), then
@@ -277,6 +284,12 @@
 #                      tests/rocco/phys on the DVUI spec driver (pools of 1 and 4 lanes)
 #   mandelbrot-kernels zig build mandelbrot-kernels  (the committed .wgsl of packages/mandelbrot equals the generator output; optional: only with ROC_REIFY, the reify compiler, else skipped)
 #   ios-core-test      zig build ios-core-test  (the Swift core of the iOS host, no SwiftUI, with swiftc on Linux: the ios recordings through the Swift mirror, the animation vectors, the plan and registry cases, against the shared Zig parser; no swiftc: skipped, IOS_CORE_REQUIRED=1 fails it)
+#   macos-gpu-test, android-gpu-test  zig build -Dgpu with the same name: the GPU kinds of both engines on
+#                      Linux x64 with the SwiftShader of the headless shell
+#   core-marks, sound-pins-check, tailwind-check  zig build with the same name: the text of core modules in a
+#                      wasm, the hashes of sound-tools, tw.css (fetches the pinned Tailwind once)
+#   blitz-gpu-surface  scripts/blitz.sh gpu-surface: a GPU canvas in real windows on an Xvfb of its own; skipped
+#                      without Xvfb or lavapipe
 #   mobile-mutants     zig build mobile-mutants  (each mutant of packages/mobile must make a test or typing case fail)
 #   ios-engine         zig build ios-engine  (the engine for the iOS simulator and iOS devices, symbols and platform checked)
 #   ios-archive        zig build ios-archive  (the iOS counter as arm64mac and x64glibc archives; boink ios-retag on the arm64mac one)
@@ -506,7 +519,9 @@ SKIP=""
 OUT=$ROOT/.tmp/ci
 RESULTS=""
 LIST=0
-STEPS="pins fmt boink-build package-toml tutorial tutorial-desktop tutorial-dvui tutorial-macos tutorial-phone glue roc-repros plugin-e2e plugin-cross apps-1 apps-2 apps-3 test-roc test-roc-host test-native test-node e2e-native boink-lsp-1 boink-lsp-2 boink-lsp-3 macos-upstream macos-artifacts macos-engine macos-linux macos-linux-spec grammar vscode e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web-build spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 e2e-templates-3 e2e-templates-4 l3-sets browser-env wgsl-gpu-test dev-web js-component js-bundle npm-files npm-field release release-tools release-boink-tool release-dvui release-apps sizes jfb mobile-check anim-test gpu-zig-test gpu-present-x11 gpu-packages-test rocco mandelbrot-kernels ios-core-test ios-engine ios-archive ios-release-test mobile-mutants android-archive android-engine-test android-linux-test dev-android dev-ios dev-android-assets dev-ios-assets android-runtime-test mobile-parity android-batch-replay android-apk dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui-1 spec-dvui-2 spec-dvui-3 spec-dvui-mutants spec-dvui-gpu dvui-gpu-window dvui-gpu-window-mutants dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-window-wayland blitz-windows-wayland blitz-dev-window-wayland blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke game-tapes games-release"
+STEPS="pins fmt boink-build package-toml tutorial tutorial-desktop tutorial-dvui tutorial-macos tutorial-phone glue roc-repros plugin-e2e plugin-cross apps-1 apps-2 apps-3 test-roc test-roc-host test-native test-node core-marks sound-pins-check tailwind-check e2e-native boink-lsp-1 boink-lsp-2 boink-lsp-3 boink-test-1 boink-test-2 boink-test-3 macos-upstream macos-artifacts macos-engine macos-linux macos-linux-spec macos-gpu-test grammar vscode e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web-build spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 e2e-templates-3 e2e-templates-4 l3-sets browser-env wgsl-gpu-test dev-web js-component js-bundle npm-files npm-field gpu-web spec-web-gpu-1 spec-web-gpu-2 spec-web-gpu-3 spec-web-gpu-4 spec-web-gpu-5 spec-web-gpu-6 spec-web-gpu-7 spec-web-gpu-8 spec-web-gpu-9 spec-web-gpu-10 spec-web-gpu-11 spec-web-gpu-12 spec-web-gpu-13 spec-web-gpu-14 worker-web web-addons-device web-addons-asset web-addons-audio web-addons-text web-addons-saves tape release release-tools release-boink-tool release-dvui release-apps sizes jfb mobile-check anim-test gpu-zig-test gpu-present-x11 gpu-packages-test rocco mandelbrot-kernels ios-core-test ios-engine ios-archive ios-release-test mobile-mutants android-archive android-engine-test android-linux-test android-gpu-test dev-android dev-ios dev-android-assets dev-ios-assets android-runtime-test mobile-parity android-batch-replay android-apk dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui-1 spec-dvui-2 spec-dvui-3 spec-dvui-mutants spec-dvui-gpu dvui-gpu-window dvui-gpu-window-mutants dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-window-wayland blitz-windows-wayland blitz-dev-window-wayland blitz-gpu-surface blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke game-tapes games-release"
+# The web steps that open a port of their own and that only this list names.
+WEB_PORT_STEPS="spec-web-gpu-1 spec-web-gpu-2 spec-web-gpu-3 spec-web-gpu-4 spec-web-gpu-5 spec-web-gpu-6 spec-web-gpu-7 spec-web-gpu-8 spec-web-gpu-9 spec-web-gpu-10 spec-web-gpu-11 spec-web-gpu-12 spec-web-gpu-13 spec-web-gpu-14 web-addons-device web-addons-asset web-addons-audio web-addons-text web-addons-saves tape"
 # blitz-cross in --only or --skip: the group of the four cross steps; boink-lsp the group of
 # its three parts; spec-dvui the group of its four parts; apps the group of its three parts.
 APPS_STEPS=apps-1,apps-2,apps-3
@@ -928,7 +943,7 @@ Z=("$ZIG" build -Droc="$ROC")
 [ -n "$JOBS" ] && Z+=(-j"$JOBS")
 
 capped boink-build bash -c 'bash tests/ci/boink_build_test.sh && bash tests/ci/gate_fixes_test.sh && bash tests/ci/roc_cache_test.sh && bash tests/ci/oom_count_test.sh'
-capped_jobs package-toml "python3 -I scripts/package-toml.py --self-test" "python3 -I scripts/package-toml.py" "python3 -I scripts/check-mutants.py" "python3 -I tests/mutant_test.py --roc $ROC --zig $ZIG" "python3 -I scripts/roc-hazards.py --self-test" "python3 -I scripts/roc-hazards.py" "bash scripts/no-node-check.sh"
+capped_jobs package-toml "python3 -I scripts/package-toml.py --self-test" "python3 -I scripts/package-toml.py" "python3 -I scripts/check-mutants.py" "python3 -I scripts/ci-steps-check.py --self-test $ZIG" "python3 -I scripts/ci-steps-check.py $ZIG" "python3 -I tests/mutant_test.py --roc $ROC --zig $ZIG" "python3 -I scripts/roc-hazards.py --self-test" "python3 -I scripts/roc-hazards.py" "bash scripts/no-node-check.sh"
 capped tutorial env ROC="$ROC" scripts/tutorial-check.sh web
 capped tutorial-desktop env ROC="$ROC" scripts/tutorial-check.sh blitz
 capped tutorial-dvui env ROC="$ROC" scripts/tutorial-check.sh dvui
@@ -977,15 +992,25 @@ capped test-roc "${Z[@]}" test-roc
 capped test-roc-host "${Z[@]}" test-roc-host
 capped test-native "${Z[@]}" test-native
 capped test-node "${Z[@]}" test-node
+for s in core-marks sound-pins-check tailwind-check; do capped "$s" "${Z[@]}" "$s"; done
 capped e2e-native "${Z[@]}" e2e-native
 capped boink-lsp-1 "${Z[@]}" boink-lsp-test-1
 capped boink-lsp-2 "${Z[@]}" boink-lsp-test-2
 capped boink-lsp-3 "${Z[@]}" boink-lsp-test-3
+for s in boink-test-1 boink-test-2 boink-test-3; do capped "$s" "${Z[@]}" "$s"; done
 capped macos-upstream scripts/macos-upstream-check.sh
 capped macos-artifacts sh -c 'python3 -I scripts/macos-artifacts-check.py && python3 -I scripts/macos-counters-check.py && python3 -I scripts/macos-summary.py --self-test && scripts/macos-overlay-check.sh --self-test && scripts/macos-overlay-check.sh --source && scripts/macos.sh info-plist-check && scripts/macos.sh src-check && scripts/macos.sh gpu-check'
 capped macos-engine "${Z[@]}" macos-engine-test
 capped_jobs macos-linux "${Z[*]} macos-linux-test" "${Z[*]} macos-linux boink" "bash tests/boink/macos_bundle/run.sh $ROOT/zig-out/bin/boink - .tmp/macos-bundle-test" "scripts/dev-macos.sh linux $ROC zig-out/macos-linux/libhost.a" "scripts/macos-misplaced-mutant.sh $ZIG $ROC" "python3 -I tests/macos/frame_write_mutants.py $ZIG $ROC" "env ROC=$ROC ZIG=$ZIG scripts/release-macos.sh self-test" "env ZIG=$ZIG scripts/release-macos.sh boink-archive-self-test" "python3 -I scripts/macos-repro.py --self-test" "python3 -I scripts/macos-swift-names.py --self-test" "python3 -I scripts/macos-swift-names.py"
 capped macos-linux-spec "${Z[@]}" macos-linux-spec
+# On the SwiftShader of the headless shell, no Mac and no phone.
+for s in macos-gpu-test android-gpu-test; do
+	if [ -x tools/playwright/node_modules/.bin/playwright ]; then
+		capped "$s" "${Z[@]}" -Dgpu "$s"
+	else
+		skip "$s" "no Playwright (scripts/fetch-tools.sh installs it)"
+	fi
+done
 # run.sh finds the CLI (also in the main checkout's .tmp/tools from a worktree); exit 77 is a skip.
 if wanted grammar; then
 	t0=$(now)
@@ -1106,6 +1131,10 @@ if [ -x tools/playwright/node_modules/.bin/playwright ]; then
 	wanted js-bundle && capped js-bundle "${ported[@]}" 1 auto "$FP" sh -c '"$1" build host boink plugin-host export-host && scripts/js-bundle.sh "$2" "$3"' js-bundle "$ZIG" "$REAL_ROC" @PORT@
 	wanted npm-files && capped npm-files "${ported[@]}" 1 auto "$FP" sh -c '"$1" build host boink plugin-host export-host && scripts/npm-files.sh "$2" "$3"' npm-files "$ZIG" "$REAL_ROC" @PORT@
 	wanted npm-field && capped npm-field "${ported[@]}" 2 auto "$FP" sh -c '"$1" build host boink plugin-host && scripts/npm-field.sh "$2" "$3"' npm-field "$ZIG" "$REAL_ROC" @PORT@
+	for s in gpu-web worker-web; do wanted "$s" && capped "$s" "$ZIG" build -Droc="$SHIM" "$s"; done
+	for s in $WEB_PORT_STEPS; do
+		wanted "$s" && capped "$s" "${ported[@]}" 1 auto "$FP" "$ZIG" build -Droc="$SHIM" -De2e-web-port=@PORT@ "$s"
+	done
 else
 	for s in e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7; do skip "$s" "no Playwright (scripts/fetch-tools.sh installs it)"; done
 	skip spec-web-build "no Playwright (scripts/fetch-tools.sh installs it)"
@@ -1131,6 +1160,7 @@ else
 	skip js-bundle "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip npm-files "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip npm-field "no Playwright (scripts/fetch-tools.sh installs it)"
+	for s in gpu-web worker-web $WEB_PORT_STEPS; do skip "$s" "no Playwright (scripts/fetch-tools.sh installs it)"; done
 fi
 capped_jobs release "${Z[*]} release -Drelease-out=.tmp/ci/release" "bash tests/release/version_test.sh .tmp/ci/release" "bash tests/release/release_dirty_test.sh" "bash tests/release/release_guard_entry_test.sh" "python3 -I tests/release/release_notes_test.py" "${Z[*]} plugin-host boink" "bash tests/release/url_scheme_test.sh" "bash tests/release/platform_check_test.sh" "bash tests/release/talon_lib_test.sh"
 capped_jobs release-tools "bash scripts/release-tools.sh build-one x86_64-linux" "bash scripts/release-tools.sh build-one aarch64-linux" \
@@ -1313,6 +1343,17 @@ if command -v cargo > /dev/null || [ -x "$HOME/.cargo/bin/cargo" ]; then
 	host_ok blitz-window-wayland && window_step blitz-window-wayland window
 	host_ok blitz-windows-wayland && window_step blitz-windows-wayland windows
 	host_ok blitz-dev-window-wayland && window_step blitz-dev-window-wayland dev --window
+	if wanted blitz-gpu-surface && host_ok blitz-gpu-surface; then
+		t0=$(now)
+		echo "[ci] blitz-gpu-surface: scripts/blitz.sh gpu-surface" > "$OUT/blitz-gpu-surface.log"
+		scope "$TIMEOUT" env ROC="$ROC" scripts/blitz.sh gpu-surface >> "$OUT/blitz-gpu-surface.log" 2>&1
+		code=$?
+		if [ $code -eq 77 ]; then
+			record blitz-gpu-surface skip $(($(now) - t0)) "no Xvfb or lavapipe" "$(ran_of blitz-gpu-surface)"
+		else
+			finish blitz-gpu-surface $code
+		fi
+	fi
 	cross_step blitz-cross-windows x86_64-pc-windows-gnullvm
 	cross_step blitz-cross-macos-arm64 aarch64-apple-darwin
 	cross_step blitz-cross-macos-x64 x86_64-apple-darwin
@@ -1350,6 +1391,7 @@ if command -v cargo > /dev/null || [ -x "$HOME/.cargo/bin/cargo" ]; then
 else
 	skip blitz-host "no cargo (rustup installs it)"
 	skip blitz-test-1 "no cargo (rustup installs it)"
+	skip blitz-gpu-surface "no cargo (rustup installs it)"
 	skip blitz-test-2 "no cargo (rustup installs it)"
 	skip blitz-test-3 "no cargo (rustup installs it)"
 	skip spec-blitz-1 "no cargo (rustup installs it)"

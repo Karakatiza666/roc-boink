@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Tests of boink (docs/TEMPLATES_DESIGN.md 8). Usage: boink-test.sh <boink> <roc>
+# Tests of boink (docs/TEMPLATES_DESIGN.md 8). Usage: boink-test.sh <boink> <roc> [K/N]
+# K/N: only every Nth case and example, from the Kth.
 #
 # tests/boink/<case>/ holds .boink files (or links to them) and either
 #   Foo.roc and Foo.roc.map for each Foo.boink: the output, compared byte for byte
@@ -28,6 +29,13 @@
 set -u
 boink=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 roc=$2
+part=${3:-1/1}
+taken=0
+# Is the next case or example in this part?
+mine() {
+  taken=$((taken + 1))
+  [ $(((taken - 1) % ${part#*/})) = $((${part%/*} - 1)) ]
+}
 # A path to roc holds in the case copies too (report.txt cases run there).
 case $roc in */*) roc=$(cd "$(dirname "$roc")" && pwd)/$(basename "$roc") ;; esac
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -78,6 +86,7 @@ roc_test() {
   fi
 }
 for case in tests/boink/*/; do
+  mine || continue
   name=$(basename "$case")
   if [ -f "$case/run.sh" ]; then
     if timeout 900 bash "$case/run.sh" "$boink" "$roc" "$work/$name"; then echo "PASS $name"; else echo "FAIL $name"; fail=1; fi
@@ -185,6 +194,7 @@ done
 for dir in examples/*/ examples/macos/*/ examples/android/*/ examples/ios/*/; do
   # A platform folder (examples/android/, examples/macos/) is no app: it has no app.roc.
   [ -f "${dir}app.roc" ] || continue
+  mine || continue
   # A routed example (a routes/ tree, RT3): `boink test` runs its app's expects and the
   # round trips boink writes into its Route.roc.
   if [ -d "${dir}routes" ]; then
