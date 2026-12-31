@@ -400,7 +400,12 @@ pub fn command(t: *tree_mod.Tree, w: []const []const u8) bool {
     }
     // A tape of core `Tape` (tape.zig).
     if (eq(u8, cmd, "tape-play") and w.len == 1) {
-        tapePlay();
+        tapePlay(null);
+        return true;
+    }
+    // `tape-to TURN`: the tape up to that turn. Then the page and the picture stand still.
+    if (eq(u8, cmd, "tape-to") and w.len == 2) {
+        tapePlay(std.fmt.parseInt(usize, w[1], 10) catch return badUsage("tape-to TURN"));
         return true;
     }
     if (eq(u8, cmd, "tape-turns") and w.len == 2) {
@@ -419,7 +424,8 @@ pub fn command(t: *tree_mod.Tree, w: []const []const u8) bool {
         // The turns of a frame loop read no picture back.
         if (gpu_screen and gpu_svc != null) {
             gpuShoot(w[1]);
-            awaitWork();
+            // A software GPU first draws the turns of a tape that it has left.
+            awaitAnswers(120_000);
         }
         const p = gpuPicture(w[1]) orelse {
             fail("no picture of {s}", .{w[1]});
@@ -1856,6 +1862,10 @@ fn doCommit(ctx: *anyopaque) void {
 /// After each applied write: tasks parked on kind 13 run again (R10).
 fn afterWrite() void {
     woke_epoch = E.epoch();
+    wakeParked();
+}
+
+fn wakeParked() void {
     const ps = parked.toOwnedSlice(gpa) catch oom();
     defer gpa.free(ps);
     for (ps) |p| sched.wakeIf(p.id, p.seq);
@@ -2047,7 +2057,11 @@ fn tapeWait(p: *tape.Player, i: *Info, number: u32) bool {
 /// for a call, or for an answer of this host.
 fn tapeWake() bool {
     const p = tape.player() orelse return false;
-    const w = p.wake() orelse return false;
+    const w = p.wake() orelse {
+        if (parked.items.len == 0 or !p.looks()) return false;
+        wakeParked();
+        return true;
+    };
     sched.wakeIf(w.task, w.seq);
     return true;
 }
@@ -2059,16 +2073,18 @@ pub fn tapeFlags() ?[]const u8 {
 
 /// `host tape-play`: frames of 16 ms until the tape is at its end, or waits for something that does
 /// not come.
-fn tapePlay() void {
+fn tapePlay(until: ?usize) void {
     const p = tape.player() orelse return fail("no tape (BOINK_TAPE)", .{});
+    p.until = until;
     var still: u32 = 0;
-    while (p.differs.len == 0 and still < 100 and failure.items.len == 0) {
+    while (p.differs.len == 0 and still < 100 and failure.items.len == 0 and !p.stands()) {
         const at = p.next;
         awaitWork();
         if (spec_host) spec_uploads.frame();
         if (mode == .real) runFor(ms) else advance(16 * ms);
         still = if (p.next == at) still + 1 else 0;
     }
+    if (until) |turn| if (!p.stands()) fail("tape-to {d}: {s}", .{ turn, p.why(turn) orelse "an answer of the tape has no call" });
 }
 
 /// The kinds `callInner` handles in a task only (the others off a task: print, storage,
@@ -2443,9 +2459,14 @@ fn workerWait(i: *Info, id: u64) Answer {
 /// request is in flight. A wait for another size of a surface (129) has no end of its own, so
 /// it does not count.
 pub fn awaitWork() void {
+    awaitAnswers(20_000);
+}
+
+/// `gpu_ms`: how long one answer of the GPU may take.
+fn awaitAnswers(gpu_ms: u32) void {
     // Mail of the host's own (a post with no services) has no job in flight.
     gameArrival();
-    if (mode == .sim) gpuFlush();
+    if (mode == .sim) gpuFlush(gpu_ms);
     var turns: usize = 0;
     while (turns < MAX_TURNS) : (turns += 1) {
         if (mediaInFlight()) {
@@ -2456,18 +2477,18 @@ pub fn awaitWork() void {
         }
         if (gpuAnswerDue()) {
             // GPU answers first; a job in flight is polled between them.
-            const r = gpuWaitReply(if (jobs.inFlight()) 10 else 20_000);
+            const r = gpuWaitReply(if (jobs.inFlight()) 10 else gpu_ms);
             if (r == 1) {
                 gpuDeliver();
                 if (mode == .real) realSettle() else settle();
                 continue;
             }
-            if (!jobs.inFlight()) return fail("await-work: no GPU answer in 20 s", .{});
+            if (!jobs.inFlight()) return fail("await-work: no GPU answer in {d} s", .{gpu_ms / 1000});
         }
         switch (jobs.waitReply(if (gpuAnswerDue()) 10 else 20_000)) {
             0 => if (!gpuAnswerDue()) {
                 if (mode != .sim or !gpu_unflushed) return;
-                gpuFlush();
+                gpuFlush(gpu_ms);
             },
             1 => {
                 jobs.deliver();
@@ -2921,7 +2942,7 @@ var gpu_unflushed = false;
 
 /// A list with no read gives no answer, and its reports come when the thread ran it: a request
 /// after it (137) answers then (the thread takes them in order).
-fn gpuFlush() void {
+fn gpuFlush(gpu_ms: u32) void {
     if (!gpu_unflushed) return;
     gpu_unflushed = false;
     const t = gpu_table orelse return;
@@ -2929,9 +2950,9 @@ fn gpuFlush() void {
     const ticket = t.submit(g, 137, 0, "", 0, "", 0, 0);
     if (ticket == 0) return;
     var x: gpu_api.Answer = .{};
-    const end = os.monoNs() + 20 * std.time.ns_per_s;
+    const end = os.monoNs() + @as(u64, gpu_ms) * std.time.ns_per_ms;
     while (t.take(g, ticket, &x) == 0) {
-        if (os.monoNs() >= end) return fail("await-work: no GPU answer in 20 s", .{});
+        if (os.monoNs() >= end) return fail("await-work: no GPU answer in {d} s", .{gpu_ms / 1000});
         _ = gpuWaitReply(10);
     }
     t.drop(g, &x);
@@ -4098,6 +4119,8 @@ const stale_closed: ws_mod.Fail = .{ .closed = .{ .code = 1001, .reason = "", .c
 /// `Host.ws!` (5.3). Borrows `a` (its body is the bytes); a kind that waits releases it first.
 pub fn wsCall(kind: u32, conn: u64, num: u64, a: *Args) Answer {
     if (mode == .record) guard.fatal("Host.ws! with no scheduler running (a script needs `sim` or `real`)");
+    // Its kinds and answers are those of the web, so a tape has them for each host.
+    if (spec_host) if (tape.player()) |p| return tapedCall(p, kind, conn, a);
     const i = currentInfo();
     if (sched.current == null and (kind == 20 or kind == 23 or kind == 24)) {
         guard.fatal(switch (kind) {

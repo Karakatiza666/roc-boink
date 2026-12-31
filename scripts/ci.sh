@@ -460,6 +460,8 @@
 #   game-tapes         dots and cove of rocconstein (the pin) from one tape each: recorded in a browser
 #                      from the first frame, then played on the web, DVUI and Blitz with equal hashes of
 #                      every turn, and a changed hash fails (tests/rocco/tapes.sh)
+#                      banners and prophunt3d also with clicks in the page of each host, and the
+#                      units in the pictures are at the places of the state
 #   games-release      X4: a user who has no checkout makes games for the web, Blitz and DVUI, from
 #                      releases of rocconstein (the pin) and roc-boink that the step makes: the
 #                      README of rocconstein word by word, its examples dots and cove, and the
@@ -1331,6 +1333,8 @@ if command -v cargo > /dev/null || [ -x "$HOME/.cargo/bin/cargo" ]; then
 	capped_jobs blitz-release-smoke "${pk_jobs[@]}" "env ROC=$ROC SKIP_BUILD=1 scripts/package-blitz.sh smoke"
 	gt_jobs=("bash scripts/fetch-rocconstein.sh" "${Z[*]} -Dgpu host boink plugin-host media-libs dvui-spec-host" "env ROC=$ROC scripts/blitz.sh host-deps")
 	for s in dots cove; do for p in web dvui faults blitz; do gt_jobs+=("tests/rocco/tapes.sh $p $s $ROC"); done; done
+	# These need a rocconstein with tests/GAME/tape. The parts of an older pin say "skipped (not passed)".
+	for s in banners prophunt3d; do for p in web dvui blitz; do gt_jobs+=("tests/rocco/tapes.sh $p $s $ROC"); done; done
 	capped_jobs game-tapes "${gt_jobs[@]}"
 	# The run of the games is two jobs: one job does not fit all of them.
 	g=$ROOT/.tmp/games-release

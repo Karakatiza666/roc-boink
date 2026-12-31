@@ -257,6 +257,10 @@ pub fn Player(comptime Token: type) type {
         differs: []const u8 = "",
         notes: std.ArrayList([]const u8) = .empty,
         page_at: ?usize = null,
+        /// The turns that the tape gives before it stands still. Null: all.
+        until: ?usize = null,
+        /// The record of the last `looks`.
+        looked: ?usize = null,
         /// The calls whose tasks are canceled.
         canceled: std.AutoHashMapUnmanaged(u32, void) = .empty,
         /// The files that the game opened: their id and path.
@@ -357,6 +361,15 @@ pub fn Player(comptime Token: type) type {
             return null;
         }
 
+        /// Whether the tape is at a call that no task has made, once for each such call. A task in `when!`
+        /// may have to make it: the host of the recording also wakes those tasks at updates with no write.
+        pub fn looks(p: *Self) bool {
+            const r = p.pass() orelse return false;
+            if (r.* != .ask or p.looked == p.next) return false;
+            p.looked = p.next;
+            return true;
+        }
+
         /// The answer to call `number` when it is next: the task then goes on with no wait. A call
         /// that cannot wait has only this.
         pub fn now(p: *Self, number: u32) ?Answer {
@@ -369,12 +382,20 @@ pub fn Player(comptime Token: type) type {
 
         /// The next turn, when all before it has happened. `done` ends it.
         pub fn turn(p: *Self) ?*const Turn {
-            if (p.differs.len > 0) return null;
+            if (p.differs.len > 0 or p.played == p.until) return null;
             const r = p.pass() orelse return null;
             if (r.* != .turn) return null;
             p.next += 1;
             p.given += 1;
             return &r.turn;
+        }
+
+        /// Whether the tape stands still at `until`, with each answer before that turn given. The host
+        /// can then click in the page or read the picture.
+        pub fn stands(p: *Self) bool {
+            if (p.played != p.until) return false;
+            const r = p.pass() orelse return true;
+            return r.* != .answer;
         }
 
         pub fn done(p: *Self, commands: []const u8, hash: u32) void {

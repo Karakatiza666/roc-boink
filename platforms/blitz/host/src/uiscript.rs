@@ -1028,8 +1028,14 @@ impl Run {
                 self.advance(ms as f64);
             }
             #[cfg(feature = "spec")]
-            ("tape-play", 1) => {
-                if !crate::tape::present() {
+            ("tape-play", 1) | ("tape-to", 2) => {
+                // `tape-to TURN`: the tape up to that turn. Then the page and the picture stand still.
+                let until = w.get(1).map(|n| n.parse::<usize>());
+                if matches!(until, Some(Err(_))) {
+                    return self.fail("usage: host tape-to TURN");
+                }
+                let until = until.and_then(Result::ok);
+                if crate::tape::with(|p| p.until = until).is_none() {
                     return self.fail("no tape (BOINK_TAPE)");
                 }
                 // Frames of 16 ms until the tape is at its end, or for 10 s waits for something that
@@ -1037,7 +1043,8 @@ impl Run {
                 let state = || crate::tape::with(|p| (p.next, p.differs.is_empty())).unwrap_or_default();
                 let mut at = state();
                 let mut since = Instant::now();
-                while at.1 && since.elapsed() < Duration::from_secs(10) {
+                let stands = || crate::tape::with(|p| p.stands()) == Some(true);
+                while at.1 && since.elapsed() < Duration::from_secs(10) && !stands() {
                     self.pump(Instant::now() + Duration::from_millis(1));
                     crate::media::spec_frame();
                     self.advance(16.0);
@@ -1047,6 +1054,10 @@ impl Run {
                     } else if crate::tape::with(|p| p.ended()) == Some(true) {
                         break;
                     }
+                }
+                if let Some(turn) = until.filter(|_| !stands()) {
+                    let why = crate::tape::with(|p| p.why(turn)).flatten();
+                    return self.fail(&format!("tape-to {turn}: {}", why.unwrap_or("an answer of the tape has no call".into())));
                 }
             }
             #[cfg(feature = "spec")]

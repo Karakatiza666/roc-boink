@@ -87,17 +87,29 @@ test "a replay gives each answer and each turn in its order" {
     try testing.expectEqual(null, p.wake());
     try testing.expectEqual(1798500000123, p.now(p.ask(5)).?.num);
     try testing.expectEqual(null, p.turn());
+    // `until` holds the first turn back, but not the answer before it.
+    p.until = 0;
+    try testing.expect(!p.stands());
     try testing.expectEqual('g', p.wake().?);
+    try testing.expect(p.stands());
+    try testing.expectEqual(null, p.turn());
+    p.until = 1;
+    try testing.expect(!p.stands());
     try testing.expectEqual(1280, p.turn().?.fixed[10]);
+    p.until = null;
     p.done("", 0x811c9dc5);
     // The next turn waits for two calls.
+    try testing.expect(p.looks());
+    try testing.expect(!p.looks());
     const file = p.ask(143);
     try testing.expectEqual(null, p.turn());
+    try testing.expect(p.looks());
     const text = p.ask(149);
     try testing.expectEqual(tape.Form.both, p.form(text));
     try testing.expect(p.turn() != null);
     p.wait(text, 't');
     p.wait(file, 'f');
+    try testing.expect(!p.looks());
     try testing.expectEqual('t', p.wake().?);
     try testing.expectEqual('f', p.wake().?);
     p.own(file, 143, 0, "a/hero.pack\tmark", 200, 3, "", "");

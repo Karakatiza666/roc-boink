@@ -1756,7 +1756,11 @@ pub fn apply_queued() {
 fn after_write() {
     let s = ts();
     s.woke_epoch = engine::epoch();
-    let ps = std::mem::take(&mut s.parked);
+    wake_parked();
+}
+
+fn wake_parked() {
+    let ps = std::mem::take(&mut ts().parked);
     for (id, seq) in ps {
         sched::wake_if(id, seq);
     }
@@ -2250,6 +2254,11 @@ fn tape_wake() -> bool {
     #[cfg(feature = "spec")]
     if let Some(Some((task, seq))) = crate::tape::with(|p| p.wake()) {
         sched::wake_if(task, seq);
+        return true;
+    }
+    #[cfg(feature = "spec")]
+    if !ts().parked.is_empty() && crate::tape::with(|p| p.looks()) == Some(true) {
+        wake_parked();
         return true;
     }
     false
@@ -3188,6 +3197,11 @@ fn sendable_code(code: u16) -> bool {
 pub fn ws_call(kind: u32, conn: u64, num: u64, a: &mut Args) -> Answer {
     if mode() == Mode::Record {
         guard::fatal("Host.ws! with no scheduler running (a script needs `sim` or `real`)");
+    }
+    // Its kinds and answers are those of the web, so a tape has them for each host.
+    #[cfg(feature = "spec")]
+    if crate::tape::present() {
+        return taped_call(kind, conn, a);
     }
     if mode() == Mode::Real {
         return ws_call_real(kind, conn, num, a);

@@ -16,6 +16,7 @@
 //   testTape.waits()      the record of the tape that the page waits for
 //   testTape.result()     '' when every turn played had the hash of the tape, else the first that
 //                         differs and what else differs from the recording
+//   testTape.sizes(turn)  the bytes of the tape by source, from this turn on: { turns, net, calls }
 //   testTape.parse(bytes) { host, code, holds, flags, records, end }, or a string: no tape at all
 //
 // A replay keeps the order of the tape: a call of a task gets its answer, and a turn runs, only when
@@ -24,6 +25,8 @@
   const R = globalThis[Symbol.for('boink.tape')];
   const { TURN } = R;
   const KEY = 'boink.test-tape';
+  // The kinds of a tape with answers only of the tape that wait (runtime.js `js_wait`).
+  const WAITS = [1, 2, 20, 23, 24, 77, 80, 81];
   const FILE_KINDS = [143, 144];
 
   // `end`: whole, open (no end record), cut or damaged. `records` holds those before the end.
@@ -91,11 +94,12 @@
     try {
       Object.assign(out, { host: text(), code: text(), holds: v(), flags: text() });
       while (p < bytes.length) {
+        const from = p;
         const tag = byte();
         if (tag === R.END) {
           if (v() !== turns || p < bytes.length) throw 'damaged';
           out.end = 'whole';
-        } else records.push(record(tag));
+        } else records.push({ ...record(tag), size: p - from });
       }
     } catch (e) {
       if (typeof e !== 'string') throw e;
@@ -148,6 +152,8 @@
   let settling = false;
   let pageAt = -1;
   let differs = '';
+  // The turns that the page plays before it stands still.
+  let until = Infinity;
   const notes = new Set();
   const paths = new Map();
   const refuse = (why) => (differs ||= why);
@@ -273,6 +279,9 @@
       }
       calls.set(number, c);
       const answer = new Promise((done) => (c.done = done));
+      // The runtime shows what the tasks wrote when one of them waits, and that wakes `when!`. A call
+      // that only the tape answers does not wait in the runtime, so a yield does.
+      if (WAITS.includes(kind)) io.ask(3, 0, '');
       if (forms.has(number) && forms.get(number) !== R.TAPED) run().then((status) => ((c.own = io.read(status)), walk()));
       walk();
       return answer.then((taped) => given(c, taped)).then((status) => (settle(), status));
@@ -281,7 +290,7 @@
       if (!plays()) return noTurn(turn, real);
       walk();
       const r = records[next];
-      if (settling || differs || r?.tag !== 0) return noTurn(turn, real);
+      if (settling || differs || played === until || r?.tag !== 0) return noTurn(turn, real);
       const lists = r.lists.map((l) => {
         if (!l.length) return [0, 0];
         const at = real.js_alloc(l.length);
@@ -326,10 +335,23 @@
     refused: () => refused,
     left: () => (tape ? turnCount - played : 0),
     turns: () => (tape ? played : R.now.turns()),
+    // `net`: the calls of WebSockets.
+    sizes(turn) {
+      const out = { turns: 0, net: 0, calls: 0 };
+      let passed = 0;
+      for (const r of records) {
+        if (passed >= turn) out[r.tag === 0 ? 'turns' : [R.ASK, R.ANSWER].includes(r.tag) && kinds[r.number] >= 20 && kinds[r.number] <= 28 ? 'net' : 'calls'] += r.size;
+        if (r.tag === 0) passed++;
+      }
+      return out;
+    },
     waits() {
       const r = records[next];
       return !r || r.tag === 0 ? '' : r.tag === R.ASK ? `call ${r.number} of kind ${r.kind}` : `the answer to call ${r.number} of kind ${kinds[r.number]}`;
     },
     result,
+    until: (turn) => (until = turn),
+    // Whether the page stands still at `until`, with each answer before that turn given.
+    stands: () => played === until && !settling && pass()?.tag !== R.ANSWER,
   };
 })();

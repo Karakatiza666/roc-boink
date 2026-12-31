@@ -280,6 +280,10 @@ pub struct Player<T> {
     pub differs: String,
     notes: Vec<String>,
     page_at: Option<usize>,
+    /// The turns that the tape gives before it stands still. None: all.
+    pub until: Option<usize>,
+    /// The record of the last `looks`.
+    looked: Option<usize>,
     /// The files that the game opened: their id and path.
     paths: HashMap<u64, String>,
 }
@@ -311,6 +315,8 @@ impl<T> Player<T> {
             differs: String::new(),
             notes: Vec::new(),
             page_at: None,
+            until: None,
+            looked: None,
             paths: HashMap::new(),
         }
     }
@@ -381,6 +387,16 @@ impl<T> Player<T> {
         Some(self.waits.swap_remove(k).1)
     }
 
+    /// Whether the tape is at a call that no task has made, once for each such call. A task in `when!` may
+    /// have to make it: the host of the recording also wakes those tasks at updates with no write.
+    pub fn looks(&mut self) -> bool {
+        if !matches!(self.pass(), Some(Record::Ask(_))) || self.looked == Some(self.next) {
+            return false;
+        }
+        self.looked = Some(self.next);
+        true
+    }
+
     /// The answer to call `number` when it is next: the task then goes on with no wait. A call that
     /// cannot wait has only this.
     pub fn now(&mut self, number: usize) -> Option<Rc<Answer>> {
@@ -399,13 +415,19 @@ impl<T> Player<T> {
 
     /// The next turn, when all before it has happened. `done` ends it.
     pub fn turn(&mut self) -> Option<Rc<Turn>> {
-        if !self.differs.is_empty() {
+        if !self.differs.is_empty() || self.until == Some(self.played) {
             return None;
         }
         let Some(Record::Turn(t)) = self.pass() else { return None };
         self.next += 1;
         self.given += 1;
         Some(t)
+    }
+
+    /// Whether the tape stands still at `until`, with each answer before that turn given. The host can
+    /// then click in the page or read the picture.
+    pub fn stands(&mut self) -> bool {
+        self.until == Some(self.played) && !matches!(self.pass(), Some(Record::Answer(_)))
     }
 
     pub fn done(&mut self, commands: &[u8], hash: u32) {
@@ -642,17 +664,26 @@ mod tests {
         let clock = p.ask(5);
         assert_eq!(p.now(clock).unwrap().num, 1_798_500_000_123);
         assert!(p.turn().is_none());
+        // `until` holds the first turn back, but not the answer before it.
+        p.until = Some(0);
+        assert!(!p.stands());
         assert_eq!(p.wake(), Some('g'));
+        assert!(p.stands() && p.turn().is_none());
+        p.until = Some(1);
+        assert!(!p.stands());
         assert_eq!(p.turn().unwrap().fixed[10], 1280);
+        p.until = None;
         p.done(b"", FNV);
         // The next turn waits for two calls.
+        assert!(p.looks() && !p.looks());
         let file = p.ask(143);
-        assert!(p.turn().is_none());
+        assert!(p.turn().is_none() && p.looks());
         let text = p.ask(149);
         assert_eq!(p.form(text), Form::Both);
         assert!(p.turn().is_some());
         p.wait(text, 't');
         p.wait(file, 'f');
+        assert!(!p.looks());
         assert_eq!((p.wake(), p.wake()), (Some('t'), Some('f')));
         p.own(file, 143, 0, "a/hero.pack\tmark", (200, 3, b"", b""));
         p.done(b"", 7);
