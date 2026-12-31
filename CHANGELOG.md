@@ -12,7 +12,7 @@
 ### Tailwind and `class:`
 
 - Tailwind finds the names of `class:` directives with one line in its CSS file, `@source "./.boink/app";`: it then also reads the Roc modules that boink makes from the templates. No new option or step, except that `.boink/app` must exist before Tailwind starts (`boink check` on a new checkout). [docs/RECIPES.md](docs/RECIPES.md#tailwind-classes).
-- A `class:` name can have a `/`, as `class:w-1/2={half}` and `class:md:hover:bg-sky-500/10={open}`. Before, it was the error ATTRIBUTE NAME. The highlighting of the editor grammars does not know such a name yet.
+- A `class:` name can have a `/`, as `class:w-1/2={half}` and `class:md:hover:bg-sky-500/10={open}`. Before, it was the error ATTRIBUTE NAME. The tree-sitter and VS Code grammars highlight these names.
 
 ### Fixed
 

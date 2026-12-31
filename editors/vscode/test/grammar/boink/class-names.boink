@@ -1,0 +1,14 @@
+# SYNTAX TEST "text.html.boink" "class: takes `:`, `/` and brackets in its name"
+        <p class:md:hover:bg-sky-500/10={x}>a</p>
+#          ^^^^^ keyword.other.directive.boink
+#               ^ punctuation.separator.namespace.boink
+#                ^^^^^^^^^^^^^^^^^^^^^^ entity.other.attribute-name.html
+#                                      ^ punctuation.separator.key-value.html
+        <p class:w-[calc(100%/3)]={x}>a</p>
+#                ^^^^^^^^^^^^^^^^ entity.other.attribute-name.html
+        <br class:w-1/2/>
+#                 ^^^^^ entity.other.attribute-name.html
+#                      ^^ punctuation.definition.tag.end.html
+        <br class:on/>
+#                 ^^ entity.other.attribute-name.html
+#                   ^^ punctuation.definition.tag.end.html

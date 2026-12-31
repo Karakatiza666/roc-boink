@@ -279,3 +279,30 @@ A handler that binds a name that is a template keyword, and an underscore tag
         expression: (expression))))
   (end_tag
     (tag_name)))
+
+============================================================
+class: names with `:`, `/` and brackets
+============================================================
+
+<p class:md:hover:bg-sky-500/10={x} class:w-[calc(100%/3)]={x}>a</p>
+<br class:w-1/2/>
+<br class:on/>
+<br class:on={x} />
+<p class="a" classic="b">a</p>
+
+------------------------------------------------------------
+
+(document
+  (start_tag (tag_name)
+    (attribute name: (attribute_name) argument: (attribute_argument) value: (hole expression: (expression)))
+    (attribute name: (attribute_name) argument: (attribute_argument) value: (hole expression: (expression))))
+  (text)
+  (end_tag (tag_name))
+  (self_closing_tag (tag_name) (attribute name: (attribute_name) argument: (attribute_argument)))
+  (self_closing_tag (tag_name) (attribute name: (attribute_name) argument: (attribute_argument)))
+  (self_closing_tag (tag_name) (attribute name: (attribute_name) argument: (attribute_argument) value: (hole expression: (expression))))
+  (start_tag (tag_name)
+    (attribute name: (attribute_name) value: (quoted_value (attribute_text)))
+    (attribute name: (attribute_name) value: (quoted_value (attribute_text))))
+  (text)
+  (end_tag (tag_name)))
