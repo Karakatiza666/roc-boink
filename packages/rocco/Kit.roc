@@ -821,7 +821,7 @@ online_key : Str
 online_key = "rocco.net"
 
 no_handles : Models.Handles
-no_handles = { vertices: 0, skinned: 0, indices: 0, materials: 0, joints: 0, keys: 0, poses: 0, pose: 0, posed: 0, sampler: 0, blank: 0, records: 0, kinds: [], skinned_kinds: [], plain: 0, sheets: [] }
+no_handles = { vertices: 0, skinned: 0, indices: 0, materials: 0, joints: 0, keys: 0, poses: 0, pose: 0, posed: 0, sampler: 0, blank: 0, records: 0, kinds: [], skinned_kinds: [], heads: { still: 0, skinned: 0 }, plain: 0, sheets: [] }
 
 # ------------------------------------------------------------ the parts of a turn
 

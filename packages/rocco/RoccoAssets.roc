@@ -410,7 +410,7 @@ expect at_path("a/b.pack", NotFound("x")) == "a/b.pack: not found: x"
 entry_of : U32, U32, U32, U64 -> Pack.Entry
 entry_of = |ids, model_joints, clip_joints, sockets| {
 	socket = { joint: 0, x: 0, y: 0, z: 0, qx: 0, qy: 0, qz: 0, qw: 1 }
-	model = { cx: 0, cy: 0, cz: 0, radius: 1, extent: 1, kind: 0, sheet: Pack.no_sheet, first_vertex: 0, skinned: model_joints > 0, casts: True, first_material: 0, first_joint: 0, joints: model_joints, lods: [], sockets: List.repeat(socket, sockets) }
+	model = { cx: 0, cy: 0, cz: 0, radius: 1, extent: 1, kind: 0, sheet: Pack.no_sheet, first_vertex: 0, skinned: model_joints > 0, casts: True, first_material: 0, first_joint: 0, joints: model_joints, hero_reach: 0, hero_tint: 0, lods: [], sockets: List.repeat(socket, sockets) }
 	clip = { seconds: 1, loops: True, joints: clip_joints, keys_per_second: 30, first_key: 0, samples: 1, extent: 1, markers: [] }
 	{ name: "p", ids, needs: [], files: [], blocks: [], sheets: [], models: [model], images: [], sounds: [], fonts: [], clips: [clip], data: [] }
 }
