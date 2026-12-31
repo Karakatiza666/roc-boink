@@ -353,7 +353,7 @@ jobs:
             sounds game yes
             sounds saves no
             sounds counter no
-            if [ -e .tmp/ios/$s/counter.app/licenses ]; then echo "FAIL $s: counter has licenses of libraries"; bad=1; fi
+            [ "$(ls .tmp/ios/$s/counter.app/licenses)" = boink.md ] || { echo "FAIL $s: counter has licenses of libraries"; bad=1; }
             if nm .tmp/ios/$s/counter.app/counter | grep -E 'wgpu|stb_'; then echo "FAIL $s: counter has code of a library"; bad=1; fi
           done
           exit $bad

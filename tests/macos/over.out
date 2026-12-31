@@ -14,6 +14,9 @@
   @0 t1 end
 > frame 1000
 = | views 0 calls 0 blocks 1
+> drawables screen 1
+drawables screen: 1
+= | views 0 calls 0 blocks 1
 > devices-mac-press panel
 = | views 0 calls 0 blocks 1
 > devices-mac-release
@@ -94,5 +97,8 @@
       (button "show"))
     (button :id "jump" :anchor "bottom-trailing" :data-control "3" "jump")
     (text :id "shown" :anchor "bottom" "presses 2, jumps 1")))
+> drawables screen 7
+drawables screen: 7
+= | views 0 calls 0 blocks 1
 > capture screen
 = | views 0 calls 0 blocks 1

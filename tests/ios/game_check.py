@@ -278,11 +278,14 @@ def game(out, fingers):
 
 def overlay(out, fingers):
     """Controls over the surface: which fingers the game gets, and the panel that lets the picture through."""
-    steps = ["press setup", "finger 1 down screen 60 80", "finger 2 down hud 20 12", "finger 2 up hud 20 12", "finger 3 down free", "finger 3 up free", "finger 3 down open", "finger 3 up open", "finger 1 up screen 60 80",
-             "finger 1 down hud 20 12", "finger 2 down screen 60 80", "finger 2 up screen 60 80", "finger 1 up hud 20 12", "press show", "gate overlay"]
+    # Points of the surface, because the probe finds no element without a mark: the panel, the text "free" and the gap between "a" and "b".
+    panel, free, gap = "screen 93% 45%", "screen 50% 90%", "screen 11% 90%"
+    steps = ["press setup", "finger 1 down screen 60 80", f"finger 2 down {panel}", f"finger 2 up {panel}", f"finger 3 down {free}", f"finger 3 up {free}", f"finger 3 down {gap}", f"finger 3 up {gap}", "finger 1 up screen 60 80",
+             f"finger 1 down {panel}", "finger 2 down screen 60 80", "finger 2 up screen 60 80", f"finger 1 up {panel}", "press show", "gate overlay"]
     app = App("game", steps, out, fingers)
     text = app.step(14)
     print("     " + text)
+    check(not any(l.endswith(": not done") for l in app.lines), "each finger was made")
     got = [f.split()[1] for f in text.split("fingers ")[-1].split(" / ")]
     want = ["down", "down", "up", "down", "up", "up", "down", "up"]
     check([g.rstrip(".") for g in got] == want, f"the game gets the fingers on the picture, on a text and in the gap of a row, not those on the panel: {got}")

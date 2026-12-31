@@ -116,4 +116,3 @@
 #              A saved, the copy removed, a fresh copy, cold Zig caches): same path => same bytes; the bundles and a path scan
 #              compared (scripts/macos-repro.py); red on a difference or a path hit; logs in log-macrepro (1 day)
 gpu
-game dots

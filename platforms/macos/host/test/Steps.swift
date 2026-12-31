@@ -754,6 +754,8 @@ final class StepRun {
             guard w.count == (down ? 2 : 1), let content = host.window.contentView else { throw Stop.bad }
             host.devices.begin(steps: true)
             content.layoutSubtreeIfNeeded()
+            // As before a turn of the display link: the engine tells which surface the frame loop draws on.
+            GpuSurface.reportPlaces(host)
             var at = content.convert(NSPoint(x: 5, y: content.isFlipped ? 7 : content.bounds.height - 7), to: nil)
             if down {
                 var found: NSView?
