@@ -35,6 +35,12 @@ release_guard() {
   return 1
 }
 
+# dist_rustflags ROOT: CARGO_ENCODED_RUSTFLAGS of a release's Rust hosts, built from the
+# checkout ROOT: no path of the build machine is in them.
+dist_rustflags() {
+  printf '%s' "--remap-path-prefix=$1=/boink --remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$HOME/.rustup=/rustup" | tr ' ' '\037'
+}
+
 # zig_prefetch [ZIG_BUILD_OPTION...]: fetch the dependencies that a zig build with these options
 # needs (DVUI, SDL and their lazy ones, from archive URLs) before the build, so that one failed
 # download (HttpConnectionClosing, TlsInitializationFailed) does not fail the build. Three tries,
