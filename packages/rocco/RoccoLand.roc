@@ -1,9 +1,12 @@
 import assets.Handle
 import core.Asset
 import core.Io
+import devmode.DevMode
 import stage.Stage
 import stream.Cells
+import stream.Grid
 import stream.Land
+import stream.Lane
 import stream.Zone
 import Extra
 
@@ -51,8 +54,26 @@ RoccoLand :: [].{
 		Asset.close!(io, file)
 		bytes = read ? |e| "${handle.path}: ${Asset.message(e)}"
 		land = Land.read(handle.path, bytes) ? |BadIndex| "${handle.path}: this is no index of a land"
-		Ok({ cells: { ..cells, only: These(land.keys()), lanes: [] }, load!: |s_io, desk| s_io.run!(|t| load_wanted!(t, desk, land)) })
+		load! = |s_io, desk| match DevMode.only(|{}| handle.path) {
+			On(path) => {
+				DevMode.watch_assets!(s_io, watch_key, |_| land, |t, paths, old| if (paths.contains(path)) newer!(t, desk, path, old) else old)
+				s_io.run!(|t| load_newest!(t, desk, path, land))
+			}
+			Off => s_io.run!(|t| load_wanted!(t, desk, land))
+		}
+		Ok({ cells: { ..cells, only: These(land.keys()), lanes: [] }, load! })
 	}
+
+	## Engine, in `boink dev`: the `data` sections that `take` gives to the cache in this turn.
+	fresh : RoccoLand.State, Cells -> List({ cell : Grid.Cell, data : List(U8) })
+	fresh = |state, cells| state.answers.fold(
+		[],
+		|list, { stamp, bytes, .. }|
+			match Lane.sections(bytes.len(), 0, bytes, Lane.word_at) {
+				Ok({ cell, data, .. }) if cells.waits_on(stamp, 0) and cell.level == 0 => list.append({ cell, data: bytes.sublist({ start: data.at, len: data.len.to_u64() }) })
+				_ => list
+			},
+	)
 
 	## Give the answers to the cache, and their vertices to the tiles. The cache has seen the time of
 	## this turn, so a cell that failed can be due again.
@@ -86,6 +107,57 @@ most_unused = 24
 load_wanted! : Io(s), RoccoLand.Desk(s), Land => Try({}, [Canceled])
 load_wanted! = |io, desk, land| {
 	_ = io.when!(|s| if ((desk.cells)(s).has_next()) Ok({}) else Err(NoWork))?
+	start_wanted!(io, desk, land)
+	load_wanted!(io, desk, land)
+}
+
+# In `boink dev`: `load_wanted!` with the index of now.
+load_newest! : Io(s), RoccoLand.Desk(s), Str, Land => Try({}, [Canceled])
+load_newest! = |io, desk, path, last| {
+	_ = io.when!(|s| if ((desk.cells)(s).has_next()) Ok({}) else Err(NoWork))?
+	land = index!(io, path) ?? last
+	start_wanted!(io, desk, land)
+	# An index that came between the read and the write: these cells are asked once more.
+	if index!(io, path).map_ok(|now| land.changed(now) != Ok([])) ?? False {
+		{ wants, .. } = io.read!(desk.state)
+		for { stamp, .. } in wants {
+			failed!(io, desk, stamp)
+		}
+	}
+	load_newest!(io, desk, path, land)
+}
+
+watch_key : Str
+watch_key = "rocco.RoccoLand.watch"
+
+index! : Io(s), Str => Try(Land, [BadIndex])
+index! = |io, path| {
+	file = Asset.open!(io, path).map_err(|_| BadIndex)?
+	bytes = Asset.bytes!(io, Asset.whole(file))
+	Asset.close!(io, file)
+	Land.read(path, bytes.map_err(|_| BadIndex)?)
+}
+
+# In `boink dev`: ask the cells again that another bake changed. Each keeps its bytes until the new ones are here.
+newer! : Io(s), RoccoLand.Desk(s), Str, Land => Land
+newer! = |io, desk, path, old|
+	match index!(io, path) {
+		Ok(land) =>
+			match old.changed(land) {
+				Ok([]) => land
+				Ok(boxes) => {
+					io.write!(|s| (desk.edit)(s, |cells, state| (cells.renew_in(boxes, 0), state)))
+					land
+				}
+				# A land of another size comes with a build, because the cache has other cells.
+				Err(OtherSize) => old
+			}
+		Err(BadIndex) => old
+	}
+
+# Start a task for each file of the cells that the cache wants.
+start_wanted! : Io(s), RoccoLand.Desk(s), Land => {}
+start_wanted! = |io, desk, land| {
 	io.write!(|s| taken(s, desk, land))
 	{ wants, closing, .. } = io.read!(desk.state)
 	for file in closing {
@@ -94,7 +166,6 @@ load_wanted! = |io, desk, land| {
 	for group in by_file(wants) {
 		io.run!(|t| load_group!(t, desk, group))
 	}
-	load_wanted!(io, desk, land)
 }
 
 # All cells that the cache wants, and the files that are open too long.
@@ -307,6 +378,31 @@ expect {
 			users = |(_, state)| state.open.map(|f| (f.opener, f.users))
 			[users(first), users(again), users(released(again, desk, 1)), users(released(again, desk, 3))] == [[(1, 2)], [(3, 1)], [(3, 1)], [(3, 0)]]
 		}
+		Err(_) => False
+	}
+}
+
+# `fresh` has the heights of a cell only while the cache waits for that answer. When another index comes while a cell
+# is on its way, the old answer is dropped, and the cell is asked again.
+expect {
+	config : Cells.Config
+	config = { dims: Flat, edge: 32, radii: [1], keep: 1, capacity: 64, in_flight: 1, data_bytes: 8, solid_bytes: 0, lanes: [], only: All }
+	zone = Zone.new({ edge: 32, radius: 1, keep: 1, delay: 1, per_step: 1, window: 1 })
+	maker : Lane.Maker({})
+	maker = |scratch, _, sink| (scratch, sink)
+	match Cells.new(config) {
+		Ok(cells) =>
+			match cells.look({ x: 16, y: 0, z: 16 }, zone, 0).next() {
+				(asked, Want({ cell, stamp, slot })) => {
+					bytes = Lane.new({}, maker).step(Lane.write_job([], { cell, seed: 0 })).1
+					state = { ..RoccoLand.none, answers: [{ stamp, slot, bytes }] }
+					again = asked.renew_in([{ min: { x: -99, z: -99 }, max: { x: 99, z: 99 } }], 0)
+					(_, late, _) = RoccoLand.take(state, again, Extra.none, Stage.new(Stage.flat))
+					RoccoLand.fresh(state, asked) == [{ cell, data: [] }] and RoccoLand.fresh(state, again) == []
+						and again.has_next() and late.has_next() and !asked.has_next()
+				}
+				_ => False
+			}
 		Err(_) => False
 	}
 }

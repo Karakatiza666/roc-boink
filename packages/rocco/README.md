@@ -137,6 +137,8 @@ A cue that finds no room is dropped, so give `cues.room` of the `Game.Spec` the 
 
 A game with `open!` starts again after a build, because `open!` makes its world. Without a build it goes on.
 
+The heights of a land from files (`Kit.land`) go to the running game with `land: Live.land({ ground, sim, changed })` beside `tables`: the picture, the colliders, and with `changed` the ways ([terrain](https://github.com/Karakatiza666/rocconstein/tree/main/packages/terrain)).
+
 A map of `areas` in a `.rocl` file goes to the running game with `tables: [Live.areas("Field.rows", |w| w.map, set)]`. `set` gets the world, the new map and the boxes in which it changed, and makes again only what lies there. A change of numbers in literals takes no compiler. A map with a fault, such as an outline that crosses itself, leaves the old one, and `Kit.fault` or the report of `boink dev` names its line.
 
 ```roc

@@ -41,6 +41,7 @@ import RoccoFrame
 import RoccoGpu
 import RoccoInput
 import RoccoLand
+import stream.Grid as StreamGrid
 import RoccoMade
 import RoccoNet
 import RoccoObjects
@@ -458,6 +459,10 @@ Kit(w, a, ev, c) := {
 		save : Game.State(w, Actions(a), ev, c) -> List(U8),
 		load : Game.State(w, Actions(a), ev, c), List(U8) -> Try(Game.State(w, Actions(a), ev, c), Str),
 		take : Game.State(w, Actions(a), ev, c), Str, List(U8) -> Try(Game.State(w, Actions(a), ev, c), Str),
+
+		## The game with other heights in these cells of level 0, before the cache has them. `None`: it has no
+		## `Live.land`.
+		land : [None, Land((Game.State(w, Actions(a), ev, c), Cells, List({ cell : StreamGrid.Cell, data : List(U8) }) -> Game.State(w, Actions(a), ev, c)))],
 	}
 
 	## The field `keep` of `App`: `boink dev` builds a change, and the game goes on from where it
@@ -727,8 +732,9 @@ Kit(w, a, ev, c) := {
 		{ game: game0, parts, library, art, enc, devices, events, status, fault, paused, told: _, branches, kept, loads, extra: extra0, rules } = controlled(spec, k, acts.first)
 		({ bindings, mapper, speakers, rumble, stage, models, cells, land_files }, place) = parts.take()
 		(extra, game) = debugged(spec, extra0, game0, i)
-		(land1, cells1, enc1, stage1) = streamed(spec, land_files, cells, enc.reset(), game.user, stage, extra, i)
-		(game1, x) = Game.step(Box.unbox(rules), game, { now_ns: i.now_ns, first: acts.first, later: acts.later }, RoccoFrame.lend(enc1, i, cells1, events))
+		game_ = relanded(spec, land_files, cells, game)
+		(land1, cells1, enc1, stage1) = streamed(spec, land_files, cells, enc.reset(), game_.user, stage, extra, i)
+		(game1, x) = Game.step(Box.unbox(rules), game_, { now_ns: i.now_ns, first: acts.first, later: acts.later }, RoccoFrame.lend(enc1, i, cells1, events))
 		(game2, enc2) = passed(spec, viewed(spec, game1, acts.first, i), x.post, i)
 		{
 			game: game2,
@@ -894,6 +900,19 @@ seed_of = |spec, world|
 					}
 			}
 		Err(MissingField) => 0
+	}
+
+# In `boink dev`: the colliders and what else the game has from the heights change in the turn that changes the
+# picture.
+relanded : Kit.Spec(w, a, ev, c), RoccoLand.State, Cells, Game.State(w, Actions(a), ev, c) -> Game.State(w, Actions(a), ev, c)
+relanded = |spec, state, cells, game|
+	match spec.?live {
+		Ok(On({ land: Land(change), .. })) =>
+			match RoccoLand.fresh(state, cells) {
+				[] => game
+				cells_now => change(game, cells, cells_now)
+			}
+		_ => game
 	}
 
 # The arrivals and the jobs of the cells. `stage` starts its turn here, because the vertices of the

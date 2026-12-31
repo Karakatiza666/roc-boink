@@ -7,11 +7,16 @@ import rb.Game
 import rb.Store
 import rocco.Kit
 import msgpack.MsgPack
+import phys.Sim
 import save.Save
 import scene.Level
 import scene.Ref
 import scene.Table
 import scene.Thing
+import stream.Cells
+import stream.Grid
+import terrain.Ground
+import terrain.Terrain
 
 ## A game that goes on after a change of its level, its tables or its code in `boink dev`.
 ##
@@ -106,6 +111,7 @@ Live :: [].{
 		sections : {} -> List(Save.Section(w)),
 		rejoin : {} -> List(Reload.Rejoin(w, ev, c)),
 		tables ?: List(Live.Rows(w)),
+		land ?: Live.Land(w),
 	}
 
 	## A table or a map of the world. Make it with `table` or `areas`.
@@ -180,6 +186,50 @@ Live :: [].{
 		}
 	}
 
+	## The land of `Kit.land` in a running game: after a change of its heights each cell gets its collider in the
+	## turn that gives its picture, and the bodies on it move up or down with the ground.
+	##
+	##     land: Live.land({ ground: World.ground, sim: World.sim, changed: |w, boxes, height| { ..w, nav: w.nav.relayer("slope", boxes, |p| steep(height, p)) } })
+	##
+	## `changed`: the world with what else it has from the heights, such as the ways. `boxes`: around the samples
+	## that differ. `height`: that of the new ground, `Pending` outside of the cells of the cache. Without
+	## `changed` only the colliders follow.
+	land : {
+		ground : Game.Lens(w, Ground, Ground, Ground),
+		sim : Game.Lens(w, Sim(b), Live.Relaying, Live.Relaid),
+		changed ?: w, List(Live.Part), (F32, F32 -> Try(F32, [Pending, Empty])) -> w,
+	} -> Live.Land(w)
+	land = |{ ground, sim, .. } as config| Live.Land.{
+		take: |w, cells, fresh| {
+			(w1, held) = ground(w, Ground.new({}), |old, empty| (empty, old))
+			(w2, { ground: laid, boxes: parts }) = sim(
+				w1,
+				{ ground: held, cells, fresh },
+				|s, work| {
+					done = Ground.relaid(s, work.ground, work.cells, work.fresh, "Live.land")
+					(done.sim, { ground: done.ground, boxes: done.boxes })
+				},
+			)
+			(w3, _) = ground(w2, laid, |_, new| (new, Ground.new({})))
+			match config.?changed {
+				Ok(f) if !parts.is_empty() => f(w3, parts, |x, z| new_height(cells, fresh, x, z))
+				_ => w3
+			}
+		},
+	}
+
+	## Made by `land`, for the field `land` of `tables` and `level`.
+	Land(w) :: { take : w, Cells, List(Live.Fresh) -> w }
+
+	## Engine.
+	Fresh : { cell : Grid.Cell, data : List(U8) }
+
+	## Engine.
+	Relaying : { ground : Ground, cells : Cells, fresh : List(Live.Fresh) }
+
+	## Engine.
+	Relaid : { ground : Ground, boxes : List(Live.Part) }
+
 	## A part of the map, in metres.
 	Part : { min : { x : F32, z : F32 }, max : { x : F32, z : F32 } }
 
@@ -188,6 +238,7 @@ Live :: [].{
 		tables : List(Live.Rows(w)),
 		sections : {} -> List(Save.Section(w)),
 		rejoin : {} -> List(Reload.Rejoin(w, ev, c)),
+		land ?: Live.Land(w),
 	}
 
 	tables : Live.Tables(w, ev, c) -> [Off, On(Kit.LivePart(w, a, ev, c))]
@@ -237,6 +288,25 @@ part = |config| {
 			old = if (Game.tick(game) == 0) [] else (config.level)(game.user).rows()
 			renewed(config, game, { old, built, file: Save.write_game((config.sections)({}), game) })
 		},
+		land: land_part(config.?land),
+	}
+}
+
+land_part : Try(Live.Land(w), [MissingField]) -> [None, Land((Game.State(w, i, ev, c), Cells, List(Live.Fresh) -> Game.State(w, i, ev, c)))]
+land_part = |part_|
+	match part_ {
+		Ok({ take }) => Land(|game, cells, fresh| Game.between(game, |g| g.edit(|w| take(w, cells, fresh))))
+		Err(MissingField) => None
+	}
+
+# The height of the new ground: a fresh cell before that of the cache.
+new_height : Cells, List(Live.Fresh), F32, F32 -> Try(F32, [Pending, Empty])
+new_height = |cells, fresh, x, z| {
+	edge = cells.edge()
+	cell = Grid.cell_at(edge, 0, { x, y: 0, z })
+	match fresh.find_first(|f| f.cell == cell) {
+		Ok({ data, .. }) => if (data.is_empty()) Err(Empty) else Ok(Terrain.height_of_data(data, edge, cell, x, z))
+		Err(_) => Terrain.height_at(cells, edge, x, z)
 	}
 }
 
@@ -314,6 +384,7 @@ tables_part = |config| {
 		with_world(loaded, renew(config.tables, loaded.user))
 	},
 	take: |game, name, bytes| taken_table(config.tables, game, name, bytes),
+	land: land_part(config.?land),
 }
 
 # The lines `LINE KIND ROUND SOFT HEIGHTS NUMBERS` of `rocl.Forms`.
