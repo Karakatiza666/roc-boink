@@ -141,26 +141,46 @@ A map of `areas` in a `.rocl` file goes to the running game with `tables: [Live.
 set = |w, map, boxes| Ok({
 	..w,
 	map,
-	boxes,
-	version: w.version + 1,
-	picture: map.picture({ look: Land.look }),
-	grid: w.grid.relayer("areas", boxes, |p| map.at(p).index()).renew(),
-	wait: 12,                                                    # steps until `navmesh` is made again
+	is_new: True,
+	unpainted: w.unpainted.concat(boxes),
+	cells: w.cells.concat(boxes),                                # what `navgrid` still has of the old map
+	mesh: Old,
 })
 
 # in `show`
 drawn = s.repaint_ground_in(w.version, w.boxes, 0, w.picture.data)   # writes once for each version
 
-# in a step, when `wait` ends
-ground = ground_of(w.map).taking(w.ground)                       # the triangles, with the houses of the old ones
+# in `view`, one part for each frame, while the units go on the old ground
+later = |w|
+	if w.is_new {
+		{ ..w, is_new: False }                                   # the frame that took the map
+	} else if !w.unpainted.is_empty() {
+		{ ..w, picture: w.map.picture({ look: Land.look }), boxes: w.unpainted, unpainted: [], version: w.version + 1 }
+	} else if !w.cells.is_empty() {
+		{ ..w, cells: [], grid: w.grid.relayer("areas", w.cells, |p| w.map.at(p).index()), renews: True }
+	} else if w.renews {
+		{ ..w, grid: w.grid.renew(), renews: False }
+	} else {
+		match w.mesh {
+			Fits => w
+			Old => { ..w, mesh: Making(Ground.begin(w.map.outlines(0.1), size, walkers)) }
+			Making(work) =>
+				match Ground.go(work, w.ground, |g| g, 2000) {
+					Making(next) => { ..w, mesh: Making(next) }
+					Made(ground) => { ..w, mesh: Fits, ground, spot: Ground.nowhere }   # with the houses of the old one
+				}
+		}
+	}
 ```
 
-The triangles of `navmesh` are made for the whole map, so they come last. The longest frame after a moved area, for a map of 512 m with 43 areas in a browser on a laptop:
+In a match in lockstep call `later` in a step and not in `view`, with 500 in place of 2000, because a late frame has up to four steps.
 
-| Build | Map, picture and grid | Triangles too |
+The longest time between two frames after a moved area, for a map of 512 m with 43 areas in a browser on a laptop:
+
+| Build | All in one frame | In parts |
 | --- | --- | --- |
-| `boink dev` | 70 to 160 ms | 560 to 980 ms |
-| `boink dev --opt=speed` | 25 to 35 ms | 120 to 140 ms |
+| `boink dev` | 560 to 980 ms | 33 to 57 ms, the first change 80 to 92 ms |
+| `boink dev --opt=speed` | 120 to 140 ms | 19 to 40 ms as with no change, the first change 63 ms |
 
 [tests/live/field](../../tests/live/field/Walk.roc) is a whole game with it.
 

@@ -43,8 +43,12 @@ Walk :: [].{
 		risen : List(Live.Part),
 		rises : U64,
 		waters : List(Water.Body),
-		# The steps until the triangles of a new map are made. 0: they are of this map.
-		wait : U32,
+		# Whether the map came in this frame, and what is still of an old one. See `caught_up`.
+		is_new : Bool,
+		has_old_heights : Bool,
+		unpainted : List(Live.Part),
+		cells : { areas : List(Live.Part), water : List(Live.Part), renews : Bool },
+		mesh : [Fits, Old, Making(Ground.Work(Land))],
 		spot : Ground.Spot,
 		at : Ground.Point,
 		east : Bool,
@@ -144,7 +148,11 @@ started = |map| {
 	risen: [],
 	rises: 0,
 	waters: waters_of(map),
-	wait: 0,
+	is_new: False,
+	has_old_heights: False,
+	unpainted: [],
+	cells: { areas: [], water: [], renews: False },
+	mesh: Fits,
 	spot: Ground.nowhere,
 	at: { x: 150, z: 298 },
 	east: True,
@@ -153,19 +161,52 @@ started = |map| {
 }
 
 ground_of : Areas.Built(Land) -> Ground
-ground_of = |map| Ground.new(Mesh.new(map.outlines(0.1), { side: 20, least: 2.5 }), { radii: [0.3], paces: |k| [Land.pace(k)], houses: [[0]] })
+ground_of = |map| Ground.new(Mesh.new(map.outlines(0.1), fine), walkers)
 
-# The world on another map, made again only in `boxes`. The triangles come after the picture, because they take longer
-# than all other parts, and only once for many changes in a row.
+fine : { side : F32, least : F32 }
+fine = { side: 20, least: 2.5 }
+
+walkers : { radii : List(F32), paces : (Land -> List(U32)), houses : List(List(U32)) }
+walkers = { radii: [0.3], paces: |k| [Land.pace(k)], houses: [[0]] }
+
+# The world on another map. All that takes longer comes in the next frames (`caught_up`).
 taken : Walk.W, Areas.Built(Land), List(Live.Part) -> Try(Walk.W, Str)
 taken = |w, map, boxes| {
-	(heights, waters) = (map.heights(), waters_of(map))
-	risen = w.heights.changed(heights)
-	grid = w.grid.relayer("areas", boxes, |p| map.at(p).index()).relayer("water", risen, wet(waters, heights)).renew()
-	next = { ..w, map, grid, heights, risen, waters, rises: w.rises + (if (risen.is_empty()) 0 else 1) }
+	next = { ..w, map, is_new: True, has_old_heights: True }
 	# With other heights only, the picture and the triangles stay.
-	Ok(if (boxes.is_empty()) next else { ..next, picture: map.picture({ look: Land.look }), boxes, version: w.version + 1, wait: 12 })
+	Ok(if (boxes.is_empty()) next else { ..next, unpainted: w.unpainted.concat(boxes), cells: { ..w.cells, areas: w.cells.areas.concat(boxes) }, mesh: Old })
 }
+
+# One part of the work after another map, in each frame, so that no frame is long: the picture, the heights,
+# the cells in the boxes, their costs, and then the triangles in many parts. The walker goes on the old ones until then. A
+# newer map begins the triangles again.
+caught_up : Walk.W -> Walk.W
+caught_up = |w|
+	if w.is_new {
+		{ ..w, is_new: False }
+	} else if !w.unpainted.is_empty() {
+		{ ..w, picture: w.map.picture({ look: Land.look }), boxes: w.unpainted, unpainted: [], version: w.version + 1 }
+	} else if w.has_old_heights {
+		heights = w.map.heights()
+		risen = w.heights.changed(heights)
+		next = { ..w, has_old_heights: False, heights, waters: waters_of(w.map), cells: { ..w.cells, water: w.cells.water.concat(risen) } }
+		if (risen.is_empty()) next else { ..next, risen, rises: w.rises + 1 }
+	} else if !w.cells.areas.is_empty() or !w.cells.water.is_empty() {
+		grid = w.grid.relayer("areas", w.cells.areas, |p| w.map.at(p).index()).relayer("water", w.cells.water, wet(w.waters, w.heights))
+		{ ..w, grid, cells: { areas: [], water: [], renews: True } }
+	} else if w.cells.renews {
+		{ ..w, grid: w.grid.renew(), cells: { ..w.cells, renews: False } }
+	} else {
+		match w.mesh {
+			Fits => w
+			Old => { ..w, mesh: Making(Ground.begin(w.map.outlines(0.1), fine, walkers)) }
+			Making(work) =>
+				match Ground.go(work, w.ground, |g| g, 2000) {
+					Making(next) => { ..w, mesh: Making(next) }
+					Made(ground) => { ..w, mesh: Fits, ground, spot: Ground.nowhere }
+				}
+		}
+	}
 
 game : Game.Spec(Walk.W, Actions(Walk.Act), {}, [Nothing], RoccoFrame.Lent)
 game = {
@@ -174,22 +215,9 @@ game = {
 	events: 1,
 	cues: { room: 1, window: 0 },
 	stores: [],
-	phases: [Game.run("walk", |g, c| g.edit(|w| walked(meshed(w), c.dt)))],
+	phases: [Game.run("walk", |g, c| g.edit(|w| walked(w, c.dt)))],
 	huds: [Game.hud("steps", |w| w.steps // 6)],
 	merge: Actions.merge,
-}
-
-meshed : Walk.W -> Walk.W
-meshed = |w|
-	if (w.wait == 1) { ..w, wait: 0, ground: ground_of(w.map).taking(w.ground), spot: Ground.nowhere } else if (w.wait > 0) { ..w, wait: w.wait - 1 } else w
-
-walked : Walk.W, F32 -> Walk.W
-walked = |w, dt| {
-	spot = w.ground.spot(w.spot, w.at)
-	far = 10 * dt * w.ground.pace(spot, w.at, 0) * (if (w.east) 1 else -1)
-	next = w.ground.step(spot, w.at, { x: w.at.x + far, z: w.at.z }, 0)
-	east = if (next.at.x > 350) False else if (next.at.x < 150) True else w.east
-	{ ..w, spot: next.spot, at: next.at, east, steps: w.steps + 1 }
 }
 
 over : Overhead
@@ -211,13 +239,24 @@ survey = {
 	way: |w, from, to| Ways.path(w.ground, { from, goal: to, class: 0 }).map_ok(|p| p.points) ?? [],
 }
 
+walked : Walk.W, F32 -> Walk.W
+walked = |w, dt| {
+	spot = w.ground.spot(w.spot, w.at)
+	far = 10 * dt * w.ground.pace(spot, w.at, 0) * (if (w.east) 1 else -1)
+	next = w.ground.step(spot, w.at, { x: w.at.x + far, z: w.at.z }, 0)
+	east = if (next.at.x > 350) False else if (next.at.x < 150) True else w.east
+	{ ..w, spot: next.spot, at: next.at, east, steps: w.steps + 1 }
+}
+
 # The view of the author: the ground under the pointer, and a way between two clicks.
 view : Walk.W, Actions(Walk.Act), Kit.Eye -> Walk.W
-view = |w, _, eye|
+view = |old, _, eye| {
+	w = caught_up(old)
 	match DevMode.only(|{}| looked(w, eye)) {
 		On(next) => next
 		Off => w
 	}
+}
 
 looked : Walk.W, Kit.Eye -> Walk.W
 looked = |w, { frame, .. }| {

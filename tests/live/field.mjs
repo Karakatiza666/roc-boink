@@ -18,7 +18,7 @@
 //
 // The times from the save to the picture, and the longest time between two frames, go to stdout.
 import { spawn } from 'node:child_process';
-import { cpSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { loadavg } from 'node:os';
 import path from 'node:path';
 import { present } from '../e2e/gpu_present.mjs';
@@ -38,7 +38,10 @@ const WOOD = '[(236, 236), (276, 236), (276, 276), (236, 276)]';
 const POND = '[(316, 200), (350, 204), (348, 240), (314, 238)]';
 const WEST = '[(292, 200), (326, 204), (324, 240), (290, 238)]';
 const save = (outline, pond = POND, depth = 3) => {
-  writeFileSync(map, first.replace(WOOD, outline).replace(POND, pond).replace('depth: 3', `depth: ${depth}`));
+  // In one step, as the IDE does: a file with half of the text needs a build.
+  const next = `${map}.boink-tmp-field`;
+  writeFileSync(next, first.replace(WOOD, outline).replace(POND, pond).replace('depth: 3', `depth: ${depth}`));
+  renameSync(next, map);
   return Date.now();
 };
 
@@ -114,6 +117,8 @@ try {
     const [, state, fault, steps, x, middle, west, house, pond, bank, said] = /^(.*?) fault=(.*) steps=(\d+) x=(\S+) middle=(\S+) west=(\S+) house=(\S+) pond=(\S+) bank=(\S+) said=(.*)$/s.exec(text) ?? [];
     return { text, state, fault, steps: Number(steps), x: Number(x), middle, west, house, pond, bank, said };
   };
+  // The page tells its state before its first frame.
+  const drawn = async () => (await seen()).state === 'ready' && (await page.evaluate(() => window.boinkFrames?.length > 0));
   // The RGB of the ground in the middle.
   const pixels = async () => (await page.evaluate(() => window.boinkPresented([[0.5, 0.5]])))[0].slice(0, 3);
   const dark = (p) => p[0] + p[1] + p[2] > 60 && p[0] + p[1] + p[2] < 300;
@@ -130,7 +135,7 @@ try {
     return last;
   };
 
-  const ready = await until(async () => (await seen()).state === 'ready' && dark(await pixels()), 120000);
+  const ready = await until(async () => (await drawn()) && dark(await pixels()), 120000);
   check(ready, `the wood is in the middle: ${(await seen()).text} ${await pixels()}`);
   const start = await seen();
   console.log(`field: ${await page.evaluate(async () => { const { vendor, architecture, description } = (await navigator.gpu.requestAdapter()).info; return `${vendor} ${architecture} ${description}`; })}`);
@@ -165,7 +170,7 @@ try {
     const ok = await until(turned, 30000);
     times.push((await page.evaluate(() => window.turns.at(-1).at)) - saved);
     if (!ok) check(false, `the picture after change ${i}`);
-    // The triangles come last, in one long frame.
+    // The triangles come last, in many frames.
     await until(async () => (await seen()).middle === (away ? '100/100/100' : '60/60/60'), 30000);
     if (i === 0) await gaps();
     await sleep(300);
@@ -187,12 +192,17 @@ try {
     await page.evaluate((at) => void ((window.spot = at), (window.moves = [])), SPOTS[spot]);
     await sleep(500);
     const waits = [];
+    let longest = 0;
     for (let i = 0; i < 6; i++) {
       const away = i % 2 === 0;
       await page.evaluate(() => window.moves.splice(0, window.moves.length - 1));
+      await gaps();
       saved = save(...(away ? other : [WOOD]));
       const ok = await until(async () => (await page.evaluate(() => window.moves.length)) > 1, 30000);
       if (!ok) check(false, `${what}: the picture after change ${i}`);
+      // Before `rests`, which reads the whole picture and makes long frames itself.
+      await sleep(300);
+      if (i > 0) longest = Math.max(longest, await gaps());
       // The tiles come one after the other: the last change of the pixel counts.
       const now = await rests();
       waits.push((await page.evaluate(() => window.moves.at(-1).at)) - saved);
@@ -200,9 +210,8 @@ try {
       if (away) {
         if (i === 0) check((await there(s)) && now !== old, `${what}: the water, the pace and the picture: ${s.text}`);
       } else if (i === 1) check(s.pond === '300/0' && s.bank === '0/100' && now === old, `${what}, and back: ${s.text}`);
-      if (i === 0) await gaps();
     }
-    console.log(`field: ${what}: ${waits.join(', ')} ms from the save to the picture, load ${loadavg()[0].toFixed(0)}, the longest time between two frames ${(await gaps()).toFixed(0)} ms`);
+    console.log(`field: ${what}: ${waits.join(', ')} ms from the save to the picture, load ${loadavg()[0].toFixed(0)}, the longest time between two frames ${longest.toFixed(0)} ms`);
     await goes(what);
   }
 
@@ -224,7 +233,7 @@ try {
   const last = await rests();
   const state = await seen();
   await page.reload();
-  await until(async () => (await seen()).state === 'ready', 60000);
+  await until(drawn, 60000);
   check((await rests()) === last, 'the same picture as after a new load');
   const fresh = await seen();
   check(fresh.middle === state.middle && fresh.west === state.west && fresh.house === state.house && fresh.pond === state.pond && fresh.pond === '200/0', 'and the same speeds');
