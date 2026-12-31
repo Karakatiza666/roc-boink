@@ -45,7 +45,7 @@ App :: [].{
 	}
 
 	## The rows of the level `name` of a file, as bytes of the package `save`.
-	eval! : Options, Str, Str, { name : Str, kinds : [Typed, Text] } => Try(List(U8), [Stopped(Str), Faulty(List(Report.Problem))])
+	eval! : Options, Str, Str, { name : Str, kinds : [Typed, Text, Map(Str), MapText(Str)] } => Try(List(U8), [Stopped(Str), Faulty(List(Report.Problem))])
 	eval! = |o, file, text, level| {
 		dir = folder!(file)
 		modules = collect!(o, dir, file, text)
