@@ -112,10 +112,12 @@ pub fn withPackages(a: std.mem.Allocator, program: []const u8, app: []const u8) 
     return out.items;
 }
 
-/// The bytes that the program printed. Null: it printed none, or something else.
+/// The bytes that the program printed, with `.` after the last one. Null: it printed none, or something else, or it
+/// stopped before the `.`.
 pub fn bytesOf(a: std.mem.Allocator, printed: []const u8) !?[]const u8 {
-    const digits = std.mem.trim(u8, printed, " \r\n");
-    if (digits.len == 0) return null;
+    const text = std.mem.trim(u8, printed, " \r\n");
+    if (text.len < 2 or text[text.len - 1] != '.') return null;
+    const digits = text[0 .. text.len - 1];
     const out = try a.alloc(u8, digits.len / 2);
     return std.fmt.hexToBytes(out, digits) catch null;
 }
@@ -199,6 +201,6 @@ test "imports, withPackages and bytesOf" {
     try std.testing.expectEqualStrings("app [main!] {\n\tcore: \"/a/main.roc\",\n\tsave: \"/s/main.roc\",\n}\n\nimport Yard\n", (try withPackages(a, "app [main!] {\n}\n\nimport Yard\n", app)).?);
     try std.testing.expect(try withPackages(a, "app [main!] { }\n", app) == null);
     try std.testing.expect(try withPackages(a, "app [main!] {\n}\n", "app [main] { a: \"b\" }\n") == null);
-    try std.testing.expectEqualSlices(u8, &.{ 0, 255, 26 }, (try bytesOf(a, "00ff1a\n")).?);
-    for ([_][]const u8{ "", "\n", "0", "0g", "error" }) |bad| try std.testing.expect(try bytesOf(a, bad) == null);
+    try std.testing.expectEqualSlices(u8, &.{ 0, 255, 26 }, (try bytesOf(a, "00ff1a.\n")).?);
+    for ([_][]const u8{ "", "\n", ".", "0.", "0g.", "error", "00ff1a\n" }) |bad| try std.testing.expect(try bytesOf(a, bad) == null);
 }
