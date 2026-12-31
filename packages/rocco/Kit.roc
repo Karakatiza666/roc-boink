@@ -744,12 +744,13 @@ Kit(w, a, ev, c) := {
 		seen = (spec.show)(game.user, Show.make({ stage, models, speakers: sounding, library, art, cells, alpha, size: RoccoFrame.size(i), device: mapper.device(), groups: panel_groups(spec, extra), extra: timed(spec, extra, game, alpha, Box.unbox(rules).step_ns) })).parts()
 		(extra1, stage0) = trooped(spec, seen.extra, seen.stage, seen.library, art)
 		(models1, stage1) = modelled(spec, seen.models, panelled(spec, extra1, stage0, art, game), art.models())
+		stage2 = shaded(spec, stage1, models1, extra1, seen.library, seen.cells)
 		(speakers1, enc1) = seen.speakers.finish(enc)
 		(rumble1, devices1) = shaken(spec, rumble, devices, game.cues, i.gap_ns)
 		enc2 = posted(enc1, devices1, Game.tick(game))
 		{
 			game: Game.sent(game),
-			parts: place.put({ bindings, mapper, speakers: speakers1, rumble: rumble1, stage: stage1.records(enc2.bytes()).finish(), models: models1, cells: seen.cells, land_files }),
+			parts: place.put({ bindings, mapper, speakers: speakers1, rumble: rumble1, stage: stage2.records(enc2.bytes()).finish().heads(spec.picture.hero), models: models1, cells: seen.cells, land_files }),
 			library: seen.library,
 			art,
 			enc: enc2,
@@ -1404,6 +1405,17 @@ timed = |spec, extra, game, alpha, step_ns|
 
 begin_troops : Extra, F32 -> Extra
 begin_troops = |extra, now| extra.edit(|p| { ..p, crowds: p.crowds.map(|c| c.begin(now)) })
+
+# The shadows of spots, after all draws.
+shaded : Kit.Spec(w, a, ev, c), Stage, Models, Extra, Library, Cells -> Stage
+shaded = |spec, stage, models, extra, library, cells|
+	match spec.picture.spots {
+		Spots(_) => {
+			{ grounds, crowds, panels: _ } = extra.get()
+			stage.shade(spec.picture.spots, [models.casters()].concat(grounds.map(|g| g.casters(cells))).concat(crowds.map(|t| t.casters(library))))
+		}
+		NoSpots => stage
+	}
 
 trooped : Kit.Spec(w, a, ev, c), Extra, Stage, Library, Show.Art -> (Extra, Stage)
 trooped = |spec, extra, stage, library, art|
