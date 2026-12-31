@@ -20,7 +20,7 @@ const Pack = struct {
 pub const Look = std.StringArrayHashMapUnmanaged(Pack);
 
 /// The version of the index that `look` reads. An index of another one gives `error.OtherFormat`.
-pub const format = 5;
+pub const format = 6;
 
 const Error = error{ BadIndex, OtherFormat } || Allocator.Error;
 
