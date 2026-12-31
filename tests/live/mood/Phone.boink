@@ -1,12 +1,19 @@
 <script lang="roc">
 import core.Ctx
+import devmode.DevMode
+import Scenery
 import Sky
 
 Model : { sky : Sky }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, ctx| {
-	ctx.at(sky).run!(Sky.watch!)
+	ctx.run!(
+		|io| {
+			DevMode.watch_value!(io, { file: "Scenery.rows", schema: Scenery.schema }, |task, bytes| task.write!(|m| { ..m, sky: m.sky.with_rows(bytes) }))
+			Ok({})
+		},
+	)
 	{ sky: Sky.new({}) }
 }
 </script>

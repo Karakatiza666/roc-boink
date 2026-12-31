@@ -24,7 +24,7 @@ const port = process.argv[5] ?? '8963';
 // As deep as tests/live/mood, because the headers have relative paths.
 const app = path.join(root, `.tmp/live/mood-${host}`);
 rmSync(app, { recursive: true, force: true });
-cpSync(path.join(root, 'tests/live/mood'), app, { recursive: true, filter: (p) => !p.includes('.boink') });
+cpSync(path.join(root, 'tests/live/mood'), app, { recursive: true, filter: (p) => path.basename(p) !== '.boink' });
 const edit = (name, from, to) => {
   const at = path.join(app, name);
   const text = readFileSync(at, 'utf8');
@@ -86,7 +86,7 @@ const report = async () => (host === 'web' ? await page.evaluate(() => document.
 const has = (part, ms = 20000) => until(async () => (await seen()).includes(part), ms);
 
 try {
-  check(await until(() => builds() === 1, 600000), 'the first build');
+  check((await until(() => builds() === 1, 600000)) && log.includes('build 1 ok'), 'the first build');
   if (host === 'web') {
     const { browserEnv } = await import(path.join(root, 'scripts/browser-env.mjs'));
     const { chromium } = await import(process.env.PW);

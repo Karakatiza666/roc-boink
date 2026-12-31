@@ -20,9 +20,16 @@ Sky := { rows : List(List(F32)), fault : Str, taps : U64 }.{
 	watch! = |io| {
 		# The model goes over a build with the rows of the build before.
 		io.write!(|sky| { ..sky, rows: built, fault: "" })
-		DevMode.watch_value!(io, { file: "Scenery.rows", schema: Scenery.schema }, take!)
+		DevMode.watch_value!(io, { file: "Scenery.rows", schema: Scenery.schema }, |task, bytes| task.write!(|sky| sky.with_rows(bytes)))
 		Ok({})
 	}
+
+	with_rows : Sky, List(U8) -> Sky
+	with_rows = |sky, bytes|
+		match rows_of(Str.from_utf8_lossy(bytes)) {
+			Ok(rows) if rows.len() == sky.rows.len() => { ..sky, rows, fault: "" }
+			_ => { ..sky, fault: ", no rows" }
+		}
 
 	tap : Sky -> Sky
 	tap = |sky| { ..sky, taps: sky.taps + 1 }
@@ -36,16 +43,6 @@ Sky := { rows : List(List(F32)), fault : Str, taps : U64 }.{
 
 built : List(List(F32))
 built = rows_of(Scenery.rows) ?? []
-
-take! : Io(Sky), List(U8) => {}
-take! = |io, bytes|
-	io.write!(
-		|sky|
-			match rows_of(Str.from_utf8_lossy(bytes)) {
-				Ok(rows) if rows.len() == sky.rows.len() => { ..sky, rows, fault: "" }
-				_ => { ..sky, fault: ", no rows" }
-			},
-	)
 
 rows_of : Str -> Try(List(List(F32)), [BadNumStr])
 rows_of = |text| text.split_on(";").map_try(|row| row.split_on(" ").map_try(F32.from_str))

@@ -126,7 +126,7 @@ def compare(boink, roc, game, file, start, end):
 
 # tests/live/mood, with the line that takes the values and without it.
 def compare_mood(boink, roc):
-    take = "\t\tDevMode.watch_value!(io, { file: \"Scenery.rows\", schema: Scenery.schema }, take!)\n"
+    take = "\t\tDevMode.watch_value!(io, { file: \"Scenery.rows\", schema: Scenery.schema }, |task, bytes| task.write!(|sky| sky.with_rows(bytes)))\n"
     if take not in open(os.path.join(ROOT, "tests/live/mood/Sky.roc"), encoding="utf-8").read():
         return ["mood: Sky.roc has no `DevMode.watch_value!`"]
     live = build(boink, roc, "mood", "mood-live", {})
