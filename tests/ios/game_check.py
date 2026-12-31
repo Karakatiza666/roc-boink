@@ -285,6 +285,7 @@ def overlay(out, fingers):
     app = App("game", steps, out, fingers)
     text = app.step(16)
     print("     " + text)
+    check(app.step(6).endswith("showtap"), "the button over the picture gets its finger")
     check(not any(l.endswith(": not done") for l in app.lines), "each finger was made")
     got = [f.split()[1] for f in text.split("fingers ")[-1].split(" / ")]
     want = ["down", "down", "up", "down", "up", "up", "down", "up"]
