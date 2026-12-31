@@ -192,7 +192,7 @@ Nav :: {}.{
 				("boink/files", "Folders and files"),
 				("boink/clipboard", "Clipboard"),
 				("boink/region", "Region formats"),
-				("boink/media", "Camera, microphone, playback"),
+				("boink/media", "Camera and audio"),
 				("boink/forms", "Forms"),
 				("boink/routing", "Routing"),
 			],
@@ -207,7 +207,7 @@ Nav :: {}.{
 		{
 			name: "System",
 			pages: [
-				("boink/system", "Open, environment and programs"),
+				("boink/system", "System calls"),
 				("boink/grants", "Grants"),
 				("boink/notifications", "Notifications"),
 				("blitz/system", "Files and programs"),

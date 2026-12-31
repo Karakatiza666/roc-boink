@@ -69,11 +69,11 @@ An app calls these from a task. Each page says what macOS does.
 
 | Service | Page |
 |---|---|
-| Open a URL, programs, environment, announce, print and PDF | [Open, environment and programs](/docs/boink/system) |
+| Open a URL, programs, environment, announce, print and PDF | [System calls](/docs/boink/system) |
 | Clipboard | [Clipboard](/docs/boink/clipboard) |
 | Folders, remembered files, paste, files from Finder, drag out | [Folders and files](/docs/boink/files) |
 | Notifications | [Notifications](/docs/boink/notifications) |
-| Microphone, camera, sounds | [Camera, microphone, playback](/docs/boink/media) |
+| Microphone, camera, sounds | [Camera and audio](/docs/boink/media) |
 | Region formats | [Region formats](/docs/boink/region) |
 | SQLite | [SQLite](/docs/boink/sqlite) |
 | TCP and TLS | [TCP and TLS](/docs/boink/tcp) |
