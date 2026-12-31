@@ -15,6 +15,7 @@
 
 const std = @import("std");
 const parse = @import("parse.zig");
+const importsm = @import("imports.zig");
 const Allocator = std.mem.Allocator;
 
 /// The types of one module: its aliases (column 0 and one tab in a type block), the
@@ -166,6 +167,8 @@ const scalars = [_][]const u8{ "Str", "Bool", "U8", "U16", "U32", "U64", "U128",
 pub const Walker = struct {
     a: Allocator,
     loader: Loader,
+    /// The directory that `/` of an import means. Null when the walk does not follow such an import.
+    root: ?[]const u8 = null,
     /// Packages for a module that has none (a template of an app).
     packages: []const u8 = "",
     cache: std.StringHashMapUnmanaged(*Mod) = .empty,
@@ -192,7 +195,12 @@ pub const Walker = struct {
             }
         }
         const pk = if (from.packages.len > 0) from.packages else w.packages;
-        if (std.mem.indexOfScalar(u8, target, '.')) |d| {
+        var dir = from.dir;
+        if (std.mem.lastIndexOfScalar(u8, target, '/')) |slash| {
+            const base = if (target[0] == '/') w.root orelse return null else from.dir;
+            dir = std.fs.path.join(w.a, &.{ base, target[0..slash] }) catch return null;
+            target = target[slash + 1 ..];
+        } else if (std.mem.indexOfScalar(u8, target, '.')) |d| {
             // `pkg.Mod`: the directory of the package's main.roc, from the app header.
             const key = std.fmt.allocPrint(w.a, "{s}: \"", .{target[0..d]}) catch return null;
             const at = std.mem.indexOf(u8, pk, key) orelse return null;
@@ -202,8 +210,8 @@ pub const Walker = struct {
             const file = std.fmt.allocPrint(w.a, "{s}{s}/{s}.roc", .{ dirPrefix(w.a, from.dir) catch return null, pdir, target[d + 1 ..] }) catch return null;
             return w.load(file, pk);
         }
-        if (w.loader.sibling) |f| if (f(w.loader.ctx, from.dir, target)) |m| return m;
-        const file = std.fmt.allocPrint(w.a, "{s}{s}.roc", .{ dirPrefix(w.a, from.dir) catch return null, target }) catch return null;
+        if (w.loader.sibling) |f| if (f(w.loader.ctx, dir, target)) |m| return m;
+        const file = std.fmt.allocPrint(w.a, "{s}{s}.roc", .{ dirPrefix(w.a, dir) catch return null, target }) catch return null;
         return w.load(file, pk);
     }
 
@@ -387,8 +395,7 @@ fn importOf(line: []const u8) Import {
         rest = std.mem.trim(u8, rest[0..e], " ");
     }
     if (std.mem.indexOf(u8, rest, " as ")) |e| return .{ .module = std.mem.trim(u8, rest[0..e], " "), .as = std.mem.trim(u8, rest[e + 4 ..], " "), .exposing = exposing };
-    const as = if (std.mem.lastIndexOfScalar(u8, rest, '.')) |d| rest[d + 1 ..] else rest;
-    return .{ .module = rest, .as = as, .exposing = exposing };
+    return .{ .module = rest, .as = importsm.lastPart(rest), .exposing = exposing };
 }
 
 fn exposes(list: []const u8, name: []const u8) bool {

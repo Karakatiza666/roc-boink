@@ -8,6 +8,7 @@ const parse = @import("parse.zig");
 const lex = @import("lex.zig");
 const known = @import("known.zig");
 const gen = @import("gen.zig");
+const importsm = @import("imports.zig");
 
 pub const title = "NEAR NAME";
 
@@ -122,10 +123,7 @@ pub fn values(a: Allocator, src: []const u8, module: []const u8, role: known.Rol
     for (exposed.items) |x| {
         if (!known.isValue(role, x.name) or defined(defs.items, x.name)) continue;
         if (try used(a, src, module, x.name, defs.items, null, scripts)) continue;
-        var from = x.from;
-        if (std.mem.startsWith(u8, from, "import ")) from = from["import ".len..];
-        // `import a.Auth` and `import Auth as A` name the module `Auth` and `A`.
-        if (std.mem.indexOf(u8, from, " as ")) |at| from = from[at + 4 ..] else if (std.mem.lastIndexOfScalar(u8, from, '.')) |at| from = from[at + 1 ..];
+        const from = if (importsm.parse(x.from, 0)) |im| im.name else x.from;
         try out.append(a, .{
             .pos = @intCast(std.mem.indexOf(u8, src, x.from) orelse 0),
             .name = x.name,
@@ -243,8 +241,7 @@ pub fn textUses(a: Allocator, text: []const u8, module: []const u8, name: []cons
         if (std.mem.startsWith(u8, t, "import ")) {
             var w = std.mem.tokenizeAny(u8, t["import ".len..], " \t[],");
             const path = w.next() orelse continue;
-            const last = if (std.mem.lastIndexOfScalar(u8, path, '.')) |d| path[d + 1 ..] else path;
-            if (!std.mem.eql(u8, last, module)) continue;
+            if (!std.mem.eql(u8, importsm.lastPart(path), module)) continue;
             while (w.next()) |x| {
                 if (std.mem.eql(u8, x, "as")) {
                     if (w.next()) |alias| try mods.append(a, alias);
@@ -276,8 +273,8 @@ fn isWord(c: u8) bool {
 /// A file that stands for its text on the disk (an open buffer of the language server).
 pub const Open = struct { path: []const u8, text: []const u8 };
 
-/// `AppUses` from the files of the app: the `.boink`, `.roc` and `.md` files of `dir` and
-/// of its `routes/`. `self` is the text of the template itself, which `values` reads.
+/// `AppUses` from the files of the app: the `.boink`, `.roc` and `.md` files of `dir`, of its
+/// `routes/` and of each directory that an import can name. `self` is the text of the template itself, which `values` reads.
 pub const Files = struct {
     a: Allocator,
     io: std.Io,
@@ -303,7 +300,8 @@ pub const Files = struct {
             if (e.name.len == 0 or e.name[0] == '.') continue;
             const path = try std.fs.path.join(f.a, &.{ dir, e.name });
             if (e.kind == .directory) {
-                if ((deep or std.mem.eql(u8, e.name, "routes")) and try f.walk(path, true, module, name)) return true;
+                const routes = deep or std.mem.eql(u8, e.name, "routes");
+                if ((routes or importsm.mayHoldModules(e.name)) and try f.walk(path, routes, module, name)) return true;
                 continue;
             }
             const ext = std.fs.path.extension(e.name);
@@ -370,6 +368,8 @@ test "another file of the app uses `T.name`: imports, not comments or expects" {
     const yes = [_][]const u8{
         "x = T.gaurd\n",
         "import T as U\nx = U.gaurd(1)\n",
+        "import /lib/ui/T as U\nx = U.gaurd(1)\n",
+        "import ../ui/T\nx = T.gaurd(1)\n",
         "import pkg.T exposing [a, gaurd]\n",
         "<p>{T.gaurd}</p>\n",
     };

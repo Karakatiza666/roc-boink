@@ -261,16 +261,18 @@ const P = struct {
                 if (eql(u8, l.module, module)) break l.name;
             } else null;
             if (layout == null and !p.own.contains(module)) continue;
-            const others = p.others.get(module) orelse blk: {
-                const found = if (cs.read(cs.ctx, module)) |src| try loadsOf(p.a, src) else &.{};
-                try p.others.put(p.a, module, found);
+            // `module` is the key of a layout too, because the imports of a page do not name it.
+            const other = try cs.find(p.a, module) orelse continue;
+            const others = p.others.get(other.key) orelse blk: {
+                const found = try loadsOf(p.a, other.src);
+                try p.others.put(p.a, other.key, found);
                 break :blk found;
             };
             const name = p.txt(toks[i + 2]);
             const cache = for (others) |o| {
                 if (eql(u8, o.name, name)) break o.cache;
             } else continue;
-            const file = if (cs.routeOf(module) != null) module else try std.fmt.allocPrint(p.a, "{s}.boink", .{module});
+            const file = if (other.route != null) module else try cs.fileOf(p.a, other.key);
             if (layout) |st| return p.fail(t.start, "LOAD EXPORT", "`{s}` is a load of `{s}`, private to it. Read the cache, `{s}.{s}.at(..)`, or declare a load on it here.", .{ name, file, st, cache });
             return p.fail(t.start, "LOAD EXPORT", "`{s}` is a load of `{s}`, private to it. Read its cache `{s}` with `.at(..)`, or declare a load on it here.", .{ name, file, cache });
         }
@@ -1047,7 +1049,7 @@ pub fn lower(in: In) E!Out {
         for (info.names) |n| try p.own.put(p.a, n.text(in.src), {});
         for (info.imports) |line| {
             const l = std.mem.trimEnd(u8, line, " \t\r");
-            if (std.mem.lastIndexOfAny(u8, l, " .")) |k| try p.own.put(p.a, l[k + 1 ..], {});
+            if (std.mem.lastIndexOfAny(u8, l, " ./")) |k| try p.own.put(p.a, l[k + 1 ..], {});
         }
         try all.append(p.a, try gen.splitDefs(p.a, in.src, info.copy));
     }

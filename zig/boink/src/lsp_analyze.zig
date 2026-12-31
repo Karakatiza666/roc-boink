@@ -187,30 +187,24 @@ pub fn diagnoseUses(a: Allocator, io: Io, req: Request) Allocator.Error!Diagnose
     const own = near.belongs(a, io, an.dir, if (an.route) |h| h.app_dir else null) catch false;
     const app_dir = if (an.route) |h| h.app_dir else an.dir;
     var npm: pkgfilem.Store = .{ .a = a, .io = io, .app_dir = app_dir, .mode = .look };
-    const c = try diagnoseText(a, req.schema, req.path, req.text, .{ .ctx = &an, .read = Analyzer.componentFor, .route = Analyzer.routeFor }, an.route, if (own) app_files.uses() else null, .{ .a = a, .io = io, .dir = app_dir }, .{ .store = &npm, .dir = if (an.route) |h| std.fs.path.dirname(h.rel) orelse "" else "", .prefix = "" });
+    const all: scopem.Components = .{ .ctx = &an, .textOf = Analyzer.componentFor, .route = Analyzer.routeFor };
+    const siblings = try all.at(a, std.fs.path.stem(req.path), req.text);
+    const c = try diagnoseText(a, req.schema, req.path, req.text, siblings, an.route, if (own) app_files.uses() else null, .{ .a = a, .io = io, .dir = app_dir }, .{ .store = &npm, .dir = if (an.route) |h| std.fs.path.dirname(h.rel) orelse "" else "", .prefix = "" });
     var r = c.r;
     const file = c.file orelse return r;
     const uses = try scopem.componentsUsed(a, req.text, file.nodes);
     var names: std.ArrayList([]const u8) = .empty;
-    var comps: std.ArrayList(scopem.Component) = .empty;
     for (uses) |u| {
         for (names.items) |n| {
             if (std.mem.eql(u8, n, u.name)) break;
-        } else {
-            try names.append(a, u.name);
-            const p = try std.fmt.allocPrint(a, "{s}/{s}.boink", .{ an.dir, u.name });
-            const rf: ?routesm.File = if (an.route) |h| if (h.tree.byModule(u.name)) |f| f.* else null else null;
-            const csrc = if (rf) |f| f.src else an.read(p) orelse continue;
-            const decl = (if (rf) |f| try scopem.routeDecl(a, csrc, f.route) else try scopem.componentDecl(a, csrc)) orelse continue;
-            try comps.append(a, .{ .name = u.name, .props = decl.props, .binds = decl.binds });
-        }
+        } else try names.append(a, u.name);
     }
     r.uses = names.items;
     // boink checks the uses only once the template compiled (main.zig `compileFile`).
     if (!c.compiled) return r;
     var out: std.ArrayList(Diagnostic) = .empty;
     try out.appendSlice(a, r.diagnostics);
-    for (try scopem.checkUses(a, req.schema, req.text, file.nodes, comps.items)) |x| try out.append(a, .{
+    for (try scopem.checkUses(a, req.schema, req.text, file.nodes, try scopem.componentsOf(a, req.text, file.nodes, siblings))) |x| try out.append(a, .{
         .range = rangeOf(req.text, x.start, x.end),
         .severity = switch (x.severity) {
             .err => 1,
@@ -220,21 +214,21 @@ pub fn diagnoseUses(a: Allocator, io: Io, req: Request) Allocator.Error!Diagnose
         .message = x.message,
     });
     // KT4: a focus call's literal id that no element has (scope.zig `checkFocus`).
-    for (try scopem.checkFocus(a, req.schema, req.text, file, .{ .ctx = &an, .read = Analyzer.componentFor })) |x| try out.append(a, .{
+    for (try scopem.checkFocus(a, req.schema, req.text, file, siblings)) |x| try out.append(a, .{
         .range = rangeOf(req.text, x.start, x.end),
         .severity = 1,
         .code = x.title,
         .message = x.message,
     });
     // MW1: nestings that the browser's HTML parser changes (content.zig), warnings.
-    for (try contentm.check(a, req.schema, req.text, file, .{ .ctx = &an, .read = Analyzer.componentFor })) |x| try out.append(a, .{
+    for (try contentm.check(a, req.schema, req.text, file, siblings)) |x| try out.append(a, .{
         .range = rangeOf(req.text, x.start, x.end),
         .severity = 2,
         .code = x.title,
         .message = x.message,
     });
     // KT5: roles, states and properties, id references (aria.zig), warnings.
-    for (try ariam.check(a, req.schema, req.text, file, .{ .ctx = &an, .read = Analyzer.componentFor })) |x| try out.append(a, .{
+    for (try ariam.check(a, req.schema, req.text, file, siblings)) |x| try out.append(a, .{
         .range = rangeOf(req.text, x.start, x.end),
         .severity = 2,
         .code = x.title,
