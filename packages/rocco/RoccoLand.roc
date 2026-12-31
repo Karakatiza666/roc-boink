@@ -5,7 +5,7 @@ import stage.Stage
 import stream.Cells
 import stream.Land
 import stream.Zone
-import terrain.Terrain
+import Extra
 
 ## The cells of a land, from the files that the plugin `assets` baked. One task takes the cells
 ## that the cache wants and starts a task for each file. The host decodes a cell beside the frame
@@ -56,8 +56,8 @@ RoccoLand :: [].{
 
 	## Give the answers to the cache, and their vertices to the tiles. The cache has seen the time of
 	## this turn, so a cell that failed can be due again.
-	take : RoccoLand.State, Cells, List(Terrain), Stage -> (RoccoLand.State, Cells, Stage)
-	take = |state, cells0, grounds, stage0| {
+	take : RoccoLand.State, Cells, Extra, Stage -> (RoccoLand.State, Cells, Stage)
+	take = |state, cells0, extra, stage0| {
 		if state.answers.is_empty() {
 			return ({ ..state, asks: cells0.has_next() }, cells0, stage0)
 		}
@@ -66,7 +66,7 @@ RoccoLand :: [].{
 			|(cells, stage), { stamp, slot, bytes }|
 				# After a restart, the slot belongs to another cell.
 				if cells.waits_on(stamp, 0) {
-					uploaded = match grounds.first() {
+					uploaded = match extra.get().grounds.first() {
 						Ok(terrain) => terrain.upload_answer(stage, slot, bytes)
 						Err(_) => stage
 					}
@@ -284,7 +284,7 @@ expect {
 	config = { dims: Flat, edge: 32, radii: [1], keep: 1, capacity: 64, in_flight: 16, data_bytes: 4, solid_bytes: 0, lanes: [], only: All }
 	zone = Zone.new({ edge: 32, radius: 1, keep: 1, delay: 1, per_step: 1, window: 1 })
 	asks : Cells, U64 -> Bool
-	asks = |cells, now_ns| RoccoLand.take(RoccoLand.none, cells.look({ x: 16, y: 0, z: 16 }, zone, now_ns), [], Stage.new(Stage.flat)).0.asks
+	asks = |cells, now_ns| RoccoLand.take(RoccoLand.none, cells.look({ x: 16, y: 0, z: 16 }, zone, now_ns), Extra.none, Stage.new(Stage.flat)).0.asks
 	match Cells.new(config) {
 		Ok(cells) => {
 			many = List.repeat({}, 16)

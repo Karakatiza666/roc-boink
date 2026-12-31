@@ -41,7 +41,7 @@ usage =
 	\\Exit code: 0, or 1 when a file has an error, or 2 when rocl cannot do its work. eval: 3 when a
 	\\kind has no codec.
 
-Options : { files : List(Str), json : Bool, check : Bool, out : Str, kinds : [Typed, Text], app : App.Options }
+Options : { files : List(Str), json : Bool, check : Bool, out : Str, kinds : [Typed, Text, Map(Str), MapText(Str)], app : App.Options }
 
 main! = |raw_args| {
 	args = raw_args.map(OsStr.display)

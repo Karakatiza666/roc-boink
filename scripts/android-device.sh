@@ -19,6 +19,7 @@
 # anim.apk (tests/android/anim_tpl) is for the groups anim-play, anim-system and anim-moves (tests/android/anim.py, also alone: anim.py SERIAL anim.apk): the player against the oracle.
 # images.apk (tests/android/images) is for the group images (tests/android/images.py, also alone: images.py SERIAL images.apk): remote images, on an emulator.
 # progress.apk (tests/android/progress_tpl) is for the group progress (tests/android/progress.py): the element `progress`, its accessibility node and its frames.
+# overlay.apk (tests/android/overlay_tpl) is for the group overlay (tests/android/overlay.py): controls over a `gpu-surface`, and touches of two fingers.
 # phone.apk (tests/android/phone_tpl) is for the group phone: the share chooser, the clipboard, the haptic log lines and app-state.
 # gpu.apk (tests/android/gpu_tpl) is for the group gpu (GPU14): core GpuDevice on Vulkan. Built only with -Dgpu, which
 # gives GPU_A (libboink_gpu.a of the ABI) and WGPU_DIR (<abi>/libwgpu_native.so, THIRD_PARTY_LICENSES.md).

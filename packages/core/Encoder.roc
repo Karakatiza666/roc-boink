@@ -81,6 +81,10 @@ Encoder :: { bytes : List(U8) }.{
 	new : {} -> Encoder
 	new = |{}| { bytes: [1, 0, 0, 0] }
 
+	## `new` with room for `size` bytes, so that a list that is reset and written again does not grow below that.
+	with_capacity : U64 -> Encoder
+	with_capacity = |size| Encoder.u32({ bytes: List.with_capacity(size) }, 1)
+
 	## The list with the contract word only; it keeps its capacity, so the next frame allocates nothing.
 	reset : Encoder -> Encoder
 	reset = |e| Encoder.u32({ bytes: e.bytes.clear() }, 1)
@@ -508,6 +512,8 @@ big : U64
 big = 0x1_0000_0002
 
 expect Encoder.new({}).bytes() == [1, 0, 0, 0]
+
+expect Encoder.with_capacity(64).bytes() == [1, 0, 0, 0]
 
 expect Encoder.new({}).u32(0x04030201).bytes() == [1, 0, 0, 0, 1, 2, 3, 4]
 

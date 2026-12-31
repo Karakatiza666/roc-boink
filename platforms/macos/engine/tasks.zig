@@ -1393,6 +1393,14 @@ pub fn gpuListsWaiting() u32 {
     return gpuTable().?.lists_waiting(g);
 }
 
+/// The GPU thread, 0 before its first frame list, and its work for the last one.
+pub fn gpuListWork() struct { thread: i32, work_ns: u64 } {
+    const g = gpu_svc orelse return .{ .thread = 0, .work_ns = 0 };
+    var ns: u64 = 0;
+    const thread = gpuTable().?.list_work(g, &ns);
+    return .{ .thread = thread, .work_ns = ns };
+}
+
 /// The readbacks and reports of the frame lists since the last take; false: none. Drop with
 /// `gpuDropFrame`.
 pub fn gpuTakeFrame(out: *gpu_api.Answer) bool {

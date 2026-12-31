@@ -57,6 +57,7 @@ const plugin_emitm = @import("plugin_emit.zig");
 const plugin_pathm = @import("plugin_path.zig");
 const foldersm = @import("folders.zig");
 const runnerm = @import("runner.zig");
+const heldm = @import("held.zig");
 const stagem = @import("stage.zig");
 const routesm = @import("routes.zig");
 const staticm = @import("static.zig");
@@ -65,6 +66,7 @@ const npmm = @import("npm.zig");
 const pkgfilem = @import("pkgfile.zig");
 const sitem = @import("site.zig");
 const exportm = @import("export.zig");
+const reachm = @import("reach.zig");
 const rebuild = @import("rebuild.zig");
 const statichtml = @import("statichtml.zig");
 const hostsm = @import("hosts.zig");
@@ -211,6 +213,8 @@ const Ctx = struct {
     exporting: ?Exporting = null,
     /// The files that the crashes of this run name a line of (`crashFiles`).
     told: []const made_report.Told = &.{},
+    /// Set for an app with a copy (`stage`).
+    one_job: ?OneJob = null,
     /// This build made its output, or found that it is as it has to be (rebuild.zig).
     made: bool = false,
     /// `--live` (boink's own): the pages are exported, and all of their content is in the wasm
@@ -304,6 +308,8 @@ fn run(ctx: *Ctx, args: []const [:0]const u8) !u8 {
             }
             if (std.mem.eql(u8, x, "--assets") and std.mem.eql(u8, cmd, "emit")) {
                 ctx.emit_assets = true;
+                // As in the builds of `boink dev`, which share the store of the encoders.
+                ctx.quick_assets = true;
                 continue;
             }
             if (std.mem.eql(u8, x, "--live") and std.mem.eql(u8, cmd, "emit")) {
@@ -721,14 +727,17 @@ fn emitAssets(ctx: *Ctx, app: []const u8) !u8 {
 fn startLive(ctx: *Ctx, dir: []const u8, mod: []const u8, data: pluginm.Data) !void {
     const live = try livem.liveDir(ctx.a, dir);
     try Io.Dir.cwd().createDirPath(ctx.io, try std.fs.path.join(ctx.a, &.{ live, sitem.assets_dir }));
-    try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ live, sitem.assets_dir, data.file }), "");
+    for ([_][]const u8{ data.file, data.quick.file }) |file| if (file.len > 0) {
+        try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ live, sitem.assets_dir, file }), "");
+    };
+    try writeIfChanged(ctx, try textm.print(ctx.a, "{s}/{s}.quick", .{ live, mod }), data.quick.key);
     // Its time is that of the build (`emitLive`).
     try Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = try std.fs.path.join(ctx.a, &.{ live, try textm.print(ctx.a, "{s}.key", .{mod}) }), .data = data.key });
 }
 
 /// `boink emit --app=APP --live` (boink dev): after a change of files that plugins claim, the values
 /// of their modules (`plugin.Data`) for the running app. 0: it has the newest ones. 3: a build is
-/// needed, and stdout says why when the app takes values.
+/// needed, and stdout says why when the app takes values. 4: a value has a fault, which stderr tells.
 fn emitLive(ctx: *Ctx, app: []const u8) !u8 {
     const a = ctx.a;
     const app_dir = std.fs.path.dirname(app) orelse ".";
@@ -753,7 +762,8 @@ fn emitLive(ctx: *Ctx, app: []const u8) !u8 {
     const Module = struct { roc: []const u8, data: pluginm.Data, changed: bool };
     var made: std.StringHashMapUnmanaged(Module) = .empty;
     var built: ?Io.Timestamp = null;
-    for (try claimedFiles(ctx, app_dir) orelse return 1) |c| {
+    const claimed = try claimedFiles(ctx, app_dir) orelse return 1;
+    for (claimed) |c| {
         const r = try transformClaimed(ctx, dir, app_dir, c, .none) orelse return 3;
         const old = readText(ctx, try textm.print(a, "{s}/{s}.roc", .{ dir, c.module })) orelse return 3;
         const data = if (ctx.claimed_kind == .roc) ctx.claimed_data else pluginm.Data{};
@@ -796,33 +806,59 @@ fn emitLive(ctx: *Ctx, app: []const u8) !u8 {
         if (m.data.name.len == 0) continue;
         var uses: livem.Uses = .{ .module = mod, .name = m.data.name, .file = m.data.file };
         for (texts.items) |text| if (!livem.has(of_plugins.items, text)) try uses.read(a, text);
-        if (try uses.problem(a)) |why| return if (uses.takes) livePrint(ctx, why) else 3;
         // The program, with the modules that the value needs.
         var needs: std.StringArrayHashMapUnmanaged(void) = .empty;
         try needs.put(a, mod, {});
         var k: usize = 0;
         var changed = false;
+        // Another module of the value differs from that of the build.
+        var others = false;
         while (k < needs.count()) : (k += 1) {
-            if (made.get(needs.keys()[k])) |x| changed = changed or x.changed;
+            if (made.get(needs.keys()[k])) |x| {
+                changed = changed or x.changed;
+                others = others or (k > 0 and x.changed);
+            }
             const file = try textm.print(a, "{s}.roc", .{needs.keys()[k]});
             const text = if (made.get(needs.keys()[k])) |x| x.roc else readText(ctx, try std.fs.path.join(a, &.{ dir, file })) orelse continue;
             try writeIfChanged(ctx, try std.fs.path.join(a, &.{ live, file }), text);
             for (try livem.imports(a, text)) |x| try needs.put(a, x, {});
         }
         const asset = try std.fs.path.join(a, &.{ live, sitem.assets_dir, m.data.file });
-        // The empty file stands for the value of the build, which this still is.
-        if (!changed) if (readText(ctx, asset)) |now| if (now.len == 0) continue;
+        const quick = m.data.quick;
+        const quick_asset = try std.fs.path.join(a, &.{ live, sitem.assets_dir, quick.file });
+        const quick_key = try textm.print(a, "{s}/{s}.quick", .{ live, mod });
+        // The empty files stand for the value of the build, which this still is.
+        if (!changed and isEmpty(ctx, asset) and (quick.file.len == 0 or isEmpty(ctx, quick_asset))) continue;
+        if (try uses.problem(a)) |why| return if (uses.takes) livePrint(ctx, why) else 3;
+        if (quick.file.len > 0 and !others) if (readText(ctx, quick_key)) |last| if (std.mem.eql(u8, last, quick.key)) {
+            try writeIfChanged(ctx, quick_asset, quick.text);
+            continue;
+        };
         const program = try livem.withPackages(a, m.data.program, app_src) orelse return 3;
         const path = try std.fs.path.join(a, &.{ live, "live.roc" });
         try writeIfChanged(ctx, path, program);
         var argv: std.ArrayList([]const u8) = .empty;
         try argv.appendSlice(a, &.{ roc, "--no-color", path });
         const res = try spawnAgain(ctx, &argv, 1) orelse return 3;
-        // The build tells the errors at their places.
-        const bytes = try livem.bytesOf(a, res.stdout) orelse return 3;
+        const bytes = try livem.bytesOf(a, res.stdout) orelse {
+            const rel = for (claimed) |c| {
+                if (std.mem.eql(u8, c.module, mod)) break c.rel;
+            } else mod;
+            // The build tells the other errors at their places.
+            const fault = try livem.faultOf(a, rel, try std.mem.concat(a, u8, &.{ res.stdout, res.stderr })) orelse return 3;
+            try Io.File.stderr().writeStreamingAll(ctx.io, fault);
+            return 4;
+        };
         try writeIfChanged(ctx, asset, bytes);
+        if (quick.file.len > 0) try writeIfChanged(ctx, quick_asset, "");
+        // With a changed module below it, the value is more than its own source.
+        try writeIfChanged(ctx, quick_key, if (others) "" else quick.key);
     }
     return 0;
+}
+
+fn isEmpty(ctx: *Ctx, path: []const u8) bool {
+    return if (readText(ctx, path)) |now| now.len == 0 else false;
 }
 
 fn livePrint(ctx: *Ctx, why: []const u8) !u8 {
@@ -905,7 +941,7 @@ fn staticApp(ctx: *Ctx, app: []const u8, file: []const u8, copy: ?[]const u8) !?
     var files: std.ArrayList(staticm.Source) = .empty;
     var modules: std.ArrayList([]const u8) = .empty;
     for (ctx.emitted) |m| try modules.append(a, m.text);
-    for ((try boinkFiles(ctx, app_dir) orelse return null).items) |f| {
+    for ((try pagesOf(ctx, app) orelse return null).items) |f| {
         const src = cwd.readFileAlloc(ctx.io, f, a, .limited(16 << 20)) catch |e| {
             try ctx.err.print(a, "boink: cannot read {s}: {s}\n", .{ f, @errorName(e) });
             return null;
@@ -963,7 +999,7 @@ fn staticApp(ctx: *Ctx, app: []const u8, file: []const u8, copy: ?[]const u8) !?
         if (std.mem.eql(u8, e.name, runnerm.build_file) or std.mem.eql(u8, e.name, std.fs.path.basename(app))) continue;
         const src = try d.readFileAlloc(ctx.io, e.name, a, .limited(64 << 20));
         // Another app of the directory is not in this one.
-        if (std.mem.startsWith(u8, src, "app ") or std.mem.indexOf(u8, src, "\napp [") != null) continue;
+        if (reachm.isApp(src)) continue;
         try modules.append(a, src);
     }
     return .{
@@ -1066,6 +1102,31 @@ fn boinkFiles(ctx: *Ctx, dir_path: []const u8) !?std.ArrayList([]const u8) {
     }
     sortm.texts(files.items);
     return files;
+}
+
+/// The `.boink` files of the directory of `app`, sorted, without those that only another program there uses
+/// (reach.zig). The directory of a site with routes has all of them.
+fn pagesOf(ctx: *Ctx, app: []const u8) !?std.ArrayList([]const u8) {
+    const app_dir = std.fs.path.dirname(app) orelse ".";
+    const all = try boinkFiles(ctx, app_dir) orelse return null;
+    const app_src = readText(ctx, app) orelse return all;
+    if (all.items.len == 0 or devm.hasRoutes(ctx.io, app_dir)) return all;
+    var others: std.ArrayList([]const u8) = .empty;
+    var files: std.ArrayList(reachm.File) = .empty;
+    var dir = try Io.Dir.cwd().openDir(ctx.io, app_dir, .{ .iterate = true });
+    defer dir.close(ctx.io);
+    var it = dir.iterate();
+    while (try it.next(ctx.io)) |e| {
+        const is_roc = std.mem.endsWith(u8, e.name, ".roc");
+        if (!(e.kind == .file or e.kind == .sym_link) or !(is_roc or std.mem.endsWith(u8, e.name, ".boink"))) continue;
+        if (std.mem.eql(u8, e.name, runnerm.build_file) or std.mem.eql(u8, e.name, std.fs.path.basename(app))) continue;
+        const src = readText(ctx, try std.fs.path.join(ctx.a, &.{ app_dir, e.name })) orelse continue;
+        if (is_roc and reachm.isApp(src)) try others.append(ctx.a, src) else try files.append(ctx.a, .{ .module = try ctx.a.dupe(u8, std.fs.path.stem(e.name)), .src = src });
+    }
+    if (others.items.len == 0) return all;
+    var out: std.ArrayList([]const u8) = .empty;
+    for (all.items) |f| if (!try reachm.isForeign(ctx.a, app_src, others.items, files.items, std.fs.path.stem(f))) try out.append(ctx.a, f);
+    return out;
 }
 
 fn sameFile(ctx: *Ctx, path: []const u8, data: []const u8) !bool {
@@ -1931,6 +1992,30 @@ test "keepPlan: an app off the web gets `dev`, and each gets `keep`" {
     }
 }
 
+test "pagesOf: each program of a folder has its own pages" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    for ([_][2][]const u8{
+        .{ "app.roc", "app [main] {}\nimport Page\n" },
+        .{ "android.roc", "app [main] {}\nimport Phone\n" },
+        .{ "Page.boink", "<main></main>" },
+        .{ "Phone.boink", "<column></column>" },
+        .{ "Draft.boink", "" },
+    }) |f| try tmp.dir.writeFile(io, .{ .sub_path = f[0], .data = f[1] });
+    var ctx: Ctx = .{ .a = a, .io = io, .env = undefined };
+    for ([_][2][]const u8{ .{ "app.roc", "Page" }, .{ "android.roc", "Phone" } }) |c| {
+        const pages = (try pagesOf(&ctx, try std.fs.path.join(a, &.{ dir, c[0] }))).?.items;
+        try std.testing.expectEqual(2, pages.len);
+        try std.testing.expectEqualStrings("Draft", std.fs.path.stem(pages[0]));
+        try std.testing.expectEqualStrings(c[1], std.fs.path.stem(pages[1]));
+    }
+}
+
 test "stage: a DVUI build's app copy gets `ops` of the template that `view` names (DV13)" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -2417,7 +2502,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
         if (r.errors > 0) return 1;
     }
 
-    const boinks = try boinkFiles(ctx, app_dir) orelse return 2;
+    const boinks = try pagesOf(ctx, app) orelse return 2;
     if (boinks.items.len == 0) if (Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20))) |app_src| {
         if (try macosNoOps(ctx, app, app_src)) return 1;
     } else |_| {};
@@ -2503,10 +2588,11 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
             },
         }
     }
+    var replaced: std.ArrayList([]const u8) = .empty;
+    for (pass.items, 0..) |x, at| if (std.mem.eql(u8, x, "--replace-dep") and at + 2 < pass.items.len) try replaced.appendSlice(ctx.a, pass.items[at..][0..3]);
+    if (try stagem.twoFolders(ctx.a, ctx.io, ctx.env, app, replaced.items)) |warning| try ctx.err.appendSlice(ctx.a, warning);
     // `boink dev`: what a package does only there (packages/devmode).
     if (std.mem.eql(u8, sub, "build") and dev_keep) {
-        var replaced: std.ArrayList([]const u8) = .empty;
-        for (pass.items, 0..) |x, at| if (std.mem.eql(u8, x, "--replace-dep") and at + 2 < pass.items.len) try replaced.appendSlice(ctx.a, pass.items[at..][0..3]);
         const words = try stagem.devMode(ctx.a, ctx.io, ctx.env, roc, app, replaced.items);
         try pass.insertSlice(ctx.a, app_at.?, words);
         app_at = app_at.? + words.len;
@@ -2519,6 +2605,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
         ctx.made = true;
         if (keyed) try rebuild.forget(ctx.a, ctx.io, output);
         if (!std.mem.eql(u8, sub, "run")) {
+            if (std.mem.eql(u8, sub, "build")) try ctx.err.appendSlice(ctx.a, try heldLists(ctx, app, pass.items, replaced.items));
             flushErr(ctx);
             try pass.appendSlice(ctx.a, tail);
             const res = try runRoc(ctx, roc, sub, sub, pass.items) orelse return 2;
@@ -2540,6 +2627,12 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     var st = try stage(ctx, app_dir, std.fs.path.stem(app), boinks.items, claimed, if (kp) |*p| p else null) orelse return 1;
     flushErr(ctx);
     pass.items[app_at.?] = try std.fs.path.join(ctx.a, &.{ st.dir, std.fs.path.basename(app) });
+    if (std.mem.eql(u8, sub, "build") and !dev_keep) {
+        const said = try heldLists(ctx, pass.items[app_at.?], pass.items, replaced.items);
+        if (said.len > 0) try Io.File.stderr().writeStreamingAll(ctx.io, try translate(ctx, &st, said));
+    }
+
+    ctx.one_job = try .of(ctx, st.dir, roc);
 
     // `run`: check first, so the errors are mapped; then roc runs the app with the terminal.
     const first = if (std.mem.eql(u8, sub, "run")) "check" else sub;
@@ -2612,6 +2705,19 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     return spawnInherit(ctx, run_argv.items);
 }
 
+/// The warnings of held.zig for the files of a build with the options `pass`. A build for `dev` has right values.
+fn heldLists(ctx: *Ctx, app: []const u8, pass: []const []const u8, replaced: []const []const u8) ![]const u8 {
+    for (pass) |x| if (std.mem.eql(u8, x, "--opt=dev")) return "";
+    var out: std.ArrayList(u8) = .empty;
+    const cwd = try std.process.currentPathAlloc(ctx.io, ctx.a);
+    for (try stagem.localFiles(ctx.a, ctx.io, ctx.env, app, replaced)) |file| {
+        const src = Io.Dir.cwd().readFileAlloc(ctx.io, file, ctx.a, .limited(16 << 20)) catch continue;
+        const found = try heldm.find(ctx.a, src);
+        if (found.len > 0) try heldm.report(ctx.a, &out, try std.fs.path.relativeAlloc(ctx.a, cwd, null, cwd, file), src, found);
+    }
+    return out.items;
+}
+
 /// Files from the disk for the type walk (typewalk.zig `Loader`).
 const FileLoader = struct {
     a: std.mem.Allocator,
@@ -2645,8 +2751,59 @@ fn runRoc(ctx: *Ctx, roc: []const u8, first: []const u8, sub: []const u8, pass: 
     } else {
         try argv.appendSlice(ctx.a, pass);
     }
-    if (std.mem.eql(u8, first, "check") or std.mem.eql(u8, first, "build")) return spawnAgain(ctx, &argv, 2);
+    if (std.mem.eql(u8, first, "build")) return spawnBuild(ctx, &argv, 2);
+    if (std.mem.eql(u8, first, "check")) return spawnAgain(ctx, &argv, 2);
     return spawnRoc(ctx, argv.items);
+}
+
+/// The file `<app dir>/.boink/<app>.jobs` has `<builds> <stamp of roc>`. The parallel jobs of this roc
+/// crashed in a build of the app, and one job passed. The next `<builds>` builds start with one job,
+/// because the parallel jobs can crash in each build of the same app (#14541).
+const OneJob = struct {
+    path: []const u8,
+    roc: []const u8,
+
+    /// Then the parallel jobs run again: two crashed runs in 20 builds cost little, and in some apps the
+    /// crash is rare.
+    const builds_until_try = 20;
+
+    fn of(ctx: *Ctx, copy: []const u8, roc: []const u8) !OneJob {
+        return .{
+            .path = try std.fmt.allocPrint(ctx.a, "{s}.jobs", .{copy}),
+            .roc = try rebuild.program(ctx.a, ctx.io, ctx.env.get("PATH") orelse "", roc),
+        };
+    }
+
+    /// The builds that still start with one job. 0 for another roc.
+    fn buildsLeft(o: OneJob, ctx: *Ctx) u32 {
+        const text = readText(ctx, o.path) orelse return 0;
+        const space = std.mem.indexOfScalar(u8, text, ' ') orelse return 0;
+        if (!std.mem.eql(u8, text[space + 1 ..], o.roc)) return 0;
+        return std.fmt.parseInt(u32, text[0..space], 10) catch 0;
+    }
+
+    fn write(o: OneJob, ctx: *Ctx, builds: u32) !void {
+        try writeIfChanged(ctx, o.path, try std.fmt.allocPrint(ctx.a, "{d} {s}", .{ builds, o.roc }));
+    }
+};
+
+const one_job_option = "--jobs=1";
+
+/// `roc build`, with one job when `OneJob` says so. A `--jobs` of the author decides alone.
+fn spawnBuild(ctx: *Ctx, argv: *std.ArrayList([]const u8), at: usize) !?std.process.RunResult {
+    const one_job = ctx.one_job orelse return spawnAgain(ctx, argv, at);
+    for (argv.items) |x| if (std.mem.startsWith(u8, x, "--jobs") or std.mem.startsWith(u8, x, "-j")) return spawnAgain(ctx, argv, at);
+    const left = one_job.buildsLeft(ctx);
+    if (left > 0) {
+        try one_job.write(ctx, left - 1);
+        try argv.insert(ctx.a, at, one_job_option);
+        return spawnAgain(ctx, argv, at);
+    }
+    const res = try spawnAgain(ctx, argv, at) orelse return null;
+    // The last repeat puts the option there (`spawnAgain`).
+    const needs_one_job = std.mem.eql(u8, argv.items[at], one_job_option) and !rocCrashed(res);
+    if (needs_one_job) try one_job.write(ctx, OneJob.builds_until_try);
+    return res;
 }
 
 /// The start of the line that tells a repeat after a crash of roc. `boink dev` counts it.
@@ -2659,7 +2816,7 @@ pub const crash_repeat = "boink: roc crashed, so boink runs it again with ";
 /// it can build a wrong program with no message (examples/dots of rocconstein, nightly-2026-12-28).
 fn spawnAgain(ctx: *Ctx, argv: *std.ArrayList([]const u8), at: usize) !?std.process.RunResult {
     var res = try spawnRoc(ctx, argv.items) orelse return null;
-    for ([_][]const u8{ "--no-cache", "--jobs=1" }) |option| {
+    for ([_][]const u8{ "--no-cache", one_job_option }) |option| {
         if (!rocCrashed(res)) return res;
         const has = for (argv.items) |x| {
             if (std.mem.eql(u8, x, option)) break true;
@@ -3720,7 +3877,8 @@ pub fn headerRecord(src: []const u8) ?[2]usize {
             p += 1;
         } else break;
     }
-    for ([_][]const u8{ "app", "package" }) |k| {
+    // `packages`: a platform (stage.zig `platformPackages`).
+    for ([_][]const u8{ "app", "package", "packages" }) |k| {
         if (std.mem.startsWith(u8, src[p..], k) and p + k.len < src.len and !isIdent(src[p + k.len])) break;
     } else return null;
     const b = std.mem.indexOfScalarPos(u8, src, p, '{') orelse return null;
@@ -5275,6 +5433,7 @@ test "dedupe: equal reports once, the summary recounted at its width" {
 }
 
 test {
+    _ = reachm;
     _ = lex;
     _ = app_pathm;
     _ = plugin_pathm;
@@ -5299,6 +5458,7 @@ test {
     _ = @import("dev.zig");
     _ = @import("macapp.zig");
     _ = @import("flavor.zig");
+    _ = @import("held.zig");
     _ = @import("stage.zig");
     _ = @import("static.zig");
     _ = @import("statichtml.zig");

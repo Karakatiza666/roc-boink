@@ -1,0 +1,206 @@
+// tests/live/field under `boink dev` in headless Chromium: the running game takes a changed map.
+//   node tests/live/field.mjs BOINK ROC [PORT]     PW names Playwright (tests/live/run.sh)
+// GPU=hw takes the graphics card, for the times.
+//
+// The map has 512 m on each side. The page has as text the percent of the pace in the map, in the grid and in the mesh at
+// three points, and the picture of the ground is read from the GPU.
+//
+// | Change of Field.rocl | Expected |
+// | --- | --- |
+// | a point of the wood | no build. The picture, the grid and the mesh have the new outline, and the walker goes on |
+// | the whole wood goes away and comes back | the meadow shows, and then the same picture as before |
+// | an outline that crosses itself | no build. The last good map stays, and a report on the page names the line |
+// | the outline is right again | no build, and the report goes |
+// | many changes, one after the other | the last one shows, the same picture as after a new load of the page |
+// | the pointer over the wood, two clicks | `Survey` says the pace and the layer, and draws |
+//
+// The times from the save to the picture, and the longest time between two frames, go to stdout.
+import { spawn } from 'node:child_process';
+import { cpSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { loadavg } from 'node:os';
+import path from 'node:path';
+import { present } from '../e2e/gpu_present.mjs';
+
+const root = path.resolve(import.meta.dirname, '../..');
+const [boink, roc] = process.argv.slice(2, 4).map((p) => path.resolve(p));
+const port = process.argv[4] ?? '8958';
+const { browserEnv } = await import(path.join(root, 'scripts/browser-env.mjs'));
+const { chromium } = await import(process.env.PW);
+// As deep as tests/live/field, because the headers have relative paths.
+const app = path.join(root, '.tmp/live/field');
+rmSync(app, { recursive: true, force: true });
+cpSync(path.join(root, 'tests/live/field'), app, { recursive: true, filter: (p) => !p.includes('.boink') });
+const map = path.join(app, 'Field.rocl');
+const first = readFileSync(map, 'utf8');
+const WOOD = '[(236, 236), (276, 236), (276, 276), (236, 276)]';
+const save = (outline) => {
+  writeFileSync(map, first.replace(WOOD, outline));
+  return Date.now();
+};
+
+let fails = 0;
+const check = (ok, what) => {
+  console.log(`${ok ? 'PASS' : 'FAIL'} ${what}`);
+  if (!ok) fails++;
+  return ok;
+};
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (probe, ms) => {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(5)) if (await probe().catch(() => false)) return true;
+  return false;
+};
+
+// A frame waits for the GPU, as with a real display. Without this, the software GPU gets more and more frames behind,
+// and a read of the picture never ends.
+function paced() {
+  const [submit, request] = [GPUQueue.prototype.submit, window.requestAnimationFrame.bind(window)];
+  let queue = null;
+  GPUQueue.prototype.submit = function (...a) {
+    queue = this;
+    return submit.apply(this, a);
+  };
+  // One pixel in the middle of each picture: `turns` has the time of each change between wood and meadow.
+  let reads = false;
+  window.turns = [];
+  const look = async () => {
+    const at = document.querySelector('canvas')?.boinkContext;
+    if (reads || !at?.t) return;
+    reads = true;
+    const { device } = at.c;
+    const b = device.createBuffer({ size: 256, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    const e = device.createCommandEncoder();
+    e.copyTextureToBuffer({ texture: at.t, origin: [at.t.width >> 1, at.t.height >> 1] }, { buffer: b, bytesPerRow: 256 }, [1, 1]);
+    device.queue.submit([e.finish()]);
+    await b.mapAsync(GPUMapMode.READ);
+    const p = new Uint8Array(b.getMappedRange());
+    const dark = p[0] + p[1] + p[2] > 60 && p[0] + p[1] + p[2] < 300;
+    b.destroy();
+    if (window.turns.at(-1)?.dark !== dark) window.turns.push({ dark, at: Date.now() });
+    reads = false;
+  };
+  const frame = (f) => (t) => {
+    f(t);
+    look();
+  };
+  window.requestAnimationFrame = (f) => void (queue ? queue.onSubmittedWorkDone() : Promise.resolve()).then(() => request(frame(f)));
+}
+
+let log = '';
+const dev = spawn(boink, ['dev', `--roc=${roc}`, `--port=${port}`, '--max-seconds=900', path.join(app, 'app.roc')], { cwd: root });
+for (const out of [dev.stdout, dev.stderr]) out.on('data', (d) => (log += d));
+const builds = () => [...log.matchAll(/build (\d+) (ok|failed) in (\d+) ms/g)].length;
+const card = process.env.GPU === 'hw' ? ['--use-angle=vulkan', '--enable-features=Vulkan', '--ignore-gpu-blocklist'] : [];
+const browser = await chromium.launch({ args: ['--enable-unsafe-webgpu', ...card], env: browserEnv() });
+try {
+  if (!(await until(async () => builds() === 1, 600000))) throw new Error('no build');
+  const page = await browser.newPage({ viewport: { width: 700, height: 500 } });
+  page.on('console', (m) => (log += `page: ${m.text()}\n`));
+  await page.addInitScript(present);
+  await page.addInitScript(paced);
+  await page.goto(`http://localhost:${port}/`);
+  const seen = async () => {
+    const text = (await page.evaluate(() => document.getElementById('status')?.textContent)) ?? '';
+    const [, state, fault, steps, x, middle, west, house, said] = /^(.*?) fault=(.*) steps=(\d+) x=(\S+) middle=(\S+) west=(\S+) house=(\S+) said=(.*)$/s.exec(text) ?? [];
+    return { text, state, fault, steps: Number(steps), x: Number(x), middle, west, house, said };
+  };
+  // The RGB of the ground in the middle.
+  const pixels = async () => (await page.evaluate(() => window.boinkPresented([[0.5, 0.5]])))[0].slice(0, 3);
+  const dark = (p) => p[0] + p[1] + p[2] > 60 && p[0] + p[1] + p[2] < 300;
+  const picture = async () => (await page.evaluate(() => window.boinkPixels())).hex;
+  // The picture when the coarse and the fine tiles are drawn.
+  const rests = async () => {
+    let last = await picture();
+    for (let same = 0; same < 4; ) {
+      await sleep(250);
+      const next = await picture();
+      same = next === last ? same + 1 : 0;
+      last = next;
+    }
+    return last;
+  };
+
+  const ready = await until(async () => (await seen()).state === 'ready' && dark(await pixels()), 120000);
+  check(ready, `the wood is in the middle: ${(await seen()).text} ${await pixels()}`);
+  const start = await seen();
+  console.log(`field: ${await page.evaluate(async () => { const { vendor, architecture, description } = (await navigator.gpu.requestAdapter()).info; return `${vendor} ${architecture} ${description}`; })}`);
+  check(start.middle === '60/60/60' && start.west === '100/100/100' && start.house.endsWith('/0'), 'the map, the grid and the mesh agree, and the house stops');
+  const old = await rests();
+  await page.evaluate(() => (window.same = true));
+  const goes = async (what) => check(builds() === 1 && (await page.evaluate(() => window.same === true)), `${what}: no build, the same page`);
+  const gaps = () =>
+    page.evaluate(() => {
+      const f = window.boinkFrames.splice(0);
+      return Math.max(0, ...f.slice(1).map((t, i) => t - f[i]));
+    });
+  const own = () => [...log.matchAll(/values with no build in (\d+) ms/g)].at(-1)?.[1];
+
+  // A point goes 24 m to the west, and the wood with it.
+  await gaps();
+  let saved = save('[(212, 236), (276, 236), (276, 276), (212, 276)]');
+  check(await until(async () => (await seen()).west === '60/60/60', 30000), 'two points of the wood go west: the map, the grid and the mesh have it');
+  console.log(`field: the speed ${Date.now() - saved} ms after the save, ${own()} ms of it in boink dev, load ${loadavg()[0].toFixed(0)}`);
+  const wide = await rests();
+  check(wide !== old, 'and the picture');
+  await goes('two points of the wood');
+  const later = await seen();
+  check(later.steps > start.steps && later.house.endsWith('/0'), `the walker goes on, and the house stays: ${later.text}`);
+
+  const times = [];
+  const AWAY = '[(136, 136), (176, 136), (176, 176), (136, 176)]';
+  for (let i = 0; i < 6; i++) {
+    const away = i % 2 === 0;
+    saved = save(away ? AWAY : WOOD);
+    const turned = async () => (await page.evaluate(() => window.turns.at(-1))).dark !== away;
+    const ok = await until(turned, 30000);
+    times.push((await page.evaluate(() => window.turns.at(-1).at)) - saved);
+    if (!ok) check(false, `the picture after change ${i}`);
+    // The triangles come last, in one long frame.
+    await until(async () => (await seen()).middle === (away ? '100/100/100' : '60/60/60'), 30000);
+    if (i === 0) await gaps();
+    await sleep(300);
+  }
+  check(times.length === 6, 'the wood goes away and comes back in the picture');
+  await goes('six moves of the wood');
+  console.log(`field: ${times.join(', ')} ms from the save to the picture, load ${loadavg()[0].toFixed(0)}, the longest time between two frames ${(await gaps()).toFixed(0)} ms`);
+  check((await rests()) === old, 'the same picture as at the start');
+
+  save('[(236, 236), (276, 276), (276, 236), (236, 276)]');
+  const report = () => page.evaluate(() => document.getElementById('boink-dev-overlay')?.textContent ?? '');
+  check(await until(async () => /Field\.rocl:9: .*crosses itself/s.test(await report()), 30000), `a wrong outline: ${await report()}`);
+  check((await seen()).middle === '60/60/60' && (await rests()) === old, 'the last good map stays');
+  save(WOOD);
+  check(await until(async () => (await report()) === '', 30000), 'the outline is right again, and the report goes');
+  await goes('a wrong and a right outline');
+
+  for (let i = 0; i < 20; i++) {
+    save(`[(${200 + i}, 230), (${270 + i}, ${240 + i}), (276, 280), (${230 - i}, 276)]`);
+    await sleep(40);
+  }
+  save('[(214, 236), (262, 240), (276, 276), (232, 270)]');
+  check(await until(async () => /^60/.test((await seen()).middle) && (await seen()).west === '100/100/100', 30000), 'after many changes the last one counts');
+  await goes('many changes');
+  const last = await rests();
+  const state = await seen();
+  await page.reload();
+  await until(async () => (await seen()).state === 'ready', 60000);
+  check((await rests()) === last, 'the same picture as after a new load');
+  const fresh = await seen();
+  check(fresh.middle === state.middle && fresh.west === state.west && fresh.house === state.house, 'and the same speeds');
+
+  await page.mouse.move(8 + 320, 8 + 180);
+  check(await until(async () => /60 % of the full speed \| areas: wood 60 % gives the speed/.test((await seen()).said), 10000), `the ground under the pointer: ${(await seen()).said}`);
+  const plain = await rests();
+  check(plain !== last, 'the triangles and the sentence are in the picture');
+  await page.mouse.click(8 + 220, 8 + 180);
+  await page.mouse.click(8 + 460, 8 + 100);
+  await page.mouse.move(8 + 320, 8 + 180);
+  check((await rests()) !== plain, 'and the way between two clicks');
+  if (process.env.SHOT) await page.evaluate(() => window.boinkPixels()).then((p) => writeFileSync(process.env.SHOT, `${p.width} ${p.height}\n${p.hex}`));
+} catch (e) {
+  check(false, `${e}`);
+} finally {
+  await browser.close();
+  dev.kill('SIGTERM');
+}
+if (fails) console.log(log);
+process.exit(fails ? 1 : 0);

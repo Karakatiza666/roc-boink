@@ -16,7 +16,7 @@ S = "start.zig"
 muts = [
     ("slot: a task's kernel binds by its place", G, "entries[i].binding = b.slot;", "entries[i].binding = @intCast(i);", "by its slot"),
     ("slot: a list's kernel binds by its place", G, "entries[k].binding = b.slot;", "entries[k].binding = @intCast(k);", "by its slot"),
-    ("R13: one submission", G, "if (!plan.timed and ticket == 0 and plan.last_read != null and plan.last_read.? < plan.last_work) plan.last_read else null;", "null;", "R13"),
+    ("R13: one submission", G, "if (!timed and ticket == 0 and plan.last_read != null and plan.last_read.? < plan.last_work) plan.last_read else null;", "null;", "R13"),
     ("T5: a render pass of an arrival turn is only unsupported", G, "if (r.op == 0x0101 and arrival) return failed(9, i,", "if (r.op == 0x0101 and arrival and i == 9999) return failed(9, i,", "render passes"),
     ("R12: the reads of a list that does not run keep 200", G, "for (reads.items) |*r| r.status = status;", "_ = status;", "a bad record"),
     ("R6: no usage scope check", G, "if (o.access == .read and d.entry(m).id == en.id) return", "if (o.access == .surface and d.entry(m).id == en.id) return", "a bad record"),
@@ -60,8 +60,8 @@ muts = [
     ("present: the next frame list shows what a task drew", G, "sf.picture = if (ticket == 0) .listed else .new,", "sf.picture = .listed,", "a frame list presents: once"),
     ("present: a list that failed presents", G, "        g.submitted_now = false;\n", "", "a frame list presents: not a list"),
     ("present: an outdated surface keeps its configuration", G, "return if (g.configure(sf, sf.w, sf.h)) .again else", "return if (sf.configured) .again else", "a frame list presents: a surface"),
-    ("render: no pipeline cache", G, "if (g.handles.cached(key)) |id| {\n            g.s.gpa.free(key);\n            return .{ .status = 200, .num = id };\n        }\n        var arena", "var arena", "render: depth"),
-    ("render: the depth test always passes", G, "depth.depthCompare = compareOf(z.compare);", "depth.depthCompare = c.WGPUCompareFunction_Always;", "render: depth"),
+    ("render: no pipeline cache", G, "if (g.handles.cached(key)) |id| return .{ .id = id };", "", "render: depth"),
+    ("render: the depth test always passes", G, "depth.depthCompare = Gpu.compareOf(z.compare);", "depth.depthCompare = c.WGPUCompareFunction_Always;", "render: depth"),
     ("render: Keep clears the target", G, "att.loadOp = if (b.has(Begin.keep_color)) c.WGPULoadOp_Load else c.WGPULoadOp_Clear;", "att.loadOp = c.WGPULoadOp_Clear;", "render: bind groups"),
     ("render: the dynamic offsets are dropped", G, "o.* = commands.word(x.offsets, k);", "o.* = commands.word(x.offsets, k) * 0;", "render: bind groups"),
     ("render: an indexed draw of one instance", G, "lib.wgpuRenderPassEncoderDrawIndexed(draw, x.indices, x.instances,", "lib.wgpuRenderPassEncoderDrawIndexed(draw, x.indices, 1,", "render: bind groups"),
@@ -94,6 +94,7 @@ muts = [
     ("indirect: no validation of the counts", G, "extras.flags = c.WGPUInstanceFlag_ValidationIndirectCall;", "extras.flags = c.WGPUInstanceFlag_Empty;", "indirect"),
     # Passes, shapes and textures of a game (the "pass:", "WriteTexture", "compressed", "follow!",
     # "TimeSections", "submitHeld" and "kind 145" tests of gpu_test.zig).
+    ("pass: a transient texture is an ordinary one", G, "        if (bits & 32 != 0) u |= c.WGPUTextureUsage_TransientAttachment;\n", "", "pass: a transient"),
     ("pass: no resolve", G, "att.resolveTarget = views[1];", "", "pass: a resolve"),
     ("pass: the depth is kept with the color", G, "z.depthLoadOp = if (b.has(Begin.keep_depth))", "z.depthLoadOp = if (b.has(Begin.keep_color))", "pass: a resolve"),
     ("pass: a dropped color stays", G, "if (b.has(Begin.drop_color)) c.WGPUStoreOp_Discard", "if (b.has(Begin.drop_color)) c.WGPUStoreOp_Store", "pass: a resolve"),
@@ -105,7 +106,7 @@ muts = [
     ("write: always layer 0", G, ".y = y, .z = layer };", ".y = y, .z = layer * 0 };", "WriteTexture: one level"),
     ("write: the limits of level 0 for each level", G, "const tw = f.blocks(table.TextureSpec.level(t.w, x.level)) * f.block;", "const tw = f.blocks(t.w) * f.block;", "WriteTexture: one level"),
     ("formats: a part of a block is taken", G, "if (n % f.block != 0) return failed", "if (n == 9999) return failed", "compressed formats"),
-    ("shapes: the count is not checked", G, "if (n != j.num) return g.textAnswer", "if (n == 9999) return g.textAnswer", "render: the packed vertex"),
+    ("shapes: the count is not checked", G, "if (n != j.num) return parts.append", "if (n == 9999) return parts.append", "render: the packed vertex"),
     ("shapes: Premultiplied as Add", G, "if (mode == .Alpha or mode == .Premultiplied)", "if (mode == .Alpha)", "render: Add over"),
     ("shapes: an array slot with the default view", G, "if (slot.kind == .Texture2dArray) d.dimension = c.WGPUTextureViewDimension_2DArray;", "", "render: an array slot"),
     ("sections: a mark starts none", G, ".nothing => {\n                    run_open = false;\n                    pass_open = false;", ".nothing => {\n                    pass_open = false;", "TimeSections: one U64"),
@@ -192,9 +193,26 @@ muts = [
     ("G: a device failure is an adapter step", G, "g.failWhat(.device, g.adapter_text[0..g.adapter_len]);", "g.failWhat(.adapter, g.adapter_text[0..g.adapter_len]);", "start: a software"),
     ("start: a dialog in checks", S, "return !d.check and !d.no_dialog and d.video;", "return !d.no_dialog and d.video;", "start: a dialog"),
     ("start: a dialog with BOINK_NO_DIALOG=1", S, "return !d.check and !d.no_dialog and d.video;", "return !d.check and d.video;", "start: a dialog"),
+    ("work: with the wait for the window", G, "g.s.list_work.done(monoNs() - start_ns -| g.acquire_ns);", "g.s.list_work.done(monoNs() - start_ns);", "the work of a frame list"),
+    ("times: no pass is timed", G, "const timed = plan.timed or (clock != null and plan.passes > 0);", "const timed = plan.timed;", "the report of times"),
+    ("times: a list of a task is in the report", G, "const times = if (ticket == 0) times_api.api() else null;", "const times = times_api.api();", "the report of times"),
+    ("times: the size of the first pass for all", G, "t.pass(@intCast(spans.items.len),", "t.pass(0,", "the report of times"),
     ("start: software adapters always", S, "return if (fallback) |v| std.mem.eql(u8, v, \"1\") else false;", "return if (fallback) |_| true else false;", "start: a dialog"),
     ("start: the adapter line without the needs text", S, "fmt(buf, prefix ++ needs ++ \": no adapter ({s}; {s})\\n\"", "fmt(buf, prefix ++ \": no adapter ({s}; {s})\\n\"", "start: the line"),
     ("start: a long line loses its newline", S, "        buf[n] = '\\n';\n", "", "start: the line"),
+    # The helpers that make render pipelines (pipes.zig).
+    ("pipes: the first error that is ready answers", G, "                if (!m.done.load(.acquire)) return false;\n", "                if (!m.done.load(.acquire)) continue;\n", "pipes: the first wrong"),
+    ("pipes: G waits for the pipelines", "pipes.zig", "            try p.queue.append(p.gpa, item);\n", "            work(item);\n            if (true) return;\n            try p.queue.append(p.gpa, item);\n", "pipes: the GPU thread goes on"),
+    ("pipes: equal shapes are made twice", G, "(!m.done.load(.acquire) or m.result != .id) and std.mem.eql(u8, m.key, key)", "false", "pipes: the GPU thread goes on"),
+    ("pipes: an error of a helper is an uncaptured error", G, "    sink.open();\n    defer sink.close();\n    var wgsl", "    sink = .{};\n    var wgsl", "pipes: the first wrong"),
+    ("pipes: a request is not cancelled", G, "if (a.ticket == j.ticket) {", "if (a.ticket == j.ticket and false) {", "pipes: the GPU thread goes on"),
+    # The file of the pipeline cache (pipe_file.zig).
+    ("pipe file: the checksum is not read", "pipe_file.zig", "if (std.hash.Crc32.hash(data) != sum) return null;", "", "pipe file: broken"),
+    ("pipe file: the key is not read", "pipe_file.zig", "if (std.mem.readInt(u64, bytes[magic.len..][0..8], .little) != f.key) return null;", "", "pipe file: broken"),
+    ("pipe file: read in place, so a crash comes again", "pipe_file.zig", "if (!f.move(.kept, .used)) return null;", "if (!f.move(.kept, .used)) return null;\n        _ = f.move(.used, .kept);", "pipe file: broken"),
+    ("pipe file: no limit", "pipe_file.zig", "if (data.len == 0 or data.len > most)", "if (data.len == 0)", "pipe file: broken"),
+    ("pipe file: the version of the app is not in the key", G, "g.s.opts.app_version, lib.wgpuGetVersion()", "0, lib.wgpuGetVersion()", "pipe file: the second start"),
+    ("pipe file: only written at the end", G, "v.cv.timedWait(&v.m, 1000);\n                if (v.made == before) break;", "_ = before;\n                v.cv.wait(&v.m);", "pipe file: it is written while"),
 ]
 
 

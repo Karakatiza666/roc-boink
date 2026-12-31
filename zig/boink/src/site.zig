@@ -324,6 +324,8 @@ pub const Addon = struct {
     text: []const u8,
     /// Its other files (`addon_parts`); `path` is the name without the add-on's: `mixer.wasm`.
     parts: []const File = &.{},
+    /// The path of a file of `addon_parts` that `zig build host` makes and this checkout does not have.
+    missing: ?[]const u8 = null,
 };
 
 /// The files of the platform that a site holds.
@@ -543,6 +545,11 @@ pub fn make(a: Allocator, io: Io, all: Input) !Made {
     for (in.platform.addons) |ad| try addon_files.append(a, .{ .name = ad.name, .text = try addonFile(a, ad, in.dev) });
 
     if (in.components.len > 0 and addonOf(in.platform, "js") == null) try m.fail(try std.fmt.allocPrint(a, "{s}.js", .{in.components[0].name}), "JS PLATFORM", "The web platform of this app has no js.js, which starts the component. Use a newer release of the platform.", .{});
+
+    for (in.platform.addons) |ad| if (ad.missing) |path| {
+        const repo = std.fs.path.dirname(std.fs.path.dirname(std.fs.path.dirname(std.fs.path.dirname(path) orelse "") orelse "") orelse "") orelse ".";
+        try m.fail(path, "WEB HOST", "The app needs this file, and the checkout has not built it. Run `zig build host` in {s}, then build the app again.", .{repo});
+    };
 
     // `www/`: the files copied as they are, the CSS links, the template.
     var template: ?[]const u8 = null;
@@ -1546,13 +1553,18 @@ pub fn loadPlatform(a: Allocator, io: Io, env: *const std.process.Environ.Map, a
         const file = try std.fmt.allocPrint(a, "{s}.js", .{name});
         const text = try readJs(a, io, www, file, repo) orelse continue;
         var parts: std.ArrayList(File) = .empty;
+        var missing: ?[]const u8 = null;
         for (addon_parts) |part| {
             if (!std.mem.startsWith(u8, part, name) or part[name.len] != '.') continue;
             const is_script = std.mem.endsWith(u8, part, ".js");
-            const data = (if (is_script) try readJs(a, io, www, part, repo) else Io.Dir.cwd().readFileAlloc(io, try std.fs.path.join(a, &.{ www, part }), a, .limited(16 << 20)) catch null) orelse continue;
+            const data = (if (is_script) try readJs(a, io, www, part, repo) else Io.Dir.cwd().readFileAlloc(io, try std.fs.path.join(a, &.{ www, part }), a, .limited(16 << 20)) catch null) orelse {
+                // A release has the parts that its scripts ask for.
+                if (repo and missing == null) missing = try std.fs.path.join(a, &.{ www, part });
+                continue;
+            };
             try parts.append(a, .{ .path = part[name.len + 1 ..], .data = data });
         }
-        try ads.append(a, .{ .name = name, .text = text, .parts = parts.items });
+        try ads.append(a, .{ .name = name, .text = text, .parts = parts.items, .missing = missing });
     }
     // A boink that is older than the files leaves a new add-on out of the site, and the page then fails.
     for (0..ads.items.len + 1) |k| if (newAddon(if (k == 0) runtime else ads.items[k - 1].text)) |name|

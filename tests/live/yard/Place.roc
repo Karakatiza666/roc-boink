@@ -1,3 +1,4 @@
+import Shed
 import Yard
 import assets.Look
 import cpu.Inline
@@ -146,4 +147,5 @@ show = |w, s|
 		.light(Sun({ toward: { x: 0.5, y: 0.8, z: -0.45 }, colour: { x: 2.6, y: 2.4, z: 2.1 }, casts: True }))
 		.light(Ambient({ up: { x: 0.45, y: 0.55, z: 0.7 }, down: { x: 0.2, y: 0.18, z: 0.15 } }))
 		.level(w.level)
+		.level(Shed.built)
 		.models(w.crates)

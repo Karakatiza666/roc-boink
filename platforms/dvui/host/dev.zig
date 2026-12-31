@@ -26,6 +26,9 @@
 //! - **Build errors.** Each poll reads `dev-error` next to the state file into `report` ("" when
 //!   empty or not there); `windows.devOverlay` draws it over the main window. "Model not kept"
 //!   is `notice`, shown in the same window for 5 s from the first poll.
+//! - **Assets.** A new first line `assets <seq>` of `dev-assets` next to the state file: the other
+//!   lines are paths of changed files, and a task of the app that watches them gets them. The answer
+//!   `<seq> 1`, or `<seq> 0` when no task took them, goes into `dev-assets-taken`.
 //! - **Window place.** The state file has `window main X Y W H` (`- -` for X Y where the system
 //!   gives no position: Wayland). The start reads it into `window_place`, the window host places
 //!   its main window from it and sets it again before `save`.
@@ -65,6 +68,9 @@ const NOTICE_NS = 5 * std.time.ns_per_s;
 var NOTICE_BUF: [300]u8 = undefined;
 var NOTICE_END: u64 = 0;
 var ERROR_FILE: [:0]const u8 = "";
+var ASSETS: [:0]const u8 = "";
+var ASSETS_SEQ: u32 = 0;
+var TAKEN: [:0]const u8 = "";
 /// The text of `dev-error` at the last poll (owned), and `report`'s bytes (`drawable`, owned).
 var ERROR: []u8 = &.{};
 var SHOWN: []u8 = &.{};
@@ -121,6 +127,8 @@ export fn roc_dev() callconv(.c) void {
     QUIT = std.mem.concatWithSentinel(gpa, u8, &.{ state, ".quit" }, 0) catch return;
     _ = sys.unlinkat(sys.AT.FDCWD, QUIT.ptr, 0);
     ERROR_FILE = std.mem.concatWithSentinel(gpa, u8, &.{ dir, "/dev-error" }, 0) catch return;
+    ASSETS = std.mem.concatWithSentinel(gpa, u8, &.{ dir, "/dev-assets" }, 0) catch return;
+    TAKEN = std.mem.concatWithSentinel(gpa, u8, &.{ dir, "/dev-assets-taken" }, 0) catch return;
     if (std.c.getenv("BOINK_DEV_BUILD")) |b| BUILD = std.fmt.parseInt(u32, std.mem.span(b), 10) catch null;
     if (readFile(STATE)) |text| {
         defer gpa.free(text);
@@ -308,8 +316,25 @@ fn pollImpl(swap: *const fn ([]const u8) bool) u32 {
         return 2;
     }
     const changed = pollOverlay();
+    pollAssets();
     if (pollSpecs(swap)) return 1;
     return if (changed) 3 else 0;
+}
+
+/// New paths in `dev-assets`: to the app.
+fn pollAssets() void {
+    const text = readFile(ASSETS) orelse return;
+    defer gpa.free(text);
+    const end = std.mem.indexOfScalar(u8, text, '\n') orelse return;
+    if (!std.mem.startsWith(u8, text, "assets ")) return;
+    const seq = std.fmt.parseInt(u32, text["assets ".len..end], 10) catch return;
+    if (seq == ASSETS_SEQ) return;
+    ASSETS_SEQ = seq;
+    const taken = @import("tasks.zig").assetsChanged(text[end + 1 ..]);
+    var buf: [32]u8 = undefined;
+    const answer = std.fmt.bufPrint(&buf, "{d} {d}", .{ seq, @intFromBool(taken) }) catch return;
+    if (!writeFile(TAKEN, answer)) say("cannot write {s}", .{TAKEN});
+    say("changed assets {d} {s}", .{ seq, if (taken) "taken" else "not taken" });
 }
 
 /// New markup in `dev-specs`: swapped in (true).

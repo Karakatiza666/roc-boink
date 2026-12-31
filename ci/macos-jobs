@@ -104,7 +104,7 @@
 #              Calculator, read by another process (scripts/macos-axprobe.swift) and by System Events; a report
 #   gpu        GPU15: the GPU kinds on the runner's Metal device (scripts/macos.sh gpu): tests/macos/gpu on the
 #              test host with libboink_gpu.dylib and wgpu-native (zig build -Dgpu macos-gpu): the groups kinds and
-#              owners, and tests/macos/frame (the frame loop, F6); a runner with no Metal device says so and passes
+#              owners, tests/macos/frame (the frame loop, F6) and tests/macos/over (controls over the surface); a runner with no Metal device says so and passes
 #   media      files, sounds, saves, text and the devices of a game (scripts/macos.sh media): the typecheck, then
 #              tests/macos/devices on the test host with libboink_media.dylib (zig build macos-media): without the
 #              library, beside the program and in a Frameworks folder; a sound on the real device is a report

@@ -2,7 +2,9 @@
 //!
 //! A slice is one byte with its kind, one byte with the version of that kind, and the body. The
 //! table `decoders` has one row for each pair that this host reads. A coder that changes gets a new
-//! version and a new row, and the old row stays, so old packs still load.
+//! version and a new row, and the old row stays, so old packs still load. When the engine cannot use what
+//! the old version gives, as after a change of the vertex, its index of the packs gets a new version
+//! too, and the old row goes.
 //!
 //! To add a kind: write its decoder in a file of its own, add a row here and samples to
 //! `samples.zig`. The tests then check it with damaged input and on wasm.

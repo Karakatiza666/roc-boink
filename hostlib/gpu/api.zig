@@ -16,8 +16,8 @@
 //! - The host answers kind 158 (`Facts`) itself, and drops the posts to ports of its own services
 //!   (from 0x80000000) that it does not have.
 // 2 added `screen` (DVUI); 3 added `frame_list` and `take_frame`; 4 added `submit_owned`; 5 added
-// `lists_waiting`.
-pub const version: u32 = 5;
+// `lists_waiting`; 6 added `list_work`.
+pub const version: u32 = 6;
 
 /// An answer (gpu.zig `Answer`); `text` and `body` belong to the service until `drop`.
 pub const Answer = extern struct {
@@ -66,4 +66,7 @@ pub const Api = extern struct {
     /// Version 5: the lists of `frame_list` that the GPU thread has not begun. A frame loop on a display link
     /// skips a refresh while some wait. Else the pictures of a slow GPU come later and later.
     lists_waiting: *const fn (s: *anyopaque) callconv(.c) u32,
+    /// Version 6 (Linux and Android): the id of the GPU thread, 0 before its first `frame_list`, and in `work_ns` how
+    /// long it worked for the last one, without the wait for the window.
+    list_work: *const fn (s: *anyopaque, work_ns: *u64) callconv(.c) i32,
 };

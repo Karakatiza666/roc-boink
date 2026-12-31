@@ -28,6 +28,7 @@ muts = [
     ("hello-state: hello sends build 0", 'const hello = try event(s.gpa, "hello", s.state);', 'const hello = try event(s.gpa, "hello", State{ .@"error" = s.state.@"error", .specs = s.state.specs, .nokeep = s.state.nokeep });'),
     ("reload-clears: a reload keeps the old error", "                s.state.nokeep = nokeep;\n                s.clearError();\n", "                s.state.nokeep = nokeep;\n"),
     ("reload-specs: a reload of the same build loses its markup", "if (s.state.build != r.build) s.clearSpecs();", "s.clearSpecs();"),
+    ("mended: a new page shows the report of a source that is good again", '"mended", struct {}{});\n                s.clearError();\n', '"mended", struct {}{});\n'),
     ("assets: the assets of plugins are not found", '".", stage_dir, try', '".", try'),
     ("live: a value with no build is not found", ", try livem.liveDir(x.a, stage_dir) })", " })"),
     ("addon-parts: the wasm files of an add-on are not found", "for (sitem.addon_parts) |part| if (eql(name, part))", "for (sitem.addon_parts) |part| if (eql(name, part) and name.len == 0)"),

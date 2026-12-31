@@ -2,6 +2,7 @@
 package dev.boink.host
 
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -15,7 +16,7 @@ import androidx.compose.ui.text.TextStyle
 val LocalBoinkPalette = compositionLocalOf { Wire.PALETTE_DEFAULT }
 val LocalBoinkDark = compositionLocalOf { false }
 
-private fun rgb(v: Int) = Color(0xff000000.toInt() or v)
+private fun rgb(v: Int, alpha: Int = 255) = Color(alpha shl 24 or v)
 
 fun boinkScheme(dark: Boolean, p: Map<String, Pair<Int, Int>>): ColorScheme {
     fun c(t: String) = rgb(p.getValue(t).let { if (dark) it.second else it.first })
@@ -30,7 +31,10 @@ fun PaletteScope(node: Node, content: @Composable () -> Unit) {
     if (own.isEmpty()) return content()
     val merged = LocalBoinkPalette.current + own
     CompositionLocalProvider(LocalBoinkPalette provides merged) {
-        MaterialTheme(colorScheme = boinkScheme(LocalBoinkDark.current, merged), content = content)
+        MaterialTheme(colorScheme = boinkScheme(LocalBoinkDark.current, merged)) {
+            // A text with no `color` has the `on-surface` of the nearest palette, as on iOS.
+            if ("on-surface" in own) CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface, content = content) else content()
+        }
     }
 }
 
@@ -38,7 +42,7 @@ fun PaletteScope(node: Node, content: @Composable () -> Unit) {
 @Composable
 fun ink(v: Props.Ink?): Color? = when (v) {
     null -> null
-    is Props.Rgb -> rgb(v.rgb)
+    is Props.Rgb -> rgb(v.rgb, v.alpha)
     is Props.Token -> when (v.name) {
         "transparent" -> Color.Transparent
         "primary" -> MaterialTheme.colorScheme.primary

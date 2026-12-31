@@ -7,6 +7,7 @@ The features of Boink beyond the first app, one section each: shared state, task
 - [Install](#install)
 - [Editors](#editors)
 - [Script blocks: what is public](#script-blocks-what-is-public)
+- [One folder for several platforms](#one-folder-for-several-platforms)
 - [Shared state](#shared-state)
 - [Tasks](#tasks)
 - [Effects: `<boink:effect>`](#effects-boinkeffect)
@@ -176,6 +177,20 @@ boink migrate --library  # for a package of components: keep every type alias pu
 ```
 
 It changes the word, moves the known names into the `<script>`, and moves each type alias that another file names into `<script public>`. Give it all the directories that share a template in one run: `boink migrate app1 app2`. A package whose users are outside these directories needs `--library`.
+
+## One folder for several platforms
+
+A folder can have a program for each platform, and each program its own pages:
+
+```text
+app.roc       imports Page     the browser
+android.roc   imports Phone    a phone
+Page.boink    <main>...
+Phone.boink   <column>...
+Game.roc      both programs import it
+```
+
+`boink build android.roc` leaves `Page.boink` out, because only `app.roc` leads to it. So a page can use elements that another platform does not have. A program leads to the modules and components that it names, and to those that they name. boink compiles a page that no program names too, and tells its mistakes. In a folder with `routes/`, each program has all pages.
 
 ## Shared state
 
@@ -2530,6 +2545,44 @@ A `column` does not scroll: what is past the end of the screen is cut off. Use `
 
 `ctx.scroll_to!` also scrolls a `<scroll>`. The selector names the `<scroll>` or an element around it. `Key(id)` brings the element with that `id` into view, and `Index(i)` the child element `i` of the `<scroll>`. In Roc code without a template, the builders are `Mobile.scroll`, `Mobile.switch` and `Mobile.slider`, and the props `Mobile.secure`, `Mobile.keyboard`, `Mobile.lines`, `Mobile.autofill`, `Mobile.step`, `Mobile.number_of` and `Mobile.on_number`. `examples/android/controls` has each of them.
 
+## Phone elements: `<overlay>`, controls over a picture
+
+The first child of an `<overlay>` fills it. Each other child lies on it at its `anchor`, and a later one is on top of an earlier one. This is the layout of a game: the picture, and its controls on the picture.
+
+```html
+<overlay width={Fill} height={Fill} padding={All(12)}>
+	<gpu-surface name="game" />
+	<row anchor={Top} fill={Rgba(28, 26, 23, 184)} radius={12} padding={All(8)} spacing={8}>
+		<text color={Hex(0xffffff)}>{score}</text>
+		<button onclick={|_, ctx| Frame.tell!(ctx, "pause")}>Pause</button>
+	</row>
+	<button anchor={BottomEnd} data-control={3}>Jump</button>
+</overlay>
+```
+
+| Part | Rule |
+|---|---|
+| Size | With no `width` or `height` the overlay is as large as its first child |
+| `anchor` | On a child: `TopStart` (default), `Top`, `TopEnd`, `Start`, `Center`, `End`, `BottomStart`, `Bottom`, `BottomEnd`. It has no meaning in another parent. A bar along an edge has `width={Fill}` also |
+| Blocks | A branch of an `{#if}` has one root, so each child that comes and goes has its own `{#if}` |
+| `padding` | On the overlay: the space between its edges and the children on the picture. The first child has no such space |
+| `fill`, `radius` | On `column`, `row`, `form` and `scroll`: the background and its round corners. `Rgba(r, g, b, a)` with an `a` under 255 lets the picture through |
+| Safe area | The children are in the safe area. In a full screen game only the `<gpu-surface>` goes on to the edges of the screen |
+| Touch | A finger on a control, on a `scroll` or on an element with `fill` stays there. A finger on another place, also on a `text` or between the children of a `column`, is on the first child. Each finger is on its own: one can hold a button while another moves in the game |
+
+The same layout on the other targets:
+
+| Target | The layer | The place | A translucent panel |
+|---|---|---|---|
+| Android, iOS | `<overlay>` | `anchor={BottomEnd}` | `fill={Rgba(0, 0, 0, 160)}` |
+| macOS | `<overlay>` | `anchor={BottomTrailing}`, or `horizontal` and `vertical` of the overlay for all | `<box fill={Rgba(0, 0, 0, 160)}>` |
+| DVUI | `Dvui.stack`, with a canvas of `width(Fill)` and `height(Fill)` first | `Dvui.anchor(BottomRight)` | `background: rgba(0, 0, 0, 0.6)` |
+| Web, Blitz | An element with `position: absolute; inset: 0; pointer-events: none` beside the canvas | CSS | CSS, with `pointer-events: auto` on each panel and control |
+
+On macOS a click obeys the rule of a touch: a `text`, an `image` or a container with no `fill`, no handler and no `data-control` lets it through.
+
+In Roc code without a template, the builders are `Mobile.overlay`, `Mobile.anchor`, `Mobile.fill` and `Mobile.radius`.
+
 ## Lists of any value: `{#each}` over `iter`
 
 `{#each SRC as PAT, i (key)}` shows `SRC.iter().with_index()`: `SRC` is any value with `iter` (a `List`, `Dict`, `Set`, a range, an `Iter` chain, the call of a function of the `<script>`), `PAT` is a name, a tuple or a record pattern, and `i : U64` is the position in the shown sequence:
@@ -3088,13 +3141,14 @@ The system can show no feedback: the user can set haptics off, and a tablet ofte
 
 ### A game on Android
 
-A game with `main.game` runs in the same APK as any other Android app. `apk.sh` takes three more variables:
+A game with `main.game` runs in the same APK as any other Android app. `apk.sh` takes four more variables:
 
 | Variable | Value | Default |
 |---|---|---|
 | `ASSETS` | The folder of the files that `Asset.open!` reads. For an app file `app.roc` with plugins this is `.boink/app/assets` after `boink build` | No files |
 | `ORIENTATION` | A value of `android:screenOrientation`, such as `sensorLandscape` | `unspecified` |
 | `FULLSCREEN` | `1` hides the bars of the system, and the game is drawn under the camera too. A swipe from the edge shows the bars for a moment | The bars show |
+| `FRAME_TIMES` | `1` writes the times of the frames to the log, also in a release APK | No report |
 
 ```sh
 boink build --target=arm64glibc --opt=speed --output=game.a app.roc
@@ -3103,7 +3157,20 @@ ASSETS=.boink/app/assets ORIENTATION=sensorLandscape FULLSCREEN=1 sh <platform>/
 
 An app that reads assets, plays sounds, keeps saves or draws text into images gets the code for this (about 200 KB on arm64). An app that calls `Asset.open!` also gets the decoders of packs, PNG and JPEG (about 230 KB). An app that calls `Audio.open!` also gets the mixer and the decoders of sounds (about 250 KB). Their licenses go to `assets/licenses/` ([The licenses of an app](#the-licenses-of-an-app)). An `<img>` needs none of them. Another app gets nothing of this.
 
-With `FULLSCREEN=1`, a `<gpu-surface>` at the edge of the safe area goes on to the edge of the screen. The other elements of the page stay in the safe area, so no button is under the camera. The space around the page has the `palette` of its root element. What the game draws at the edge of its surface can be under the camera or cut by a round corner: put important text in the page, or away from the edge.
+With `FULLSCREEN=1`, a `<gpu-surface>` at the edge of the safe area goes on to the edge of the screen. The other elements of the page stay in the safe area, so no button is under the camera. [`<overlay>`](#phone-elements-overlay-controls-over-a-picture) puts them on the picture. The space around the page has the `palette` of its root element. What the game draws at the edge of its surface can be under the camera or cut by a round corner: put important text in the page, or away from the edge.
+
+With `FRAME_TIMES=1`, `adb logcat -s BoinkTimes` shows a line every 2 seconds. It has the turns for each second and the refreshes of the display that ran no turn because the GPU thread was behind. Each part has three times in ms: the median, the 90th percentile and the longest.
+
+| Part | What it is |
+|---|---|
+| `turn` | The Roc code of a turn: the steps, the view and the command list |
+| `encode`, `write`, `submit` | The GPU thread with the command list: the commands, the copies of the data, the call of the driver |
+| `acquire` | The wait for the next image of the window. It is long when the GPU is behind |
+| `present` | The copy of the picture to the window |
+| `gpu` | The GPU, from the start of the first pass to the end of the last |
+| `0: 2048x2048 depth` | The GPU, for each render pass in the order of the list. The passes of a phone overlap, so their sum can be more than `gpu` |
+
+A device without GPU timestamps gives no times of the GPU. The report itself costs one query for each pass. An app without `FRAME_TIMES` has no report.
 
 A finger on the `<gpu-surface>` of the game is a touch in `Frame.Input.controls`, and the first finger is the pointer too. `data-control="N"` on an element of the page makes it the virtual button N. When the app goes to the background, the frame loop and the sound stop, and the saves are on the disk before the system can end the app. When the app comes back, the loop goes on with the same surface, also when the screen has another size. A phone call stops the sound until it ends.
 
@@ -3876,7 +3943,16 @@ A tool is a program with a path and a `sha256` in the options of the plugin. boi
 | Output of one call | 512 MiB |
 | Memory of all Roc plugins of an app together | 1 GiB. Split a large source into batches |
 
-In `boink dev`, a change in a source directory is a build. How to write such a plugin: [docs/RECIPES.md](RECIPES.md#a-plugin-for-assets).
+In `boink dev`, a change in a source directory runs only the plugins, and a build follows when a module of theirs changed:
+
+| Host | A changed asset | A source that the plugin refuses |
+|---|---|---|
+| Web, DVUI, Android, iOS simulator | The running app gets the new files (`Asset.changed!`). A native app with no task that waits for them starts again | The app shows the report and goes on with the old files. The next good save needs no build |
+| Blitz, macOS | A build, and the app starts again | The build fails, and the app goes on |
+
+On a phone and in the simulator, `boink dev` sends the files of `assets/` before the first start, and after that only the files that changed, also in the next session. The report on the screen names a file of the asset packs that is not there, and the terminal names each other missing file. An APK gets the files with `ASSETS` of `apk.sh`, and an iOS app with `--assets` of `ios.sh link`.
+
+How to write such a plugin: [docs/RECIPES.md](RECIPES.md#a-plugin-for-assets).
 
 ### The markdown plugin
 

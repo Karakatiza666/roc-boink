@@ -8,16 +8,17 @@ A phone template uses the elements of the phone target. Anything else, such as `
 
 | Element | What it is | Attributes of its own |
 |---|---|---|
-| `<column>` | Children one below the other | `spacing`, `padding`, `align`, `palette` |
-| `<row>` | Children side by side | `spacing`, `padding`, `align`, `palette` |
+| `<column>` | Children one below the other | `spacing`, `padding`, `align`, `palette`, `fill`, `radius` |
+| `<row>` | Children side by side | as `<column>` |
 | `<scroll>` | A column that scrolls | as `<column>` |
 | `<list>` | A list of many rows of one kind. Each child is one row | `spacing`, `padding`, `palette` |
-| `<form>` | A column that submits | `spacing`, `padding`, `align`, `palette` |
+| `<form>` | A column that submits | as `<column>` |
+| `<overlay>` | Its first child fills it, and the others lie on it, each at its `anchor` | `padding`, `palette` |
 | `<text>` | Text | `text-style`, `color` |
 | `<image>` | An image | `asset`, `src`, `placeholder`, `ios-symbol` (iOS) |
 | `<dialog>` | A system alert while it is mounted | `title` |
 
-The controls are in [Controls](/docs/mobile/controls) and [Busy and progress](/docs/mobile/progress). Every element also takes `id`, `width`, `height`, `aria-label` and [`pose`](/docs/mobile/animation#a-pose).
+The controls are in [Controls](/docs/mobile/controls) and [Busy and progress](/docs/mobile/progress). Every element also takes `anchor`, `id`, `width`, `height`, `aria-label` and [`pose`](/docs/mobile/animation#a-pose).
 
 A `<column>` does not scroll, so the part past the end of the screen is cut off.
 
@@ -41,6 +42,20 @@ init! = |_args, _ctx| { liked: Bool.False }
 </scroll>
 ```
 
+## Controls over a picture
+
+In an `<overlay>`, each child after the first lies on the first one, at its `anchor`. A finger beside the controls is on the first child, so a game gets it. An element with a `fill` keeps the fingers on it.
+
+```html
+<overlay width={Fill} height={Fill} padding={All(12)}>
+	<gpu-surface name="game" />
+	<row anchor={Top} fill={Rgba(0, 0, 0, 160)} radius={12} padding={All(8)}>
+		<text color={Hex(0xffffff)}>{score}</text>
+	</row>
+	<button anchor={BottomEnd} data-control={3}>Jump</button>
+</overlay>
+```
+
 ## Values
 
 | Attribute | Values |
@@ -51,6 +66,9 @@ init! = |_args, _ctx| { liked: Bool.False }
 | `align` | `Start`, `Center`, `End`. On a `<row>`: `Top`, `Center`, `Bottom` |
 | `text-style` | `DisplayLarge`, `HeadlineMedium`, `TitleLarge`, `BodyLarge`, `BodyMedium`, `LabelLarge`, `LabelSmall` |
 | `color` | `Primary`, `OnPrimary`, `Surface`, `OnSurface`, `Secondary`, `Error`, `Outline`, `Transparent`, `Hex(0xrrggbb)` |
+| `fill` | A `color`, or `Rgba(r, g, b, a)` with 0 to 255 for each |
+| `radius` | A whole number |
+| `anchor` | `TopStart`, `Top`, `TopEnd`, `Start`, `Center`, `End`, `BottomStart`, `Bottom`, `BottomEnd` |
 | `palette` | A record that replaces theme colors for the elements inside, such as `{ primary: Set(Same(0x006a6a)) }` |
 
 To follow light and dark mode, use [`<boink:media>`](/docs/boink/boink-media) with `feature="prefers-color-scheme"`.

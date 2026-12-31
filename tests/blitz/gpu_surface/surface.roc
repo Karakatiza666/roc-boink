@@ -22,8 +22,8 @@ import pf.Window
 # draws every frame (the frame time); `plain` a box of the same size in the canvas's place,
 # no canvas (the frame time without it); `dyn` the
 # canvas's `data-gpu` comes from the model (an attribute op, not the template's); `big` an
-# 800x400 window.
-Model : { two : Bool, grows : Bool, grown : Bool, drops : Bool, canvas : Bool, spins : Bool, plain : Bool, dyn : Bool, big : Bool }
+# 800x400 window; `hud` a panel over the canvas and a box in its corner.
+Model : { two : Bool, grows : Bool, grown : Bool, drops : Bool, canvas : Bool, spins : Bool, plain : Bool, dyn : Bool, big : Bool, hud : Bool }
 
 main = App.{ init!, view }
 
@@ -38,6 +38,7 @@ init! = |args, _ctx| {
 	plain: args.contains("plain"),
 	dyn: args.contains("dyn"),
 	big: args.contains("big"),
+	hud: args.contains("hud"),
 }
 
 step! : Io(Model) => Try({}, [Canceled])
@@ -119,6 +120,10 @@ css =
 	\\#top { background: rgb(255, 0, 0); }
 	\\#bottom { background: rgb(0, 255, 0); }
 	\\.surface { display: block; width: 100%; height: calc(100vh - 80px); }
+	\\.layer { position: absolute; top: 40px; left: 0; right: 0; bottom: 40px; pointer-events: none; }
+	\\.layer div { position: absolute; width: 60px; height: 40px; pointer-events: auto; }
+	\\#panel { top: 0; left: 0; background: rgba(0, 0, 0, 0.5); }
+	\\#corner { bottom: 8px; right: 8px; background: rgb(0, 0, 0); }
 	\\#spin { position: absolute; top: 4px; left: 4px; width: 8px; height: 8px; background: rgb(0, 0, 0); animation: spin 1s linear infinite; }
 	\\@keyframes spin { from { opacity: 1 } to { opacity: 0.5 } }
 
@@ -134,6 +139,7 @@ page = |name|
 			show(|m| m.canvas and !m.plain and m.dyn, el("canvas", [attr("class", "surface"), Html.attr_of("data-gpu", |_| name)], [])),
 			show(|m| m.canvas and m.plain, el("div", [attr("class", "surface")], [])),
 			el("div", [attr("id", "bottom"), attr("class", "band")], []),
+			show(|m| m.hud, el("div", [attr("class", "layer")], [el("div", [attr("id", "panel")], []), el("div", [attr("id", "corner")], [])])),
 			show(|m| m.spins, el("div", [attr("id", "spin")], [])),
 		],
 	)

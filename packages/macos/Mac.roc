@@ -95,7 +95,8 @@ Mac :: [].{
 	## A colour. The named ones are AppKit's semantic colours, which follow
 	## light and dark mode, increased contrast and the user's accent colour.
 	## `Adaptive` is the escape hatch: a `0xRRGGBB` for light windows and one
-	## for dark ones, so a chosen colour is never wrong in either.
+	## for dark ones, so a chosen colour is never wrong in either. `Rgba` is the
+	## same in both, 0 to 255 for each part, for a panel that shows what is under it.
 	Color : [
 		Label,
 		SecondaryLabel,
@@ -125,6 +126,7 @@ Mac :: [].{
 		Gray,
 		Clear,
 		Adaptive({ light : U32, dark : U32 }),
+		Rgba(U8, U8, U8, U8),
 	]
 
 	## A control's size (NSControl.ControlSize).
@@ -242,6 +244,9 @@ Mac :: [].{
 
 	## Where an overlay places its foreground across its height.
 	OverlayVertical : [Top, Center, Bottom, Fill]
+
+	## The place of one child in an overlay, at its natural size.
+	Anchor : [TopLeading, Top, TopTrailing, Leading, Center, Trailing, BottomLeading, Bottom, BottomTrailing]
 
 	# --- Drawing (step M19: the `surface` and `overlay` elements, upstream `Ui.roc` "Drawing") ---
 
@@ -995,6 +1000,7 @@ Mac :: [].{
 			Gray => "gray"
 			Clear => "clear"
 			Adaptive({ light, dark }) => "adaptive:${Mac.hex6(light)}:${Mac.hex6(dark)}"
+			Rgba(r, g, b, a) => "rgba:${Mac.hex6(r.to_u32() * 65536 + g.to_u32() * 256 + b.to_u32())}:${a.to_str()}"
 		}
 
 	## Six lowercase hexadecimal digits; a value above 0xffffff keeps its low 24 bits.
@@ -1100,6 +1106,21 @@ Mac :: [].{
 			Center => "center"
 			Bottom => "bottom"
 			Fill => "fill"
+		}
+
+	## A child's `anchor`.
+	anchor_word : Mac.Anchor -> Str
+	anchor_word = |place|
+		match place {
+			TopLeading => "top-leading"
+			Top => "top"
+			TopTrailing => "top-trailing"
+			Leading => "leading"
+			Center => "center"
+			Trailing => "trailing"
+			BottomLeading => "bottom-leading"
+			Bottom => "bottom"
+			BottomTrailing => "bottom-trailing"
 		}
 
 	## A surface's `pacing`: `on-demand` or `display`.
@@ -1353,7 +1374,7 @@ expect {
 ## Colours: semantic words, and adaptive pairs as six hex digits each.
 expect {
 	cases : List(Mac.Color)
-	cases = [Label, SecondaryLabel, SelectedContentBackground, Red, Clear, Adaptive({ light: 0x24404b, dark: 0xF0F0F0 }), Adaptive({ light: 0, dark: 0x0a0b0c })]
+	cases = [Label, SecondaryLabel, SelectedContentBackground, Red, Clear, Adaptive({ light: 0x24404b, dark: 0xF0F0F0 }), Adaptive({ light: 0, dark: 0x0a0b0c }), Rgba(1, 2, 255, 184)]
 	actual = Str.join_with(cases.map(Mac.color_word), "\n")
 	expected =
 		\\label
@@ -1363,6 +1384,7 @@ expect {
 		\\clear
 		\\adaptive:24404b:f0f0f0
 		\\adaptive:000000:0a0b0c
+		\\rgba:0102ff:184
 	actual == expected
 }
 

@@ -30,6 +30,8 @@ init! = |_, ctx| { kit: Kit.start!(ctx, spec, kit) }
 
 `game` is the `Game.Spec` of the engine: the stores, the phases of a step and the events. The page has the canvas `<canvas data-gpu="board">`. [tests/rocco/kit](../../tests/rocco/kit) has a whole 2D game (`Dots.roc`, `app.roc`) and a 3D game with physics, models and sounds (`Cove.roc`, `cove_app.roc`).
 
+To lay a HUD over the picture, put controls on the canvas in the page: an `<overlay>` on Android, iOS and macOS, `Dvui.stack` on DVUI, and CSS on the web and Blitz ([the table](../../docs/GUIDE.md#phone-elements-overlay-controls-over-a-picture)). Their buttons send texts with `Frame.tell!`, or hold a virtual button with `data-control`.
+
 Give `loop` a name and a type, as above. A call of `Kit.loop` inside `App.{ .. }` runs in each turn and makes 7 more allocations.
 
 `Kit.loop` is the form that makes no list of the spec again. A turn of your own that names the spec, as in `Kit.turn(spec, k, i)`, `Kit.step` or `Kit.show`, makes the three lists of the `Game.Spec` (stores, phases, huds) again in each turn: 3 more allocations. So write one only for what no field of the spec does. `packages/lint` of rocconstein reports such a call of `Kit.turn` (L7).
@@ -37,6 +39,10 @@ Give `loop` a name and a type, as above. A call of `Kit.loop` inside `App.{ .. }
 A phase of the game has the cells of a streamed world (`RoccoFrame.here`) and the answers of `read_buffer` (`RoccoFrame.readbacks`), which a physics world on the GPU needs.
 
 `Kit.status` is `Loading(part)`, `Ready` or `Failed(why)`. The game stands still until it is `Ready`. A file that fails to load is in `why` with its path. `Kit.restart!` tries again. The game starts with the small levels of its textures. The large levels follow while it runs, over a few frames each, a problem with them is in `fault`, and the kit tries them again.
+
+A model whose pack is not loaded is a box, and a figure of `troops` is missing. In `boink dev`, `fault` names the model and its pack when nothing in the game asks for the pack. `Kit.unasked` gives the same to a test.
+
+A picture has 256 lamps, and `frame_bytes` of the `Stage.Config` is the room for its draws and lamps. The picture leaves out what comes after that. In `boink dev`, `fault` tells it once, with the count. `Kit.dropped` gives the count of the last picture.
 
 ## Optional parts
 
@@ -52,8 +58,13 @@ A part of `Kit` that a game can do without is a field of the spec, and the field
 | `told: \|k, text\| ..` | gets the texts that the page sends with `Frame.tell!`, for a button that starts the game | the texts are dropped |
 | `contexts: \|m, c\| ..` | turns contexts of the keys on and off from the controls of the frame, such as the pointer lock | the contexts are on as the keys declare them, or as `Kit.input` last set them |
 | `stream: { cells, zone, from, .. }` | has a world in cells (`stream` of rocconstein): the cells near the camera are loaded, and a step waits for those that the simulation needs. `from: Kit.workers(\|io\| RoccoWorker.open_cells!(io, hills, 2))` starts two workers that make the cells from the `seed`, where `hills = RoccoWorker.cells(..)` is also in `services` of the app. `from: Kit.land(Vale.land)` loads the cells from the files of a land that the plugin `assets` baked, and a load that fails is tried again. `s.trouble()` says for how long a cell fails to load | the game has no cells |
+| `stream: Kit.made_land({ width, depth, height, material, materials })` | has the ground of a map of a fixed size, from two functions of (x, z). It needs no worker and no `Zone`, and `s.terrain()` draws it `ground: Kit.painted_ground(layer)` draws it with the exact edges of `areas`, and `Show.repaint_ground` writes a part of the paint again. | the same |
 | `ground: Kit.ground(conf)` in `stream` | draws the cells as land (`terrain`), with `s.terrain()` in `show`. `s.height_at(x, z)` gives the height of the ground, `Pending` where it is not loaded, and `Empty` outside the world | `s.terrain()` stops the game with a message |
+| `water: Kit.water` in `stream` or in `Kit.made_land` | draws lakes, rivers and the sea (`Water` of `terrain`), with `s.water(bodies, now_ns)` after `s.terrain()` in `show` | `s.water(..)` stops the game with a message |
+| `shine: Stage.sky_map` in the `Stage.Config` | lights the world with a `.hdr` panorama of a pack, with `s.sky(Art.evening)` in each `show`. `Ambient` scales its light | the light of the two colours of `Ambient` |
 | `troops: Kit.troops({ figures, fallen })` | draws crowds of animated figures (`troops` of rocconstein), with `s.troops(w.men)` and `s.fallen(w.fallen)` in `show`. It needs `models: Kit.draw_models` and the pack of the figures in `packs` | `s.troops(..)` stops the game with a message |
+| `objects: Kit.objects({ of, put, make! })` | makes the GPU objects of its own draws, such as marks, a small map or particles, see below | it draws what `Show` has |
+| `passes: \|w, pen, eye, cues\| ..` | does GPU work in each frame before the picture, such as smoke. `cues` has the cues of all steps of the frame | no such work |
 | `font_files: Book.file_sheet` | has fonts from files | such a font gives `Failed` with the line to add |
 | `debug: Kit.debug(tools, ink)` | has the panel of the package `debug`: the counters of a turn, numbers of the world, knobs, the phase that allocates. `k.with_panel(Debug.toggle)` opens it, and `show` asks `s.debugs(0)` whether to draw the first group | no panel. `s.debugs` is False |
 | `live: Live.level({ .. })` | goes on after a change of its level or its code in `boink dev`, see below | the game starts again after each build |
@@ -63,6 +74,39 @@ A part of `Kit` that a game can do without is a field of the spec, and the field
 In `boink dev`, a game with `packs` loads a changed pack in place, and the game goes on (packages/devmode: a release build has no byte of this). On the web, the page loads again when the game cannot take a change in place: a change of the images of a pack (those that `words` takes are on the pages of the book), or of a skeleton or a socket. A line of `boink dev` names the pack and the reason. It also loads again when a change makes a build, such as a new or a removed name. A desktop app starts again in the same cases. After a build the game starts again, or goes on with `live`. The files of `assets/` that are not in a pack are for the app to watch (`Asset.changed!`).
 
 The parts that each turn writes (the input, the sounds, the rumble, the picture, the models and the cells) are together in one place, `Held`, which a turn does not allocate again. So they add nothing to the bytes of a turn, whether a game uses them or not. A game reads `k.pads_lost()` and `k.installed()` from them, and changes the input with `Kit.input`.
+
+### GPU objects of the game
+
+`objects` makes what only this game draws with, and says where in the world it is:
+
+```roc
+objects: Kit.objects({
+	of: |w| w.gpu,
+	put: |w, gpu| { ..w, gpu },
+	make!: |gpu| {
+		marks = gpu.marks!()?
+		map = gpu.canvas!({ width: 128, height: 128 })?
+		Ok({ marks, map })
+	},
+}),
+```
+
+`start` gives the world `Marks.no_handles` and `Canvas.no_handles`, which draw nothing. `Kit` calls `make!` in the load, and gives the objects to each new world (`Kit.play`, `Kit.reload`). So `show` draws with the handles and asks nothing. An error is in `Failed` with the name of the part. `RoccoObjects` has `marks!`, `canvas!`, `streams!`, `gizmo!`, `particles!`, `upload!` for a buffer, and `make!` for any other `Gfx.Kit`.
+
+Particles move in `passes`, once in each frame. A step tells what happened with a cue, so a frame with three steps has the smoke of all three, and a step that a rollback runs again makes no second puff:
+
+```roc
+passes: |w, pen, eye, cues| {
+	(fx1, pen1) = cues.fold((w.fx, pen), |(fx, p), news| match news {
+		Start({ id, what: Shot(at), .. }) => fx.emit(p, puff(at, id))
+		_ => (fx, p)
+	})
+	(fx2, pen2) = fx1.step(pen1, eye.frame.gap_ns.to_f32() / 1000000000)
+	({ ..w, fx: fx2 }, pen2)
+},
+```
+
+A cue that finds no room is dropped, so give `cues.room` of the `Game.Spec` the most shots of a frame.
 
 ### A game that goes on while you change it
 
@@ -77,13 +121,43 @@ The parts that each turn writes (the input, the sounds, the rumble, the picture,
 
 | Change | In the running game |
 | --- | --- |
-| a value in `Yard.rocl`, on the web | no build. The new walls are there, and each thing that did not change goes on from its state. A thing whose own place, kind, body or look changed enters again |
-| a value in `Yard.rocl`, on the desktop | a build, then the same |
-| a table (`scene.Table`) in a `.rocl` file, on the web | no build. The world has the new table, and the game makes again what it takes from it |
+| a value in `Yard.rocl` | no build. The new walls are there, and each thing that did not change goes on from its state. A thing whose own place, kind, body or look changed enters again |
+| a table (`scene.Table`) in a `.rocl` file | no build. The world has the new table, and the game makes again what it takes from it |
 | a type in `Yard.rocl`, or code | a build. The game goes on |
 | a second use of `Yard.built`, or a use of another value of `Yard` | each change of a value is a build, because this code has the old value. A line of `boink dev` says so |
 
 A game with `open!` starts again after a build, because `open!` makes its world. Without a build it goes on.
+
+A map of `areas` in a `.rocl` file goes to the running game with `tables: [Live.areas("Field.rows", |w| w.map, set)]`. `set` gets the world, the new map and the boxes in which it changed, and makes again only what lies there. A change of numbers in literals takes no compiler. A map with a fault, such as an outline that crosses itself, leaves the old one, and `Kit.fault` or the report of `boink dev` names its line.
+
+```roc
+set = |w, map, boxes| Ok({
+	..w,
+	map,
+	boxes,
+	version: w.version + 1,
+	picture: map.picture({ look: Land.look }),
+	grid: w.grid.relayer("areas", boxes, |p| map.at(p).index()).renew(),
+	wait: 12,                                                    # steps until `navmesh` is made again
+})
+
+# in `show`
+drawn = s.repaint_ground_in(w.version, w.boxes, 0, w.picture.data)   # writes once for each version
+
+# in a step, when `wait` ends
+ground = ground_of(w.map).taking(w.ground)                       # the triangles, with the houses of the old ones
+```
+
+The triangles of `navmesh` are made for the whole map, so they come last. The longest frame after a moved area, for a map of 512 m with 43 areas in a browser on a laptop:
+
+| Build | Map, picture and grid | Triangles too |
+| --- | --- | --- |
+| `boink dev` | 70 to 160 ms | 560 to 980 ms |
+| `boink dev --opt=speed` | 25 to 35 ms | 120 to 140 ms |
+
+[tests/live/field](../../tests/live/field/Walk.roc) is a whole game with it.
+
+When the areas also shape the ground (`level`, `flat`, `cut`, `raise`), `set` takes `boxes = w.map.heights().changed(map.heights())` and counts `rises` up by 1, and `show` calls `s.remake_ground(w.rises, w.risen, w.height)` in each frame. Only the tiles in the boxes are made again. A number that `show` never got makes all tiles again.
 
 Game data with no place, such as costs and lessons, is a `scene.Table`. `Live.table("Rules.rows", get, set)` names the table of the world, and `set` also makes what the game takes from it, such as flat lists of numbers. A game with a level writes `tables: [..]` in `Live.level`, and a game with no level writes `live: Live.tables({ tables, sections, rejoin })`. Each table needs `encoder_for : _` and `parser_for : _` in its tags, `Rules.built` at one place of the app outside of the `.rocl` files, and its name of the file in the code. A `.rocl` file may read `Rules.built` to check its own rows, but it must keep no number of that table. A new or a renamed row needs a build.
 
@@ -131,7 +205,7 @@ The 2D game of the tests has 456 KB of wasm (188 KB with gzip) without packs and
 
 | The game wants | It writes |
 | --- | --- |
-| its own draws or passes | `show.stage(c, \|stage, c, alpha\| ..)` |
+| a draw that `Show` does not have | `show.stage(c, \|stage, c, alpha\| ..)` |
 | another order in the frame, or code between the parts | its own `turn` from `Kit.step`, `Kit.show`, `Kit.quiet` and `Kit.idle`, for `Frame.loop`. `Kit.turn` is the example |
 | no `Kit` | `Game.step`, `Stage`, `Models` and `Speakers` with the modules below. `Cove.Bare` in the tests is the same game in this form, and a test compares the bytes of both |
 
@@ -148,9 +222,11 @@ The world, the spec of the game and the function `show` stay the same in the fir
 | `RoccoInput` | the actions of a frame |
 | `RoccoSound` | the clock of the sounds |
 | `RoccoGpu` | the device and the canvas, and the GPU objects of a `Gfx.Kit`. For a load task of a game with no `Kit`: `stage!`, `models!` and `run!` |
+| `RoccoObjects` | what `objects` of the spec makes GPU objects with |
 | `RoccoAssets` | the loads of an asset `Library` |
 | `RoccoText` | the pictures and texts of a `Book` |
 | `RoccoLand` | the loads of the cells of a land from files, which `Kit.land` uses |
+| `RoccoMade` | the tiles of `Kit.made_land` |
 | `RoccoNet` | the line of a game with several players to its relay: the field `net` and the task of `Kit.online!` |
 | `RoccoWorker` | the physics service of `phys-worker`: open one, and `close!` it when the game changes to another |
 
@@ -180,6 +256,7 @@ The `ci.sh` step `rocco` runs the checks of this package and those of `tests/roc
 | `kit` | the games on `Kit` with no host, and in a browser with packs. `SUITE=kit tests/copies/run.sh` counts the allocations |
 | `encoder` | the commands of `stage` are those of `core.Encoder` |
 | `particles` | the compute words of `gpu` in `core.Encoder` give on WebGPU the buffers of the CPU executor |
+| `parts.py` | what each optional part of `Kit` costs a game that does not have it |
 | `types` | the Boink values fit the `where` clauses of `gpu`, `input` and `phys-worker` |
 | `rocks` | 10,000 rocks in a browser |
 | `phys` | the physics service in a browser and on DVUI |

@@ -3,7 +3,7 @@
 //!
 //! | Request                              | Answer                                                     |
 //! |--------------------------------------|------------------------------------------------------------|
-//! | `GET /__boink/events`                | the event stream (SSE): `hello`, then `reload`, `fail`, `specs`, `pages`, `assets` |
+//! | `GET /__boink/events`                | the event stream (SSE): `hello`, then `reload`, `fail`, `specs`, `pages`, `assets`, `mended` |
 //! | `POST /__boink/keep`                 | the page's keep line, printed on the log; 204              |
 //! | `GET /__boink/dev.js`                | `dev-client.js` of the server directory                    |
 //! | `/`, when the base is not `/`        | 302 to the base                                            |
@@ -46,6 +46,8 @@ pub const Msg = union(enum) {
     pages,
     /// Files of `assets/` that are new, changed or removed, with no new build.
     assets: []const []const u8,
+    /// The plugins take their sources again, after a `fail` of theirs. The app is the same.
+    mended,
 };
 
 pub const Specs = struct { build: u32, seq: u32, data: []const u8 };
@@ -201,6 +203,11 @@ pub const Server = struct {
             },
             // A page that loads later reads the new files, so the state keeps nothing.
             .assets => |paths| try event(gpa, "assets", .{ .paths = paths }),
+            .mended => blk: {
+                const f = try event(gpa, "mended", struct {}{});
+                s.clearError();
+                break :blk f;
+            },
             .pages => blk: {
                 const f = try event(gpa, "pages", .{ .pages = s.state.pages + 1 });
                 s.state.pages += 1;
@@ -1329,6 +1336,10 @@ test "hello holds the current state" {
     try f.s.post(.pages);
     try f.s.post(.pages);
     try hello(&f, "event: hello\ndata: {\"build\":6,\"error\":\"\",\"specs\":null,\"nokeep\":\"\",\"pages\":2}");
+    // Assets: the report goes, and the build stays.
+    try f.s.post(.{ .fail = "again" });
+    try f.s.post(.mended);
+    try hello(&f, "event: hello\ndata: {\"build\":6,\"error\":\"\",\"specs\":null,\"nokeep\":\"\",\"pages\":2}");
 }
 
 test "events reach every page, in order" {
@@ -1349,12 +1360,14 @@ test "events reach every page, in order" {
     try f.s.post(.{ .specs = .{ .build = 1, .seq = 2, .data = &big } });
     try f.s.post(.pages);
     try f.s.post(.{ .assets = &.{ "a.pack", "deep/b \"c\".png" } });
+    try f.s.post(.mended);
     for ([_]*Events{ &a, &b }) |e| {
         try testing.expectEqualStrings("event: reload\ndata: {\"build\":1,\"nokeep\":\"\"}", try e.next());
         try testing.expectEqualStrings("event: fail\ndata: {\"text\":\"no\"}", try e.next());
         try testing.expectEqualStrings("event: specs\ndata: {\"build\":1,\"seq\":2,\"data\":\"" ++ big ++ "\"}", try e.next());
         try testing.expectEqualStrings("event: pages\ndata: {\"pages\":1}", try e.next());
         try testing.expectEqualStrings("event: assets\ndata: {\"paths\":[\"a.pack\",\"deep/b \\\"c\\\".png\"]}", try e.next());
+        try testing.expectEqualStrings("event: mended\ndata: {}", try e.next());
     }
 }
 

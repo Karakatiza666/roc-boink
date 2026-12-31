@@ -291,7 +291,7 @@ extension Host {
             view = surface
             watchSurfaceSources()
         case "ui-overlay":
-            view = Overlay()  // Drawing.swift
+            view = Overlay(host: self)  // Drawing.swift
         case "ui-gpu-surface":
             let surface = GpuSurface(frame: .zero)  // GpuSurface.swift
             surface.onReport = { [weak self] in self?.frames.sync() }
@@ -749,8 +749,11 @@ extension Host {
         case "clear": return .clear
         default:
             let parts = word.split(separator: ":").map(String.init)
+            if parts.count == 3, parts[0] == "rgba", let solid = rgb(parts[1]), let alpha = Int(parts[2]) {
+                return solid.withAlphaComponent(CGFloat(alpha) / 255)
+            }
             guard parts.count == 3, parts[0] == "adaptive", let light = rgb(parts[1]), let dark = rgb(parts[2]) else {
-                fatal("colour \(word) is not a semantic colour or adaptive:RRGGBB:RRGGBB")
+                fatal("colour \(word) is not a semantic colour, adaptive:RRGGBB:RRGGBB or rgba:RRGGBB:A")
             }
             return NSColor(name: nil) { appearance in
                 appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
@@ -1032,7 +1035,7 @@ extension Host {
             if framedViews.contains(ObjectIdentifier(surface)), let parent = owner.parent { markChildren(parent) }
         case let overlay as Overlay:
             let kids = owner.children.filter { $0.name != nil }
-            overlay.hold(kids.first.flatMap(shownView), kids.dropFirst().first.flatMap(shownView))
+            overlay.hold(kids.first.flatMap(shownView), kids.dropFirst().compactMap { kid in shownView(kid).map { ($0, kid.attrs["anchor"]) } })
         case let button as NSButton where owner.name == "ui-button" || owner.name == "ui-file-button":
             button.title = owner.textContent
             setTitleDisplay(button, owner.attrs["title-display"] ?? "visible")

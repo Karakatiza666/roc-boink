@@ -161,6 +161,10 @@ try:
     run("resize, BOINK_SHARED_GPU=0", ["two", "grows"], [("300x240", one), ("360x300 after the resize", page(0, 360, 300) + page(400, 360, 300, blank=True))], 5000, shared=False, textures=["300x160", "360x220"], says=refused)
     run("attribute op", ["dyn"], [("gradient", one)], 2000, textures=["300x160"])
     run("canvas leaves and comes back", ["drops"], [("gradient", one), ("canvas gone", page(0, 300, 240, canvas=False)), ("a new one", one)], 7000, textures=["300x160"] * 2)
+    # Over the 300x160 canvas from y 40: a panel of 60x40 with half of the picture, and a box 8 px from the corner.
+    dark = [((30, 60), (13, 16, 64)), ((58, 78), (25, 31, 64))]
+    box = [((x, y), (0, 0, 0)) for x, y in ((233, 153), (290, 190))] + [((x, y), (round(255 * x / 299), round(255 * (y - 40) / 159), 128)) for x, y in ((61, 60), (30, 82), (230, 170), (294, 170), (260, 194))]
+    run("controls over the canvas", ["hud"], [("a translucent panel and a box", dark + box)], 2000, textures=["300x160"])
     # The frame time: the same page with a small animation, so every frame is drawn.
     for name, args in (("300x240 with the canvas", ["spins"]), ("300x240 without the canvas", ["spins", "plain"]), ("800x400 with the canvas", ["spins", "big"]), ("800x400 without the canvas", ["spins", "big", "plain"])):
         text = run(f"frame time {name}", args, [], 4000)

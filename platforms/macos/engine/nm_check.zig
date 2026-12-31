@@ -38,7 +38,7 @@ const LIBSYSTEM = [_][]const u8{
     "clock_gettime",     "_tlv_bootstrap",       "pthread_create",            "pthread_detach", "pthread_mutex_lock", "pthread_mutex_unlock", "pthread_cond_wait", "pthread_cond_timedwait", "pthread_cond_signal",
     "pthread_attr_init", "pthread_attr_destroy", "pthread_attr_setstacksize", "pthread_kill",   "pthread_self",       "sysconf",              "getenv",            "open",                   "pread",
     "close",             "flock",                "mkdir",                     "fopen",          "fwrite",             "fclose",               "memset_pattern16",  "pthread_cond_broadcast", "dlopen",
-    "dlsym",
+    "dlsym",             "lseek",                "rename",
 };
 /// Defined by the library.
 const DEFINED = [_][]const u8{

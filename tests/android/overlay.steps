@@ -1,0 +1,6 @@
+# tests/android/overlay_tpl on the Android recording sink: `overlay`, `anchor`, `fill` and `radius` as words of the wire.
+start
+dump
+click button "Tap"
+click button "Show"
+dump

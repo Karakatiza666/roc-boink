@@ -12,6 +12,8 @@ struct ScreenView: View {
 
 struct NodeView: View {
     let node: NodeModel
+    /// The first child of an `overlay` that has a height: a `gpu-surface` with no height of its own takes that height.
+    var fillsHeight = false
 
     var body: some View {
         Group {
@@ -29,7 +31,8 @@ struct NodeView: View {
             case "image": if let src = node.attrs["src"] { RemoteImageView(node: node, src: src) } else { ImageView(node: node) }
             case "progress": progress
             // Nothing in the replay app.
-            case "gpu-surface": Render.host?.gpuSurface(node)
+            case "gpu-surface": Render.host?.gpuSurface(node, fillsHeight: fillsHeight)
+            case "overlay": OverlayView(node: node)
             case "list": ListView(node: node)
             // The native stack and the tabs (Stack.swift, Navigation.swift). A `bar` and a `tab` are drawn by their screen and their tabs.
             case Screens.stackTag: StackView(node: node)
@@ -37,12 +40,13 @@ struct NodeView: View {
             case Screens.tabsTag: TabsView(node: node)
             // GP4: a `dialog` is an alert over all (Dialog.swift), nothing in its place.
             case "bar", Screens.tabTag, Screens.dialogTag: EmptyView()
-            case "": Text(node.text)
+            case "": Text(node.text).allowsHitTesting(false)
             // `column`, `form` and the root.
             default: VStack(alignment: horizontal, spacing: spacing) { kids }.padding(insets).modifier(PaletteScope(node: node))
             }
         }
         .modifier(Sizes(node: node))
+        .modifier(Filled(node: node))
         .modifier(Named(node: node))
         .modifier(Marked(node: node))
         .modifier(Layers(node: node))
@@ -83,6 +87,42 @@ private struct Marked: ViewModifier {
             }
         } else {
             content
+        }
+    }
+}
+
+/// `overlay`: the first child gives the size, or fills the size that the element has. The others lie on it, each at its `anchor`. A frame takes
+/// no finger where it is empty, so a finger beside them is on the first child.
+struct OverlayView: View {
+    let node: NodeModel
+
+    var body: some View {
+        if let under = node.kids.first {
+            NodeView(node: under, fillsHeight: node.attrs["height"] != nil)
+                .frame(maxWidth: node.attrs["width"] == nil ? nil : .infinity, maxHeight: node.attrs["height"] == nil ? nil : .infinity, alignment: .topLeading)
+                .overlay {
+                    ZStack {
+                        ForEach(node.kids.dropFirst()) { kid in
+                            NodeView(node: kid).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: Self.place(kid.word("anchor")))
+                        }
+                    }
+                    .padding(node.insets)
+                }
+                .modifier(PaletteScope(node: node))
+        }
+    }
+
+    private static func place(_ anchor: String?) -> Alignment {
+        switch anchor {
+        case "top": return .top
+        case "top-end": return .topTrailing
+        case "start": return .leading
+        case "center": return .center
+        case "end": return .trailing
+        case "bottom-start": return .bottomLeading
+        case "bottom": return .bottom
+        case "bottom-end": return .bottomTrailing
+        default: return .topLeading
         }
     }
 }
@@ -134,6 +174,8 @@ struct TextView: View {
 
     var body: some View {
         Text(node.label).font(Style.font(node.word("text-style"))).foregroundStyle(Style.ink(node.prop("color"), palette, dark: scheme == .dark) ?? Style.token("on-surface", palette, dark: scheme == .dark))
+            // As on Android: a finger on a text without a filled element around it is on what is under it in an `overlay`.
+            .allowsHitTesting(false)
     }
 }
 

@@ -8,12 +8,14 @@ frames dots: 6 refreshes, 6 drawables
 > click button "show"
 > dump
 (window
-  (vstack :spacing "4"
-    (gpu-surface :id "dots" :name "dots" :width "fixed:960" :height "fixed:540")
-    (text :id "status" "ready")
-    (text :id "shown" "no ship, no shots, audio running")
-    (button "show")
-    (button "play")))
+  (overlay :width "fixed:960" :height "fixed:540" :padding "8 8 8 8"
+    (gpu-surface :id "dots" :name "dots" :width "fill" :height "fill")
+    (box :anchor "top-leading" :fill "rgba:808080:128"
+      (hstack :spacing "8"
+        (text :id "status" "ready")
+        (text :id "shown" "no ship, no shots, audio running")
+        (button "show")))
+    (button :anchor "bottom" "play")))
 > capture dots title 8
 capture dots title: drawn
 > click button "play"
@@ -29,11 +31,13 @@ frames dots: 16 refreshes, 16 drawables
 > click button "show"
 > dump
 (window
-  (vstack :spacing "4"
-    (gpu-surface :id "dots" :name "dots" :width "fixed:960" :height "fixed:540")
-    (text :id "status" "ready")
-    (text :id "shown" "right, shots, audio running")
-    (button "show")))
+  (overlay :width "fixed:960" :height "fixed:540" :padding "8 8 8 8"
+    (gpu-surface :id "dots" :name "dots" :width "fill" :height "fill")
+    (box :anchor "top-leading" :fill "rgba:808080:128"
+      (hstack :spacing "8"
+        (text :id "status" "ready")
+        (text :id "shown" "right, shots, audio running")
+        (button "show")))))
 > capture dots play 8
 capture dots play: drawn
 > mac-key 49 up

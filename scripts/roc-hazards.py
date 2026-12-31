@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-"""A code shape that crashes the pinned compiler and that `roc test` does not show.
+"""Two code shapes that `--opt=speed` of the pinned compiler gets wrong and that `roc test` does not show.
 
-A parameter of a `:=` or `::` type that its definition does not use: `--opt=speed` can crash on
-it (roc-lang/roc#14731). Add a field that uses it, such as `of : [Any, One(a)]`.
+1. A parameter of a `:=` or `::` type that its definition does not use: the build can crash on
+   it (roc-lang/roc#14731). Add a field that uses it, such as `of : [Any, One(a)]`.
+2. In a `while` loop, a name that holds `$x` or a field of it while a call makes the next `$x`: a
+   list under the name can change too, with no message. Take what you need before the call
+   (`old = $x.list.get(0)`), or go through the turns with `for`.
 
 Usage: roc-hazards.py [PATH ..] | --self-test. Without a path, the .roc files and the scripts
 of the .boink files that git lists here, but for those in SKIPPED. Exit 1 if there is a finding,
@@ -230,6 +233,101 @@ def unused_parameters(files):
             for p, param in enumerate(params) if (n, p) not in used]
 
 
+# Methods of numbers, which hold no list.
+OF_NUMBERS = re.compile(r"(plus|minus|times|div|rem|mod|bitwise|shl|shr|abs|min|max|to_[iuf]\d+)(_|$)")
+
+
+def while_bodies(toks):
+    """(first, end) of the tokens in the braces of each `while`."""
+    for i, (t, _, _) in enumerate(toks):
+        depth, start = 0, None
+        for j in range(i + 1, len(toks)) if t == "while" else ():
+            u = toks[j][0]
+            # The body opens a new line. A record in the condition does not.
+            if u == "{" and depth == 0 and start is None and j + 1 < len(toks) and toks[j + 1][1] > toks[j][1]:
+                start = j + 1
+            depth += (u in ("(", "[", "{")) - (u in CLOSERS)
+            if depth == 0 and start is not None:
+                yield start, j
+                break
+
+
+def path_at(toks, i):
+    """The variable at `i` with the fields after it, as a tuple, and the index after them. A method is no field."""
+    path, j = (toks[i][0],), i + 1
+    while j + 1 < len(toks) and toks[j][0] == "." and re.match(r"[a-z_]\w*$|\d+$", toks[j + 1][0]):
+        if j + 2 < len(toks) and toks[j + 2][0] == "(":
+            break
+        path += (toks[j + 1][0],)
+        j += 2
+    return path, j
+
+
+def kept_paths(toks, i, end):
+    """The `$x` and `$x.field` that an expression keeps: itself, or in a record, a tuple, a tag or a list."""
+    calls = []
+    for j in range(i, end):
+        t, before = toks[j][0], toks[j - 1][0]
+        if t in ("(", "[", "{"):
+            calls.append(t == "(" and (before in (")", "!") or re.match(r"[a-z_$]", before) is not None))
+        elif t in CLOSERS and calls:
+            calls.pop()
+        elif t[0] == "$" and not any(calls):
+            path, after = path_at(toks, j)
+            if (before in ("=", "(", "[", "{", ",", ":", "..")
+                    and (after == end or toks[after][0] in CLOSERS or toks[after][0] == ",")):
+                yield path
+
+
+def held_lists(toks):
+    """(line, name, line of the call) for each name of the second shape."""
+    for start, end in while_bodies(toks):
+        for i in range(start, end - 1):
+            name, line, col = toks[i]
+            if not re.match(r"[a-z]\w*$", name) or toks[i + 1][0] != "=" or toks[i - 1][1] == line:
+                continue
+            # The binding goes on in lines that are further in, or that close a bracket.
+            stop = next((j for j in range(i + 2, end) if toks[j][1] > toks[j - 1][1] and toks[j][2] <= col
+                         and toks[j][0] not in CLOSERS), end)
+            for path in kept_paths(toks, i + 2, stop):
+                change = next((j for j in range(stop, end) if toks[j][0] == path[0] and toks[j - 1][1] < toks[j][1]
+                               and toks[j + 1][0] == "=" and gives_away(toks, j + 2, end, path)), None)
+                uses = [j for j in range(stop, end) if toks[j][0] == name]
+                if change and any(j > change and is_whole(toks, j) for j in uses) and not any(is_number(toks, j) for j in uses):
+                    yield line, name, toks[change][1]
+                    break
+
+
+def gives_away(toks, i, end, path):
+    """Whether the expression at `i` calls something with the value at `path`, or with one that holds it."""
+    line = toks[i][1]
+    indent = min(col for _, l, col in toks[i - 2:i + 1] if l == toks[i - 2][1])
+    depth = 0
+    for j in range(i, end):
+        t, l, col = toks[j]
+        if l > line and col <= indent and t not in CLOSERS:
+            return False
+        if t == path[0]:
+            given, after = path_at(toks, j)
+            is_method = toks[after][0] == "." and not OF_NUMBERS.match(toks[after + 1][0])
+            if path[:len(given)] == given and (is_method or (depth > 0 and toks[j - 1][0] in ("(", ","))):
+                return True
+        depth += (t == "(") - (t == ")")
+    return False
+
+
+def is_whole(toks, i):
+    """Whether a name is read as a value, and not in a sum or a test."""
+    before, after = toks[i - 1][0], toks[i + 1][0] if i + 1 < len(toks) else ""
+    return after == "." or (before in ("(", ",", "[", "=", ":", "match", "in") and (after in CLOSERS or after in (",", "{")))
+
+
+def is_number(toks, i):
+    """Whether a name stands in a sum or beside a `<`."""
+    signs = ("+", "-", "*", "/", "%", "<", ">", "<=", ">=")
+    return toks[i - 1][0] in signs or toks[i + 1][0] in signs
+
+
 def self_test():
     types = [
         ("Phantom(a) :: { n : U64 }\n", 1),
@@ -240,7 +338,31 @@ def self_test():
         ("P(w) := [One(w -> U64), Two]\nT(a) := [Leaf, Node(T(a), a)]\n", 0),
         ("Alias(a) : { n : U64 }\n", 0),
     ]
-    wrong = [s for s, n in types if len(unused_parameters([("m.roc", lex(s))])) != n]
+    loop = "f = |n| {\n\tvar $b = new(n)\n\twhile $b.n < 3 {\n\t\t%s\n\t\t%s\n\t\t%s\n\t}\n}\n"
+    take, call, read = "old = $b.marks", "$b = $b.bump()", "show!(old)"
+    held = [
+        (loop % (take, call, read), 1),
+        (loop % ("old = $b", call, "show!(old.marks)"), 1),
+        (loop % ("old = { l: $b.marks, n }", call, "show!(old.l)"), 1),
+        (loop % ("old = [$b.marks]", call, "all = List.len(old)"), 1),
+        (loop % ("old = Some(\n\t\t\t$b.marks,\n\t\t)", call, read), 1),
+        (loop % ("old = Some($b.marks)", call, "match old {\n\t\t\tSome(l) => show!(l)\n\t\t}"), 1),
+        (loop % (take, "$b = bump($b, 1)", read), 1),
+        (loop % (take, "if n > 1 {\n\t\t\t$b = $b.bump()\n\t\t}", read), 1),
+        (loop % (take, "$b = { ..$b, marks: $b.marks.set(0, 1) ?? [] }", read), 1),
+        # Read before the call, a number, another field, a copy, and a loop that is right.
+        (loop % (take, read, call), 0),
+        (loop % ("old = $b.marks.get(0) ?? 0", call, read), 0),
+        (loop % ("old = $b.n", call, "if old + 1 == $b.n {}"), 0),
+        (loop % ("old = $b.n", call, "if old % 2 == 0 {\n\t\t\tshow!(old)\n\t\t}"), 0),
+        (loop % ("old = $b", "$b = $b.plus_wrap(1)", read), 0),
+        (loop % ("old = $b.next", "$b = { ..$b, late: $b.late.turn(1) }", read), 0),
+        (loop % ("old = $b.marks.map(|x| x)", call, read), 0),
+        ((loop % (take, call, read)).replace("while $b.n < 3", "for _ in turns"), 0),
+    ]
+    types += held
+    found = lambda s: len(unused_parameters([("m.roc", lex(s))])) + len(list(held_lists(lex(s))))
+    wrong = [s for s, n in types if found(s) != n]
     # `Game.State` of another package is not the `State` here, which uses no parameter.
     other = lex("State(s) : { n : U64 }\nKit(e) := { state : Game.State(e) }\n")
     local = lex("State(s) : { n : U64 }\nKit(e) := { state : State(e) }\n")
@@ -281,6 +403,10 @@ def main(args):
             continue
         print(f"{path}:{line}: the type {name} does not use its parameter {param}")
         count += 1
+    for path, toks in files:
+        for line, name, change in held_lists(toks):
+            print(f"{path}:{line}: `{name}` still holds a list that the call in line {change} can change")
+            count += 1
     for path, name in sorted(handles):
         print(f"{path}: HOST_HANDLES has the type {name}, which is not an unused parameter here")
         count += 1

@@ -110,8 +110,8 @@ FollowPage :: [].{
 		d = GpuDevice.open!(io)?
 		board = d.target!("board")?
 		shown = d.follow!(board, { scale: 1, format: Screen, usage: [Target, Sampled] })?
-		many = d.follow!(board, { scale: 1, format: Screen, usage: [Target], samples: 4 })?
-		deep = d.follow!(board, { scale: 1, format: Depth32, usage: [Target], samples: 4 })?
+		many = d.follow!(board, { scale: 1, format: Screen, usage: [Target, Transient], samples: 4 })?
+		deep = d.follow!(board, { scale: 1, format: Depth32, usage: [Target, Transient], samples: 4 })?
 		result = d.buffer!({ size: 16, usage: [Storage], owner: App })?
 		reader = Gpu.on(d).pipeline!(PassPage.size_reader)?
 		odd = d.follow!(board, { scale: 0.5, format: Screen, usage: [Target] })?

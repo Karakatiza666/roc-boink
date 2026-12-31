@@ -1,0 +1,15 @@
+import areas.Areas
+import Land
+
+# A field of 512 m. The camera of Walk.roc looks at (256, 256).
+field : Areas(Land)
+field = Areas.new({ side: 512, below: Land.Meadow })
+	# The road of the walker.
+	Areas.line(Land.Road, 6, [(0, 300), (200, 296), (512, 310)]).round(20).soft(0.4)
+	wood = Areas.outline(Land.Wood, [(236, 236), (276, 236), (276, 276), (236, 276)]).round(4).soft(1)   # the wood in the middle
+	Areas.outline(Land.Water, [(340, 200), (380, 204), (376, 250), (338, 246)]).round(8).soft(1)
+	for i in 0.U64..<40
+		Areas.circle(Land.Wood, 24 + 12 * i.to_f32(), 60 + (i % 5).to_f32() * 30, 5 + (i % 3).to_f32()).soft(1)
+
+built : Areas.Built(Land)
+built = field.build()

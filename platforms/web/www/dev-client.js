@@ -16,6 +16,8 @@
 //   assets {paths}                 files of `assets/` changed, with no new build: assets.js gets
 //                                  the paths (`boink:assets`). When no task of the app takes
 //                                  them, the page loads again
+//   mended {}                      a plugin takes its sources again, after a `fail` of assets: the
+//                                  report goes
 // Level 3 (D4d, docs/DEV-MODEL-KEEP.md 7.2): when the page goes (a reload after a build, or
 // a refresh), it saves the model (`keep_save`) in sessionStorage as `boink-dev-keep`. The
 // next page's runtime.js (served by devserve.zig) gives it to the host before `start`, which runs
@@ -246,4 +248,5 @@ events.addEventListener('assets', (e) => {
   console.info(`boink dev: assets changed with no build: ${paths.join(', ')}`);
   if (dispatchEvent(new CustomEvent('boink:assets', { detail: paths, cancelable: true }))) location.reload();
 });
+events.addEventListener('mended', () => show(''));
 events.addEventListener('specs', (e) => applySpecs(JSON.parse(e.data)));

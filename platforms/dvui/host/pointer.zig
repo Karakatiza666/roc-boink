@@ -295,6 +295,7 @@ pub fn begin(w: *Walker) void {
     // Escape may have ended the lock. The walk says again whether a text field has the focus.
     controls.locked = st.lock.node != NONE;
     controls.typing = false;
+    controls.surface_walked = false;
     controls.dropTimes();
     if (st.long) |*l| if (!l.fired and now - l.ns >= LONG_NS) {
         l.fired = true;

@@ -1,4 +1,4 @@
-//! What `boink dev` reads of the pack index (`packs.index`, rocconstein's `Pack`, version 2) to
+//! What `boink dev` reads of the pack index (`packs.index`, rocconstein's `Pack`, `format`) to
 //! tell whether a running game can take changed packs in place (rocco's `Kit` in `boink dev`).
 //! It cannot when the skeleton of a pack differs (`Kit` keeps the old pack), and it cannot for
 //! the images of a pack: those that `words` takes are on the pages of the book, and boink
@@ -19,7 +19,10 @@ const Pack = struct {
 /// The packs of one index, by name.
 pub const Look = std.StringArrayHashMapUnmanaged(Pack);
 
-const Error = error{BadIndex} || Allocator.Error;
+/// The version of the index that `look` reads. An index of another one gives `error.OtherFormat`.
+pub const format = 4;
+
+const Error = error{ BadIndex, OtherFormat } || Allocator.Error;
 
 const Section = struct { file: u32, at: u64, len: u64 };
 
@@ -71,7 +74,9 @@ fn openIn(io: Io, dirs: []const []const u8, a: Allocator, name: []const u8) ?Io.
 pub fn look(a: Allocator, io: Io, index: []const u8, dirs: []const []const u8) Error!Look {
     var c: Cursor = .{ .bytes = index };
     // "RPAK", the version, the length.
-    if (try c.word() != 0x4B415052 or try c.word() != 2 or try c.word() != index.len) return error.BadIndex;
+    if (try c.word() != 0x4B415052) return error.BadIndex;
+    if (try c.word() != format) return error.OtherFormat;
+    if (try c.word() != index.len) return error.BadIndex;
     var out: Look = .empty;
     var packs = try c.word();
     while (packs > 0) : (packs -= 1) {
@@ -113,7 +118,8 @@ pub fn look(a: Allocator, io: Io, index: []const u8, dirs: []const []const u8) E
             // casts, first material, first joint.
             try c.skip(3);
             const joints = try c.word();
-            try c.skip(@as(u64, try c.word()) * 3);
+            // Levels of detail: first index, count, error, count of hero skin.
+            try c.skip(@as(u64, try c.word()) * 4);
             const sockets = try c.word();
             try c.skip(@as(u64, sockets) * 8);
             for ([_]u32{ skinned, joints, sockets }) |x| layout.update(std.mem.asBytes(&x));
@@ -197,13 +203,13 @@ const Sample = struct {
         var s: Sample = .{};
         const p = std.mem.readInt(u32, "p\x00\x00\x00", .little);
         const t = std.mem.readInt(u32, "t\x00\x00\x00", .little);
-        try s.words(a, &.{ 0x4B415052, 2, 0, 1 });
+        try s.words(a, &.{ 0x4B415052, format, 0, 1 });
         // Name, ids, no needs, one file, no blocks.
         try s.words(a, &.{ 1, p, 7, 0, 1, 0, 1, t, 4, 0, 0 });
         // Sheets.
         try s.words(a, &.{ 1, 2, 2, 1, 1, 0, 0, 1, 1, 0, 0, 0, 4, 0, 4, 0, 0 });
-        // Models: one, no LOD, no socket.
-        try s.words(a, &.{ 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, joints, 0, 0 });
+        // Models: one, with one level of detail and no socket.
+        try s.words(a, &.{ 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, joints, 1, 0, 3, 0, 3, 0 });
         try s.words(a, &.{images});
         for (0..images) |_| try s.words(a, &.{ 0, 0, 0, 0, 2, 2 });
         // Sounds, no fonts, one clip with no marker, no data.
@@ -240,6 +246,9 @@ test "look and reason: images and skeletons are not swapped, sounds are" {
     var none: Look = .empty;
     try std.testing.expectEqualStrings("pack p is gone", (try reason(a, &base, &none)).?);
     try std.testing.expect(try reason(a, &none, &base) == null);
+    const newer = try a.dupe(u8, try Sample.index(a, 4, 1, 0));
+    newer[4] += 1;
+    try std.testing.expectError(error.OtherFormat, look(a, io, newer, dirs));
     // A file that is not there, a cut index.
     const whole = try Sample.index(a, 4, 1, 0);
     try std.testing.expectError(error.BadIndex, look(a, io, whole, &.{}));

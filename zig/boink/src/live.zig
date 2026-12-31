@@ -118,6 +118,20 @@ pub fn bytesOf(a: std.mem.Allocator, printed: []const u8) !?[]const u8 {
     return std.fmt.hexToBytes(out, digits) catch null;
 }
 
+/// The message of the value itself, such as that of a thing with a wrong size, from the output `said` of the
+/// program: `Yard.rocl:13: the thing ..`. Null: it is another error.
+pub fn faultOf(a: std.mem.Allocator, file: []const u8, said: []const u8) !?[]const u8 {
+    const head = "with this message:\n\n";
+    const from = (std.mem.indexOf(u8, said, head) orelse return null) + head.len;
+    const text = std.mem.trim(u8, said[from .. std.mem.indexOfPos(u8, said, from, "\n\n") orelse said.len], " \n");
+    const word = "line ";
+    const at = (std.mem.indexOf(u8, text, word) orelse return null) + word.len;
+    var end = at;
+    while (end < text.len and std.ascii.isDigit(text[end])) end += 1;
+    if (end == at) return null;
+    return try textm.print(a, "{s}:{s}: {s}\n", .{ file, text[at..end], text });
+}
+
 fn isName(c: u8) bool {
     return std.ascii.isAlphanumeric(c) or c == '_';
 }
@@ -126,6 +140,17 @@ fn nameAt(text: []const u8, at: usize) []const u8 {
     var end = at;
     while (end < text.len and isName(text[end])) end += 1;
     return text[at..end];
+}
+
+test "faultOf: the message of a value, with the line of its source" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const crash = "This item crashed\n\nin the module Thing, with this message:\n\n    the thing at (1, 2) (line 13): the sizes are above 0\n\n-- more\nline 9\n";
+    try std.testing.expectEqualStrings("Yard.rocl:13: the thing at (1, 2) (line 13): the sizes are above 0\n", (try faultOf(a, "Yard.rocl", crash)).?);
+    for ([_][]const u8{ "", "-- type mismatch\nline 13\n", "with this message:\n\n    no place\n\nline 4\n", "with this message:\n\n    a line of it\n" }) |other| {
+        try std.testing.expectEqual(null, try faultOf(a, "Yard.rocl", other));
+    }
 }
 
 test "Uses: when the value alone is enough" {

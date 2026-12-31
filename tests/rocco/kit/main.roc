@@ -19,5 +19,7 @@ package
 		rocco: "../../../packages/rocco/main.roc",
 		sound: "../../../.tmp/rocconstein/packages/sound/main.roc",
 		stage: "../../../.tmp/rocconstein/packages/stage/main.roc",
+		stream: "../../../.tmp/rocconstein/packages/stream/main.roc",
+		terrain: "../../../.tmp/rocconstein/packages/terrain/main.roc",
 		text: "../../../.tmp/rocconstein/packages/text/main.roc",
 	}

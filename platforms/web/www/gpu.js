@@ -202,7 +202,8 @@ export function gpu(files, prefix, root, module, signal, addon) {
   }
 
   const BUF = [1, 2, 4, 8, 16, 32, 64].map((b, i) => [b, ['STORAGE', 'UNIFORM', 'VERTEX', 'INDEX', 'COPY_SRC', 'COPY_DST', 'INDIRECT'][i]]);
-  const TEX = [1, 2, 4, 8, 16].map((b, i) => [b, ['TEXTURE_BINDING', 'STORAGE_BINDING', 'RENDER_ATTACHMENT', 'COPY_SRC', 'COPY_DST'][i]]);
+  // An older browser has no `TRANSIENT_ATTACHMENT`: the texture is then an ordinary target.
+  const TEX = [1, 2, 4, 8, 16, 32].map((b, i) => [b, ['TEXTURE_BINDING', 'STORAGE_BINDING', 'RENDER_ATTACHMENT', 'COPY_SRC', 'COPY_DST', 'TRANSIENT_ATTACHMENT'][i]]);
   const bits = (n, table, flags) => table.reduce((u, [b, name]) => (n & b ? u | flags[name] : u), 0);
   const pad4 = (n) => Math.ceil(n / 4) * 4;
 

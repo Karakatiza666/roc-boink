@@ -62,6 +62,8 @@ DIALOG_ITEMS = ["show", "cancel", "root", "back", "guard", "sheet"]
 SOCKET_ITEMS = ["talk", "close", "ended", "stop", "away", "tls"]
 # The items of tests/android/progress.py.
 PROGRESS_ITEMS = ["node", "idle", "list", "plays", "still"]
+# The items of tests/android/overlay.py.
+OVERLAY_ITEMS = ["places", "touch", "two"]
 # The items of tests/android/play.py.
 PLAY_ITEMS = ["first", "passes", "mix", "idle", "away", "rotation", "reduced", "scale", "list", "wrong", "cost"]
 # The items of the GPU kinds (GPU14, on gpu.apk: tests/android/gpu_tpl).
@@ -93,6 +95,8 @@ ITEMS = [
     *[("socket-" + i, "socket") for i in SOCKET_ITEMS],
     # The element `progress` (tests/android/progress.py, on progress.apk).
     *[("progress-" + i, "progress") for i in PROGRESS_ITEMS],
+    # `overlay` over a `gpu-surface` (tests/android/overlay.py, on overlay.apk).
+    *[("overlay-" + i, "overlay") for i in OVERLAY_ITEMS],
     # The loops of `play:` (tests/android/play.py, on play.apk).
     *[("play-" + i, "play") for i in PLAY_ITEMS],
     # `{@render e}`: a view built from data (examples/android/value, on value.apk).
@@ -123,6 +127,7 @@ GROUPS = {
     "dialog": ["dialog-" + i for i in DIALOG_ITEMS],
     "socket": ["socket-" + i for i in SOCKET_ITEMS],
     "progress": ["progress-" + i for i in PROGRESS_ITEMS],
+    "overlay": ["overlay-" + i for i in OVERLAY_ITEMS],
     "play": ["play-" + i for i in PLAY_ITEMS],
     "value": ["value"],
     "phone": ["phone-share", "phone-copy", "phone-haptic", "phone-state"],
@@ -419,6 +424,7 @@ class Run:
         self.dialogs = None
         self.sockets = None
         self.bars = None
+        self.hud = None
         self.loops = None
         # The titles that `delete` leaves, for `filter`.
         self.titles = None
@@ -1127,6 +1133,15 @@ class Run:
         if self.bars is None:
             self.bars = self.load("progress").Run(self.d, player)
         return self.bars.item(name)
+
+    # ------------------------------------------------------------ overlay.apk
+
+    def overlay_item(self, name):
+        """One item of tests/android/overlay.py (controls over a `gpu-surface`) on overlay.apk."""
+        player = self.the_player()
+        if self.hud is None:
+            self.hud = self.load("overlay").Run(self.d, player)
+        return self.hud.item(name)
 
     # ------------------------------------------------------------ play.apk
 
@@ -2010,6 +2025,8 @@ for _name in SOCKET_ITEMS:
     setattr(Run, "t_socket_" + _name, (lambda n: lambda self: self.socket_item(n))(_name))
 for _name in PLAY_ITEMS:
     setattr(Run, "t_play_" + _name, (lambda n: lambda self: self.play_item(n))(_name))
+for _name in OVERLAY_ITEMS:
+    setattr(Run, "t_overlay_" + _name, (lambda n: lambda self: self.overlay_item(n))(_name))
 for _name in PROGRESS_ITEMS:
     setattr(Run, "t_progress_" + _name, (lambda n: lambda self: self.progress_item(n))(_name))
 

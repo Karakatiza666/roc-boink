@@ -1,0 +1,213 @@
+import Field
+import Land
+import areas.Areas
+import debug.Survey
+import devmode.DevMode
+import game.Overhead
+import input.Actions
+import input.Bindings
+import live.Live
+import math.Camera
+import navgrid.Grid
+import navmesh.Ground
+import navmesh.Mesh
+import navmesh.Ways
+import rb.Game
+import rocco.Kit
+import rocco.RoccoFrame
+import rocco.Show
+import save.Save
+import stage.Stage
+import text.Book
+
+## A walker on the map of Field.rocl, which the game takes while it runs, for tests/live/field.mjs.
+Walk :: [].{
+	Act := [NoAct].{
+		index : Act -> U64
+		index = |_| 0
+	}
+
+	W : {
+		map : Areas.Built(Land),
+		grid : Grid,
+		ground : Ground,
+		# The bytes of the picture of the ground, the boxes in which it changed last and how often it changed.
+		picture : Areas.Layer,
+		boxes : List(Live.Part),
+		version : U64,
+		# The steps until the triangles of a new map are made. 0: they are of this map.
+		wait : U32,
+		spot : Ground.Spot,
+		at : Ground.Point,
+		east : Bool,
+		steps : U64,
+		survey : Survey,
+	}
+
+	spec : Kit.Spec(Walk.W, Walk.Act, {}, [Nothing])
+	spec = {
+		canvas: "field",
+		picture: { ..Stage.solid, clear: { r: 0.5, g: 0.7, b: 0.9, a: 1 } },
+		keys: Bindings.new([], []),
+		game,
+		start: |_| start,
+		show,
+		models: Kit.no_models,
+		words: Book.tiny,
+		view,
+		no_gpu: Kit.run_without_gpu,
+		stream: Kit.made_land({
+			width: 512,
+			depth: 512,
+			height: |_, _| 0,
+			material: |_, _| 0,
+			materials: [{ colour: 0xFF30_6050, rough: 0.9 }],
+			ground: Kit.painted_ground(start.picture),
+		}),
+		live: Live.tables({
+			tables: [Live.areas("Field.rows", |w| w.map, taken)],
+			sections: |{}| [Save.part("steps", |w| w.steps, |w, steps| Ok({ ..w, steps }))],
+			rejoin: |{}| [],
+		}),
+	}
+
+	## The state of the kit and what the parts of the game know of the map.
+	status : Kit(Walk.W, Walk.Act, {}, [Nothing]) -> Str
+	status = |k| {
+		state =
+			match k.status {
+				Loading(_) => "loading"
+				Ready => "ready"
+				Failed(why) => "failed: ${why}"
+			}
+		w = Kit.world(k)
+		point = |x, z| {
+			spot = w.ground.spot(Ground.nowhere, { x, z })
+			"${Land.pace(w.map.at({ x, z })).to_str()}/${((w.grid.pace({ x, z }, 0) * 100).round_to_i64_try() ?? 0).to_str()}/${w.ground.percent(spot, 0).to_str()}"
+		}
+		"${state} fault=${k.fault} steps=${w.steps.to_str()} x=${((w.at.x * 10).round_to_i64_try() ?? 0).to_str()} middle=${point(256, 256)} west=${point(220, 256)} house=${point(300, 256)} said=${Str.join_with(w.survey.said(), " | ")}"
+	}
+}
+
+start : Walk.W
+start = started(Field.built)
+
+started : Areas.Built(Land) -> Walk.W
+started = |map| {
+	map,
+	grid: Grid.square({ width: 256, height: 256, cell: 2, x: 0, z: 0 }).layer("areas", Land.all.map(|k| [Land.pace(k)]), |p| map.at(p).index()),
+	# A house of 8 m beside the wood.
+	ground: ground_of(map).build({ corners: [{ x: 296, z: 252 }, { x: 304, z: 252 }, { x: 304, z: 260 }, { x: 296, z: 260 }], kind: 0 }).0,
+	picture: map.picture({ look: Land.look }),
+	boxes: [],
+	version: 0,
+	wait: 0,
+	spot: Ground.nowhere,
+	at: { x: 150, z: 298 },
+	east: True,
+	steps: 0,
+	survey: Survey.new({}),
+}
+
+ground_of : Areas.Built(Land) -> Ground
+ground_of = |map| Ground.new(Mesh.new(map.outlines(0.1), { side: 20, least: 2.5 }), { radii: [0.3], paces: |k| [Land.pace(k)], houses: [[0]] })
+
+# The world on another map, made again only in `boxes`. The triangles come after the picture, because they take longer
+# than all other parts, and only once for many changes in a row.
+taken : Walk.W, Areas.Built(Land), List(Live.Part) -> Try(Walk.W, Str)
+taken = |w, map, boxes| {
+	grid = w.grid.relayer("areas", boxes, |p| map.at(p).index()).renew()
+	Ok({ ..w, map, grid, picture: map.picture({ look: Land.look }), boxes, version: w.version + 1, wait: 12 })
+}
+
+game : Game.Spec(Walk.W, Actions(Walk.Act), {}, [Nothing], RoccoFrame.Lent)
+game = {
+	step_ns: 16666667,
+	max_steps: 4,
+	events: 1,
+	cues: { room: 1, window: 0 },
+	stores: [],
+	phases: [Game.run("walk", |g, c| g.edit(|w| walked(meshed(w), c.dt)))],
+	huds: [Game.hud("steps", |w| w.steps // 6)],
+	merge: Actions.merge,
+}
+
+meshed : Walk.W -> Walk.W
+meshed = |w|
+	if (w.wait == 1) { ..w, wait: 0, ground: ground_of(w.map).taking(w.ground), spot: Ground.nowhere } else if (w.wait > 0) { ..w, wait: w.wait - 1 } else w
+
+walked : Walk.W, F32 -> Walk.W
+walked = |w, dt| {
+	spot = w.ground.spot(w.spot, w.at)
+	far = 10 * dt * w.ground.pace(spot, w.at, 0) * (if (w.east) 1 else -1)
+	next = w.ground.step(spot, w.at, { x: w.at.x + far, z: w.at.z }, 0)
+	east = if (next.at.x > 350) False else if (next.at.x < 150) True else w.east
+	{ ..w, spot: next.spot, at: next.at, east, steps: w.steps + 1 }
+}
+
+over : Overhead
+over = Overhead.new({ ..Overhead.config, far: 400, pitch: 1.4 }, { x: 256, z: 256 }, 160)
+
+survey : Survey.Source(Walk.W)
+survey = {
+	layers: |w, at| w.ground.explain(w.ground.spot(Ground.nowhere, at), at, 0),
+	pace: |w, at| w.ground.pace(w.ground.spot(Ground.nowhere, at), at, 0),
+	name: |w, at, layer, kind| if (layer == "areas") (
+		match w.map.at(at) {
+			Meadow => "meadow"
+			Road => "road"
+			Wood => "wood"
+			Water => "water"
+		}
+	) else kind.to_str(),
+	faces: |w| w.ground.triangles(0).map(|t| { points: [t.a, t.b, t.c], percent: t.percent }),
+	way: |w, from, to| Ways.path(w.ground, { from, goal: to, class: 0 }).map_ok(|p| p.points) ?? [],
+}
+
+# The view of the author: the ground under the pointer, and a way between two clicks.
+view : Walk.W, Actions(Walk.Act), Kit.Eye -> Walk.W
+view = |w, _, eye|
+	match DevMode.only(|{}| looked(w, eye)) {
+		On(next) => next
+		Off => w
+	}
+
+looked : Walk.W, Kit.Eye -> Walk.W
+looked = |w, { frame, .. }| {
+	size = { width: frame.surface.width, height: frame.surface.height, scale: frame.surface.scale }
+	p = frame.controls.pointer()
+	at = if (frame.controls.pointer_over()) (
+		match over.ground({ x: p.x * size.scale, y: p.y * size.scale }, size, |_, _| 0) {
+			Ground(on) => At({ x: on.x, z: on.z })
+			Sky => Nowhere
+		}
+	) else Nowhere
+	marked = match at {
+		At(on) if frame.controls.button_pressed(Primary) => w.survey.mark(on)
+		_ => w.survey
+	}
+	{ ..w, survey: marked.with_faces(True).look(survey, w, at, 40) }
+}
+
+show : Walk.W, Show -> Show
+show = |w, s| {
+	seen = s.eye(Deep(over.camera()))
+		.light(Sun({ toward: { x: 0.3, y: 0.9, z: -0.2 }, colour: { x: 2.4, y: 2.4, z: 2.4 }, casts: False }))
+		.light(Ambient({ up: { x: 0.5, y: 0.5, z: 0.5 }, down: { x: 0.2, y: 0.2, z: 0.2 } }))
+	written = seen.repaint_ground_in(w.version, w.boxes, 0, w.picture.data)
+	drawn = written.terrain()
+	match DevMode.only(|{}| author(drawn, w)) {
+		On(next) => next
+		Off => drawn
+	}
+}
+
+author : Show, Walk.W -> Show
+author = |s, w| {
+	size = s.size()
+	pixel = |p| match Camera.project(over.camera(), { x: p.x, y: 0, z: p.z }, { width: size.width.to_f32(), height: size.height.to_f32() }) {
+		Screen(at) => Ok({ x: at.x / size.scale, y: at.y / size.scale })
+		Behind => Err(Behind)
+	}
+	s.hud(w.survey, |pen, shown| shown.paint(pen, Book.ink(Book.tiny, "tiny"), pixel))
+}

@@ -30,6 +30,12 @@ pub const gpu_host = struct {
         return &gpu_export.boink_gpu_api;
     }
 
+    /// Before the first `start` of the table: the folder of the pipeline cache (hostlib/gpu/pipe_file.zig).
+    pub fn keepPipelines(folder: []const u8, app_version: u64) void {
+        gpu_export.options.cache_folder = folder;
+        gpu_export.options.app_version = app_version;
+    }
+
     pub fn frameList(list: []const u8, frame: u64, arrival: bool) !void {
         return dvui.backend.frameList(list, frame, arrival);
     }
