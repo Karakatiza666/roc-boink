@@ -86,6 +86,8 @@ muts = [
     ("net: the end of a line is no news", N, "|r| r.line_lost()), any: True", "|r| r.line_lost()), any: s.any"),
     ("net: a room that did not join yet sends", N, "room.is_joined() and room.has_outgoing()\n\t\t},", "room.has_outgoing()\n\t\t},"),
     ("net: the two halves of a byte swapped", N, "?? '0') * 16 + value", "?? '0') + 16 * value"),
+    ("made: the tiles keep the heights of the spec", M, "terrain.height_or(land.height)", "land.height"),
+    ("show: another ground asks no tile", H, "library, art, cells: asked, alpha: e", "library, art, cells, alpha: e"),
 ]
 work = os.path.join(".tmp", "rocco-mutants")
 killed = 0

@@ -157,6 +157,8 @@ The triangles of `navmesh` are made for the whole map, so they come last. The lo
 
 [tests/live/field](../../tests/live/field/Walk.roc) is a whole game with it.
 
+When the areas also shape the ground (`level`, `flat`, `cut`, `raise`), `set` takes `boxes = w.map.heights().changed(map.heights())` and counts `rises` up by 1, and `show` calls `s.remake_ground(w.rises, w.risen, w.height)` in each frame. Only the tiles in the boxes are made again. A number that `show` never got makes all tiles again.
+
 Game data with no place, such as costs and lessons, is a `scene.Table`. `Live.table("Rules.rows", get, set)` names the table of the world, and `set` also makes what the game takes from it, such as flat lists of numbers. A game with a level writes `tables: [..]` in `Live.level`, and a game with no level writes `live: Live.tables({ tables, sections, rejoin })`. Each table needs `encoder_for : _` and `parser_for : _` in its tags, `Rules.built` at one place of the app outside of the `.rocl` files, and its name of the file in the code. A `.rocl` file may read `Rules.built` to check its own rows, but it must keep no number of that table. A new or a renamed row needs a build.
 
 ### Several players

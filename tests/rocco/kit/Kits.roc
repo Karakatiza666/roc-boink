@@ -14,10 +14,14 @@ import rb.Game
 import rocco.Extra
 import rocco.Kit
 import rocco.RoccoFrame
+import rocco.RoccoLand
+import rocco.RoccoMade
 import rocco.RoccoSound
 import rocco.Show
 import sound.Speakers
 import stage.Stage
+import stream.Cells
+import terrain.Terrain
 import Cove
 import CovePacks
 import Dots
@@ -311,6 +315,25 @@ expect {
 	}
 	shown = |l| Show.make({ stage, models, speakers, library: l, art: k.art, cells, alpha: 0, size: { width: 640, height: 360, scale: 1 }, device: KeyboardMouse, groups: 0, extra: Extra.none }).sky({ id: 65536 }).parts().stage.finish().commands()
 	shown(library) == stage.finish().commands() and shown(loaded) == stage.sky(panorama).finish().commands() and shown(loaded) != shown(library)
+}
+
+# `remake_ground` asks the tiles of the box again, and the next turn makes them with the new heights. The same
+# number in the next frame asks none.
+expect {
+	k = Fake.ready(Dots.spec, Dots.start(64))
+	{ library, art, .. } = k
+	{ stage, models, .. } = k.parts.get()
+	speakers = Speakers.new({ voices: 4 })
+	land = { width: 32, depth: 32, height: |_, _| 2, material: |_, _| 0 }
+	conf = RoccoMade.cells(land)
+	empty = Cells.new({ ..conf, only: These(RoccoMade.keys(land, conf.radii.len())) }) ?? crash "the cells"
+	turn = |cells, extra| RoccoMade.take(land, RoccoLand.none, cells.look({ x: 9, y: 0, z: 9 }, RoccoMade.zone, 1), extra, stage.turn()).1
+	extra0 = Extra.new({ grounds: [Terrain.new({ edge: 32, slots: 0, materials: [{ colour: 0, rough: 1 }] })], crowds: [], panels: [] })
+	change = |cells, extra| Show.make({ stage: stage.turn(), models, speakers, library, art, cells, alpha: 0, size: { width: 9, height: 9, scale: 1 }, device: KeyboardMouse, groups: 0, extra }).remake_ground(1, [{ min: { x: 4, z: 4 }, max: { x: 5, z: 5 } }], |_, _| 7)
+	shown = change(turn(empty, extra0), extra0)
+	parts = shown.parts()
+	made = turn(parts.cells, parts.extra)
+	shown.height_at(9, 9) == Ok(2) and parts.cells.has_next() and Terrain.height_at(made, 32, 9, 9) == Ok(7) and !change(made, parts.extra).parts().cells.has_next()
 }
 
 # A pause stops the steps and not the picture.

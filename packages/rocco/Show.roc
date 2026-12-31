@@ -198,6 +198,22 @@ Show :: { stage : Stage, models : Models, speakers : Speakers, library : Library
 		{ stage: a2, models: b, speakers: d, library, art, cells, alpha: e, size: f, device: h, groups: i, extra: extra2 }
 	}
 
+	## Other heights for the ground of `Kit.made_land` inside of these boxes in metres, as
+	## `Heights.changed` of the package `areas` gives them. Only the tiles there are made again, four in a
+	## turn, and an old one stays until then. Call it in each `show` with the number of changes so far: the
+	## same number again does nothing.
+	remake_ground : Show, U64, List({ min : { x : F32, z : F32 }, max : { x : F32, z : F32 } }), (F32, F32 -> F32) -> Show
+	remake_ground = |{ stage: a, models: b, speakers: d, library, art, cells, alpha: e, size: f, device: h, groups: i, extra }, version, boxes, height| {
+		({ grounds, crowds, panels }, place) = extra.take()
+		match grounds.replace(0, no_ground) {
+			Ok({ list, prev }) => {
+				(ground, asked) = prev.reground(cells, version, boxes, height)
+				{ stage: a, models: b, speakers: d, library, art, cells: asked, alpha: e, size: f, device: h, groups: i, extra: place.put({ grounds: list.set(0, ground) ?? [], crowds, panels }) }
+			}
+			Err(_) => crash "Show.remake_ground: the spec has no `stream: Kit.made_land(..)`"
+		}
+	}
+
 	## The figures of a store, for a crowd of thousands: `Troops` of the package `troops`. The spec
 	## has `troops: Kit.troops(..)`.
 	troops : Show, Store(e) -> Show where [e.pose3 : e -> Store.Pose3, e.troop : e -> Troop]

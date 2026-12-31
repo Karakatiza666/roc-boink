@@ -76,19 +76,28 @@ count : F32, F32 -> U32
 count = |length, size| ((length / size).ceiling_to_u32_try() ?? 1).max(1)
 
 made : RoccoMade.Land, Cells, Extra, Stage, U32 -> (Cells, Stage)
-made = |land, cells, extra, stage, left|
+made = |land, cells, extra, stage, left| {
+	height = match extra.get().grounds.first() {
+		Ok(terrain) => terrain.height_or(land.height)
+		Err(_) => land.height
+	}
+	filled(land, height, cells, extra, stage, left)
+}
+
+filled : RoccoMade.Land, (F32, F32 -> F32), Cells, Extra, Stage, U32 -> (Cells, Stage)
+filled = |land, height, cells, extra, stage, left|
 	if left == 0 {
 		(cells, stage)
 	} else {
 		match cells.next() {
 			(asked, Want({ cell, slot, stamp })) => {
-				tile = Terrain.tile({ edge: RoccoMade.edge, height: |_, i, k| (land.height)(i.to_f32(), k.to_f32()), material: |_, i, k, _| (land.material)(i.to_f32(), k.to_f32()) })
+				tile = Terrain.tile({ edge: RoccoMade.edge, height: |_, i, k| height(i.to_f32(), k.to_f32()), material: |_, i, k, _| (land.material)(i.to_f32(), k.to_f32()) })
 				(_, bytes) = Lane.new(Terrain.scratch, tile).step(Lane.write_job([], { cell, seed: 0 }))
 				uploaded = match extra.get().grounds.first() {
 					Ok(terrain) => terrain.upload_answer(stage, slot, bytes)
 					Err(_) => stage
 				}
-				made(land, asked.deliver(stamp, bytes), extra, uploaded, left - 1)
+				filled(land, height, asked.deliver(stamp, bytes), extra, uploaded, left - 1)
 			}
 			(same, Nothing) => (same, stage)
 		}
@@ -121,6 +130,33 @@ expect {
 			height = |x, z| Terrain.height_at(full, RoccoMade.edge, x, z)
 			progress = full.progress()
 			one.progress().here == 4 and progress.here == progress.wanted and progress.here > 100 and !full.has_next() and height(210, 190) == Ok(590) and height(-5, 190) == Err(Empty)
+		}
+		Err(_) => False
+	}
+}
+
+# Another version of the ground: only the tiles at the box are made again, four in a turn, the others keep
+# their heights, and the same version again does nothing. A missed version makes all tiles again.
+expect {
+	conf = RoccoMade.cells(hill)
+	(at, stage, zone) = ({ x: 200, y: 0, z: 200 }, Stage.new(Stage.flat).turn(), RoccoMade.zone)
+	turn = |(cells, extra), n| (RoccoMade.take(hill, RoccoLand.none, cells.look(at, zone, n * 16666667), extra, stage).1, extra)
+	ground = Terrain.new({ edge: RoccoMade.edge, slots: 0, materials: [{ colour: 0, rough: 1 }] })
+	remake = |(cells, extra), version| {
+		(terrain, asked) = (extra.get().grounds.first() ?? ground).reground(cells, version, [{ min: { x: 200, z: 200 }, max: { x: 210, z: 210 } }], |_, _| version.to_f32())
+		(asked, extra.edit(|p| { ..p, grounds: [terrain] }))
+	}
+	match Cells.new({ ..conf, only: These(RoccoMade.keys(hill, conf.radii.len())) }) {
+		Ok(empty) => {
+			turns = |start, most| List.repeat({}, most).map_with_index(|_, n| n + 1).fold(start, turn)
+			height = |(cells, _), x, z| Terrain.height_at(cells, RoccoMade.edge, x, z)
+			full = turns((empty, Extra.new({ grounds: [ground], crowds: [], panels: [] })), 150)
+			asked = remake(full, 1)
+			near = turns(asked, 6)
+			far = turns(remake(near, 3), 150)
+			height(full, 205, 205) == Ok(615) and height(asked, 205, 205) == Ok(615) and asked.0.has_next()
+				and height(near, 205, 205) == Ok(1) and height(near, 180, 205) == Ok(590) and !near.0.has_next() and !remake(near, 1).0.has_next()
+				and height(far, 205, 205) == Ok(3) and height(far, 180, 205) == Ok(3)
 		}
 		Err(_) => False
 	}
