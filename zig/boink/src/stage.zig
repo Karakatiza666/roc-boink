@@ -345,7 +345,7 @@ pub const two_folders = "ONE PACKAGE IN TWO FOLDERS";
 
 /// The warning for an app that reaches one package in two folders, for example two checkouts of a
 /// library: roc then tells type mismatches between types with one name, or it crashes. Null: it
-/// reaches none so. Two releases of a package by their URLs are no mistake.
+/// reaches none so. A copy with the same text is a second folder too. Two releases of a package by their URLs are no mistake.
 pub fn twoFolders(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, app: []const u8, replaced: []const []const u8) !?[]const u8 {
     const Known = struct { package: Package, real: []const u8, modules: []const []const u8 };
     var seen: std.ArrayList(Known) = .empty;
@@ -361,7 +361,6 @@ pub fn twoFolders(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.
             if (std.mem.eql(u8, other.real, real)) break;
             if (isUrl(other.package.name) and isUrl(package.name)) continue;
             if (!isSamePackage(other.modules, modules)) continue;
-            if (try isCopyForPaths(a, io, other.real, real)) break;
             pairs += 1;
             if (pairs > max_told) break;
             for ([_]Package{ other.package, package }) |p| try text.print(a, "    {s}\n        in the header of {s}\n", .{ p.name, p.named_by });
@@ -404,49 +403,6 @@ fn isSamePackage(x: []const []const u8, y: []const []const u8) bool {
         }
     }
     return common > 0 and common * 2 > @max(x.len, y.len);
-}
-
-/// The package `y` is a copy of `x` that has only other paths in its header, to the same packages:
-/// how a repository makes a package of another one fit its own folders. The copies have one type for roc.
-fn isCopyForPaths(a: std.mem.Allocator, io: Io, x: []const u8, y: []const u8) !bool {
-    const deps = try realDeps(a, io, x);
-    if (deps.len == 0 or !areSame(deps, try realDeps(a, io, y))) return false;
-    const x_dir = std.fs.path.dirname(x) orelse return false;
-    const y_dir = std.fs.path.dirname(y) orelse return false;
-    const names = try modulesIn(a, io, x_dir);
-    if (!areSame(names, try modulesIn(a, io, y_dir))) return false;
-    for (names) |name| {
-        if (std.mem.eql(u8, name, "main.roc")) continue;
-        const x_text = Io.Dir.cwd().readFileAlloc(io, try std.fs.path.join(a, &.{ x_dir, name }), a, .limited(64 << 20)) catch return false;
-        const y_text = Io.Dir.cwd().readFileAlloc(io, try std.fs.path.join(a, &.{ y_dir, name }), a, .limited(64 << 20)) catch return false;
-        if (!std.mem.eql(u8, x_text, y_text)) return false;
-    }
-    return true;
-}
-
-fn modulesIn(a: std.mem.Allocator, io: Io, dir: []const u8) ![]const []const u8 {
-    var names: std.ArrayList([]const u8) = .empty;
-    try runner.rocFiles(a, io, dir, "", &names);
-    sortm.texts(names.items);
-    return names.items;
-}
-
-/// The packages in the header of the package `file`, with no links in their paths.
-fn realDeps(a: std.mem.Allocator, io: Io, file: []const u8) ![]const []const u8 {
-    var deps: std.ArrayList([]const u8) = .empty;
-    const src = Io.Dir.cwd().readFileAlloc(io, file, a, .limited(64 << 20)) catch return deps.items;
-    for (try packageDeps(a, src)) |dep| {
-        const path = if (isUrl(dep)) dep else try std.fs.path.join(a, &.{ std.fs.path.dirname(file) orelse ".", dep });
-        try deps.append(a, if (isUrl(dep)) dep else Io.Dir.cwd().realPathFileAlloc(io, path, a) catch path);
-    }
-    sortm.texts(deps.items);
-    return deps.items;
-}
-
-fn areSame(x: []const []const u8, y: []const []const u8) bool {
-    if (x.len != y.len) return false;
-    for (x, y) |p, q| if (!std.mem.eql(u8, p, q)) return false;
-    return true;
 }
 
 /// The header of a platform from its word `packages`, for `packageDeps`. Null: no platform.
@@ -595,8 +551,8 @@ test "twoFolders: a package in two checkouts, not through a link, and not two re
         .{ .app = "game", .link = "one", .pairs = 0 },
         .{ .app = "pf", .link = "two", .pairs = 1 },
         .{ .app = "pf", .link = "one", .pairs = 0 },
-        // A copy with other paths to the same packages, then to others: `game`, `live` and `math`.
-        .{ .app = "copy", .link = "one", .pairs = 0 },
+        // A copy with other paths to the same packages crashes roc too. Then to others: `game`, `live` and `math`.
+        .{ .app = "copy", .link = "one", .pairs = 1 },
         .{ .app = "copy", .link = "two", .pairs = 3 },
         .{ .app = "url", .link = "one", .pairs = 0 },
         .{ .app = "mix", .link = "one", .pairs = 1 },
