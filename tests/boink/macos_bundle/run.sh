@@ -410,6 +410,21 @@ build_roc '.name("Granted")'
 FAKE_PROGRAM="$sealed boink:core.Sqlite.open.mark" run
 expect 1 "the app uses Sqlite, but its grants have no Grant.sqlite" "a service without its grant"
 [ ! -e Granted.app ] || bad "a service without its grant: Granted.app was written"
+# Without grants: `Media` and a usage text give the entitlement of the device.
+build_roc '.name("Memo").microphone_usage("Records memos.")'
+FAKE_PROGRAM="boink:core.Media" run --sign="$id"
+expect 0 "boink: Memo.app" "Media without grants, hardened runtime"
+same "{'com.apple.security.device.audio-input': True}" "$(python3 -I -c 'import plistlib,sys; print(plistlib.load(open(sys.argv[1],"rb")))' "$LOG.entitlements")" "Media without grants, hardened runtime: the entitlements file"
+rm -rf Memo.app
+build_roc '.name("Memo").microphone_usage("Records memos.").sandbox([Network])'
+FAKE_PROGRAM="boink:core.Media" run
+expect 2 "has a usage text, so it needs Microphone: add it to \`sandbox\`" "Media without grants, sandbox"
+[ ! -e Memo.app ] || bad "Media without grants, sandbox: Memo.app was written"
+build_roc '.name("Memo").microphone_usage("Records memos.").sandbox([Network, Microphone])'
+FAKE_PROGRAM="boink:core.Media" run
+expect 0 "boink: Memo.app" "Media without grants, sandbox with Microphone"
+case $got in *warning*) bad "an app without grants has a warning: $got" ;; esac
+rm -rf Memo.app
 no_partial grants
 
 # A template app: the copy of its templates in .boink/ keeps the data of Build.roc.

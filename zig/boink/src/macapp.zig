@@ -120,24 +120,19 @@ fn grantEntitlements(a: std.mem.Allocator, program: []const u8) error{ Processes
     return needed.items;
 }
 
-/// The entitlements that the grants of `program` need under the hardened runtime, which blocks
-/// these devices without them. The others of the grants are for the App Sandbox only.
-fn hardenedEntitlements(a: std.mem.Allocator, program: []const u8) error{OutOfMemory}![]const Entitlement {
-    var set = grants.scan(program);
-    // Only a sandboxed app cannot have processes.
-    set.processes = false;
+/// The capture entitlements of the app. The hardened runtime and the App Sandbox block a device
+/// without its entitlement. A sealed app gets those of its grants. An app without grants that
+/// uses `Media` gets those with a usage text: the program does not say which device it opens,
+/// and macOS refuses a device without a text.
+fn captureEntitlements(a: std.mem.Allocator, settings: Bundle, program: []const u8) error{OutOfMemory}![]const Entitlement {
+    const set = grants.scan(program);
+    const uses_media = std.mem.indexOf(u8, program, site.media_mark) != null;
+    const camera = if (set.sealed) set.camera else uses_media and settings.camera_usage != null;
+    const microphone = if (set.sealed) set.microphone else uses_media and settings.microphone_usage != null;
     var needed: std.ArrayList(Entitlement) = .empty;
-    grants.entitlements(a, set, &needed) catch |e| switch (e) {
-        error.ProcessesInSandbox => unreachable,
-        error.OutOfMemory => return error.OutOfMemory,
-    };
-    var kept: usize = 0;
-    for (needed.items) |e| {
-        if (e != .Camera and e != .Microphone) continue;
-        needed.items[kept] = e;
-        kept += 1;
-    }
-    return needed.items[0..kept];
+    if (camera) try needed.append(a, .Camera);
+    if (microphone) try needed.append(a, .Microphone);
+    return needed.items;
 }
 
 const EntitlementGap = struct { missing: ?Entitlement = null, unused: std.EnumSet(Entitlement) };
@@ -155,13 +150,17 @@ fn entitlementGap(listed: []const Entitlement, needed: []const Entitlement) Enti
 }
 
 /// Fail when the grants of the app need an entitlement that `sandbox` does not list, and warn
-/// for one that no grant needs.
-fn checkEntitlements(c: Ctx, listed: []const Entitlement, program: []const u8) !void {
+/// for one that no grant needs. An app without grants is checked for its capture devices only.
+fn checkEntitlements(c: Ctx, settings: Bundle, listed: []const Entitlement, program: []const u8) !void {
     const found = grantEntitlements(c.a, program) catch |e| switch (e) {
         error.ProcessesInSandbox => return c.fail(&.{"the app has Grant.processes, which a sandboxed app cannot have: remove `sandbox` of MacBundle in Build.roc, or the grant"}),
         else => return e,
     };
-    const needed = found orelse return;
+    const needed = found orelse {
+        const gap = entitlementGap(listed, try captureEntitlements(c.a, settings, program));
+        if (gap.missing) |e| return c.fail(&.{ "the app uses Media and has a usage text, so it needs ", @tagName(e), ": add it to `sandbox` of MacBundle in Build.roc" });
+        return;
+    };
     var gap = entitlementGap(listed, needed);
     if (gap.missing) |e| return c.fail(&.{ "a grant of the app needs ", @tagName(e), ": add it to `sandbox` of MacBundle in Build.roc" });
     var unused = gap.unused.iterator();
@@ -445,12 +444,12 @@ fn bundle(c: Ctx, env: *const std.process.Environ.Map, can_run: bool, app: []con
         .settings = settings,
     }) });
     // What the signature lists: `sandbox`, else for the hardened runtime of a real identity
-    // what the grants need.
+    // the capture devices.
     var listed: []const Entitlement = &.{};
     if (settings.sandbox) |sandbox| {
-        try checkEntitlements(c, sandbox, bytes);
+        try checkEntitlements(c, settings, sandbox, bytes);
         listed = sandbox;
-    } else if (!std.mem.eql(u8, o.sign, "-")) listed = try hardenedEntitlements(c.a, bytes);
+    } else if (!std.mem.eql(u8, o.sign, "-")) listed = try captureEntitlements(c.a, settings, bytes);
     var entitlements: ?[]const u8 = null;
     if (settings.sandbox != null or listed.len > 0) {
         entitlements = try c.join(&.{ work, "entitlements.plist" });
@@ -1019,19 +1018,24 @@ test "bundle: the entitlements that the grants need against those of sandbox" {
     try t.expectEqual(0, entitlementGap(&.{.PickedFilesReadOnly}, &.{.PickedFilesReadOnly}).unused.count());
 }
 
-test "bundle: the entitlements of the hardened runtime are those of the capture grants" {
+test "bundle: the capture entitlements of a sealed app and of an app without grants" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     const t = std.testing;
-    // The other grants need none, and processes are no error outside the sandbox.
+    const both: Bundle = .{ .camera_usage = "c", .microphone_usage = "m" };
+    // Sealed: the capture grants only, with or without usage texts.
     const others = "boink:core.Grant.http.mark boink:core.Grant.files.mark boink:core.Grant.print.mark boink:core.Grant.processes.mark";
-    try t.expectEqualSlices(Entitlement, &.{}, try hardenedEntitlements(a, others));
-    try t.expectEqualSlices(Entitlement, &.{ .Camera, .Microphone }, try hardenedEntitlements(a, others ++
+    try t.expectEqualSlices(Entitlement, &.{}, try captureEntitlements(a, both, others ++ site.media_mark));
+    try t.expectEqualSlices(Entitlement, &.{ .Camera, .Microphone }, try captureEntitlements(a, .{}, others ++
         " boink:core.Grant.microphone.mark boink:core.Grant.camera.mark"));
-    try t.expectEqualSlices(Entitlement, &.{.Microphone}, try hardenedEntitlements(a, "boink:core.Grant.microphone.mark"));
-    // An app without grants.
-    try t.expectEqualSlices(Entitlement, &.{}, try hardenedEntitlements(a, site.media_mark));
+    try t.expectEqualSlices(Entitlement, &.{.Microphone}, try captureEntitlements(a, both, "boink:core.Grant.microphone.mark"));
+    // Without grants: Media and a usage text.
+    try t.expectEqualSlices(Entitlement, &.{ .Camera, .Microphone }, try captureEntitlements(a, both, site.media_mark));
+    try t.expectEqualSlices(Entitlement, &.{.Microphone}, try captureEntitlements(a, .{ .microphone_usage = "m" }, site.media_mark));
+    try t.expectEqualSlices(Entitlement, &.{.Camera}, try captureEntitlements(a, .{ .camera_usage = "c" }, site.media_mark));
+    try t.expectEqualSlices(Entitlement, &.{}, try captureEntitlements(a, .{}, site.media_mark));
+    try t.expectEqualSlices(Entitlement, &.{}, try captureEntitlements(a, both, "no marks"));
 }
 
 test "bundle: the usage texts that the grants and Media need" {

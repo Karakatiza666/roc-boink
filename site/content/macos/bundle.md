@@ -124,7 +124,7 @@ With `sandbox` in `Build.roc`, the app runs in the App Sandbox of macOS. It can 
 
 ### The grants of the app
 
-For an app with [grants](/docs/boink/grants), `boink bundle` compares `sandbox` with the grants and the services of the program. An entitlement that a grant needs and `sandbox` does not list is an error. An entitlement that no grant needs gives a warning. An app without `grants` has no check.
+For an app with [grants](/docs/boink/grants), `boink bundle` compares `sandbox` with the grants and the services of the program. An entitlement that a grant needs and `sandbox` does not list is an error. An entitlement that no grant needs gives a warning. An app without `grants` is checked for one thing only: if it uses `Media` and has a [usage text](#usage-texts), `sandbox` must list the device of that text.
 
 | Grant or call | Entitlement |
 |---|---|
@@ -166,20 +166,20 @@ The command reads the Apple credentials from the environment only, and does not 
 
 ### Entitlements of the hardened runtime
 
-The hardened runtime blocks the microphone and the camera unless the signature has their entitlement. With `--sign`, `boink bundle` adds it for each capture [grant](/docs/boink/grants) of the app:
+The hardened runtime blocks the microphone and the camera unless the signature has their entitlement. With `--sign`, `boink bundle` adds it for each capture device of the app:
 
-| Grant | Entitlement |
-|---|---|
-| `Grant.microphone` | `com.apple.security.device.audio-input` |
-| `Grant.camera` | `com.apple.security.device.camera` |
+| App with [grants](/docs/boink/grants) | App without `grants` that uses `Media` | Entitlement |
+|---|---|---|
+| `Grant.microphone` | `microphone_usage` | `com.apple.security.device.audio-input` |
+| `Grant.camera` | `camera_usage` | `com.apple.security.device.camera` |
 
 | App | Entitlements of the signature |
 |---|---|
 | With `sandbox` | Those of [`sandbox`](#app-sandbox) |
-| With a capture grant and `--sign` | Those of the table above |
-| Ad hoc, or with no capture grant | None |
+| With a capture device and `--sign` | Those of the table above |
+| Ad hoc, or with no capture device | None |
 
-An app without `grants` gets none, so add the grant to an app that captures. The other grants need none. A program that your app starts and that controls another app with Apple events needs `com.apple.security.automation.apple-events`, which `boink bundle` does not add.
+The other grants need none. A program that your app starts and that controls another app with Apple events needs `com.apple.security.automation.apple-events`, which `boink bundle` does not add.
 
 ### GitHub Actions
 
