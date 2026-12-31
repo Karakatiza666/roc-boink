@@ -124,7 +124,11 @@ fn Fake(comptime dev_on: bool, comptime host: u8) type {
         pub var STEPS: []const Step = &.{};
         pub var CALLS: [NF]u32 = @splat(0);
         pub var KEYS: [2048]TS = undefined;
-        pub var KEYBUF: [2048][12]u8 = undefined;
+        pub var KEYBUF: [2048][24]u8 = undefined;
+        /// A paged list (MC-S23, `Lift.lazy_paged_keys`): `COUNT` places, the letters at places
+        /// `OFFSET` to `OFFSET + N`; null: the places are the letters.
+        pub var COUNT: ?usize = null;
+        pub var OFFSET: usize = 0;
         pub var BIG_N: usize = 0;
         pub var LOG: [256]Kind = undefined;
         pub var NLOG: usize = 0;
@@ -190,16 +194,37 @@ fn Fake(comptime dev_on: bool, comptime host: u8) type {
 
         /// The range in the env: start, end (clamped to the length) and the pinned place.
         fn plan(env: []const u64) struct { start: usize, end: usize, pin: ?usize } {
-            if (env.len < 3) return .{ .start = 0, .end = N, .pin = null };
+            const len = COUNT orelse N;
+            if (env.len < 3) return .{ .start = 0, .end = len, .pin = null };
             const r = env[env.len - 3 ..];
-            const end: usize = @intCast(@min(r[1], N));
-            const pin: ?usize = if (r[2] > 0 and r[2] - 1 < N) @intCast(r[2] - 1) else null;
+            // A paged find (end NONE) stops at the end of the page.
+            const hi = if (COUNT != null and r[1] == NONE) OFFSET + N else r[1];
+            const end: usize = @intCast(@min(hi, len));
+            const pin: ?usize = if (r[2] > 0 and r[2] - 1 < len) @intCast(r[2] - 1) else null;
             return .{ .start = @intCast(@min(r[0], end)), .end = end, .pin = pin };
         }
 
+        /// The letter at `place`, or null at a place outside the page of a paged list.
+        fn letter(place: usize) ?u8 {
+            if (place < OFFSET or place - OFFSET >= N) return null;
+            return L[place - OFFSET];
+        }
+
         fn key(n: usize, at: usize, place: usize) void {
-            const t = std.fmt.bufPrint(&KEYBUF[n], "\x01{d} {c}", .{ place, L[place] }) catch unreachable;
+            const t = if (letter(place)) |ch|
+                std.fmt.bufPrint(&KEYBUF[n], "\x01{d} {c}", .{ place - OFFSET, ch }) catch unreachable
+            else
+                std.fmt.bufPrint(&KEYBUF[n], "\x014294967295 \x02{d}", .{place}) catch unreachable;
             KEYS[at] = .{ .s = t };
+        }
+
+        /// The plain key (no index) at `place`, in `buf`.
+        fn edge(buf: []u8, place: usize) []const u8 {
+            if (letter(place)) |ch| {
+                buf[0] = ch;
+                return buf[0..1];
+            }
+            return std.fmt.bufPrint(buf, "\x02{d}", .{place}) catch unreachable;
         }
 
         fn keysOf(out: *anyopaque, env: []const u64) void {
@@ -222,23 +247,18 @@ fn Fake(comptime dev_on: bool, comptime host: u8) type {
 
         fn headOf(out: *anyopaque, env: []const u64) void {
             const p = plan(env);
-            const a: ?u8 = if (p.start > 0) L[p.start - 1] else null;
-            const z: ?u8 = if (p.end < N) L[p.end] else null;
-            const q: ?u8 = if (p.pin) |x| L[x] else null;
-            var buf: [64]u8 = undefined;
-            var w: usize = (std.fmt.bufPrint(&buf, "{d}", .{N}) catch unreachable).len;
-            for ([3]?u8{ a, z, q }) |k| {
-                buf[w] = ' ';
-                buf[w + 1] = if (k != null) '1' else '-';
-                w += 2;
+            const len = COUNT orelse N;
+            var kb: [3][16]u8 = undefined;
+            const a: ?[]const u8 = if (p.start > 0) edge(&kb[0], p.start - 1) else null;
+            const z: ?[]const u8 = if (p.end < len) edge(&kb[1], p.end) else null;
+            const q: ?[]const u8 = if (p.pin) |x| edge(&kb[2], x) else null;
+            var buf: [96]u8 = undefined;
+            var w: usize = (std.fmt.bufPrint(&buf, "{d}", .{len}) catch unreachable).len;
+            for ([3]?[]const u8{ a, z, q }) |k| {
+                w += ((if (k) |x| std.fmt.bufPrint(buf[w..], " {d}", .{x.len}) else std.fmt.bufPrint(buf[w..], " -", .{})) catch unreachable).len;
             }
-            for ([3]?u8{ a, z, q }) |k| {
-                buf[w] = ' ';
-                w += 1;
-                if (k) |ch| {
-                    buf[w] = ch;
-                    w += 1;
-                }
+            for ([3]?[]const u8{ a, z, q }) |k| {
+                w += (std.fmt.bufPrint(buf[w..], " {s}", .{k orelse ""}) catch unreachable).len;
             }
             @as(*TS, @ptrCast(@alignCast(out))).* = H.rocStr(buf[0..w]);
         }
@@ -636,4 +656,41 @@ test "dev warning: once for an each that is not lazy with 1,000 rows or more; ne
     _ = G.fire(0, &.{});
     try tt.expectEqual(@as(usize, 0), G.WARN);
     try G.stop();
+}
+
+test "lazy slot: a paged list (MC-S23): the length is the count, a place outside the page is a placeholder row, a new page puts its rows in" {
+    const F = Fake(true, 7);
+    var b: [128]u8 = undefined;
+    F.set("abcde");
+    F.COUNT = 1_000_000;
+    F.OFFSET = 10;
+    defer F.COUNT = null;
+    defer F.OFFSET = 0;
+    try F.start(&ROOT);
+    // The mount: places [0, 3), outside the page; the record has the count as its length.
+    try tt.expectEqualStrings("\x020\x021\x022", F.shown(&b, 0));
+    try tt.expectEqual(@as(u32, 1_000_000), F.REC.?.len);
+    try tt.expectEqual(@as(u32, 3), F.REC.?.end);
+    // A placeholder row reads the index past the page: its text hole gives "?".
+    try tt.expectEqual(@as(u32, 4294967295), F.E.blk(F.E.blk(0).slots[0].kids.items[0]).index);
+    try tt.expectEqualStrings("", F.law());
+    // Places 8 to 12: two placeholders, then a, b and c of the page.
+    _ = F.range(0, 8, 13, 8);
+    try tt.expectEqualStrings("\x028\x029abc", F.shown(&b, 0));
+    try tt.expectEqual(@as(u32, 8), F.REC.?.start);
+    try tt.expectEqual(@as(u32, 13), F.REC.?.end);
+    // Find: a key of the page; the keys of a find stop at the end of the page (15 places, not 1,000,000).
+    try tt.expectEqual(@as(?u32, 11), F.E.lazyFind(F.E.handleOf(0), 0, "b"));
+    try tt.expectEqual(@as(?u32, null), F.E.lazyFind(F.E.handleOf(0), 0, "z"));
+    // Far down the list: every row a placeholder, as many as the places.
+    _ = F.range(0, 500_000, 500_004, 500_000);
+    try tt.expectEqualStrings("\x02500000\x02500001\x02500002\x02500003", F.shown(&b, 0));
+    try tt.expectEqual(@as(u32, 1_000_000), F.REC.?.len);
+    // The page there lands (a write of the model): its rows replace the placeholders.
+    F.OFFSET = 500_002;
+    _ = F.fire(H_PLAIN, &.{});
+    try tt.expectEqualStrings("\x02500000\x02500001ab", F.shown(&b, 0));
+    try tt.expectEqual(@as(u32, 0), F.E.blk(F.E.blk(0).slots[0].kids.items[2]).index);
+    try tt.expectEqualStrings("", F.law());
+    try F.stop();
 }

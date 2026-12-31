@@ -48,6 +48,27 @@ init! = |_args, _ctx| {
 
 Without `lazy`, the app mounts a block for each item at the start, and the table makes the views of a row when it first shows the row. Use `lazy` from about a thousand rows.
 
+## Paged lists
+
+When the list is too long for the model (a million rows on a server), the app holds one page and the list still has a place for each row. `count` is the number of places, `offset` the place of the first item of the page, and `placeholder` the item of a row whose page is not loaded:
+
+```boink People.boink
+{@load page}
+<list id="people" opening-height={320}>
+	{#each held(people, first) as p (p.id) lazy={{ count: 1_000_000, offset: first // 100 * 100, placeholder: nobody }} onrange={|r| first = r.start}}
+		<row><text>{p.name}</text></row>
+	{/each}
+</list>
+```
+
+| Part | On macOS |
+|---|---|
+| The table | It has `count` rows. A row out of sight is an empty placeholder, as for any lazy list. A row in sight whose page is not loaded shows `placeholder` |
+| The load | `page = people.at(first // 100).from(load_people!)` in the script, on a `Loaded` cache. `onrange` writes `first`, and the load of the new page starts |
+| The selection | Places of `[0, count)`. `Lazy.pick_paged(list, offset, places)` gives the loaded items |
+
+The full example is `examples/macos/table` (the People button) with the spec `specs/paged.scm`.
+
 ## Tables with columns
 
 A `list` with `column` children is a table with a header. The columns come first. The children of each `row` are its cells, one for each column in order. A row with fewer children has empty cells.

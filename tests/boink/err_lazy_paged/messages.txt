@@ -1,0 +1,6 @@
+── ● LAZY OPTION ── Bad.boink:8:58
+
+8 | 	{#each rows as row (row.id) lazy={{ initial: 10, count: 1_000_000 }}}
+    	                                                        ^
+
+A paged list (`count`) needs `placeholder`: the item that a row shows at a place outside the page, as in `lazy={{ count: total, offset: first, placeholder: blank }}`.
