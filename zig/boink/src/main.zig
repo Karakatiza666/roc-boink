@@ -135,6 +135,8 @@ const Ctx = struct {
     verify_plugins: bool = false,
     /// A build of `boink dev`: the encoders of assets take less time, and the files are larger.
     quick_assets: bool = false,
+    /// `boink check` and `boink test` take the assets of the last build, also of `boink dev`.
+    any_assets: bool = false,
     /// The stage is the app that a browser runs: gen leaves out what only a static render
     /// has (`gen.Options.output`).
     browser: bool = false,
@@ -557,6 +559,7 @@ fn loadWeb(ctx: *Ctx) !bool {
         .app_dir = std.fs.path.dirname(app) orelse ".",
         .name = std.fs.path.stem(app),
         .schema = schemaName(ctx, app),
+        .dev = ctx.quick_assets,
         .limits = pluginLimits(ctx),
         .env = ctx.env,
         .build = !ctx.no_build,
@@ -646,6 +649,7 @@ fn emitClaimed(ctx: *Ctx, app: []const u8, file: []const u8, explain: @FieldType
         .app_dir = app_dir,
         .name = name,
         .schema = schemaName(ctx, app),
+        .dev = ctx.quick_assets,
         .limits = pluginLimits(ctx),
         .env = ctx.env,
         .build = !ctx.no_build,
@@ -713,6 +717,7 @@ fn emitAssets(ctx: *Ctx, app: []const u8) !u8 {
         .app_dir = app_dir,
         .name = name,
         .schema = schemaName(ctx, app),
+        .dev = ctx.quick_assets,
         .limits = pluginLimits(ctx),
         .env = ctx.env,
         .build = true,
@@ -784,6 +789,7 @@ fn emitLive(ctx: *Ctx, app: []const u8) !u8 {
         .app_dir = app_dir,
         .name = name,
         .schema = schemaName(ctx, app),
+        .dev = ctx.quick_assets,
         .limits = pluginLimits(ctx),
         .env = ctx.env,
         .build = true,
@@ -1022,6 +1028,7 @@ fn withStatic(ctx: *Ctx, file: []const u8, text: []const u8, json: bool) !?[]con
         .app_dir = app_dir,
         .name = std.fs.path.stem(app),
         .schema = schemaName(ctx, app),
+        .dev = ctx.quick_assets,
         .limits = pluginLimits(ctx),
         .env = ctx.env,
         .build = !ctx.no_build,
@@ -2537,6 +2544,8 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     var no_plugins = false;
     var locked = false;
     var check_stage = std.mem.eql(u8, sub, "check");
+    // They share the folder of `boink dev`, which may run now, so its files stay.
+    ctx.any_assets = check_stage or std.mem.eql(u8, sub, "test");
     var user_dep = false;
     var headless = false;
     var k: usize = 0;
@@ -2656,6 +2665,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
         .app_dir = app_dir,
         .name = std.fs.path.stem(app),
         .schema = schemaName(ctx, app),
+        .dev = ctx.quick_assets,
         .limits = limits,
         .env = ctx.env,
     }) orelse return 1;
@@ -3735,7 +3745,7 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
     // The modules and assets of the plugins' sources: before `findStatics`, which reads the modules.
     if (at == null) {
         ctx.emitted = &.{};
-        if (try plugin_emitm.run(.{ .a = ctx.a, .io = io, .err = &ctx.err, .dir = dir, .app_dir = app_dir, .env = ctx.env, .verify = ctx.verify_plugins, .quick = ctx.quick_assets }, ctx.plugins)) |made| {
+        if (try plugin_emitm.run(.{ .a = ctx.a, .io = io, .err = &ctx.err, .dir = dir, .app_dir = app_dir, .env = ctx.env, .verify = ctx.verify_plugins, .quick = ctx.quick_assets, .any = ctx.any_assets }, ctx.plugins)) |made| {
             ctx.emitted = made;
             const record = try std.fs.path.join(ctx.a, &.{ dir, modules_record });
             try Io.Dir.cwd().createDirPath(io, std.fs.path.dirname(record).?);

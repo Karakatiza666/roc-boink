@@ -49,6 +49,8 @@ pub const Options = struct {
     pack_ms: i64 = 600_000,
     /// The encoders take less time, and the files are larger (`boink dev`).
     quick: bool = false,
+    /// A record of the other value of `quick` is good too.
+    any: bool = false,
     /// `--verify-plugins`: each hook runs twice, with no store, and must give the same.
     verify: bool = false,
 };
@@ -348,9 +350,9 @@ const Bake = struct {
         batch: Batch,
         join: []const pluginm.Facts,
 
-        fn key(s: Step, a: std.mem.Allocator, e: pluginm.Entry) !u64 {
+        fn key(s: Step, a: std.mem.Allocator, e: pluginm.Entry, quick: bool) !u64 {
             var parts: std.ArrayList([]const u8) = .empty;
-            try parts.appendSlice(a, &.{ e.name, e.version, e.ident, @tagName(s) });
+            try parts.appendSlice(a, &.{ e.name, e.version, e.ident, @tagName(s), if (quick) "quick" else "full" });
             switch (s) {
                 .batch => |batch| {
                     try parts.append(a, batch.name);
@@ -374,10 +376,10 @@ const Bake = struct {
     fn step(b: *Bake, p: *const pluginm.Transformer, s: Step, record_path: []const u8) !?[]const u8 {
         const e = p.entry;
         const who = try s.who(b.a, e);
-        const key = try s.key(b.a, e);
+        const key = try s.key(b.a, e, b.o.quick);
         const stored = if (e.version.len > 0 and !b.o.verify) b.readJson(Record, record_path) else null;
         const record = record: {
-            if (stored) |r| if (r.key == key) {
+            if (stored) |r| if (r.key == key or (b.o.any and r.key == try s.key(b.a, e, !b.o.quick))) {
                 for (r.files) |f| {
                     if (!try b.isThere(f.path, f.hash)) break;
                 } else {

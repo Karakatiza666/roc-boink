@@ -263,6 +263,8 @@ pub const ConfigureRequest = struct {
     schema: []const u8,
     /// The Roc target of this system (roc_target.zig).
     host: []const u8 = "",
+    /// A build of `boink dev`.
+    dev: bool = false,
     options: []const u8 = "",
 };
 
@@ -590,7 +592,7 @@ test "protocol: requests as lines, replies from lines" {
     defer arena.deinit();
     const a = arena.allocator();
     try std.testing.expectEqualStrings(
-        "{\"op\":\"configure\",\"boink\":\"0.20.0\",\"schema\":\"html\",\"host\":\"\",\"options\":\"\"}\n",
+        "{\"op\":\"configure\",\"boink\":\"0.20.0\",\"schema\":\"html\",\"host\":\"\",\"dev\":false,\"options\":\"\"}\n",
         try encode(a, ConfigureRequest{ .boink = "0.20.0", .schema = "html" }),
     );
     try std.testing.expectEqualStrings(

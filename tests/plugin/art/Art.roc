@@ -7,8 +7,9 @@ import plugin.BoinkPlugin exposing [Batch, Config, Diag, Emitted, Env, Input, Op
 Art :: [].{
 
 	## `tool`: a program that changes the bytes of each file. `pack`: the args of `boink-pack`, which
-	## does it in place of a program. `prefix`: before the name of a module.
-	Options : { prefix : Str, tool ?: Tool, pack ?: List(Str) }
+	## does it in place of a program. `prefix`: before the name of a module. `kind`: each pack ends with `dev` in a build of
+	## `boink dev`, else with `release`. `configure` gives it.
+	Options : { prefix : Str, tool ?: Tool, pack ?: List(Str), kind ?: Str }
 
 	plugin : Plugin(Options, Options)
 	plugin = {
@@ -31,7 +32,10 @@ configure = |opts, env|
 			Ok(tool) => [tool]
 			Err(_) => []
 		}
-		Ok(({ claims: [".nums"], virtual: [], sources: { folders: ["art"], extensions: [".raw"], split: Folders }, tools }, opts))
+		Ok(({ claims: [".nums"], virtual: [], sources: { folders: ["art"], extensions: [".raw"], split: Folders }, tools }, { ..opts, kind: match (opts.?kind, env.?dev) {
+			(Ok(_), Ok(dev)) => if (dev) "dev" else "release"
+			_ => ""
+		} }))
 	}
 
 nums : Input -> Try(Output, List(Diag))
@@ -61,7 +65,7 @@ needs = |opts, batch|
 emit : Art.Options, Batch, List(List(U8)) -> Try(Emitted, List(Diag))
 emit = |opts, batch, results| {
 	parts = if (results.is_empty()) batch.files.map(|f| f.bytes) else results
-	bytes = parts.fold([], |acc, b| acc.concat(b))
+	bytes = parts.fold([], |acc, b| acc.concat(b)).concat((opts.?kind ?? "").to_utf8())
 	name = batch.name.split_on("/").last() ?? ""
 	mod = "${opts.prefix}${name.with_ascii_uppercased()}"
 	path = "packs/${name}.pack"

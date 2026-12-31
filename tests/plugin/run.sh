@@ -32,6 +32,7 @@
 # | art     | tests/plugin/art beside upper: `A.nums`, art/yard, art/hall, a 20 MB file | the assets, the Roc modules (boink test); the warnings, also of a second run |
 # | art-again | the art copy again; then a change of one directory; then a removed directory | no hook runs; one batch runs; its asset goes |
 # | art-same | art with the plugin name `assets`; check, build and test with no change after a check | no batch runs, and no asset is written |
+# | art-dev | `emit --assets` as in `boink dev`; check; build; check of an app whose plugin asks for `Env.dev` | dev, dev, release, release |
 # | art-name | the plugin name `claims`            | an error that names it                        |
 # | art-roc | `b = 1 + "x"` in A.nums                | roc's error at A.nums:2 |
 # | art-bad | art/bad, which the plugin refuses; an asset path `../up.pack` | BAD ART at the file; PLUGIN PATH |
@@ -362,6 +363,25 @@ named_copy() {
 	sed -i "s|^\t\tname: \"art\",|\t\tname: \"$2\",|" "$out/$1-plugin/Art.roc"
 	sed -i "s|../../../tests/plugin/art/main.roc|../$1-plugin/main.roc|" "$out/$1/Build.roc"
 }
+
+# art-dev: a build does not take the files of `boink dev`, and a check takes both.
+art_copy art-dev
+d=$out/art-dev
+sed -i 's|{ prefix: "Art" }|{ prefix: "Art", kind: "" }|' "$d/Build.roc"
+sed -i 's/ArtYARD.size == 12/ArtYARD.size > 12/; s/ArtHALL.size == 0/ArtHALL.size > 0/' "$d/app.roc"
+kinds=
+for step in dev check build check; do
+	case $step in
+		dev) timeout 300 "$boink" emit --app="$d/app.roc" --roc="$roc" --assets > "$out/art-dev.log" 2>&1 ;;
+		*) $step art-dev ;;
+	esac
+	kinds+=" $(cut -c13- "$d/.boink/app/assets/packs/yard.pack")"
+done
+if [ "$kinds" != " dev dev release release" ]; then
+	bad "art-dev: the packs are of the builds$kinds" art-dev
+else
+	say "art-dev ok"
+fi
 
 # art-same: the title of a stored warning is changed. A batch that runs again writes its record
 # again, and then the title is the old one.

@@ -95,8 +95,9 @@ BoinkPlugin :: [].{
 
 	## Facts boink passes to `configure`: its version, the schema (`html`, `dvui`) and the
 	## system that it runs on, to choose a `Tool`: `x64musl`, `arm64musl`, `x64mac`, `arm64mac`
-	## or `x64win`. boink always gives `host`.
-	Env : { boink : Str, schema : Str, host ?: Str }
+	## or `x64win`. `dev`: a build of `boink dev`, where a file that changes alone loads faster. boink always gives `host` and
+	## `dev`.
+	Env : { boink : Str, schema : Str, host ?: Str, dev ?: Bool }
 
 	## A file as boink gives it: its path from the app directory, its bytes, and the bytes of
 	## its deps.

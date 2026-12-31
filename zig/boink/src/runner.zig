@@ -774,6 +774,8 @@ pub const Options = struct {
     /// The app's name: the store is under `.boink/<name>/runner/`.
     name: []const u8,
     schema: []const u8,
+    /// A build of `boink dev`.
+    dev: bool = false,
     limits: Limits = .{},
     /// boink's environment: an Exe plugin gets its `PATH` and `BOINK_*` only.
     env: ?*const std.process.Environ.Map = null,
@@ -815,7 +817,7 @@ pub fn load(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), given: Option
         return null;
     };
     const what: What = .{ .hook = "configure", .file = build_path, .src = build_src };
-    const line = try pluginm.encode(a, pluginm.ConfigureRequest{ .boink = gen.version, .schema = o.schema, .host = hostName() });
+    const line = try pluginm.encode(a, pluginm.ConfigureRequest{ .boink = gen.version, .schema = o.schema, .host = hostName(), .dev = o.dev });
     const reply = try r.request(line, "", what) orelse return null;
     const c = pluginm.decode(pluginm.Configured, a, reply) catch {
         _ = try r.failure(reply, "", what);
@@ -1033,7 +1035,7 @@ fn startExe(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options, b
         return null;
     };
     const what: What = .{ .hook = "configure", .file = build_path, .src = build_src };
-    const line = try pluginm.encode(a, pluginm.ConfigureRequest{ .boink = gen.version, .schema = o.schema, .host = hostName(), .options = info.options });
+    const line = try pluginm.encode(a, pluginm.ConfigureRequest{ .boink = gen.version, .schema = o.schema, .host = hostName(), .dev = o.dev, .options = info.options });
     const reply = try r.request(line, info.name, what) orelse return null;
     const c = pluginm.decode(pluginm.Configured, a, reply) catch {
         if (!try r.failure(reply, info.name, what)) try r.tell(what, "PLUGIN RUNNER", "The {s} gave a reply to `configure` that is not a configure reply:\n\n    {s}", .{ r.who, reply[0..@min(reply.len, 200)] });

@@ -64,7 +64,7 @@ import Host
 ## The `op` of every request.
 Request : { op : Str }
 
-ConfigureRequest : { boink : Str, schema : Str, host : Str }
+ConfigureRequest : { boink : Str, schema : Str, host : Str, dev : Bool }
 
 TransformRequest : { plugin : Str, file : Str, text : Str, deps : List({ path : Str, text : Str }) }
 
@@ -201,7 +201,7 @@ configure = |line| {
 		Err(_) => (failed("The plugin runner cannot read the `configure` request."), none)
 		Ok(req) => {
 			env : Env
-			env = { boink: req.boink, schema: req.schema, host: req.host }
+			env = { boink: req.boink, schema: req.schema, host: req.host, dev: req.dev }
 			infos : List(Info)
 			infos = []
 			var $infos = infos
