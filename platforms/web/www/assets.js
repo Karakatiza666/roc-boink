@@ -48,9 +48,8 @@ export function assets(files, prefix, root, module, signal, addon, streams) {
   let next = 1;
   // The downloads of the open files by path: { path, users, stop, blob } (`blob` a promise).
   const downloads = new Map();
-  // Kind 146: the changed paths that no task has read, the tasks that read them, and the calls that wait.
-  const changed = new Set();
-  const watchers = new Set();
+  // Kind 146: the tasks that read changed paths, each with those that it has not read, and the calls that wait.
+  const watchers = new Map();
   const waiting = new Set();
 
   const budget = uploadBudget(addon);
@@ -60,7 +59,7 @@ export function assets(files, prefix, root, module, signal, addon, streams) {
     for (const path of e.detail) downloads.delete(path);
     if (!watchers.size) return;
     e.preventDefault();
-    for (const path of e.detail) changed.add(path);
+    for (const news of watchers.values()) for (const path of e.detail) news.add(path);
     for (const wake of waiting) wake();
   };
   addEventListener('boink:assets', onChange, { signal });
@@ -120,16 +119,17 @@ export function assets(files, prefix, root, module, signal, addon, streams) {
   async function changes(task, abort) {
     const scope = task?.scopes.at(-1);
     if (scope && !watchers.has(scope)) {
-      watchers.add(scope);
+      watchers.set(scope, new Set());
       scope.conns.push(() => watchers.delete(scope));
     }
-    if (!changed.size) {
+    const news = watchers.get(scope) ?? new Set();
+    if (!news.size) {
       let wake;
       const woken = new Promise((done) => waiting.add((wake = done)));
       await Promise.race([woken, aborted(abort)]).finally(() => waiting.delete(wake));
     }
-    const paths = [...changed].join('\n');
-    changed.clear();
+    const paths = [...news].join('\n');
+    news.clear();
     return [200, paths];
   }
 

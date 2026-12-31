@@ -33,5 +33,6 @@ node tests/unit/tapes/record.mjs || fail "the browser hook does not read what th
 node tests/unit/tapes/code.mjs || fail "the code of a tape is not that of the game"
 "$roc" tests/unit/tapes/read.roc -- tests/unit/tapes/*.tape || fail "core Tape does not read the shared tapes"
 node --test tests/spec/specs/gpu_ids.test.mjs || fail "the GPU numbers do not follow the order of the calls"
+node --test tests/spec/specs/asset_news.test.mjs || fail "a task did not get the changed files"
 [ $bad = 0 ] && echo "tape: ok" || echo "tape: FAIL" >&2
 exit $bad
