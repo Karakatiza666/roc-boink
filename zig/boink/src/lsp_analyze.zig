@@ -191,8 +191,7 @@ pub fn diagnoseUses(a: Allocator, io: Io, req: Request) Allocator.Error!Diagnose
     var npm: pkgfilem.Store = .{ .a = a, .io = io, .app_dir = an.root, .mode = .look };
     const all: scopem.Components = .{ .ctx = &an, .textOf = Analyzer.componentFor, .route = Analyzer.routeFor };
     const siblings = try all.at(a, an.key, req.text);
-    const js_dir = if (an.route != null) an.root else dir;
-    const c = try diagnoseText(a, req.schema, req.path, req.text, siblings, an.route, if (own) app_files.uses() else null, .{ .a = a, .io = io, .dir = js_dir }, .{ .store = &npm, .dir = if (an.route) |h| std.fs.path.dirname(h.rel) orelse "" else importsm.dirOf(an.key), .prefix = "" });
+    const c = try diagnoseText(a, req.schema, req.path, req.text, siblings, an.route, if (own) app_files.uses() else null, .{ .a = a, .io = io, .dir = an.root, .from = an.key }, .{ .store = &npm, .dir = if (an.route) |h| std.fs.path.dirname(h.rel) orelse "" else importsm.dirOf(an.key), .prefix = "" });
     var r = c.r;
     var out: std.ArrayList(Diagnostic) = .empty;
     try out.appendSlice(a, r.diagnostics);

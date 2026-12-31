@@ -963,6 +963,24 @@ def check_imports(srv):
         fail("imports: a route file that imports from lib/ is clean", f"got {ds}")
     define(route, rtext, "<Badge", 2, [os.path.join(case, "routed/lib/ui/Badge.boink")])
     srv.close(route)
+    # A `.js` component by path: its use is checked, and its tag goes to the file.
+    page = os.path.join(case, "js/routes/Page.boink")
+    ptext = srv.open(page)
+    ds = srv.diagnostics(uri(page), 10)
+    if ds == []:
+        ok("imports: a page with .js components of lib/ is clean")
+    else:
+        fail("imports: a page with .js components of lib/ is clean", f"got {ds}")
+    define(page, ptext, "<MiscChart", 2, [os.path.join(case, "js/lib/misc/Chart.js")])
+    srv.notes.clear()
+    srv.change(page, ptext.replace("<MiscChart n", "<MiscChart no-field"))
+    ds = srv.diagnostics(uri(page), 10) or []
+    if [d["code"] for d in ds] == ["JS PROP"]:
+        ok("imports: a wrong prop of a .js component of lib/")
+    else:
+        fail("imports: a wrong prop of a .js component of lib/", f"got {ds}")
+    srv.close(page)
+    srv.notes.clear()
 
     def completes(typed, want, unwanted=()):
         text = htext.replace("import core.Ctx\n", f"import core.Ctx\n{typed}\n")
