@@ -144,6 +144,8 @@ pub const Pool = struct {
         j.id = p.next_id;
         p.next_id += 1;
         try p.todo.append(p.gpa, j);
+        // On error the caller keeps the job, so no worker may find it.
+        errdefer _ = p.todo.pop();
         if (p.idle == 0 and p.threads.items.len < MAX_THREADS) {
             // Room first, so a started thread is always joined at `deinit`.
             p.threads.ensureUnusedCapacity(p.gpa, 1) catch return error.OutOfMemory;
@@ -208,10 +210,16 @@ pub const Pool = struct {
         };
     }
 
-    /// Post the job's completion and free it.
+    /// Unlist the job, then free it: `cancel` and `deinit` write to every listed job.
+    fn retire(p: *Pool, j: *Job) void {
+        p.unlist(j);
+        p.freeJob(j);
+    }
+
+    /// Post the job's completion and retire it.
     fn finish(p: *Pool, j: *Job, st: u16, num: u64, text: []const u8, body: []const u8) void {
         p.queue.postOrStatus(j.waiter, st, num, text, body);
-        p.freeJob(j);
+        p.retire(j);
     }
 
     fn finishOwned(p: *Pool, j: *Job, st: u16, num: u64, body: []u8) void {
@@ -219,7 +227,7 @@ pub const Pool = struct {
             p.queue.free(body);
             p.queue.postOrStatus(j.waiter, status.failed, 0, "OutOfMemory", "");
         };
-        p.freeJob(j);
+        p.retire(j);
     }
 
     pub fn freeJob(p: *Pool, j: *Job) void {
@@ -244,7 +252,6 @@ pub const Pool = struct {
             },
             else => {},
         }
-        defer p.unlist(j);
         if (j.cancel.load(.acquire)) return p.finish(j, status.canceled, 0, "", &.{});
         switch (j.kind) {
             .read => p.doRead(j),
@@ -1122,4 +1129,95 @@ test "a copy into a directory that takes no new file writes into the old file wh
         var buf: [32]u8 = undefined;
         try testing.expectEqualStrings(case.text, try dir.dir.readFile(testing.io, "locked/out.txt", &buf));
     }
+}
+
+/// The pool's allocator of the test below: at each free of a `Job`, is the job still listed
+/// in `running`, where `cancel` and `deinit` write to it?
+const ListedCheck = struct {
+    pool: *Pool,
+    jobs_freed: std.atomic.Value(u32) = .init(0),
+    freed_while_listed: std.atomic.Value(u32) = .init(0),
+
+    fn allocator(c: *ListedCheck) std.mem.Allocator {
+        return .{ .ptr = c, .vtable = &.{ .alloc = alloc, .resize = resize, .remap = remap, .free = free } };
+    }
+
+    fn alloc(_: *anyopaque, len: usize, a: std.mem.Alignment, ra: usize) ?[*]u8 {
+        return testing.allocator.rawAlloc(len, a, ra);
+    }
+
+    fn resize(_: *anyopaque, m: []u8, a: std.mem.Alignment, len: usize, ra: usize) bool {
+        return testing.allocator.rawResize(m, a, len, ra);
+    }
+
+    fn remap(_: *anyopaque, m: []u8, a: std.mem.Alignment, len: usize, ra: usize) ?[*]u8 {
+        return testing.allocator.rawRemap(m, a, len, ra);
+    }
+
+    fn free(ctx: *anyopaque, m: []u8, a: std.mem.Alignment, ra: usize) void {
+        const c: *ListedCheck = @ptrCast(@alignCast(ctx));
+        // Jobs are never freed under the pool's lock. Its lists are, and none has this size.
+        if (m.len == @sizeOf(Job)) {
+            _ = c.jobs_freed.fetchAdd(1, .monotonic);
+            c.pool.lock.lock();
+            defer c.pool.lock.unlock();
+            for (c.pool.running.items) |j| if (@intFromPtr(j) == @intFromPtr(m.ptr)) {
+                _ = c.freed_while_listed.fetchAdd(1, .monotonic);
+            };
+        }
+        testing.allocator.rawFree(m, a, ra);
+    }
+};
+
+test "a finished job leaves the running list before it is freed" {
+    var dir = testing.tmpDir(.{});
+    defer dir.cleanup();
+    try dir.dir.writeFile(testing.io, .{ .sub_path = "a.txt", .data = "hello" });
+    const base = try dir.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
+    defer testing.allocator.free(base);
+    const path = try std.fmt.allocPrint(testing.allocator, "{s}/a.txt", .{base});
+    defer testing.allocator.free(path);
+
+    var efd = try os.EventFd.init();
+    defer efd.deinit();
+    var queue = completion.Queue.init(testing.allocator, completion.eventWaker(&efd));
+    defer queue.deinit();
+    var pool: Pool = undefined;
+    var check: ListedCheck = .{ .pool = &pool };
+    pool.init(check.allocator(), &queue, testDigest);
+
+    // `read` posts a copy of its bytes and `read_at` hands its buffer over: the two ways a
+    // job ends.
+    for ([_]Kind{ .read, .read_at }) |kind| {
+        const j = try testJob(kind, path, "");
+        j.max = 16;
+        _ = try pool.submit(j);
+        const done = try nextCompletion(&queue, &efd);
+        defer queue.destroy(done);
+        try testing.expectEqualStrings("hello", done.body);
+    }
+    pool.deinit();
+    try testing.expectEqual(@as(u32, 2), check.jobs_freed.load(.monotonic));
+    try testing.expectEqual(@as(u32, 0), check.freed_while_listed.load(.monotonic));
+}
+
+test "a submit that cannot start a worker leaves the job with the caller" {
+    var efd = try os.EventFd.init();
+    defer efd.deinit();
+    var queue = completion.Queue.init(testing.allocator, completion.eventWaker(&efd));
+    defer queue.deinit();
+    // The first allocation is the queue of jobs, the second the list of threads.
+    var failing = testing.FailingAllocator.init(testing.allocator, .{ .fail_index = 1 });
+    var pool: Pool = undefined;
+    pool.init(failing.allocator(), &queue, null);
+
+    const j = try testJob(.read, "/nonexistent", "");
+    defer {
+        testing.allocator.free(j.path);
+        testing.allocator.destroy(j);
+    }
+    try testing.expectError(error.OutOfMemory, pool.submit(j));
+    try testing.expectEqual(@as(usize, 0), pool.todo.items.len);
+    // Not `pool.deinit`, which would free the caller's job a second time on a regression.
+    pool.todo.deinit(failing.allocator());
 }

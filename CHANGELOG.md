@@ -1,5 +1,10 @@
 ## Unreleased
 
+### Native hosts: a memory race in the IO pool
+
+- A `cancel` or the exit of the app could write to the memory of a file or process job that had just ended. The IO pool now takes a job off its list before it frees the job.
+- A job that the pool could not start a thread for stayed in its queue after the caller freed it. The pool now removes it.
+
 ### macOS: lazy lists and picked folders
 
 - A lazy `list` that the page has outside the window mounts the rows of its new place after a scroll.
