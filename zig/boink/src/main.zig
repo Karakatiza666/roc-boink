@@ -4058,7 +4058,7 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
 }
 
 fn hashTypes(text: []const u8) u64 {
-    var h = std.hash.Wyhash.init(0);
+    var h = FileHash.init(0);
     keepm.typesHash(&h, text);
     return h.final();
 }

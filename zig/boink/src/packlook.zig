@@ -7,7 +7,7 @@
 const std = @import("std");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
-const Wyhash = std.hash.Wyhash;
+const FileHash = @import("file_hash.zig").FileHash;
 
 const Pack = struct {
     /// The names of the assets, the models' joints and sockets, the clips' joints.
@@ -80,8 +80,8 @@ pub fn look(a: Allocator, io: Io, index: []const u8, dirs: []const []const u8) E
     var out: Look = .empty;
     var packs = try c.word();
     while (packs > 0) : (packs -= 1) {
-        var layout: Wyhash = .init(0);
-        var images: Wyhash = .init(0);
+        var layout: FileHash = .init(0);
+        var images: FileHash = .init(0);
         const name = try c.str();
         layout.update(std.mem.asBytes(&try c.word()));
         try c.skip(try c.word());

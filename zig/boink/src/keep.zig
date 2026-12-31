@@ -19,6 +19,7 @@
 //! The functions here read and edit source text only; main.zig `rocCmd` runs roc.
 
 const std = @import("std");
+const FileHash = @import("file_hash.zig").FileHash;
 
 /// The two lines boink adds (with `Ctx.Keep` when the app imports `Ctx`): the derived
 /// JSON codec saves the model, and `load` reads it back (core `Ctx.Keep`).
@@ -143,7 +144,7 @@ pub fn addDev(a: std.mem.Allocator, src: []const u8, dev: []const u8, gen: bool,
 /// upper-case letter, with their indented lines): `Model` and the types it names.
 /// The same hash, the same codec verdict, so roc is not asked twice. A value inside a type
 /// (`Yard :: [].{ .. }` holds a whole level) is left out, because it changes no codec.
-pub fn typesHash(h: *std.hash.Wyhash, src: []const u8) void {
+pub fn typesHash(h: *FileHash, src: []const u8) void {
     var in_type = false;
     var value: ?usize = null; // the indentation of the value that the lines belong to
     var lines = std.mem.splitScalar(u8, src, '\n');
@@ -299,7 +300,7 @@ fn hashWith(src: []const u8, c: [2][]const u8) !u64 {
     try std.testing.expect(std.mem.indexOf(u8, src, c[0]) != null);
     const text = try std.mem.replaceOwned(u8, std.testing.allocator, src, c[0], c[1]);
     defer std.testing.allocator.free(text);
-    var h = std.hash.Wyhash.init(0);
+    var h = FileHash.init(0);
     typesHash(&h, text);
     return h.final();
 }

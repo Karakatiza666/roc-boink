@@ -11,6 +11,7 @@
 //! names.txt, urls.txt and static.txt (tests/unit/StaticHtmlTests.roc).
 
 const std = @import("std");
+const FileHash = @import("file_hash.zig").FileHash;
 const sortm = @import("sort.zig");
 const Allocator = std.mem.Allocator;
 const eql = std.mem.eql;
@@ -385,7 +386,7 @@ fn prose(src: []const u8, ns: []const parse.Node, word: []const u8) usize {
 /// a warning are the same too. With the same hash for each module of the copy (and the same other
 /// files), the program is the same and need not be built again (rebuild.zig).
 pub fn codeHash(module: []const u8) u64 {
-    var h = std.hash.Wyhash.init(0);
+    var h = FileHash.init(0);
     var lines = std.mem.splitScalar(u8, module, '\n');
     // A line of a string that goes over lines starts with `\\`.
     while (lines.next()) |l| {

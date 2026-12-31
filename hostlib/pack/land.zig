@@ -239,7 +239,8 @@ fn written(arena: Allocator, land: *const heights.Land, cells_x: u32, cells_z: u
                     size.* = @intCast(block.len);
                     try file.appendSlice(arena, block);
                 }
-                const name = std.hash.Wyhash.hash(0, file.items);
+                // Not Wyhash, which can lose a part of the file.
+                const name = std.hash.XxHash64.hash(0, file.items);
                 try putNumbers(arena, &index, &.{ @truncate(name), @truncate(name >> 32) });
                 try putNumbers(arena, &index, &sizes);
                 try files.append(arena, file.items);
@@ -325,7 +326,7 @@ fn cornerOf(arena: Allocator, out: []const u8, x: i32, z: i32) !struct { f32, u3
     var at: usize = 4 * (4 + file_count) + index.len;
     for (0..n) |k| at += numberAt(out, 4 + k);
     const file = out[at..][0..numberAt(out, 4 + n)];
-    try testing.expectEqual(std.hash.Wyhash.hash(0, file), numberAt(index, row) | @as(u64, numberAt(index, row + 1)) << 32);
+    try testing.expectEqual(std.hash.XxHash64.hash(0, file), numberAt(index, row) | @as(u64, numberAt(index, row + 1)) << 32);
     const block: usize = @intCast(@divFloor(@mod(z, 8), 4) * 2 + @divFloor(@mod(x, 8), 4));
     var from: usize = 0;
     for (0..block) |k| from += numberAt(index, row + 2 + k);

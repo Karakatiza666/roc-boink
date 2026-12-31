@@ -76,7 +76,8 @@ fn effortOf(comptime T: type, args: []const []const u8, at: usize) error{Unknown
 }
 
 fn version(arena: Allocator) Error![]const u8 {
-    var h: std.hash.Wyhash = .init(0);
+    // Not Wyhash: a file with its constants can hide a change before them.
+    var h: std.hash.XxHash64 = .init(0);
     for (sources) |s| h.update(s);
     return std.fmt.allocPrint(arena, "{x:0>16}", .{h.final()});
 }
