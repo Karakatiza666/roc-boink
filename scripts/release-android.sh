@@ -299,7 +299,7 @@ android_self_test() {
 	python3 -I scripts/boink-new-check.py compare templates/new/android "$app" "$rel/urls.txt" || rc=1
 	for p in check "build" "build --target=arm64glibc --output=app-arm64.a" "build --target=x64glibc --output=app-x64.a"; do
 		# shellcheck disable=SC2086
-		if log=$(cd "$app" && "${renv[@]}" timeout 500 "$boink" $p --roc=roc app.roc 2>&1); then
+		if log=$(cd "$app" && "${renv[@]}" timeout 500 "$boink" $p --roc=roc src/app.roc 2>&1); then
 			echo "[release-android] self-test: boink $p of the new app on the URLs passed"
 		else
 			printf '%s\n' "$log" | tail -20 >&2

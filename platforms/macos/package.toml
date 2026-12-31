@@ -3,7 +3,7 @@ tags = ["boink", "macos", "appkit", "swift", "native", "desktop", "gui"]
 license = "UPL-1.0"
 docs = "https://github.com/Karakatiza666/roc-boink/blob/master/docs/RECIPES.md#7-macos"
 examples = '''
-`boink new my-app --platform macos` writes this `app.roc` and `Counter.boink`, whose tags are AppKit views (`<vstack>`, `<text>`, `<button>`):
+`boink new my-app --platform macos` writes this `src/app.roc` and `src/lib/components/Counter.boink`, whose tags are AppKit views (`<vstack>`, `<text>`, `<button>`):
 
 ```roc
 app [Model, main] {
@@ -16,7 +16,7 @@ import core.App
 import core.View
 import core.Ctx
 import core.Template
-import Counter
+import /lib/components/Counter
 
 Model : Counter.Model
 

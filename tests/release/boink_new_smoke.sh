@@ -49,7 +49,7 @@ for p in $platforms; do
   [ "$p" = "${p%-routes}" ] || args+=(--routes)
   if BOINK_RELEASE_BASE=http://127.0.0.1:$port/ lim 120 "$boink" new "$w/app-$p" "${args[@]}"; then
     "$py" -I "$root/scripts/boink-new-check.py" compare "$root/templates/new/$p" "$w/app-$p" "$list" || fail=1
-    head -5 "$w/app-$p/app.roc"
+    head -5 "$w/app-$p/src/app.roc"
   else
     echo "boink_new_smoke: FAIL: boink new --platform=$p through curl"; fail=1
   fi

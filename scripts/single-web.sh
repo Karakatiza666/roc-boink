@@ -4,8 +4,8 @@
 # (`Web.single("hash.html").urls(Hash)`), then opened in headless Chromium over HTTP and from
 # file:// by tests/e2e/single_site.mjs. Part of e2e-web-1 (scripts/e2e-web.sh), which has the web
 # hosts, boink and Playwright.
-# Usage: single-web.sh <roc>. Work files: .tmp/single-web-path/ and -hash/ (two levels below the repo root, as an
-# app of examples/, so the platform paths of the copies hold).
+# Usage: single-web.sh <roc>. Work files: .tmp/single-web-path/ and -hash/ (the app is in src/,
+# three levels below the repo root, so the platform paths of the copies start with ../../../).
 . "$(dirname "$0")/roc-env.sh"
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -28,11 +28,12 @@ for kind in path hash; do
 	app=$work-$kind
 	mkdir -p "$app"
 	cp -r templates/new/web-routes/. "$app/"
-	sed -i -e 's#{{roc-boink-web}}#../../platforms/web/main.roc#' -e 's#{{roc-boink-core}}#../../packages/core/main.roc#' -e 's#{{roc-boink-html}}#../../packages/html/main.roc#' "$app/app.roc"
+	app=$app/src
+	sed -i -e 's#{{roc-boink-web}}#../../../platforms/web/main.roc#' -e 's#{{roc-boink-core}}#../../../packages/core/main.roc#' -e 's#{{roc-boink-html}}#../../../packages/html/main.roc#' "$app/app.roc"
 	# The Path file has a shell of its own, with a module and a text that shows until the app starts.
 	[ "$kind" = path ] && mkdir -p "$app/www/lib" && echo "window.own = import.meta.url.slice(0, 5);" > "$app/www/lib/own.mjs" && printf '<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8"><title>app</title><script type="module" src="lib/own.mjs"></script></head>\n<body><div id="app">Loading <b>app</b></div></body></html>\n' > "$app/www/index.html"
 	if [ "$kind" = path ]; then out='Web.single("app.html")'; else out='Web.single("hash.html").urls(Hash)'; fi
-	printf 'app [build] {\n\tpf: platform "../../platforms/plugin/main.roc",\n\tplugin: "../../packages/plugin/main.roc",\n}\n\nimport plugin.Build\nimport plugin.Web\n\nbuild : Build\nbuild = Build.{ web: %s }\n' "$out" > "$app/Build.roc"
+	printf 'app [build] {\n\tpf: platform "../../../platforms/plugin/main.roc",\n\tplugin: "../../../packages/plugin/main.roc",\n}\n\nimport plugin.Build\nimport plugin.Web\n\nbuild : Build\nbuild = Build.{ web: %s }\n' "$out" > "$app/Build.roc"
 	# The app first: boink takes the first .roc argument as the app, and --replace-dep names one.
 	o=$("$boink" build --roc="$roc" $ROC_LOWER --opt=size --no-cache "$app/app.roc" --replace-dep ./platforms/web/main.roc "./platforms/web/$file" 2>&1)
 	rc=$?
@@ -46,5 +47,5 @@ for kind in path hash; do
 	printf '%s\n' "$o" | grep '^single: '
 done
 PW="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" \
-	timeout 200 node tests/e2e/single_site.mjs "$work-path/app.html" "$work-hash/hash.html" || bad=1
+	timeout 200 node tests/e2e/single_site.mjs "$work-path/src/app.html" "$work-hash/src/hash.html" || bad=1
 exit $bad

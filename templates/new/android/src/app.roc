@@ -1,14 +1,14 @@
 app [Model, main] {
-	pf: platform "{{roc-boink-macos}}",
+	pf: platform "{{roc-boink-android}}",
 	core: "{{roc-boink-core}}",
-	macos: "{{roc-boink-appkit}}",
+	mobile: "{{roc-boink-mobile}}",
 }
 
 import core.App
 import core.View
 import core.Ctx
 import core.Template
-import Counter
+import /lib/components/Counter
 
 # A counter from a template: boink compiles Counter.boink to the module Counter.
 Model : Counter.Model

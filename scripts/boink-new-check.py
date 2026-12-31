@@ -9,9 +9,9 @@
       placeholders replaced by the URLs, byte for byte.
   boink-new-check.py rules TEMPLATES URLS...
       the template rules (RELEASING.md, "template/ in a platform bundle"):
-      1. a placeholder is only the whole string of an entry of the app.roc header
+      1. a placeholder is only the whole string of an entry of the src/app.roc header
          (`name: "{{key}}"` or `pf: platform "{{key}}"`); no other file and no other part
-         of app.roc has `{{`;
+         of src/app.roc has `{{`;
       2. no header entry is `roc:`;
       3. each key is the name of a row of the URL lists, and the URL of each row ends in
          `/<name>-<hash>.tar.zst`;
@@ -24,6 +24,9 @@ def tree(d):
     """The files under D as sorted paths from D with `/` (a template may have subdirectories)."""
     return sorted(os.path.relpath(os.path.join(r, f), d).replace(os.sep, "/") for r, _, fs in os.walk(d) for f in fs)
 
+
+# The app file of a template: the one with the placeholders and the `roc:` entry.
+APP = "src/app.roc"
 
 PLACE = re.compile(rb"\{\{([^{}]*)\}\}")
 HEADER = re.compile(rb"\Aapp \[[^\]]*\] \{\n((?:\t[a-z_][a-z0-9_]*: (?:platform )?\"[^\"\n]*\",\n)+)\}\n")
@@ -38,16 +41,16 @@ def rules(tdir, urls):
     n = 0
     for p in sorted(os.listdir(tdir)):
         names = tree(os.path.join(tdir, p))
-        if "app.roc" not in names:
-            sys.exit(f"{tdir}/{p} has no app.roc")
+        if APP not in names:
+            sys.exit(f"{tdir}/{p} has no {APP}")
         for f in names:
             path = os.path.join(tdir, p, f)
             text = open(path, "rb").read()
             if b"https://" in text or ASSET.search(text):
                 sys.exit(f"rule 5: {path} has a filled URL (https:// or -<hash>.tar.zst)")
-            if f != "app.roc":
+            if f != APP:
                 if b"{{" in text:
-                    sys.exit(f"rule 1: {path} has a placeholder; only the app.roc header has them")
+                    sys.exit(f"rule 1: {path} has a placeholder; only the {APP} header has them")
                 continue
             m = HEADER.match(text)
             if not m:
@@ -111,7 +114,7 @@ def main():
             sys.exit(f"{out} has the files {got}, not {want}")
         for f in want:
             exp = fill(open(os.path.join(tdir, f), "rb").read(), urls, os.path.join(tdir, f))
-            if f == "app.roc":  # boink new adds the Roc pin as the last header entry
+            if f == APP:  # boink new adds the Roc pin as the last header entry
                 exp = exp.replace(b"\n}\n", b'\n\troc: "' + pin + b'",\n}\n', 1)
             if open(os.path.join(out, f), "rb").read() != exp:
                 sys.exit(f"{out}/{f} is not {tdir}/{f} with its placeholders replaced")

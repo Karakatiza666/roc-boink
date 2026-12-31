@@ -1,5 +1,5 @@
 app [Model, main] {
-	pf: platform "{{roc-boink-web}}",
+	pf: platform "{{roc-boink-blitz}}",
 	core: "{{roc-boink-core}}",
 	html: "{{roc-boink-html}}",
 }
@@ -8,7 +8,7 @@ import core.App
 import core.View
 import core.Ctx
 import core.Template
-import Counter
+import /lib/components/Counter
 
 # A counter from a template: boink compiles Counter.boink to the module Counter.
 Model : Counter.Model
