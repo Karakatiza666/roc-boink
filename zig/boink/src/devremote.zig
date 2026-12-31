@@ -29,6 +29,7 @@
 
 const std = @import("std");
 const Io = std.Io;
+const FileHash = @import("file_hash.zig").FileHash;
 const builtin = @import("builtin");
 const stage = @import("stage.zig");
 const devmod = @import("dev.zig");
@@ -848,12 +849,12 @@ pub const Remote = struct {
         const cwd = Io.Dir.cwd();
         // `URL_SCHEME` (apk.sh: the links that the app opens) is part of the host APK too.
         const scheme = if (r.kind == .android) r.env.get("URL_SCHEME") orelse "" else "";
-        var hash = try platformHash(a, r.io, k, r.platform) +% if (scheme.len == 0) 0 else std.hash.Wyhash.hash(0, scheme);
+        var hash = try platformHash(a, r.io, k, r.platform) +% if (scheme.len == 0) 0 else FileHash.hash(0, scheme);
         // wgpu-native and its license list are in a GPU app's APK, so they are part of the host.
         const wgpu = r.env.get("WGPU_DIR") orelse k.wgpu;
         if (r.gpu) {
             if (!try r.gpuHost(a)) return 1;
-            hash +%= std.hash.Wyhash.hash(0, "gpu");
+            hash +%= FileHash.hash(0, "gpu");
             hash +%= hashFile(a, r.io, try std.fs.path.join(a, &.{ wgpu, r.abi, "libwgpu_native.so" }));
             hash +%= hashFile(a, r.io, try std.fs.path.join(a, &.{ wgpu, "THIRD_PARTY_LICENSES.md" }));
         }
@@ -999,7 +1000,7 @@ pub const Remote = struct {
 /// One number for the host APK: the URL bundle's hash, or (a checkout) the contents of the
 /// Gradle host, apk.sh and the archives of the ABI.
 fn platformHash(a: std.mem.Allocator, io: Io, k: Remote.Kit, platform: []const u8) !u64 {
-    if (stage.isUrl(platform)) return std.hash.Wyhash.hash(0, stage.urlHash(platform) orelse platform);
+    if (stage.isUrl(platform)) return FileHash.hash(0, stage.urlHash(platform) orelse platform);
     var sum: u64 = 0;
     hashTree(a, io, k.dir, "host", &sum, 0);
     sum +%= hashFile(a, io, k.script);
@@ -1011,7 +1012,7 @@ fn platformHash(a: std.mem.Allocator, io: Io, k: Remote.Kit, platform: []const u
 fn hashFile(a: std.mem.Allocator, io: Io, path: []const u8) u64 {
     const data = Io.Dir.cwd().readFileAlloc(io, path, a, .limited(256 << 20)) catch return 0;
     defer a.free(data);
-    var h = std.hash.Wyhash.init(0);
+    var h = FileHash.init(0);
     h.update(path);
     h.update(data);
     return h.final();

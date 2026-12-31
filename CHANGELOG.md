@@ -2,6 +2,8 @@
 
 ### Fixed
 
+- `boink dev` and `boink build` could keep an old build after an edit that did not change the size of a file: the hash of the build lost the edit when a file after it, such as a program, had certain bytes. The keys are now XxHash64, and each build is made again once.
+- `boink dev` builds a file that got another text of the same size and its old time, as `cp -p` gives it.
 - A lambda in a handler that reads the model, as `ctx.run!(|io| open!(r.id, io))` in an item of an `{#each}` or `n = rows.count_if(|r| r > limit)`, now reads a value that boink takes before the statement. Before, the lambda held the whole model, so while its task waited, the next write to a list copied the list.
 - macOS, iOS and Android: `io.when!` did not wake after a write of a handler or a refresh of the frame loop, only after a write of a task. It now wakes after each of them, as on the web.
 - Android: after Home and back, or a turn of the screen, a `gpu-surface` was black until the app got a new surface, and `frame!` on the old one failed. The surface now keeps its handle and its picture, and `frame!` waits while the app is hidden.
