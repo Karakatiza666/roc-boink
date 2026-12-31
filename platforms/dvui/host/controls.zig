@@ -30,6 +30,24 @@ pub const Rect = input.Rect;
 pub var devices: input.Devices = .{};
 /// The surface's rect at its last walk, in physical px.
 pub var surface: ?Rect = null;
+/// What lies over the surface since its last walk (a control, or an element with a background): a press there is not on the game.
+var covers: [64]Rect = undefined;
+var cover_count: usize = 0;
+/// The surface had its walk in this frame, so what is walked now lies over it.
+pub var surface_walked = false;
+
+/// The walk of the surface: its rect, and nothing over it yet.
+pub fn setSurface(r: Rect) void {
+    surface = r;
+    cover_count = 0;
+    surface_walked = true;
+}
+
+pub fn cover(r: Rect) void {
+    if (cover_count == covers.len) return;
+    covers[cover_count] = r;
+    cover_count += 1;
+}
 /// The pointer is locked (`pointer.zig`).
 pub var locked = false;
 /// A text field has the focus (the last walk).
@@ -117,6 +135,12 @@ fn focus() void {
 
 fn on(x: f32, y: f32) bool {
     const r = surface orelse return false;
+    if (!inside(r, x, y)) return false;
+    for (covers[0..cover_count]) |over| if (inside(over, x, y)) return false;
+    return true;
+}
+
+fn inside(r: Rect, x: f32, y: f32) bool {
     return x >= r.x and y >= r.y and x < r.x + r.w and y < r.y + r.h;
 }
 
@@ -208,6 +232,7 @@ fn blockAfterPut(vsync: bool) Block {
 fn reset() void {
     devices = .{};
     surface = null;
+    cover_count = 0;
     locked = false;
     typing = false;
     now_ns = 0;
@@ -263,6 +288,27 @@ test "with no surface a place is in device pixels of the window, and a button do
     try expectEqual(30, @as(f32, @bitCast(b[30])));
     try expectEqual(10, @as(f32, @bitCast(b[31])));
     try expectEqual(0, b[34]);
+}
+
+test "a press on what lies over the surface is not on it, until the surface is walked again" {
+    reset();
+    defer reset();
+    setSurface(.{ .x = 0, .y = 0, .w = 200, .h = 100 });
+    cover(.{ .x = 10, .y = 10, .w = 50, .h = 20 });
+    button(1, true, 20, 15);
+    finger(1, .down, 20, 15);
+    var b = blockAfterPut(true);
+    try expectEqual(0, b[34]);
+    try expectEqual(0, b[86]);
+    button(1, true, 20, 40);
+    finger(1, .down, 20, 40);
+    b = blockAfterPut(true);
+    try expectEqual(1, b[34]);
+    try expectEqual(1 | 1 << 1 | 1 << 8, b[86]);
+    button(1, false, 20, 40);
+    setSurface(.{ .x = 0, .y = 0, .w = 200, .h = 100 });
+    button(1, true, 20, 15);
+    try expectEqual(1, blockAfterPut(true)[34]);
 }
 
 test "a finger and the wheel count on the surface only" {

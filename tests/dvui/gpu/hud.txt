@@ -1,0 +1,19 @@
+# tests/dvui/apps/gpu_hud.roc on the GPU host: controls over the picture of a game. The picture shows through the panel, and
+# a press on the picture is one of the game.
+scheme light
+click #paint
+until 10000 expect text #done "painted"
+drag #pic 40 200 60 200
+wait 200
+click #show
+expect text #shown "presses 1, taps 0"
+drag #jump 5 5 6 6
+wait 200
+click #show
+expect text #shown "presses 1, taps 1"
+# On the picture under the panel: the panel has it.
+drag #pic 180 6 182 6
+wait 200
+click #show
+expect text #shown "presses 1, taps 1"
+screenshot "@SCREENS@/hud.png"

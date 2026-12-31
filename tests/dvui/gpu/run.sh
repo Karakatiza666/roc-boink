@@ -1,12 +1,13 @@
 #!/bin/sh
 # dvui-gpu-window: the DVUI GPU host (window-gpu) with no display of the machine.
-# Usage: run.sh LIBWGPU COUNTER WINDOWS CANVAS PLAIN_CANVAS LOOP ODD_IMAGES. The Vulkan ICD: VK_ICD_FILENAMES.
+# Usage: run.sh LIBWGPU COUNTER WINDOWS CANVAS PLAIN_CANVAS LOOP ODD_IMAGES HUD. The Vulkan ICD: VK_ICD_FILENAMES.
 #
 # | Run | Video | Checks |
 # | --- | --- | --- |
 # | counter, windows | offscreen | screenshots of P's target against the goldens, the window shows with its first frame |
 # | counter, frame loop | offscreen | `Dvui.latency` reaches `Present.Options.latency` (1 with no prop, 2 for `Smooth`) |
 # | canvas | offscreen, P 40 ms per record | a GPU canvas in DVUI's pass (goldens), no read-back, `frame!` answers after its present, no wait for a record slot, the canvas goes and comes back |
+# | controls over a canvas | offscreen | the picture shows through a panel (golden), a press beside the controls is one of the game |
 # | frame loop, P 40 ms per record | P's record slots pace the turns, arrival turns come, a hidden window stops the loop (golden) |
 # | frame loop | with no vsync the turns run above 60 a second |
 # | frame loop, one record held back | P reports `throttled`: the loop stops, retries and goes on |
@@ -19,7 +20,7 @@
 #
 # UPDATE=1 writes the goldens from this run.
 abs() { case $1 in /*) echo "$1" ;; *) echo "$PWD/$1" ;; esac; }
-WGPU=$(abs "$1") COUNTER=$(abs "$2") WINDOWS=$(abs "$3") CANVAS=$(abs "$4") PLAIN=$(abs "$5") LOOP=$(abs "$6") ODD=$(abs "$7")
+WGPU=$(abs "$1") COUNTER=$(abs "$2") WINDOWS=$(abs "$3") CANVAS=$(abs "$4") PLAIN=$(abs "$5") LOOP=$(abs "$6") ODD=$(abs "$7") HUD=$(abs "$8")
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../../.." && pwd)
 DIR=$ROOT/.tmp/dvui-gpu
@@ -90,6 +91,8 @@ kept() { # name, the file name of the program
 	[ -s "$folder/gpu-pipelines" ] && [ ! -e "$folder/gpu-pipelines.used" ] || bad "$1: no file of the pipelines in $folder"
 }
 kept canvas "$CANVAS"
+app hud "$HUD" "$HERE/hud.txt" offscreen
+shot hud.png
 # The frame loop. `turns NAME A B`: the vsync turns between the A-th and B-th `window turns`.
 # `records NAME A B`: the records handed to P between the same two.
 delta() { # field name a b

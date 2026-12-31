@@ -1,0 +1,9 @@
+test "Hud: the pointer on a canvas and on the controls over it"
+ok 1 drag css "#pic" 0.5 0.5 0.6 0.5
+ok 2 expect-text css "#seen" "game 1 panel 0 taps 0"
+ok 3 drag css "#pic" 0.1 0.1 0.2 0.1
+ok 4 expect-text css "#seen" "game 1 panel 1 taps 0"
+ok 5 click role button "Jump"
+ok 6 expect-text css "#seen" "game 1 panel 1 taps 1"
+ok 7 expect-law
+passed 7 of 7

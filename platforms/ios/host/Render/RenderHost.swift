@@ -35,8 +35,8 @@ import SwiftUI
     var dialog: NodeModel? { get }
     /// GP4 (A2): a Back while a dialog shows is its `close`. True when one showed.
     @discardableResult func dialogBack() -> Bool
-    /// The view of a `gpu-surface` (Live/GpuSurface.swift).
-    func gpuSurface(_ node: NodeModel) -> AnyView
+    /// The view of a `gpu-surface` (Live/GpuSurface.swift). `fillsHeight`: without a height of its own it takes the room.
+    func gpuSurface(_ node: NodeModel, fillsHeight: Bool) -> AnyView
     /// The mark of an element that a game reaches (Live/Devices.swift), or nil. The answer is the same for the life of the node.
     func mark(_ node: NodeModel) -> AnyView?
     /// The element with the focus that the game moves. Observable.

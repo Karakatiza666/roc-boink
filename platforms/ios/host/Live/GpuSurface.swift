@@ -8,13 +8,14 @@ import UIKit
 /// Without `width` it fills the width, without `height` it is 200 points high (`Sizes` of Controls.swift has the sizes of the element).
 struct GpuSurfaceBox: View {
     let node: NodeModel
+    let fillsHeight: Bool
 
     var body: some View {
         GpuSurface(name: node.attrs["name"] ?? "")
             // It grows only at a side that touches the edge of the safe area. The box of the element keeps its size.
             .ignoresSafeArea(.container, edges: LiveApp.fullscreen ? .all : [])
             .frame(minWidth: 0, maxWidth: .infinity)
-            .frame(height: node.attrs["height"] == nil ? 200 : nil)
+            .frame(height: node.attrs["height"] == nil && !fillsHeight ? 200 : nil)
     }
 }
 

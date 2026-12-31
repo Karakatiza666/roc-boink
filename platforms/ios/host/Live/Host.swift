@@ -187,7 +187,7 @@ import UIKit
         frames.sync()
     }
 
-    func gpuSurface(_ node: NodeModel) -> AnyView { AnyView(GpuSurfaceBox(node: node)) }
+    func gpuSurface(_ node: NodeModel, fillsHeight: Bool) -> AnyView { AnyView(GpuSurfaceBox(node: node, fillsHeight: fillsHeight)) }
 
     func mark(_ node: NodeModel) -> AnyView? {
         let focusable = ["button", "checkbox", "switch"].contains(node.tag)

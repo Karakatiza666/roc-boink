@@ -1,6 +1,7 @@
 // The Compose factory of the V1 vocabulary (A1-SPEC.md 2.2): one composable per mirror node, keyed by identity.
 package dev.boink.host
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,6 +25,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Slider
@@ -48,6 +50,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -259,12 +262,43 @@ private fun Modifier.common(host: Host, n: Node): Modifier {
 
 private fun Modifier.insets(n: Node): Modifier = Props.insets(n.prop("padding")).let { padding(it.start.toInt().dp, it.top.toInt().dp, it.end.toInt().dp, it.bottom.toInt().dp) }
 
+/** `fill` and `radius`. A finger on a filled element does not reach what is under it in an `overlay`. */
+@Composable
+private fun Modifier.filled(n: Node): Modifier {
+    val color = ink(Props.ink(n.prop("fill"))) ?: return this
+    val radius = ((n.prop("radius") as Long?) ?: 0L).toInt().dp
+    // Compose gives a finger only to the topmost sibling that has a pointer input, also when that one does nothing with it.
+    return pointerInput(Unit) {}.background(color, RoundedCornerShape(radius))
+}
+
 private fun spacing(n: Node) = ((n.prop("spacing") as Long?) ?: 0L).toInt().dp
 
 private fun columnAlign(n: Node): Alignment.Horizontal = when (n.prop("align")) {
     "center" -> Alignment.CenterHorizontally
     "end" -> Alignment.End
     else -> Alignment.Start
+}
+
+private fun anchor(n: Node): Alignment = when (n.prop("anchor")) {
+    "top" -> Alignment.TopCenter
+    "top-end" -> Alignment.TopEnd
+    "start" -> Alignment.CenterStart
+    "center" -> Alignment.Center
+    "end" -> Alignment.CenterEnd
+    "bottom-start" -> Alignment.BottomStart
+    "bottom" -> Alignment.BottomCenter
+    "bottom-end" -> Alignment.BottomEnd
+    else -> Alignment.TopStart
+}
+
+/** `overlay`: the first child gives the size, or fills the size that the element has. The box of the others has no pointer input, so a finger beside them is on the first child. */
+@Composable
+private fun OverlayView(host: Host, n: Node, mod: Modifier) = Box(mod, propagateMinConstraints = true) {
+    val under = n.kids.firstOrNull { it.seen } ?: return@Box
+    key(under.key) { NodeView(host, under) }
+    Box(Modifier.matchParentSize().insets(n)) {
+        ForEachChild(n) { if (it.seen && it !== under) NodeView(host, it, Modifier.align(anchor(it))) }
+    }
 }
 
 /** The keyboard of a `text-field`: `keyboard` and `secure`. */
@@ -338,7 +372,7 @@ private fun Element(host: Host, n: Node, place: Modifier) {
         "column", "form" -> PaletteScope(n) {
             val loose = loose(host, n)
             Column(
-                mod.insets(n),
+                mod.filled(n).insets(n),
                 verticalArrangement = if (loose) Arrangement.Top else Arrangement.spacedBy(spacing(n)),
                 horizontalAlignment = columnAlign(n),
             ) { ColumnKids(host, n, if (loose) spacing(n) else 0.dp) }
@@ -346,7 +380,7 @@ private fun Element(host: Host, n: Node, place: Modifier) {
         "row" -> PaletteScope(n) {
             val loose = loose(host, n)
             Row(
-                mod.insets(n),
+                mod.filled(n).insets(n),
                 horizontalArrangement = if (loose) Arrangement.Start else Arrangement.spacedBy(spacing(n)),
                 verticalAlignment = when (n.prop("align")) {
                     "center" -> Alignment.CenterVertically
@@ -363,7 +397,7 @@ private fun Element(host: Host, n: Node, place: Modifier) {
             val box = remember(n.key, up) { ScrollBox(n.key, state, up) }
             CompositionLocalProvider(LocalScrollBox provides box) {
                 Column(
-                    mod.onGloballyPositioned { box.box = it }.verticalScroll(state).insets(n),
+                    mod.filled(n).onGloballyPositioned { box.box = it }.verticalScroll(state).insets(n),
                     verticalArrangement = if (loose) Arrangement.Top else Arrangement.spacedBy(spacing(n)),
                     horizontalAlignment = columnAlign(n),
                 ) { ColumnKids(host, n, if (loose) spacing(n) else 0.dp) }
@@ -493,6 +527,7 @@ private fun Element(host: Host, n: Node, place: Modifier) {
         }
         // GP4: a window over all (Dialog.kt); nothing in its place.
         Screens.DIALOG -> DialogView(host, n)
+        "overlay" -> PaletteScope(n) { OverlayView(host, n, mod) }
         // GPU14: the surface of core GpuDevice (GpuSurface.kt).
         "gpu-surface" -> GpuSurface(host, n, mod)
         else -> {}

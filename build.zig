@@ -1844,6 +1844,8 @@ fn addAndroidDevice(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) voi
         .{ .name = "anim", .dir = "tests/android/anim_tpl", .module = "Cases" },
         // The element `progress`: the items progress-*.
         .{ .name = "progress", .dir = "tests/android/progress_tpl", .module = "Bars" },
+        // Controls over a `gpu-surface`: the items overlay-*.
+        .{ .name = "overlay", .dir = "tests/android/overlay_tpl", .module = "Hud" },
         // Share, copy, haptics and the app state: the items phone-*.
         .{ .name = "phone", .dir = "tests/android/phone_tpl", .module = "Phone" },
         // The loops of `play:`: the items play-*.
@@ -2182,6 +2184,8 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
         .{ .name = "lazy", .module = "Notes", .in = "tests" },
         // The element `progress` with each kind of value; the app of the device items progress-*.
         .{ .name = "progress", .module = "Bars", .in = "tests" },
+        // `overlay`, `anchor`, `fill` and `radius`; the app of the device items overlay-*.
+        .{ .name = "overlay", .module = "Hud", .in = "tests" },
         // Share, copy, haptics and the `app-state` media feature; the app of the device items phone-*.
         .{ .name = "phone", .module = "Phone", .in = "tests" },
         // AD5: storage (`<boink:persist>`, a local file seed, a removed key, `io.exclusive!`) and HTTP (a load, replies, a timeout).
@@ -3744,6 +3748,7 @@ fn addDvuiGpuWindow(b: *std.Build, roc: []const u8, with_dvui: bool, target: std
         .{ "plain-canvas", "tests/dvui/apps/gpu_canvas.roc", true },
         .{ "loop", "tests/dvui/apps/gpu_loop.roc", false },
         .{ "odd-images", "tests/dvui/apps/odd_images.roc", false },
+        .{ "hud", "tests/dvui/apps/gpu_hud.roc", false },
     }) |a| {
         const host_lib = if (a[2]) plain.lib else g.lib;
         const host_sdl = if (a[2]) plain.sdl else g.sdl;
@@ -3767,7 +3772,7 @@ fn addDvuiGpuWindow(b: *std.Build, roc: []const u8, with_dvui: bool, target: std
         }
         cc.addArgs(&.{ "-lm", "-ldl", "-lpthread" });
     }
-    for ([_][]const u8{ "run.sh", "counter.txt", "windows.txt", "canvas.txt", "loop.txt", "loop.png", "plain.txt", "fail.txt", "pngdiff.py", "counter.png", "counter-2.png", "windows.png", "canvas.png", "canvas-2.png", "canvas-3.png" }) |f| run.addFileInput(b.path(b.fmt("tests/dvui/gpu/{s}", .{f})));
+    for ([_][]const u8{ "run.sh", "counter.txt", "windows.txt", "canvas.txt", "loop.txt", "loop.png", "plain.txt", "fail.txt", "pngdiff.py", "counter.png", "counter-2.png", "windows.png", "canvas.png", "canvas-2.png", "canvas-3.png", "hud.txt", "hud.png" }) |f| run.addFileInput(b.path(b.fmt("tests/dvui/gpu/{s}", .{f})));
     run.addFileInput(b.path("tests/dvui/window/odd-images.sh"));
     run.addFileInput(b.path("tests/gpu/x11.sh"));
     if (b.graph.environ_map.get("VK_ICD_FILENAMES") == null and b.graph.environ_map.get("VK_DRIVER_FILES") == null) {

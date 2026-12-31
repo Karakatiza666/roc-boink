@@ -76,9 +76,9 @@
         // Drawing (step M19, upstream Drawing.swift): a surface draws its `scene` (one mark a
         // line, `Mac.scene_word`) with Core Graphics, reading native sources (`synthetic.wave`,
         // `synthetic.level`) at each frame; an overlay holds a background (its first child) and
-        // a foreground over it (its second).
+        // the others over it.
         .{ .name = "surface", .attrs = .{ "aria-label", "scene", "space", "background", "pacing", "trail", "reset", "shader-warp", "shader-composite", "shader-params" }, .doc = "a drawing surface: one view drawing a scene of marks; sends shader" },
-        .{ .name = "overlay", .attrs = .{ "horizontal", "vertical", "padding" }, .doc = "its first child fills it, its second goes over it inside padding" },
+        .{ .name = "overlay", .attrs = .{ "horizontal", "vertical", "padding" }, .doc = "its first child fills it and gives it its size; the others lie on it inside padding, each at its `anchor`, or at `horizontal` and `vertical`" },
         // GPU15: the surface of core `GpuDevice.surface!` (docs/design/gpu-worker-design.md 6.6).
         .{ .name = "gpu-surface", .attrs = .{"name"}, .doc = "the GPU surface `name` of core `GpuDevice.surface!(name)`: an NSView with a CAMetalLayer; the app's kernels write it and `frame!` shows it (Metal). Without `width` and `height` it is 320 by 200 points" },
         // Picked files (step M13, upstream ui-file-button and ui-drop-zone): each sends `files`
@@ -89,7 +89,7 @@
     },
     // The frame: every element (upstream `frame_attrs`). `data-control`: a press on the element holds a
     // virtual button of core `Controls`, as on the web.
-    .attributes = .{ "width", "height", "squeeze", "id", "data-control" },
+    .attributes = .{ "width", "height", "squeeze", "id", "data-control", "anchor" },
     // Hole kinds of a plain attribute with an expression: any attribute 11, a live value 12.
     // No flag: `checked` and `enabled` are the words `true` and `false` (typed below).
     .holes = .{ .attr = 11, .live = 12, .flag = 13 },
@@ -446,8 +446,8 @@
         .{ .name = "align", .tag = "hstack", .value = "Mac.vertical_align_word({value})", .module = "macos.Mac", .words = .{ "top", "center", "bottom", "first-baseline", "fill" }, .doc = "Mac.VerticalAlign: Top, Center, Bottom, FirstBaseline, Fill" },
         .{ .name = "align", .tag = "row", .value = "Mac.vertical_align_word({value})", .module = "macos.Mac", .words = .{ "top", "center", "bottom", "first-baseline", "fill" }, .doc = "Mac.VerticalAlign: Top, Center, Bottom, FirstBaseline, Fill" },
         .{ .name = "distribution", .value = "Mac.distribution_word({value})", .module = "macos.Mac", .words = .{ "gravity", "fill", "fill-equally", "fill-proportionally", "equal-spacing", "equal-centering" }, .doc = "Mac.Distribution: Gravity, Fill, FillEqually, FillProportionally, EqualSpacing, EqualCentering" },
-        .{ .name = "fill", .value = "Mac.color_word({value})", .module = "macos.Mac", .doc = "Mac.Color: Label, Accent, ControlBackground, Red, ..., Adaptive({ light, dark })" },
-        .{ .name = "color", .value = "Mac.color_word({value})", .module = "macos.Mac", .doc = "Mac.Color: Label, Accent, ControlBackground, Red, ..., Adaptive({ light, dark })" },
+        .{ .name = "fill", .value = "Mac.color_word({value})", .module = "macos.Mac", .doc = "Mac.Color: Label, Accent, ControlBackground, Red, ..., Adaptive({ light, dark }), Rgba(r, g, b, a)" },
+        .{ .name = "color", .value = "Mac.color_word({value})", .module = "macos.Mac", .doc = "Mac.Color: Label, Accent, ControlBackground, Red, ..., Adaptive({ light, dark }), Rgba(r, g, b, a)" },
         .{ .name = "border", .value = "Mac.border_word({value})", .module = "macos.Mac", .doc = "Mac.Border: NoBorder, Line({ color, width }), Dashed({ color, width })" },
         .{ .name = "radius", .value = "U32.to_str({value})", .doc = "U32, points" },
         .{ .name = "opening-height", .value = "U32.to_str({value})", .doc = "U32, points" },
@@ -480,13 +480,14 @@
         // Drawing (step M19): a surface's scene and look, an overlay's placement.
         .{ .name = "scene", .value = "Mac.scene_word({value})", .module = "macos.Mac", .doc = "List(Mac.Mark): Fill(shape, color), Stroke(shape, { color, width }), Save, Restore, Translate(x, y), Rotate(a), Scale(x, y), Matrix({ a, b, c, d, tx, ty }), Opacity(n)" },
         .{ .name = "space", .value = "Mac.space_word({value})", .module = "macos.Mac", .words = .{"points"}, .doc = "Mac.Space: Points, Fit({ width, height })" },
-        .{ .name = "background", .value = "Mac.color_word({value})", .module = "macos.Mac", .doc = "Mac.Color: Label, Accent, ControlBackground, Red, ..., Adaptive({ light, dark })" },
+        .{ .name = "background", .value = "Mac.color_word({value})", .module = "macos.Mac", .doc = "Mac.Color: Label, Accent, ControlBackground, Red, ..., Adaptive({ light, dark }), Rgba(r, g, b, a)" },
         .{ .name = "pacing", .value = "Mac.pacing_word({value})", .module = "macos.Mac", .words = .{ "on-demand", "display" }, .doc = "Mac.Pacing: OnDemand, Display" },
         .{ .name = "trail", .value = "Mac.trail_word({value})", .module = "macos.Mac", .words = .{"none"}, .doc = "Mac.Trail: NoTrail, Trail({ half_life_ms, zoom, turn, shift })" },
         .{ .name = "reset", .value = "U64.to_str({value})", .doc = "U64: a new value clears the trail" },
         .{ .name = "shader-params", .value = "Mac.params_word({value})", .module = "macos.Mac", .doc = "List((Str, Mac.Number)): the numbers the shader stages read as p.NAME" },
         .{ .name = "horizontal", .tag = "overlay", .value = "Mac.horizontal_align_word({value})", .module = "macos.Mac", .words = .{ "leading", "center", "trailing", "fill" }, .doc = "Mac.HorizontalAlign: Leading, Center, Trailing, Fill" },
         .{ .name = "vertical", .tag = "overlay", .value = "Mac.overlay_vertical_word({value})", .module = "macos.Mac", .words = .{ "top", "center", "bottom", "fill" }, .doc = "Mac.OverlayVertical: Top, Center, Bottom, Fill" },
+        .{ .name = "anchor", .value = "Mac.anchor_word({value})", .module = "macos.Mac", .words = .{ "top-leading", "top", "top-trailing", "leading", "center", "trailing", "bottom-leading", "bottom", "bottom-trailing" }, .doc = "Mac.Anchor: TopLeading, Top, TopTrailing, Leading, Center, Trailing, BottomLeading, Bottom, BottomTrailing: the place of a child in an `overlay`, at its natural size" },
         // C4: the shortcuts of a `shortcut` element (docs/BOINK_SCHEMA.md 21.2).
         .{ .name = "keys", .value = "Mac.keys_word({value})", .module = "macos.Mac", .doc = "List(Mac.Shortcut): Cmd(N), CmdShift(Z), Plain(Escape), With([Control, Option], K)" },
     },

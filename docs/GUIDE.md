@@ -2545,6 +2545,42 @@ A `column` does not scroll: what is past the end of the screen is cut off. Use `
 
 `ctx.scroll_to!` also scrolls a `<scroll>`. The selector names the `<scroll>` or an element around it. `Key(id)` brings the element with that `id` into view, and `Index(i)` the child element `i` of the `<scroll>`. In Roc code without a template, the builders are `Mobile.scroll`, `Mobile.switch` and `Mobile.slider`, and the props `Mobile.secure`, `Mobile.keyboard`, `Mobile.lines`, `Mobile.autofill`, `Mobile.step`, `Mobile.number_of` and `Mobile.on_number`. `examples/android/controls` has each of them.
 
+## Phone elements: `<overlay>`, controls over a picture
+
+The first child of an `<overlay>` fills it. Each other child lies on it at its `anchor`, and a later one is on top of an earlier one. This is the layout of a game: the picture, and its controls on the picture.
+
+```html
+<overlay width={Fill} height={Fill} padding={All(12)}>
+	<gpu-surface name="game" />
+	<row anchor={Top} fill={Rgba(28, 26, 23, 184)} radius={12} padding={All(8)} spacing={8}>
+		<text color={Hex(0xffffff)}>{score}</text>
+		<button onclick={|_, ctx| Frame.tell!(ctx, "pause")}>Pause</button>
+	</row>
+	<button anchor={BottomEnd} data-control={3}>Jump</button>
+</overlay>
+```
+
+| Part | Rule |
+|---|---|
+| Size | With no `width` or `height` the overlay is as large as its first child |
+| `anchor` | On a child: `TopStart` (default), `Top`, `TopEnd`, `Start`, `Center`, `End`, `BottomStart`, `Bottom`, `BottomEnd`. It has no meaning in another parent. A bar along an edge has `width={Fill}` also |
+| Blocks | A branch of an `{#if}` has one root, so each child that comes and goes has its own `{#if}` |
+| `padding` | On the overlay: the space between its edges and the children on the picture. The first child has no such space |
+| `fill`, `radius` | On `column`, `row`, `form` and `scroll`: the background and its round corners. `Rgba(r, g, b, a)` with an `a` under 255 lets the picture through |
+| Safe area | The children are in the safe area. In a full screen game only the `<gpu-surface>` goes on to the edges of the screen |
+| Touch | A finger on a control, on a `scroll` or on an element with `fill` stays there. A finger on another place, also on a `text` or between the children of a `column`, is on the first child. Each finger is on its own: one can hold a button while another moves in the game |
+
+The same layout on the other targets:
+
+| Target | The layer | The place | A translucent panel |
+|---|---|---|---|
+| Android, iOS | `<overlay>` | `anchor={BottomEnd}` | `fill={Rgba(0, 0, 0, 160)}` |
+| macOS | `<overlay>` | `anchor={BottomTrailing}`, or `horizontal` and `vertical` of the overlay for all | `<box fill={Rgba(0, 0, 0, 160)}>` |
+| DVUI | `Dvui.stack`, with a canvas of `width(Fill)` and `height(Fill)` first | `Dvui.anchor(BottomRight)` | `background: rgba(0, 0, 0, 0.6)` |
+| Web, Blitz | An element with `position: absolute; inset: 0; pointer-events: none` beside the canvas | CSS | CSS, with `pointer-events: auto` on each panel and control |
+
+In Roc code without a template, the builders are `Mobile.overlay`, `Mobile.anchor`, `Mobile.fill` and `Mobile.radius`.
+
 ## Lists of any value: `{#each}` over `iter`
 
 `{#each SRC as PAT, i (key)}` shows `SRC.iter().with_index()`: `SRC` is any value with `iter` (a `List`, `Dict`, `Set`, a range, an `Iter` chain, the call of a function of the `<script>`), `PAT` is a name, a tuple or a record pattern, and `i : U64` is the position in the shown sequence:
@@ -3119,7 +3155,7 @@ ASSETS=.boink/app/assets ORIENTATION=sensorLandscape FULLSCREEN=1 sh <platform>/
 
 An app that reads assets, plays sounds, keeps saves or draws text into images gets the code for this (about 200 KB on arm64). An app that calls `Asset.open!` also gets the decoders of packs, PNG and JPEG (about 230 KB). An app that calls `Audio.open!` also gets the mixer and the decoders of sounds (about 250 KB). Their licenses go to `assets/licenses/` ([The licenses of an app](#the-licenses-of-an-app)). An `<img>` needs none of them. Another app gets nothing of this.
 
-With `FULLSCREEN=1`, a `<gpu-surface>` at the edge of the safe area goes on to the edge of the screen. The other elements of the page stay in the safe area, so no button is under the camera. The space around the page has the `palette` of its root element. What the game draws at the edge of its surface can be under the camera or cut by a round corner: put important text in the page, or away from the edge.
+With `FULLSCREEN=1`, a `<gpu-surface>` at the edge of the safe area goes on to the edge of the screen. The other elements of the page stay in the safe area, so no button is under the camera. [`<overlay>`](#phone-elements-overlay-controls-over-a-picture) puts them on the picture. The space around the page has the `palette` of its root element. What the game draws at the edge of its surface can be under the camera or cut by a round corner: put important text in the page, or away from the edge.
 
 With `FRAME_TIMES=1`, `adb logcat -s BoinkTimes` shows a line every 2 seconds. It has the turns for each second and the refreshes of the display that ran no turn because the GPU thread was behind. Each part has three times in ms: the median, the 90th percentile and the longest.
 

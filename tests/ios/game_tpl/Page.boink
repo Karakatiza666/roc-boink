@@ -95,7 +95,11 @@ kept! = |io| {
 </script>
 
 <column spacing={4}>
-	<gpu-surface id="screen" name="screen" height={Fixed(120)} />
+	<overlay width={Fill} padding={All(8)}>
+		<gpu-surface id="screen" name="screen" height={Fixed(120)} />
+		<row id="hud" anchor={TopEnd} fill={Rgba(0, 0, 255, 128)} width={Fixed(40)} height={Fixed(24)} />
+		<text id="free" anchor={Bottom}>free</text>
+	</overlay>
 	<row spacing={4}>
 		<button onclick={|_, ctx| ctx.run!(setup!)}>setup</button>
 		<button onclick={|_, ctx| Frame.tell!(ctx, "é b")}>tell</button>
