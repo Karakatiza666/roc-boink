@@ -27,8 +27,8 @@ final class SplitBox: NSSplitView, NSSplitViewDelegate {
     private var firstNeeds = StoredSize()
     private var secondNeeds = StoredSize()
     private var least = StoredSize()
-    /// `first-size`: the first pane's opening size along the axis, set at the first layout
-    /// with room for it (`placed`), unless AppKit restored a remembered divider.
+    /// `first-size`: the first pane's opening size along the axis, set once the split has room
+    /// for it (`placeFirst`), unless AppKit restored a remembered divider (`placed`).
     var firstSize: Double?
     private var placed = false
 
@@ -90,6 +90,15 @@ final class SplitBox: NSSplitView, NSSplitViewDelegate {
 
     override func layout() {
         super.layout()
+        // A split that gets its room after the sync (a tab not yet shown). Not from inside
+        // the layout pass, which can undo the position.
+        guard !placed, firstSize != nil else { return }
+        onNextPass { [weak self] in self?.placeFirst() }
+    }
+
+    /// Put the divider at `first-size`: once, when there is room. The end of a sync calls it,
+    /// when the windows have their sizes and the panes are in place (Views.swift `sync`).
+    func placeFirst() {
         guard !placed, let size = firstSize else { return }
         let extent = isVertical ? bounds.width : bounds.height
         guard extent > CGFloat(size) + dividerThickness else { return }
@@ -146,7 +155,11 @@ extension Host {
     /// A `sidebar` or an `inspector`: its view is in a pane of the window, not in a stack.
     static func isSidePane(_ n: Node) -> Bool { n.name == sidebarName || n.name == inspectorName }
 
-    func makeSplit() -> SplitBox { SplitBox() }
+    func makeSplit() -> SplitBox {
+        let split = SplitBox()
+        splitViews.add(split)
+        return split
+    }
 
     /// The view of a `panes` element (its content) and of a side pane: a vertical stack.
     func makePaneStack(_ n: Node) -> NSStackView {

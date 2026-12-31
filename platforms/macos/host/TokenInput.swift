@@ -18,6 +18,9 @@ final class TokenInput: NSTokenField {
     /// While true, the delegate answers plain Strings, so that `objectValue` keeps the typed
     /// text apart from the tokens.
     private(set) var readingEditor = false
+    /// The typed text at the last change of the field editor, read before `objectValue`
+    /// (which validates the editing) can rewrite the editor. "" once the editing ended.
+    private var typedText = ""
 
     static func clean(_ text: Substring) -> String {
         var out = Substring(text.map { $0 == "\n" || $0 == "\r" ? " " : $0 })
@@ -43,13 +46,27 @@ final class TokenInput: NSTokenField {
         }
     }
 
-    /// The text that is typed and is no token yet.
+    /// The text that is typed and is no token yet: what the field editor has, else what it
+    /// had at its last change, unless the app has that as a token.
     var draft: String {
-        guard let editor = currentEditor() as? NSTextView else { return "" }
-        // In the field editor each token is one attachment character; the rest is typed text.
-        // `objectValue` need not have the typed text while the field edits.
-        return editor.string.split(separator: "\u{fffc}").map { TokenInput.clean($0) }.filter { !$0.isEmpty }.joined(separator: " ")
+        if let editor = currentEditor() as? NSTextView {
+            let live = TokenInput.typed(in: editor.string)
+            if !live.isEmpty { return live }
+        }
+        return reported.contains { $0.utf8.elementsEqual(typedText.utf8) } ? "" : typedText
     }
+
+    /// In the field editor each token is one attachment character; the rest is typed text.
+    /// `objectValue` need not have the typed text while the field edits.
+    static func typed(in editorString: String) -> String {
+        editorString.split(separator: "\u{fffc}").map { TokenInput.clean($0) }.filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
+    /// The field editor's text changed (`controlTextDidChange`).
+    func noteTyped(_ editorString: String) { typedText = TokenInput.typed(in: editorString) }
+
+    /// The editing ended: AppKit made a token of the typed text.
+    func forgetTyped() { typedText = "" }
 
     private func same(_ a: [String], _ b: [String]) -> Bool {
         a.count == b.count && zip(a, b).allSatisfy { $0.utf8.elementsEqual($1.utf8) }
@@ -79,6 +96,7 @@ final class TokenInput: NSTokenField {
     /// The draft goes with the field: the end of the editing adds nothing.
     func discardDraft() {
         delegate = nil
+        typedText = ""
         _ = abortEditing()
     }
 }

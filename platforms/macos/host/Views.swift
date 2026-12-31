@@ -1190,6 +1190,11 @@ extension Host {
             page.flexible = flexibleNow
             if isWindow && !page.opened { openWindow(page) }
         }
+        // The dividers with a `first-size`, now that the windows have their sizes.
+        for split in splitViews.allObjects {
+            split.window?.contentView?.layoutSubtreeIfNeeded()
+            split.placeFirst()
+        }
         presentModals()
         // After the sheets are up: a popover in one needs its window on the screen.
         syncPopovers(&unsettled)
@@ -1412,7 +1417,10 @@ extension Host {
         guard let field = note.object as? NSTextField, let n = byView[ObjectIdentifier(field)] else { return }
         endComposition(of: n)
         // AppKit has made a token of the typed text.
-        if let tokens = field as? TokenInput { tellTokens(tokens, of: n) }
+        if let tokens = field as? TokenInput {
+            tokens.forgetTyped()
+            tellTokens(tokens, of: n)
+        }
         dispatch("blur", at: n)
     }
 
@@ -1421,6 +1429,8 @@ extension Host {
     func controlTextDidChange(_ note: Notification) {
         guard let field = note.object as? NSTextField, let n = byView[ObjectIdentifier(field)] else { return }
         let editor = note.userInfo?["NSFieldEditor"] as? NSTextView ?? field.currentEditor() as? NSTextView
+        // Before the tokens are read, which validates the editing.
+        if let tokens = field as? TokenInput, let editor { tokens.noteTyped(editor.string) }
         textChanged(at: n, in: editor) { text in
             if let tokens = field as? TokenInput {
                 tellTokens(tokens, of: n)
