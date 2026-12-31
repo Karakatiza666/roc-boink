@@ -517,9 +517,9 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
   // and of core Media (media.js: 160 to 179, and the calls 'set' and 'src' of the media holes and `src`):
   // `m[name](files, storagePrefix, root, module, signal, addon, fx, warn, handle)` gives the handler, `(k, num, text,
   // body, task, ac)` to [status, text, body, num]. A hold goes to the task's current scope, which
-  // ends it with the task; `ac.signal` is the task's cancel. A missing add-on is a failure (status
-  // 0; for gpu, 3: not on this page). `streams['=' + name]`: the loaded handler, for gpu's kind 127.
-  const streams = (name, ...a) => (streams[name] ??= addon(name).then((m) => (streams['=' + name] = m[name](files, storagePrefix, root, module, owned.signal, addon, fx, warn, handle)))).then((f) => f(...a), (e) => [name == 'gpu' || name == 'jobs' ? 3 : 0, e.message]);
+  // ends it with the task; `ac.signal` is the task's cancel. A missing add-on answers 3 (not on this page);
+  // for transfers 0, a network error. `streams['=' + name]`: the loaded handler, for gpu's kind 127.
+  const streams = (name, ...a) => (streams[name] ??= addon(name).then((m) => (streams['=' + name] = m[name](files, storagePrefix, root, module, owned.signal, addon, fx, warn, handle)))).then((f) => f(...a), (e) => [name == 'stream' ? 0 : 3, e.message]);
   // The id of the last job of `core.Worker` this instance asked for.
   let jobsMade = 0;
   // The pointer add-on (EV2, pointer.js): capture, lock, long press, the moves of a finger, the
@@ -2192,9 +2192,10 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
         const stop = streams('effects', 0, 0, arg, go);
         return () => stop.then((f) => f.call?.());
       }
-      // `<boink:region>`: region.js sends the formats and gives its stop function.
-      case 'boink:core.Region': {
-        const stop = streams('region', 0, go);
+      // `<boink:region>` and `<boink:paste>`: the add-on calls `go` and gives its stop function.
+      case 'boink:core.Region':
+      case 'paste': {
+        const stop = streams(kind === 'paste' ? 'paste' : 'region', 0, go);
         return () => stop.then((f) => f.call?.());
       }
       // The frame clock (`Html.on_frame`, docs/ANIMATION_DESIGN.md 5.4, 8.7): on each animation
@@ -2844,6 +2845,8 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
     try {
       // `Print.page!`: after this turn's patches, and outside the wasm that asked.
       if (k === 186) await sleep(0), print();
+      // No add-on has these: desktop, folders, TCP and SQLite are not on the web.
+      else if (k > 179 && k < 230 && k != 200) [status, rtext] = [3, 'not on the web'];
       else if (k > 77 && k < 80 || k > 104) [status, rtext = '', body = new Uint8Array(), rnum = 0] = await Promise.race([streams(k === 200 ? 'region' : k > 229 ? 'effects' : k > 159 ? 'media' : k > 139 ? 'jobs' : k > 119 ? 'gpu' : k > 104 ? 'stream' : 'locks', k, num, text, c, t, ac), stop.then(() => [2])]);
       else if (k === 2) await Promise.race([sleep(num), stop]);
       else if (k === 3) {

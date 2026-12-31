@@ -1,0 +1,32 @@
+; JS effects (BOINK_SPECS 6.27): the answers of Fx.js staged, the inputs that Roc sent, a handle
+; and a held call. A JS component's value: the web runs Holder.js, the native runner has
+; `emit-component`.
+(test "JS effects: staged answers, the inputs, a handle, a component"
+  (setup)
+  (steps
+    (answer-js "Fx.echo" ok "{\"text\":\"staged\",\"list\":[7,8]}")
+    (answer-js "Fx.refuse" fail "{\"Refused\":\"nope\"}")
+    (answer-js "Fx.explode" throw "kaboom")
+    (answer-js "Fx.wrong" ok "{\"count\":\"three\"}")
+    (answer-js "Fx.nothing" ok "{}")
+    (click (css "#js-calls"))
+    (expect-text (css "#js-calls-out") "staged 7,8 Failed: Refused(\"nope\"). The JavaScript threw: kaboom The answer does not fit its type: Fx.wrong: Expected a number, but found a string empty")
+    (expect-js-call "Fx.echo" 1 "{ \"list\": [1, 2, 3], \"text\": \"hi\" }")
+    (expect-js-call "Fx.refuse" 1 "\"no\"")
+    (answer-js "Fx.counter" handle)
+    (answer-js "Fx.bump" ok "6")
+    (answer-js "Fx.bump" ok "7")
+    (click (css "#js-handle"))
+    (expect-text (css "#js-handle-out") "6 7")
+    (expect-js-call "Fx.counter" 1 "5")
+    (expect-js-call "Fx.bump" 2 "{\"at\":{\"counter\":{\"boink_handle\":1}}}")
+    (answer-js "Fx.slow" hold)
+    (click (css "#js-slow"))
+    (expect-js-call "Fx.slow" 1 "300")
+    (expect-text (css "#js-slow-out") "")
+    (answer-js "Fx.bump" ok "11")
+    (click (css "#held"))
+    (only native (emit-component "Holder" "ready" "{\"boink_handle\":2}"))
+    (expect-text (css "#held-has") "1")
+    (click (css "#held-use"))
+    (expect-text (css "#held-use-out") "11")))

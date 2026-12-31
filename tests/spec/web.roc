@@ -267,7 +267,9 @@ run! = |page, { base, served_at }, source, k| {
 					) "&template" else ""
 					# The HTTP stubs need their hook in the page (platforms/web/www/test-http.js).
 					http = if (placed.any(|p| Step.stubbed(p.step))) "&http" else ""
-					hooks = "${resub}${template}${ports}${http}"
+					# The JS effect steps need their hook in the page (platforms/web/www/test-js.js).
+					effects = if (placed.any(|p| Step.js_step(p.step))) "&js=${percent(staged_json(Step.leading_js_answers(placed)))}" else ""
+					hooks = "${resub}${template}${ports}${http}${effects}"
 					("${app_url}?manual-time${bare}${hooks}", Ok(start_path(served_at, location ?? "/")))
 				}
 				Err(why) => return error({ line: 1, column: 1 }, why)
@@ -326,6 +328,8 @@ run! = |page, { base, served_at }, source, k| {
 	var $lines = [head]
 	var $failed = 0.U64
 	var $n = 0.U64
+	# The leading `answer-js` steps: their answers are in the page's URL already.
+	var $staged = Step.leading_js_answers(placed).len()
 	# `expect-react`'s window (docs/BOINK_SPECS.md 17): the check host's counters before the
 	# last action step (the start first, the mount included); read only in a spec with a
 	# checkpoint, so no other spec's page does more than its steps.
@@ -343,7 +347,12 @@ run! = |page, { base, served_at }, source, k| {
 			# After an action, the clock takes the animations it started. A checkpoint's
 			# `react` lines follow its verdict line.
 			now_st = $st
+			preset = $staged > 0
+			if preset {
+				$staged = $staged - 1
+			}
 			(done, said) = match p.step {
+				AnswerJs(_) if preset => (Ok(now_st), [])
 				ExpectReact(cp) =>
 					match checkpoint!(page, $counted, cp) {
 						Ok((Ok({}), ls)) => (Ok(now_st), ls)
@@ -892,6 +901,34 @@ step! = |page, st, s|
 				Err(_) => Err(got)
 			}
 		}
+		# JS effects, through the page's hook (test-js.js), as the native runner's.
+		AnswerJs({ name, answer }) => {
+			(how, text) = answer_parts(answer)
+			_ = js_hook!(page, "answer(${js_str(name)}, '${how}', ${js_str(text)})")?
+			Ok(st)
+		}
+		EmitJs({ name, event }) => {
+			(how, text) = match event {
+				Value(json) => ("value", json)
+				End => ("end", "")
+				Fail(json) => ("fail", json)
+			}
+			why = js_hook!(page, "emit(${js_str(name)}, '${how}', ${js_str(text)})")?
+			if (why == "") Ok(st) else Err(why)
+		}
+		ExpectJsCall({ name, index, json }) => {
+			got = js_hook!(page, "call(${js_str(name)}, ${index.to_str()})")?
+			match got.split_first(" ") {
+				Ok({ before: "ok", after }) if Step.same_json(after, json) => Ok(st)
+				Ok({ before: "ok", after }) => Err("call ${index.to_str()} of ${Emit.quote(name)} has ${Emit.quote(after)}")
+				Ok({ before: _, after }) => Err("${after} call(s) of ${Emit.quote(name)}")
+				Err(_) => Err(got)
+			}
+		}
+		ExpectJsListening({ name, count }) => {
+			got = js_hook!(page, "listening(${js_str(name)}, ${count.to_str()})")?
+			if (got == count.to_str()) Ok(st) else Err("${got} stream(s) of ${Emit.quote(name)}")
+		}
 		# The task failures since the last task check: none, or exactly the one named.
 		ExpectNoTaskErrors => task_check!(page, st, Err(NoText))
 		ExpectTaskError(want) => task_check!(page, st, Ok(want))
@@ -1278,6 +1315,43 @@ step! = |page, st, s|
 		}
 		_ => Err("${Step.name(s)} does not run on web")
 	}
+
+## Call the JS effect hook (platforms/web/www/test-js.js): `testJs.CALL`, as a string.
+js_hook! = |page, call| {
+	missing = "the page has no JS effect hook (serve.mjs gives it to a page URL with js)"
+	got = page.evaluate!("(async () => window.testJs ? String(await testJs.${call}) : '${missing}')()").map_err(Str.inspect)?
+	if (got == missing) Err(got) else Ok(got)
+}
+
+## How test-js.js names a staged answer, and its text.
+answer_parts : [Reply(Str), Fail(Str), Throw(Str), Hold, Handle] -> (Str, Str)
+answer_parts = |answer|
+	match answer {
+		Reply(json) => ("ok", json)
+		Fail(json) => ("fail", json)
+		Throw(message) => ("throw", message)
+		Hold => ("hold", "")
+		Handle => ("handle", "")
+	}
+
+## The staged answers as the JSON `[[name, how, text]]` that test-js.js reads from the URL.
+staged_json : List({ name : Str, answer : [Reply(Str), Fail(Str), Throw(Str), Hold, Handle] }) -> Str
+staged_json = |answers| {
+	rows = answers.map(
+		|a| {
+			(how, text) = answer_parts(a.answer)
+			"[${js_str(a.name)}, ${js_str(how)}, ${js_str(text)}]"
+		},
+	)
+	"[${Str.join_with(rows, ",")}]"
+}
+
+## Each byte of `s` as `%XX`, for a query value.
+percent : Str -> Str
+percent = |s| {
+	digit = |n| Str.from_utf8_lossy([if (n < 10) '0' + n else 'A' + n - 10])
+	Str.join_with(s.to_utf8().map(|b| "%${digit(b // 16)}${digit(b % 16)}"), "")
+}
 
 ## `expect frame-stats NAME [max] N`: counter NAME, in the order of `framestats.Name`, is N (or at most N).
 frames! = |page, st, name, n, at_most| {

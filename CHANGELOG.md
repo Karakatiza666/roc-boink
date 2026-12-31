@@ -19,6 +19,10 @@
 
 - `reorder` on a `<list>` lets the user drag rows to another place in the list. `onreorder` gets an `Input.Reorder`, `{ from, to }`: the places dragged (the selected rows when the drag begins on one of them) and the place before which they go. `Input.apply_reorder` gives the new list. Spec step `(host drag-row "#ID" PLACE GAP)`. Example: `examples/macos/table` (specs/reorder.scm). [Lazy lists](site/content/macos/lazy-lists.md#drag-reorder).
 
+### A host call that a host does not have answers `NotHere`
+
+- A system call with no service on the host (desktop, folder, TCP or SQLite calls on the web; unknown kinds on Blitz, DVUI, macOS, iOS and Android) answers `NotHere`. On the web, a call whose add-on the page did not get answers the same (HTTP transfers still give a network error). It no longer answers status 0, which some calls read as another error.
+
 ### Print and PDF
 
 - New `core.Print`: `Print.page!` opens the print panel and `Print.pdf!` makes the PDF of an element by its `id`. macOS does both, the web does `page!` (`window.print()`), the other platforms answer `NotHere`. An app with `grants` needs `Grant.print`. Example: `examples/macos/invoice`. [The system](site/content/boink/system.md).
@@ -77,6 +81,17 @@
 ### macOS: flow and grid
 
 - New `<flow>`: children in lines that wrap at the width. New `<grid columns={Fixed(3)}>` or `columns={AtLeast(160)}`: equal columns. Specs for macOS have `expect-rect`, which only the Mac runner checks. [Templates](site/content/macos/templates.md).
+### Web: paste
+
+- `<boink:paste on={|p| ...} />` works on the web, with the same `Files.Pasted` record as on macOS: files and pictures as picked-file handles, or a text. A focused text field pastes by itself. A site gets the new add-on `paste.js` only when the app has a `<boink:paste>`. [Events](site/content/web/events.md).
+### JavaScript effects: examples and recipe
+
+- New example `examples/js_effects`: `Words`, one call to JS with no npm package, and `Notes`, an IndexedDB store whose handle lives for the whole page. Its specs run on the native host (`Words`) and on the web (`Notes`, which needs a task that waits).
+- The JavaScript effects page has three worked examples in full: one call to pdf.js, a map SDK with a JS component and a stream, and a store for the whole app. [JavaScript effects](site/content/web/javascript-effects.md).
+- New recipe "Use a JS SDK" in docs/RECIPES.md. [Ports](site/content/web/boink-port.md) says when to use a port and when to use a JS effect.
+### Specs for JavaScript effects
+
+- New spec steps `answer-js`, `emit-js`, `expect-js-call`, `expect-js-listening` and `emit-component`, on the native runner and on `boink test --host=web`. [JavaScript effects](site/content/web/javascript-effects.md), docs/BOINK_SPECS.md 6.26.
 
 ### macOS: several windows
 
@@ -103,6 +118,7 @@
 
 - `core.Worker` has `unfold` and `stream!`: a service that gives items one ask at a time, with progress, on the web, macOS, iOS, Android, DVUI and Blitz. `fold_file!` gives a picked file to a service in pieces of 1 MiB. [Workers](site/content/macos/workers.md#streams-and-file-folds).
 - Web: a canceled task can close its service. Before, the close was dropped and the worker stayed.
+- New `<boink:paste on={|p| ...} />`: a paste that no text field takes, of files, a picture (as `Pasted picture.png`) or a text (`Files.Pasted`). New `<boink:open on={|got| ...} />`: the files that Finder or the Dock opens with the app, also those opened before it mounts. Both need `Grant.files` when the app has `grants`. Blitz, DVUI and mobile refuse both; the web has `<boink:paste>` (below) and refuses `<boink:open>`. Example: `examples/macos/paste_board`. [Files](site/content/boink/files.md).
 
 ### macOS: dialogs and sheets
 

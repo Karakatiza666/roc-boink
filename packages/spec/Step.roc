@@ -84,6 +84,18 @@ Step := [
 	EmitPort({ port : Str, json : Str }),
 	AnswerPort({ occurrence : U64, answer : [Reply(Str), Throw(Str), TooLarge, Timeout] }),
 	ExpectPortSent({ port : Str, index : U64, json : Str }),
+
+	## JS effects (core `Js`, docs/BOINK_SPECS.md 6.27). `name` is "Module.export" (a
+	## package's is "key/Module.export"). `answer-js` stages the answer of the next call or
+	## stream start of the name, `emit-js` sends an event to each running stream of it.
+	AnswerJs({ name : Str, answer : [Reply(Str), Fail(Str), Throw(Str), Hold, Handle] }),
+	EmitJs({ name : Str, event : [Value(Str), End, Fail(Str)] }),
+	ExpectJsCall({ name : Str, index : U64, json : Str }),
+	ExpectJsListening({ name : Str, count : U64 }),
+
+	## The `send` of a JS component (`name` with the value `json`), for a runner with no
+	## browser: each `<Component>` on the page gets it.
+	EmitComponent({ component : Str, name : Str, json : Str }),
 	ExpectLaw,
 
 	## A checkpoint of the reactivity counts (docs/BOINK_SPECS.md 17, RT1): the render law and
@@ -630,6 +642,46 @@ Step := [
 			_ => Bool.False
 		}
 
+	## The steps of JS effects and components: they run on the native and web runners.
+	js_step : Step -> Bool
+	js_step = |step|
+		match step {
+			AnswerJs(_) | EmitJs(_) | ExpectJsCall(_) | ExpectJsListening(_) | EmitComponent(_) => Bool.True
+			Until({ check, .. }) => Step.js_step(check)
+			_ => Bool.False
+		}
+
+	## The `answer-js` steps before every other step: a runner stages them before the app
+	## starts, so that the calls of `init!` can take them.
+	leading_js_answers : List(Step.Placed) -> List({ name : Str, answer : [Reply(Str), Fail(Str), Throw(Str), Hold, Handle] })
+	leading_js_answers = |placed| {
+		var $out = []
+		for p in placed {
+			match p.step {
+				AnswerJs(a) => {
+					$out = $out.append(a)
+				}
+				_ => return $out
+			}
+		}
+		$out
+	}
+
+	## Whether two JSON texts are one value: the order of the keys and the space do not count.
+	## A number or a string is as written. A text that is no JSON is equal to itself only.
+	same_json : Str, Str -> Bool
+	same_json = |a, b| Step.canonical_json(a) == Step.canonical_json(b)
+
+	## A JSON text with no space and with the keys of each object in order.
+	canonical_json : Str -> Str
+	canonical_json = |json| {
+		bytes = json.to_utf8()
+		match json_value(bytes, json_space(bytes, 0)) {
+			Ok((out, end)) if json_space(bytes, end) == bytes.len() => out
+			_ => json
+		}
+	}
+
 	## The steps of the web runner's HTTP stubs (platforms/web/www/test-http.js).
 	stubbed : Step -> Bool
 	stubbed = |step|
@@ -654,6 +706,8 @@ Step := [
 	refusal : Step, Host -> Try(Str, [Runs])
 	refusal = |step, host|
 		match (host, step) {
+			(Blitz, s) | (Dvui, s) | (DvuiWalk, s) | (Macos, s) | (Android, s) if Step.js_step(s) => Ok("no JS on ${Step.host_name(host)}")
+			(Web, EmitComponent(_)) => Ok("the component's JS runs on the web: act on the component")
 			(Native, s) | (Web, s) | (Blitz, s) | (Dvui, s) | (DvuiWalk, s) if Step.test_host_step(s) => Ok("the recording test hosts of the macOS and Android runners read it")
 			# SP5, F10: the web runner answers a request from its stub in the page (test-http.js); a stub of
 			# chunks answers a transfer's reads (Io kinds 105 to 109, stream.js) chunk by chunk.
@@ -683,6 +737,7 @@ Step := [
 			(Native, Until(_)) => Ok("the native runner has virtual time only")
 			(Native, RunEffect(_)) => Ok(no_effects)
 			(Native, AnswerPort(_)) => Ok(no_effects)
+			(Native, AnswerJs(_)) | (Native, EmitJs(_)) | (Native, ExpectJsCall(_)) | (Native, ExpectJsListening(_)) => Ok(no_effects)
 			(Native, ExpectPortSent(_)) => Ok(no_effects)
 			(Native, ExpectNoTaskErrors) | (Native, ExpectTaskError(_)) => Ok("the native runner keeps no task failures")
 			(Native, ExpectBlocks(_)) => Ok("TestHost has no blocks")
@@ -958,6 +1013,11 @@ Step := [
 			TickInterval(_) => "tick-interval"
 			EmitPort(_) => "emit-port"
 			AnswerPort(_) => "answer-port"
+			AnswerJs(_) => "answer-js"
+			EmitJs(_) => "emit-js"
+			ExpectJsCall(_) => "expect-js-call"
+			ExpectJsListening(_) => "expect-js-listening"
+			EmitComponent(_) => "emit-component"
 			ExpectPortSent(_) => "expect-port-sent"
 			ExpectLaw => "expect-law"
 			ExpectReact(_) => "expect-react"
@@ -1057,7 +1117,7 @@ Step := [
 	## `expect-react` (docs/BOINK_SPECS.md 17). Every step but a check (`is_check`, `until`'s
 	## included), a mark (`mark-node`, `mark`, `delta`), a report of the host (`labels`,
 	## `screenshot`, `dump`) and a staged answer (`stub-http`, `stub-http-reject`,
-	## `answer-port`, `host-answer`). The Blitz and DVUI drivers apply the same rule to their step words
+	## `answer-port`, `answer-js`, `host-answer`). The Blitz and DVUI drivers apply the same rule to their step words
 	## (`specsteps.rs`, `specsteps.zig`: `acts`).
 	is_action : Step -> Bool
 	is_action = |step|
@@ -1065,7 +1125,7 @@ Step := [
 			Bool.False
 		} else {
 			match step {
-				Until(_) | MarkNode(_, _) | Mark(_) | Delta(_) | Labels | Screenshot(_) | Dump | StubHttp(_) | StubHttpReject(_) | AnswerPort(_) | HostAnswer(_) => Bool.False
+				Until(_) | MarkNode(_, _) | Mark(_) | Delta(_) | Labels | Screenshot(_) | Dump | StubHttp(_) | StubHttpReject(_) | AnswerPort(_) | AnswerJs(_) | HostAnswer(_) => Bool.False
 				_ => Bool.True
 			}
 		}
@@ -2167,6 +2227,53 @@ Step := [
 		Ok((AnswerPort({ occurrence, answer }), c3))
 	}
 
+	## `(answer-js "Pdf.text" ok "json")`, `fail "json"`, `throw "message"`, `hold`, `handle`.
+	answer_js : Cur -> Try((Step, Cur), Scm.Problem)
+	answer_js = |c| {
+		(effect, c1) = Step.name_text(c, "the effect name")?
+		(how, c2) = Step.choice(c1, "answer", [("ok", 0.U8), ("fail", 1), ("throw", 2), ("hold", 3), ("handle", 4)])?
+		(answer, c3) = match how {
+			0 => {
+				(j, ca) = Step.text(c2, "the answer JSON")?
+				(Reply(j), ca)
+			}
+			1 => {
+				(j, ca) = Step.text(c2, "the failure JSON")?
+				(Fail(j), ca)
+			}
+			2 => {
+				(m, ca) = Step.text(c2, "the thrown message")?
+				(Throw(m), ca)
+			}
+			3 => (Hold, c2)
+			_ => (Handle, c2)
+		}
+		Ok((AnswerJs({ name: effect, answer }), c3))
+	}
+
+	## `(emit-js "Maps.moves" "json")`, `(emit-js "Maps.moves" end)`, `(emit-js "Maps.moves" fail "json")`.
+	emit_js : Cur -> Try((Step, Cur), Scm.Problem)
+	emit_js = |c| {
+		(effect, c1) = Step.name_text(c, "the effect name")?
+		(i, c2) = Step.item(c1, "the value JSON, end or fail")?
+		(keyword, value) = match i {
+			F(Sym(w, _)) => (w, Err(NoText))
+			F(Str(j, _)) => ("", Ok(j))
+			F(sx) => return Err(Scm.bad(sx, "the value must be a string, end or fail, got ${Scm.show(sx)}"))
+			# A line has no quotes: a word of it that is not `end` or `fail` is the JSON.
+			T(t) => if (t.text == "end" or t.text == "fail") (t.text, Err(NoText)) else ("", Ok(t.text))
+		}
+		match value {
+			Ok(j) => Ok((EmitJs({ name: effect, event: Value(j) }), c2))
+			Err(NoText) if keyword == "end" => Ok((EmitJs({ name: effect, event: End }), c2))
+			Err(NoText) if keyword == "fail" => {
+				(j, c3) = Step.text(c2, "the failure JSON")?
+				Ok((EmitJs({ name: effect, event: Fail(j) }), c3))
+			}
+			Err(NoText) => Err(Scm.bad(Step.sx_of(i), "unknown event ${keyword}; expected a JSON string, end or fail"))
+		}
+	}
+
 	## `(press "CHORD")` at the focus or `(press LOC "CHORD")`; on a line
 	## `press focused "CHORD"` or `press LOC "CHORD"`. Then the key options (row KE0), in
 	## any order, each once: `:code "CODE"` (the physical key; the key text is then sent
@@ -2534,6 +2641,37 @@ Step := [
 				(index, c2) = Step.ordinal(c1, "the command's place")?
 				(json, c3) = Step.text(c2, "the message JSON")?
 				Ok((ExpectPortSent({ port, index, json }), c3))
+			},
+		},
+		{ name: "answer-js", arity: Between(2, 3), parse: Step.answer_js },
+		{ name: "emit-js", arity: Between(2, 3), parse: Step.emit_js },
+		{
+			name: "expect-js-call",
+			arity: Exactly(3),
+			parse: |c| {
+				(effect, c1) = Step.name_text(c, "the effect name")?
+				(index, c2) = Step.ordinal(c1, "the call's place")?
+				(json, c3) = Step.text(c2, "the input JSON")?
+				Ok((ExpectJsCall({ name: effect, index, json }), c3))
+			},
+		},
+		{
+			name: "expect-js-listening",
+			arity: Exactly(2),
+			parse: |c| {
+				(effect, c1) = Step.name_text(c, "the effect name")?
+				(streams, c2) = Step.uint(c1, "the stream count")?
+				Ok((ExpectJsListening({ name: effect, count: streams }), c2))
+			},
+		},
+		{
+			name: "emit-component",
+			arity: Exactly(3),
+			parse: |c| {
+				(component, c1) = Step.name_text(c, "the component name")?
+				(value_name, c2) = Step.name_text(c1, "the value's name")?
+				(json, c3) = Step.text(c2, "the value JSON")?
+				Ok((EmitComponent({ component, name: value_name, json }), c3))
 			},
 		},
 		{ name: "expect-law", arity: Exactly(0), parse: Step.bare(ExpectLaw) },
@@ -3902,3 +4040,114 @@ expect Step.macos_host(["select-rows", "#files", "0", "250"]) and Step.macos_hos
 expect !Step.macos_host(["select-rows", "#files", "x"])
 expect Step.macos_host(["drag-row", "#files", "0", "3"]) and !Step.macos_host(["drag-row", "#files", "0"])
 expect Step.macos_runs(DblClick({ by: Css("row"), nth: Unique }))
+
+# ---------------------------------------------------------------- JSON values
+
+json_space : List(U8), U64 -> U64
+json_space = |bytes, at| {
+	var $i = at
+	while [' ', '\t', '\r', '\n'].contains(bytes.get($i) ?? 0) {
+		$i = $i + 1
+	}
+	$i
+}
+
+# The end of the string that starts with the quote at `at`, after its last quote.
+json_string_end : List(U8), U64 -> Try(U64, [NoJson])
+json_string_end = |bytes, at| {
+	var $i = at + 1
+	while $i < bytes.len() {
+		match bytes.get($i) {
+			Ok('"') => return Ok($i + 1)
+			Ok('\\') => {
+				$i = $i + 2
+			}
+			_ => {
+				$i = $i + 1
+			}
+		}
+	}
+	Err(NoJson)
+}
+
+# The canonical text of the value at `at`, and its end.
+json_value : List(U8), U64 -> Try((Str, U64), [NoJson])
+json_value = |bytes, at| {
+	slice = |from, to| Str.from_utf8_lossy(bytes.drop_first(from).take_first(to - from))
+	match bytes.get(at) {
+		Ok('"') => {
+			end = json_string_end(bytes, at)?
+			Ok((slice(at, end), end))
+		}
+		Ok('{') => json_members(bytes, at, '}')
+		Ok('[') => json_members(bytes, at, ']')
+		Ok(_) => {
+			var $end = at
+			while $end < bytes.len() and ![',', ']', '}', ' ', '\t', '\r', '\n'].contains(bytes.get($end) ?? 0) {
+				$end = $end + 1
+			}
+			if ($end == at) Err(NoJson) else Ok((slice(at, $end), $end))
+		}
+		Err(_) => Err(NoJson)
+	}
+}
+
+# An array or an object (`close` is its last byte); the members of an object by their key.
+json_members : List(U8), U64, U8 -> Try((Str, U64), [NoJson])
+json_members = |bytes, at, close| {
+	var $i = json_space(bytes, at + 1)
+	var $items = []
+	while bytes.get($i) != Ok(close) {
+		key = if close == '}' {
+			(quoted, end) = json_value(bytes, $i)?
+			colon = json_space(bytes, end)
+			if bytes.get(colon) != Ok(':') {
+				return Err(NoJson)
+			}
+			$i = json_space(bytes, colon + 1)
+			quoted
+		} else {
+			""
+		}
+		(value, end) = json_value(bytes, $i)?
+		$items = $items.append(if (close == '}') "${key}:${value}" else value)
+		$i = json_space(bytes, end)
+		if bytes.get($i) == Ok(',') {
+			$i = json_space(bytes, $i + 1)
+		} else if bytes.get($i) != Ok(close) {
+			return Err(NoJson)
+		}
+	}
+	# A key is a quoted string, so the members sort by their keys.
+	members = if (close == '}') $items.sort_with(json_order) else $items
+	open = if (close == '}') "{" else "["
+	Ok(("${open}${Str.join_with(members, ",")}${if (close == '}') "}" else "]"}", $i + 1))
+}
+
+json_order : Str, Str -> [Before, Same, After]
+json_order = |a, b| {
+	x = a.to_utf8()
+	y = b.to_utf8()
+	var $i = 0
+	while $i < x.len() and $i < y.len() {
+		p = x.get($i) ?? 0
+		q = y.get($i) ?? 0
+		if p != q {
+			return if (p < q) Before else After
+		}
+		$i = $i + 1
+	}
+	if (x.len() < y.len()) Before else if (x.len() > y.len()) After else Same
+}
+
+# ---------------------------------------------------------------- the steps of JS effects
+
+expect steps_of("(test \"s\" (steps (answer-js \"A.f\" ok \"1\") (answer-js \"A.f\" fail \"2\") (answer-js \"A.f\" throw \"x\") (answer-js \"A.f\" hold) (answer-js \"A.f\" handle)))") == [AnswerJs({ name: "A.f", answer: Reply("1") }), AnswerJs({ name: "A.f", answer: Fail("2") }), AnswerJs({ name: "A.f", answer: Throw("x") }), AnswerJs({ name: "A.f", answer: Hold }), AnswerJs({ name: "A.f", answer: Handle })]
+
+expect steps_of("(test \"s\" (steps (emit-js \"A.s\" \"{}\") (emit-js \"A.s\" end) (emit-js \"A.s\" fail \"1\") (expect-js-call \"A.f\" 2 \"{}\") (expect-js-listening \"A.s\" 0) (emit-component \"Map\" \"ready\" \"1\")))") == [EmitJs({ name: "A.s", event: Value("{}") }), EmitJs({ name: "A.s", event: End }), EmitJs({ name: "A.s", event: Fail("1") }), ExpectJsCall({ name: "A.f", index: 2, json: "{}" }), ExpectJsListening({ name: "A.s", count: 0 }), EmitComponent({ component: "Map", name: "ready", json: "1" })]
+
+expect Step.parse("(test \"s\" (steps (answer-js \"A.f\" maybe)))").map_err(Scm.describe) == Err("1:35: unknown answer maybe; expected ok, fail, throw, hold or handle")
+expect Step.parse("(test \"s\" (steps (emit-js \"A.s\" stop)))").map_err(Scm.describe) == Err("1:33: unknown event stop; expected a JSON string, end or fail")
+
+expect Step.same_json("{\"b\":[1,{\"d\":2,\"c\":\" x \"}],\"a\":true}", "{ \"a\" : true , \"b\" : [ 1, { \"c\": \" x \", \"d\": 2 } ] }")
+expect !Step.same_json("{\"a\":1}", "{\"a\":2}") and !Step.same_json("[1,2]", "[2,1]") and !Step.same_json("{}", "{")
