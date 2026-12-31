@@ -13,7 +13,8 @@
 //!
 //! The loop is the same on both hosts: build with `boink build --dev-keep`, poll the stamps
 //! of the app directory's files (not subdirectories, no inotify), and on a change build
-//! again, or (level 2) send new markup with no build. What goes to the host is one message
+//! again, or (level 2) send new markup with no build. An editor can empty a file and write it a moment
+//! later: `waitsForText` and `savedAgain`. What goes to the host is one message
 //! type (`Msg`), written two ways:
 //!
 //! | Msg      | Web (devserve.zig, an event to every page)  | Desktop (files next to `BOINK_DEV_STATE`)        |
@@ -412,12 +413,16 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
         var s = stamp(io, app_dir, &dev.watch);
         if (!std.meta.eql(s, app_stamp)) {
             // Wait until the files stay the same for one poll (an editor may write in steps).
+            var since = now(io);
             while (true) {
                 try io.sleep(.fromMilliseconds(o.poll_ms), .awake);
                 const s2 = stamp(io, app_dir, &dev.watch);
-                if (std.meta.eql(s2, s)) break;
-                s = s2;
+                if (!std.meta.eql(s2, s)) {
+                    s = s2;
+                    since = now(io);
+                } else if (!waitsForText(app_stamp.empty, s.empty, now(io) - since)) break;
             }
+            const last = app_stamp;
             // Only templates changed (.boink files, files a plugin claims, their deps): level 2
             // when the code is the same, else a build. Build.roc or a plugin's code: a build,
             // which builds the plugin runner again (level 1).
@@ -426,13 +431,15 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
             const new_code = s.boink != app_stamp.boink or s.other != app_stamp.other;
             const only_boink = s.other == good_other and !new_sources;
             app_stamp = s;
+            dev.seen = s;
+            dev.again = false;
             // On the web, on DVUI, on Blitz and on a device, a change of the files of `assets/` and of the sources of the
             // plugins needs no build, when the plugins' modules stay the same.
             const no_build = (host == .web or host.takesAssets() or host.remote()) and !new_code and (new_sources or new_assets) and try dev.swapAssets(new_sources);
             // A change of `assets/` alone builds nothing on a native host either: the app reads
             // its files itself.
             const only_assets = !new_code and !new_sources;
-            if (!(no_build or only_assets or (only_boink and !new_assets and try dev.liveOnly()) or (only_boink and try dev.markupOnly()))) {
+            if (!(no_build or only_assets or (only_boink and !new_assets and try dev.liveOnly()) or (only_boink and try dev.markupOnly()) or dev.savedAgain())) {
                 if (o.max_builds > 0 and dev.builds >= o.max_builds) {
                     try say(io, "boink dev: stopped at a change after {d} builds (--max-builds)\n", .{dev.builds});
                     return 0;
@@ -445,17 +452,22 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
                 // The build may name other claims, deps or plugin code.
                 app_stamp = dev.stampAfter();
                 if (!dev.failed) good_other = app_stamp.other;
+            } else if (dev.again) {
+                app_stamp = last;
             } else if (new_assets and !no_build) try dev.postAssets();
         }
         if (host == .web) {
             var w = stampWww(io, www);
-            if (w != www_stamp) {
+            if (!std.meta.eql(w, www_stamp)) {
                 // Wait until the files stay the same for one poll, as for the app.
+                var since = now(io);
                 while (true) {
                     try io.sleep(.fromMilliseconds(o.poll_ms), .awake);
                     const w2 = stampWww(io, www);
-                    if (w2 == w) break;
-                    w = w2;
+                    if (!std.meta.eql(w2, w)) {
+                        w = w2;
+                        since = now(io);
+                    } else if (!waitsForText(www_stamp.empty, w.empty, now(io) - since)) break;
                 }
                 www_stamp = w;
                 // The programs are of a build that failed: the next good one writes the pages.
@@ -602,6 +614,10 @@ const Dev = struct {
     seconds: i64,
     /// When the last good build began: the files saved since then can be at fault for a limit.
     good_began: i96 = 0,
+    /// The files as the loop saw them, for `savedAgain`.
+    seen: Stamp = .{},
+    /// A file changed after the loop saw it: nothing is built or told, and the loop looks again.
+    again: bool = false,
     /// A device: `<out>/assets/` is of this session (`mirrorAssets`).
     mirrored: bool = false,
     /// The number of the last `assets` for a DVUI app.
@@ -673,6 +689,13 @@ const Dev = struct {
         return why;
     }
 
+    /// Whether a file changed since the loop saw it. Then a plugin can have read a file that an editor has emptied and not yet
+    /// written, so its answer does not count.
+    fn savedAgain(d: *Dev) bool {
+        if (!d.again) d.again = !std.meta.eql(stamp(d.io, d.app_dir, &d.watch), d.seen);
+        return d.again;
+    }
+
     /// With a good build: run the plugins on their sources and tell the app which files of `assets/`
     /// changed, or what is wrong with a source. False: a build is needed.
     fn swapAssets(d: *Dev, sources: bool) !bool {
@@ -684,6 +707,7 @@ const Dev = struct {
             defer arena_state.deinit();
             const a = arena_state.allocator();
             const res = d.boink(a, &.{ d.self, "emit", try std.fmt.allocPrint(a, "--app={s}", .{d.app}), try std.fmt.allocPrint(a, "--roc={s}", .{d.roc()}), "--assets" }) catch return false;
+            if (!(res.term == .exited and res.term.exited == 0) and d.savedAgain()) return true;
             if (res.term == .exited and res.term.exited == 1) {
                 const report = try std.mem.concat(a, u8, &.{ res.stdout, res.stderr });
                 if (std.mem.trim(u8, report, " \n\r\t").len == 0 or std.mem.indexOf(u8, report, crash_prefix) != null) return false;
@@ -806,6 +830,7 @@ const Dev = struct {
         Io.Dir.cwd().access(d.io, try livem.liveDir(a, d.stage), .{}) catch return false;
         const t0 = now(d.io);
         const res = d.boink(a, &.{ d.self, "emit", try std.fmt.allocPrint(a, "--app={s}", .{d.app}), try std.fmt.allocPrint(a, "--roc={s}", .{d.roc()}), "--live" }) catch return false;
+        if (!(res.term == .exited and res.term.exited == 0) and d.savedAgain()) return true;
         try d.countCrash(res.stderr);
         const stopped = isStopped(res.stderr);
         // A build would only reach the limit again.
@@ -1464,8 +1489,21 @@ pub fn errorCount(report: []const u8) ?u64 {
 /// files (not subdirectories, not dot files) with the files in `w.code` and `w.npm`. 0 when it is not there.
 /// The order of the entries does not count.
 /// The stamps of the files of an app: templates and claimed files, other code, the sources of
-/// the plugins that make files (`sources`), and the app's own `assets/`.
-const Stamp = struct { boink: u64 = 0, other: u64 = 0, sources: u64 = 0, assets: u64 = 0 };
+/// the plugins that make files (`sources`), and the app's own `assets/`. `empty`: those of all these files that have no text.
+const Stamp = struct { boink: u64 = 0, other: u64 = 0, sources: u64 = 0, assets: u64 = 0, empty: u64 = 0 };
+
+/// An editor can empty a file and write it a moment later. After this time an empty file counts as it is.
+const empty_ms = 200;
+
+/// Whether a file became empty just now, so that its text probably comes. `old` and `new`: the stamps of the empty files.
+fn waitsForText(old: u64, new: u64, ms: i64) bool {
+    return new != 0 and new != old and ms < empty_ms;
+}
+
+test "an empty file waits for its text, and one that was empty before does not" {
+    try std.testing.expect(waitsForText(0, 7, 0) and waitsForText(3, 7, empty_ms - 1));
+    try std.testing.expect(!waitsForText(0, 7, empty_ms) and !waitsForText(7, 7, 0) and !waitsForText(7, 0, 0));
+}
 
 /// What the plugins of an app (PL1) add to the dev loop's watch, from the records of the
 /// last build in `<stage>`: the extensions they claim, their folders and their virtual modules
@@ -1620,6 +1658,12 @@ fn claimedBy(name: []const u8, claims: []const []const u8) bool {
 }
 
 fn stampFile(io: Io, dir: Io.Dir, name: []const u8) u64 {
+    var empty: u64 = 0;
+    return stampEmpty(io, dir, name, &empty);
+}
+
+/// `stampFile`, which also goes into `empty` when the file has no text.
+fn stampEmpty(io: Io, dir: Io.Dir, name: []const u8, empty: *u64) u64 {
     const st = dir.statFile(io, name, .{}) catch return 0;
     var h = std.hash.Wyhash.init(0);
     h.update(name);
@@ -1627,6 +1671,7 @@ fn stampFile(io: Io, dir: Io.Dir, name: []const u8) u64 {
     h.update(std.mem.asBytes(&st.mtime.nanoseconds));
     // `cp -p` keeps the old time of the text.
     h.update(std.mem.asBytes(&st.ctime.nanoseconds));
+    if (st.size == 0) empty.* +%= h.final();
     return h.final();
 }
 
@@ -1639,10 +1684,10 @@ fn stamp(io: Io, dir_path: []const u8, w: *const Watch) Stamp {
 /// then a build for each change in a build would never end.
 fn stampOf(io: Io, dir_path: []const u8, w: *const Watch, files: enum { all, sources }) Stamp {
     var sum: Stamp = .{};
-    for (w.deps) |p| sum.boink +%= stampFile(io, Io.Dir.cwd(), p);
-    for (w.code) |p| sum.other +%= stampFile(io, Io.Dir.cwd(), p);
+    for (w.deps) |p| sum.boink +%= stampEmpty(io, Io.Dir.cwd(), p, &sum.empty);
+    for (w.code) |p| sum.other +%= stampEmpty(io, Io.Dir.cwd(), p, &sum.empty);
     if (files == .all) for (w.npm) |p| {
-        sum.other +%= stampFile(io, Io.Dir.cwd(), p);
+        sum.other +%= stampEmpty(io, Io.Dir.cwd(), p, &sum.empty);
     };
     var dir = Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true }) catch return sum;
     defer dir.close(io);
@@ -1657,15 +1702,15 @@ fn stampOf(io: Io, dir_path: []const u8, w: *const Watch, files: enum { all, sou
         if (isDep(dir_path, e.name, w.deps)) continue;
         const claimed = claimedBy(e.name, w.claims);
         if (files == .sources and !claimed and !isCode(e.name) and !isNamed(text, e.name)) continue;
-        const h = stampFile(io, dir, e.name);
+        const h = stampEmpty(io, dir, e.name, &sum.empty);
         if (claimed) sum.boink +%= h else sum.other +%= h;
     }
     // The route tree (RT3): a file added, removed or edited there is a build (level 1). Its
     // files are components of the router, and level 2 swaps no component module.
-    stampTree(io, dir, "routes", &sum.other, 0);
-    for (w.sources) |f| stampTree(io, dir, f, &sum.sources, 0);
-    stampTree(io, dir, sitem.assets_dir, &sum.assets, 0);
-    stampFolders(io, dir, dir_path, w, &sum.boink) catch {};
+    stampTree(io, dir, "routes", &sum.other, &sum.empty, 0);
+    for (w.sources) |f| stampTree(io, dir, f, &sum.sources, &sum.empty, 0);
+    stampTree(io, dir, sitem.assets_dir, &sum.assets, &sum.empty, 0);
+    stampFolders(io, dir, dir_path, w, &sum.boink, &sum.empty) catch {};
     return sum;
 }
 
@@ -1732,13 +1777,13 @@ fn savedFiles(a: std.mem.Allocator, io: Io, dir_path: []const u8, w: *const Watc
 }
 
 /// The files of the plugins' folders, each with its path, so a file that moves counts too.
-fn stampFolders(io: Io, dir: Io.Dir, dir_path: []const u8, w: *const Watch, sum: *u64) !void {
+fn stampFolders(io: Io, dir: Io.Dir, dir_path: []const u8, w: *const Watch, sum: *u64, empty: *u64) !void {
     if (w.folders.len == 0) return;
     var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
     defer arena.deinit();
     var names: std.ArrayList([]const u8) = .empty;
     try folderNames(arena.allocator(), io, dir_path, w, &names);
-    for (names.items) |n| sum.* +%= stampFile(io, dir, n);
+    for (names.items) |n| sum.* +%= stampEmpty(io, dir, n, empty);
 }
 
 fn folderNames(a: std.mem.Allocator, io: Io, dir_path: []const u8, w: *const Watch, out: *std.ArrayList([]const u8)) !void {
@@ -1752,9 +1797,11 @@ fn moduleOf(a: std.mem.Allocator, w: *const Watch, name: []const u8) !?[]const u
 }
 
 /// The files of `www/`, with its subdirectories.
-fn stampWww(io: Io, www: []const u8) u64 {
-    var sum: u64 = 0;
-    stampTree(io, Io.Dir.cwd(), www, &sum, 0);
+const WwwStamp = struct { all: u64 = 0, empty: u64 = 0 };
+
+fn stampWww(io: Io, www: []const u8) WwwStamp {
+    var sum: WwwStamp = .{};
+    stampTree(io, Io.Dir.cwd(), www, &sum.all, &sum.empty, 0);
     return sum;
 }
 
@@ -1817,7 +1864,7 @@ test "assets: the files of the app and of its plugins, and what changed" {
 
 /// Every file below `rel` of `dir` (its path and its stamp) into `sum`; `depth` bounds a cycle
 /// of links.
-fn stampTree(io: Io, dir: Io.Dir, rel: []const u8, sum: *u64, depth: u8) void {
+fn stampTree(io: Io, dir: Io.Dir, rel: []const u8, sum: *u64, empty: *u64, depth: u8) void {
     if (depth > 32) return;
     var sub = dir.openDir(io, rel, .{ .iterate = true }) catch return;
     defer sub.close(io);
@@ -1828,8 +1875,8 @@ fn stampTree(io: Io, dir: Io.Dir, rel: []const u8, sum: *u64, depth: u8) void {
         h.update(rel);
         sum.* +%= h.final();
         switch (e.kind) {
-            .directory => stampTree(io, sub, e.name, sum, depth + 1),
-            .file, .sym_link => sum.* +%= stampFile(io, sub, e.name),
+            .directory => stampTree(io, sub, e.name, sum, empty, depth + 1),
+            .file, .sym_link => sum.* +%= stampEmpty(io, sub, e.name, empty),
             else => {},
         }
     }
@@ -1980,13 +2027,15 @@ test "stampWww: an edit, a new file and a removed file, also below a subdirector
     try std.testing.expectEqual(s0, stampWww(io, www));
     try tmp.dir.writeFile(io, .{ .sub_path = "www/css/deep/a.css", .data = "a{color:red}" });
     const s1 = stampWww(io, www);
-    try std.testing.expect(s1 != s0);
+    try std.testing.expect(s1.all != s0.all);
     try tmp.dir.writeFile(io, .{ .sub_path = "www/css/.a.css.swp", .data = "x" });
     try std.testing.expectEqual(s1, stampWww(io, www));
     try tmp.dir.writeFile(io, .{ .sub_path = "www/css/b.css", .data = "b{}" });
-    try std.testing.expect(stampWww(io, www) != s1);
+    try std.testing.expect(stampWww(io, www).all != s1.all);
     try tmp.dir.deleteFile(io, "www/css/b.css");
     try std.testing.expectEqual(s1, stampWww(io, www));
+    try tmp.dir.writeFile(io, .{ .sub_path = "www/css/deep/a.css", .data = "" });
+    try std.testing.expect(s1.empty == 0 and stampWww(io, www).empty != 0);
 }
 
 test "stamp: a file that is written before its rename is no change" {
