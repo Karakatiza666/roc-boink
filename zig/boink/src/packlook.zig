@@ -20,7 +20,7 @@ const Pack = struct {
 pub const Look = std.StringArrayHashMapUnmanaged(Pack);
 
 /// The version of the index that `look` reads. An index of another one gives `error.OtherFormat`.
-pub const format = 4;
+pub const format = 5;
 
 const Error = error{ BadIndex, OtherFormat } || Allocator.Error;
 
@@ -118,6 +118,8 @@ pub fn look(a: Allocator, io: Io, index: []const u8, dirs: []const []const u8) E
             // casts, first material, first joint.
             try c.skip(3);
             const joints = try c.word();
+            // Reach and tint of the hero skin.
+            try c.skip(2);
             // Levels of detail: first index, count, error, count of hero skin.
             try c.skip(@as(u64, try c.word()) * 4);
             const sockets = try c.word();
@@ -209,7 +211,7 @@ const Sample = struct {
         // Sheets.
         try s.words(a, &.{ 1, 2, 2, 1, 1, 0, 0, 1, 1, 0, 0, 0, 4, 0, 4, 0, 0 });
         // Models: one, with one level of detail and no socket.
-        try s.words(a, &.{ 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, joints, 1, 0, 3, 0, 3, 0 });
+        try s.words(a, &.{ 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, joints, 0, 0, 1, 0, 3, 0, 3, 0 });
         try s.words(a, &.{images});
         for (0..images) |_| try s.words(a, &.{ 0, 0, 0, 0, 2, 2 });
         // Sounds, no fonts, one clip with no marker, no data.
