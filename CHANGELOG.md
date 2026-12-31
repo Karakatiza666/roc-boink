@@ -57,6 +57,7 @@ Games of [rocconstein](https://github.com/Karakatiza666/rocconstein) on Boink.
 
 ### Fixed
 
+- Android, iOS, macOS and DVUI: the workgroup memory of a compute shader starts at zero, as WGSL says and as in browsers. Before, a kernel that counts on it could give wrong results there, such as the radix sort of `gpu-prims`. Large workgroup memory costs time on phones: 4 ms for 1024 workgroups with 6 KB each on a Pixel 8 Pro.
 - `rocl check` after a crash of the compiler runs `check --no-cache` again, and no longer reads `check` as the name of a shorthand.
 - The check of a captured model could tell of a capture that was not there, when a number in the model had the value of an address, as the nanoseconds of a frame loop can.
 - `boink dev`: a file that was saved while a build ran was not built until the next change. It is now built after that build.

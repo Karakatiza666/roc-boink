@@ -1501,10 +1501,12 @@ fn makeCompute(gpa: std.mem.Allocator, device: c.WGPUDevice, saved: ?*Saved, lay
     pd.compute.module = module;
     pd.compute.entryPoint = view(layout.entry);
     var extras = std.mem.zeroes(c.WGPUComputePipelineDescriptorExtras);
+    extras.chain.sType = c.WGPUSType_ComputePipelineDescriptorExtras;
+    // wgpu-native leaves workgroup memory as it is without this. WGSL and browsers start it at zero.
+    extras.zeroInitializeWorkgroupMemory = 1;
+    pd.nextInChain = @ptrCast(&extras);
     if (saved) |v| {
-        extras.chain.sType = c.WGPUSType_ComputePipelineDescriptorExtras;
         extras.cache = v.cache;
-        pd.nextInChain = @ptrCast(&extras);
         v.share.enter();
     }
     const p = lib.wgpuDeviceCreateComputePipeline(device, &pd);

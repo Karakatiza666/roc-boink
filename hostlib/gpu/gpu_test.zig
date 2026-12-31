@@ -96,6 +96,50 @@ test "a grid dispatch: 3 by 4 by 2 invocations reach every cell (kind 125 \"X Y 
         try std.testing.expectEqual(@as(u32, @intCast(100 * z + 10 * y + x)), std.mem.readInt(u32, r.body[(z * 12 + y * 3 + x) * 4 ..][0..4], .little));
 }
 
+const leftover =
+    \\@group(0) @binding(0) var<storage, read_write> data: array<u32>;
+    \\var<workgroup> cells: array<atomic<u32>, 1024>;
+    \\@compute @workgroup_size(64) fn dirty(@builtin(workgroup_id) g: vec3u, @builtin(local_invocation_index) i: u32) {
+    \\  for (var k = i; k < 1024u; k += 64u) { atomicStore(&cells[k], 0xffffffffu); }
+    \\  workgroupBarrier();
+    \\  data[g.x] = atomicLoad(&cells[(g.x * 7u) % 1024u]);
+    \\}
+    \\@compute @workgroup_size(64) fn look(@builtin(workgroup_id) g: vec3u, @builtin(local_invocation_index) i: u32) {
+    \\  var bits = 0u;
+    \\  for (var k = i; k < 1024u; k += 64u) { bits |= atomicLoad(&cells[k]); }
+    \\  if (bits != 0u) { data[g.x] = bits; }
+    \\}
+;
+
+test "workgroup memory is zero at the start of each workgroup, as on the web" {
+    const s = try gpu.Service.start(gpa, .{ .wake = noWake, .host = "the test host", .backends = backend() });
+    defer s.stop();
+    (try open(s)) orelse return error.SkipZigTest;
+    const n = 256;
+    const zeros: [n * 4]u8 = @splat(0);
+    var bufs: [2]u64 = undefined;
+    for (&bufs) |*b| {
+        var up = call(s, 122, 1 | 16 | 32, "app", &zeros, 0);
+        defer up.deinit(gpa);
+        try expectStatus(200, &up);
+        b.* = up.num;
+    }
+    // The first kernel leaves ones in the memory that the second one gets.
+    for ([_][]const u8{ "dirty\n64\n0 rw 4\n", "look\n64\n0 rw 4\n" }, bufs) |layout, b| {
+        var p = call(s, 121, 1, leftover, layout, 0);
+        defer p.deinit(gpa);
+        try expectStatus(200, &p);
+        var text: [64]u8 = undefined;
+        var d = call(s, 125, p.num, try std.fmt.bufPrint(&text, "{d}\t{d}", .{ b, n * 64 }), "", 0);
+        defer d.deinit(gpa);
+        try expectStatus(200, &d);
+    }
+    var r = call(s, 126, bufs[1], "0\t1024", "", 0);
+    defer r.deinit(gpa);
+    try expectStatus(200, &r);
+    try std.testing.expectEqualSlices(u8, &zeros, r.body);
+}
+
 test "a doubling kernel: upload, pipeline, dispatch, read" {
     const s = try gpu.Service.start(gpa, .{ .wake = noWake, .host = "the test host", .backends = backend() });
     defer s.stop();
@@ -521,6 +565,17 @@ const Fixture = struct {
         defer a.deinit(gpa);
         try expectStatus(200, &a);
         return a.num;
+    }
+    fn put(f: *Fixture, buf: u64, bytes: []const u8) !void {
+        var a = call(f.s, 124, buf, "0", bytes, 0);
+        defer a.deinit(gpa);
+        try expectStatus(200, &a);
+    }
+    /// Kind 125: `text` has the buffers and the size.
+    fn run(f: *Fixture, pipe: u64, text: []const u8) !void {
+        var a = call(f.s, 125, pipe, text, "", 0);
+        defer a.deinit(gpa);
+        try expectStatus(200, &a);
     }
     /// Kind 136: the reads of a task list.
     fn submit(f: *Fixture, l: *const List) gpu.Answer {
@@ -1507,6 +1562,114 @@ test "sent lists: with no timestamps, the clock and EXACT 0" {
     defer a.deinit(gpa);
     try expectStatus(200, &a);
     try std.testing.expect(try expectBusy(&a, "0") > 0);
+}
+
+/// `sort_radix_count.wgsl` and `sort_radix_scatter.wgsl` of `gpu-prims` in rocconstein. The count
+/// needs `counts` to start at zero, and the scatter leaves its digits in the same memory.
+const radix_count =
+    \\struct Params { n : u32, shift : u32 }
+    \\struct Pair { key : u32, value : u32 }
+    \\
+    \\@group(0) @binding(0) var<storage, read> params : Params;
+    \\@group(0) @binding(1) var<storage, read> in_pairs : array<Pair>;
+    \\@group(0) @binding(2) var<storage, read_write> table : array<u32>;
+    \\
+    \\var<workgroup> counts : array<atomic<u32>, 256>;
+    \\
+    \\@compute @workgroup_size(256)
+    \\fn main(@builtin(local_invocation_index) lane : u32, @builtin(workgroup_id) group : vec3<u32>) {
+    \\  let blocks = (params.n + 255u) / 256u;
+    \\  if (group.x >= blocks) {
+    \\    return;
+    \\  }
+    \\  // Workgroup memory starts at zero in each workgroup.
+    \\  let i = group.x * 256u + lane;
+    \\  if (i < params.n) {
+    \\    atomicAdd(&counts[(in_pairs[i].key >> params.shift) & 255u], 1u);
+    \\  }
+    \\  workgroupBarrier();
+    \\  table[lane * blocks + group.x] = atomicLoad(&counts[lane]);
+    \\}
+;
+const radix_scatter =
+    \\struct Params { n : u32, shift : u32 }
+    \\struct Pair { key : u32, value : u32 }
+    \\
+    \\@group(0) @binding(0) var<storage, read> params : Params;
+    \\@group(0) @binding(1) var<storage, read> in_pairs : array<Pair>;
+    \\@group(0) @binding(2) var<storage, read> offsets : array<u32>;
+    \\@group(0) @binding(3) var<storage, read_write> out_pairs : array<Pair>;
+    \\
+    \\var<workgroup> digits : array<u32, 256>;
+    \\
+    \\@compute @workgroup_size(256)
+    \\fn main(@builtin(local_invocation_index) lane : u32, @builtin(workgroup_id) group : vec3<u32>) {
+    \\  let i = group.x * 256u + lane;
+    \\  // 256 is no digit: a lane past the end counts for none.
+    \\  var digit = 256u;
+    \\  if (i < params.n) {
+    \\    digit = (in_pairs[i].key >> params.shift) & 255u;
+    \\  }
+    \\  digits[lane] = digit;
+    \\  workgroupBarrier();
+    \\  if (i >= params.n) {
+    \\    return;
+    \\  }
+    \\  var rank = 0u;
+    \\  for (var j = 0u; j < lane; j++) {
+    \\    if (digits[j] == digit) {
+    \\      rank += 1u;
+    \\    }
+    \\  }
+    \\  let blocks = (params.n + 255u) / 256u;
+    \\  out_pairs[offsets[digit * blocks + group.x] + rank] = in_pairs[i];
+    \\}
+;
+
+test "the radix sort of gpu-prims: each count and the order after 4 digits" {
+    var f = try Fixture.init(16) orelse return error.SkipZigTest;
+    defer f.s.stop();
+    const count = try f.pipeline(radix_count, "main\n256\n0 r 4\n1 r 8\n2 rw 4\n");
+    const scatter = try f.pipeline(radix_scatter, "main\n256\n0 r 4\n1 r 8\n2 r 4\n3 rw 8\n");
+    const blocks = 256;
+    const n = blocks * 256 - 100;
+    const pairs = try gpa.alloc([2]u32, blocks * 256);
+    defer gpa.free(pairs);
+    // Few keys, so that many are equal and the value shows if equal keys keep their order.
+    for (pairs, 0..) |*p, i| p.* = .{ (@as(u32, @intCast(i)) *% 2654435761 >> 7) % 5000 *% 0x9E3779B1, @intCast(i) };
+    var from = try f.buffer(pairs.len * 8);
+    var to = try f.buffer(pairs.len * 8);
+    const tables = [2]u64{ try f.buffer(blocks * 1024), try f.buffer(blocks * 1024) };
+    const params = try f.buffer(8);
+    var text: [96]u8 = undefined;
+    try f.put(from, std.mem.sliceAsBytes(pairs));
+    for (0..4) |digit| {
+        try f.put(params, std.mem.sliceAsBytes(&[2]u32{ n, @intCast(8 * digit) }));
+        try f.run(count, try std.fmt.bufPrint(&text, "{d},{d},{d}\t{d}", .{ params, from, tables[0], blocks * 256 }));
+        var counts = call(f.s, 126, tables[0], try std.fmt.bufPrint(&text, "0\t{d}", .{blocks * 1024}), "", 0);
+        defer counts.deinit(gpa);
+        try expectStatus(200, &counts);
+        const offsets = try gpa.alloc(u32, blocks * 256);
+        defer gpa.free(offsets);
+        var sum: u32 = 0;
+        for (offsets, 0..) |*o, i| {
+            o.* = sum;
+            sum +%= u32At(counts.body, i);
+        }
+        try std.testing.expectEqual(@as(u32, n), sum);
+        try f.put(tables[1], std.mem.sliceAsBytes(offsets));
+        try f.run(scatter, try std.fmt.bufPrint(&text, "{d},{d},{d},{d}\t{d}", .{ params, from, tables[1], to, blocks * 256 }));
+        std.mem.swap(u64, &from, &to);
+    }
+    var got = call(f.s, 126, from, try std.fmt.bufPrint(&text, "0\t{d}", .{n * 8}), "", 0);
+    defer got.deinit(gpa);
+    try expectStatus(200, &got);
+    std.mem.sort([2]u32, pairs[0..n], {}, struct {
+        fn less(_: void, a: [2]u32, b: [2]u32) bool {
+            return if (a[0] == b[0]) a[1] < b[1] else a[0] < b[0];
+        }
+    }.less);
+    try std.testing.expectEqualSlices(u8, std.mem.sliceAsBytes(pairs[0..n]), got.body);
 }
 
 test "kind 125 is a batch: the GPU thread does not wait for a dispatch" {
