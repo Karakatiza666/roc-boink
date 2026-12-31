@@ -416,6 +416,18 @@ expect {
 		and [key("Zone.Mud", "Zone.Wood"), key("side: 64", "side: 60"), key("half", "31"), key("8 * i", "9 * i"), key("# The land.", "#\n"), key("dark: 1", "dark: 2"), key(".soft(0.5)", "")].all(|k| k != key("", ""))
 }
 
+# A call of `areas` that this module does not know, such as a height: the points can move, and a change of its numbers needs
+# the compiler.
+expect {
+	high = |at| land.replace_each("round(2)", "round(2).level({ at: ${at}, bank: 5 })")
+	key = |text| Forms.quick(Doc.read(text)).map_ok(|q| q.key)
+	points = |text| Forms.read(Doc.read(text)).map(|f| Forms.points(f.shape))
+	points(high("2.1")).map(|l| l.len()) == points(land).map(|l| l.len())
+		and Forms.read(Doc.read(high("2.1"))).map(|f| f.round != None) == Forms.read(Doc.read(land)).map(|f| f.round != None)
+		and key(high("2.1").replace_each("27.5", "28")) == key(high("2.1"))
+		and key(high("2.1")).is_ok() and key(high("2.1")) != key(high("3"))
+}
+
 # An outline that crosses itself or almost touches itself, and too few points, need the compiler.
 expect {
 	quick = |points| Forms.quick(Doc.read("m : Areas(Z)\nm = Areas.new({})\n\tAreas.outline(Z.A, [${points}])\n")).is_ok()
