@@ -1336,7 +1336,7 @@ if command -v cargo > /dev/null || [ -x "$HOME/.cargo/bin/cargo" ]; then
 	# These need a rocconstein with tests/GAME/tape. The parts of an older pin say "skipped (not passed)".
 	for s in banners prophunt3d; do for p in web dvui blitz; do gt_jobs+=("tests/rocco/tapes.sh $p $s $ROC"); done; done
 	capped_jobs game-tapes "${gt_jobs[@]}"
-	# The run of the games is two jobs: one job does not fit all of them.
+	# The run of the games is four jobs: one job does not fit all of them.
 	g=$ROOT/.tmp/games-release
 	gr="env ROC=$ROOT/$ROC ROCCONSTEIN_URLS=$g/rocconstein/urls.txt"
 	gr_jobs=("bash scripts/fetch-rocconstein.sh")
