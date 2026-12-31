@@ -224,7 +224,12 @@ final class FlowView: NSView {
 final class FormGridView: NSGridView {
     /// The views of each row, as the grid holds them.
     private var held: [[NSView]] = []
-    var padding = NSEdgeInsets() { didSet { pad() } }
+    /// Top, leading, bottom, trailing (Doubles, as `StoredSize`).
+    private var sides = [0.0, 0, 0, 0] { didSet { pad() } }
+    var padding: NSEdgeInsets {
+        get { NSEdgeInsets(top: sides[0], left: sides[1], bottom: sides[2], right: sides[3]) }
+        set { sides = [Double(newValue.top), Double(newValue.left), Double(newValue.bottom), Double(newValue.right)] }
+    }
 
     static func make() -> FormGridView {
         let grid = FormGridView(frame: .zero)

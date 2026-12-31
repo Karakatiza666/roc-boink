@@ -24,12 +24,12 @@ final class SplitBox: NSSplitView, NSSplitViewDelegate {
     /// smaller than both and the divider.
     /// Two fields, not an array: an array of NSSize needs the CoreGraphics overlay at the link
     /// (scripts/macos-overlay-check.sh).
-    private var firstNeeds = NSSize.zero
-    private var secondNeeds = NSSize.zero
-    private var least = NSSize.zero
+    private var firstNeeds = StoredSize()
+    private var secondNeeds = StoredSize()
+    private var least = StoredSize()
     /// `first-size`: the first pane's opening size along the axis, set at the first layout
     /// with room for it (`placed`), unless AppKit restored a remembered divider.
-    var firstSize: CGFloat?
+    var firstSize: Double?
     private var placed = false
 
     init() {
@@ -67,18 +67,18 @@ final class SplitBox: NSSplitView, NSSplitViewDelegate {
 
     /// The layout pass (Views.swift `layoutPass`): what each child needs now.
     func measure() {
-        firstNeeds = held.count > 0 ? held[0].fittingSize : .zero
-        secondNeeds = held.count > 1 ? held[1].fittingSize : .zero
-        let along = dividerThickness + (isVertical ? firstNeeds.width + secondNeeds.width : firstNeeds.height + secondNeeds.height)
+        firstNeeds = held.count > 0 ? StoredSize(held[0].fittingSize) : StoredSize()
+        secondNeeds = held.count > 1 ? StoredSize(held[1].fittingSize) : StoredSize()
+        let along = Double(dividerThickness) + (isVertical ? firstNeeds.width + secondNeeds.width : firstNeeds.height + secondNeeds.height)
         let across = isVertical ? max(firstNeeds.height, secondNeeds.height) : max(firstNeeds.width, secondNeeds.width)
-        let next = isVertical ? NSSize(width: along, height: across) : NSSize(width: across, height: along)
+        let next = StoredSize(isVertical ? NSSize(width: along, height: across) : NSSize(width: across, height: along))
         if next != least {
             least = next
             invalidateIntrinsicContentSize()
         }
     }
 
-    override var intrinsicContentSize: NSSize { least }
+    override var intrinsicContentSize: NSSize { least.size }
 
     /// The `remember` name: AppKit saves the divider under it, and a saved one wins over
     /// `first-size`.
@@ -92,9 +92,9 @@ final class SplitBox: NSSplitView, NSSplitViewDelegate {
         super.layout()
         guard !placed, let size = firstSize else { return }
         let extent = isVertical ? bounds.width : bounds.height
-        guard extent > size + dividerThickness else { return }
+        guard extent > CGFloat(size) + dividerThickness else { return }
         placed = true
-        setPosition(size, ofDividerAt: 0)
+        setPosition(CGFloat(size), ofDividerAt: 0)
     }
 
     /// The size of the first pane along the axis.
@@ -102,12 +102,12 @@ final class SplitBox: NSSplitView, NSSplitViewDelegate {
 
     // The divider keeps what each child needs on its side.
     func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposed: CGFloat, ofSubviewAt index: Int) -> CGFloat {
-        max(proposed, isVertical ? firstNeeds.width : firstNeeds.height)
+        max(proposed, CGFloat(isVertical ? firstNeeds.width : firstNeeds.height))
     }
 
     func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposed: CGFloat, ofSubviewAt index: Int) -> CGFloat {
         let extent = isVertical ? bounds.width : bounds.height
-        return min(proposed, extent - dividerThickness - (isVertical ? secondNeeds.width : secondNeeds.height))
+        return min(proposed, extent - dividerThickness - CGFloat(isVertical ? secondNeeds.width : secondNeeds.height))
     }
 }
 
@@ -186,7 +186,7 @@ extension Host {
             case "remember":
                 split.remember(value)
             case "first-size":
-                split.firstSize = value.flatMap { UInt32($0) }.map { CGFloat($0) }
+                split.firstSize = value.flatMap { UInt32($0) }.map { Double($0) }
             default:
                 return false
             }

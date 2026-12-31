@@ -96,7 +96,7 @@ private final class TileView: NSView {
 
     func showSelection() {
         guard selected, let tiles = selection.tiles else { return selection.removeFromSuperview() }
-        let room = tiles.selectionRoom
+        let room = CGFloat(tiles.selectionRoom)
         selection.frame = bounds.insetBy(dx: -room, dy: -room)
         selection.needsDisplay = true
         if selection.superview !== self { addSubview(selection, positioned: .below, relativeTo: content) }
@@ -124,10 +124,10 @@ private final class TileItem: NSCollectionViewItem {
 /// The clip view of tiles: at least one tile wide, as the flow layout checks the width of the
 /// clip view while the frame changes.
 private final class TileClip: NSClipView {
-    var minimumWidth: CGFloat = 2
+    var minimumWidth = 2.0
 
     override func setFrameSize(_ newSize: NSSize) {
-        super.setFrameSize(NSSize(width: max(minimumWidth, newSize.width), height: newSize.height))
+        super.setFrameSize(NSSize(width: max(CGFloat(minimumWidth), newSize.width), height: newSize.height))
     }
 }
 
@@ -181,7 +181,7 @@ final class TilesBox: Box, NSCollectionViewDataSource, NSCollectionViewDelegate 
     /// The number of items: a lazy each's length, else the mounted tiles.
     private(set) var total = 0
     /// Room around a selected tile's content, in the gaps between the tiles.
-    fileprivate private(set) var selectionRoom: CGFloat = 0
+    fileprivate private(set) var selectionRoom = 0.0
     /// The tiles on one line, as of the last layout.
     private(set) var perLine = 1
     /// Set while the host changes the collection, so its callbacks are not the user's.
@@ -234,9 +234,9 @@ final class TilesBox: Box, NSCollectionViewDataSource, NSCollectionViewDelegate 
         flow.minimumInteritemSpacing = spacing
         flow.minimumLineSpacing = spacing
         flow.sectionInset = NSEdgeInsets(top: edge, left: edge, bottom: edge, right: edge)
-        selectionRoom = min(TilesBox.mostRoom, edge)
+        selectionRoom = Double(min(TilesBox.mostRoom, edge))
         // The scroll view crops a clip view wider than itself at its edge.
-        clip.minimumWidth = width + spacing + 1
+        clip.minimumWidth = Double(width + spacing + 1)
         clip.setFrameSize(clip.frame.size)
         flow.invalidateLayout()
         updateViewport()

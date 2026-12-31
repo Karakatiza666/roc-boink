@@ -29,8 +29,10 @@ import BoinkEngine
 struct WindowFrame {
     static let unbounded = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
 
-    let minimum: NSSize
-    let maximum: NSSize
+    private let least: StoredSize
+    private let most: StoredSize
+    var minimum: NSSize { least.size }
+    var maximum: NSSize { most.size }
 
     init(fit: NSSize, minimum: NSSize, maximum: NSSize, room: NSSize) {
         func limits(_ fit: CGFloat, _ minSize: CGFloat, _ maxSize: CGFloat, _ room: CGFloat) -> (CGFloat, CGFloat) {
@@ -39,8 +41,8 @@ struct WindowFrame {
         }
         let (minWidth, maxWidth) = limits(fit.width, minimum.width, maximum.width, room.width)
         let (minHeight, maxHeight) = limits(fit.height, minimum.height, maximum.height, room.height)
-        self.minimum = NSSize(width: minWidth, height: minHeight)
-        self.maximum = NSSize(width: maxWidth, height: maxHeight)
+        least = StoredSize(NSSize(width: minWidth, height: minHeight))
+        most = StoredSize(NSSize(width: maxWidth, height: maxHeight))
     }
 
     func clamp(_ size: NSSize) -> NSSize {
@@ -228,7 +230,7 @@ extension Host {
         if let name = attrs["remember"], !name.isEmpty, page.window.setFrameUsingName(name) {
             page.restored = true
         } else {
-            page.opening = Host.windowSize(attrs["size"], "size")
+            page.opening = Host.windowSize(attrs["size"], "size").map { StoredSize($0) }
         }
         page.userSized = page.restored || page.opening != nil
     }
@@ -249,7 +251,7 @@ extension Host {
         window.contentMaxSize = frame.maximum
         if page.userSized {
             defer { page.opening = nil }
-            return frame.clamp(page.opening ?? current)
+            return frame.clamp(page.opening?.size ?? current)
         }
         let height = keepHeight ? max(fit.height, current.height) : fit.height
         return frame.clamp(NSSize(width: max(fit.width, window.contentLayoutRect.width), height: height))

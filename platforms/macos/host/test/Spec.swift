@@ -906,7 +906,8 @@ extension StepRun {
             // Return and Escape in a token field or an editable label are the field editor's:
             // a driven window is not key, so AppKit's own delivery is not used.
             if word == "return" || word == "escape", let editor = host.window.firstResponder as? NSTextView,
-               editor.delegate is TokenInput || editor.delegate is EditableLabel {
+               // The control as an NSView: the delegate's type rules out the final classes.
+               let control = editor.delegate as? NSView, control is TokenInput || control is EditableLabel {
                 editor.doCommand(by: word == "return" ? #selector(NSResponder.insertNewline(_:)) : #selector(NSResponder.cancelOperation(_:)))
                 RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
                 return
@@ -1859,8 +1860,8 @@ extension Host {
 }
 
 /// What AppKit tells a table about a drag of its own rows (MC-S20). Upstream's `DragInfo`
-/// (host/tests/RowDragTests.swift).
-@MainActor
+/// (host/tests/RowDragTests.swift). The protocol gives it the main actor, as a preconcurrency
+/// isolation, so the step runner can make it.
 final class DragInfo: NSObject, NSDraggingInfo {
     private let source: NSView?
 
@@ -1870,7 +1871,8 @@ final class DragInfo: NSObject, NSDraggingInfo {
     var draggingPasteboard: NSPasteboard { NSPasteboard(name: .drag) }
     var draggingDestinationWindow: NSWindow? { source?.window }
     let draggingSourceOperationMask: NSDragOperation = .move
-    let draggingLocation = NSPoint.zero, draggedImageLocation = NSPoint.zero
+    var draggingLocation: NSPoint { .zero }
+    var draggedImageLocation: NSPoint { .zero }
     let draggedImage: NSImage? = nil
     let draggingSequenceNumber = 1
     var draggingFormation = NSDraggingFormation.default

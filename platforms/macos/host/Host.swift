@@ -272,6 +272,18 @@ final class Node {
 
 // MARK: - The pages
 
+/// A size that a type keeps: a stored NSSize (or CGFloat) makes Swift emit field metadata
+/// naming CGFloat, an overlay symbol (scripts/macos-overlay-check.sh).
+struct StoredSize: Equatable {
+    var width = 0.0
+    var height = 0.0
+
+    init() {}
+    init(_ size: NSSize) { (width, height) = (Double(size.width), Double(size.height)) }
+
+    var size: NSSize { NSSize(width: width, height: height) }
+}
+
 /// One window of the app and its page: a scroll view over the document that holds the root
 /// stack, which scrolls only when the window is smaller than its content needs. The implicit
 /// window's root stack is the root node's view; a `<window>` element's is its own view
@@ -292,7 +304,7 @@ final class Page: NSObject, NSWindowDelegate {
     var userSized = false
     /// Until the first sync: whether the window took a remembered frame, else its `size`.
     var restored = false
-    var opening: NSSize?
+    var opening: StoredSize?
     var zoomed = false
     var reported = ""
     weak var host: Host?

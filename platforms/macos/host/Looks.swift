@@ -11,8 +11,9 @@ enum Stroke {
     case none
     case solid(NSColor, Double)
     case dashed(NSColor, Double)
-    /// Straight lines along the edges, where `left` is leading.
-    case sides(NSColor, NSEdgeInsets)
+    /// Straight lines along the edges: the widths top, leading, bottom, trailing (Doubles, as
+    /// `StoredSize`).
+    case sides(NSColor, [Double])
 }
 
 struct BoxGradient {
@@ -145,7 +146,7 @@ final class BoxBackdrop: NSView {
     }
 
     /// Straight lines along the edges, cut off by the rounded outline.
-    private func lines(_ color: NSColor, _ widths: NSEdgeInsets, _ radius: Double) -> CALayer {
+    private func lines(_ color: NSColor, _ widths: [Double], _ radius: Double) -> CALayer {
         let outline = CALayer()
         outline.frame = bounds
         outline.zPosition = 1
@@ -155,10 +156,10 @@ final class BoxBackdrop: NSView {
         }
         let across = Double(bounds.width), height = Double(bounds.height)
         // The lines at the sides end where those at the top and the bottom begin.
-        let top = min(Double(widths.top), height), bottom = min(Double(widths.bottom), height - top)
+        let top = min(widths[0], height), bottom = min(widths[2], height - top)
         let between = height - top - bottom
-        let left = min(Double(mirrored ? widths.right : widths.left), across)
-        let right = min(Double(mirrored ? widths.left : widths.right), across)
+        let left = min(widths[mirrored ? 3 : 1], across)
+        let right = min(widths[mirrored ? 1 : 3], across)
         func line(_ x: Double, _ y: Double, _ width: Double, _ tall: Double) {
             guard width > 0, tall > 0 else { return }
             let part = CALayer()
@@ -421,7 +422,10 @@ extension Host {
         if word == "none" { return .none }
         let parts = word.split(separator: ":", maxSplits: 2).map(String.init)
         guard parts.count == 3 else { fatal("border \(word) is not none, line:W:COLOUR, dashed:W:COLOUR or sides:T L B T:COLOUR") }
-        if parts[0] == "sides" { return .sides(color(parts[2]), insets(parts[1])) }
+        if parts[0] == "sides" {
+            let e = insets(parts[1])
+            return .sides(color(parts[2]), [Double(e.top), Double(e.left), Double(e.bottom), Double(e.right)])
+        }
         let width = points(parts[1], "border width")
         switch parts[0] {
         case "line": return .solid(color(parts[2]), width)
