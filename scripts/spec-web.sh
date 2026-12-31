@@ -1352,8 +1352,8 @@ EOF
 	served_mutant 'the service counters without the Roc bytes' tests/spec/specs/service_steady.scm host platforms/web/www/jobs.js 'stats.abytes = Math.max(stats.abytes, data.abytes);' 'stats.abytes = 0;'
 	# The labeled refresh of the frame loop (R4).
 	fw=tests/spec/specs/frame_write.scm
-	served_mutant 'a labeled refresh at every turn' $fw expect-text hostlib/engine/engine.zig 'if (!idle and now_ns -| at < every_ns) return false;' 'if (!idle and now_ns -| at < every_ns / 1000) return false;'
-	served_mutant 'an Idle turn waits for the rate' $fw expect-text hostlib/engine/engine.zig 'if (!idle and now_ns -| at < every_ns) return false;' 'if (!(idle and every_ns == 0) and now_ns -| at < every_ns) return false;'
+	served_mutant 'a labeled refresh at every turn' $fw expect-text hostlib/engine/engine.zig 'if (!at_once and now_ns -| at < every_ns) return false;' 'if (!at_once and now_ns -| at < every_ns / 1000) return false;'
+	served_mutant 'an Idle turn waits for the rate' $fw expect-text hostlib/engine/engine.zig 'if (!at_once and now_ns -| at < every_ns) return false;' 'if (!(at_once and every_ns == 0) and now_ns -| at < every_ns) return false;'
 	served_mutant 'a handler refresh leaves the frames pending' $fw expect-text hostlib/engine/engine.zig 'if (DEBUG and CHECK and FRAME_PENDING != 0) {' 'if (false) {'
 	served_mutant 'a bit wakes the label beside it' $fw until hostlib/engine/engine.zig 'ids[n] = FRAME_IDS[@ctz(x)];' 'ids[n] = FRAME_IDS[@ctz(x) ^ 1];'
 	served_mutant 'the ops of a labeled refresh are not applied' $fw until platforms/web/www/game.js 'if (drew) apply();' ''
