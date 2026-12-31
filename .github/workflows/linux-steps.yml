@@ -1,0 +1,168 @@
+# The steps of scripts/ci.sh that no other workflow runs, need no phone and take less than about
+# 5 minutes on a runner. Without this file such a step can stay red with nobody seeing it.
+# Runs by hand (workflow_dispatch) or on a push to linux-ci-*.
+#
+# | Group         | What the runner needs more than scripts/fetch-tools.sh        |
+# |---------------|---------------------------------------------------------------|
+# | quick         | PyYAML, the tree-sitter CLI                                    |
+# | phone         | NDK 27.2, SDK 36, JDK 21, swiftc                               |
+# | macos-tools   | nothing (the macOS apps on the Linux test host)                |
+# | web, web-more | the headless shell with its sandbox                            |
+# | dvui          | Xvfb, the Vulkan loader                                        |
+# | blitz         | Rust                                                           |
+# | blitz-windows | Rust, bubblewrap, weston, lavapipe, AT-SPI                     |
+#
+# Not here, over 5 minutes: android-apk, blitz-cross-*, blitz-release-smoke, blitz-test-1, dvui-test-walk,
+# dvui-tpl, game-tapes, games-release, gpu-packages-test, gpu-zig-test, js-component, macos-engine,
+# plugin-e2e, release, release-boink-tool, release-dvui (dvui-release-smoke needs it), release-tools, rocco,
+# spec-dvui-1, spec-dvui-walk, spec-web-mutants-*.
+#
+# RELEASE_GATE=1: a skipped step is a failure. A step that timed out runs a second time on warm caches.
+name: linux-steps
+on:
+  workflow_dispatch:
+  push:
+    branches: ['linux-ci-*']
+permissions:
+  contents: read
+concurrency:
+  group: linux-steps-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash # bash -eo pipefail
+jobs:
+  steps:
+    name: ${{ matrix.group }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: quick
+            steps: pins,fmt,boink-build,package-toml,glue,roc-repros,plugin-cross,test-roc,test-roc-host,test-native,test-node,e2e-native,macos-upstream,macos-artifacts,grammar,vscode
+          - group: phone
+            steps: mobile-check,anim-test,ios-core-test,ios-engine,ios-archive,ios-release-test,mobile-mutants,android-archive,android-engine-test,android-linux-test,dev-android,dev-ios,dev-android-assets,dev-ios-assets,android-runtime-test,mobile-parity,android-batch-replay,tutorial-phone
+          - group: macos-tools
+            steps: boink-lsp-1,boink-lsp-2,boink-lsp-3,tutorial,tutorial-macos,macos-linux,macos-linux-spec
+          - group: web
+            steps: apps-1,apps-2,apps-3,e2e-web-1,e2e-web-2,e2e-web-3,e2e-web-4,e2e-web-5,e2e-web-6,e2e-web-7,spec-web-build,spec-web,spec-web-apps,sizes
+          - group: web-more
+            steps: e2e-deploy,e2e-templates-1,e2e-templates-2,e2e-templates-3,e2e-templates-4,l3-sets,browser-env,wgsl-gpu-test,dev-web,js-bundle,npm-files,npm-field,jfb,release-apps
+          - group: dvui
+            steps: tutorial-dvui,dvui-check,dvui-smoke,dvui-test-fiber,dvui-test-net,dvui-test-engine,dvui-test-sched,dvui-test-real,dvui-hello,dvui-test,spec-dvui-2,spec-dvui-3,spec-dvui-mutants,spec-dvui-gpu
+          - group: blitz
+            steps: tutorial-desktop,blitz-host,blitz-test-2,blitz-test-3,spec-blitz-1,spec-blitz-2,spec-blitz-3,spec-blitz-mutants-1,spec-blitz-mutants-2
+          - group: blitz-windows
+            steps: blitz-window,blitz-windows,blitz-dev-window,blitz-a11y,blitz-wayland,blitz-window-wayland,blitz-windows-wayland,blitz-dev-window-wayland
+    env:
+      GROUP: ${{ matrix.group }}
+      STEPS: ${{ matrix.steps }}
+      RELEASE_GATE: '1'
+      ANDROID_RUNTIME_REQUIRED: '1'
+      ANDROID_HOST_REQUIRED: '1'
+      CI_MEM: 14G # The runner has 16 GB: the cap ends a job, not the runner.
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Packages
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            bubblewrap weston xvfb xauth mesa-vulkan-drivers libvulkan1 libgl1-mesa-dri libgl1 libegl1 libgles2 \
+            dbus dbus-daemon dbus-user-session at-spi2-core gir1.2-atspi-2.0 python3-gi python3-yaml zstd binutils \
+            libx11-6 libxext6 libxcursor1 libxi6 libxrandr2 libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 \
+            libwayland-cursor0 libwayland-egl1 libfontconfig1 fontconfig fonts-liberation fonts-dejavu-core
+          # hidden-display.sh wants lvp_icd.json; some Mesa packages have the architecture in the name.
+          icd=/usr/share/vulkan/icd.d
+          [ -f $icd/lvp_icd.json ] || sudo ln -s $icd/lvp_icd.x86_64.json $icd/lvp_icd.json
+      # bwrap (the window steps) and Chromium's own sandbox (jfb) need them.
+      - name: Unprivileged user namespaces
+        run: |
+          key=kernel.apparmor_restrict_unprivileged_userns
+          if sysctl -n $key 2> /dev/null; then sudo sysctl -w $key=0; fi
+          p=/etc/apparmor.d/bwrap-userns-restrict
+          if [ -f $p ]; then sudo apparmor_parser -R $p || echo "the profile $p was not loaded"; fi
+      # scripts/ci.sh runs each job in `systemd-run --user --scope`, a memory cap that must be real.
+      - name: User systemd
+        run: |
+          sudo loginctl enable-linger "$(id -un)"
+          rt=/run/user/$(id -u)
+          timeout 60 bash -c 'until [ -S "$1/bus" ]; do sleep 1; done' _ "$rt"
+          export XDG_RUNTIME_DIR=$rt DBUS_SESSION_BUS_ADDRESS=unix:path=$rt/bus
+          { echo "XDG_RUNTIME_DIR=$rt"; echo "DBUS_SESSION_BUS_ADDRESS=unix:path=$rt/bus"; } >> "$GITHUB_ENV"
+          systemd-run --user --scope --quiet -p MemoryMax=64M true
+      - name: Fetch tools (zig, roc, Playwright)
+        run: scripts/fetch-tools.sh || { sleep 15; scripts/fetch-tools.sh; }
+      - name: Libraries of the headless shell
+        if: ${{ startsWith(matrix.group, 'web') || matrix.group == 'quick' }}
+        run: tools/playwright/node_modules/.bin/playwright install-deps chromium
+      # editors/tree-sitter-boink/test/run.sh: 0.27.2 makes the committed src/, 0.27.3 does not.
+      - name: tree-sitter CLI
+        if: ${{ matrix.group == 'quick' }}
+        run: cargo install tree-sitter-cli --version 0.27.2 --locked --root .tmp/tools
+      # The versions of the Gradle files. The runner's own NDK is another one.
+      - name: Android SDK, NDK and JDK 21
+        if: ${{ matrix.group == 'phone' }}
+        run: |
+          swiftc --version
+          ndk=$(sed -n 's/^ *ndkVersion = "\(.*\)"$/\1/p' platforms/android/host/app/build.gradle.kts)
+          sdk=$(sed -n 's/^ *compileSdk = \([0-9]*\)$/\1/p' platforms/android/host/app/build.gradle.kts)
+          mkdir -p .tmp
+          (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$ndk" "platforms;android-$sdk" "build-tools;$sdk.0.0" > .tmp/sdk.log 2>&1 || { tail -30 .tmp/sdk.log; exit 1; }
+          dir=$ANDROID_HOME/ndk/$ndk
+          "$JAVA_HOME_21_X64/bin/java" -version
+          for v in JAVA_HOME=$JAVA_HOME_21_X64 ANDROID_NDK=$dir ANDROID_NDK_HOME=$dir ANDROID_NDK_ROOT=$dir; do echo "$v"; done >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
+      # Downloads and cold builds with no cap and no time limit of a step.
+      - name: Warm-up
+        run: |
+          . scripts/roc-env.sh
+          export TMPDIR=$PWD/.tmp/tmp
+          mkdir -p "$TMPDIR"
+          . scripts/release-lib.sh
+          zig_prefetch
+          [ "$GROUP" != dvui ] || zig_prefetch -Ddvui
+          tools/zig/zig build -Droc=tools/roc/roc host boink plugin-host export-host
+          case $GROUP in blitz*)
+            scripts/blitz.sh sources
+            (cd platforms/blitz/host && cargo fetch)
+            # The sandbox of the window steps has no network: the packages of the platform come now.
+            # shellcheck disable=SC2086
+            tools/roc/roc check $ROC_LOWER examples/blitz/counter.roc || [ $? -eq 2 ] # 2: warnings only
+            scripts/blitz.sh host-deps
+            ;;
+          esac
+      - name: scripts/ci.sh
+        run: |
+          mkdir -p .tmp/out
+          rc=0
+          scripts/ci.sh --only "$STEPS" --results "$PWD/.tmp/out/1.tsv" || rc=$?
+          again=$(awk -F'\t' '$1 != "prefetch" && $2 == "fail" && $4 ~ /timed out after|^not run:/ { print $1 }' .tmp/out/1.tsv | paste -sd,)
+          if grep -q 'timed out after' .tmp/out/1.tsv; then
+            echo "::warning::second run after a timeout: $again"
+            mkdir -p .tmp/out/logs-1
+            cp .tmp/ci/*.log .tmp/out/logs-1/
+            rc=0
+            scripts/ci.sh --only "$again" --results "$PWD/.tmp/out/2.tsv" || rc=$?
+            # A step that failed in the first run for another reason stays a failure.
+            if awk -F'\t' '$2 == "fail" && $4 !~ /timed out after|^not run:/ { f = 1 } END { exit !f }' .tmp/out/1.tsv; then rc=1; fi
+          fi
+          exit $rc
+      - name: Results
+        if: ${{ !cancelled() }}
+        run: |
+          { echo "### $GROUP"; echo; echo '| Step | Result | Seconds | Note |'; echo '|---|---|---|---|'
+            cat .tmp/out/*.tsv | awk -F'\t' '{ gsub(/\|/, "\\|"); print "| " $1 " | " $2 " | " $3 " | " $4 " |" }'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with:
+          name: steps-${{ matrix.group }}
+          include-hidden-files: true
+          path: |
+            .tmp/out/
+            .tmp/ci/*.log
+          retention-days: 7
