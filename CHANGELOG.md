@@ -3,6 +3,10 @@
 ### macOS: entitlements of the hardened runtime
 
 - `boink bundle --sign=IDENTITY` without `sandbox` signs an app that has `Grant.microphone` or `Grant.camera` with the entitlement of the device. Before, the hardened runtime blocked the capture. [Bundle](site/content/macos/bundle.md).
+### macOS: tiles
+
+- New `<tiles>`, an `NSCollectionView` with a flow layout. Each `<row>` child is one tile of `tile-width` by `tile-height` points (`U32`, 96 each), `spacing` points apart (8). `{#each ... lazy}` works as in a `<list>`: only the tiles in view are mounted, and `onrange` gets the places in view. `selection`, `selected`, `onselectionchange` (places), `onselect` and `onactivate` (a double click, or Return) are those of a `<list>`. `reorder` on tiles is refused (no drag yet). Spec roles `list` and `cell`; `(scroll LOC FIRST COUNT)` and `(host select-rows "#ID" PLACE...)` work on tiles. Example: `examples/macos/table` (Pictures.boink, specs/tiles.scm). [Lazy lists](site/content/macos/lazy-lists.md#tiles).
+
 ### macOS: outline
 
 - New `<outline>`, an `NSOutlineView`. The app gives the rows it shows in pre-order. Each `<row>` has `depth={U32}` (0 at the top), `branch={Bool}` (a disclosure triangle) and `open={Bool}` (or `bind:open`). A click on the triangle, or Right and Left on the selected rows, sends `toggle` (`ontoggle={|open| ...}`); the app sets `open` and gives the children of the row or takes them away. Left on a row that is not open selects its parent. `selection`, `selected`, `onselectionchange` (places among the rows shown), `onactivate`, `column` children and `sort` are those of a `<list>`. `reorder` on an outline is refused, and an outline has no lazy rows. Spec roles `tree` and `treeitem`, `(press "ArrowRight")` and `(press "ArrowLeft")`. Example: `examples/macos/table` (Folders.boink, specs/outline.scm). [Lazy lists](site/content/macos/lazy-lists.md#outline).

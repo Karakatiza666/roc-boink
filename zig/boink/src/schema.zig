@@ -2227,7 +2227,8 @@ test "schema: the lazy entries (WN2, WN4, WN8): html, blitz, macos, dvui and and
     const h = html.lazy.?;
     try std.testing.expect(h.parents.len == 0 and !h.only and h.within.len == 0 and h.doc.len > 0);
     const m = macos.lazy.?;
-    try std.testing.expect(m.only and m.parents.len == 1 and eql(m.parents[0], "list") and m.doc.len > 0);
+    // MC-S22: the each is also the only child of `tiles`.
+    try std.testing.expect(m.only and m.parents.len == 2 and eql(m.parents[0], "list") and eql(m.parents[1], "tiles") and m.doc.len > 0);
     const v = dvui.lazy.?;
     try std.testing.expect(!v.only and v.parents.len == 3 and eql(v.within, "scroll") and has(v.parents, "scroll") and has(v.parents, "column") and has(v.parents, "row"));
     // Blitz has the html entry (its host has the lazy hook, WN4).

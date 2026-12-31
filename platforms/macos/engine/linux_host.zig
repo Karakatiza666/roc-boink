@@ -73,6 +73,8 @@
 //! `host "select-rows" "#ID" PLACE...` selects places that need not be mounted.
 //! With `reorder` on a list, `host "drag-row" "#ID" PLACE GAP` drags the row at PLACE before
 //! the row at GAP (MC-S20, `dragRowStep`): `reorder` at the list.
+//! `tiles` are a table too (MC-S22, Tiles.swift): each row is a tile, lazy as a list's rows, with
+//! the selection and activate of a list; spec roles `list` and `cell`.
 //! An `outline` is a table too (MC-S21, Outline.swift): its rows are the rows it shows, with the
 //! selection, activate and columns of a list. `press "ArrowRight"` and `"ArrowLeft"` at the
 //! outline of the last row click send `toggle` to the selected branch rows (`outlineKey`).
@@ -1410,7 +1412,7 @@ const Sink = struct {
                 var it = std.mem.tokenizeScalar(u8, arena[op.s1_off..][0..op.s1_len], ' ');
                 for (&f) |*x| x.* = std.fmt.parseInt(i64, it.next() orelse "0", 10) catch std.debug.panic("sink: a LAZY record with a bad number", .{});
                 const list = s.node(op.c).parent;
-                if (!std.mem.eql(u8, s.node(list).name, "list")) std.debug.panic("sink: a LAZY record whose anchor {d} is not in a list", .{op.c});
+                if (!isLazyTableName(s.node(list).name)) std.debug.panic("sink: a LAZY record whose anchor {d} is not in a list", .{op.c});
                 const t = s.tables.getPtr(list) orelse std.debug.panic("sink: a LAZY record whose anchor {d} is not in a list", .{op.c});
                 t.lazy = .{
                     .block = op.block,
@@ -1569,8 +1571,9 @@ const Sink = struct {
     fn tableRow(s: *Sink, op: AnimOp, h: u32, list: u32, base: u32) void {
         const n = s.node(h);
         if (n.kind != ops.PROTO_ELEMENT) return;
-        // An outline row has no intro and no outro (Anim.swift): the outline loads its rows again.
-        if (std.mem.eql(u8, s.node(list).name, "outline")) return;
+        // An outline row and a tile have no intro and no outro (Anim.swift): the outline and the
+        // tiles load their rows again.
+        if (!std.mem.eql(u8, s.node(list).name, "list")) return;
         const t = s.tables.getPtr(list) orelse return;
         const own = n.base == base;
         switch (op) {
@@ -5290,8 +5293,10 @@ fn roleTags(role: []const u8) ?[]const []const u8 {
     if (eq(u8, role, "meter")) return &.{"meter"};
     if (eq(u8, role, "img")) return &.{ "image", "asset-image" };
     if (eq(u8, role, "separator")) return &.{"divider"};
-    if (eq(u8, role, "list")) return &.{"list"};
+    // MC-S22: tiles are a list to VoiceOver, each tile a cell.
+    if (eq(u8, role, "list")) return &.{ "list", "tiles" };
     if (eq(u8, role, "listitem")) return &.{"row"};
+    if (eq(u8, role, "cell")) return &.{"row"};
     // MC-S18: a `list` with columns is a table; a column is its header.
     if (eq(u8, role, "table") or eq(u8, role, "grid")) return &.{"list"};
     if (eq(u8, role, "row")) return &.{"row"};
@@ -5342,6 +5347,8 @@ fn specMatch(s: *Sink, h: u32, l: Loc) bool {
             const tags = roleTags(l.name) orelse return false;
             // A tree's item is a row of an outline (MC-S21), not of a list.
             if (std.mem.eql(u8, l.name, "treeitem") and (n.parent == NONE or !std.mem.eql(u8, s.node(n.parent).name, "outline"))) return false;
+            // A cell is a tile (MC-S22), not a row of a list.
+            if (std.mem.eql(u8, l.name, "cell") and (n.parent == NONE or !std.mem.eql(u8, s.node(n.parent).name, "tiles"))) return false;
             for (tags) |t| if (std.mem.eql(u8, n.name, t)) return l.arg.len == 0 or std.mem.eql(u8, s.nameOf(h), l.arg);
             return false;
         },
@@ -5478,9 +5485,15 @@ fn isColumn(n: *const Node) bool {
     return n.kind == ops.PROTO_ELEMENT and std.mem.eql(u8, n.name, "column");
 }
 
-/// An element whose children are table rows: a `list`, or an `outline` (MC-S21).
+/// An element whose children are table rows: a `list`, an `outline` (MC-S21), or `tiles`
+/// (MC-S22, Tiles.swift: each row is a tile, with the selection and activate of a list).
 fn isTableName(name: []const u8) bool {
-    return std.mem.eql(u8, name, "list") or std.mem.eql(u8, name, "outline");
+    return std.mem.eql(u8, name, "list") or std.mem.eql(u8, name, "outline") or std.mem.eql(u8, name, "tiles");
+}
+
+/// A table element that can hold a lazy each: a `list`, or `tiles` (MC-S22).
+fn isLazyTableName(name: []const u8) bool {
+    return std.mem.eql(u8, name, "list") or std.mem.eql(u8, name, "tiles");
 }
 
 /// An attribute of a row that its table reads at the batch's end: `selected`, and in an

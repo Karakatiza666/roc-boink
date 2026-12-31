@@ -328,7 +328,7 @@ extension Host {
         let numbers = text.split(separator: " ").compactMap { Int64($0) }
         guard numbers.count == 8 else { fatal("LAZY: \(text) is not eight numbers") }
         guard let list = node(op.c).parent else { fatal("LAZY: the anchor \(op.c) has no parent") }
-        guard list.name == Host.elementName("list") else { fatal("LAZY: the each is not the only child of a list (it is in \(list.name ?? "a text"))") }
+        guard list.name == Host.elementName("list") || list.name == Host.tilesName else { fatal("LAZY: the each is not the only child of a list or tiles (it is in \(list.name ?? "a text"))") }
         func place(_ n: Int64) -> Int? { n == Int64(noHandle) ? nil : Int(n) }
         list.lazyEach = LazyList(
             block: op.block, slot: op.b, len: Int(op.d), start: Int(numbers[0]), end: Int(numbers[1]),
@@ -505,7 +505,7 @@ extension Host {
             // A new button or text of a dialog changes its alert.
             if owner.name == Host.dialogName { markChildren(parent); continue }
             if owner !== root && owner.name != Host.appName {
-                guard let view = owner.view, !(view is ListBox || view is OutlineBox) else { continue }
+                guard let view = owner.view, !(view is ListBox || view is OutlineBox || view is TilesBox) else { continue }
             }
             build(top)
             markChildren(parent)
@@ -531,8 +531,9 @@ extension Host {
             // The table loads its rows from the node tree at the batch's end.
             (n.view as? ListBox)?.cleared()
         }
-        // A list's or an outline's rows are the table's, and a menu button's items are its menu's.
-        if n.view is ListBox || n.view is OutlineBox || n.name == Host.menuButtonName { return }
+        // A list's or an outline's rows are the table's, tiles are the collection's (Tiles.swift),
+        // and a menu button's items are its menu's.
+        if n.view is ListBox || n.view is OutlineBox || n.view is TilesBox || n.name == Host.menuButtonName { return }
         for child in n.children { build(child) }
     }
 

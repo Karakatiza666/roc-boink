@@ -8,8 +8,9 @@
 // `host/elements/RowDrag.swift` for the rows of one list.
 //
 // Later steps hook in here: the selection model (S19, done) on `ListBox` (Lists.swift), an outline
-// (S21, done: `OutlineBox`, Outline.swift) and tiles (S22) as views of their own that take
-// `TableColumns` and `ColumnWidths` for their columns.
+// (S21, done: `OutlineBox`, Outline.swift) as a view of its own that takes `TableColumns` and
+// `ColumnWidths` for its columns, and tiles (S22, done: `TilesBox`, Tiles.swift), which have no
+// columns.
 
 import AppKit
 import BoinkEngine
@@ -31,6 +32,7 @@ extension Host {
     /// when the table gives a row its views (`realize`), as the list read the value then.
     func rowSelectedTouched(_ n: Node, _ name: String) {
         if outlineRowTouched(n, name) { return }
+        if tilesTouched(n, name) { return }  // Tiles.swift
         guard applying, name == "selected", n.name == Host.elementName("row"), let list = n.parent, let box = list.view as? ListBox else { return }
         box.usesSelected = true
         markChildren(list)
@@ -39,6 +41,7 @@ extension Host {
     /// The attributes of a table that `applyAttr` does not handle. False: not one of them.
     func applyTableAttr(_ n: Node, _ name: String, _ value: String?) -> Bool {
         if outlineRowTouched(n, name) { return true }
+        if tilesTouched(n, name) { return true }  // Tiles.swift
         if n.view is OutlineBox, ["sort", "autosave", "selection"].contains(name) {
             markChildren(n)
             return true

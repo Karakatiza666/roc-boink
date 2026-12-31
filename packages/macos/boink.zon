@@ -66,10 +66,13 @@
         // MC-S21: a tree of rows. The app gives the rows it shows, in pre-order, each with its
         // `depth`; the host builds the tree of the NSOutlineView from the depths.
         .{ .name = "outline", .attrs = .{ "opening-height", "aria-label", "sort", "autosave", "selection" }, .table = true, .doc = "an NSOutlineView; each child is one row, after its `column` children; a row's `depth` puts it under the row before it of one depth less; sends sort and selectionchange" },
+        // MC-S22: a lazy grid of items. Each child `row` is one tile of an NSCollectionView with a
+        // flow layout; the collection asks for the items in view, as a table asks for its rows.
+        .{ .name = "tiles", .attrs = .{ "opening-height", "aria-label", "selection", "tile-width", "tile-height", "spacing" }, .table = true, .doc = "an NSCollectionView with a flow layout; each child is one row, a tile of `tile-width` by `tile-height` points, `spacing` points apart (8); sends selectionchange" },
         // MC-S18: a column of a table. It has no view: the list makes an NSTableColumn of it, and
         // the children of each row are its cells, in column order.
         .{ .name = "column", .attrs = .{ "title", "text-align", "sortable", "resizable" }, .doc = "one NSTableColumn of its `list` or `outline`, with a header; a row's children are its cells, one for each column in order; no view" },
-        .{ .name = "row", .attrs = .{ "spacing", "padding", "align", "selected", "depth", "branch", "open" }, .doc = "one table row of a list or an outline, laid out as a horizontal stack; sends select, and activate on a double click or Return; in an outline, toggle on a click of its triangle or the Right and Left keys" },
+        .{ .name = "row", .attrs = .{ "spacing", "padding", "align", "selected", "depth", "branch", "open" }, .doc = "one table row of a list or an outline, or one tile of a tiles, laid out as a horizontal stack; sends select, and activate on a double click or Return; in an outline, toggle on a click of its triangle or the Right and Left keys" },
         .{ .name = "text", .attrs = .{ "text-style", "font-size", "weight", "design", "color", "overflow", "text-align", "face", "aria-live" }, .doc = "an NSTextField label of its text; `aria-live`: VoiceOver says its new text when it changes" },
         .{ .name = "button", .attrs = .{ "role", "enabled", "bezel", "icon", "title-display", "size", "submit", "aria-label", "tint", "design", "face" }, .doc = "an NSButton titled by its text" },
         // `aria-label` (text, AX4) is the accessible name; it wins over the text, title or symbol.
@@ -172,6 +175,8 @@
         .{ .tag = "form-row", .parents = .{"form-grid"}, .doc = "A form row is a row of a `<form-grid>`." },
         // MC-S18: the columns of a table are the first children of its `<list>`; the rows follow.
         .{ .tag = "column", .parents = .{ "list", "outline" }, .first = true, .doc = "A column is a column of a `<list>` table or an `<outline>`, and the columns come before the rows." },
+        // MC-S22: each item of a tiles is a tile, a `row`.
+        .{ .tag = "tiles", .kids = .{"row"}, .doc = "Each child of a `<tiles>` is a `<row>`, one tile." },
         // MS-M2: menus hold only menu items, submenus and dividers.
         .{ .tag = "menu-bar", .kids = .{"menu"}, .doc = "A menu bar holds menus." },
         .{ .tag = "menu", .parents = .{ "menu-bar", "menu", "context-menu", "menu-button", "toolbar-menu", "status-item" }, .kids = .{ "menu-item", "menu", "divider" }, .doc = "A menu is in a menu bar, a menu, a context menu, a menu button, a toolbar menu or a status item, and holds menu items, submenus and dividers." },
@@ -420,6 +425,15 @@
             .value_type = "Input.Places",
             .import = "import macos.Mac",
             .doc = "the user changed the selection of the outline: the places of all selected rows from 0 among the rows it shows, in order; `Lazy.pick(rows, places)` gives the items",
+        },
+        // MC-S22: the tiles the user selected, by place.
+        .{
+            .events = .{"selectionchange"},
+            .tag = "tiles",
+            .value = "Mac.places({ev})",
+            .value_type = "Input.Places",
+            .import = "import macos.Mac",
+            .doc = "the user changed the selection of the tiles: the places of all selected tiles from 0, in order (a place of a lazy each may be a tile that is not mounted); `Lazy.pick(items, places)` gives the items",
         },
         .{
             .events = .{"selectionchange"},
@@ -682,6 +696,8 @@
         // MC-S21: a drop in an outline is also a drop into a row, a move between levels that
         // `Input.Reorder` (places in one flat list) cannot say.
         .{ .tag = "outline", .attr = "reorder", .any_value = true, .doc = "an outline does not reorder its rows: a drop can go into another row, which a flat `Input.Reorder` cannot say. Use a `<list>` with `reorder`, or move the rows with your own buttons or menu items." },
+        // MC-S22: the drag of NSCollectionView items is not ported yet (MC-S20 is the table's).
+        .{ .tag = "tiles", .attr = "reorder", .any_value = true, .doc = "tiles do not reorder their tiles yet: only a `<list>` has the drag. Use a `<list>` with `reorder`, or move the tiles with your own buttons or menu items." },
     },
     .refused = .{
         // `.effectGap` opens a gap for a row that comes: a removal has no gap.
@@ -727,6 +743,10 @@
         // MC-S21: an outline, and the tree of its rows.
         .{ .name = "sort", .tag = "outline", .value = "Mac.sort_state_word({value})", .module = "macos.Mac", .doc = "Mac.SortState: NoSort, Sorted({ column, direction }): the header that shows the sort arrow" },
         .{ .name = "selection", .tag = "outline", .value = "Mac.list_selection_word({value})", .module = "macos.Mac", .words = .{ "none", "single", "multiple" }, .doc = "Mac.Selection: NoSelection, Single, Multiple: how many rows the user may select (Single)" },
+        // MC-S22: tiles: the size of a tile and the selection model of a list.
+        .{ .name = "selection", .tag = "tiles", .value = "Mac.list_selection_word({value})", .module = "macos.Mac", .words = .{ "none", "single", "multiple" }, .doc = "Mac.Selection: NoSelection, Single, Multiple: how many tiles the user may select (Single)" },
+        .{ .name = "tile-width", .value = "U32.to_str({value})", .doc = "U32, points: the width of each tile (more than 0)" },
+        .{ .name = "tile-height", .value = "U32.to_str({value})", .doc = "U32, points: the height of each tile (more than 0)" },
         .{ .name = "depth", .tag = "row", .value = "U32.to_str({value})", .doc = "U32: the level of an outline row, 0 at the top; a row one deeper than the row before it is its child" },
         .{ .name = "branch", .tag = "row", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool: the outline row shows a disclosure triangle (it can have children)" },
         .{ .name = "selected", .tag = "row", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool: the row shows as selected; the app owns it, and the host writes the table's selection only when it differs" },
@@ -880,11 +900,12 @@
     // The lazy list: the table of its `list` has one row for each place, the host asks for the rows
     // in view. The each is the only child of a `list`.
     .lazy = .{
-        .parents = .{"list"},
+        // MC-S22: and the only child of a `tiles`, which asks for the tiles in view.
+        .parents = .{ "list", "tiles" },
         .only = true,
         // MC-S18: the columns of a table go before its rows.
         .beside = .{"column"},
-        .doc = "a lazy list: the table of its list has a row for each place and mounts only the rows in view; `onrange` gets the rows in view",
+        .doc = "a lazy list: the table of its list (or the collection of its tiles) has a row for each place and mounts only the rows in view; `onrange` gets the rows in view",
     },
     .refused_subs = .{
         .{ .kind = "listen", .doc = "it runs JS effects, which only the web has." },

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# The table of the macOS schema (mac-controls plan, MC-S18): columns, sort, autosave.
+# The table of the macOS schema (mac-controls plan, MC-S18): columns, sort, autosave; the
+# selection (MC-S19), reorder (MC-S20), outline (MC-S21) and tiles (MC-S22).
 # Usage: run.sh <boink> <roc> <work dir>
 #   1. the platform line of app.roc picks the macos schema: Table.roc and Table.roc.map;
 #   2. `boink explain` (the scope check) passes;
