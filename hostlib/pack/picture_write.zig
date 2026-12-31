@@ -146,7 +146,8 @@ const Pass = struct {
 
     fn run(pass: *Pass, arena: Allocator, comptime limit: usize) Allocator.Error!void {
         const count = if (limit == 1) 1 else @min(limit, pass.tiles.len, std.Thread.getCpuCount() catch 1);
-        var arenas: [limit]std.heap.ArenaAllocator = @splat(.init(std.heap.page_allocator));
+        // One thread takes the memory of the caller: the plugin host for Windows links no ntdll.
+        var arenas: [limit]std.heap.ArenaAllocator = @splat(.init(if (limit == 1) arena else std.heap.page_allocator));
         defer for (&arenas) |*a| a.deinit();
         var threads: [limit]std.Thread = undefined;
         var started: usize = 0;
