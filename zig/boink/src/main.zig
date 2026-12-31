@@ -119,6 +119,7 @@ const usage =
     \\       boink dev [--host=web|blitz|macos|dvui|android|ios] [--device=ID] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--no-host-build] [build options] [app.roc] [-- app arguments]
     \\       (a build stops after BOINK_DEV_SECONDS, 300 without it)
     \\       boink ask [--host=H] [--yes=ID] [--limit=BYTES] APP.roc state [PATH]|picture FILE|pause|go|step [N]|tape start|tape save FILE
+    \\       boink ide listen|ask [--wait=SECONDS] GAME   (questions of a program to the IDE that has the folder GAME open)
     \\
     ;
 
@@ -388,6 +389,8 @@ fn run(ctx: *Ctx, args: []const [:0]const u8) !u8 {
     if (std.mem.eql(u8, cmd, "dev")) return @import("dev.zig").main(ctx.a, ctx.io, ctx.env, args[2..]);
     // A question to the game that `boink dev` runs.
     if (std.mem.eql(u8, cmd, "ask")) return @import("ask.zig").main(ctx.a, ctx.io, ctx.env, args[2..]);
+    // Questions of atlas to the open IDE of a game.
+    if (std.mem.eql(u8, cmd, "ide")) return @import("ide.zig").main(ctx.a, ctx.io, ctx.env, args[2..]);
     if (std.mem.eql(u8, cmd, "new")) return @import("new.zig").main(ctx.a, ctx.io, ctx.env, args[2..]);
     // `<script module>` to `<script public>` and the known names, in place (docs/SCRIPT_MODULE_DESIGN.md 6.1).
     if (std.mem.eql(u8, cmd, "migrate")) return @import("migrate.zig").main(ctx.a, ctx.io, args[2..]);
@@ -5743,6 +5746,7 @@ test {
     _ = @import("media.zig");
     _ = @import("file_hash.zig");
     _ = limitm;
+    _ = @import("ide.zig");
     _ = @import("dvuigpu.zig");
     _ = @import("notices.zig");
     _ = @import("dvuidev.zig");

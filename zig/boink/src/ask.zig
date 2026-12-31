@@ -29,7 +29,7 @@ const value = @import("value.zig");
 const devserve = @import("devserve.zig");
 const devremote = @import("devremote.zig");
 
-const has_sockets = builtin.os.tag != .windows;
+pub const has_sockets = builtin.os.tag != .windows;
 /// The largest answer of a host.
 pub const max_answer = 32 << 20;
 /// How long a host has for an answer.
@@ -162,19 +162,12 @@ pub const Listener = struct {
     }
 
     fn open(gpa: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, stage: []const u8, host: []const u8, app: []const u8, via: Via) !*Listener {
-        const path = try socketPath(gpa, io, env, stage, host, true);
-        errdefer gpa.free(path);
-        const address: Io.net.UnixAddress = try .init(path);
-        if (address.connect(io)) |other| {
-            other.close(io);
-            return error.AddressInUse;
-        } else |_| {}
-        // The socket of a session that was killed.
-        Io.Dir.cwd().deleteFile(io, path) catch {};
+        var at = try listen(gpa, io, env, stage, host);
+        errdefer gpa.free(at.path);
+        errdefer at.server.deinit(io);
         const l = try gpa.create(Listener);
         errdefer gpa.destroy(l);
-        l.* = .{ .gpa = gpa, .io = io, .app = app, .via = via, .path = path, .server = try address.listen(io, .{}) };
-        errdefer l.server.deinit(io);
+        l.* = .{ .gpa = gpa, .io = io, .app = app, .via = via, .path = at.path, .server = at.server };
         try l.group.concurrent(io, accept, .{l});
         return l;
     }
@@ -315,8 +308,22 @@ fn parse(bytes: []const u8, seq: u32) ?Reply {
     return if (std.mem.eql(u8, words.next() orelse "", "ok")) .{ .good = rest } else .{ .bad = rest };
 }
 
+/// Listens on the socket of `socketPath`. `path` is in `gpa`.
+pub fn listen(gpa: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, stage: []const u8, host: []const u8) !struct { path: []const u8, server: Io.net.Server } {
+    const path = try socketPath(gpa, io, env, stage, host, true);
+    errdefer gpa.free(path);
+    const address: Io.net.UnixAddress = try .init(path);
+    if (address.connect(io)) |other| {
+        other.close(io);
+        return error.AddressInUse;
+    } else |_| {}
+    // The socket of a session that was killed.
+    Io.Dir.cwd().deleteFile(io, path) catch {};
+    return .{ .path = path, .server = try address.listen(io, .{}) };
+}
+
 /// The socket of the session for the app with the build folder `stage` (absolute) on `host`. `make`: the folder too.
-fn socketPath(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, stage: []const u8, host: []const u8, make: bool) ![]const u8 {
+pub fn socketPath(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, stage: []const u8, host: []const u8, make: bool) ![]const u8 {
     const name = try std.fmt.allocPrint(a, "{x:0>16}.sock", .{hashOf(&.{ stage, host })});
     defer a.free(name);
     for ([_]?[]const u8{ env.get("XDG_RUNTIME_DIR"), env.get("TMPDIR"), "/tmp" }) |given| {
@@ -349,7 +356,7 @@ fn uid() u32 {
 extern "c" fn getpeereid(fd: c_int, uid: *u32, gid: *u32) c_int;
 
 /// Whether the other end is a process of this user.
-fn isOurs(stream: Io.net.Stream) bool {
+pub fn isOurs(stream: Io.net.Stream) bool {
     const fd = stream.socket.handle;
     if (builtin.os.tag == .linux) {
         const linux = std.os.linux;
