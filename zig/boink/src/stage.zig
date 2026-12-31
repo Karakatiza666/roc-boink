@@ -25,6 +25,8 @@ const builtin = @import("builtin");
 const Io = std.Io;
 const headerRecord = @import("main.zig").headerRecord;
 const flavor = @import("flavor.zig");
+const runner = @import("runner.zig");
+const sortm = @import("sort.zig");
 
 pub const Stage = enum { check, dev, @"export" };
 
@@ -216,35 +218,41 @@ pub fn headless(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Ma
     return .{ .dep = .{ .old = spec, .new = new } };
 }
 
-/// The `--replace-dep` words of `boink dev` for the packages that do work only there: each
-/// `devmode` is built from the `on/main.roc` in its folder (packages/devmode). It is the path
-/// `.../devmode/main.roc`, or the URL of the bundle `roc-boink-devmode`. `replaced` are the
-/// `--replace-dep` words that the build has already. It reads the headers of the app and of its
-/// packages. roc runs only to download a URL package that is not in its cache.
-pub fn devMode(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, roc: []const u8, app: []const u8, replaced: []const []const u8) ![]const []const u8 {
+/// A package of an app, or the app itself.
+const Package = struct {
+    /// How roc knows it: its path or its URL.
+    name: []const u8,
+    file: []const u8,
+    /// The first file whose header names it.
+    named_by: []const u8,
+};
+
+const Reach = struct {
+    /// Downloads the URL packages that are not in roc's cache. Null: they are left out.
+    roc: ?[]const u8,
+    /// Also the packages that a platform names.
+    of_platforms: bool,
+};
+
+/// The app, and each package that it reaches through the headers. `replaced` are the
+/// `--replace-dep` words of the build.
+fn reachable(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, app: []const u8, replaced: []const []const u8, reach: Reach) ![]const Package {
     const cwd = try std.process.currentPathAlloc(io, a);
     const app_file = try std.fs.path.resolveAlloc(a, &.{ cwd, app });
-    // `name`: how roc knows the package, its path or its URL.
-    const Package = struct { name: []const u8, file: []const u8 };
     var packages: std.ArrayList(Package) = .empty;
-    try packages.append(a, .{ .name = app_file, .file = app_file });
-    var words: std.ArrayList([]const u8) = .empty;
+    try packages.append(a, .{ .name = app_file, .file = app_file, .named_by = app_file });
     var i: usize = 0;
     while (i < packages.items.len) : (i += 1) {
         const package = packages.items[i];
         const dir = std.fs.path.dirname(package.file) orelse continue;
-        if (isDevMode(package.name)) {
-            const new = try std.fs.path.join(a, &.{ dir, "on", "main.roc" });
-            if (exists(io, new)) try words.appendSlice(a, &.{ "--replace-dep", package.name, new });
-        }
         const src = Io.Dir.cwd().readFileAlloc(io, package.file, a, .limited(64 << 20)) catch continue;
-        const deps = try packageDeps(a, src);
-        try download(a, io, env, roc, std.fs.path.dirname(app_file).?, deps);
+        const deps = try packageDeps(a, if (reach.of_platforms) platformPackages(src) orelse src else src);
+        if (reach.roc) |roc| try download(a, io, env, roc, std.fs.path.dirname(app_file).?, deps);
         next: for (deps) |declared| {
             var dep: Package = undefined;
             if (isUrl(declared)) {
                 const cache = try cacheDir(a, env, urlHash(declared) orelse continue) orelse continue;
-                dep = .{ .name = declared, .file = try std.fs.path.join(a, &.{ cache, "main.roc" }) };
+                dep = .{ .name = declared, .file = try std.fs.path.join(a, &.{ cache, "main.roc" }), .named_by = package.file };
             } else {
                 var file = try std.fs.path.resolveAlloc(a, &.{ dir, declared });
                 var k: usize = 0;
@@ -252,13 +260,143 @@ pub fn devMode(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map
                     if (std.mem.eql(u8, file, try std.fs.path.resolveAlloc(a, &.{ cwd, replaced[k + 1] })))
                         file = try std.fs.path.resolveAlloc(a, &.{ cwd, replaced[k + 2] });
                 }
-                dep = .{ .name = file, .file = file };
+                dep = .{ .name = file, .file = file, .named_by = package.file };
             }
             for (packages.items) |known| if (std.mem.eql(u8, known.file, dep.file)) continue :next;
             try packages.append(a, dep);
         }
     }
+    return packages.items;
+}
+
+/// The `--replace-dep` words of `boink dev` for the packages that do work only there: each
+/// `devmode` is built from the `on/main.roc` in its folder (packages/devmode). It is the path
+/// `.../devmode/main.roc`, or the URL of the bundle `roc-boink-devmode`. `replaced` are the
+/// `--replace-dep` words that the build has already. It reads the headers of the app and of its
+/// packages. roc runs only to download a URL package that is not in its cache.
+pub fn devMode(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, roc: []const u8, app: []const u8, replaced: []const []const u8) ![]const []const u8 {
+    var words: std.ArrayList([]const u8) = .empty;
+    for (try reachable(a, io, env, app, replaced, .{ .roc = roc, .of_platforms = false })) |package| {
+        if (!isDevMode(package.name)) continue;
+        const new = try std.fs.path.join(a, &.{ std.fs.path.dirname(package.file) orelse continue, "on", "main.roc" });
+        if (exists(io, new)) try words.appendSlice(a, &.{ "--replace-dep", package.name, new });
+    }
     return words.items;
+}
+
+pub const two_folders = "ONE PACKAGE IN TWO FOLDERS";
+
+/// The warning for an app that reaches one package in two folders, for example two checkouts of a
+/// library: roc then tells type mismatches between types with one name, or it crashes. Null: it
+/// reaches none so. Two releases of a package by their URLs are no mistake.
+pub fn twoFolders(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, app: []const u8, replaced: []const []const u8) !?[]const u8 {
+    const Known = struct { package: Package, real: []const u8, modules: []const []const u8 };
+    var seen: std.ArrayList(Known) = .empty;
+    var text: std.ArrayList(u8) = .empty;
+    var pairs: usize = 0;
+    const max_told = 3;
+    for (try reachable(a, io, env, app, replaced, .{ .roc = null, .of_platforms = true })) |package| {
+        // Two paths through a link are one folder.
+        const real = Io.Dir.cwd().realPathFileAlloc(io, package.file, a) catch continue;
+        const src = Io.Dir.cwd().readFileAlloc(io, real, a, .limited(64 << 20)) catch continue;
+        const modules = try exposedModules(a, src);
+        for (seen.items) |other| {
+            if (std.mem.eql(u8, other.real, real)) break;
+            if (isUrl(other.package.name) and isUrl(package.name)) continue;
+            if (!isSamePackage(other.modules, modules)) continue;
+            if (try isCopyForPaths(a, io, other.real, real)) break;
+            pairs += 1;
+            if (pairs > max_told) break;
+            for ([_]Package{ other.package, package }) |p| try text.print(a, "    {s}\n        in the header of {s}\n", .{ p.name, p.named_by });
+            try text.append(a, '\n');
+            break;
+        } else if (modules.len > 0) try seen.append(a, .{ .package = package, .real = real, .modules = modules });
+    }
+    if (pairs == 0) return null;
+    if (pairs > max_told) try text.print(a, "    and {d} more\n\n", .{pairs - max_told});
+    return try std.fmt.allocPrint(a, "\u{2500}\u{2500} \u{25cb} " ++ two_folders ++ " \u{2500}\u{2500} {s}\n\nThe app gets these packages from two folders each:\n\n{s}Their types are not the same types, so roc can tell type mismatches or crash. Change the headers, or a link in the paths, so that all of them name one folder.\n\n", .{ app, text.items });
+}
+
+/// The names in `package [A, B]`. None for an app or a platform.
+fn exposedModules(a: std.mem.Allocator, src: []const u8) ![]const []const u8 {
+    var names: std.ArrayList([]const u8) = .empty;
+    var lines = std.mem.splitScalar(u8, src, '\n');
+    var in_header = false;
+    while (lines.next()) |raw| {
+        var line = std.mem.trim(u8, raw[0 .. std.mem.indexOfScalar(u8, raw, '#') orelse raw.len], " \t\r");
+        if (line.len == 0) continue;
+        if (!in_header) {
+            if (!std.mem.startsWith(u8, line, "package")) return names.items;
+            line = line["package".len..];
+            in_header = true;
+        }
+        const end = std.mem.indexOfAny(u8, line, "]{");
+        var words = std.mem.tokenizeAny(u8, line[0 .. end orelse line.len], "[, \t");
+        while (words.next()) |word| try names.append(a, word);
+        if (end != null) break;
+    }
+    return names.items;
+}
+
+/// Two versions of a package expose most of the same modules.
+fn isSamePackage(x: []const []const u8, y: []const []const u8) bool {
+    var common: usize = 0;
+    for (x) |name| {
+        for (y) |other| {
+            if (std.mem.eql(u8, name, other)) common += 1;
+        }
+    }
+    return common > 0 and common * 2 > @max(x.len, y.len);
+}
+
+/// The package `y` is a copy of `x` that has only other paths in its header, to the same packages:
+/// how a repository makes a package of another one fit its own folders. The copies have one type for roc.
+fn isCopyForPaths(a: std.mem.Allocator, io: Io, x: []const u8, y: []const u8) !bool {
+    const deps = try realDeps(a, io, x);
+    if (deps.len == 0 or !areSame(deps, try realDeps(a, io, y))) return false;
+    const x_dir = std.fs.path.dirname(x) orelse return false;
+    const y_dir = std.fs.path.dirname(y) orelse return false;
+    const names = try modulesIn(a, io, x_dir);
+    if (!areSame(names, try modulesIn(a, io, y_dir))) return false;
+    for (names) |name| {
+        if (std.mem.eql(u8, name, "main.roc")) continue;
+        const x_text = Io.Dir.cwd().readFileAlloc(io, try std.fs.path.join(a, &.{ x_dir, name }), a, .limited(64 << 20)) catch return false;
+        const y_text = Io.Dir.cwd().readFileAlloc(io, try std.fs.path.join(a, &.{ y_dir, name }), a, .limited(64 << 20)) catch return false;
+        if (!std.mem.eql(u8, x_text, y_text)) return false;
+    }
+    return true;
+}
+
+fn modulesIn(a: std.mem.Allocator, io: Io, dir: []const u8) ![]const []const u8 {
+    var names: std.ArrayList([]const u8) = .empty;
+    try runner.rocFiles(a, io, dir, "", &names);
+    sortm.texts(names.items);
+    return names.items;
+}
+
+/// The packages in the header of the package `file`, with no links in their paths.
+fn realDeps(a: std.mem.Allocator, io: Io, file: []const u8) ![]const []const u8 {
+    var deps: std.ArrayList([]const u8) = .empty;
+    const src = Io.Dir.cwd().readFileAlloc(io, file, a, .limited(64 << 20)) catch return deps.items;
+    for (try packageDeps(a, src)) |dep| {
+        const path = if (isUrl(dep)) dep else try std.fs.path.join(a, &.{ std.fs.path.dirname(file) orelse ".", dep });
+        try deps.append(a, if (isUrl(dep)) dep else Io.Dir.cwd().realPathFileAlloc(io, path, a) catch path);
+    }
+    sortm.texts(deps.items);
+    return deps.items;
+}
+
+fn areSame(x: []const []const u8, y: []const []const u8) bool {
+    if (x.len != y.len) return false;
+    for (x, y) |p, q| if (!std.mem.eql(u8, p, q)) return false;
+    return true;
+}
+
+/// The header of a platform from its word `packages`, for `packageDeps`. Null: no platform.
+fn platformPackages(src: []const u8) ?[]const u8 {
+    if (!std.mem.startsWith(u8, src, "platform ") and std.mem.indexOf(u8, src, "\nplatform ") == null) return null;
+    const word = "\n\tpackages";
+    return src[(std.mem.indexOf(u8, src, word) orelse return null) + "\n\t".len ..];
 }
 
 /// `name` is the path or the URL of a `devmode` package.
@@ -316,6 +454,65 @@ test "packageDeps: the paths and the URLs of the header, without a URL platform,
     try std.testing.expectEqualStrings("../devmode/main.roc", deps[1]);
     try std.testing.expectEqualStrings("https://h/r/x-Ab3.tar.zst", deps[2]);
     try std.testing.expectEqual(0, (try packageDeps(arena.allocator(), "app [main] {\n\tpf: platform \"https://h/r/x-Ab3.tar.zst\",\n}\n")).len);
+}
+
+test "twoFolders: a package in two checkouts, not through a link, and not two releases" {
+    // A link needs a right there.
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+    const files = [_][2][]const u8{
+        .{ "one/game/main.roc", "# The game.\npackage\n\t[\n\t\tBody, # a body\n\t\tLoop,\n\t]\n\t{\n\t\tmath: \"../math/main.roc\",\n\t}\n" },
+        .{ "one/math/main.roc", "package [Vec] {}\n" },
+        .{ "two/game/main.roc", "package [Body, Joint, Loop] { math: \"../math/main.roc\" }\n" },
+        .{ "two/math/main.roc", "package [Vec] {}\n" },
+        .{ "live/main.roc", "package [Live] { game: \"../lib/game/main.roc\" }\n" },
+        .{ "pf/main.roc", "platform \"\"\n\trequires {} { main : {} }\n\tpackages {\n\t\tmath: \"../lib/math/main.roc\",\n\t}\n" },
+        .{ "app/game.roc", "app [main] { game: \"../one/game/main.roc\", live: \"../live/main.roc\" }\n" },
+        .{ "app/pf.roc", "app [main] { pf: platform \"../pf/main.roc\", math: \"../one/math/main.roc\" }\n" },
+        .{ "copy/main.roc", "package [Live] {\n\tgame: \"../one/game/main.roc\",\n}\n" },
+        .{ "copy/Live.roc", "Live := {}\n" },
+        .{ "live/Live.roc", "Live := {}\n" },
+        .{ "app/copy.roc", "app [main] { copy: \"../copy/main.roc\", live: \"../live/main.roc\" }\n" },
+        .{ "app/url.roc", "app [main] { x: \"https://h/r/game-H1.tar.zst\", y: \"https://h/r/game-H2.tar.zst\" }\n" },
+        .{ "app/mix.roc", "app [main] { x: \"https://h/r/game-H1.tar.zst\", game: \"../one/game/main.roc\" }\n" },
+        .{ "cache/roc/packages/H1/main.roc", "package [Body, Loop] {}\n" },
+        .{ "cache/roc/packages/H2/main.roc", "package [Body, Loop] {}\n" },
+    };
+    for (files) |f| {
+        try tmp.dir.createDirPath(io, std.fs.path.dirname(f[0]).?);
+        try tmp.dir.writeFile(io, .{ .sub_path = f[0], .data = f[1] });
+    }
+    var env: std.process.Environ.Map = .init(a);
+    try env.put("XDG_CACHE_HOME", try std.fs.path.join(a, &.{ root, "cache" }));
+    const Row = struct { app: []const u8, link: []const u8, pairs: usize };
+    for ([_]Row{
+        .{ .app = "game", .link = "two", .pairs = 2 },
+        .{ .app = "game", .link = "one", .pairs = 0 },
+        .{ .app = "pf", .link = "two", .pairs = 1 },
+        .{ .app = "pf", .link = "one", .pairs = 0 },
+        // A copy with other paths to the same packages, then to others: `game`, `live` and `math`.
+        .{ .app = "copy", .link = "one", .pairs = 0 },
+        .{ .app = "copy", .link = "two", .pairs = 3 },
+        .{ .app = "url", .link = "one", .pairs = 0 },
+        .{ .app = "mix", .link = "one", .pairs = 1 },
+    }) |row| {
+        errdefer std.debug.print("{s} {s}\n", .{ row.app, row.link });
+        tmp.dir.deleteFile(io, "lib") catch {};
+        try tmp.dir.symLink(io, row.link, "lib", .{ .is_directory = true });
+        const app = try std.fmt.allocPrint(a, "{s}/app/{s}.roc", .{ root, row.app });
+        const text = try twoFolders(a, io, &env, app, &.{}) orelse "";
+        try std.testing.expectEqual(row.pairs * 2, std.mem.count(u8, text, "in the header of"));
+        if (row.pairs == 2) {
+            try std.testing.expect(std.mem.indexOf(u8, text, try std.fmt.allocPrint(a, "{s}/one/game/main.roc\n        in the header of {s}/app/game.roc\n", .{ root, root })) != null);
+            try std.testing.expect(std.mem.indexOf(u8, text, try std.fmt.allocPrint(a, "{s}/lib/game/main.roc\n        in the header of {s}/live/main.roc\n", .{ root, root })) != null);
+        }
+    }
 }
 
 test "isDevMode: the folder devmode and the bundle roc-boink-devmode" {

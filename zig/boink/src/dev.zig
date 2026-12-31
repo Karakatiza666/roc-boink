@@ -922,7 +922,7 @@ const Dev = struct {
 
     /// The report of a good build. A clean one says nothing; one with warnings goes to the terminal.
     fn warn(d: *Dev, report: []const u8) !void {
-        if ((std.mem.indexOf(u8, report, "0 errors and 0 warnings") == null or std.mem.indexOf(u8, report, "STATIC SCRIPT") != null or std.mem.indexOf(u8, report, "NPM LEFT") != null) and
+        if ((std.mem.indexOf(u8, report, "0 errors and 0 warnings") == null or std.mem.indexOf(u8, report, "STATIC SCRIPT") != null or std.mem.indexOf(u8, report, "NPM LEFT") != null or std.mem.indexOf(u8, report, stage.two_folders) != null) and
             std.mem.trim(u8, report, " \n\r\t").len > 0)
         {
             return say(d.io, "{s}", .{report});

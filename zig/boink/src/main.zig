@@ -212,6 +212,8 @@ const Ctx = struct {
     exporting: ?Exporting = null,
     /// The files that the crashes of this run name a line of (`crashFiles`).
     told: []const made_report.Told = &.{},
+    /// Set for an app with a copy (`stage`).
+    one_job: ?OneJob = null,
     /// This build made its output, or found that it is as it has to be (rebuild.zig).
     made: bool = false,
     /// `--live` (boink's own): the pages are exported, and all of their content is in the wasm
@@ -2553,10 +2555,11 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
             },
         }
     }
+    var replaced: std.ArrayList([]const u8) = .empty;
+    for (pass.items, 0..) |x, at| if (std.mem.eql(u8, x, "--replace-dep") and at + 2 < pass.items.len) try replaced.appendSlice(ctx.a, pass.items[at..][0..3]);
+    if (try stagem.twoFolders(ctx.a, ctx.io, ctx.env, app, replaced.items)) |warning| try ctx.err.appendSlice(ctx.a, warning);
     // `boink dev`: what a package does only there (packages/devmode).
     if (std.mem.eql(u8, sub, "build") and dev_keep) {
-        var replaced: std.ArrayList([]const u8) = .empty;
-        for (pass.items, 0..) |x, at| if (std.mem.eql(u8, x, "--replace-dep") and at + 2 < pass.items.len) try replaced.appendSlice(ctx.a, pass.items[at..][0..3]);
         const words = try stagem.devMode(ctx.a, ctx.io, ctx.env, roc, app, replaced.items);
         try pass.insertSlice(ctx.a, app_at.?, words);
         app_at = app_at.? + words.len;
@@ -2590,6 +2593,8 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     var st = try stage(ctx, app_dir, std.fs.path.stem(app), boinks.items, claimed, if (kp) |*p| p else null) orelse return 1;
     flushErr(ctx);
     pass.items[app_at.?] = try std.fs.path.join(ctx.a, &.{ st.dir, std.fs.path.basename(app) });
+
+    ctx.one_job = try .of(ctx, st.dir, roc);
 
     // `run`: check first, so the errors are mapped; then roc runs the app with the terminal.
     const first = if (std.mem.eql(u8, sub, "run")) "check" else sub;
@@ -2695,8 +2700,59 @@ fn runRoc(ctx: *Ctx, roc: []const u8, first: []const u8, sub: []const u8, pass: 
     } else {
         try argv.appendSlice(ctx.a, pass);
     }
-    if (std.mem.eql(u8, first, "check") or std.mem.eql(u8, first, "build")) return spawnAgain(ctx, &argv, 2);
+    if (std.mem.eql(u8, first, "build")) return spawnBuild(ctx, &argv, 2);
+    if (std.mem.eql(u8, first, "check")) return spawnAgain(ctx, &argv, 2);
     return spawnRoc(ctx, argv.items);
+}
+
+/// The file `<app dir>/.boink/<app>.jobs` has `<builds> <stamp of roc>`. The parallel jobs of this roc
+/// crashed in a build of the app, and one job passed. The next `<builds>` builds start with one job,
+/// because the parallel jobs can crash in each build of the same app (#14541).
+const OneJob = struct {
+    path: []const u8,
+    roc: []const u8,
+
+    /// Then the parallel jobs run again: two crashed runs in 20 builds cost little, and in some apps the
+    /// crash is rare.
+    const builds_until_try = 20;
+
+    fn of(ctx: *Ctx, copy: []const u8, roc: []const u8) !OneJob {
+        return .{
+            .path = try std.fmt.allocPrint(ctx.a, "{s}.jobs", .{copy}),
+            .roc = try rebuild.program(ctx.a, ctx.io, ctx.env.get("PATH") orelse "", roc),
+        };
+    }
+
+    /// The builds that still start with one job. 0 for another roc.
+    fn buildsLeft(o: OneJob, ctx: *Ctx) u32 {
+        const text = readText(ctx, o.path) orelse return 0;
+        const space = std.mem.indexOfScalar(u8, text, ' ') orelse return 0;
+        if (!std.mem.eql(u8, text[space + 1 ..], o.roc)) return 0;
+        return std.fmt.parseInt(u32, text[0..space], 10) catch 0;
+    }
+
+    fn write(o: OneJob, ctx: *Ctx, builds: u32) !void {
+        try writeIfChanged(ctx, o.path, try std.fmt.allocPrint(ctx.a, "{d} {s}", .{ builds, o.roc }));
+    }
+};
+
+const one_job_option = "--jobs=1";
+
+/// `roc build`, with one job when `OneJob` says so. A `--jobs` of the author decides alone.
+fn spawnBuild(ctx: *Ctx, argv: *std.ArrayList([]const u8), at: usize) !?std.process.RunResult {
+    const one_job = ctx.one_job orelse return spawnAgain(ctx, argv, at);
+    for (argv.items) |x| if (std.mem.startsWith(u8, x, "--jobs") or std.mem.startsWith(u8, x, "-j")) return spawnAgain(ctx, argv, at);
+    const left = one_job.buildsLeft(ctx);
+    if (left > 0) {
+        try one_job.write(ctx, left - 1);
+        try argv.insert(ctx.a, at, one_job_option);
+        return spawnAgain(ctx, argv, at);
+    }
+    const res = try spawnAgain(ctx, argv, at) orelse return null;
+    // The last repeat puts the option there (`spawnAgain`).
+    const needs_one_job = std.mem.eql(u8, argv.items[at], one_job_option) and !rocCrashed(res);
+    if (needs_one_job) try one_job.write(ctx, OneJob.builds_until_try);
+    return res;
 }
 
 /// The start of the line that tells a repeat after a crash of roc. `boink dev` counts it.
@@ -2709,7 +2765,7 @@ pub const crash_repeat = "boink: roc crashed, so boink runs it again with ";
 /// it can build a wrong program with no message (examples/dots of rocconstein, nightly-2026-12-28).
 fn spawnAgain(ctx: *Ctx, argv: *std.ArrayList([]const u8), at: usize) !?std.process.RunResult {
     var res = try spawnRoc(ctx, argv.items) orelse return null;
-    for ([_][]const u8{ "--no-cache", "--jobs=1" }) |option| {
+    for ([_][]const u8{ "--no-cache", one_job_option }) |option| {
         if (!rocCrashed(res)) return res;
         const has = for (argv.items) |x| {
             if (std.mem.eql(u8, x, option)) break true;
@@ -3770,7 +3826,8 @@ pub fn headerRecord(src: []const u8) ?[2]usize {
             p += 1;
         } else break;
     }
-    for ([_][]const u8{ "app", "package" }) |k| {
+    // `packages`: a platform (stage.zig `platformPackages`).
+    for ([_][]const u8{ "app", "package", "packages" }) |k| {
         if (std.mem.startsWith(u8, src[p..], k) and p + k.len < src.len and !isIdent(src[p + k.len])) break;
     } else return null;
     const b = std.mem.indexOfScalarPos(u8, src, p, '{') orelse return null;
