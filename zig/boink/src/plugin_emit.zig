@@ -254,6 +254,7 @@ const Bake = struct {
             failed = true;
         };
         if (failed) return null;
+        foldersm.sortOnce(&paths);
         const record = try b.path_(&.{ store, "sources" });
         var known: std.StringHashMapUnmanaged(Source) = .empty;
         for (b.readJson([]const Source, record) orelse &.{}) |x| try known.put(b.a, x.path, x);

@@ -3921,7 +3921,7 @@ A file that prints a view itself (`Html.render`, `view.render`) needs all of the
 
 A Roc plugin or an Exe plugin with the hook `emit` gets files as bytes and gives assets and Roc modules. The plugin names the directories and the extensions in `sources`, and boink calls `emit` for one batch of these files at a time:
 
-A source directory is a directory of the app, or `.`, the app directory itself, for a plugin that reads the `.roc` files of an app. In `.`, boink follows no link and reads no name that starts with a dot. `boink dev` takes these files as the code that they are: a change of a module runs the plugin with its build, one time. A change of a template that needs no build does not run it.
+A source directory is a directory of the app, or `.`, the app directory itself, for a plugin that reads the `.roc` files of an app. In `.`, boink follows no link and reads no name that starts with a dot. `boink dev` takes these files as the code that they are: a change of a module runs the plugin with its build, one time. A change of a template that needs no build does not run it. A plugin that has values for a running app (`values`) names the directory of their files too, as `scenery` beside `.`: a change there runs the plugin alone.
 
 | Step | What happens |
 |---|---|

@@ -137,6 +137,18 @@ pub fn linkProblem(hidden: bool) []const u8 {
         "is a link that leaves the app directory. A plugin gets files of the app only";
 }
 
+/// Sorts the paths and takes each one time: a folder of `sources` is also in the app directory, if that is a source too.
+pub fn sortOnce(paths: *std.ArrayList([]const u8)) void {
+    sortm.texts(paths.items);
+    var kept: usize = 0;
+    for (paths.items) |p| {
+        if (kept > 0 and std.mem.eql(u8, paths.items[kept - 1], p)) continue;
+        paths.items[kept] = p;
+        kept += 1;
+    }
+    paths.shrinkRetainingCapacity(kept);
+}
+
 const Walk = struct {
     a: std.mem.Allocator,
     io: Io,
@@ -287,6 +299,16 @@ test "folders: the files, with links that stay in the app and links that leave i
     out.clearRetainingCapacity();
     try std.testing.expect(try list(a, io, null, app_dir, "content", &.{".md"}, &out));
     try T.want(out.items, &.{ "content/a.md", "content/b/deep/x.md", "content/dir", "content/in.md", "content/out.md" });
+}
+
+test "folders: a file of two source folders counts one time" {
+    var paths: std.ArrayList([]const u8) = .empty;
+    defer paths.deinit(std.testing.allocator);
+    sortOnce(&paths);
+    try std.testing.expectEqual(@as(usize, 0), paths.items.len);
+    try paths.appendSlice(std.testing.allocator, &.{ "scenery/a.toml", "Soil.roc", "scenery/a.toml", "app.roc" });
+    sortOnce(&paths);
+    try std.testing.expectEqualDeep(@as([]const []const u8, &.{ "Soil.roc", "app.roc", "scenery/a.toml" }), paths.items);
 }
 
 test "folders: the app directory as a source folder has plain paths and follows no link" {
