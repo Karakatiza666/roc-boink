@@ -7,7 +7,7 @@ import PlatformLink
 
 boink compiles your templates into a copy of the app in `.boink/<app>/` beside `app.roc` and runs `roc` on it. It reports errors at the lines of your `.boink` files. Run `boink` with no argument to see the usage.
 
-`check`, `build`, `test`, `run`, `dev` and `site` take `app.roc` of the working directory when you name no app file, else `src/app.roc`, and they report this choice. With neither file they stop with exit code 2. An app in a file of another name, such as `main.roc`, must be named.
+`check`, `build`, `test`, `run`, `dev`, `site`, `bundle` and `plugin pin` take `app.roc` of the working directory when you name no app file, else `src/app.roc`, and they report this choice. With neither file they stop with exit code 2. An app in a file of another name, such as `main.roc`, must be named.
 
 ## Commands
 
@@ -23,7 +23,7 @@ boink compiles your templates into a copy of the app in `.boink/<app>/` beside `
 | `boink emit FILE.boink` | Prints the Roc code of a template |
 | `boink migrate [DIR ...]` | Rewrites old `<script module>` blocks |
 | `boink lsp` | The language server, on stdio. See [Editors](/docs/boink/editors) |
-| `boink plugin pin src/app.roc` | Writes the `sha256` of each Exe [plugin](/docs/boink/plugins) into `Build.roc` |
+| `boink plugin pin` | Writes the `sha256` of each Exe [plugin](/docs/boink/plugins) into `Build.roc` |
 | `boink site --wasm=app.wasm` | Writes the site for a WebAssembly program that is already built |
 | `boink flavor ...` | Picks or makes a build flavor of a platform |
 | `boink strip-js IN OUT` | Writes a JavaScript file without its comments |

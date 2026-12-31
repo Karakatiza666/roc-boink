@@ -32,7 +32,7 @@ cd my-window
 boink dev
 ```
 
-A window opens with a counter. The project has these files, and empty directories in `src/` for your routes and code:
+A window opens with a counter. The project has these files, and directories in `src/` for your routes and code, each with only a `.gitkeep` so that git keeps it:
 
 | File | What it is |
 |---|---|

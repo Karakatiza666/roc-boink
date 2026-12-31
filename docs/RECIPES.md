@@ -709,7 +709,7 @@ tools/zig/zig build macos-engine                   # zig-out/lib/libboink_engine
 
 The app links on a Mac with the Swift host and the AppKit frameworks. Brief for the Mac build: [docs/BOINK_MACOS_HANDOVER.md](BOINK_MACOS_HANDOVER.md); targets and schema: [docs/TEMPLATE_TARGETS.md](TEMPLATE_TARGETS.md).
 
-`boink bundle --name=NAME`, on a Mac, builds the app and writes it as `NAME.app` ([GUIDE](GUIDE.md#a-macos-app-bundle)).
+`boink bundle`, on a Mac, builds the app and writes it as `NAME.app` ([GUIDE](GUIDE.md#a-macos-app-bundle)).
 
 No `boink` command runs specs for your own app:
 
@@ -1670,7 +1670,7 @@ build = Build.{
 }
 ```
 
-Then run `boink plugin pin src/app.roc` to write the `sha256` of `tools/banner`, and run it again after each change of that file: boink does not run an Exe plugin whose file changed. `boink build` and `boink dev` then work as for an app with `.boink` files. In the editor, `boink lsp` shows the plugin's errors and boink's errors in a claimed file (`Post.md`) as you type, and roc's errors on save, at the lines of that file. Hover and go to definition work in a hole of that file, at its lines. `boink explain --app=app.roc Post.md` shows what each hole of the file reads and each handler writes, at its line in `Post.md`.
+Then run `boink plugin pin` to write the `sha256` of `tools/banner`, and run it again after each change of that file: boink does not run an Exe plugin whose file changed. `boink build` and `boink dev` then work as for an app with `.boink` files. In the editor, `boink lsp` shows the plugin's errors and boink's errors in a claimed file (`Post.md`) as you type, and roc's errors on save, at the lines of that file. Hover and go to definition work in a hole of that file, at its lines. `boink explain --app=app.roc Post.md` shows what each hole of the file reads and each handler writes, at its line in `Post.md`.
 
 ### With roc-blueprint
 

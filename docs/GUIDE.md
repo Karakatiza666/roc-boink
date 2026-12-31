@@ -263,7 +263,7 @@ Run `roc check src/app.roc` and `roc test src/app.roc`, which also run the `expe
 
 | Message | Cause |
 |---|---|
-| `IMPORT NOT FOUND` | No file at the path. The message names a file of the same name in another directory, if there is one |
+| `IMPORT NOT FOUND` | No file at the path. The message names a file of the same name in another directory, if there is one. For a plain `import Price` beside `app.roc` with no such file anywhere, Roc's own report shows |
 | `IMPORT PATH` | A form that Roc does not take (`$lib/`, `lib.a.Price`, `my-lib/`, a path above the directory of `app.roc`), or a relative path in a route file |
 | `IMPORT CASE` | The file on disk has other upper and lower case letters, or its name starts with a small letter |
 | `NAME TAKEN` | Two imports, or an import and the file itself, have one name |
@@ -3200,14 +3200,14 @@ cd my-app
 boink dev                      # or: boink dev -- /about
 ```
 
-The app file is optional on every host. `boink check`, `build`, `test`, `run`, `dev` and `site` follow one rule:
+The app file is optional on every host. `boink check`, `build`, `test`, `run`, `dev`, `site`, `bundle` and `plugin pin` follow one rule:
 
 | Arguments | Files in the working directory | What happens |
 |---|---|---|
 | Name an app file | Any | The command takes that file |
-| Name no app file | `app.roc` | The command takes it, and its first line says so |
-| Name no app file | No `app.roc`, but `src/app.roc` | The command takes `src/app.roc`, and its first line says so |
-| Name no app file | Neither | The command asks for the app file and stops with exit code 2 |
+| Name no app file | `app.roc` | The command takes it. The first line is `boink <command>: using app.roc of the working directory` |
+| Name no app file | No `app.roc`, but `src/app.roc` | The command takes it. The first line is `boink <command>: using src/app.roc of the working directory` |
+| Name no app file | Neither | `boink <command>: no app.roc or src/app.roc in the working directory: give the app file` and exit code 2. `plugin pin` reports a missing `Build.roc` instead |
 
 `main.roc` is not a default.
 
@@ -3312,12 +3312,12 @@ The simulator app has the bundle id `dev.boink.host`.
 `boink build` writes one program. `boink bundle` builds an app on the macOS platform and writes it as `NAME.app` in the working directory, which you can open from Finder. It runs on macOS only, because it uses `codesign`, `sips` and `iconutil`.
 
 ```sh
-boink bundle --name=Notes --id=com.example.notes --version=1.0 --opt=size
+boink bundle --id=com.example.notes --version=1.0 --opt=size
 ```
 
 | Option | Sets | Without it |
 |---|---|---|
-| `--name=NAME` | The name of the `.app`, of the program and in the menu bar | The name of the app file, or of its directory for `app.roc`, with a capital first letter. For `src/app.roc` that is `Src`, so give the option |
+| `--name=NAME` | The name of the `.app`, of the program and in the menu bar | The name of the app file, or of its directory for `app.roc`, with a capital first letter. For `src/app.roc`, it is the directory above `src/` |
 | `--id=ID` | The bundle identifier, a reverse DNS name. macOS keeps the app's storage under it | `dev.boink.NAME` |
 | `--icon=PNG` | The icon, a PNG of 1024 x 1024 pixels | `assets/icon.png` of the app, else no icon |
 | `--version=V` | The version that users see, one to three numbers with dots | `1.0` |
@@ -3334,7 +3334,7 @@ The bundle holds the program, `Info.plist`, the icon and a copy of the app's `as
 An ad-hoc signature is good for your own Mac. A Mac blocks a copy that arrives through a browser, mail or AirDrop. To give the app to others, you need a Developer ID certificate from Apple, and Apple must notarize the app. `boink bundle` signs with your identity, the hardened runtime and a secure timestamp, which notarization requires. It does not notarize.
 
 ```sh
-boink bundle --name=Notes --id=com.example.notes --sign="Developer ID Application: Your Name (TEAMID)"
+boink bundle --id=com.example.notes --sign="Developer ID Application: Your Name (TEAMID)"
 ditto -c -k --keepParent Notes.app Notes.zip
 xcrun notarytool submit Notes.zip --keychain-profile PROFILE --wait
 xcrun stapler staple Notes.app
@@ -3608,7 +3608,7 @@ A plugin cannot name a hidden file or directory: a name that starts with a dot, 
 | Command | Effect |
 |---|---|
 | `boink build` (also `check`, `test`, `run`, `dev`) | Builds the plugin runner from `Build.roc` when it changed, then runs the plugins before the templates. Outputs are cached under `.boink/<app>/plugins/` |
-| `boink plugin pin src/app.roc` | Writes the `sha256` of each Exe plugin's file into `Build.roc` |
+| `boink plugin pin` | Writes the `sha256` of each Exe plugin's file into `Build.roc` |
 | `boink build --no-plugins` | Runs no plugin; a file that a plugin claims is an error |
 | `boink build --verify-plugins` | Runs each plugin two times and fails when the outputs differ |
 | `boink explain --app=src/app.roc src/Post.md` (also `emit`) | The explain report (or the module) of a file that a plugin claims, each row at its line in `Post.md` |

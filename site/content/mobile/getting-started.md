@@ -38,7 +38,7 @@ cd my-app
 boink dev --host=android
 ```
 
-For iOS, use `--platform=ios` and `--host=ios`. The app starts on the phone or the simulator with a counter. The project has these files, and empty directories in `src/` for your routes and code:
+For iOS, use `--platform=ios` and `--host=ios`. The app starts on the phone or the simulator with a counter. The project has these files, and directories in `src/` for your routes and code, each with only a `.gitkeep` so that git keeps it:
 
 | File | What it is |
 |---|---|

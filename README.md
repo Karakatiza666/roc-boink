@@ -111,6 +111,8 @@ my-app/
       services/
 ```
 
+The directories with no file yet have a `.gitkeep`, so git keeps them. A `routes/` with no other file is not a route tree.
+
 `app.roc` names the platform and the packages by their release URLs. It imports the counter by its path, `import /lib/components/Counter`, where `/` is the directory of `app.roc` ([imports by path](docs/GUIDE.md#imports-by-path)). boink writes the modules it generates into a hidden copy, `src/.boink/<app>/`, and nothing next to your sources, so the `.gitignore` is two lines, `.boink/` and `dist/`.
 
 Then check, test and build:
@@ -149,7 +151,7 @@ One model, one set of handlers, several targets. Each has a page with the comman
 
 ## The `boink` command
 
-`boink` compiles your templates into a copy of the app in `.boink/<app>/`, runs `roc` on it and reports errors at the `.boink` lines. `check`, `build`, `test`, `run`, `dev` and `site` take the app file. Without it, they take `app.roc` of the working directory, else `src/app.roc`, the file that `boink new` writes, and say so in their first line. With neither file, they stop with exit code 2.
+`boink` compiles your templates into a copy of the app in `.boink/<app>/`, runs `roc` on it and reports errors at the `.boink` lines. `check`, `build`, `test`, `run`, `dev`, `site`, `bundle` and `plugin pin` take the app file. Without it, they take `app.roc` of the working directory, else `src/app.roc`, the file that `boink new` writes, and say so in their first line. With neither file, they stop with exit code 2.
 
 | Command | What it does |
 |---|---|

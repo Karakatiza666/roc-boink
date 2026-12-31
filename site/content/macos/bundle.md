@@ -26,7 +26,7 @@ A program finds its assets in `Contents/Resources/assets`, else in `assets/` bes
 
 | Option | Sets | Without it |
 |---|---|---|
-| `--name=NAME` | The name of the `.app` and in the menu bar | The name of the app file, or of its directory for `app.roc` |
+| `--name=NAME` | The name of the `.app` and in the menu bar | The name of the app file, or of its directory for `app.roc`. For `src/app.roc`, the directory above `src/` |
 | `--id=ID` | The bundle identifier | `dev.boink.NAME` |
 | `--icon=PNG` | The icon, a PNG of 1024 x 1024 pixels | `assets/icon.png`, else no icon |
 | `--version=V`, `--build=N` | The version and the build number | `1.0` and `1` |

@@ -43,6 +43,8 @@ my-app/
       services/
 ```
 
+The directories with no file yet have a `.gitkeep`, so git keeps them. A `routes/` with no other file does not make a routed app.
+
 `app.roc` imports the counter by its path, `import /lib/components/Counter`, where `/` is the directory of `app.roc`. See [Components in directories](/docs/boink/boink-files#components-in-directories).
 
 | File | What it is |
