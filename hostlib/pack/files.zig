@@ -6,10 +6,11 @@ const Allocator = std.mem.Allocator;
 
 pub const max_side = 8192;
 
-/// Where the picture of a file goes in the texture, and the channels that it gives, red in the lowest bit.
-pub const Place = struct { channels: u4, left: u32, top: u32, width: u32, height: u32 };
+/// Where the picture of a file goes in the texture, and the channels that it gives, red in the lowest bit. Its outer
+/// texels go on for `edge` texels around it.
+pub const Place = struct { channels: u4, edge: u4, left: u32, top: u32, width: u32, height: u32 };
 
-/// Writes a picture into the texels `rgba`, which have rows of `row` texels. `to` is inside of them. A
+/// Writes a picture into the texels `rgba`, which have rows of `row` texels. `to` with its edge is inside of them. A
 /// picture of another size is scaled with straight lines between its texels. False: `file` is damaged, or
 /// no PNG or JPEG.
 pub fn add(arena: Allocator, file: []const u8, to: Place, rgba: []u8, row: u32) Allocator.Error!bool {
@@ -17,14 +18,15 @@ pub fn add(arena: Allocator, file: []const u8, to: Place, rgba: []u8, row: u32) 
     defer heap.arena = null;
     const p = image.decode(arena, file) catch |e| return if (e == error.OutOfMemory) error.OutOfMemory else false;
     defer p.deinit();
-    for (0..to.height) |y| {
-        const down = between(p.height, to.height, y);
-        for (0..to.width) |x| {
-            const across = between(p.width, to.width, x);
+    const edge: usize = to.edge;
+    for (0..to.height + 2 * edge) |y| {
+        const down = between(p.height, to.height, @min(y -| edge, to.height - 1));
+        for (0..to.width + 2 * edge) |x| {
+            const across = between(p.width, to.width, @min(x -| edge, to.width - 1));
             for (0..4) |c| if (to.channels >> @intCast(c) & 1 == 1) {
                 const top = at(&p, across.first, down.first, c) * (256 - across.part) + at(&p, across.second, down.first, c) * across.part;
                 const low = at(&p, across.first, down.second, c) * (256 - across.part) + at(&p, across.second, down.second, c) * across.part;
-                rgba[4 * ((to.top + y) * row + to.left + x) + c] = @intCast((top * (256 - down.part) + low * down.part + 32768) >> 16);
+                rgba[4 * ((to.top + y - edge) * row + to.left + x - edge) + c] = @intCast((top * (256 - down.part) + low * down.part + 32768) >> 16);
             };
         }
     }
