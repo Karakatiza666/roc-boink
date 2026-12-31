@@ -278,15 +278,15 @@ def game(out, fingers):
 
 def overlay(out, fingers):
     """Controls over the surface: which fingers the game gets, and the panel that lets the picture through."""
-    steps = ["press setup", "finger 1 down screen 60 80", "finger 2 down hud 20 12", "finger 2 up hud 20 12", "finger 3 down free", "finger 3 up free", "finger 1 up screen 60 80",
+    steps = ["press setup", "finger 1 down screen 60 80", "finger 2 down hud 20 12", "finger 2 up hud 20 12", "finger 3 down free", "finger 3 up free", "finger 3 down open", "finger 3 up open", "finger 1 up screen 60 80",
              "finger 1 down hud 20 12", "finger 2 down screen 60 80", "finger 2 up screen 60 80", "finger 1 up hud 20 12", "press show", "gate overlay"]
     app = App("game", steps, out, fingers)
-    text = app.step(12)
+    text = app.step(14)
     print("     " + text)
     got = [f.split()[1] for f in text.split("fingers ")[-1].split(" / ")]
-    want = ["down", "down", "up", "up", "down", "up"]
-    check([g.rstrip(".") for g in got] == want, f"the game gets the fingers on the picture and on a text, not those on the panel: {got}")
-    g = app.game(12)
+    want = ["down", "down", "up", "down", "up", "up", "down", "up"]
+    check([g.rstrip(".") for g in got] == want, f"the game gets the fingers on the picture, on a text and in the gap of a row, not those on the panel: {got}")
+    g = app.game(14)
     picture, s = app.shot("overlay"), g["scale"]
     # The panel: 40 by 24 points, 8 from the right and from the top of the safe area. Its blue is half over the red picture.
     r, _, b = picture.at((g["x"] + g["w"] - 8 - 20) * s, (g["top"] + 8 + 12) * s)

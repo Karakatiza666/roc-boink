@@ -2579,6 +2579,8 @@ The same layout on the other targets:
 | DVUI | `Dvui.stack`, with a canvas of `width(Fill)` and `height(Fill)` first | `Dvui.anchor(BottomRight)` | `background: rgba(0, 0, 0, 0.6)` |
 | Web, Blitz | An element with `position: absolute; inset: 0; pointer-events: none` beside the canvas | CSS | CSS, with `pointer-events: auto` on each panel and control |
 
+On macOS a click obeys the rule of a touch: a `text`, an `image` or a container with no `fill`, no handler and no `data-control` lets it through.
+
 In Roc code without a template, the builders are `Mobile.overlay`, `Mobile.anchor`, `Mobile.fill` and `Mobile.radius`.
 
 ## Lists of any value: `{#each}` over `iter`

@@ -1020,13 +1020,25 @@ final class Overlay: NSView {
     private var horizontal = "fill"
     private var vertical = "bottom"
     private var insets: [Double] = [16, 16, 16, 16]
+    private weak var host: Host?
 
-    init() {
+    init(host: Host) {
+        self.host = host
         super.init(frame: .zero)
         wantsLayer = true
     }
 
     required init?(coder: NSCoder) { fatal("Overlay is not archived") }
+
+    /// As on the phones: a text, an image or a container with no `fill` lets the pointer through to what is under it.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hit = super.hitTest(point), let host, hit !== self else { return super.hitTest(point) }
+        let local = convert(point, from: superview)
+        for front in fronts.reversed() {
+            if let v = front.view.hitTest(local), host.keepsPointer(v, in: self) { return v }
+        }
+        return back?.hitTest(local) ?? hit
+    }
 
     override var isFlipped: Bool { true }
 
@@ -1119,6 +1131,19 @@ final class Overlay: NSView {
 // MARK: - The host's part
 
 extension Host {
+    /// Whether an element from `view` up to the overlay takes the pointer: a control, a `fill`, a handler or a `data-control`.
+    fileprivate func keepsPointer(_ view: NSView, in overlay: Overlay) -> Bool {
+        for n in nodePath(under: view) {
+            if n.view === overlay { return false }
+            if n.attrs["fill"] != nil || n.attrs["data-control"] != nil || !n.listeners.isEmpty { return true }
+            switch n.name {
+            case nil, "ui-hstack", "ui-vstack", "ui-form", "ui-row", "ui-box", "ui-overlay", "ui-text", "ui-image", "ui-asset-image", "ui-spacer", "ui-divider", "ui-hover": break
+            default: return true
+            }
+        }
+        return false
+    }
+
     /// A surface's or an overlay's own attribute, applied; false for any
     /// other. Not inlined into `applyAttr`, whose size would leave the
     /// string helpers this uses out of line (symbols the catalog does not own).

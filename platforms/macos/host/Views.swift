@@ -291,7 +291,7 @@ extension Host {
             view = surface
             watchSurfaceSources()
         case "ui-overlay":
-            view = Overlay()  // Drawing.swift
+            view = Overlay(host: self)  // Drawing.swift
         case "ui-gpu-surface":
             let surface = GpuSurface(frame: .zero)  // GpuSurface.swift
             surface.onReport = { [weak self] in self?.frames.sync() }

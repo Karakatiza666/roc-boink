@@ -99,6 +99,10 @@ kept! = |io| {
 		<gpu-surface id="screen" name="screen" height={Fixed(120)} />
 		<row id="hud" anchor={TopEnd} fill={Rgba(0, 0, 255, 128)} width={Fixed(40)} height={Fixed(24)} />
 		<text id="free" anchor={Bottom}>free</text>
+		<row id="open" anchor={BottomStart} spacing={60}>
+			<text>a</text>
+			<text>b</text>
+		</row>
 	</overlay>
 	<row spacing={4}>
 		<button onclick={|_, ctx| ctx.run!(setup!)}>setup</button>

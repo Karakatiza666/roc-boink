@@ -42,12 +42,16 @@ whole : Lens(Model, Model)
 whole = Lens.new(|m| m, |m, f| f(m))
 </script>
 
-<vstack spacing={4}>
-	<gpu-surface id="dots" name="dots" width={Fixed(960)} height={Fixed(540)} />
-	<text id="status">{status(kit)}</text>
-	<text id="shown">{shown}</text>
-	<button onclick={|_| shown = "${seen(kit)}, audio ${heard(audio)}"}>show</button>
+<overlay width={Fixed(960)} height={Fixed(540)} padding={All(8)}>
+	<gpu-surface id="dots" name="dots" width={Fill} height={Fill} />
+	<box anchor={TopLeading} fill={Rgba(128, 128, 128, 128)}>
+		<hstack spacing={8}>
+			<text id="status">{status(kit)}</text>
+			<text id="shown">{shown}</text>
+			<button onclick={|_| shown = "${seen(kit)}, audio ${heard(audio)}"}>show</button>
+		</hstack>
+	</box>
 	{#if kit.status == Ready and Dots.menu_open(kit)}
-		<button onclick={|_, ctx| Frame.tell!(ctx, "play")}>play</button>
+		<button anchor={Bottom} onclick={|_, ctx| Frame.tell!(ctx, "play")}>play</button>
 	{/if}
-</vstack>
+</overlay>
