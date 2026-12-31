@@ -282,14 +282,13 @@ Kit(w, a, ev, c) := {
 		index! : Io(Kit(w, a, ev, c)) => Try(Pack.Index, Str),
 		open! : Io(Kit(w, a, ev, c)), List(Handle.Pack) => Try({}, Str),
 		load! : Io(Kit(w, a, ev, c)), List(Handle.Pack), RoccoAssets.To(Kit(w, a, ev, c)) => Try({}, Str),
-		later! : Io(Kit(w, a, ev, c)) => {},
 	}
 
 	## Engine: the load of a pack, or of large levels of its textures.
 	Job : [Whole(Library.Job), Large(Library.Detail)]
 
 	packs : List(Handle.Pack) -> Kit.Packs(w, a, ev, c)
-	packs = |first| { first, index!: pack_index!, open!: open_packs!, load!: load_packs!, later!: watch_packs! }
+	packs = |first| { first, index!: pack_index!, open!: open_packs!, load!: load_packs! }
 
 	## A world in cells. Write the record, or make it with `made_land`.
 	CellStream(w, s) : { cells : Cells.Config, zone : w -> Zone, seed ?: w -> U64, looks ?: w -> U64, from : Kit.CellSource(s), ground ?: Kit.GroundPart(s), water ?: Kit.WaterPart(s) }
@@ -646,17 +645,13 @@ Kit(w, a, ev, c) := {
 	load! : Io(Kit(w, a, ev, c)), Kit.Spec(w, a, ev, c) => Try({}, [Canceled])
 	load! = |io, spec|
 		match first_load!(io, spec) {
-			Ok(loaded) => {
+			Ok({}) => {
 				# The first step sees the newest level.
 				match spec.?live {
 					Ok(On(part)) => DevMode.run!(|{}| take_data!(io, spec, part, part.data))
 					_ => {}
 				}
 				change!(io, |l| { ..l, status: Ready })
-				match (spec.?packs, loaded) {
-					(Ok(part), Drawn) => (part.later!)(io)
-					_ => {}
-				}
 				match DevMode.only(|{}| io) {
 					On(host) => host.latest!(boxes_key, |task| tell_boxes!(task, []))
 					Off => {}
@@ -1212,21 +1207,15 @@ room_of : Kit.Spec(w, a, ev, c) -> Library.Config
 room_of = |spec| spec.?library ?? { ..Library.defaults, packs: first_of(spec) }
 
 # Everything that the first scene needs.
-first_load! : Io(Kit(w, a, ev, c)), Kit.Spec(w, a, ev, c) => Try([Drawn, NoGpu], Str)
+first_load! : Io(Kit(w, a, ev, c)), Kit.Spec(w, a, ev, c) => Try({}, Str)
 first_load! = |io, spec| {
 	change!(io, |l| { ..l, status: Loading(0), fault: "", branches: l.branches.drop_if(|b| b.left == 0 or [models_key, index_key, book_key, rest_key].contains(b.key)) })
 	Kit.complete(spec)?
-	picture = match open_stage!(io, spec) {
-		Ok(opened) => {
-			picture!(io, spec, opened)?
-			Drawn
-		}
+	match open_stage!(io, spec) {
+		Ok(opened) => picture!(io, spec, opened)?
 		Err(why) =>
 			match spec.?no_gpu {
-				Ok(part) => {
-					(part.enter!)(io, spec.picture, why)
-					NoGpu
-				}
+				Ok(part) => (part.enter!)(io, spec.picture, why)
 				Err(MissingField) => return Err(why)
 			}
 	}
@@ -1239,7 +1228,7 @@ first_load! = |io, spec| {
 			}
 		Err(MissingField) => {}
 	}
-	Ok(picture)
+	Ok({})
 }
 
 enter_without_gpu! : Io(Kit(w, a, ev, c)), Stage.Config, Str => {}
@@ -1256,6 +1245,7 @@ picture! = |io, spec, opened| {
 	variant = if (config.caps.bc) Bc else if (config.caps.astc) Astc else Plain
 	# The task of an earlier load would put the packs of the new library into the old buffers.
 	io.cancel!(jobs_key)
+	DevMode.run!(|{}| io.cancel!(reload_key))
 	change!(io, |l| { ..l, parts: l.parts.edit(|p| { ..p, stage: Stage.new(config).install(parts) }), library: Library.restart(l.library, { ..room_of(spec), variant }) |> models.built_in })
 	for (key, part) in [(models_key, OfModels), (index_key, OfIndex), (book_key, OfBook), (rest_key, OfRest)] {
 		RoccoAssets.branch!(
@@ -1565,6 +1555,7 @@ load_packs! : Io(Kit(w, a, ev, c)), List(Handle.Pack), RoccoAssets.To(Kit(w, a, 
 load_packs! = |io, first, to| {
 	# A new load of the game stops this task of the old one.
 	io.latest!(jobs_key, |own| take_jobs!(own, to))
+	DevMode.watch_assets!(io, reload_key, index_bytes!, |own, paths, old| reload!(own, to, paths, old))
 	if first.is_empty() {
 		return Ok({})
 	}
@@ -1585,24 +1576,22 @@ first_packs = |library, branches, wanted|
 		}
 	}
 
-watch_packs! : Io(Kit(w, a, ev, c)) => {}
-watch_packs! = |io|
-	# `take_jobs!` loads the changed packs: `reload!` only gives the library the new index.
-	DevMode.watch_assets!(io, reload_key, index_bytes!, reload!)
-
 # The index that the library has, for `reload!`.
 index_bytes! : Io(Kit(w, a, ev, c)) => List(U8)
 index_bytes! = |io| RoccoAssets.file!(io, index_path) ?? []
 
 # In `boink dev`, for changed files: take the new index when its packs fit the game, else keep
 # the old packs and tell why in `fault`. It gives the index that the library has.
-reload! : Io(Kit(w, a, ev, c)), List(Str), List(U8) => List(U8)
-reload! = |io, paths, old| {
+reload! : Io(Kit(w, a, ev, c)), RoccoAssets.To(Kit(w, a, ev, c)), List(Str), List(U8) => List(U8)
+reload! = |io, to, paths, old| {
 	if !paths.contains(index_path) or !io.read!(|k| k.library.is_indexed()) {
 		return old
 	}
 	taken = match RoccoAssets.file!(io, index_path) {
-		Ok(bytes) => RoccoAssets.fits(old, bytes).map_ok(|_| bytes)
+		Ok(bytes) => match RoccoAssets.fits(old, bytes) {
+			Ok({}) => change_packs!(io, to, bytes).map_ok(|_| bytes)
+			Err(why) => Err(why)
+		}
 		Err(why) => Err(why)
 	}
 	match taken {
@@ -1620,6 +1609,30 @@ reload! = |io, paths, old| {
 		Err(why) => {
 			change!(io, |l| { ..l, fault: kept_packs(why) })
 			old
+		}
+	}
+}
+
+# Load the changed packs of the index `bytes` beside the old ones, which the game draws until then.
+# `take_jobs!` loads those for which `Library.next_change` has no room or other rows.
+change_packs! : Io(Kit(w, a, ev, c)), RoccoAssets.To(Kit(w, a, ev, c)), List(U8) => Try({}, Str)
+change_packs! = |io, to, bytes| {
+	# No other task and no turn runs between the read and the write.
+	change = match io.read!(|k| k.library.next_change(bytes)) {
+		Ok(found) => found
+		Err(Nothing) => return Ok({})
+	}
+	end! = |result| change!(io, |l| { ..l, library: l.library.end_change(change, result) })
+	change!(io, |l| { ..l, library: l.library.begin_change(change) })
+	match RoccoAssets.run!(to, io, change.job) {
+		Ok({ loaded, groups }) => {
+			end!(Ok(loaded))
+			show!(io, to, change.job.pack, change.job.ticket, groups, NoEnd)
+			change_packs!(io, to, bytes)
+		}
+		Err(text) => {
+			end!(Err(text))
+			Err(text)
 		}
 	}
 }
