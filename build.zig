@@ -3397,7 +3397,7 @@ fn addDvui(b: *std.Build, roc: []const u8) DvuiOptions {
 
     // Phases 12-13 (Zig side): completion queue, HTTP, transports, WebSockets, stdio. No DVUI,
     // no Roc. Unit tests, then the wire tests against local servers (tests/dvui/net/run.sh).
-    const net_step = b.step("dvui-test-net", "Completion queue, HTTP(S), WebSockets, stdio: unit tests and wire tests against local servers");
+    const net_step = b.step("dvui-test-net", "Completion queue, the threads of jobs, HTTP(S), WebSockets, stdio: unit tests and wire tests against local servers");
     // tls-records: a path dependency (zig/tls-records), never fetched. Its unit tests run
     // here too; its wire checks are `zig build wire` in zig/tls-records.
     const tls_dep = b.dependency("tls_records", .{});
@@ -3417,6 +3417,14 @@ fn addDvui(b: *std.Build, roc: []const u8) DvuiOptions {
     });
     const net_unit = b.addRunArtifact(b.addTest(.{ .name = "net-unit", .root_module = net_mod }));
     net_unit.has_side_effects = true;
+    const jobs_unit = b.addRunArtifact(b.addTest(.{ .name = "jobs-unit", .root_module = b.createModule(.{
+        .root_source_file = b.path("platforms/dvui/host/jobs.zig"),
+        .target = target,
+        .optimize = dvui_optimize,
+        .link_libc = true,
+        .sanitize_thread = dvui_tsan,
+        .imports = &.{.{ .name = "store", .module = hostStore(b, target, dvui_optimize) }},
+    }) }));
     const net_wire = b.addTest(.{ .name = "net-wire", .root_module = b.createModule(.{
         .root_source_file = b.path("tests/dvui/net/net_test.zig"),
         .target = target,
@@ -3432,6 +3440,7 @@ fn addDvui(b: *std.Build, roc: []const u8) DvuiOptions {
     net_run.stdio = .inherit;
     net_run.step.dependOn(&net_unit.step);
     net_run.step.dependOn(&tls_unit.step);
+    net_run.step.dependOn(&jobs_unit.step);
     net_step.dependOn(&net_run.step);
 
     // Phase 7: the engine fork, the retained tree, the render law. No DVUI. Zig unit tests

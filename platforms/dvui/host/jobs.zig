@@ -136,7 +136,8 @@ pub const Pool = struct {
         j.id = p.next_id;
         p.next_id += 1;
         try p.todo.append(p.gpa, j);
-        if (p.idle == 0 and p.threads.items.len < MAX_THREADS) {
+        // An idle thread takes one job, and that one can be a child that runs as long as the app.
+        if (p.todo.items.len > p.idle and p.threads.items.len < MAX_THREADS) {
             // Room first, so a started thread is always joined at `deinit`.
             p.threads.ensureUnusedCapacity(p.gpa, 1) catch return error.OutOfMemory;
             if (std.Thread.spawn(.{ .stack_size = 1 << 20 }, workerMain, .{p})) |th| {
@@ -967,6 +968,18 @@ fn pump(pr: *Proc, j: *Job) void {
     if (rel) pr.free();
 }
 
-test "mkdirAll and an atomic write, read, list" {
-    _ = Pool;
+test "a second job does not wait behind the one that the idle thread takes" {
+    const gpa = std.testing.allocator;
+    var queue: completion.Queue = .init(gpa, .{});
+    defer queue.deinit();
+    var p: Pool = undefined;
+    p.init(gpa, &queue);
+    p.idle = 1; // Stands for a thread that was told, and is not awake yet.
+    for ([_]usize{ 0, 1 }) |threads| {
+        const j = try gpa.create(Job);
+        j.* = .{ .waiter = .{ .task = 1, .seq = 1 }, .kind = .read, .path = try gpa.dupeSentinel(u8, "/no/such/file", 0) };
+        _ = try p.submit(j);
+        try std.testing.expectEqual(threads, p.threadCount());
+    }
+    p.deinit();
 }
