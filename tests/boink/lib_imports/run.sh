@@ -43,10 +43,6 @@ passes app "^All ([0-9]*) tests passed" test --roc="$roc" app.roc
 passes app "^0 errors" build --roc="$roc" app.roc
 passes app "lib/ui/Card.boink:18:31  handler  click" explain lib/ui/Card.boink
 same "app: emit is the module of the copy" "$(cat "$work/app/.boink/app/lib/ui/Card.roc")" "$(boink_in app/lib emit ui/Card.boink)"
-# The ids of slot content: a component of the same name must not take the content of another one.
-for file in lib/ui/Badge lib/misc/Badge; do
-  grep -qF "\\u(3)$file\"" "$work/app/.boink/app/$file.roc" || bad "app: $file.roc has not its path as its id"
-done
 check routed
 passes routed "^All ([0-9]*) tests passed" test --roc="$roc" app.roc
 # An expect of an imported module runs.
@@ -88,9 +84,21 @@ cp -r "$work/routed" "$work/libmain"; printf 'package [] {}\n' >"$work/libmain/l
 emits "emit: lib/main.roc" libmain lib/ui/Badge.boink
 same "emit: the files with lib/main.roc" "$badge_files" "$emitted"
 # This template has no import that tells the root.
-printf '<p></p>\n' >"$work/libmain/lib/ui/Plain.boink"
+printf '<script lang="roc" component>\n</script>\n\n<p></p>\n' >"$work/libmain/lib/ui/Plain.boink"
 emits "emit: --app" libmain --app=app.roc lib/ui/Plain.boink
 same "emit: the files with --app" "./lib/ui/Plain.roc ./lib/ui/Plain.roc.map" "$emitted"
+# The engine finds the owner of slot content by an id: two components of one name have two ids.
+printf '<script lang="roc" component>\n</script>\n\n<p>{@render children()}</p>\n' >"$work/libmain/lib/ui/Frame.boink"
+for d in ui misc; do
+  mkdir -p "$work/libmain/lib/$d"
+  printf '<script lang="roc" component>\nimport /lib/ui/Frame\n</script>\n\n<div><Frame><b>text</b></Frame></div>\n' >"$work/libmain/lib/$d/Wrap.boink"
+done
+emits "emit: slot content" libmain lib/ui/Wrap.boink lib/misc/Wrap.boink
+for d in ui misc; do
+  for id in "u(0)lib/$d/Wrap\"" "u(3)lib/$d/Wrap\""; do
+    grep -qF "$id" "$work/emit/lib/$d/Wrap.roc" || bad "emit: slot content: lib/$d/Wrap.roc has no $id"
+  done
+done
 
 # ---- cleanup ----
 copy() { (cd "$work/routed/.boink/app" && find lib -type f 2>/dev/null | LC_ALL=C sort | tr '\n' ' '; cat imports.list 2>/dev/null); }
