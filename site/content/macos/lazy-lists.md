@@ -39,6 +39,7 @@ init! = |_args, _ctx| {
 
 - A lazy `{#each}` must be the only child of a `list`, but for the `column` children of a table. In another place it is the error `LAZY PLACE`.
 - A `list` scrolls by itself. Give it `opening-height`. Do not put it in a `scroll`, because it gets no height there.
+- In a window with more content than it shows, a list can shrink to nothing. Give it a least height, such as `height={FillAtLeast(200)}`.
 - A row with the focus stays mounted while it is scrolled out of sight.
 - `onrange` gets `start`, `end` (not included) and `len`.
 - `keep_if` works, and the places count the items that it keeps.

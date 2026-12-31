@@ -27,7 +27,7 @@ names = |items| if (items.is_empty()) "none" else Str.join_with(items, ", ")
 <vstack spacing={8} align={Fill}>
 	<text color={SecondaryLabel}>Pictures picked {names(pictures.keep_if(|p| picked.contains(p.id)).map(|p| p.name))}</text>
 	<text color={SecondaryLabel}>Pictures opened {names(opened)}</text>
-	<tiles id="pictures" aria-label="Pictures" tile-width={96} tile-height={48} spacing={8} opening-height={160} width={Fill}
+	<tiles id="pictures" aria-label="Pictures" tile-width={96} tile-height={48} spacing={8} opening-height={160} width={Fill} height={AtLeast(96)}
 		selection={Multiple} onselectionchange={|at| picked = Lazy.pick(pictures, at).map(|p| p.id)}>
 		{#each pictures as p (p.id) lazy}
 			<row selected={picked.contains(p.id)} onactivate={|_| opened = opened.append(p.name)}>

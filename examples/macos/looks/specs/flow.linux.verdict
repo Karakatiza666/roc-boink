@@ -16,7 +16,7 @@ ok 14 uncheck label "Lift the card"
 ok 15 expect-text css "text" @3 "North"
 ok 16 expect-absent css "#four"
 ok 17 expect-law
-fail 18 expect-rect css "#one" 24 24 80 20
-skip 19 expect-rect css "#two" 112 24 80 20
-skip 20 expect-rect css "#three" 24 52 80 20
+fail 18 expect-rect css "#one" 44 44 80 20
+skip 19 expect-rect css "#two" 132 44 80 20
+skip 20 expect-rect css "#three" 44 72 80 20
 failed at step 18 of 20

@@ -22,6 +22,7 @@
     (expect-absent (css "#four"))
     (expect-law)
     ; The Linux test host has no layout: it stops here (flow.linux.verdict).
-    (expect-rect (css "#one") 24 24 80 20)
-    (expect-rect (css "#two") 112 24 80 20)
-    (expect-rect (css "#three") 24 52 80 20)))
+    ; The places are in the window's content: the window's padding of 20 and the stack's of 24.
+    (expect-rect (css "#one") 44 44 80 20)
+    (expect-rect (css "#two") 132 44 80 20)
+    (expect-rect (css "#three") 44 72 80 20)))

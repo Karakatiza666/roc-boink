@@ -291,8 +291,21 @@ var written: std.ArrayList([]const u8) = .empty;
 pub fn addSetupFolder(name: []const u8) u32 {
     const path = setupFolder(name) orelse return 0;
     defer gpa.free(path);
-    return store.addFolder(path, name);
+    return addPickedFolder(path, name);
 }
+
+/// A folder that a `file-button` or a drop gave by its path: its handle, 0 when refused. The
+/// calls in a folder start from its real path (`hostio.folder`), as `probe` gives it for a
+/// panel's pick: on macOS `/tmp` and the temp directory are links into `/private`.
+pub fn addPickedFolder(path: []const u8, name: []const u8) u32 {
+    const linked = gpa.dupeSentinel(u8, path, 0) catch oom();
+    defer gpa.free(linked);
+    var buf: [4096]u8 = undefined;
+    const real = realpath(linked.ptr, &buf) orelse return store.addFolder(path, name);
+    return store.addFolder(std.mem.span(real), name);
+}
+
+extern "c" fn realpath(path: [*:0]const u8, out: [*]u8) ?[*:0]u8;
 
 /// Test runs: the path of the setup folder `name`, written at its first use; owned (`gpa`).
 fn setupFolder(name: []const u8) ?[]u8 {

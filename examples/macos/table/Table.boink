@@ -128,7 +128,8 @@ load_people! = |n, io| {
 
 <!-- Three columns: Name fills the room, Size is 90 points wide with its numbers at the
      trailing edge, Kind is not sortable. The table keeps the widths and the order the user
-     gives the columns under "files" (not in a test build). -->
+     gives the columns under "files" (not in a test build). The page has more than a screen of
+     content, so each list has a least height: without one AppKit shrinks it to nothing. -->
 <vstack spacing={8} padding={All(16)} align={Fill}>
 	<text color={SecondaryLabel}>{sort_text(sort)}</text>
 	<text color={SecondaryLabel}>{if (chosen == "") "No file chosen" else "Chosen ${chosen}"}</text>
@@ -137,7 +138,7 @@ load_people! = |n, io| {
 	<text color={SecondaryLabel}>Picked {line(files.keep_if(|f| picked.contains(f.id)).map(|f| f.name))}</text>
 	<text color={SecondaryLabel}>Opened {line(opened)}</text>
 	<button onclick={|_| picked = [1, 2, 3]}>Pick the first three</button>
-	<list id="files" aria-label="Files" sort={sort} onsort={|e| sort = Sorted(e)} autosave="files" opening-height={360} width={Fill} height={Fill}
+	<list id="files" aria-label="Files" sort={sort} onsort={|e| sort = Sorted(e)} autosave="files" opening-height={360} width={Fill} height={FillAtLeast(200)}
 		selection={Multiple} onselectionchange={|at| {
 			places = at
 			picked = Lazy.pick(sorted(files, sort), at).map(|f| f.id)
@@ -163,7 +164,7 @@ load_people! = |n, io| {
 	{#if people_shown}
 		{@load page}
 		<text color={SecondaryLabel}>{if (people.loading(page_of(first))) "Loading page ${page_of(first).to_str()}" else "Page ${page_of(first).to_str()}"}</text>
-		<list id="people" aria-label="People" width={Fill} height={Fill}>
+		<list id="people" aria-label="People" opening-height={160} width={Fill} height={FillAtLeast(96)}>
 			{#each held(people, first) as p (p.id) lazy={{ count: people_count, offset: page_start(first), placeholder: nobody }} onrange={|r| first = r.start}}
 				<row><text>{p.name}</text></row>
 			{/each}
