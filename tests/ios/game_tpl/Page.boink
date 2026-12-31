@@ -99,6 +99,7 @@ kept! = |io| {
 		<gpu-surface id="screen" name="screen" height={Fixed(120)} />
 		<row id="hud" anchor={TopEnd} fill={Rgba(0, 0, 255, 128)} width={Fixed(40)} height={Fixed(24)} />
 		<text id="free" anchor={Bottom}>free</text>
+		<button variant={Text} anchor={Top} onclick={|_| shown = "tap"}>tap</button>
 		<row id="open" anchor={BottomStart} spacing={60}>
 			<text>a</text>
 			<text>b</text>

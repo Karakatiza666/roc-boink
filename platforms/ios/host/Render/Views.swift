@@ -107,6 +107,7 @@ struct OverlayView: View {
                         }
                     }
                     .padding(node.insets)
+                    .environment(\.boinkOver, true)
                 }
                 .modifier(PaletteScope(node: node))
         }
