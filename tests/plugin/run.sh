@@ -451,6 +451,9 @@ else
 		sed -i 's|pack: \["bytes"\]|pack: ["zip"]|' "$d/Build.roc"
 		check art-pack
 		expect art-pack $? "── ● PLUGIN TOOL ── $d/Build.roc:" "no encoder with these arguments"
+		sed -i 's|pack: \["zip"\]|pack: ["bytes", "v0"]|' "$d/Build.roc"
+		check art-pack
+		expect art-pack $? "── ● PLUGIN TOOL ── $d/Build.roc:" "zig build host boink plugin-host"
 	fi
 fi
 

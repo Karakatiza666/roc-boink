@@ -312,6 +312,7 @@ fn answerPack(line_len: usize) void {
     const output = pack_tool.run(arena, request.args, input) catch |e| return switch (e) {
         error.OutOfMemory => fail("limit", "memory", 4),
         error.Unknown => refusePack("The plugin runner has no encoder with these arguments."),
+        error.OtherForm => refusePack(std.fmt.comptimePrint("The host reads form {d} of the input of its encoders, and the package gltf writes another one. Take host and package from one release, or build the host again: zig build host boink plugin-host", .{pack_tool.form})),
         error.BadInput => refusePack("The input of the encoder does not have the form of hostlib/pack/tool.zig."),
     };
     var buf: [64]u8 = undefined;

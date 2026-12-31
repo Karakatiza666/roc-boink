@@ -1,6 +1,10 @@
 //! The encoders as a tool of asset plugins: `args` name the kind, and the input and the output are bytes.
 //! All numbers are U32, little endian. `effort` is `quick` or `full`.
 //!
+//! The second of `args` can be the form of the input, as `v1`. The package `gltf` and a host can come from different
+//! releases, and an input of another form can make a wrong picture with no error. So a change of an input in the
+//! table raises `form` here and in packages/gltf/Texture.roc of rocconstein. `args` with no form have form 1.
+//!
 //! | `args` | Input | Output |
 //! |---|---|---|
 //! | `version` | nothing | a text that changes with the code of the encoders |
@@ -22,7 +26,11 @@ pub const Error = Allocator.Error || error{
     Unknown,
     /// The input does not have the form of the table.
     BadInput,
+    /// The input has another form than `form`.
+    OtherForm,
 };
+
+pub const form = 1;
 
 /// The files of the encoders. A change of one of them makes all slices again.
 const sources = [_][]const u8{
@@ -47,8 +55,11 @@ const sources = [_][]const u8{
 };
 
 /// The output is in `arena`, and so is what the encoder used.
-pub fn run(arena: Allocator, args: []const []const u8, input: []const u8) Error![]const u8 {
-    if (args.len == 0) return error.Unknown;
+pub fn run(arena: Allocator, all: []const []const u8, input: []const u8) Error![]const u8 {
+    if (all.len == 0) return error.Unknown;
+    const given = if (all.len > 1 and std.mem.startsWith(u8, all[1], "v")) std.fmt.parseInt(u32, all[1][1..], 10) catch null else null;
+    if ((given orelse 1) != form) return error.OtherForm;
+    const args = if (given == null) all else try std.mem.concat(arena, []const u8, &.{ all[0..1], all[2..] });
     const kind = std.meta.stringToEnum(enum { version, bytes, picture, mesh, motion, land }, args[0]) orelse return error.Unknown;
     return switch (kind) {
         .version => version(arena),

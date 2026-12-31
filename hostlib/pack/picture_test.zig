@@ -263,4 +263,7 @@ test "a damaged file gives its number, and a wrong input an error" {
     }) |f| try testing.expectError(error.BadInput, tool.run(arena, pixels, try inputOf(arena, texture, &.{f})));
     for ([_][]const []const u8{ &.{"picture"}, &.{ "picture", "photo" }, &.{ "picture", "colour", "fast" } }) |args|
         try testing.expectError(error.Unknown, tool.run(arena, args, good));
+    try testing.expectEqualSlices(u8, try tool.run(arena, pixels, good), try tool.run(arena, &.{ "picture", "v1", "pixels" }, good));
+    for ([_][]const []const u8{ &.{ "picture", "v0", "pixels" }, &.{ "picture", "v2", "pixels" }, &.{ "mesh", "v2" } }) |args|
+        try testing.expectError(error.OtherForm, tool.run(arena, args, good));
 }
