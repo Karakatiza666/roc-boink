@@ -43,7 +43,7 @@ RULES = {
     "engine": ["engine"], "check": ["check"], "typecheck": ["typecheck"], "host": ["host"], "probe": ["probe"],
     "stubprobe": ["stubprobe"], "boinktool": ["boinktool"], "apps": ["apps", "checks"], "specs": ["specs", "bundles"], "lives": ["lives"],
     "timings": ["timings"], "releases": ["releases", "shots"], "outside": ["outside"], "safari": ["safari"],
-    "axprobe": ["axprobe"], "keysprobe": ["keysprobe"], "release-bundle": ["release_bundle"],
+    "axprobe": ["axprobe"], "boink-test": ["boink_test"], "keysprobe": ["keysprobe"], "release-bundle": ["release_bundle"],
     "boink-macos-archive": ["release_bundle"], "macrepro": ["macrepro"], "devmode": ["devmode"], "gpu": ["gpu"],
     "plugin-pages": ["plugin"], "plugin": ["plugin"],
 }

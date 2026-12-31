@@ -9,7 +9,7 @@
 #           boink-macos-archive, which makes the archived boink it tests)
 #   wave 3: apps, specs (with the bundles), timings
 #   wave 4: releases, outside, axprobe
-#   wave 5: keysprobe, probe
+#   wave 5: keysprobe, probe, boink-test
 # stubprobe (MSP1), boinktool (TL1), macrepro (RB1) and gpu (GPU15) need only select: each starts at once, on its own runner.
 # plugin needs select and the Linux job plugin-pages (its reference pages).
 # A job whose needs are all skipped starts at once, so a list of wave 5 jobs alone has no waves.
@@ -42,6 +42,7 @@ jobs:
       typecheck: ${{ steps.pick.outputs.typecheck }}
       host: ${{ steps.pick.outputs.host }}
       probe: ${{ steps.pick.outputs.probe }}
+      boink_test: ${{ steps.pick.outputs.boink_test }}
       stubprobe: ${{ steps.pick.outputs.stubprobe }}
       boinktool: ${{ steps.pick.outputs.boinktool }}
       plugin: ${{ steps.pick.outputs.plugin }}
@@ -86,6 +87,7 @@ jobs:
             out typecheck has typecheck
             out host has host
             out probe has probe
+            out boink_test has boink-test
             out stubprobe has stubprobe
             out boinktool has boinktool
             out plugin has plugin
@@ -243,9 +245,8 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(needs.select.outputs.oses) }}
-    # 25: a GitHub runner limit, not a local cap. The job ran 13 min in green runs and was
-    # cancelled at 15 min with "checks gated: 42 run, 0 failed" (all its work done).
-    timeout-minutes: 25
+    # 45: about 17 min with 10 apps and 33 apps in `ax all`; the list now has more of each.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-mac
@@ -330,7 +331,8 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(needs.select.outputs.oses) }}
-    timeout-minutes: 15
+    # 40: about 10 min with 65 specs; the list now has about twice as many specs and apps.
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-mac
@@ -396,6 +398,39 @@ jobs:
             .tmp/macos/*.err
             .tmp/macos/*.png
           include-hidden-files: true
+          retention-days: 7
+
+  # `boink test --host=macos` on a Mac (zig/boink/src/spectest.zig): boink builds the Swift test host
+  # itself (scripts/macos.sh host test), then runs the spec of a new macOS project on it.
+  boink-test:
+    needs: [select, releases, outside, axprobe]
+    if: ${{ !cancelled() && needs.select.result == 'success' && needs.select.outputs.boink_test == 'true' }}
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-mac
+      - uses: ./.github/actions/select-xcode
+      - name: build boink
+        shell: bash
+        run: tools/zig/zig build boink 2>&1 | tee boink-build.log
+      - name: boink test --host=macos
+        env:
+          ROC: ${{ github.workspace }}/tools/roc/roc
+        shell: bash
+        run: |
+          set -o pipefail
+          printf '{"files": [{"name": "roc-boink-macos", "url": "%s"}, {"name": "roc-boink-core", "url": "%s"}, {"name": "roc-boink-appkit", "url": "%s"}]}\n' \
+            ../../platforms/macos/main.roc ../../packages/core/main.roc ../../packages/macos/main.roc > local.json
+          zig-out/bin/boink new .tmp/fresh --platform=macos --urls=local.json
+          cd .tmp/fresh
+          "$GITHUB_WORKSPACE/zig-out/bin/boink" test --roc="$ROC" --host=macos 2>&1 | tee "$GITHUB_WORKSPACE/boink-test.log"
+          grep -F 'specs (macos): 1 of 1 passed' "$GITHUB_WORKSPACE/boink-test.log"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: log-boink-test
+          path: '*.log'
           retention-days: 7
 
   # The benchmark's times (tests/macos/bench.md): the two bench apps launched with their
@@ -609,7 +644,7 @@ jobs:
         id: bundle-cli
         if: ${{ !cancelled() && env.RELEASES != '[]' && contains(env.RELEASES, 'about') }}
         continue-on-error: true
-        timeout-minutes: 5
+        timeout-minutes: 10
         shell: bash
         run: scripts/macos-release.sh bundle-cli < /dev/null 2>&1 | tee release-bundle-cli.log
       - name: window captures
@@ -1496,7 +1531,7 @@ jobs:
   # skipped does not count. A capacity cancel is red: rerun the failed jobs.
   summary:
     if: ${{ always() }}
-    needs: [select, engine, check, typecheck, host, apps, specs, timings, lives, releases, release-bundle, boink-macos-archive, macrepro, axprobe, keysprobe, probe, gpu, stubprobe, boinktool, devmode, outside, safari, plugin-pages, plugin]
+    needs: [select, engine, check, typecheck, host, apps, specs, timings, lives, releases, release-bundle, boink-macos-archive, macrepro, axprobe, keysprobe, probe, boink-test, gpu, stubprobe, boinktool, devmode, outside, safari, plugin-pages, plugin]
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:

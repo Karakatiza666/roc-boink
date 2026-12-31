@@ -34,9 +34,10 @@
 #                                      step mode: tests/macos/APP.steps, the transcript into
 #                                      .tmp/macos/APP.out, diffed
 #                                      against tests/macos/APP.out (the Linux test host's
-#                                      golden), and a screenshot .tmp/macos/APP.png
+#                                      golden), and a screenshot .tmp/macos/APP.png. The exit
+#                                      status is 0, or 3 when the golden ends in `fatal:`
 #   scripts/macos.sh spec APP SPEC    a spec on the test host (step M3): examples/macos/APP/specs/
-#                                      SPEC.scm (an APP with no example folder: tests/spec/APP.roc
+#                                      SPEC.scm (an APP with no example folder: the app of app_src
 #                                      and tests/spec/specs/SPEC.scm) through tests/spec/emit.roc (`--host macos
 #                                      --driver`), the app built by `build APP` run on its canonical
 #                                      step lines (BOINK_STEPS: the spec mode of test/Spec.swift),
@@ -288,13 +289,16 @@ sysroot() {
 	python3 -I scripts/macos-sysroot.py "$sdk" "$PF/targets/macos-sysroot" $roots
 }
 
-# app_src APP: APP/app.roc of the first folder of APP_DIRS that has one, else tests/spec/APP.roc (an app
-# of the shared specs). tests/macos is before tests/boink: tests/boink/frame is a web app.
+# app_src APP: APP/app.roc of the first folder of APP_DIRS that has one. Else an app of the shared specs:
+# tests/spec/APP/app_macos.roc, macos.roc or app.roc, else tests/spec/APP.roc. tests/macos is before tests/boink: tests/boink/frame is a web app.
 APP_DIRS="examples/macos tests/macos tests/boink"
 app_src() {
 	local d
 	for d in $APP_DIRS; do
 		if [ -f "$d/$1/app.roc" ]; then echo "$d/$1/app.roc"; return; fi
+	done
+	for d in app_macos macos app; do
+		if [ -f "tests/spec/$1/$d.roc" ]; then echo "tests/spec/$1/$d.roc"; return; fi
 	done
 	echo "tests/spec/$1.roc"
 }
@@ -387,7 +391,7 @@ assets_of() { # app exe
 
 # The step mode of the test host (scripts/macos.sh host test) on a built app.
 app() { # app
-	local app=$1 exe=$ROOT/$OUT/$1 name=$1 code=0
+	local app=$1 exe=$ROOT/$OUT/$1 name=$1 code=0 want=0
 	local steps=tests/macos/$name.steps golden=tests/macos/$name.out
 	[ -x "$exe" ] || { echo "macos: no $exe (scripts/macos.sh build $app)" >&2; return 1; }
 	[ "$(cat "$TARGET/variant" 2> /dev/null)" = test ] || { echo "macos: $TARGET/libhost.a is not the test build (scripts/macos.sh host test)" >&2; return 1; }
@@ -409,7 +413,9 @@ app() { # app
 		echo "macos: FAIL app $app: the transcript differs from $golden"
 		return 1
 	fi
-	[ "$code" -eq 0 ] || { echo "macos: FAIL app $app: exit $code"; return 1; }
+	# A golden that ends in a host stop (`fatal:`) wants the exit status 3.
+	case $(tail -n 1 "$golden") in "fatal: "*) want=3 ;; esac
+	[ "$code" -eq "$want" ] || { echo "macos: FAIL app $app: exit $code, want $want"; return 1; }
 	echo "macos: app $app: pass (the transcript equals $golden)"
 }
 

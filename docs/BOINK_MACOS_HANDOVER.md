@@ -115,6 +115,7 @@ The workflow `.github/workflows/macos.yml` runs on a push to `macos-ci` or `maco
 | `release-bundle` (upload) | `release-bundle-upload` | the bundles, `manifest-macos.json` and `stubs.txt` as the artifact `release-macos`, 7 days |
 | `axprobe` | `axprobe` | the accessibility trees of release apps read by another process, with Calculator as the control (a report) |
 | `keysprobe` | `keysprobe` | undo, redo and Tab as real keys from outside on release bundles, with TextEdit as the control (undo and redo gate) |
+| `boink-test` | `boink-test` | `boink test --host=macos` on a new macOS project, on the Swift test host |
 | any | `os macos-26` | a second runner version for `apps`, `specs` and `releases` (a matrix; `macos-15` is always in) |
 | `summary` | none | the table of the jobs (`scripts/macos-summary.py`, on ubuntu): red when a job failed, was cancelled (a capacity cancel: no runner), never ended, or was selected and did not run |
 
