@@ -1,6 +1,7 @@
 //! Whether a mesh has the look of its source after the coder.
 const std = @import("std");
 const mesh = @import("mesh.zig");
+const rows_of = @import("row.zig");
 const samples = @import("samples.zig");
 const pack = @import("pack.zig");
 const testing = std.testing;
@@ -51,8 +52,9 @@ fn before(_: void, a: [3]Corner, b: [3]Corner) bool {
 }
 
 fn direction(row: []const u8) @Vector(3, f64) {
-    const x = @as(f64, get(i16, row, 8)) / 32767;
-    const y = @as(f64, get(i16, row, 10)) / 32767;
+    const normal = rows_of.get(row).normal;
+    const x = @as(f64, @floatFromInt(normal[0])) / rows_of.one;
+    const y = @as(f64, @floatFromInt(normal[1])) / rows_of.one;
     const z = 1 - @abs(x) - @abs(y);
     const v: @Vector(3, f64) = if (z >= 0) .{ x, y, z } else .{ std.math.copysign(1 - @abs(y), x), std.math.copysign(1 - @abs(x), y), z };
     return v / @as(@Vector(3, f64), @splat(@sqrt(@reduce(.Add, v * v))));
@@ -76,13 +78,14 @@ fn alike(a: *const [3]Corner, b: *const [3]Corner, model: *const mesh.Model) boo
     const turn = @sqrt(3.0 * (1.5 * 1.5 + 0.5 * 0.5 + 2 * 2)) / @as(f64, @floatFromInt((@as(u32, 1) << (model.normal_bits - 1)) - 1));
     for (a, b) |x, y| {
         if (!std.mem.eql(i32, &x.at, &y.at)) return false;
-        for ([2]usize{ 12, 14 }, [2]u5{ model.u_bits, model.v_bits }) |at, bits| {
+        for ([2]usize{ 8, 10 }, [2]u5{ model.u_bits, model.v_bits }) |at, bits| {
             const far = @abs(@as(i32, get(u16, x.row, at)) - get(u16, y.row, at));
             if (far > 32768 / ((@as(u32, 1) << bits) - 1) + 1) return false;
         }
         const d = direction(x.row) - direction(y.row);
         if (@sqrt(@reduce(.Add, d * d)) > turn) return false;
-        if (!std.mem.eql(u8, x.row[6..8], y.row[6..8]) or !std.mem.eql(u8, x.row[16..20], y.row[16..20])) return false;
+        const p, const q = .{ rows_of.get(x.row), rows_of.get(y.row) };
+        if (p.slot != q.slot or p.more != q.more or !std.mem.eql(u8, x.row[12..16], y.row[12..16])) return false;
         if (model.skinned and !std.meta.eql(skinOf(x.row), skinOf(y.row))) return false;
     }
     return true;
