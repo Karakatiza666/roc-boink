@@ -131,7 +131,7 @@ CRT_FILES="Scrt1.o libunwind.a libc_nonshared.a libm.so.6 libpthread.so.0 libdl.
 # host-deps: every dependency of the host with the same options (scripts/cargo-deps.sh), so a
 # cold build is two jobs (CI7: 102 s, then 143 s for the host crate's fat LTO; 263 s in one).
 BUILD_STEPS="sources host-deps host crt boink"
-DIST_RUSTFLAGS=$(printf '%s' "--remap-path-prefix=$ROOT=/boink --remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$HOME/.rustup=/rustup" | tr ' ' '\037')
+DIST_RUSTFLAGS=$(dist_rustflags "$ROOT")
 dist_cargo() { # [--deps] cargo build options...
 	local deps=()
 	[ "${1:-}" != --deps ] || { deps=("$ROOT/scripts/cargo-deps.sh"); shift; }

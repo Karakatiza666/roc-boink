@@ -116,10 +116,12 @@
 #                                       --window: the loop in real windows (needs a display),
 #                                       then the kept model in a real window (keep_window) and
 #                                       level 2 in a real window (specs_window)
-#   scripts/blitz.sh spec-host          the spec host (cargo feature `spec`: the spec driver,
+#   scripts/blitz.sh spec-host [dist]   the spec host (cargo feature `spec`: the spec driver,
 #                                       `--boink-spec`, docs/BOINK_SPECS.md 6.2) in
 #                                       platforms/blitz/targets/spec/<rt>/ and spec.roc, the
-#                                       platform that links it; prints spec.roc's path
+#                                       platform that links it; prints spec.roc's path. dist:
+#                                       the cargo profile of a release's hosts
+#                                       (scripts/release-spec.sh), with no plain host build
 #   scripts/blitz.sh boink-bin          the boink binary scripts/blitz.sh uses (BOINK, else
 #                                       zig-out/bin/boink, else built); prints its path
 #   scripts/blitz.sh dev-specs [--window]     dev mode level 2 alone (part of dev): new markup
@@ -686,18 +688,29 @@ windows_bundle() {
 # driver, `--boink-spec FILE`) in $PF/targets/spec/<rt>/ with the C runtime of `host`, and
 # $PF/spec.roc, main.roc with that inputs_dir (`--replace-dep` of a spec's app;
 # scripts/spec-driver.sh). The same target directory as `host` (only the host crate and its
-# engine build again), then the plain build again, so target/release/libhost.a stays the
-# plain host (its size is the release row).
-spec_host() {
-	host > /dev/null || return 1
-	local dir=$PF/targets/spec/$RT
-	(cd "$PF/host" && "$CARGO" build --release -j6 --features spec) >&2 || return 1
+# engine build again). The release profile (a checkout's specs) builds the plain host first and
+# again after, so target/release/libhost.a stays the plain host (its size is the release row).
+# The dist profile (scripts/release-spec.sh, Linux only) is the profile of a release's hosts:
+# its LTO drops the unused Wayland bindings, so no name of KDE's protocols (LGPL) is in
+# libhost.a (scripts/blitz-licenses.py).
+spec_host() { # release|dist
+	local profile=$1 dir=$PF/targets/spec/$RT f
+	case $profile in
+	release) host > /dev/null || return 1 ;;
+	dist) sources >&2 || return 1 ;;
+	*) echo "blitz: spec-host: no profile $profile (release, dist)" >&2; return 2 ;;
+	esac
+	(cd "$PF/host" && "$CARGO" build --profile "$profile" -j6 --features spec) >&2 || return 1
 	mkdir -p "$dir"
-	cp "$CARGO_TARGET_DIR/release/libhost.a" "$dir/libhost.a.spec.$$"
-	(cd "$PF/host" && "$CARGO" build --release -j6) >&2 || return 1
-	cmp -s "$CARGO_TARGET_DIR/release/libhost.a" "$TARGET/libhost.a" || { echo "blitz: spec-host: the plain libhost.a changed after the spec build" >&2; return 1; }
-	local f
-	for f in "$TARGET"/*; do [ "$(basename "$f")" = libhost.a ] || put "$f" "$dir/$(basename "$f")"; done
+	cp "$CARGO_TARGET_DIR/$profile/libhost.a" "$dir/libhost.a.spec.$$"
+	if [ "$profile" = release ]; then
+		(cd "$PF/host" && "$CARGO" build --release -j6) >&2 || return 1
+		cmp -s "$CARGO_TARGET_DIR/release/libhost.a" "$TARGET/libhost.a" || { echo "blitz: spec-host: the plain libhost.a changed after the spec build" >&2; return 1; }
+		for f in "$TARGET"/*; do [ "$(basename "$f")" = libhost.a ] || put "$f" "$dir/$(basename "$f")"; done
+	else
+		python3 -I scripts/hosted-check.py "$PF/main.roc" "$dir/libhost.a.spec.$$" >&2 || return 1
+		crt_files "$dir" "$(uname -m)" >&2 || return 1
+	fi
 	put "$dir/libhost.a.spec.$$" "$dir/libhost.a"
 	rm -f "$dir/libhost.a.spec.$$"
 	sed 's#inputs_dir: "targets/"#inputs_dir: "targets/spec/"#' "$PF/main.roc" > "$PF/spec.roc.$$"
@@ -2113,7 +2126,7 @@ ui) shift; host > /dev/null; ui "$@" ;;
 perf) host > /dev/null; tests/blitz/perf/run.sh; ROC="$ROC" tests/blitz/perf/biglist.sh ;;
 run) shift; host > /dev/null; run_app "$@" ;;
 build) shift; host > /dev/null; build_app "$@" ;;
-spec-host) with_host_lock spec_host ;;
+spec-host) with_host_lock spec_host "${2:-release}" ;;
 boink-bin) with_host_lock boink_bin ;;
 dev-specs) shift; host > /dev/null; if [ "${1:-}" = --window ]; then specs_window; else specs_test; fi ;;
 sets) host > /dev/null; sets ;;
