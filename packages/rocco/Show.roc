@@ -207,7 +207,7 @@ Show :: { stage : Stage, models : Models, speakers : Speakers, library : Library
 	}
 
 	## Other heights for the ground of `Kit.made_land` inside of these boxes in metres, as
-	## `Heights.changed` of the package `areas` gives them. Only the tiles there are made again, four in a
+	## `Heights.changed` of the package `areas` gives them. Only the tiles there are made again, one in a
 	## turn, and an old one stays until then. Call it in each `show` with the number of changes so far: the
 	## same number again does nothing.
 	remake_ground : Show, U64, List({ min : { x : F32, z : F32 }, max : { x : F32, z : F32 } }), (F32, F32 -> F32) -> Show

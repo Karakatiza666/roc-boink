@@ -51,7 +51,7 @@ RoccoMade :: [].{
 	## The tiles of this turn, coarse ones first and near ones first.
 	take : RoccoMade.Land, RoccoLand.State, Cells, Extra, Stage -> (RoccoLand.State, Cells, Stage)
 	take = |land, state, cells0, extra, stage0| {
-		(cells1, stage1) = made(land, cells0, extra, stage0, tiles_of_turn)
+		(cells1, stage1) = made(land, cells0, extra, stage0, if (is_whole(cells0)) 1 else tiles_of_turn)
 		(state, cells1, stage1)
 	}
 }
@@ -65,6 +65,14 @@ tiles_of_level = 144
 # desktop for the land of examples/banners.
 tiles_of_turn : U32
 tiles_of_turn = 4
+
+# Whether the land is in the picture, so `next` gives only tiles with other heights. An old tile stays until its new one
+# is there, so one in a turn is enough, and no frame gets long in the slow build of `boink dev`.
+is_whole : Cells -> Bool
+is_whole = |cells| {
+	progress = cells.progress()
+	progress.here == progress.wanted
+}
 
 radii_to : F32, List(F32) -> List(F32)
 radii_to = |far, radii| {
@@ -135,7 +143,7 @@ expect {
 	}
 }
 
-# Another version of the ground: only the tiles at the box are made again, four in a turn, the others keep
+# Another version of the ground: only the tiles at the box are made again, one in a turn, the others keep
 # their heights, and the same version again does nothing. A missed version makes all tiles again.
 expect {
 	conf = RoccoMade.cells(hill)
@@ -155,7 +163,7 @@ expect {
 			near = turns(asked, 6)
 			far = turns(remake(near, 3), 150)
 			height(full, 205, 205) == Ok(615) and height(asked, 205, 205) == Ok(615) and asked.0.has_next()
-				and height(near, 205, 205) == Ok(1) and height(near, 180, 205) == Ok(590) and !near.0.has_next() and !remake(near, 1).0.has_next()
+				and height(turns(asked, 1), 205, 205) == Ok(615) and height(near, 205, 205) == Ok(1) and height(near, 180, 205) == Ok(590) and !near.0.has_next() and !remake(near, 1).0.has_next()
 				and height(far, 205, 205) == Ok(3) and height(far, 180, 205) == Ok(3)
 		}
 		Err(_) => False
