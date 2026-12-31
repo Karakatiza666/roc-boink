@@ -963,9 +963,9 @@ test "watchLines: templates, modules, `.js`, file imports and missing modules be
     });
     const got = try testWatchLines(a, root, "app.roc", false);
     try testing.expectEqualStrings(
+        \\code ROOT/lib/Chart.js
         \\template lib/Card.boink
         \\code ROOT/lib/data.txt
-        \\code ROOT/lib/Chart.js
         \\code ROOT/lib/Fmt.roc
         \\code ROOT/lib/../top.txt
         \\code ROOT/lib/Gone.boink
