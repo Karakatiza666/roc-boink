@@ -5,7 +5,7 @@ description: "Make a .app folder of a macOS app with boink bundle: Info.plist, i
 `boink build` writes a program. `boink bundle` builds the same program and puts it in a `.app` folder, which you can open from Finder. It runs on a Mac.
 
 ```sh
-boink bundle --name=Notes --id=com.example.notes app.roc
+boink bundle --name=Notes --id=com.example.notes
 ```
 
 ```sh
@@ -44,7 +44,7 @@ A second run replaces `Notes.app`. If you made a `Notes.app` yourself, the comma
 An ad-hoc signature is good for your own Mac. To give the app to others, you need a Developer ID certificate, and Apple must notarize the app. With `--sign` the command signs for that, with the hardened runtime and a timestamp. You notarize the app yourself:
 
 ```sh
-boink bundle --name=Notes --id=com.example.notes --sign="Developer ID Application: Your Name (TEAMID)" app.roc
+boink bundle --name=Notes --id=com.example.notes --sign="Developer ID Application: Your Name (TEAMID)"
 ditto -c -k --keepParent Notes.app Notes.zip
 xcrun notarytool submit Notes.zip --keychain-profile PROFILE --wait
 xcrun stapler staple Notes.app

@@ -5,7 +5,7 @@ description: "Build the release program of a DVUI app for Linux, Windows and mac
 A release of a DVUI app is one program file. Images and fonts that the app compiles in are inside it.
 
 ```sh
-boink build --opt=speed --output=my-app app.roc
+boink build --opt=speed --output=my-app
 ```
 
 `boink new` writes an `app.roc` that names the release files of the platform, so the build needs no other tools. The platform has a host for four targets. Name one to build for another system:
@@ -24,7 +24,7 @@ SDL3 and DVUI are inside the program. The program loads the X11 or Wayland libra
 The same app can be a command-line program that reads standard input and uses tasks:
 
 ```sh
-boink build --headless --output=my-tool app.roc
+boink build --headless --output=my-tool
 ```
 
 It has no window code. A program with a window can also run without one: `./my-app --boink-run`.

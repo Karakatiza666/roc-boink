@@ -5,26 +5,26 @@ description: "Every command and flag of boink: new, dev, check, build, test, run
 import PlatformLink
 </script>
 
-boink compiles your templates into a copy of the app in `.boink/<app>/` and runs `roc` on it. It reports errors at the lines of your `.boink` files. Run `boink` with no argument to see the usage.
+boink compiles your templates into a copy of the app in `.boink/<app>/` beside `app.roc` and runs `roc` on it. It reports errors at the lines of your `.boink` files. Run `boink` with no argument to see the usage.
 
-`check`, `build`, `test`, `run`, `dev` and `site` take `app.roc` of the working directory when you name no app file, and they report this choice. Without that file they stop with exit code 2. An app in a file of another name, such as `main.roc`, must be named.
+`check`, `build`, `test`, `run`, `dev` and `site` take `app.roc` of the working directory when you name no app file, else `src/app.roc`, and they report this choice. With neither file they stop with exit code 2. An app in a file of another name, such as `main.roc`, must be named.
 
 ## Commands
 
 | Command | What it does |
 |---|---|
 | `boink new <dir>` | Makes a new app |
-| `boink dev app.roc` | Builds, runs, watches and sends changes to the running app. See <PlatformLink page="dev-mode" text="Dev mode" /> |
-| `boink check app.roc` | Checks the types |
-| `boink build app.roc` | Builds the app. A web app with no `--output` gets a site in `dist/` |
-| `boink test app.roc` | Runs `roc test` on the app and its modules. See [Testing](/docs/boink/testing) |
-| `boink run app.roc [args]` | Checks, then runs |
+| `boink dev` | Builds, runs, watches and sends changes to the running app. See <PlatformLink page="dev-mode" text="Dev mode" /> |
+| `boink check` | Checks the types |
+| `boink build` | Builds the app. A web app with no `--output` gets a site in `dist/` |
+| `boink test` | Runs `roc test` on the app and its modules. See [Testing](/docs/boink/testing) |
+| `boink run src/app.roc [args]` | Checks, then runs |
 | `boink explain FILE.boink` | Reports what boink found in a template: the reads of each hole and the writes of each handler |
 | `boink emit FILE.boink` | Prints the Roc code of a template |
 | `boink migrate [DIR ...]` | Rewrites old `<script module>` blocks |
 | `boink lsp` | The language server, on stdio. See [Editors](/docs/boink/editors) |
-| `boink plugin pin app.roc` | Writes the `sha256` of each Exe [plugin](/docs/boink/plugins) into `Build.roc` |
-| `boink site --wasm=app.wasm app.roc` | Writes the site for a WebAssembly program that is already built |
+| `boink plugin pin src/app.roc` | Writes the `sha256` of each Exe [plugin](/docs/boink/plugins) into `Build.roc` |
+| `boink site --wasm=app.wasm` | Writes the site for a WebAssembly program that is already built |
 | `boink flavor ...` | Picks or makes a build flavor of a platform |
 | `boink strip-js IN OUT` | Writes a JavaScript file without its comments |
 | `boink ios-retag sim\|device APP.a` | Marks the archive of an app for iOS |
@@ -78,7 +78,7 @@ It also takes the options of `boink build`.
 | `--json` | (`explain`) JSON output |
 | `--export` | (`explain`) Also lists the content that is only in the [exported HTML](/docs/web/static-export) |
 | `--target=NAME` | The element set of the platform |
-| `--app=app.roc` | Names the app of a file that a plugin claims, such as a `.md` page, or of a route file |
+| `--app=src/app.roc` | Names the app of a file that a plugin claims, such as a `.md` page, or of a route file |
 | `--out=DIR` | (`emit`) Writes each module and its source map to a directory |
 
 ## migrate

@@ -35,17 +35,17 @@ The iOS libraries are built for arm64 only.
 ```sh
 boink new my-app --platform=android
 cd my-app
-boink dev --host=android app.roc
+boink dev --host=android
 ```
 
-For iOS, use `--platform=ios` and `--host=ios`. The app starts on the phone or the simulator with a counter. The project has two files:
+For iOS, use `--platform=ios` and `--host=ios`. The app starts on the phone or the simulator with a counter. The project has these files, and empty directories in `src/` for your routes and code:
 
 | File | What it is |
 |---|---|
-| `Counter.boink` | The model and the view. This is where you work |
-| `app.roc` | Names the platform and the packages, and wires the view to them |
+| `src/lib/components/Counter.boink` | The model and the view. This is where you work |
+| `src/app.roc` | Names the platform and the packages, and wires the view to them |
 
-boink keeps its generated files in `.boink/`, so leave that directory out of git. The counter looks the same on both systems:
+boink keeps its generated files in `src/.boink/`, so leave that directory out of git. The counter looks the same on both systems:
 
 ```boink Counter.boink
 <script lang="roc">
@@ -82,7 +82,7 @@ When you make a mistake, a banner in the app reports the error at its line in th
 
 The same `Counter.boink` builds for both Android and iOS, and only the platform in the header of `app.roc` differs. A few features work on one system only, and the pages about phones say which.
 
-`boink check app.roc` reports type errors, and `boink test app.roc` runs the `expect`s in your modules. Neither needs a phone.
+`boink check` reports type errors, and `boink test` runs the `expect`s in your modules. Neither needs a phone.
 
 ## Next steps
 

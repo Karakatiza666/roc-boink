@@ -150,6 +150,7 @@ A component file can `import` npm packages, other files of the app, and CSS. boi
 Install the packages and esbuild in the directory of `app.roc`:
 
 ```sh
+cd src
 npm install uplot @shoelace-style/shoelace
 npm install --save-dev esbuild
 ```
@@ -242,7 +243,7 @@ The page that boink writes runs scripts of your own site only, so a script from 
 
 ## Files and loading
 
-- Put the component file in the directory of `app.roc`, also when a page in `routes/` uses it.
+- A component file is beside the template that uses it, or in any directory of the app. Then import it by its path, as `import /lib/ui/Chart`. A page in `routes/` needs that form, or the file beside `app.roc`.
 - The name starts with a capital letter and has only letters and digits.
 - A page loads the file when the first element of it is in the page.
 - `boink build` writes the file into `_boink/`, with a hash in its name.
@@ -289,5 +290,5 @@ Only the web runs JavaScript. A Blitz window, DVUI, macOS, Android and iOS show 
 | `JS PROP` | A text with a hole, or a `bind:` without `{...}` | Write `name={expr}` or `bind:name={path}` |
 | `JS UNUSED` (warning) | Nothing in the file uses the tag of an `import` | Remove the `import` |
 | `JS PACKAGE` | A package of templates uses a component file | Move the file and its use to the app |
-| `ROUTE FILE` | The component file is in `routes/` | Move it to the directory of `app.roc` |
+| `ROUTE FILE` | The component file is in `routes/` | Move it out of `routes/`, for example to `lib/`, and import it by path |
 | `JS TAG` (console) | Nothing defines the element that the file names, 5 seconds after the page has loaded | Check the name, and the script or the `import` that defines it |

@@ -1,12 +1,13 @@
 # The Boink guide
 
-The features of Boink beyond the first app, one section each: shared state, tasks, HTTP, storage, forms, routing, events, animation, edit statements for lists, reducers, lazy lists, `{#await}`, `{#match}`, components and slots, and plugins. The basics (the model, handlers, the `.boink` template) are in the [tutorial](../tutorial/README.md); the deployment recipes are in [RECIPES.md](RECIPES.md); the design of each feature is in [TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md).
+The features of Boink beyond the first app, one section each: shared state, tasks, HTTP, storage, forms, routing, events, animation, edit statements for lists, reducers, lazy lists, `{#await}`, `{#match}`, components and slots, imports by path, and plugins. The basics (the model, handlers, the `.boink` template) are in the [tutorial](../tutorial/README.md); the deployment recipes are in [RECIPES.md](RECIPES.md); the design of each feature is in [TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md).
 
 ## Contents
 
 - [Install](#install)
 - [Editors](#editors)
 - [Script blocks: what is public](#script-blocks-what-is-public)
+- [Imports by path](#imports-by-path)
 - [Shared state](#shared-state)
 - [Tasks](#tasks)
 - [Effects: `<boink:effect>`](#effects-boinkeffect)
@@ -175,6 +176,98 @@ boink migrate --library  # for a package of components: keep every type alias pu
 ```
 
 It changes the word, moves the known names into the `<script>`, and moves each type alias that another file names into `<script public>`. Give it all the directories that share a template in one run: `boink migrate app1 app2`. A package whose users are outside these directories needs `--library`.
+
+## Imports by path
+
+A template or a `.roc` module imports a file of another directory by its path. The first `/` is the directory of `app.roc`:
+
+```roc
+import /lib/functions/Price
+import /lib/components/Badge
+import /lib/sale/Badge as SaleBadge
+```
+
+`boink new` and these docs keep the app in `src/`, so `/lib/...` is `src/lib/...`:
+
+```
+my-app/
+  .gitignore
+  src/
+    app.roc
+    routes/
+    lib/
+      components/Counter.boink
+      functions/
+      types/
+      services/
+```
+
+The names under `src/lib/` are a convention, and boink gives them no meaning. With `app.roc` at the root of the project and the code in `src/`, the path is `/src/lib/...`. boink writes `Build.roc`, `www/`, `dist/` and `.boink/` beside `app.roc`, or reads them there.
+
+A tag names what the script imported under that name:
+
+| Case | Rule |
+|---|---|
+| A tag with an import | `<Name>` is the module that the script binds to `Name`: the last part of the path, or the name after `as` |
+| A tag with no import | The file in the directory of the template. In a route file, the file beside `app.roc` |
+| A tag that only another directory has | An error that gives the import line. boink does not search the directories for a tag |
+| Two imports with one name | An error at the second import. Give it another name with `as` |
+| `lib/sale/Badge.boink` imports `/lib/components/Badge` | The same error, because `Badge` is the name of the file itself. Use `as` |
+| Which file | `Name.boink`, else `Name.roc`, else `Name.js` or `Name.ts`. A `.boink` and a `.js` file with one name are the error `JS NAME` |
+| `import ./X`, `../a/X`, `a/X` | Relative to the importing file, as in Roc. In a route file it is an error that gives the `/` form |
+| `import "file"` and npm paths | Relative to the file that has the line |
+| A template in a subdirectory that nothing imports | boink does not compile it |
+
+A directory name in a path starts with a letter and has letters, digits and `_`. The name of a module starts with a capital letter. An import cannot go above the directory of `app.roc`. Code for more than one app goes into a package.
+
+A route file has no relative imports, because boink writes its module at the top of the copy of the app. Write `import /lib/components/Card`. A plain `import Card` in a route file means `Card` beside `app.roc`.
+
+The example is `examples/lib`. The imports work the same way on each platform, but they are not yet tried on Blitz, macOS, Android, iOS or Windows.
+
+### Local packages
+
+A [local package](#one-app-on-several-element-sets) is for code that more than one app uses. A directory under `lib/` differs from it:
+
+| Point | `lib/` of the app | A local package |
+|---|---|---|
+| Import | `import /lib/functions/Price` | `import shared.Posts` |
+| Setup | None | A `main.roc`, and a line in the header of `app.roc` |
+| Which modules are visible | Each file | Those that `package [...] {}` lists. They are beside `main.roc` |
+| Imports of the app's modules | Yes | No |
+| Other packages | Those of `app.roc` | Those of its own header |
+
+Inside a package, `/` is the directory of its `main.roc`.
+
+### `.roc` files
+
+A `.roc` module uses the same paths. In an app with templates, `boink check`, `build` and `test` follow them. In an app with no templates, plain `roc` does.
+
+| Import | Meaning |
+|---|---|
+| `import /lib/functions/Price` | From the directory of `app.roc` |
+| `import ./Price`, `import ../types/Money` | From the directory of the importing file |
+| `import Price`, `import deep/Price` | The same |
+
+`src/lib/functions/Price` without the first `/` is relative to the importing file, and `lib.functions.Price` does not parse. A `.roc` file that imports a template works only through boink, because boink makes the module of the template.
+
+Roc takes `/` from the directory of the file that you give it. So a tool that opens a file inside `lib/` gives false errors:
+
+| Tool | On a file inside `lib/` with a `/` or `../` import |
+|---|---|
+| `roc check`, `roc test` | `FileNotFound` for `/`, `import escapes package root` for `../` |
+| The Roc language server | The same errors, and no go to definition through that import |
+
+Run `roc check src/app.roc` and `roc test src/app.roc`, which also run the `expect`s of the imported modules. In an app with templates, run `boink check` and `boink test`. `import ./Price` and `import Price` work everywhere, and so does `roc fmt`.
+
+### Errors
+
+| Message | Cause |
+|---|---|
+| `IMPORT NOT FOUND` | No file at the path. The message names a file of the same name in another directory, if there is one |
+| `IMPORT PATH` | A form that Roc does not take (`$lib/`, `lib.a.Price`, `my-lib/`, a path above the directory of `app.roc`), or a relative path in a route file |
+| `IMPORT CASE` | The file on disk has other upper and lower case letters, or its name starts with a small letter |
+| `NAME TAKEN` | Two imports, or an import and the file itself, have one name |
+| `IMPORT CYCLE` | Files import each other. The message lists them |
 
 ## Shared state
 
@@ -1222,11 +1315,11 @@ A refused pair is a compile error that names the fix ([docs/BOINK_SCHEMA.md](BOI
 
 ## Routing
 
-A `routes/` directory next to `app.roc` is the route tree. boink reads it and writes the typed `Route` module and the router template `Routes` into `.boink/<app>/`. `boink new my-app --routes` starts a routed web app; add `--platform=blitz` or `--platform=dvui` for a routed desktop app. Example: `examples/routes` (pages, layouts, a typed parameter, an optional segment, rest segments, a group, a guarded page, data with `{#await}`, typed search, titles). Routed apps run on web, Blitz, DVUI, macOS, Android and iOS. DVUI has no `<a href>` links: move with `Router.push!` ([Routes in a DVUI window](#routes-in-a-dvui-window)).
+A `routes/` directory next to `app.roc` (`src/routes/`) is the route tree. boink reads it and writes the typed `Route` module and the router template `Routes` into `.boink/<app>/`. `boink new my-app --routes` starts a routed web app; add `--platform=blitz` or `--platform=dvui` for a routed desktop app. Example: `examples/routes` (pages, layouts, a typed parameter, an optional segment, rest segments, a group, a guarded page, data with `{#await}`, typed search, titles). Routed apps run on web, Blitz, DVUI, macOS, Android and iOS. DVUI has no `<a href>` links: move with `Router.push!` ([Routes in a DVUI window](#routes-in-a-dvui-window)).
 
 ```
-app.roc
-routes/
+src/app.roc
+src/routes/
   Layout.boink                  the root layout; its state is the name `root`
   Page.boink                    /                 -> Index
   about/Page.boink              /about            -> About
@@ -1291,12 +1384,12 @@ Web and Blitz (HTML elements), Android and iOS (mobile elements), DVUI and macOS
 shared/
   main.roc          package [Posts] {}
   Posts.roc         Roc logic for all
-web/                web and Blitz
+web/src/            web and Blitz
   app.roc
   routes/
     Page.boink
     posts/[id=U64]/Page.boink
-mobile/             Android and iOS
+mobile/src/         Android and iOS
   app.roc
   routes/
     Page.boink
@@ -1305,7 +1398,7 @@ mobile/             Android and iOS
 
 | Point | Rule |
 |---|---|
-| Shared code | Each `app.roc` names the package in its header (`shared: "../shared/main.roc"`), and a page imports a module of it (`import shared.Posts`) |
+| Shared code | Each `app.roc` names the package in its header (`shared: "../../shared/main.roc"`), and a page imports a module of it (`import shared.Posts`) |
 | `Route` and the URLs | boink makes `Route` from the `routes/` of each directory. Directories with the same names give the same `Route` and the same URLs |
 | Guards | A guard is in the page of each directory. Its logic can be a function of the shared package |
 
@@ -2859,7 +2952,7 @@ The targets: html (web and Blitz), DVUI and macOS. In an editor, the language se
 
 ## JavaScript components
 
-A `.js` file beside the templates is a component of a web app, and its name is the tag. `import Chart` finds `Chart.js`, as `import Card` finds `Card.boink`. The default export says what the file wraps: a function starts a library, and a text names a web component. The example is `examples/js`.
+A `.js` file of the app is a component of a web app, and its name is the tag. `import Chart` finds `Chart.js` beside the template, and `import /lib/ui/Chart` finds `lib/ui/Chart.js` ([Imports by path](#imports-by-path)), as for a `.boink` file. The default export says what the file wraps: a function starts a library, and a text names a web component. The example is `examples/js`.
 
 ```js
 // Chart.js
@@ -2945,6 +3038,7 @@ The type of the bind decides what `send` can write. A value of another type chan
 A component file can import npm packages, files of the app, and CSS. It can also be TypeScript, as `Chart.ts`.
 
 ```sh
+cd src    # the directory of app.roc
 npm install uplot
 npm install --save-dev esbuild
 ```
@@ -3103,16 +3197,17 @@ The background colors have no option. On Android the theme is `Theme.Boink.Splas
 ```sh
 boink new my-app
 cd my-app
-boink dev app.roc              # or: boink dev app.roc -- /about
+boink dev                      # or: boink dev -- /about
 ```
 
 The app file is optional on every host. `boink check`, `build`, `test`, `run`, `dev` and `site` follow one rule:
 
-| Arguments | `app.roc` in the working directory | What happens |
+| Arguments | Files in the working directory | What happens |
 |---|---|---|
 | Name an app file | Any | The command takes that file |
-| Name no app file | There | The command takes it. The first line is `boink <command>: using app.roc of the working directory` |
-| Name no app file | Not there | `boink <command>: no app.roc in the working directory: give the app file` and exit code 2 |
+| Name no app file | `app.roc` | The command takes it, and its first line says so |
+| Name no app file | No `app.roc`, but `src/app.roc` | The command takes `src/app.roc`, and its first line says so |
+| Name no app file | Neither | The command asks for the app file and stops with exit code 2 |
 
 `main.roc` is not a default.
 
@@ -3155,7 +3250,7 @@ boink's dev server sends no `Cross-Origin-Opener-Policy` and no `Cross-Origin-Em
 ```sh
 boink new my-app --platform=dvui
 cd my-app
-boink dev app.roc              # or: boink dev app.roc -- /about
+boink dev                      # or: boink dev -- /about
 ```
 
 | What you do | What happens |
@@ -3172,8 +3267,8 @@ boink dev app.roc              # or: boink dev app.roc -- /about
 `boink dev` runs an app on an Android phone or emulator, and on the iOS simulator. It builds the app, watches its files and sends each new build to the device. A markup change sends no build, and the model is kept over a build.
 
 ```sh
-boink dev --host=android app.roc    # an Android phone or emulator
-boink dev --host=ios app.roc        # the iOS simulator, on a Mac with Xcode
+boink dev --host=android    # an Android phone or emulator
+boink dev --host=ios        # the iOS simulator, on a Mac with Xcode
 ```
 
 | What you do | What happens |
@@ -3217,12 +3312,12 @@ The simulator app has the bundle id `dev.boink.host`.
 `boink build` writes one program. `boink bundle` builds an app on the macOS platform and writes it as `NAME.app` in the working directory, which you can open from Finder. It runs on macOS only, because it uses `codesign`, `sips` and `iconutil`.
 
 ```sh
-boink bundle --id=com.example.notes --version=1.0 --opt=size app.roc
+boink bundle --name=Notes --id=com.example.notes --version=1.0 --opt=size
 ```
 
 | Option | Sets | Without it |
 |---|---|---|
-| `--name=NAME` | The name of the `.app`, of the program and in the menu bar | The name of the app file, or of its directory for `app.roc`, with a capital first letter |
+| `--name=NAME` | The name of the `.app`, of the program and in the menu bar | The name of the app file, or of its directory for `app.roc`, with a capital first letter. For `src/app.roc` that is `Src`, so give the option |
 | `--id=ID` | The bundle identifier, a reverse DNS name. macOS keeps the app's storage under it | `dev.boink.NAME` |
 | `--icon=PNG` | The icon, a PNG of 1024 x 1024 pixels | `assets/icon.png` of the app, else no icon |
 | `--version=V` | The version that users see, one to three numbers with dots | `1.0` |
@@ -3239,7 +3334,7 @@ The bundle holds the program, `Info.plist`, the icon and a copy of the app's `as
 An ad-hoc signature is good for your own Mac. A Mac blocks a copy that arrives through a browser, mail or AirDrop. To give the app to others, you need a Developer ID certificate from Apple, and Apple must notarize the app. `boink bundle` signs with your identity, the hardened runtime and a secure timestamp, which notarization requires. It does not notarize.
 
 ```sh
-boink bundle --id=com.example.notes --sign="Developer ID Application: Your Name (TEAMID)" app.roc
+boink bundle --name=Notes --id=com.example.notes --sign="Developer ID Application: Your Name (TEAMID)"
 ditto -c -k --keepParent Notes.app Notes.zip
 xcrun notarytool submit Notes.zip --keychain-profile PROFILE --wait
 xcrun stapler staple Notes.app
@@ -3254,16 +3349,16 @@ An iOS app uses the platform `ios`, from the release bundle `roc-boink-ios`. The
 ```sh
 boink new my-app --platform=ios          # downloads manifest-ios.json (or --urls=FILE)
 cd my-app
-boink dev --host=ios app.roc             # run in the simulator, see above
-boink build --target=arm64mac --output=app.a app.roc
+boink dev --host=ios                     # run in the simulator, see above
+boink build --target=arm64mac --output=app.a
 sh <roc cache>/<hash>/ios/ios.sh link sim app.a Notes.app
 sh <roc cache>/<hash>/ios/ios.sh link device app.a Notes.app --sign "Apple Development: ..."
 ```
 
 | Step | Result |
 |---|---|
-| `boink new my-app --platform=ios` | A counter app for iOS. Its next step is `boink dev --host=ios app.roc` |
-| `boink build --target=arm64mac --output=app.a app.roc` | The app archive, the input of `ios.sh link` |
+| `boink new my-app --platform=ios` | A counter app for iOS. Its next step is `boink dev --host=ios` |
+| `boink build --target=arm64mac --output=app.a` | The app archive, the input of `ios.sh link` |
 | `ios.sh link sim app.a Notes.app` | An app for the simulator, signed ad hoc, so no Apple account is needed |
 | `ios.sh link device app.a Notes.app --sign IDENTITY` | An app for a device, signed with `IDENTITY` |
 
@@ -3512,11 +3607,11 @@ A plugin cannot name a hidden file or directory: a name that starts with a dot, 
 
 | Command | Effect |
 |---|---|
-| `boink build app.roc` (also `check`, `test`, `run`, `dev`) | Builds the plugin runner from `Build.roc` when it changed, then runs the plugins before the templates. Outputs are cached under `.boink/<app>/plugins/` |
-| `boink plugin pin app.roc` | Writes the `sha256` of each Exe plugin's file into `Build.roc` |
-| `boink build --no-plugins app.roc` | Runs no plugin; a file that a plugin claims is an error |
-| `boink build --verify-plugins app.roc` | Runs each plugin two times and fails when the outputs differ |
-| `boink explain --app=app.roc Post.md` (also `emit`) | The explain report (or the module) of a file that a plugin claims, each row at its line in `Post.md` |
+| `boink build` (also `check`, `test`, `run`, `dev`) | Builds the plugin runner from `Build.roc` when it changed, then runs the plugins before the templates. Outputs are cached under `.boink/<app>/plugins/` |
+| `boink plugin pin src/app.roc` | Writes the `sha256` of each Exe plugin's file into `Build.roc` |
+| `boink build --no-plugins` | Runs no plugin; a file that a plugin claims is an error |
+| `boink build --verify-plugins` | Runs each plugin two times and fails when the outputs differ |
+| `boink explain --app=src/app.roc src/Post.md` (also `emit`) | The explain report (or the module) of a file that a plugin claims, each row at its line in `Post.md` |
 
 In `boink dev`, a prose edit in a file that a plugin claims is a markup swap with no build, as for a `.boink` file. So is a markup change of a virtual module, when a file that its `load` named in `deps` changes. A change of `Build.roc` or of a plugin's code makes a new runner. In the editor, `boink lsp` gives the diagnostics of a file that a plugin claims as you type: the plugin's errors and boink's errors, at the line and column of that file, from the buffer and not from the saved file. On save, it also gives roc's errors in the file's holes. Hover and go to definition work in a hole of that file, at its lines: hover gives the type of a name, and definition goes to its place in the script. When the plugin runner is not built yet, the file shows one note while the runner builds in the background; typing does not wait for it. Example: `examples/plugin` (the Roc plugin `Upper` for `.up` files). How to write a plugin: [docs/RECIPES.md](RECIPES.md) "Plugins". Rules: [docs/TEMPLATES_DESIGN.md](TEMPLATES_DESIGN.md) 5.9a.
 
@@ -3541,7 +3636,7 @@ An output path outside the app directory, the app directory itself, or inside `.
 
 ### The site of a web build
 
-`boink build app.roc` of a web app (without `--output`) builds the wasm (`--target=wasm32`, `--wasm-stack-size=1048576` and `--opt=size` unless you give them) and writes a site into the directory of `Web.site`, with one summary line (`site: dist/ (index.html, 3 static pages, 404.html)`). Any static host serves it. The table is a build without export; what `.export` changes: [Static export](#static-export).
+`boink build` of a web app (without `--output`) builds the wasm (`--target=wasm32`, `--wasm-stack-size=1048576` and `--opt=size` unless you give them) and writes a site into the directory of `Web.site`, with one summary line (`site: dist/ (index.html, 3 static pages, 404.html)`). Any static host serves it. The table is a build without export; what `.export` changes: [Static export](#static-export).
 
 | File | What it is |
 |---|---|
@@ -3748,7 +3843,7 @@ wasm: 114 kB gzip; 8 kB of 602 kB of text is in it
     6 kB  routes/Page.boink  the <article> at 16:2: it is in `{#if open}`: `open` is state (15:2)
 ```
 
-`boink explain --app=app.roc routes/Page.boink` (in the directory of the app) has a row for each element: `html` with its size, or `live` with the reason. There is no option that fails a build for this.
+`boink explain --app=app.roc routes/Page.boink` (in the directory of `app.roc`) has a row for each element: `html` with its size, or `live` with the reason. There is no option that fails a build for this.
 
 #### Links
 

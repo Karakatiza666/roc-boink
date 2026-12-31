@@ -29,15 +29,15 @@ Opening a window also requires a graphics driver:
 ```sh
 boink new my-window --platform=blitz
 cd my-window
-boink dev app.roc
+boink dev
 ```
 
-A window opens with a counter. The project has these files:
+A window opens with a counter. The project has these files, and empty directories in `src/` for your routes and code:
 
 | File | What it is |
 |---|---|
-| `Counter.boink` | The view and its data. This is where you work |
-| `app.roc` | Names the Blitz platform and the packages, and wires the view to them |
+| `src/lib/components/Counter.boink` | The view and its data. This is where you work |
+| `src/app.roc` | Names the Blitz platform and the packages, and wires the view to them |
 | `.gitignore` | Excludes `.boink/`, where boink keeps its generated files |
 
 You write the view as you would write a web page:
@@ -73,9 +73,9 @@ When you make a mistake, boink reports the error at its line in the `.boink` fil
 ## Check, test and build
 
 ```sh
-boink check app.roc
-boink test app.roc
-boink build --output=my-window app.roc
+boink check
+boink test
+boink build --output=my-window
 ```
 
 `check` reports type errors. `test` runs the `expect`s in your modules, and needs no display. `build` writes the executable. To distribute it, see [Release bundle](/docs/blitz/release).

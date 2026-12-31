@@ -1,5 +1,13 @@
 ## Unreleased
 
+### Imports by path and the project layout
+
+- A template or a `.roc` module imports a file of another directory by its path, as `import /lib/functions/Price`, where `/` is the directory of `app.roc`. A tag names what the script imported, and `as` gives it another name. With no import, a tag is the file in the same directory, and in a route file the file beside `app.roc`. New messages: IMPORT NOT FOUND, IMPORT PATH, IMPORT CASE, IMPORT CYCLE. Not yet tried on Blitz, macOS, Android, iOS or Windows. [GUIDE](docs/GUIDE.md#imports-by-path), example `examples/lib`.
+- `boink new` makes the app in `src/`, with the counter in `src/lib/components/` and the directories `src/routes/` and `src/lib/functions/`, `types/` and `services/`. It prints `cd my-app && boink dev`.
+- `check`, `build`, `test`, `run`, `dev` and `site` with no app file take `app.roc` of the working directory, else `src/app.roc`.
+- The directory of local packages in the copy of an app, `.boink/<app>/pkg/`, is now `_pkg/`.
+- An existing project needs no change.
+
 ### Fixed
 
 - A lambda in a handler that reads the model, as `ctx.run!(|io| open!(r.id, io))` in an item of an `{#each}` or `n = rows.count_if(|r| r > limit)`, now reads a value that boink takes before the statement. Before, the lambda held the whole model, so while its task waited, the next write to a list copied the list.

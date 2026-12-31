@@ -72,5 +72,5 @@ See [`{@const}`](/docs/boink/const).
 A function of the script is plain Roc, so an `expect` beside it tests it with no view and no browser:
 
 ```sh
-boink test app.roc
+boink test
 ```
