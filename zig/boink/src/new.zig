@@ -319,8 +319,8 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
             },
             else => return e,
         };
-        // One pin for the app: in the header of app.roc.
-        if (!std.mem.eql(u8, f.name, "app.roc")) continue;
+        // One pin for the app: in the header of src/app.roc.
+        if (!std.mem.eql(u8, f.name, app_file)) continue;
         o.* = pinRoc(a, o.*, files.roc_version) catch {
             say(io, "boink new: the {s} template's {s} has no header end\n", .{ platform, f.name });
             return 1;
