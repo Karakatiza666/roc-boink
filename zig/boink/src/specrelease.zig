@@ -272,7 +272,7 @@ pub fn install(a: std.mem.Allocator, io: Io, pins: BrowserPins, dir: []const u8)
         });
         const f = try Io.Dir.cwd().openFile(io, shim_part, .{ .mode = .read_write });
         defer f.close(io);
-        try f.setPermissions(io, .fromMode(0o755));
+        try f.setPermissions(io, .executable_file);
         try Io.Dir.cwd().rename(part, Io.Dir.cwd(), driver, io);
     }
     const browsers = try std.fs.path.join(a, &.{ dir, "ms-playwright" });

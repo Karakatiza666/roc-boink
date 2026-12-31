@@ -33,6 +33,8 @@ const term_ms = 3_000;
 /// The environment variables of boink that the server gets.
 const passed_env = [_][]const u8{ "PATH", "HOME", "TMPDIR" };
 
+extern "kernel32" fn GetProcessId(process: std.os.windows.HANDLE) callconv(.winapi) u32;
+
 pub const AppServer = struct {
     io: Io,
     /// Thread-safe: the log tasks use it too.
@@ -187,8 +189,10 @@ pub const AppServer = struct {
     }
 
     /// The PID of the running server, for the log line.
-    pub fn pid(s: *const AppServer) ?std.process.Child.Id {
-        return if (s.child) |c| c.id else null;
+    pub fn pid(s: *const AppServer) ?u32 {
+        const id = (if (s.child) |c| c.id else null) orelse return null;
+        // On Windows, `Child.Id` is the handle of the process.
+        return if (builtin.os.tag == .windows) GetProcessId(id) else @intCast(id);
     }
 
     pub fn deinit(s: *AppServer) void {
