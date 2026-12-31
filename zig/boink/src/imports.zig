@@ -17,6 +17,7 @@
 const std = @import("std");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
+const sortm = @import("sort.zig");
 const app_pathm = @import("app_path.zig");
 const diagm = @import("diag.zig");
 const nearm = @import("near.zig");
@@ -204,6 +205,12 @@ pub fn mayHoldModules(name: []const u8) bool {
     return isName(name);
 }
 
+/// The name of the directory entry `e` (`Tree.list`) when it is a directory that may hold modules.
+fn subdirOf(e: []const u8) ?[]const u8 {
+    if (!std.mem.endsWith(u8, e, "/") or !mayHoldModules(e[0 .. e.len - 1])) return null;
+    return e[0 .. e.len - 1];
+}
+
 /// A name that the imports of a file give to a module. `key` is null for a module of a package.
 pub const Binding = struct { name: []const u8, key: ?[]const u8 };
 
@@ -294,14 +301,13 @@ pub const Tree = struct {
     entry_file: []const u8 = app_pathm.name,
     /// The keys of the modules that boink makes and that have no file of that name.
     made: std.StringHashMapUnmanaged(void) = .empty,
-    listings: std.StringHashMapUnmanaged([]const Entry) = .empty,
+    listings: std.StringHashMapUnmanaged([]const []const u8) = .empty,
 
-    const Entry = struct { name: []const u8, is_dir: bool };
-
-    /// The sorted entries of `dir`, a path from the root. A directory that cannot be read has none.
-    fn list(t: *Tree, dir: []const u8) E![]const Entry {
+    /// The sorted entries of `dir`, a path from the root. The name of a directory ends in `/`. A
+    /// directory that cannot be read has no entries.
+    fn list(t: *Tree, dir: []const u8) E![]const []const u8 {
         if (t.listings.get(dir)) |l| return l;
-        var out: std.ArrayList(Entry) = .empty;
+        var out: std.ArrayList([]const u8) = .empty;
         read: {
             const path = try t.pathOf(dir, "");
             var d = Io.Dir.cwd().openDir(t.io, path, .{ .iterate = true }) catch break :read;
@@ -309,14 +315,10 @@ pub const Tree = struct {
             var it = d.iterate();
             while (it.next(t.io) catch break :read) |e| {
                 const is_dir = e.kind == .directory or (e.kind == .sym_link and isDir(t.io, d, e.name));
-                try out.append(t.a, .{ .name = try t.a.dupe(u8, e.name), .is_dir = is_dir });
+                try out.append(t.a, try std.mem.concat(t.a, u8, &.{ e.name, if (is_dir) "/" else "" }));
             }
         }
-        std.mem.sort(Entry, out.items, {}, struct {
-            fn less(_: void, x: Entry, y: Entry) bool {
-                return std.mem.lessThan(u8, x.name, y.name);
-            }
-        }.less);
+        sortm.texts(out.items);
         try t.listings.put(t.a, dir, out.items);
         return out.items;
     }
@@ -333,13 +335,15 @@ pub const Tree = struct {
         return if (rel.len == 0) t.root else std.fs.path.join(t.a, &.{ t.root, rel });
     }
 
-    /// The entry `name` of `dir`, else the one that differs only in letter case.
-    fn entry(t: *Tree, dir: []const u8, name: []const u8, is_dir: bool) E!?[]const u8 {
+    /// The entry `name` of `dir`, else the one that differs only in letter case. `end` is "/" for a
+    /// directory. The result has no `end`.
+    fn entry(t: *Tree, dir: []const u8, name: []const u8, end: []const u8) E!?[]const u8 {
         var other: ?[]const u8 = null;
         for (try t.list(dir)) |e| {
-            if (e.is_dir != is_dir or !std.ascii.eqlIgnoreCase(e.name, name)) continue;
-            if (eql(u8, e.name, name)) return e.name;
-            other = e.name;
+            if (e.len != name.len + end.len or !std.mem.endsWith(u8, e, end)) continue;
+            const got = e[0..name.len];
+            if (eql(u8, got, name)) return got;
+            if (std.ascii.eqlIgnoreCase(got, name)) other = got;
         }
         return other;
     }
@@ -351,13 +355,13 @@ pub const Tree = struct {
         var dir: []const u8 = "";
         var rest = key;
         while (std.mem.indexOfScalar(u8, rest, '/')) |slash| {
-            dir = try inDir(t.a, dir, try t.entry(dir, rest[0..slash], true) orelse return .missing);
+            dir = try inDir(t.a, dir, try t.entry(dir, rest[0..slash], "/") orelse return .missing);
             rest = rest[slash + 1 ..];
         }
         var other: ?[]const u8 = null;
         for (std.enums.values(Kind)) |k| {
             const want = try std.mem.concat(t.a, u8, &.{ rest, k.ext() });
-            const got = try t.entry(dir, want, false) orelse continue;
+            const got = try t.entry(dir, want, "") orelse continue;
             const real = try inDir(t.a, dir, got[0..rest.len]);
             if (eql(u8, real, key) and eql(u8, got, want)) return .{ .file = k };
             if (other == null) other = try inDir(t.a, dir, got);
@@ -369,15 +373,15 @@ pub const Tree = struct {
     fn elsewhere(t: *Tree, dir: []const u8, name: []const u8, depth: u8) E!?[2][]const u8 {
         const entries = try t.list(dir);
         for (std.enums.values(Kind)) |k| for (entries) |e| {
-            const same = !e.is_dir and std.mem.endsWith(u8, e.name, k.ext()) and eql(u8, e.name[0 .. e.name.len - k.ext().len], name);
-            if (same) return .{ try inDir(t.a, dir, name), try inDir(t.a, dir, e.name) };
+            const same = std.mem.startsWith(u8, e, name) and eql(u8, e[name.len..], k.ext());
+            if (same) return .{ try inDir(t.a, dir, name), try inDir(t.a, dir, e) };
         };
         if (depth == 0) return null;
         next: for (entries) |e| {
-            if (!e.is_dir or !mayHoldModules(e.name)) continue;
-            const sub = try inDir(t.a, dir, e.name);
+            const name_of_dir = subdirOf(e) orelse continue;
+            const sub = try inDir(t.a, dir, name_of_dir);
             // Another app or package has its own root.
-            for ([_][]const u8{ app_pathm.name, "main.roc" }) |x| if (try t.entry(sub, x, false) != null) continue :next;
+            for ([_][]const u8{ app_pathm.name, "main.roc" }) |x| if (try t.entry(sub, x, "") != null) continue :next;
             if (try t.elsewhere(sub, name, depth - 1)) |found| return found;
         }
         return null;
@@ -387,7 +391,7 @@ pub const Tree = struct {
 
     fn hint(t: *Tree, name: []const u8) E![]const u8 {
         const found = try t.elsewhere("", name, max_depth) orelse return "";
-        return std.fmt.allocPrint(t.a, " There is {s}: write `import /{s}`.", .{ found[1], found[0] });
+        return std.mem.concat(t.a, u8, &.{ " There is ", found[1], ": write `import /", found[0], "`." });
     }
 
     /// The modules that `f` names, and what is wrong with its imports and its component tags.
@@ -485,7 +489,7 @@ pub const Tree = struct {
             const sep = if (k == 0) "" else if (k + 1 == steps.len) ", and " else ", ";
             try each.print(t.a, "{s}`{s}` imports `{s}` (line {d})", .{ sep, try f.shown(t.a), try next.shown(t.a), diagm.lineCol(f.src, s.use.at).line });
         }
-        const message = try std.fmt.allocPrint(t.a, "{s}. Roc takes no cycle of imports: move what these files share to another module.", .{each.items});
+        const message = try std.mem.concat(t.a, u8, &.{ each.items, ". Roc takes no cycle of imports: move what these files share to another module." });
         try t.print(x.files.items[steps[0].file], &.{.{ .at = steps[0].use.at, .title = "IMPORT CYCLE", .message = message }}, x);
     }
 };
@@ -552,11 +556,11 @@ pub fn record(t: *Tree, copy: []const u8, x: Followed, done: bool) !bool {
     const path = try std.fs.path.join(a, &.{ copy, record_name });
     const last = cwd.readFileAlloc(t.io, path, a, .limited(16 << 20)) catch "";
     var text: std.ArrayList(u8) = .empty;
-    for (try x.nested(a)) |f| try text.print(a, "file {s}{s}\n", .{ f.key, f.kind.ext() });
-    for (x.missing.items) |key| try text.print(a, "missing {s}\n", .{key});
+    for (try x.nested(a)) |f| try text.appendSlice(a, try std.mem.concat(a, u8, &.{ "file ", f.key, f.kind.ext(), "\n" }));
+    for (x.missing.items) |key| try text.appendSlice(a, try std.mem.concat(a, u8, &.{ "missing ", key, "\n" }));
     for ((try Record.read(a, last)).written.items) |key| {
         if (x.index.contains(key)) continue;
-        if (done) removeModule(t, copy, key) else try text.print(a, "old {s}\n", .{key});
+        if (done) removeModule(t, copy, key) else try text.appendSlice(a, try std.mem.concat(a, u8, &.{ "old ", key, "\n" }));
     }
     if (!eql(u8, text.items, last)) try cwd.writeFile(t.io, .{ .sub_path = path, .data = text.items });
     return text.items.len > 0;
@@ -584,8 +588,8 @@ const Checker = struct {
     /// The names that the imports before gave.
     names: std.ArrayList(struct { name: []const u8, key: []const u8, is_path: bool }) = .empty,
 
-    fn fail(c: *Checker, at: u32, title: []const u8, comptime fmt: []const u8, args: anytype) E!void {
-        try c.problems.append(c.t.a, .{ .at = at, .title = title, .message = try std.fmt.allocPrint(c.t.a, fmt, args) });
+    fn fail(c: *Checker, at: u32, title: []const u8, message: []const []const u8) E!void {
+        try c.problems.append(c.t.a, .{ .at = at, .title = title, .message = try std.mem.concat(c.t.a, u8, message) });
     }
 
     /// The modules that the header of a package exposes (`package [Card, Icon] { .. }`).
@@ -609,13 +613,13 @@ const Checker = struct {
         const key = switch (try targetOf(c.t.a, c.dir, im)) {
             .none => return,
             .key => |k| k,
-            .above => return c.fail(im.at, "IMPORT PATH", "`{s}` goes above the directory of `{s}`, and Roc takes no import from there. Code for more than one app goes into a package.", .{ im.path, c.t.entry_file }),
+            .above => return c.fail(im.at, "IMPORT PATH", &.{ "`", im.path, "` goes above the directory of `", c.t.entry_file, "`, and Roc takes no import from there. Code for more than one app goes into a package." }),
             .bad_name => |name| return c.badName(im, name),
         };
         if (im.isPath() and eql(u8, im.name, lastPart(c.f.key)) and !eql(u8, key, c.f.key))
-            return c.fail(im.at, "NAME TAKEN", "`{s}` is the name of this file. Give the import another name: `import {s} as Other{s}`.", .{ im.name, im.path, im.name });
+            return c.fail(im.at, "NAME TAKEN", &.{ "`", im.name, "` is the name of this file. Give the import another name: `import ", im.path, " as Other", im.name, "`." });
         for (c.names.items) |n| if (eql(u8, n.name, im.name) and !eql(u8, n.key, key) and (n.is_path or im.isPath()))
-            return c.fail(im.at, "NAME TAKEN", "Another import has the name `{s}` already. Give this one another name: `import {s} as Other{s}`.", .{ im.name, im.path, im.name });
+            return c.fail(im.at, "NAME TAKEN", &.{ "Another import has the name `", im.name, "` already. Give this one another name: `import ", im.path, " as Other", im.name, "`." });
         try c.names.append(c.t.a, .{ .name = im.name, .key = key, .is_path = im.isPath() });
         try c.use(key, im.at, im.form == .plain and c.dir.len == 0);
     }
@@ -631,15 +635,15 @@ const Checker = struct {
             .spelled => |real| {
                 const stem = real[0 .. real.len - std.fs.path.extension(real).len];
                 if (std.ascii.isUpper(lastPart(stem)[0]))
-                    try c.fail(at, "IMPORT CASE", "The file is `{s}`, with other upper and lower case letters: on Linux this is another name. Write `import /{s}`.", .{ real, stem })
+                    try c.fail(at, "IMPORT CASE", &.{ "The file is `", real, "`, with other upper and lower case letters: on Linux this is another name. Write `import /", stem, "`." })
                 else
-                    try c.fail(at, "IMPORT CASE", "The file is `{s}`, and the name of a module starts with a capital letter: rename the file to `{s}{s}`.", .{ real, name, std.fs.path.extension(real) });
+                    try c.fail(at, "IMPORT CASE", &.{ "The file is `", real, "`, and the name of a module starts with a capital letter: rename the file to `", name, std.fs.path.extension(real), "`." });
             },
             .missing => {
                 const hint = try c.t.hint(name);
                 if (quiet and hint.len == 0) return;
-                const where = if (dirOf(key).len == 0) try std.fmt.allocPrint(c.t.a, "beside `{s}`", .{c.t.entry_file}) else try std.fmt.allocPrint(c.t.a, "in `{s}/`", .{dirOf(key)});
-                try c.fail(at, "IMPORT NOT FOUND", "There is no {0s}.boink, {0s}.js, {0s}.ts or {0s}.roc {1s}.{2s}", .{ name, where, hint });
+                const where = if (dirOf(key).len == 0) try std.mem.concat(c.t.a, u8, &.{ "beside `", c.t.entry_file, "`" }) else try std.mem.concat(c.t.a, u8, &.{ "in `", dirOf(key), "/`" });
+                try c.fail(at, "IMPORT NOT FOUND", &.{ "There is no ", name, ".boink, ", name, ".js, ", name, ".ts or ", name, ".roc ", where, ".", hint });
             },
         }
     }
@@ -669,20 +673,20 @@ const Checker = struct {
         if (!alias and !(std.ascii.isLower(p[0]) and std.mem.indexOfScalar(u8, p, '.') != null)) return;
         const path = try std.mem.concat(c.t.a, u8, &.{ "/", p[@intFromBool(alias)..] });
         std.mem.replaceScalar(u8, path, '.', '/');
-        try c.fail(im.at, "IMPORT PATH", "`{s}` is no import of Roc. A path starts with `/`, the directory of `{s}`: write `import {s}`.", .{ p, c.t.entry_file, path });
+        try c.fail(im.at, "IMPORT PATH", &.{ "`", p, "` is no import of Roc. A path starts with `/`, the directory of `", c.t.entry_file, "`: write `import ", path, "`." });
     }
 
     fn badName(c: *Checker, im: Import, name: []const u8) E!void {
         if (name.len == 0 or name[0] == '.')
-            return c.fail(im.at, "IMPORT PATH", "`{s}` is no path of Roc: it starts with one `/`, one `./` or some `../`, and then each part is a name.", .{im.path});
+            return c.fail(im.at, "IMPORT PATH", &.{ "`", im.path, "` is no path of Roc: it starts with one `/`, one `./` or some `../`, and then each part is a name." });
         if (isName(name))
-            return c.fail(im.at, "IMPORT PATH", "`{s}` is no module: the name of a module, and of its file, starts with a capital letter.", .{im.path});
+            return c.fail(im.at, "IMPORT PATH", &.{ "`", im.path, "` is no module: the name of a module, and of its file, starts with a capital letter." });
         const fixed = try c.t.a.dupe(u8, name);
         for (fixed) |*ch| if (!std.ascii.isAlphanumeric(ch.*)) {
             ch.* = '_';
         };
-        const rename = if (isName(fixed)) try std.fmt.allocPrint(c.t.a, ", for example to `{s}`", .{fixed}) else "";
-        try c.fail(im.at, "IMPORT PATH", "Roc takes no import through `{s}`: a name in a path starts with a letter, then it has letters, digits and `_`. Rename it{s}.", .{ name, rename });
+        const rename = if (isName(fixed)) try std.mem.concat(c.t.a, u8, &.{ ", for example to `", fixed, "`" }) else "";
+        try c.fail(im.at, "IMPORT PATH", &.{ "Roc takes no import through `", name, "`: a name in a path starts with a letter, then it has letters, digits and `_`. Rename it", rename, "." });
     }
 
     /// A relative path in a route file, whose module is at the root of the copy.
@@ -696,9 +700,9 @@ const Checker = struct {
             .key => |k| if (std.mem.indexOfScalar(u8, k, '[') == null and try c.t.lookUp(k) != .missing) break k,
             else => {},
         } else if (try c.t.elsewhere("", lastPart(im.path), Tree.max_depth)) |found| found[0] else null;
-        const as = if (eql(u8, im.name, lastPart(im.path))) "" else try std.fmt.allocPrint(a, " as {s}", .{im.name});
-        const way = if (key) |k| try std.fmt.allocPrint(a, "write `import /{s}{s}`", .{ k, as }) else "write the path from there, such as `import /lib/ui/Card`";
-        try c.fail(im.at, "IMPORT PATH", "A route file has no relative imports. A path starts with `/`, the directory of `{s}`: {s}.", .{ c.t.entry_file, way });
+        const as = if (eql(u8, im.name, lastPart(im.path))) "" else try std.mem.concat(a, u8, &.{ " as ", im.name });
+        const way = if (key) |k| try std.mem.concat(a, u8, &.{ "write `import /", k, as, "`" }) else "write the path from there, such as `import /lib/ui/Card`";
+        try c.fail(im.at, "IMPORT PATH", &.{ "A route file has no relative imports. A path starts with `/`, the directory of `", c.t.entry_file, "`: ", way, "." });
     }
 };
 
@@ -737,7 +741,7 @@ pub fn placeOf(a: Allocator, io: Io, path: []const u8) !Place {
 pub fn reachesTemplate(a: Allocator, io: Io, entry: []const u8) !bool {
     var t: Tree = .{ .a = a, .io = io, .root = std.fs.path.dirname(entry) orelse "." };
     for (try t.list("")) |e| {
-        if (e.is_dir and mayHoldModules(e.name)) break;
+        if (subdirOf(e) != null) break;
     } else return false;
     const src = Io.Dir.cwd().readFileAlloc(io, entry, a, .limited(64 << 20)) catch return false;
     const x = try t.follow(&.{.{ .key = std.fs.path.stem(entry), .kind = .roc, .path = entry, .src = src }});
@@ -834,7 +838,7 @@ fn testFiles(a: Allocator, tmp: *testing.TmpDir, files: []const [2][]const u8) !
         if (std.fs.path.dirname(f[0])) |d| try tmp.dir.createDirPath(testing.io, d);
         try tmp.dir.writeFile(testing.io, .{ .sub_path = f[0], .data = f[1] });
     }
-    return std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    return std.mem.concat(a, u8, &.{ ".zig-cache/tmp/", &tmp.sub_path });
 }
 
 test "lookUp: .boink before .roc before .js, and other letter cases are no match" {
@@ -890,7 +894,7 @@ test "reachesTemplate: through a module, and not a template that no module impor
     defer tmp.cleanup();
     const a = arena.allocator();
     const root = try testFiles(a, &tmp, &.{
-        .{ "app.roc", "import /lib/Mid\n" }, .{ "lib/Mid.roc", "import ./ui/Card\n" }, .{ "lib/ui/Card.boink", "<p></p>" },
+        .{ "app.roc", "import /lib/Mid\n" },     .{ "lib/Mid.roc", "import ./ui/Card\n" }, .{ "lib/ui/Card.boink", "<p></p>" },
         .{ "other.roc", "import /lib/Alone\n" }, .{ "lib/Alone.roc", "" },
     });
     try testing.expect(try reachesTemplate(a, testing.io, try std.fs.path.join(a, &.{ root, "app.roc" })));

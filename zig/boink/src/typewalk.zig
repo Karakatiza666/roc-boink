@@ -198,7 +198,7 @@ pub const Walker = struct {
         var dir = from.dir;
         if (std.mem.lastIndexOfScalar(u8, target, '/')) |slash| {
             const base = if (target[0] == '/') w.root orelse return null else from.dir;
-            dir = std.fs.path.join(w.a, &.{ base, target[0..slash] }) catch return null;
+            dir = std.fs.path.resolvePosix(w.a, &.{ base, std.mem.trimStart(u8, target[0..slash], "/") }) catch return null;
             target = target[slash + 1 ..];
         } else if (std.mem.indexOfScalar(u8, target, '.')) |d| {
             // `pkg.Mod`: the directory of the package's main.roc, from the app header.
