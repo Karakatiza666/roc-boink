@@ -947,7 +947,7 @@ fn compileNested(ctx: *Ctx, root: []const u8, key: []const u8, path: []const u8,
 fn filePrefix(ctx: *Ctx, file: []const u8, key: []const u8) ![]const u8 {
     if (ctx.file_prefix.len == 0) return "";
     const dir = std.fs.path.dirname(file) orelse return ctx.file_prefix;
-    const from = try std.fmt.allocPrint(ctx.a, "{s}{s}{s}/", .{ try importsm.upFrom(ctx.a, key), ctx.file_prefix, dir });
+    const from = try std.mem.concat(ctx.a, u8, &.{ try importsm.upFrom(ctx.a, key), ctx.file_prefix, dir, "/" });
     if (std.fs.path.sep != '/') std.mem.replaceScalar(u8, from, std.fs.path.sep, '/');
     return from;
 }
@@ -3164,7 +3164,7 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
             continue;
         };
         try nested.append(ctx.a, .{ .name = roc_name, .text = r.roc });
-        try nested.append(ctx.a, .{ .name = try std.fmt.allocPrint(ctx.a, "{s}.map", .{roc_name}), .text = r.map });
+        try nested.append(ctx.a, .{ .name = try std.mem.concat(ctx.a, u8, &.{ roc_name, ".map" }), .text = r.map });
         try st.boink.put(ctx.a, roc_name, f.path);
     }
     if (!failed and try tree.reportCycle(&followed)) failed = true;
@@ -3636,7 +3636,7 @@ fn missingName(line: []const u8) ?struct { module: []const u8, name: []const u8 
 fn privateHint(ctx: *Ctx, st: *const Stage, own: []const u8, body: []const []const u8) !?struct { text: []const u8, title: ?[]const u8 = null } {
     for (body) |line| {
         const miss = missingName(line) orelse continue;
-        const im = importsm.parse(try std.fmt.allocPrint(ctx.a, "import {s}", .{miss.module}), 0) orelse continue;
+        const im = importsm.parse(try std.mem.concat(ctx.a, u8, &.{ "import ", miss.module }), 0) orelse continue;
         const key = switch (try importsm.targetOf(ctx.a, importsm.dirOf(own), im)) {
             .key => |x| x,
             else => miss.module,

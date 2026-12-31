@@ -17143,7 +17143,7 @@ pub const Gen = struct {
         for (g.imports.items) |im| if (!inList(imports.items, im)) try imports.append(a, im);
         // The op list names `Ctx` and `Template`; the view lowering writes none (step DL).
         if (!g.viewLowering()) for ([_][]const u8{ "import core.Ctx", "import core.Template" }) |im| if (!inList(imports.items, im)) try imports.append(a, im);
-        try checkImportNames(g.opts.module, imports.items, g.src, g.diag);
+        try checkImportNames(a, g.opts.module, imports.items, g.src, g.diag);
         for (imports.items) |im| {
             // The map has the place of `import "file"` and of an import by path, for roc's report.
             const at = @intFromPtr(im.ptr) -% @intFromPtr(g.src.ptr);
@@ -19299,7 +19299,8 @@ fn componentCycle(g: *Gen, uses: []const scopem.CycleUse) E {
         try files.print(g.a, "{s}`{s}`", .{ if (i == 0) "" else if (last) " and " else ", ", file });
         try each.print(g.a, "{s}`{s}` uses `<{s}>` (line {d})", .{ if (i == 0) "" else if (last) ", and " else ", ", file, u.tag, diagm.lineCol(u.src, u.at).line });
     }
-    return g.fail(uses[0].at, "COMPONENT CYCLE", "{s} use each other: {s}. A component can use itself; for components that use each other, put them in one file as snippets.", .{ files.items, each.items });
+    const message = try std.mem.concat(g.a, u8, &.{ files.items, " use each other: ", each.items, ". A component can use itself; for components that use each other, put them in one file as snippets." });
+    return g.fail(uses[0].at, "COMPONENT CYCLE", "{s}", .{message});
 }
 
 /// Compile one `.boink` source. Errors are in `diag`.
@@ -19354,7 +19355,7 @@ fn checkModuleName(module: []const u8, diag: *Diag) E!void {
 
 /// A generated module cannot import two modules of one name: the template's own or one beside
 /// it (`import Form`), and the one of a package that the module needs (`import core.Form`).
-fn checkImportNames(module: []const u8, imports: []const []const u8, src: []const u8, diag: *Diag) E!void {
+fn checkImportNames(a: Allocator, module: []const u8, imports: []const []const u8, src: []const u8, diag: *Diag) E!void {
     for (imports) |line| {
         const im = importsm.parse(line, 0) orelse continue;
         if (im.form != .package) continue;
@@ -19365,11 +19366,13 @@ fn checkImportNames(module: []const u8, imports: []const []const u8, src: []cons
             if (std.mem.eql(u8, o.name, im.name) and (o.isPath() or (o.form == .plain and takenBy(o.name) == null))) break x;
         } else if (own) "" else continue;
         const is_path = !own and importsm.parse(other, 0).?.isPath();
-        var tag: [256]u8 = undefined;
-        const use = if (is_path) other else std.fmt.bufPrint(&tag, "<{s}", .{im.name}) catch "<";
+        const use = if (is_path) other else try std.mem.concat(a, u8, &.{ "<", im.name });
         const at: u32 = if (own) 0 else @intCast(std.mem.indexOf(u8, src, use) orelse 0);
-        if (is_path) return diag.report(at, "NAME TAKEN", "The name `{s}` is taken: this template needs `{s}`. Give your import another name: `{s} as Other{s}`.", .{ im.name, im.path, other, im.name });
-        return diag.report(at, "NAME TAKEN", "The name `{s}` is taken: this template needs `{s}`, so no template beside it, and not itself, can be `{s}`. Rename your file, for example to `{s}View.boink`.", .{ im.name, im.path, im.name, im.name });
+        const way: []const []const u8 = if (is_path)
+            &.{ ". Give your import another name: `", other, " as Other", im.name, "`." }
+        else
+            &.{ ", so no template beside it, and not itself, can be `", im.name, "`. Rename your file, for example to `", im.name, "View.boink`." };
+        return diag.report(at, "NAME TAKEN", "{s}", .{try std.mem.concat(a, u8, &.{ "The name `", im.name, "` is taken: this template needs `", im.path, "`", try std.mem.concat(a, u8, way) })});
     }
 }
 

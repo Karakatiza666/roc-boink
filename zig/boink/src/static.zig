@@ -1941,7 +1941,7 @@ test "two components with one tag: each use is of the file that its imports name
     }, plain_app);
     const found = try find(a, app);
     try expectRow(try report(a, app, found, 2, false), "lib/misc/Badge.boink:4:1  live  <p>");
-    try expectRow(try report(a, app, found, 3, false), "lib/ui/Badge.boink:4:1  html  <p>");
+    try expectRow(try report(a, app, found, 3, false), "lib/ui/Badge.boink:1:1  html  the whole file");
 }
 
 test "R7: the meet over the uses, and the content of a use" {

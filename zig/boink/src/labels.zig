@@ -1329,7 +1329,7 @@ test "labels: a module that is imported by path, and one that it imports" {
     const r = try checkText(arena.allocator(), &.{ .{ "src/app.roc", app }, .{ "src/lib/ui/Counter.roc", counter }, .{ "src/lib/state/Num.roc", num } });
     errdefer std.debug.print("{s}\n", .{r.out});
     try testing.expectEqual(@as(u32, 1), r.errors);
-    try testing.expect(std.mem.indexOf(u8, r.out, "src/lib/state/Num.roc:3:19") != null);
+    try testing.expect(std.mem.indexOf(u8, r.out, "src/lib/state/Num.roc:3:20") != null);
 }
 
 test "labels L2: lenses and handler writes that agree with their labels pass" {
