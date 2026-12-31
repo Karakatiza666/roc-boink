@@ -370,8 +370,8 @@ Kit(w, a, ev, c) := {
 	## `ground` of `made_land`, or `Kit.painted_ground(layer)(config)` for a streamed world.
 	## `Show.repaint_ground` writes a part of the data again. In `boink dev` there is room for a map that gets
 	## three times as many points (`Live.areas`).
-	painted_ground : { data : List(U8), source : Str, level : U32, rough : F32, .. } -> (Terrain.Config -> Kit.GroundPart(Kit(w, a, ev, c)))
-	painted_ground = |{ data, source, level, rough, .. }|
+	painted_ground : { data : List(U8), source : Str, level : U32, .. } -> (Terrain.Config -> Kit.GroundPart(Kit(w, a, ev, c)))
+	painted_ground = |{ data, source, level, .. }|
 		|conf| {
 			room = match DevMode.only(|{}| List.repeat(0, 2 * data.len() + 65536)) {
 				On(bytes) => data.concat(bytes)
@@ -380,7 +380,7 @@ Kit(w, a, ev, c) := {
 			{
 				conf,
 				new: Terrain.new,
-				make!: |screen, config, parts, of| make_painted!(screen, config, parts, of, { data: room, source, level, rough }),
+				make!: |screen, config, parts, of| make_painted!(screen, config, parts, of, { data: room, source, level }),
 				take: take_ground,
 			}
 		}
@@ -1386,7 +1386,7 @@ make_ground! = |screen, config, parts, conf| {
 	Ok({})
 }
 
-make_painted! : RoccoGpu.Screen(Kit(w, a, ev, c)), Stage.Config, Stage.Parts, Terrain.Config, { data : List(U8), source : Str, level : U32, rough : F32 } => Try({}, Str)
+make_painted! : RoccoGpu.Screen(Kit(w, a, ev, c)), Stage.Config, Stage.Parts, Terrain.Config, { data : List(U8), source : Str, level : U32 } => Try({}, Str)
 make_painted! = |screen, config, parts, conf, layer| {
 	io = screen.device.host()
 	made = RoccoGpu.make!(screen, Terrain.painted(Terrain.kit(config, conf), layer)) ? GpuDevice.message
