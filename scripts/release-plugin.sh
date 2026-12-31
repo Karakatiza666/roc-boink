@@ -76,14 +76,13 @@ release_plugins() {
   local names=(plugin-markdown plugin-rocl)
   if [ -n "$urls" ]; then
     rocconstein_same "$urls"
-    local plugin
-    for plugin in assets lint; do
-      d=$stage/plugin-$plugin
+    for name in plugin-assets plugin-lint; do
+      d=$stage/$name
       mkdir -p "$d"
-      cp .tmp/rocconstein/plugins/$plugin/*.roc .tmp/rocconstein/LICENSE .tmp/rocconstein/NOTICE "$d/"
+      cp ".tmp/rocconstein/plugins/${name#plugin-}"/*.roc .tmp/rocconstein/LICENSE .tmp/rocconstein/NOTICE "$d/"
       replace "$d/main.roc" 'plugin: "../../.tmp/roc-boink/packages/plugin/main.roc"' "plugin: \"$(url_of roc-boink-plugin-api "$new")\""
       rocconstein_urls "$d/main.roc" "$urls"
-      names+=(plugin-$plugin)
+      names+=("$name")
     done
     rocconstein_fetch "$home" "$urls"
   fi
