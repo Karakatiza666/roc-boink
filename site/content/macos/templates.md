@@ -30,7 +30,7 @@ The root is one element, usually a stack. Then the app has one window, which tak
 | Group | Elements |
 |---|---|
 | Layout | `vstack`, `hstack`, `form`, `box`, `group-box`, `disclosure`, `tabs`, `tab`, `scroll`, `flow`, `grid`, `form-grid`, `form-row`, `divider`, `spacer`, `overlay` |
-| Lists | `list`, `row`, `column` (a table: see [Lazy lists](/docs/macos/lazy-lists#tables-with-columns)), `outline` (a tree of rows: see [Outline](/docs/macos/lazy-lists#outline)) |
+| Lists | `list`, `row`, `column` (a table: see [Lazy lists](/docs/macos/lazy-lists#tables-with-columns)), `outline` (a tree of rows: see [Outline](/docs/macos/lazy-lists#outline)), `tiles` (a grid of tiles: see [Tiles](/docs/macos/lazy-lists#tiles)) |
 | Text and pictures | `text`, `image` (an SF Symbol), `asset-image` |
 | Controls | `button`, `link`, `text-field`, `text-area`, `search-field`, `combo-box`, `token-field`, `editable-text`, `checkbox`, `radio`, `switch`, `stepper`, `slider`, `dropdown`, `segmented`, `date-picker`, `time-picker`, `color-picker`, `meter`, `progress` |
 | Files | `file-button`, `drop-zone`, `drag-source` |
@@ -322,6 +322,8 @@ A `list` with `column` children is a table with a header. The children of each `
 `selection={Multiple}` on a `list` lets the user select several rows. `onselectionchange` gives their places, and `selected={Bool}` on each `row` shows the app's selection. A double click or Return sends `activate` to a row. See [Selection](/docs/macos/lazy-lists#selection). With `reorder` the user drags rows, and `onreorder` gives the move. See [Drag reorder](/docs/macos/lazy-lists#drag-reorder).
 
 An `outline` shows a tree. Its rows are the rows in sight, in order, each with `depth`, `branch` and `open`. A click on a triangle sends `toggle` to the row, and the app opens or closes it. See [Outline](/docs/macos/lazy-lists#outline).
+
+`tiles` shows its `row` children as tiles in a grid, `tile-width` by `tile-height` points. An `{#each ... lazy}` in it mounts only the tiles in view. The selection and `activate` are those of a `list`. See [Tiles](/docs/macos/lazy-lists#tiles).
 
 ## Binds
 

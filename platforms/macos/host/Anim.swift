@@ -619,8 +619,8 @@ final class AnimPlayer {
             switch p {
             case let .intro(tops, block):
                 for n in tops where alive(n) {
-                    // A table row fades in by the table (`intro`); an outline row has no intro.
-                    if n.parent?.view is ListBox || n.parent?.view is OutlineBox { continue }
+                    // A table row fades in by the table (`intro`); an outline row and a tile have no intro.
+                    if n.parent?.view is ListBox || n.parent?.view is OutlineBox || n.parent?.view is TilesBox { continue }
                     walk(n) { self.introNode($0, own: $0.block == block) }
                 }
             case let .leave(tops, block):
@@ -632,8 +632,9 @@ final class AnimPlayer {
                         if let s = specFor(n, .outro), n.block == block || s.global, let e = rowEffect(s, insert: false) { box.fadeOut(n, e) }
                         continue
                     }
-                    // An outline row has no outro: the outline loads its rows again (MC-S21).
-                    if n.parent?.view is OutlineBox { continue }
+                    // An outline row has no outro: the outline loads its rows again (MC-S21), and so
+                    // do tiles (MC-S22).
+                    if n.parent?.view is OutlineBox || n.parent?.view is TilesBox { continue }
                     walk(n) { if self.leaveNode($0, block, own: $0.block == block) { started = true } }
                 }
                 if !started { due.append(block) }

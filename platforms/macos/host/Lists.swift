@@ -40,9 +40,9 @@ import BoinkEngine
 /// to the row the table names (`selectedRow`) and `selectionchange` to the list with the places
 /// of all selected rows, from 0 (`places(ofRows:)`). A double click or Return sends `activate`
 /// to the rows (`activate(rows:)`). With `reorder` on the list the user drags rows to another
-/// place (MC-S20, Tables.swift). An outline (MC-S21, Outline.swift) takes the same model, and
-/// tiles (S22) are to: the words of `selection`, `selected` and the events, with their own
-/// view's row indices.
+/// place (MC-S20, Tables.swift). An outline (MC-S21, Outline.swift) and tiles (MC-S22,
+/// Tiles.swift) take the same model: the words of `selection`, `selected` and the events, with
+/// their own view's row indices.
 final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate, RowCells {
     static let bulkLimit = 64
     let table = ListTable()
