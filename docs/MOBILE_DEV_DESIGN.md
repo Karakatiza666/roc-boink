@@ -69,6 +69,16 @@ Why push the library and not the APK: the APK holds no app code other than `libb
 
 Target on the emulator for the counter: a code change shows in 3 s (measured parts: 0.3 + 0.05 + 0.1 + 1.1 s). The Pixel adds USB time; the manager measures it (MD6).
 
+### 2.4b The files of `assets/`
+
+| Item | Behaviour |
+|---|---|
+| Where | `files/boink-dev/dev-files/`; `Asset.open!` reads it in place of the APK when it is there (`dev.zig` `Files`). An app without files of `assets/` has no such folder |
+| What goes | `files.list` on the device has the hash of each file, so only new files go, in one tar on the stdin of one `adb shell`. The list is empty until all is written, so a cut write sends all again. 0.2 s for 820 KB on a Pixel 8 Pro [measured] |
+| When | Before each start, and after a save that needs no build |
+| Message | `dev-assets`: `assets <seq>` and the changed paths. The app answers `<seq> 1` in `dev-assets-taken`, or `<seq> 0` when no task waits, and then it starts again |
+| iOS simulator | The same files and messages. The container is a folder of the Mac, so boink copies the files |
+
 ### 2.5 Level 2 and the fail overlay
 
 | Msg | Android action |

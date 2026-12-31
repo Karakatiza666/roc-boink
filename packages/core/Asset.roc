@@ -104,8 +104,9 @@ Asset :: [].{
 		if (a.status == 200) Ok({}) else Err(Asset.error_of(a))
 	}
 
-	## Wait until files of `assets/` change, and give their paths. Only `boink dev` on the web and
-	## on DVUI changes files. On other hosts the call waits until the task ends.
+	## Wait until files of `assets/` change, and give their paths. Only `boink dev` changes
+	## files, on the web, on DVUI, on Android and in the iOS simulator. On other hosts the call waits
+	## until the task ends.
 	changed! : Io(s) => Try(List(Str), Asset.Error)
 	changed! = |io| {
 		a = io.op!(146, 0, "", [])

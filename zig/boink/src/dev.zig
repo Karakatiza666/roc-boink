@@ -32,7 +32,7 @@
 //! `fail` holds the report of `boink check` on the app, then the crash line (`Dev.checkReport`).
 //! Web: boink's own server (devserve.zig) serves `<app dir>/.boink/<app>/web/app.wasm`; a change in
 //! `<app dir>/www/` reloads the page with no build; the page keeps the model (D4d).
-//! Web and DVUI, assets: a change in `<app dir>/assets/` runs no build. A change in the `sources` of
+//! Web, DVUI, Android and iOS, assets: a change in `<app dir>/assets/` runs no build. A change in the `sources` of
 //! a plugin runs the plugins only (`boink emit --app= --assets`), and a build when a module of
 //! theirs changed. The app gets the changed paths (`assets`). When a plugin refuses a source, the app
 //! goes on with the old files, and the next good save needs no build either. A DVUI app that does
@@ -42,7 +42,7 @@
 //! line, the app goes on with the last good one, and the next good save needs no build.
 //! Packs (packlook.zig): when the running game cannot take a changed pack in place (its images,
 //! a skeleton), one line names the pack and the reason, and the pages load again, as after a
-//! build (web), or the app starts again (desktop). Not on a device, which gets no assets.
+//! build (web), or the app starts again (desktop, device).
 //! `devmode`: a dependency `.../devmode/main.roc` with an `on/main.roc` beside it is built from
 //! `on/` in each build of `boink dev` (main.zig, stage.zig `devMode`): packages/devmode, with
 //! which rocco's `Kit` loads changed packs in place, at no cost to a release build.
@@ -408,9 +408,9 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
             const new_code = s.boink != app_stamp.boink or s.other != app_stamp.other;
             const only_boink = s.other == good_other and !new_sources;
             app_stamp = s;
-            // On the web and on DVUI, a change of the files of `assets/` and of the sources of the
+            // On the web, on DVUI and on a device, a change of the files of `assets/` and of the sources of the
             // plugins needs no build, when the plugins' modules stay the same.
-            const no_build = (host == .web or host == .dvui) and !new_code and (new_sources or new_assets) and try dev.swapAssets(new_sources);
+            const no_build = (host == .web or host == .dvui or host.remote()) and !new_code and (new_sources or new_assets) and try dev.swapAssets(new_sources);
             // A change of `assets/` alone builds nothing on a native host either: the app reads
             // its files itself.
             const only_assets = !new_code and !new_sources;
@@ -571,6 +571,8 @@ const Dev = struct {
     assets_failed: bool = false,
     /// The report is of a value with a fault, and the running app is the newest build.
     live_failed: bool = false,
+    /// A device: `<out>/assets/` is of this session (`mirrorAssets`).
+    mirrored: bool = false,
     /// The number of the last `assets` for a DVUI app.
     assets_seq: u32 = 0,
     /// How often roc crashed in a build of this session and ran again (main.zig `spawnAgain`).
@@ -600,7 +602,8 @@ const Dev = struct {
     packs: Packs = .none,
     packs_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
 
-    const Packs = union(enum) { none, unreadable, look: packlook.Look };
+    const Packs = union(enum) { none, unreadable, other_format, look: packlook.Look };
+    const other_format = std.fmt.comptimePrint("packs.index is not of format {d}, which this boink reads (use the boink that belongs to the packages of the game)", .{packlook.format});
 
     /// Read the pack index of the app or of its plugins again. Returns why the game cannot take
     /// it in place of the last one, in `a`.
@@ -617,6 +620,7 @@ const Dev = struct {
             const index = Io.Dir.cwd().readFileAlloc(d.io, try std.fs.path.join(a, &.{ dir, "packs.index" }), a, .limited(16 << 20)) catch continue;
             next = if (packlook.look(keep, d.io, index, dirs)) |l| .{ .look = l } else |e| switch (e) {
                 error.BadIndex => .unreadable,
+                error.OtherFormat => .other_format,
                 error.OutOfMemory => return e,
             };
             break;
@@ -624,9 +628,11 @@ const Dev = struct {
         const why: ?[]const u8 = switch (d.packs) {
             .none => null,
             .unreadable => "boink could not read the packs before this change",
+            .other_format => other_format,
             .look => |*old| switch (next) {
                 .none => null,
                 .unreadable => "boink cannot read packs.index or a file of its packs",
+                .other_format => other_format,
                 .look => |*new| try packlook.reason(a, old, new),
             },
         };
@@ -669,7 +675,8 @@ const Dev = struct {
             d.assets_failed = false;
             if (!d.live_failed) try d.post(.mended);
         }
-        if (sources and d.assets_seq != last and d.desk.child != null and !d.assetsTaken()) {
+        const refused = if (d.rem) |r| r.took == .no else sources and d.assets_seq != last and d.desk.child != null and !d.assetsTaken();
+        if (refused) {
             try say(io, "boink dev: no task of the app takes changed assets; the app starts again\n", .{});
             try d.post(.{ .reload = .{ .build = d.good, .nokeep = d.nokeep() } });
         }
@@ -685,8 +692,9 @@ const Dev = struct {
         try assetStamps(a, d.io, d.app_dir, d.stage, &next);
         const changed = try changedPaths(a, &d.assets, &next);
         const why = if (changed.len > 0) try d.lookPacks(a) else null;
-        if (d.host == .dvui and changed.len > 0) try d.copyAssets(changed);
-        if (why != null and d.good > 0 and d.rem == null) {
+        if ((d.host == .dvui or d.rem != null) and changed.len > 0) try d.copyAssets(changed);
+        if (d.rem) |r| r.took = .unknown;
+        if (why != null and d.good > 0) {
             try say(d.io, "boink dev: {s}; the {s} again\n", .{ why.?, if (d.host == .web) "page loads" else "app starts" });
             try d.post(.{ .reload = .{ .build = d.good, .nokeep = d.nokeep() } });
         } else if (d.good > 0 and changed.len > 0) try d.post(.{ .assets = changed });
@@ -695,7 +703,17 @@ const Dev = struct {
         d.assets = next;
     }
 
-    /// DVUI: the changed files at `paths` go beside the program, where `boink build` puts them.
+    /// A device: the files of `assets/` for the program of this build, in `<out>/assets/`.
+    fn mirrorAssets(d: *Dev, a: std.mem.Allocator) !void {
+        if (!d.mirrored) try Io.Dir.cwd().deleteTree(d.io, try std.fs.path.join(a, &.{ d.out, sitem.assets_dir }));
+        d.mirrored = true;
+        var next: std.StringHashMapUnmanaged(u64) = .empty;
+        try assetStamps(a, d.io, d.app_dir, d.stage, &next);
+        try d.copyAssets(try changedPaths(a, &d.assets, &next));
+    }
+
+    /// The changed files at `paths` go to `<out>/assets/`: on DVUI beside the program, where `boink
+    /// build` puts them, and for a device to the folder that `Remote` sends.
     fn copyAssets(d: *Dev, paths: []const []const u8) !void {
         var arena_state: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
         defer arena_state.deinit();
@@ -957,6 +975,7 @@ const Dev = struct {
         const keyed = if (Io.Dir.cwd().statFile(io, try std.fmt.allocPrint(a, "{s}.key", .{d.next}), .{})) |_| true else |_| false;
         const good = !keyed or res.term == .exited and (res.term.exited == 0 or res.term.exited == 2);
         if (made and errorsIn(report) == 0 and good) {
+            if (d.rem != null) try d.mirrorAssets(a);
             // BOINK_DEV_LINK: the program from the build's output, in its place (a device: in
             // the place of the program it gets).
             if (d.link) |script| {
@@ -1165,8 +1184,9 @@ const Dev = struct {
                     const head = try std.fmt.bufPrint(&head_buf, "specs {d} {d}\n", .{ x.build, x.seq });
                     try d.rem.?.put("dev-specs", &.{ head, x.data });
                 },
-                // A device gets no assets.
-                .pages, .assets, .mended => {},
+                .assets => try d.rem.?.change(),
+                .mended => try d.clearError(),
+                .pages => {},
             },
         }
     }

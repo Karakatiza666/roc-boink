@@ -3945,9 +3945,10 @@ In `boink dev`, a change in a source directory runs only the plugins, and a buil
 
 | Host | A changed asset | A source that the plugin refuses |
 |---|---|---|
-| Web, DVUI | The running app gets the new files (`Asset.changed!`). A DVUI app with no task that waits for them starts again | The app shows the report and goes on with the old files. The next good save needs no build |
+| Web, DVUI, Android, iOS simulator | The running app gets the new files (`Asset.changed!`). A native app with no task that waits for them starts again | The app shows the report and goes on with the old files. The next good save needs no build |
 | Blitz, macOS | A build, and the app starts again | The build fails, and the app goes on |
-| Android, iOS simulator | A build, and the app starts again. `boink dev` puts no files of `assets/` on a device, so look at them on the web, in DVUI or in an APK | The build fails, and the app goes on |
+
+On a phone and in the simulator, `boink dev` sends the files of `assets/` before the first start, and after that only the files that changed, also in the next session. The report on the screen names a file of the asset packs that is not there, and the terminal names each other missing file. An APK gets the files with `ASSETS` of `apk.sh`, and an iOS app with `--assets` of `ios.sh link`.
 
 How to write such a plugin: [docs/RECIPES.md](RECIPES.md#a-plugin-for-assets).
 

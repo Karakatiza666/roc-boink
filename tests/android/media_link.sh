@@ -73,7 +73,10 @@ refused game "$work/sounds" missing opus 'has Opus sounds'
 cp "$opus" "$work/lib/libboink_opus.a"
 link saves "$work/sounds" saves-sounds
 link mixer "$work/packs" mixer
-link game "" plain
+link game "" plain 2> "$work/log"
+grep -q 'the APK has none: set ASSETS' "$work/log" || fail "no note about an app that opens assets and has none"
+(export BOINK_DEV=1; link game "" plain 2> "$work/log")
+[ ! -s "$work/log" ] || fail "a note in boink dev: $(cat "$work/log")"
 link game "$work/packs" packs
 link game "$work/sounds" sounds
 same saves saves-sounds "libraries that an app does not need change it"

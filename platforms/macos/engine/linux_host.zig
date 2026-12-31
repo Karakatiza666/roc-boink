@@ -2912,6 +2912,7 @@ fn step(s: *Sink, w: []const []const u8) Bad!void {
         if (w.len != 1 or STARTED) return error.BadStep;
         const p: host_parts.Parts = .{
             .flags = host_parts.flag_pads,
+            .media_api = mediaTable(),
             .assets = envText("ROC_ASSETS").ptr,
             .assets_len = envText("ROC_ASSETS").len,
             .saves = envText("BOINK_SAVES_DIR").ptr,
@@ -3292,6 +3293,17 @@ fn devLoop(s: *Sink, ms: i64) void {
             },
             else => {},
         }
+        // The answers of the tasks, as the host's wake gives them.
+        boink_engine_work_done();
+        var count: usize = 0;
+        _ = boink_engine_ops(&count);
+        if (count > 0) {
+            s.sync();
+            put("dev work\n");
+            s.resetCounts();
+            s.dump();
+            flushOut();
+        }
         const ts: std.c.timespec = .{ .sec = 0, .nsec = 25 * std.time.ns_per_ms };
         _ = std.c.nanosleep(&ts, null);
     }
@@ -3501,6 +3513,12 @@ fn partAudioOpen() callconv(.c) void {
 }
 fn partRumble(pad: u32, device: u64, low: f32, high: f32, ms: u32) callconv(.c) void {
     print("host: rumble pad {d} device {d} {d} {d} {d} ms\n", .{ pad, device, low, high, ms });
+}
+/// `$BOINK_MEDIA_LIB`: the Android sink has no libboink_media, and the app does not load it as on macOS.
+fn mediaTable() @FieldType(host_parts.Parts, "media_api") {
+    const path = std.c.getenv("BOINK_MEDIA_LIB") orelse return null;
+    const lib = std.c.dlopen(path, .{ .NOW = true }) orelse return null;
+    return @ptrCast(@alignCast(std.c.dlsym(lib, "boink_media_api") orelse return null));
 }
 fn partSocket(id: u32, what: u32, value: u64, ptr: ?[*]const u8, len: usize) callconv(.c) void {
     const names = [_][]const u8{ "", "open", "text", "binary", "close", "drop" };

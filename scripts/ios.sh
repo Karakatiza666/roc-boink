@@ -304,6 +304,8 @@ link() {
 		[ -z "$png" ] || { [ -f "$png" ] && [ "$(head -c 4 "$png" | tail -c 3)" = PNG ]; } || { echo "ios link: $png: not a PNG file" >&2; exit 2; }
 	done
 	[ -z "$files" ] || [ -d "$files" ] || { echo "ios link: --assets $files: no such folder" >&2; exit 2; }
+	# `boink dev` sends the files to the simulator itself, from this folder.
+	local sounds=${files:-${BOINK_DEV_ASSETS:-}}
 	case $orientation in landscape | portrait | all) ;; *) echo "ios link: --orientation $orientation: landscape, portrait or all" >&2; exit 2 ;; esac
 	slice "$which"
 	name=${name:-$(basename "$out" .app)}
@@ -322,7 +324,7 @@ link() {
 	if grep -aqF "$MEDIA_MARKS" "$app_a"; then
 		# Each library before the one that needs it, which has a weak null with the name of its table.
 		if grep -aqF "$AUDIO_MARK" "$app_a"; then
-			if [ -n "$files" ] && has_opus "$files"; then
+			if [ -n "$sounds" ] && has_opus "$sounds"; then
 				library IOS_OPUS_LIB "$libs/libboink_opus.a" "zig build ios-engine"
 				opus=1 extra+=(-Xlinker -u -Xlinker _boink_opus_api "$LIBRARY")
 			fi
@@ -330,6 +332,7 @@ link() {
 			defines+=(-DBOINK_AUDIO) extra+=(-Xlinker -u -Xlinker _boink_audio_api "$LIBRARY" -framework AVFAudio) audio=1
 		fi
 		if grep -aqF "$PACKS_MARK" "$app_a"; then
+			[ -n "$sounds" ] || echo "ios link: note: $app_a opens files of assets/, and $out has none: give --assets (after boink build of an app with plugins it is .boink/NAME/assets)" >&2
 			library IOS_PACKS_LIB "$libs/libboink_packs.a" "zig build ios-engine"
 			packs=1 extra+=(-Xlinker -u -Xlinker _boink_packs_api "$LIBRARY")
 		fi

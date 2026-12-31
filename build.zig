@@ -52,6 +52,7 @@
 //!   zig build android-linux-test  the Android template apps on the recording sink (tests/android/), parity with tests/macos/
 //!   zig build dev-android         `boink dev` on an Android app with a fake adb (scripts/dev-android.sh)
 //!   zig build dev-ios             `boink dev` on an iOS app with a fake simctl (scripts/dev-ios.sh linux)
+//!   zig build dev-android-assets  `boink dev` on a phone app with files of assets/ (scripts/dev-mobile-assets.sh; also dev-ios-assets)
 //!   zig build mobile-parity  boink_mobile.h, the wire v1 vectors and the op corpus of tests/mobile/parity (P1)
 //!   zig build -Dgpu gpu-zig-test  the GPU kinds of the native hosts (hostlib/gpu): unit tests, a compute round trip and the DVUI present thread on a Vulkan ICD, compiled for the GPU targets
 //!   zig build -Dgpu gpu-present-x11  the DVUI present thread on an X11 window of an Xvfb (a real swapchain)
@@ -1244,6 +1245,8 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
     dev_ios.stdio = .inherit;
     if (boink_step) |s| dev_ios.step.dependOn(s);
     b.step("dev-ios", "boink dev on an iOS app with a fake simctl: a build, a markup swap, a rebuild with the model kept, a compile error on the app, a failed launch, the quit file (scripts/dev-ios.sh)").dependOn(&dev_ios.step);
+    const ios_assets = addDevAssets(b, "ios", roc, host.getEmittedBin(), boink_path, boink_step);
+    if (ios_assets) |s| b.step("dev-ios-assets", "boink dev on an iOS app with files of a plugin and a fake device: the files at the start, a changed, a refused and a missing one, a new session (scripts/dev-mobile-assets.sh)").dependOn(s);
 
     // The spec runner of the Linux test host (step M3, docs/BOINK_SPECS.md 6.13): every spec of
     // examples/macos/*/specs, on the canonical step lines, compared with its verdict golden.
@@ -2289,6 +2292,8 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
     dev.stdio = .inherit;
     if (boink_step) |s| dev.step.dependOn(s);
     b.step("dev-android", "boink dev on an Android app with a fake adb: a build, a markup swap, a rebuild with the model kept, a compile error on the app, the quit file (scripts/dev-android.sh)").dependOn(&dev.step);
+    const android_assets = addDevAssets(b, "android", roc, host.getEmittedBin(), boink_path, boink_step);
+    if (android_assets) |s| b.step("dev-android-assets", "boink dev on an Android app with files of a plugin and a fake device: the files at the start, a changed, a refused and a missing one, a new session (scripts/dev-mobile-assets.sh)").dependOn(s);
     addMobileParity(b, roc, dir, host);
 }
 
@@ -2937,6 +2942,23 @@ fn packsLib(b: *std.Build, target: std.Build.ResolvedTarget, linkage: std.builti
 /// The libraries of hostlib/media and hostlib/opus for one target. A null is not fetched yet.
 fn hostMediaLibs(b: *std.Build, target: std.Build.ResolvedTarget, linkage: std.builtin.LinkMode, sysroot: ?[]const u8) [4]?*std.Build.Step.Compile {
     return .{ mediaLib(b, target, linkage, sysroot), packsLib(b, target, linkage, sysroot), audioLib(b, target, linkage, sysroot), opusLib(b, target, linkage, sysroot) };
+}
+
+/// `boink dev` of a phone app with files of `assets/`. `host`: the Linux sink of the platform. Null until
+/// miniaudio is fetched.
+fn addDevAssets(b: *std.Build, mode: []const u8, roc: []const u8, host: std.Build.LazyPath, boink: []const u8, built: ?*std.Build.Step) ?*std.Build.Step {
+    const media = mediaBesideParts(b, b.resolveTargetQuery(.{ .cpu_arch = .x86_64, .os_tag = .linux, .abi = .gnu })) orelse return null;
+    const run = b.addSystemCommand(&.{ "sh", "-c", "BOINK_MEDIA_LIB=$1; export BOINK_MEDIA_LIB; exec scripts/dev-mobile-assets.sh \"$2\" \"$3\" \"$4\"", "sh" });
+    run.addFileArg(media);
+    run.addArgs(&.{ mode, roc });
+    run.addFileArg(host);
+    run.setEnvironmentVariable("ZIG", b.graph.zig_exe);
+    run.setEnvironmentVariable("BOINK", boink);
+    run.has_side_effects = true;
+    run.stdio = .inherit;
+    if (built) |s| run.step.dependOn(s);
+    run.step.dependOn(&b.top_level_steps.get("plugin-host").?.step);
+    return &run.step;
 }
 
 /// `libboink_media` in a folder with `libboink_packs` and `libboink_audio`, for the tests of a host.

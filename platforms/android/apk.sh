@@ -237,6 +237,8 @@ gpu_lib() { # ABI APP_A JNI_DIR
 	if opens_assets "$2"; then
 		for m in "$HERE/media/PACKS-LICENSES.md" "$HERE/../../hostlib/media/PACKS-LICENSES.md"; do [ -f "$m" ] && break; done || true
 		cp "$m" "$3/../boink-packs.md" || die "$2 calls Asset.open!: no licenses of libboink_packs"
+		# `boink dev` sends the files to the device itself.
+		[ -n "${ASSETS:-}" ] || [ -n "${BOINK_DEV:-}" ] || echo "apk.sh: note: $2 opens files of assets/, and the APK has none: set ASSETS (after boink build of an app with plugins it is .boink/NAME/assets)" >&2
 	fi
 	if opens_audio "$2"; then
 		for m in "$HERE/media/AUDIO-LICENSES.md" "$HERE/../../hostlib/media/AUDIO-LICENSES.md"; do [ -f "$m" ] && break; done || true
