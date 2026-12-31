@@ -22,6 +22,7 @@ Games of [rocconstein](https://github.com/Karakatiza666/rocconstein) on Boink.
 - `rocco`: `objects` of `Kit.Spec` makes the GPU objects of the game's own draws in the load of `Kit`, such as marks, a small map or particles, so a game needs no load task for them. `passes` gets the cues of the frame.
 - `rocco`: `Kit.made_land` is the ground of a map of a fixed size from a function for the height and one for the material, with no worker service, cells or `Zone` in the game. `Kit.painted_ground` draws a ground with the colours of a paint function, such as that of `areas`, and `Show.repaint_ground` writes a part of the paint again.
 - `rocco`: in `boink dev`, `fault` names a model that is drawn as a box because the game does not load its pack. `Kit.unasked` tells a test.
+- `rocco`: the load of `Kit` no longer keeps what `start` of the spec captures, so a world can use a list of its setup and `boink dev` tells no broken promise
 - `Encoder.with_capacity` makes a command list with room. `Kit` gives the records of a frame 16 KB, so the first frame with many steps allocates nothing.
 - `core.Controls.pointer_over` says whether the pointer of a mouse is over the window. On the web, the secondary button on the canvas of a game opens no menu of the browser.
 - Level files: the package `rocl` reads a `.rocl` file, with an edit that reads only the items that it changes, and makes its Roc module. The plugin `plugins/rocl` does this in a build.

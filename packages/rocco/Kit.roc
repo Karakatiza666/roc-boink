@@ -777,9 +777,10 @@ Kit(w, a, ev, c) := {
 	}
 }
 
-# The spec without the lists of its `game`, which a kit has in `rules`.
+# The spec without the lists of its `game`, which a kit has in `rules`, and without `start`: the
+# world can share a list with what `start` captures.
 without_lists : Kit.Spec(w, a, ev, c) -> Kit.Spec(w, a, ev, c)
-without_lists = |spec| { ..spec, game: { ..spec.game, stores: [], phases: [], huds: [] } }
+without_lists = |spec| { ..spec, start: |_| crash "the world is there before the load", game: { ..spec.game, stores: [], phases: [], huds: [] } }
 
 task_key : Str
 task_key = "rocco.Kit"
