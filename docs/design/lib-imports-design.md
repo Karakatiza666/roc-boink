@@ -187,7 +187,7 @@ src/lib/functions/Fmt.roc  ->  src/.boink/app/lib/functions/Fmt.roc
 
 1. **Files.** `stageAt` starts with today's files (beside `app.roc`, routes, plugin output) and follows path imports, and plain imports inside subdirectories, until there are no new files. It does not copy all subdirectories: they can hold other apps, `www/`, `dist/` or `node_modules/`.
 2. **`import "file"`.** Each copied file needs its own prefix. For `lib/misc/Badge.boink` it is `../../../../lib/misc/`. That path works by hand [measured]. Today `filePrefix` gets only the base name.
-3. **Cleanup.** The step that removes old files reads only the top of the copy. It must also remove `.roc` and `.roc.map` files that an earlier run wrote in subdirectories, from a list that boink records. The list is `imports.list` in the copy. It has a `file` line for each file below the root, a `missing` line for each module that has no file, and, after a failed build, an `old` line for each module that an earlier build wrote. A copy with none of these has no list.
+3. **Cleanup.** The step that removes old files reads only the top of the copy. It must also remove `.roc` and `.roc.map` files that an earlier run wrote in subdirectories, from a list that boink records. The list is `imports.list` in the copy. It has a `file` line for each file below the root, a `missing` line for each module that has no file, and, after a failed build, an `old` line for each module that an earlier build wrote. A module whose name changed only in case also stays as `old`, because on macOS and Windows its file is the new one. A copy with none of these has no list.
 4. **Names of boink's own directories.** The copy has `pkg/`, `plugins/`, `hosts/` and one per dev host. An author's `pkg/site/` could meet the copy of the local package `site`. That directory becomes `_pkg/`, which no Roc path can name. The others hold no `.roc` file of the same path [inferred, to check in L1].
 5. **Which apps are staged.** The test "does the app have templates" must also see an app whose only templates are imported by path.
 
@@ -199,6 +199,7 @@ Today a component is its tag name, everywhere: `Components.read(ctx, "Badge")`. 
 - `Components` gets `resolve(from_key, tag) -> key`, and `read` takes a key. Each analysis that follows components (slots, ids for focus, effects, cycles, loads, static export, labels) passes the key of the file that it is in.
 - Messages show the tag, and the path when it is not beside the template.
 - In the code, `Components.at(key, text)` gives the components for the tags of one file, and `find(tag)` gives the key, the text and the `Components` for the tags inside it. `textOf(key)` replaces `read(tag)`.
+- Names that boink writes for a component have the key too: the parts of a static export (`lib/ui/Badge.0`) and the ids of slot content. With the last part only, two `Badge` would share them.
 - `lowerComponent` adds `import Tag` only when the script does not bind `Tag`. Today boink writes both lines, and roc gives `duplicate definition` [measured].
 
 The generated code already works with an alias: `MiscBadge.view(...)` and `MiscBadge.Prop_label` check and build [measured, by hand].
@@ -209,7 +210,7 @@ The mark in the wasm is `boink:js/Chart.js` today, and `boink site` looks for th
 
 ### 5.4 Errors
 
-`translate` maps a report by its path in the copy, so nested files map with today's code once `Stage.boink` has nested keys [source]. Some reports of roc have no line, so boink checks these before it runs roc and reports them at the import line. It checks the files that `app.roc`, the templates and the plugins' output reach. For a missing `import Foo` beside `app.roc`, roc's report stays, unless a `Foo` in another directory gives a hint.
+`translate` maps a report by its path in the copy, so nested files map with today's code once `Stage.boink` has nested keys [source]. Some reports of roc have no line, so boink checks these before it runs roc and reports them at the import line. It checks the files that `app.roc`, the templates and the plugins' output reach. In a template it reads only the Roc scripts: a comment or a `<script type="module">` has no imports. For a missing `import Foo` beside `app.roc`, roc's report stays, unless a `Foo` in another directory gives a hint.
 
 | Title | When |
 |---|---|
@@ -238,8 +239,8 @@ roc writes a missing name with the path: `../misc/Pad.pud does not exist.` [meas
 | `dev`: watching | The build records in `.boink/<app>/watch-files` the imported files below the root, the files of their `import "file"` lines, the paths that were not found, and each file of a local package that it followed. `watchOf` watches them. A missing file that appears starts a build. After a failed build the lines of the last good one stay |
 | `dev`: reload | An edit in `lib/` is a new build that keeps the state (level 3), as for any component today. Markup without a build (level 2) stays for the root template only. An imported template below the root counts as a template for level 2 [measured on web, `tests/e2e/dev_lib.mjs`] |
 | `dev`: root template | `ops = Home.ops` in `app.roc` finds `Home` through the imports of `app.roc` |
-| `dev`: level 2 | On when a template is beside `app.roc` or an import reaches one. An app that gets its first template in a session has level 2 from the next good build |
-| `emit`, `explain` | Take `lib/misc/Badge.boink` and find the root upward. `emit --out` writes base names today, so two `Badge.boink` would overwrite each other: files in subdirectories keep their path |
+| `dev`: level 2 | On when a template is beside `app.roc` or an import reaches one. An app that gets its first template in a session has level 2 from the next good build. On the web the app file can have any name; on another platform it is `app.roc`, from which `emit` takes the elements |
+| `emit`, `explain` | Take `lib/misc/Badge.boink` and find the root upward as the language server does (5.7), or take it from `--app=`. `emit --out` writes base names today, so two `Badge.boink` would overwrite each other: files in subdirectories keep their path |
 | `migrate` | Follows imports by path from the nearest `app.roc` or `main.roc` among the files that it reads. Else an alias that only such a file names becomes private, and the build fails after the migration |
 | `site`, static export | Component files by path (5.3). `static.zig` finds files by module name and must use the key |
 
@@ -251,8 +252,8 @@ A local package with templates is staged by the same function, so `/` in it is t
 
 | Feature | Change |
 |---|---|
-| Root | The nearest directory upward with `app.roc` or a package `main.roc`, up to `.git`. `schema.zig forFile` does this already for the element set |
-| Diagnostics | The errors of 5.4. A save in `lib/` checks the app at the root; today it looks for an app in the file's own directory |
+| Root | The nearest directory upward with an app file of any name or a package `main.roc`, up to `.git`, that has the first name of each `/` import of the file. With `lib/main.roc` in an app, `import /lib/functions/Fmt` says that the root is the directory of the app. When no directory has them all, it is the nearest one that has the most. `schema.zig forFile` finds the element set from `app.roc` only |
+| Diagnostics | The errors of 5.4. With a `Build.roc`, a module at the root that has no file is no error before a save: a plugin can make it, and the server does not know its names. A save in `lib/` checks the app at the root; today it looks for an app in the file's own directory |
 | Go to definition | From the path in an import line, and from a tag, through the key |
 | Completion | After `import /`: directories and modules. After `<`: imported names and files of the same directory. A later step can offer other components and add the import |
 | Open buffers | An open file counts for every file that imports it, not only for files beside it |
