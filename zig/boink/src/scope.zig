@@ -33,6 +33,7 @@ const parse = @import("parse.zig");
 const gen = @import("gen.zig");
 const schemam = @import("schema.zig");
 const lex = @import("lex.zig");
+const importsm = @import("imports.zig");
 const Allocator = std.mem.Allocator;
 
 pub const Kind = enum { item, index, selected, constant, key, param, value, payload, pattern };
@@ -260,25 +261,28 @@ pub fn componentsUsed(a: Allocator, src: []const u8, nodes: []const parse.Node) 
     return out.items;
 }
 
-/// One use of a cycle of components (D9): the module `from` uses `<to>` at `at` of its text `src`.
-pub const CycleUse = struct { from: []const u8, to: []const u8, src: []const u8, at: u32 };
+/// One use of a cycle of components (D9): the module `from` (its key) uses `<tag>` at `at` of its text `src`.
+pub const CycleUse = struct { from: []const u8, tag: []const u8, src: []const u8, at: u32 };
 
-/// The shortest cycle of component uses through the module `module`, its own use first, or null.
-/// A use of a component in its own file is no edge: that is a recursive part (D9).
-pub fn useCycle(a: Allocator, sc: *const schemam.Schema, module: []const u8, src: []const u8, nodes: []const parse.Node, comps: Components) Allocator.Error!?[]const CycleUse {
+/// The shortest cycle of component uses through the template that `comps` is of, its own use first,
+/// or null. A use of a component in its own file is no edge: that is a recursive part (D9).
+pub fn useCycle(a: Allocator, sc: *const schemam.Schema, src: []const u8, nodes: []const parse.Node, comps: Components) Allocator.Error!?[]const CycleUse {
     const diagm = @import("diag.zig");
-    // Breadth first from `module`: each use found, and the one that led to its component.
-    const Found = struct { use: CycleUse, up: ?usize };
+    const module = comps.from;
+    // Breadth first from `module`: each use found, the components of its file, and the use that led there.
+    const Found = struct { use: CycleUse, comps: Components, up: ?usize };
     var found: std.ArrayList(Found) = .empty;
-    for (try componentsUsed(a, src, nodes)) |u| if (!std.mem.eql(u8, u.name, module))
-        try found.append(a, .{ .use = .{ .from = module, .to = u.name, .src = src, .at = u.at }, .up = null });
+    for (try componentsUsed(a, src, nodes)) |u| {
+        const key = try comps.keyOf(a, u.name) orelse continue;
+        if (!std.mem.eql(u8, key, module)) try found.append(a, .{ .use = .{ .from = module, .tag = u.name, .src = src, .at = u.at }, .comps = comps, .up = null });
+    }
     var read: std.StringHashMapUnmanaged(void) = .empty;
     var i: usize = 0;
     while (i < found.items.len) : (i += 1) {
-        const name = found.items[i].use.to;
-        if ((try read.getOrPut(a, name)).found_existing) continue;
         // A template boink cannot read or parse ends the path: it has its own messages.
-        const text = comps.read(comps.ctx, name) orelse continue;
+        const c = try found.items[i].comps.find(a, found.items[i].use.tag) orelse continue;
+        if ((try read.getOrPut(a, c.key)).found_existing) continue;
+        const text = c.src;
         var d: diagm.Diag = .{ .gpa = a, .file = "", .src = text };
         var ps: parse.Parser = .{ .src = text, .gpa = a, .diag = &d, .schema = sc };
         const file = ps.parseFile() catch |e| switch (e) {
@@ -286,9 +290,10 @@ pub fn useCycle(a: Allocator, sc: *const schemam.Schema, module: []const u8, src
             error.Reported => continue,
         };
         for (try componentsUsed(a, text, file.nodes)) |u| {
-            const use: CycleUse = .{ .from = name, .to = u.name, .src = text, .at = u.at };
-            if (!std.mem.eql(u8, u.name, module)) {
-                try found.append(a, .{ .use = use, .up = i });
+            const use: CycleUse = .{ .from = c.key, .tag = u.name, .src = text, .at = u.at };
+            const key = try c.inside.keyOf(a, u.name) orelse continue;
+            if (!std.mem.eql(u8, key, module)) {
+                try found.append(a, .{ .use = use, .comps = c.inside, .up = i });
                 continue;
             }
             var out: std.ArrayList(CycleUse) = .empty;
@@ -306,9 +311,22 @@ pub fn useCycle(a: Allocator, sc: *const schemam.Schema, module: []const u8, src
 /// props (`Binds`, CB1), each none when it declares no such record.
 pub const Decl = struct { props: []const parse.Field, binds: []const parse.Field };
 
-/// A component a template may use: its name (`Counter` for `Counter.boink`) and its
-/// declaration (`componentDecl` of its text).
-pub const Component = struct { name: []const u8, props: []const parse.Field, binds: []const parse.Field = &.{} };
+/// A component a template may use: its tag, its file as messages name it (`Components.fileOf`) and
+/// its declaration (`componentDecl` of its text).
+pub const Component = struct { name: []const u8, file: []const u8, props: []const parse.Field, binds: []const parse.Field = &.{} };
+
+/// The components that the uses in `nodes` name, each once, for `checkUses`: those whose text
+/// `comps` has and declares its props.
+pub fn componentsOf(a: Allocator, src: []const u8, nodes: []const parse.Node, comps: Components) Allocator.Error![]const Component {
+    var out: std.ArrayList(Component) = .empty;
+    next: for (try componentsUsed(a, src, nodes)) |u| {
+        for (out.items) |c| if (std.mem.eql(u8, c.name, u.name)) continue :next;
+        const c = try comps.find(a, u.name) orelse continue;
+        const decl = (if (c.route) |r| try routeDecl(a, c.src, r) else try componentDecl(a, c.src)) orelse continue;
+        try out.append(a, .{ .name = u.name, .file = try comps.fileOf(a, c.key), .props = decl.props, .binds = decl.binds });
+    }
+    return out.items;
+}
 
 /// A finding of `checkUses` about one component use.
 pub const UseDiag = struct {
@@ -353,11 +371,11 @@ pub fn checkUses(a: Allocator, sc: *const schemam.Schema, src: []const u8, nodes
                 try out.append(a, withMessage(d, if (hasField(c.props, name))
                     try std.fmt.allocPrint(a, "`{s}` is a value prop of `{s}`: write `{s}={{expr}}`.", .{ name, c.name, name })
                 else
-                    try std.fmt.allocPrint(a, "`{s}` is not a bindable prop of `{s}` ({s}.boink): {s}.", .{ name, c.name, c.name, bindable })));
+                    try std.fmt.allocPrint(a, "`{s}` is not a bindable prop of `{s}` ({s}): {s}.", .{ name, c.name, c.file, bindable })));
             } else if (hasField(c.binds, name)) {
                 try out.append(a, withMessage(d, try std.fmt.allocPrint(a, "`{s}` is a bindable prop of `{s}`: give it a path with `bind:{s}={{path}}`.", .{ name, c.name, name })));
             } else if (!hasField(c.props, name)) {
-                var w = withMessage(d, try std.fmt.allocPrint(a, "`{s}` is not a prop of `{s}` ({s}.boink): {s}.", .{ name, c.name, c.name, declared }));
+                var w = withMessage(d, try std.fmt.allocPrint(a, "`{s}` is not a prop of `{s}` ({s}): {s}.", .{ name, c.name, c.file, declared }));
                 w.severity = .warning;
                 try out.append(a, w);
             }
@@ -374,9 +392,9 @@ pub fn checkUses(a: Allocator, sc: *const schemam.Schema, src: []const u8, nodes
                 .end = el.tag.end,
                 .prop = p.name,
                 .message = if (bind)
-                    try std.fmt.allocPrint(a, "`{s}` takes the bindable prop `{s} : {s}` ({s}.boink): bind it with `bind:{s}={{path}}`.", .{ c.name, p.name, p.ty, c.name, p.name })
+                    try std.fmt.allocPrint(a, "`{s}` takes the bindable prop `{s} : {s}` ({s}): bind it with `bind:{s}={{path}}`.", .{ c.name, p.name, p.ty, c.file, p.name })
                 else
-                    try std.fmt.allocPrint(a, "`{s}` takes the prop `{s} : {s}` ({s}.boink), and this use does not give it.", .{ c.name, p.name, p.ty, c.name }),
+                    try std.fmt.allocPrint(a, "`{s}` takes the prop `{s} : {s}` ({s}), and this use does not give it.", .{ c.name, p.name, p.ty, c.file }),
             });
         };
     }
@@ -403,26 +421,60 @@ fn nameList(a: Allocator, fields: []const parse.Field) Allocator.Error![]const u
 
 // ---- focus targets: `ctx.focus!("#id")` (KT4, docs/TEMPLATES_DESIGN.md 7) ----
 
-/// How `checkFocus` gets the text of a sibling component template: `read(ctx, "Counter")`
-/// is the text of `Counter.boink` beside the template, or null.
+/// The component templates that the tags of one template name. A module is its key (imports.zig),
+/// not its tag: `<Badge>` in two files can be two templates.
 pub const Components = struct {
     ctx: *anyopaque,
-    read: *const fn (ctx: *anyopaque, name: []const u8) ?[]const u8,
-    /// RT2: the role and names of the sibling `name` when it is a route file (a page or a
+    /// The text of the template with this key, or null.
+    textOf: *const fn (ctx: *anyopaque, key: []const u8) ?[]const u8,
+    /// RT2: the role and names of the module `key` when it is a route file (a page or a
     /// layout, from the route scan, RT3), else null. A route file is a component whose
     /// `<script>` is not marked `component`.
-    route: ?*const fn (ctx: *anyopaque, name: []const u8) ?gen.Route = null,
+    route: ?*const fn (ctx: *anyopaque, key: []const u8) ?gen.Route = null,
+    /// The template whose tags these are (`at`): its key, and the names that its imports give.
+    from: []const u8 = "",
+    binds: []const importsm.Binding = &.{},
 
-    pub fn routeOf(cs: Components, name: []const u8) ?gen.Route {
-        const f = cs.route orelse return null;
-        return f(cs.ctx, name);
+    /// A component that a tag names.
+    pub const Found = struct {
+        key: []const u8,
+        src: []const u8,
+        route: ?gen.Route,
+        /// For the tags of `src`.
+        inside: Components,
+    };
+
+    /// The components for the tags of the template `key` with the text `src`.
+    pub fn at(cs: Components, a: Allocator, key: []const u8, src: []const u8) Allocator.Error!Components {
+        var x = cs;
+        x.from = key;
+        x.binds = try importsm.bindingsOf(a, key, try importsm.scanTemplate(a, src));
+        return x;
     }
 
-    /// The slot table of the component `name` (`componentSlotsWith` of its text), null
+    /// The key of the module that `tag` names, null for one of a package.
+    pub fn keyOf(cs: Components, a: Allocator, tag: []const u8) Allocator.Error!?[]const u8 {
+        return importsm.resolve(a, cs.from, cs.binds, tag);
+    }
+
+    /// The template that `tag` names, null when boink has no text of it.
+    pub fn find(cs: Components, a: Allocator, tag: []const u8) Allocator.Error!?Found {
+        const key = try cs.keyOf(a, tag) orelse return null;
+        const src = cs.textOf(cs.ctx, key) orelse return null;
+        return .{ .key = key, .src = src, .route = if (cs.route) |f| f(cs.ctx, key) else null, .inside = try cs.at(a, key, src) };
+    }
+
+    /// The file of the template `key` for a message: its name when it is beside this one, else its path.
+    pub fn fileOf(cs: Components, a: Allocator, key: []const u8) Allocator.Error![]const u8 {
+        const beside = std.mem.eql(u8, importsm.dirOf(key), importsm.dirOf(cs.from));
+        return std.mem.concat(a, u8, &.{ if (beside) importsm.lastPart(key) else key, ".boink" });
+    }
+
+    /// The slot table of the component `tag` (`componentSlotsWith` of its text), null
     /// without its text or when it is not a component.
-    pub fn slotsOf(cs: Components, a: Allocator, name: []const u8) Allocator.Error!?[]const Slot {
-        const text = cs.read(cs.ctx, name) orelse return null;
-        return componentSlotsIn(a, text, cs, 0, cs.routeOf(name) != null);
+    pub fn slotsOf(cs: Components, a: Allocator, tag: []const u8) Allocator.Error!?[]const Slot {
+        const c = try cs.find(a, tag) orelse return null;
+        return componentSlotsIn(a, c.src, c.inside, 0, c.route != null);
     }
 };
 
@@ -446,7 +498,7 @@ const FocusCall = struct { what: []const u8, id: []const u8, start: u32, end: u3
 const Ids = struct {
     list: std.ArrayList([]const u8) = .empty,
     open: bool = false,
-    /// The components already read (a component used twice, or by itself, is read once).
+    /// The keys of the components already read (a component used twice, or by itself, is read once).
     seen: std.ArrayList([]const u8) = .empty,
 };
 
@@ -619,16 +671,17 @@ fn idsIn(a: Allocator, sc: *const schemam.Schema, src: []const u8, nodes: []cons
     };
 }
 
-/// The ids of the component `name`, once: its template read through `comps`. A template
+/// The ids of the component `tag`, once: its template read through `comps`. A template
 /// boink cannot read or parse makes the ids open.
-fn componentIds(a: Allocator, sc: *const schemam.Schema, name: []const u8, comps: Components, ids: *Ids) Allocator.Error!void {
-    for (ids.seen.items) |s| if (std.mem.eql(u8, s, name)) return;
-    try ids.seen.append(a, name);
+fn componentIds(a: Allocator, sc: *const schemam.Schema, tag: []const u8, comps: Components, ids: *Ids) Allocator.Error!void {
     const diagm = @import("diag.zig");
-    const text = comps.read(comps.ctx, name) orelse {
+    const c = try comps.find(a, tag) orelse {
         ids.open = true;
         return;
     };
+    for (ids.seen.items) |s| if (std.mem.eql(u8, s, c.key)) return;
+    try ids.seen.append(a, c.key);
+    const text = c.src;
     var d: diagm.Diag = .{ .gpa = a, .file = "", .src = text };
     var ps: parse.Parser = .{ .src = text, .gpa = a, .diag = &d, .schema = sc };
     const file = ps.parseFile() catch |e| switch (e) {
@@ -638,7 +691,7 @@ fn componentIds(a: Allocator, sc: *const schemam.Schema, name: []const u8, comps
             return;
         },
     };
-    try idsIn(a, sc, text, file.nodes, comps, ids);
+    try idsIn(a, sc, text, file.nodes, c.inside, ids);
 }
 
 /// The `Props` and `Binds` of a component template (the text of `Tag.boink`): the fields of
@@ -931,8 +984,8 @@ fn slotsIn(a: Allocator, src: []const u8, nodes: []const parse.Node, snips: []co
             // A forward into a one-root slot of the component used here.
             const cs = cx.comps orelse continue;
             if (cx.depth >= 16) continue;
-            const text = cs.read(cs.ctx, el.tag.text(src)) orelse continue;
-            const theirs = (try componentSlotsIn(a, text, cs, cx.depth + 1, cs.routeOf(el.tag.text(src)) != null)) orelse continue;
+            const c = try cs.find(a, el.tag.text(src)) orelse continue;
+            const theirs = (try componentSlotsIn(a, c.src, c.inside, cx.depth + 1, c.route != null)) orelse continue;
             try forwardRoots(a, src, el.kids, el.tag.text(src), default_slot, theirs, out);
             for (el.kids) |k| if (k == .snippet) try forwardRoots(a, src, k.snippet.body, el.tag.text(src), k.snippet.name.text(src), theirs, out);
         },
@@ -966,10 +1019,10 @@ pub const SlotDiag = struct {
     message: []const u8,
 };
 
-/// The content of the use `el` of the component `name` checked against its `slots`
+/// The content of the use `el` of the component `name` (its file is `file`) checked against its `slots`
 /// (`componentSlots`): the loose content (not snippets) is the slot `children`, and each
 /// `{#snippet x(...)}` that is a child of the use is the slot `x`.
-pub fn checkSlots(a: Allocator, src: []const u8, el: *const parse.Element, name: []const u8, slots: []const Slot) Allocator.Error![]const SlotDiag {
+pub fn checkSlots(a: Allocator, src: []const u8, el: *const parse.Element, name: []const u8, file: []const u8, slots: []const Slot) Allocator.Error![]const SlotDiag {
     var out: std.ArrayList(SlotDiag) = .empty;
     var list: std.ArrayList(u8) = .empty;
     for (slots, 0..) |sl, k| try list.print(a, "{s}`{s}`", .{ if (k == 0) "" else ", ", sl.name });
@@ -986,11 +1039,11 @@ pub fn checkSlots(a: Allocator, src: []const u8, el: *const parse.Element, name:
                 break;
             } else try given.append(a, .{ .name = sname, .at = x.open });
             const sl = slotNamed(slots, sname) orelse {
-                try out.append(a, .{ .start = span.start, .end = span.end, .message = try std.fmt.allocPrint(a, "`{s}` has no slot `{s}` ({s}.boink): {s}.", .{ name, sname, name, has }) });
+                try out.append(a, .{ .start = span.start, .end = span.end, .message = try std.fmt.allocPrint(a, "`{s}` has no slot `{s}` ({s}): {s}.", .{ name, sname, file, has }) });
                 continue;
             };
-            if (sl.params != x.params.len) try out.append(a, .{ .start = span.start, .end = span.end, .message = try std.fmt.allocPrint(a, "The slot `{s}` of `{s}` gives {d} argument(s) ({s}.boink), and this snippet takes {d}.", .{ sname, name, sl.params, name, x.params.len }) });
-            if (sl.root) try checkRoots(a, src, x.body, sl, name, &out);
+            if (sl.params != x.params.len) try out.append(a, .{ .start = span.start, .end = span.end, .message = try std.fmt.allocPrint(a, "The slot `{s}` of `{s}` gives {d} argument(s) ({s}), and this snippet takes {d}.", .{ sname, name, sl.params, file, x.params.len }) });
+            if (sl.root) try checkRoots(a, src, x.body, sl, name, file, &out);
         },
         .const_ => {},
         .text => |t| if (!isWs(t.text(src))) try loose.append(a, n),
@@ -1003,9 +1056,9 @@ pub fn checkSlots(a: Allocator, src: []const u8, el: *const parse.Element, name:
             break;
         };
         if (slotNamed(slots, default_slot)) |sl| {
-            if (sl.params != 0) try out.append(a, .{ .start = at, .end = at + 1, .message = try std.fmt.allocPrint(a, "The slot `children` of `{s}` gives {d} argument(s) ({s}.boink): write the content as `{{#snippet children(...)}}`.", .{ name, sl.params, name }) });
-            if (sl.root) try checkRoots(a, src, el.kids, sl, name, &out);
-        } else try out.append(a, .{ .start = at, .end = at + 1, .message = try std.fmt.allocPrint(a, "`{s}` has no `{{@render children()}}` ({s}.boink), so a use of it has no content: {s}.", .{ name, name, has }) });
+            if (sl.params != 0) try out.append(a, .{ .start = at, .end = at + 1, .message = try std.fmt.allocPrint(a, "The slot `children` of `{s}` gives {d} argument(s) ({s}): write the content as `{{#snippet children(...)}}`.", .{ name, sl.params, file }) });
+            if (sl.root) try checkRoots(a, src, el.kids, sl, name, file, &out);
+        } else try out.append(a, .{ .start = at, .end = at + 1, .message = try std.fmt.allocPrint(a, "`{s}` has no `{{@render children()}}` ({s}), so a use of it has no content: {s}.", .{ name, file, has }) });
     }
     // A slot with no fallback is required: the use gives it content (SR1).
     for (slots) |sl| {
@@ -1016,9 +1069,9 @@ pub fn checkSlots(a: Allocator, src: []const u8, el: *const parse.Element, name:
         };
         if (is_given) continue;
         const how = if (std.mem.eql(u8, sl.name, default_slot) and sl.params == 0)
-            try std.fmt.allocPrint(a, "give content between the tags, or write `{{#render children()}}{{:else}}...{{/render}}` in {s}.boink to make the slot optional", .{name})
+            try std.fmt.allocPrint(a, "give content between the tags, or write `{{#render children()}}{{:else}}...{{/render}}` in {s} to make the slot optional", .{file})
         else
-            try std.fmt.allocPrint(a, "give it with `{{#snippet {s}(...)}}` in this use, or write `{{#render {s}({s})}}{{:else}}...{{/render}}` in {s}.boink to make the slot optional", .{ sl.name, sl.name, sl.args, name });
+            try std.fmt.allocPrint(a, "give it with `{{#snippet {s}(...)}}` in this use, or write `{{#render {s}({s})}}{{:else}}...{{/render}}` in {s} to make the slot optional", .{ sl.name, sl.name, sl.args, file });
         try out.append(a, .{ .start = el.tag.start, .end = el.tag.end, .message = try std.fmt.allocPrint(a, "`{s}` renders the slot `{s}` with no fallback, so a use must give it content: {s}.", .{ name, sl.name, how }) });
     }
     return out.items;
@@ -1035,12 +1088,12 @@ fn slotNamed(slots: []const Slot, name: []const u8) ?Slot {
 }
 
 /// A slot that is the root of a block takes content of one root.
-fn checkRoots(a: Allocator, src: []const u8, nodes: []const parse.Node, sl: Slot, name: []const u8, out: *std.ArrayList(SlotDiag)) Allocator.Error!void {
+fn checkRoots(a: Allocator, src: []const u8, nodes: []const parse.Node, sl: Slot, name: []const u8, file: []const u8, out: *std.ArrayList(SlotDiag)) Allocator.Error!void {
     var roots: std.ArrayList(*const parse.Node) = .empty;
     try rootsOf(src, nodes, &roots, a);
     if (roots.items.len <= 1) return;
     const second = nodeStart(roots.items[1].*);
-    const why = if (sl.via.len == 0) try std.fmt.allocPrint(a, "is the root of a block ({s}.boink)", .{name}) else try std.fmt.allocPrint(a, "goes into a slot of `{s}` that is the root of a block ({s}.boink)", .{ sl.via, name });
+    const why = if (sl.via.len == 0) try std.fmt.allocPrint(a, "is the root of a block ({s})", .{file}) else try std.fmt.allocPrint(a, "goes into a slot of `{s}` that is the root of a block ({s})", .{ sl.via, file });
     try out.append(a, .{ .start = second, .end = second + 1, .message = try std.fmt.allocPrint(a, "The slot `{s}` of `{s}` {s}, so its content is one element or block: it has {d} roots. Wrap them in one element, for example `<div>...</div>`.", .{ sl.name, name, why, roots.items.len }) });
 }
 
@@ -1107,7 +1160,7 @@ test "componentSlotsWith: a slot forwarded into a one-root slot of another compo
         }
     };
     var r: R = .{ .card = card };
-    const slots = (try componentSlotsWith(a, mid, .{ .ctx = &r, .read = R.read })).?;
+    const slots = (try componentSlotsWith(a, mid, .{ .ctx = &r, .textOf = R.read })).?;
     try std.testing.expectEqual(@as(usize, 3), slots.len);
     // `top` goes into `header`, a child of an element: any number of roots.
     try std.testing.expectEqualStrings("top", slots[0].name);
@@ -1123,7 +1176,7 @@ test "componentSlotsWith: a slot forwarded into a one-root slot of another compo
     d.src = use;
     var ps: parse.Parser = .{ .src = use, .gpa = a, .diag = &d };
     const file = try ps.parseFile();
-    const found = try checkSlots(a, use, &file.nodes[0].element.kids[0].element, "Mid", slots);
+    const found = try checkSlots(a, use, &file.nodes[0].element.kids[0].element, "Mid", "Mid.boink", slots);
     try std.testing.expectEqual(@as(usize, 1), found.len);
     try std.testing.expect(std.mem.indexOf(u8, found[0].message, "goes into a slot of `Card` that is the root of a block (Mid.boink)") != null);
 }
@@ -1295,7 +1348,7 @@ test "checkUses: a missing prop or bind is an error at the tag, an unknown prop 
     try std.testing.expectEqual(@as(usize, 3), uses.len);
     try std.testing.expectEqualStrings("Counter", uses[1].el.tag.text(src));
     try std.testing.expectEqual(uses[1].at, uses[1].el.tag.start);
-    const ds = try checkUses(a, &schemam.html, src, file.nodes, &.{.{ .name = "Counter", .props = decl.props, .binds = decl.binds }});
+    const ds = try checkUses(a, &schemam.html, src, file.nodes, &.{.{ .name = "Counter", .file = "Counter.boink", .props = decl.props, .binds = decl.binds }});
     const want = [_]struct { sev: @TypeOf(ds[0].severity), at: []const u8, msg: []const u8 }{
         .{ .sev = .err, .at = "bind:label", .msg = "`label` is a value prop of `Counter`: write `label={expr}`." },
         .{ .sev = .err, .at = "bind:zap", .msg = "`zap` is not a bindable prop of `Counter` (Counter.boink): its bindable props are `count`, `seen`." },
@@ -1355,7 +1408,7 @@ test "componentSlots and checkSlots: slots by their renders; unknown, twice, arg
         var ps: parse.Parser = .{ .src = src, .gpa = a, .diag = &d };
         const file = try ps.parseFile();
         const uses = try componentsUsed(a, src, file.nodes);
-        const found = try checkSlots(a, src, uses[0].el, "Panel", slots);
+        const found = try checkSlots(a, src, uses[0].el, "Panel", "Panel.boink", slots);
         if (cs.want.len == 0) {
             try std.testing.expectEqual(@as(usize, 0), found.len);
         } else {
@@ -1369,7 +1422,7 @@ test "componentSlots and checkSlots: slots by their renders; unknown, twice, arg
     var d: diagm.Diag = .{ .gpa = a, .file = "T.boink", .src = src };
     var ps: parse.Parser = .{ .src = src, .gpa = a, .diag = &d };
     const file = try ps.parseFile();
-    const found = try checkSlots(a, src, (try componentsUsed(a, src, file.nodes))[0].el, "Tally", plain);
+    const found = try checkSlots(a, src, (try componentsUsed(a, src, file.nodes))[0].el, "Tally", "Tally.boink", plain);
     try std.testing.expectEqualStrings("`Tally` has no `{@render children()}` (Tally.boink), so a use of it has no content: `Tally` renders no slot.", found[0].message);
 }
 
@@ -1391,7 +1444,7 @@ test "checkFocus: a literal id no element has is an error; blocks, snippets and 
             var ps: parse.Parser = .{ .src = src, .gpa = al, .diag = &d };
             const file = try ps.parseFile();
             var f: Fake = .{ .panel = panel };
-            return checkFocus(al, &schemam.html, src, file, .{ .ctx = &f, .read = Fake.read });
+            return checkFocus(al, &schemam.html, src, file, .{ .ctx = &f, .textOf = Fake.read });
         }
     };
     const head = "<script lang=\"roc\">\nModel : { xs : List(U64), on : Bool, id : Str }\n</script>\n";

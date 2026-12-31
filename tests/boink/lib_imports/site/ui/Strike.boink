@@ -1,0 +1,7 @@
+<script lang="roc" component>
+import ../inner/Paren
+
+Props : { text : Str }
+</script>
+
+<s>{Paren.paren(text)}</s>

@@ -26,6 +26,7 @@ const lex = @import("lex.zig");
 const diagm = @import("diag.zig");
 const gen = @import("gen.zig");
 const tw = @import("typewalk.zig");
+const importsm = @import("imports.zig");
 
 pub const Result = struct {
     errors: u32 = 0,
@@ -36,11 +37,12 @@ pub const Result = struct {
 
 /// Check the labels of the app `app_path` and of its local modules.
 pub fn checkApp(a: Allocator, loader: tw.Loader, app_path: []const u8) !Result {
-    var c: Check = .{ .a = a, .walker = .{ .a = a, .loader = loader } };
+    const root = std.fs.path.dirname(app_path);
+    var c: Check = .{ .a = a, .root = root, .walker = .{ .a = a, .loader = loader, .root = root orelse "." } };
     const app = c.walker.load(app_path, "") orelse return .{};
     c.model = modelName(app.src);
     c.paths = try tw.modelPaths(&c.walker, app, c.model);
-    try c.files.append(a, .{ .path = app_path, .src = app.src });
+    try c.files.append(a, .{ .path = app_path, .key = std.fs.path.stem(app_path), .src = app.src });
     // The files and their definitions first (a use reads the callee's `wrap`), then
     // the events of each definition.
     var k: usize = 0;
@@ -75,6 +77,8 @@ fn modelName(src: []const u8) []const u8 {
 
 const File = struct {
     path: []const u8,
+    /// Its key (imports.zig).
+    key: []const u8,
     src: []const u8,
     /// Its local modules by the name it uses (`Auth`, or the `as` name).
     mods: std.StringHashMapUnmanaged(u32) = .empty,
@@ -195,6 +199,8 @@ const max_ctxs = 8;
 
 const Check = struct {
     a: Allocator,
+    /// The directory of the app. Null for the current one.
+    root: ?[]const u8,
     walker: tw.Walker,
     model: []const u8 = "Model",
     paths: tw.Paths = undefined,
@@ -202,38 +208,33 @@ const Check = struct {
     defs: std.ArrayList(Def) = .empty,
     marks: std.ArrayList(Mark) = .empty,
 
-    /// The local modules `import X` of file `k` (X.roc next to it, not a template),
+    /// The local modules `import X` of file `k` (X.roc next to it or at its path, not a template),
     /// its top-level definitions and their events.
     fn scanFile(c: *Check, k: u32) !void {
         const a = c.a;
         const src = c.files.items[k].src;
-        const dir = std.fs.path.dirname(c.files.items[k].path);
         var p: usize = 0;
         while (p < src.len) {
             const nl = std.mem.indexOfScalarPos(u8, src, p, '\n') orelse src.len;
             const ln = std.mem.trimEnd(u8, src[p..nl], " \t\r");
             p = nl + 1;
             if (!std.mem.startsWith(u8, ln, "import ")) continue;
-            var rest = ln["import ".len..];
-            if (std.mem.indexOf(u8, rest, " exposing")) |e| rest = rest[0..e];
-            var name = rest;
-            var as = rest;
-            if (std.mem.indexOf(u8, rest, " as ")) |e| {
-                name = std.mem.trim(u8, rest[0..e], " ");
-                as = std.mem.trim(u8, rest[e + 4 ..], " ");
-            }
-            if (std.mem.indexOfScalar(u8, name, '.') != null) continue;
-            const boink = if (dir) |d| try std.fmt.allocPrint(a, "{s}/{s}.boink", .{ d, name }) else try std.fmt.allocPrint(a, "{s}.boink", .{name});
-            if (c.walker.loader.read(c.walker.loader.ctx, boink) != null) continue;
-            const file = if (dir) |d| try std.fmt.allocPrint(a, "{s}/{s}.roc", .{ d, name }) else try std.fmt.allocPrint(a, "{s}.roc", .{name});
+            const im = importsm.parse(ln, 0) orelse continue;
+            const key = switch (try importsm.targetOf(a, importsm.dirOf(c.files.items[k].key), im)) {
+                .key => |x| x,
+                else => continue,
+            };
+            const stem = if (c.root) |r| try std.fs.path.join(a, &.{ r, key }) else key;
+            if (c.walker.loader.read(c.walker.loader.ctx, try std.fmt.allocPrint(a, "{s}.boink", .{stem})) != null) continue;
+            const file = try std.fmt.allocPrint(a, "{s}.roc", .{stem});
             const at: u32 = for (c.files.items, 0..) |f, j| {
                 if (std.mem.eql(u8, f.path, file)) break @intCast(j);
             } else blk: {
                 const m = c.walker.load(file, "") orelse continue;
-                try c.files.append(a, .{ .path = file, .src = m.src });
+                try c.files.append(a, .{ .path = file, .key = key, .src = m.src });
                 break :blk @intCast(c.files.items.len - 1);
             };
-            try c.files.items[k].mods.put(a, as, at);
+            try c.files.items[k].mods.put(a, im.name, at);
         }
         // The definitions: `name =` at column 0, to the next line at column 0 that
         // starts a name; and in a type block (`Mod :: [].{` to `}` at column 0), `name =`
@@ -1296,6 +1297,39 @@ test "labels: a local module's view gets the scope of its use" {
     try testing.expectEqual(@as(u32, 1), r.errors);
     try testing.expect(std.mem.indexOf(u8, r.out, "Counter.roc:3:74") != null);
     try testing.expect(std.mem.indexOf(u8, r.out, "Did you mean `count`?") != null);
+}
+
+test "labels: a module that is imported by path, and one that it imports" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const app =
+        \\app [Model, init!, view] { pf: platform "p/main.roc" }
+        \\
+        \\import /lib/ui/Counter as Count
+        \\
+        \\Model : { left : Count.Model }
+        \\
+        \\view = Html.el("div", [], [Html.scope("left", Count.view)])
+        \\
+    ;
+    const counter =
+        \\import ../state/Num
+        \\
+        \\Model : { count : Num.State }
+        \\
+        \\view = Html.scope("count", Num.view)
+        \\
+    ;
+    const num =
+        \\State : { n : I64 }
+        \\
+        \\view = Html.scope("m", Html.text("x"))
+        \\
+    ;
+    const r = try checkText(arena.allocator(), &.{ .{ "src/app.roc", app }, .{ "src/lib/ui/Counter.roc", counter }, .{ "src/lib/state/Num.roc", num } });
+    errdefer std.debug.print("{s}\n", .{r.out});
+    try testing.expectEqual(@as(u32, 1), r.errors);
+    try testing.expect(std.mem.indexOf(u8, r.out, "src/lib/state/Num.roc:3:19") != null);
 }
 
 test "labels L2: lenses and handler writes that agree with their labels pass" {

@@ -70,6 +70,7 @@ const macappm = @import("macapp.zig");
 const dvuigpum = @import("dvuigpu.zig");
 const noticesm = @import("notices.zig");
 const jsstripm = @import("jsstrip.zig");
+const importsm = @import("imports.zig");
 const helpm = @import("help.zig");
 
 pub const lex = @import("lex.zig");
@@ -171,8 +172,9 @@ const Ctx = struct {
     in_package: bool = false,
     /// `web` is that of `Build.roc`.
     web_known: bool = false,
-    /// The module and source name of the next `compileText`, when not its file's (RT3).
-    compile_as: ?struct { module: []const u8, file: []const u8 } = null,
+    /// The module and source name of the next `compileText`, when not its file's (RT3), and its key
+    /// (imports.zig) when it is not the module.
+    compile_as: ?struct { module: []const u8, file: []const u8, key: []const u8 = "" } = null,
     /// `stageAt`: from the copy to the app (`../../`), for the `import "file"` lines of templates.
     file_prefix: []const u8 = "",
     /// What `transformClaimed` made last: the plugin's `.boink` text and its map text.
@@ -526,7 +528,9 @@ fn compileNamed(ctx: *Ctx, file: []const u8, explain: @FieldType(gen.Options, "e
         if (!try loadRoutes(ctx, at.app_dir)) return .failed;
         if (ctx.routes) |t| if (t.byRel(at.rel)) |f| return if (try compileRoute(ctx, f.*, explain)) |r| .{ .out = r } else .failed;
     };
-    return if (try compileFileWith(ctx, file, explain)) |r| .{ .out = r } else .failed;
+    const place = try importsm.placeOf(ctx.a, ctx.io, file);
+    const r = if (importsm.dirOf(place.key).len == 0) try compileFileWith(ctx, file, explain) else try compileNested(ctx, place.root, place.key, file, null, explain);
+    return if (r) |out| .{ .out = out } else .failed;
 }
 
 fn isRoutesName(f: []const u8) bool {
@@ -674,7 +678,8 @@ fn withStatic(ctx: *Ctx, file: []const u8, text: []const u8, json: bool) !?[]con
     // `Route` and `Routes` are boink's own and have no content.
     if (std.mem.eql(u8, file, "Routes") or std.mem.eql(u8, file, "Route")) return text;
     const at = routesm.appOf(file);
-    const app_dir = if (ctx.emit_app) |app| std.fs.path.dirname(app) orelse "." else if (at) |x| x.app_dir else std.fs.path.dirname(file) orelse ".";
+    const place = try importsm.placeOf(ctx.a, ctx.io, file);
+    const app_dir = if (ctx.emit_app) |app| std.fs.path.dirname(app) orelse "." else if (at) |x| x.app_dir else place.root;
     const app = ctx.emit_app orelse try std.fs.path.join(ctx.a, &.{ app_dir, "app.roc" });
     // Only a `Build.roc` with the word needs its runner to say whether the app exports.
     if (!ctx.exports) {
@@ -704,10 +709,9 @@ fn withStatic(ctx: *Ctx, file: []const u8, text: []const u8, json: bool) !?[]con
     const all = try staticApp(ctx, app, file, null) orelse return null;
     // Only the web is exported.
     if (all.schema != &schemam.html) return text;
-    const name = if (at) |x| x.rel else std.fs.path.basename(file);
-    const module = if (try claimedFile(ctx, app_dir, file)) |c| c.module else std.fs.path.stem(name);
+    const key = if (try claimedFile(ctx, app_dir, file)) |c| c.module else place.key;
     const k = for (all.files, 0..) |f, k| {
-        if (if (at != null) std.mem.eql(u8, f.file, name) else f.route == null and std.mem.eql(u8, f.module, module)) break k;
+        if (if (at) |x| std.mem.eql(u8, f.file, x.rel) else f.route == null and std.mem.eql(u8, f.keyOf(), key)) break k;
     } else {
         try ctx.err.print(ctx.a, "boink: {s} is not a template of {s}\n", .{ file, app });
         return null;
@@ -759,17 +763,15 @@ fn staticApp(ctx: *Ctx, app: []const u8, file: []const u8, copy: ?[]const u8) !?
             const said = ctx.err.items.len;
             _ = try transformClaimed(ctx, dir, app_dir, c, .none) orelse return null;
             ctx.err.shrinkRetainingCapacity(said);
-            const map = try a.create(srcmap.Map);
-            map.* = (try srcmap.parse(a, ctx.claimed_map)).?;
-            map.source = c.rel;
+            const up = try upstreamOf(ctx, c);
             const module = c.module;
             try files.append(a, .{
                 .file = try std.fmt.allocPrint(a, "{s}.boink", .{module}),
                 .module = module,
                 .src = ctx.claimed_boink,
-                .map = map,
+                .map = up.map,
                 .path = try std.fmt.allocPrint(a, "{s}/{s}.boink", .{ dir, module }),
-                .up = .{ .map = map, .file = c.path, .src = ctx.claimed_src, .plugin = c.plugin.entry.name },
+                .up = up,
             });
         }
         for (ctx.plugins) |*t| for (t.entry.virtual) |mod| {
@@ -790,6 +792,19 @@ fn staticApp(ctx: *Ctx, app: []const u8, file: []const u8, copy: ?[]const u8) !?
         // Another app of the directory is not in this one.
         if (std.mem.startsWith(u8, src, "app ") or std.mem.indexOf(u8, src, "\napp [") != null) continue;
         try modules.append(a, src);
+    }
+    var first: std.ArrayList(importsm.File) = .empty;
+    try first.append(a, .{ .key = std.fs.path.stem(app), .kind = .roc, .path = app, .src = app_roc });
+    for (files.items) |f| try first.append(a, .{ .key = f.module, .kind = .boink, .path = f.path, .src = f.src, .route = if (f.route != null) f.file else null });
+    var tree: importsm.Tree = .{ .a = a, .io = ctx.io, .root = app_dir };
+    for (try (try tree.follow(first.items)).nested(a)) |f| {
+        if (f.kind == .roc) try modules.append(a, f.src) else try files.append(a, .{
+            .file = try std.fmt.allocPrint(a, "{s}.boink", .{f.key}),
+            .module = importsm.lastPart(f.key),
+            .key = f.key,
+            .src = f.src,
+            .path = f.path,
+        });
     }
     return .{
         .schema = ctx.target orelse schemam.forApp(app_roc),
@@ -812,12 +827,12 @@ fn findStatics(ctx: *Ctx, app: []const u8, dir: []const u8) !bool {
     return true;
 }
 
-/// What is static in the template `src` of `module`. Null too when the text is not the one that
+/// What is static in the template `src` with this key. Null too when the text is not the one that
 /// `findStatics` read: all of it is live then.
-fn staticsOf(ctx: *Ctx, module: []const u8, src: []const u8) !?gen.Static {
+fn staticsOf(ctx: *Ctx, key: []const u8, src: []const u8) !?gen.Static {
     const s = ctx.statics orelse return null;
     for (s.app.files, s.found.files) |f, r| {
-        if (std.mem.eql(u8, f.module, module) and std.mem.eql(u8, f.src, src)) return try r.forGen(ctx.a, s.found.titles == null);
+        if (std.mem.eql(u8, f.keyOf(), key) and std.mem.eql(u8, f.src, src)) return try r.forGen(ctx.a, s.found.titles == null);
     }
     return null;
 }
@@ -914,12 +929,23 @@ fn compileFileWith(ctx: *Ctx, path: []const u8, explain: @FieldType(gen.Options,
     return compileText(ctx, src, path, std.fs.path.dirname(path) orelse ".", explain, null);
 }
 
-/// What goes before a path that a template names from its own directory: `file` is its name in
-/// the app (`routes/posts/Page.boink`).
-fn filePrefix(ctx: *Ctx, file: []const u8) ![]const u8 {
+/// Compile the template `key` (imports.zig) of the directory `root`. `path` is its file. `text` is its
+/// text when the caller has read it.
+fn compileNested(ctx: *Ctx, root: []const u8, key: []const u8, path: []const u8, text: ?[]const u8, explain: @FieldType(gen.Options, "explain")) !?gen.Output {
+    const src = text orelse Io.Dir.cwd().readFileAlloc(ctx.io, path, ctx.a, .limited(16 << 20)) catch |e| {
+        try ctx.err.print(ctx.a, "boink: cannot read {s}: {s}\n", .{ path, @errorName(e) });
+        return null;
+    };
+    ctx.compile_as = .{ .module = importsm.lastPart(key), .file = try std.fmt.allocPrint(ctx.a, "{s}.boink", .{key}), .key = key };
+    return compileText(ctx, src, path, root, explain, null);
+}
+
+/// What goes before a path that a file of the app names from its own directory. `file` is the path of the
+/// file in the app (`routes/posts/Page.boink`). `key` (imports.zig) is the path of its module in the copy.
+fn filePrefix(ctx: *Ctx, file: []const u8, key: []const u8) ![]const u8 {
     if (ctx.file_prefix.len == 0) return "";
     const dir = std.fs.path.dirname(file) orelse return ctx.file_prefix;
-    const from = try std.fmt.allocPrint(ctx.a, "{s}{s}/", .{ ctx.file_prefix, dir });
+    const from = try std.fmt.allocPrint(ctx.a, "{s}{s}{s}/", .{ try importsm.upFrom(ctx.a, key), ctx.file_prefix, dir });
     if (std.fs.path.sep != '/') std.mem.replaceScalar(u8, from, std.fs.path.sep, '/');
     return from;
 }
@@ -975,8 +1001,8 @@ fn readNpmList(ctx: *Ctx, app_dir: []const u8, name: []const u8, dev: bool) !boo
     return true;
 }
 
-/// Compile the template `src`, named `path` (`Foo.boink`, the module name), whose sibling
-/// components are in `dir`. With `up` (PL1), `src` is a plugin's output: the map, the
+/// Compile the template `src`, named `path` (`Foo.boink`, the module name), whose root (imports.zig)
+/// is `dir`. With `up` (PL1), `src` is a plugin's output: the map, the
 /// comments and every message (boink's and the post-compile checks') name the plugin's
 /// source through `up.map`.
 fn compileText(ctx: *Ctx, src: []const u8, path: []const u8, dir: []const u8, explain: @FieldType(gen.Options, "explain"), up: ?diagm.Diag.Upstream) !?gen.Output {
@@ -985,6 +1011,7 @@ fn compileText(ctx: *Ctx, src: []const u8, path: []const u8, dir: []const u8, ex
     ctx.compile_as = null;
     const base = if (named) |n| n.file else std.fs.path.basename(path);
     const module = if (named) |n| n.module else base[0 .. base.len - ".boink".len];
+    const key = if (named) |n| (if (n.key.len > 0) n.key else module) else module;
     var d: diagm.Diag = .{ .gpa = ctx.a, .file = path, .src = src, .up = up };
     const sc = ctx.target orelse try schemam.forFile(ctx.a, ctx.io, try std.fs.path.join(ctx.a, &.{ dir, base }));
     if (module.len == 0 or !std.ascii.isUpper(module[0])) {
@@ -995,8 +1022,9 @@ fn compileText(ctx: *Ctx, src: []const u8, path: []const u8, dir: []const u8, ex
         try ctx.err.print(ctx.a, "boink: {s}: the file name is the module name: letters and digits only\n", .{if (up) |u| u.file else path});
         return null;
     };
-    var sib: Siblings = .{ .ctx = ctx, .dir = dir };
-    const comps: scopem.Components = .{ .ctx = &sib, .read = Siblings.read, .route = Siblings.route };
+    var templates: Templates = .{ .ctx = ctx, .root = dir };
+    const all: scopem.Components = .{ .ctx = &templates, .textOf = Templates.textOf, .route = Templates.route };
+    const comps = try all.at(ctx.a, key, src);
     var app_files: near.Files = .{ .a = ctx.a, .io = ctx.io, .dir = if (ctx.route != null and ctx.routes_app.len > 0) ctx.routes_app else dir, .self = src };
     const own = if (ctx.app_dir) |app_dir| try near.belongs(ctx.a, ctx.io, dir, app_dir) else false;
     defer for (d.items.items) |m| {
@@ -1006,7 +1034,7 @@ fn compileText(ctx: *Ctx, src: []const u8, path: []const u8, dir: []const u8, ex
     defer if (ctx.npm) |s| {
         _ = s.take();
     };
-    const r = gen.compile(ctx.a, src, .{ .npm = npm, .file = base, .module = module, .explain = explain, .schema = sc, .comps = comps, .js = .{ .a = ctx.a, .io = ctx.io, .dir = dir, .used = &ctx.js_files }, .upstream = if (up) |u| u.map else null, .route = ctx.route, .file_prefix = try filePrefix(ctx, base), .output = if (ctx.browser) .browser else .whole, .static = try staticsOf(ctx, module, src), .static_html = ctx.parts_html, .app_uses = if (own) app_files.uses() else null }, &d) catch |e| switch (e) {
+    const r = gen.compile(ctx.a, src, .{ .npm = npm, .file = base, .module = module, .explain = explain, .schema = sc, .comps = comps, .js = .{ .a = ctx.a, .io = ctx.io, .dir = try std.fs.path.join(ctx.a, &.{ dir, importsm.dirOf(key) }), .used = &ctx.js_files }, .upstream = if (up) |u| u.map else null, .route = ctx.route, .file_prefix = try filePrefix(ctx, base, key), .output = if (ctx.browser) .browser else .whole, .static = try staticsOf(ctx, key, src), .static_html = ctx.parts_html, .app_uses = if (own) app_files.uses() else null }, &d) catch |e| switch (e) {
         error.Reported => {
             try ctx.err.appendSlice(ctx.a, d.out.items);
             return null;
@@ -1019,35 +1047,23 @@ fn compileText(ctx: *Ctx, src: []const u8, path: []const u8, dir: []const u8, ex
         try ctx.err.appendSlice(ctx.a, said.text);
         if (said.errors > 0) return null;
     }
-    try checkUses(ctx, sc, dir, src, &d);
+    try checkUses(ctx, sc, comps, src, &d);
     if (d.out.items.len > 0) try ctx.err.appendSlice(ctx.a, d.out.items);
     if (d.errors > 0) return null;
     return r;
 }
 
-/// Each use of a sibling component (`Tag.boink` in the template's directory) checked
-/// against its `Props` and `Binds` (scope.zig `checkUses`): a missing prop is an error (the build
+/// Each use of a component checked against its `Props` and `Binds` (scope.zig `checkUses`): a missing prop is an error (the build
 /// stops, roc would report it at the generated code), an unknown one a warning. Then the
 /// focus calls' literal ids (scope.zig `checkFocus`), which read the components too.
-fn checkUses(ctx: *Ctx, sc: *const schemam.Schema, dir: []const u8, src: []const u8, d: *diagm.Diag) !void {
+fn checkUses(ctx: *Ctx, sc: *const schemam.Schema, comps: scopem.Components, src: []const u8, d: *diagm.Diag) !void {
     var dd: diagm.Diag = .{ .gpa = ctx.a, .file = "", .src = src };
     var ps: parse.Parser = .{ .src = src, .gpa = ctx.a, .diag = &dd, .schema = sc };
     const file = ps.parseFile() catch |e| switch (e) {
         error.Reported => return,
         else => return e,
     };
-    var comps: std.ArrayList(scopem.Component) = .empty;
-    for (try scopem.componentsUsed(ctx.a, src, file.nodes)) |u| {
-        for (comps.items) |c| {
-            if (std.mem.eql(u8, c.name, u.name)) break;
-        } else {
-            var rs: Siblings = .{ .ctx = ctx, .dir = dir };
-            const csrc = Siblings.read(&rs, u.name) orelse continue;
-            const decl = (if (ctx.route_siblings.get(u.name)) |r| try scopem.routeDecl(ctx.a, csrc, r) else try scopem.componentDecl(ctx.a, csrc)) orelse continue;
-            try comps.append(ctx.a, .{ .name = u.name, .props = decl.props, .binds = decl.binds });
-        }
-    }
-    for (try scopem.checkUses(ctx.a, sc, src, file.nodes, comps.items)) |x| switch (x.severity) {
+    for (try scopem.checkUses(ctx.a, sc, src, file.nodes, try scopem.componentsOf(ctx.a, src, file.nodes, comps))) |x| switch (x.severity) {
         .warning => try d.warn(x.start, x.title, "{s}", .{x.message}),
         .err => switch (d.report(x.start, x.title, "{s}", .{x.message})) {
             error.Reported => {},
@@ -1055,32 +1071,30 @@ fn checkUses(ctx: *Ctx, sc: *const schemam.Schema, dir: []const u8, src: []const
         },
     };
     // KT4: a focus call's literal id that no element has (scope.zig `checkFocus`).
-    var sib: Siblings = .{ .ctx = ctx, .dir = dir };
-    for (try scopem.checkFocus(ctx.a, sc, src, file, .{ .ctx = &sib, .read = Siblings.read, .route = Siblings.route })) |x| switch (d.report(x.start, x.title, "{s}", .{x.message})) {
+    for (try scopem.checkFocus(ctx.a, sc, src, file, comps)) |x| switch (d.report(x.start, x.title, "{s}", .{x.message})) {
         error.Reported => {},
         else => |e| return e,
     };
     // MW1: nestings that the browser's HTML parser changes (content.zig), warnings.
-    for (try contentm.check(ctx.a, sc, src, file, .{ .ctx = &sib, .read = Siblings.read, .route = Siblings.route })) |x| try d.warn(x.start, x.title, "{s}", .{x.message});
+    for (try contentm.check(ctx.a, sc, src, file, comps)) |x| try d.warn(x.start, x.title, "{s}", .{x.message});
     // KT5: roles, states and properties, id references (aria.zig), warnings.
-    for (try ariam.check(ctx.a, sc, src, file, .{ .ctx = &sib, .read = Siblings.read, .route = Siblings.route })) |x| try d.warn(x.start, x.title, "{s}", .{x.message});
+    for (try ariam.check(ctx.a, sc, src, file, comps)) |x| try d.warn(x.start, x.title, "{s}", .{x.message});
 }
 
-/// The sibling component templates of a template's directory, from the disk (scope.zig
-/// `Components`).
-const Siblings = struct {
+/// The component templates below the directory `root`, from the disk (scope.zig `Components`).
+const Templates = struct {
     ctx: *Ctx,
-    dir: []const u8,
-    fn read(p: *anyopaque, name: []const u8) ?[]const u8 {
-        const s: *Siblings = @ptrCast(@alignCast(p));
+    root: []const u8,
+    fn textOf(p: *anyopaque, key: []const u8) ?[]const u8 {
+        const s: *Templates = @ptrCast(@alignCast(p));
         // A route file (RT3): by its module name, from the tree of the app.
-        if (s.ctx.routes) |*t| if (t.byModule(name)) |f| return f.src;
-        const path = std.fmt.allocPrint(s.ctx.a, "{s}/{s}.boink", .{ s.dir, name }) catch return null;
+        if (s.ctx.routes) |*t| if (t.byModule(key)) |f| return f.src;
+        const path = std.fmt.allocPrint(s.ctx.a, "{s}/{s}.boink", .{ s.root, key }) catch return null;
         return Io.Dir.cwd().readFileAlloc(s.ctx.io, path, s.ctx.a, .limited(16 << 20)) catch null;
     }
-    fn route(p: *anyopaque, name: []const u8) ?gen.Route {
-        const s: *Siblings = @ptrCast(@alignCast(p));
-        return s.ctx.route_siblings.get(name);
+    fn route(p: *anyopaque, key: []const u8) ?gen.Route {
+        const s: *Templates = @ptrCast(@alignCast(p));
+        return s.ctx.route_siblings.get(key);
     }
 };
 
@@ -1088,31 +1102,38 @@ const Siblings = struct {
 
 /// The copy of an app that roc compiles: `<app dir>/.boink/<app>/` holds the
 /// generated module of each template and a copy of each other `.roc` file of the
-/// app directory. The copy is two directories deeper, so each relative path in
+/// app directory, and at the same path each file of a directory below it that one of
+/// them imports (imports.zig). The copy is two directories deeper, so each relative path in
 /// the app header and in `import "file"` gets `../../` (lines stay where they are).
 const Stage = struct {
     dir: []const u8, // as a path from the working directory (or absolute)
     abs: []const u8,
     app_abs: []const u8,
     cwd: []const u8,
-    /// Generated modules: `Foo.roc` -> the `.boink` path as the user names it.
+    /// Generated modules: `Foo.roc`, `lib/ui/Card.roc` -> the `.boink` path as the user names it.
     boink: std.StringHashMapUnmanaged([]const u8) = .empty,
     /// The copies of the local packages with templates that this copy's header names (GM1),
-    /// each in `<this copy>/pkg/<key>/`: roc's report names their files too.
+    /// each in `<this copy>/_pkg/<key>/`: roc's report names their files too.
     pkgs: []const Stage = &.{},
 };
 
 /// A package of the app header by a relative path whose directory holds `.boink` files
-/// (GM1): boink copies it like the app, and the app copy names the package's copy.
+/// (GM1), or reaches one by its imports: boink copies it like the app, and the app copy names the package's copy.
 const LocalPkg = struct { key: []const u8, path: []const u8, dir: []const u8 };
 
 /// How deep local packages with templates may nest (a package that names a package ...).
 const max_pkg_depth = 8;
 
+/// The directory of the packages in a copy. No import can name a directory that starts with `_`, so no
+/// module of the app is in it.
+const pkg_dir = "_pkg";
+
 /// Where `stageAt` writes a package's copy (GM1): inside the copy of the module that names it.
 const PkgAt = struct {
-    /// `<that copy>/pkg/<key>`.
+    /// `<that copy>/_pkg/<key>`.
     dir: []const u8,
+    /// The module file that the header names (`main.roc`).
+    entry: []const u8,
     /// The path from `dir` to the package's directory, with a trailing `/`.
     prefix: []const u8,
     /// The directories (absolute) from the app down to this package.
@@ -1142,12 +1163,10 @@ fn templatePackages(ctx: *Ctx, app_dir: []const u8, app_src: []const u8) ![]cons
         var d = Io.Dir.cwd().openDir(ctx.io, dir, .{ .iterate = true }) catch continue;
         defer d.close(ctx.io);
         var it = d.iterate();
-        while (try it.next(ctx.io)) |e| {
-            if (e.kind == .file and std.mem.endsWith(u8, e.name, ".boink")) {
-                try out.append(ctx.a, .{ .key = key, .path = path, .dir = dir });
-                break;
-            }
-        }
+        const has_templates = while (try it.next(ctx.io)) |e| {
+            if (e.kind == .file and std.mem.endsWith(u8, e.name, ".boink")) break true;
+        } else try importsm.reachesTemplate(ctx.a, ctx.io, try std.fs.path.join(ctx.a, &.{ app_dir, path }));
+        if (has_templates) try out.append(ctx.a, .{ .key = key, .path = path, .dir = dir });
     }
     return out.items;
 }
@@ -1198,7 +1217,8 @@ pub fn viewModule(src: []const u8) ?[]const u8 {
 fn dvuiOps(a: std.mem.Allocator, src: []const u8, st: *const Stage, pkgs: []const Stage) ![]const u8 {
     if (keepm.appLiteral(src) == null or keepm.literalHas(src, "ops")) return "";
     const mod = viewModule(src) orelse return "";
-    const file = try std.fmt.allocPrint(a, "{s}.roc", .{mod});
+    const key = try importsm.resolve(a, "", try importsm.bindingsOf(a, "", try importsm.scan(a, src)), mod) orelse mod;
+    const file = try std.fmt.allocPrint(a, "{s}.roc", .{key});
     const ours = st.boink.contains(file) or for (pkgs) |p| {
         if (p.boink.contains(file)) break true;
     } else false;
@@ -2142,7 +2162,8 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     }
 
     const boinks = try boinkFiles(ctx, app_dir) orelse return 2;
-    if (boinks.items.len == 0) if (Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20))) |app_src| {
+    const has_boinks = boinks.items.len > 0 or try importsm.reachesTemplate(ctx.a, ctx.io, app);
+    if (!has_boinks) if (Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20))) |app_src| {
         if (try macosNoOps(ctx, app, app_src)) return 1;
     } else |_| {};
     // The plugins of `Build.roc` (PL1): its runner is built when its key is new, started,
@@ -2211,7 +2232,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
             if (!target) if (roc_targetm.host()) |row| try pass.append(ctx.a, try roc_targetm.targetArg(ctx.a, row));
         } else return 1;
     } else if (!user_dep and (check_stage or dev_keep)) {
-        const template = boinks.items.len > 0 or claimed.len > 0 or virtuals or devm.hasBuildFile(ctx.io, app_dir) or devm.hasRoutes(ctx.io, app_dir);
+        const template = has_boinks or claimed.len > 0 or virtuals or devm.hasBuildFile(ctx.io, app_dir) or devm.hasRoutes(ctx.io, app_dir);
         const which: stagem.Stage = if (dev_keep and template) .dev else .check;
         const app_src = Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20)) catch "";
         switch (try stagem.pick(ctx.a, ctx.io, ctx.env, roc, app, app_src, which)) {
@@ -2229,7 +2250,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     const pkgs = if (Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20))) |app_src| (try templatePackages(ctx, app_dir, app_src)).len > 0 else |_| false;
     const has_routes = (try routesm.readDisk(ctx.a, ctx.io, app_dir)) != null;
     if (!has_routes and try lacksRouteFile(ctx, app, app_dir)) return 1;
-    if (boinks.items.len == 0 and claimed.len == 0 and !virtuals and !dev_keep and !pkgs and !has_routes) {
+    if (!has_boinks and claimed.len == 0 and !virtuals and !dev_keep and !pkgs and !has_routes) {
         // No templates: plain roc, with the terminal.
         ctx.made = true;
         if (keyed) try rebuild.forget(ctx.a, ctx.io, output);
@@ -2896,6 +2917,14 @@ fn transformClaimed(ctx: *Ctx, dir: []const u8, app_dir: []const u8, c: Claimed,
     return made;
 }
 
+/// The source of the text that the last `transformClaimed` made from the file `c`.
+fn upstreamOf(ctx: *Ctx, c: Claimed) !diagm.Diag.Upstream {
+    const map = try ctx.a.create(srcmap.Map);
+    map.* = (try srcmap.parse(ctx.a, ctx.claimed_map)).?;
+    map.source = c.rel;
+    return .{ .map = map, .file = c.path, .src = ctx.claimed_src, .plugin = c.plugin.entry.name };
+}
+
 /// The stage locks this process holds, by path. A lock file of the process stays open
 /// until it ends or runs another boink (`stageUnlock`). An flock of a second open file conflicts with the first even in one
 /// process, so a second stage of one app waits for no one here.
@@ -2957,6 +2986,10 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
     };
     var keep: std.StringHashMapUnmanaged(void) = .empty;
     var pkg_stages: std.ArrayList(Stage) = .empty;
+    const Copy = struct { name: []const u8, text: []const u8 };
+    // The files whose imports are followed, and the modules that boink makes at the root.
+    var first: std.ArrayList(importsm.File) = .empty;
+    var made: std.StringHashMapUnmanaged(void) = .empty;
     var failed = false;
     var unread: []const u8 = "";
     // The type text of the copy (keep.zig `typesHash`), one sum over its modules.
@@ -2988,6 +3021,9 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
     }
     const told = ctx.err.items.len;
     for (boinks) |f| {
+        // The compile below reports a file that cannot be read.
+        const src = cwd.readFileAlloc(io, f, ctx.a, .limited(16 << 20)) catch "";
+        try first.append(ctx.a, .{ .key = std.fs.path.stem(f), .kind = .boink, .path = f, .src = src });
         const r = try compileFile(ctx, f) orelse {
             failed = true;
             continue;
@@ -3005,7 +3041,10 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
     // The route tree (RT3): each route file's module, `Route.roc`, and the router template,
     // whose text stays in the copy for reading (roc's report names it there).
     if (at == null) if (ctx.routes) |t| {
+        for ([_][]const u8{ routesm.route_module, routesm.routes_module }) |mod| try made.put(ctx.a, mod, {});
         for (t.files) |f| {
+            try made.put(ctx.a, f.module, {});
+            try first.append(ctx.a, .{ .key = f.module, .kind = .boink, .path = try routesm.shown(ctx.a, app_dir, f.rel), .src = f.src, .route = f.rel });
             const r = try compileRoute(ctx, f, .none) orelse {
                 failed = true;
                 continue;
@@ -3057,10 +3096,12 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
             continue;
         }
         try st.boink.put(ctx.a, roc_name, c.path);
+        try made.put(ctx.a, mod, {});
         const r = try transformClaimed(ctx, dir, app_dir, c, .none) orelse {
             failed = true;
             continue;
         };
+        try first.append(ctx.a, .{ .key = mod, .kind = .boink, .path = c.path, .src = ctx.claimed_boink, .up = try upstreamOf(ctx, c) });
         const map_name = try std.fmt.allocPrint(ctx.a, "{s}.roc.map", .{mod});
         types +%= hashTypes(r.roc);
         try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, roc_name }), r.roc);
@@ -3080,11 +3121,14 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
             continue;
         }
         const vfile = try std.fmt.allocPrint(ctx.a, "{s}.boink", .{mod});
-        try st.boink.put(ctx.a, roc_name, try std.fs.path.join(ctx.a, &.{ dir, vfile }));
+        const vpath = try std.fs.path.join(ctx.a, &.{ dir, vfile });
+        try st.boink.put(ctx.a, roc_name, vpath);
+        try made.put(ctx.a, mod, {});
         const r = try loadVirtual(ctx, dir, app_dir, t, mod, .none) orelse {
             failed = true;
             continue;
         };
+        try first.append(ctx.a, .{ .key = mod, .kind = .boink, .path = vpath, .src = ctx.claimed_boink });
         const map_name = try std.fmt.allocPrint(ctx.a, "{s}.roc.map", .{mod});
         types +%= hashTypes(r.roc);
         try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, roc_name }), r.roc);
@@ -3093,6 +3137,39 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
         try keep.put(ctx.a, map_name, {});
         try keep.put(ctx.a, vfile, {});
     };
+    // The copy has each file that these files import at its path from the root (imports.zig).
+    const entry = if (at) |p| p.entry else try std.fmt.allocPrint(ctx.a, "{s}.roc", .{name});
+    const entry_path = try std.fs.path.join(ctx.a, &.{ app_dir, entry });
+    if (cwd.readFileAlloc(io, entry_path, ctx.a, .limited(64 << 20))) |src| {
+        try first.append(ctx.a, .{ .key = std.fs.path.stem(entry), .kind = .roc, .path = entry_path, .src = src });
+    } else |_| {}
+    var tree: importsm.Tree = .{ .a = ctx.a, .io = io, .root = app_dir, .entry_file = entry, .made = made };
+    var followed = try tree.follow(first.items);
+    if (followed.errors.items.len > 0) failed = true;
+    var nested: std.ArrayList(Copy) = .empty;
+    for (try followed.nested(ctx.a)) |f| {
+        const roc_name = try std.fmt.allocPrint(ctx.a, "{s}.roc", .{f.key});
+        if (f.kind == .roc) {
+            try nested.append(ctx.a, .{ .name = roc_name, .text = try deepenBy(ctx.a, f.src, try filePrefix(ctx, roc_name, f.key)) });
+            continue;
+        }
+        const r = try compileNested(ctx, app_dir, f.key, f.path, f.src, .none) orelse {
+            failed = true;
+            continue;
+        };
+        try nested.append(ctx.a, .{ .name = roc_name, .text = r.roc });
+        try nested.append(ctx.a, .{ .name = try std.fmt.allocPrint(ctx.a, "{s}.map", .{roc_name}), .text = r.map });
+        try st.boink.put(ctx.a, roc_name, f.path);
+    }
+    if (!failed and try tree.reportCycle(&followed)) failed = true;
+    try ctx.err.appendSlice(ctx.a, followed.errors.items);
+    for (nested.items) |c| {
+        const path = try std.fs.path.join(ctx.a, &.{ dir, c.name });
+        try cwd.createDirPath(io, std.fs.path.dirname(path).?);
+        try writeIfChanged(ctx, path, c.text);
+        if (std.mem.endsWith(u8, c.name, ".roc")) types +%= hashTypes(c.text);
+    }
+    if (try importsm.record(&tree, dir, followed, !failed)) try keep.put(ctx.a, importsm.record_name, {});
     // After an error too: `boink dev` waits for a file that is missing.
     if (at == null and try writeNpmList(ctx, dir)) try keep.put(ctx.a, devm.npm_file, {});
     if (failed) {
@@ -3104,7 +3181,6 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
     var src_dir = try cwd.openDir(io, app_dir, .{ .iterate = true });
     defer src_dir.close(io);
     var it = src_dir.iterate();
-    const Copy = struct { name: []const u8, text: []const u8 };
     var copies: std.ArrayList(Copy) = .empty;
     while (try it.next(io)) |e| {
         if (!(e.kind == .file or e.kind == .sym_link) or !std.mem.endsWith(u8, e.name, ".roc")) continue;
@@ -3115,7 +3191,7 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
         const name_copy = try ctx.a.dupe(u8, e.name);
         const src = try src_dir.readFileAlloc(io, e.name, ctx.a, .limited(64 << 20));
         var text = try deepenBy(ctx.a, src, prefix);
-        // The local packages with templates of a header (GM1): each into `pkg/<key>/` of
+        // The local packages with templates of a header (GM1): each into `_pkg/<key>/` of
         // this copy, compiled with this build's target, and the header names that copy.
         for (try templatePackages(ctx, app_dir, src)) |pk| {
             const pk_abs = try std.fs.path.resolveAlloc(ctx.a, &.{ st.cwd, pk.dir });
@@ -3128,7 +3204,7 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
                 try ctx.err.print(ctx.a, "boink: local packages with templates nest deeper than {d} at {s}\n", .{ max_pkg_depth, pk.path });
                 return null;
             }
-            const sub = try std.fs.path.join(ctx.a, &.{ dir, "pkg", pk.key });
+            const sub = try std.fs.path.join(ctx.a, &.{ dir, pkg_dir, pk.key });
             const sub_abs = try std.fs.path.resolveAlloc(ctx.a, &.{ st.cwd, sub });
             try cwd.createDirPath(io, sub);
             const rel = try std.fs.path.relativeAlloc(ctx.a, st.cwd, null, sub_abs, pk_abs);
@@ -3150,12 +3226,13 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
             defer ctx.in_package = in_package;
             const child = try stageAt(ctx, pk.dir, pk.key, pk_boinks.items, &.{}, null, .{
                 .dir = sub,
+                .entry = std.fs.path.basename(pk.path),
                 .prefix = child_prefix,
                 .chain = try std.mem.concat(ctx.a, []const u8, &.{ chain, &.{pk_abs} }),
             }) orelse return null;
             try pkg_stages.append(ctx.a, child);
             const from = try std.fmt.allocPrint(ctx.a, "\"{s}{s}\"", .{ prefix, pk.path });
-            const to = try std.fmt.allocPrint(ctx.a, "\"pkg/{s}/{s}\"", .{ pk.key, std.fs.path.basename(pk.path) });
+            const to = try std.fmt.allocPrint(ctx.a, "\"" ++ pkg_dir ++ "/{s}/{s}\"", .{ pk.key, std.fs.path.basename(pk.path) });
             text = try std.mem.replaceOwned(u8, ctx.a, text, from, to);
         }
         types +%= hashTypes(text);
@@ -3427,7 +3504,8 @@ fn translate(ctx: *Ctx, st0: *const Stage, text: []const u8) ![]u8 {
         const abs = try std.fs.path.resolveAlloc(ctx.a, &.{ st0.cwd, h.file });
         var end = k + 1;
         while (end < ls.len and header(ls[end]) == null) end += 1;
-        if (try privateHint(ctx, st0, std.fs.path.basename(abs), ls[k + 1 .. end])) |x| {
+        const own = if (stageOf(st0, abs)) |s| abs[s.abs.len + 1 ..] else std.fs.path.basename(abs);
+        if (try privateHint(ctx, st0, own, ls[k + 1 .. end])) |x| {
             pending_hint = x.text;
             if (x.title) |t| {
                 line = try retitle(ctx.a, line, t);
@@ -3527,9 +3605,12 @@ fn missingName(line: []const u8) ?struct { module: []const u8, name: []const u8 
     const t = std.mem.trim(u8, line, " \r");
     const absent = " does not exist.";
     if (std.mem.endsWith(u8, t, absent)) {
-        var it = std.mem.splitScalar(u8, t[0 .. t.len - absent.len], '.');
-        const m = it.next().?;
-        return .{ .module = m, .name = it.next() orelse return null };
+        const full = t[0 .. t.len - absent.len];
+        // An import by path: `../misc/Pad.pud`.
+        const last = if (std.mem.lastIndexOfScalar(u8, full, '/')) |slash| slash + 1 else 0;
+        const dot = std.mem.indexOfScalarPos(u8, full, last, '.') orelse return null;
+        var names = std.mem.splitScalar(u8, full[dot + 1 ..], '.');
+        return .{ .module = full[0..dot], .name = names.first() };
     }
     const hidden = " is not exposed by the module ";
     for ([_][]const u8{ "The type ", "The value " }) |head| {
@@ -3543,12 +3624,17 @@ fn missingName(line: []const u8) ?struct { module: []const u8, name: []const u8 
 }
 
 /// SCRIPT_MODULE_DESIGN 4.6: for a report that names a definition or a type of the `<script>`
-/// of a template of the app, how to reach it. `own`: the file of the report in the copy. A load
+/// of a template of the app, how to reach it. `own`: the file of the report from its copy. A load
 /// cannot move to `<script public>`: the report gets LOAD EXPORT (LOAD_DESIGN 2.10).
 fn privateHint(ctx: *Ctx, st: *const Stage, own: []const u8, body: []const []const u8) !?struct { text: []const u8, title: ?[]const u8 = null } {
     for (body) |line| {
         const miss = missingName(line) orelse continue;
-        const roc_name = try std.fmt.allocPrint(ctx.a, "{s}.roc", .{miss.module});
+        const im = importsm.parse(try std.fmt.allocPrint(ctx.a, "import {s}", .{miss.module}), 0) orelse continue;
+        const key = switch (try importsm.targetOf(ctx.a, importsm.dirOf(own), im)) {
+            .key => |x| x,
+            else => miss.module,
+        };
+        const roc_name = try std.fmt.allocPrint(ctx.a, "{s}.roc", .{key});
         const boink = findBoink(st, roc_name) orelse continue;
         if (!std.mem.endsWith(u8, boink, ".boink")) continue;
         const src = Io.Dir.cwd().readFileAlloc(ctx.io, boink, ctx.a, .limited(16 << 20)) catch continue;
@@ -3560,7 +3646,7 @@ fn privateHint(ctx: *Ctx, st: *const Stage, own: []const u8, body: []const []con
         };
         for (try loadsm.loadsOf(ctx.a, src)) |l| {
             if (!std.mem.eql(u8, l.name, miss.name)) continue;
-            const name = if (routesm.appOf(boink)) |at| at.rel else try std.fmt.allocPrint(ctx.a, "{s}.boink", .{miss.module});
+            const name = if (routesm.appOf(boink)) |at| at.rel else try std.fmt.allocPrint(ctx.a, "{s}.boink", .{key});
             const way = if (findBoink(st, own) != null)
                 "or declare a load on it here."
             else
@@ -3572,7 +3658,7 @@ fn privateHint(ctx: *Ctx, st: *const Stage, own: []const u8, body: []const []con
             const info = try parse.scanScript(ctx.a, src, s.body);
             for (try gen.splitDefs(ctx.a, src, info.copy)) |def| {
                 if ((def.kind != .value and def.kind != .type) or !std.mem.eql(u8, def.name, miss.name)) continue;
-                if (std.mem.eql(u8, own, roc_name)) return .{ .text = try std.fmt.allocPrint(ctx.a, "write `{s}`: a file names its own definitions with no `{s}.`.", .{ miss.name, miss.module }) };
+                if (std.mem.eql(u8, own, roc_name)) return .{ .text = try std.fmt.allocPrint(ctx.a, "write `{s}`: a file names its own definitions with no `{s}.`.", .{ miss.name, importsm.lastPart(miss.module) }) };
                 const role: knownm.Role = if (routesm.appOf(boink)) |at|
                     (if (std.mem.endsWith(u8, at.rel, "Page.boink")) .page else if (std.mem.eql(u8, at.rel, "routes/Layout.boink")) .root_layout else .layout)
                 else if (s.component) .component else .app;
@@ -3870,6 +3956,9 @@ test "PU6: the names that roc says another file cannot reach (SCRIPT_MODULE_DESI
     const rows = [_]Row{
         .{ .line = "P.hidden does not exist.", .module = "P", .name = "hidden" },
         .{ .line = "P.Tone.Hi does not exist.", .module = "P", .name = "Tone" },
+        .{ .line = "../misc/Pad.pud does not exist.", .module = "../misc/Pad", .name = "pud" },
+        .{ .line = "/lib/misc/Pad.Tone.Hi does not exist.", .module = "/lib/misc/Pad", .name = "Tone" },
+        .{ .line = "The type Foo is not exposed by the module ../misc/Pad.", .module = "../misc/Pad", .name = "Foo" },
         .{ .line = "The type Todo is not exposed by the module P.", .module = "P", .name = "Todo" },
         .{ .line = "The value hidden is not exposed by the module P.", .module = "P", .name = "hidden" },
         .{ .line = "P is in scope, but it doesn't have a nested type named Todo.", .module = "P", .name = "Todo" },
@@ -3903,10 +3992,11 @@ test "filePrefix: from the copy to the directory of the template" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     var ctx: Ctx = .{ .a = arena.allocator(), .io = std.testing.io, .env = undefined };
-    try std.testing.expectEqualStrings("", try filePrefix(&ctx, "routes/posts/Page.boink"));
+    try std.testing.expectEqualStrings("", try filePrefix(&ctx, "routes/posts/Page.boink", "RoutesPostsPage"));
     ctx.file_prefix = up_two;
-    try std.testing.expectEqualStrings("../../", try filePrefix(&ctx, "Note.boink"));
-    try std.testing.expectEqualStrings("../../routes/posts/", try filePrefix(&ctx, "routes/posts/Page.boink"));
+    try std.testing.expectEqualStrings("../../", try filePrefix(&ctx, "Note.boink", "Note"));
+    try std.testing.expectEqualStrings("../../../../lib/ui/", try filePrefix(&ctx, "lib/ui/Card.boink", "lib/ui/Card"));
+    try std.testing.expectEqualStrings("../../routes/posts/", try filePrefix(&ctx, "routes/posts/Page.boink", "RoutesPostsPage"));
 }
 
 test "deepen: a package header's paths get ../../ too (GM1, a local package's copy)" {
@@ -4445,6 +4535,7 @@ test {
     _ = roc_targetm;
     _ = @import("devserve.zig");
     _ = @import("near.zig");
+    _ = @import("imports.zig");
     _ = @import("new.zig");
     _ = parse;
     _ = gen;

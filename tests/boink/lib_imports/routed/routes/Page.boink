@@ -1,0 +1,5 @@
+<script lang="roc">
+import /lib/ui/Badge as UiBadge
+</script>
+
+<p><Badge label="home" /><UiBadge label="home" /></p>
