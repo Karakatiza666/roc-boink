@@ -514,7 +514,6 @@ const Bake = struct {
         for (ops, needed.blobs, outputs) |op, input, *output| {
             const packs = std.mem.eql(u8, op.tool, pluginm.pack_tool);
             const sounds = std.mem.eql(u8, op.tool, pluginm.sound_tool);
-            const args = if ((packs or sounds) and b.o.quick) try std.mem.concat(arena, []const u8, &.{ op.args, &.{"quick"} }) else op.args;
             const tool: pluginm.Tool = if (packs)
                 .{ .name = op.tool, .path = e.runner, .sha256 = try b.packVersion(e) orelse return null }
             else if (sounds)
@@ -525,12 +524,15 @@ const Bake = struct {
                 try b.tell(e, "PLUGIN TOOL", "The plugin `{s}` needs the tool `{s}`, which is not in the `tools` of its `configure`.", .{ e.name, op.tool });
                 return null;
             };
-            var parts: std.ArrayList([]const u8) = .empty;
-            try parts.append(arena, tool.sha256);
-            try parts.appendSlice(arena, args);
-            try parts.append(arena, input);
-            output.* = try std.fmt.allocPrint(arena, "{s}{c}{x:0>16}", .{ store, std.fs.path.sep, hashParts(parts.items) });
+            var args = op.args;
+            output.* = try placeOf(arena, store, tool, args, input);
             if (Io.Dir.cwd().access(b.io, output.*, .{})) |_| continue else |_| {}
+            // A build of `boink dev` takes the full output of a check or a release. A release takes no quick one.
+            if ((packs or sounds) and b.o.quick) {
+                args = try std.mem.concat(arena, []const u8, &.{ op.args, &.{"quick"} });
+                output.* = try placeOf(arena, store, tool, args, input);
+                if (Io.Dir.cwd().access(b.io, output.*, .{})) |_| continue else |_| {}
+            }
             if ((try started.getOrPut(arena, output.*)).found_existing) continue;
             // Another copy of the app may run the same op now.
             const mine = try std.fmt.allocPrint(arena, "{s}.{s}", .{ output.*, std.fs.path.basename(b.o.dir) });
@@ -550,6 +552,12 @@ const Bake = struct {
         if (!try b.runJobs(arena, e, jobs.items)) return null;
         for (outputs) |*x| x.* = try Io.Dir.cwd().readFileAlloc(b.io, x.*, arena, .limited(1 << 30));
         return outputs;
+    }
+
+    /// The file in the store with the output of a tool.
+    fn placeOf(arena: std.mem.Allocator, store: []const u8, tool: pluginm.Tool, args: []const []const u8, input: []const u8) ![]const u8 {
+        const parts = try std.mem.concat(arena, []const u8, &.{ &.{tool.sha256}, args, &.{input} });
+        return std.fmt.allocPrint(arena, "{s}{c}{x:0>16}", .{ store, std.fs.path.sep, hashParts(parts) });
     }
 
     /// The version of the encoders in the runner of `e`. Null after a message.

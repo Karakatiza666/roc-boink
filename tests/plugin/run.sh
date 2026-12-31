@@ -39,6 +39,7 @@
 # | art-clash | ArtYARD.roc, A.roc, assets/packs/yard.pack in the app | an error that names both |
 # | art-tool | the tool tests/plugin/art/up; `boink plugin pin`; then another hash | the asset in upper case; one run for each input; PLUGIN PIN, and the tool does not run |
 # | art-pack | the tool `boink-pack`; the check again; arguments that no encoder has | packed slices; no second run; PLUGIN TOOL |
+# | art-encode | check; `emit --assets` as in `boink dev`; that with a changed file; build; `emit --assets` | the runs of the encoder: one for each file, then 0, 1, 1, 0. `boink dev` takes the output of a check or a release, and a release takes none of `boink dev` |
 # | art-noplug | `boink check --no-plugins` of art    | the directory art is told |
 # | golden  | the ok, exe, roc, exe-roc, md, md-roc, md-cell, md-boink and md-folder-report cases | each map and report equals its golden in tests/plugin/golden/ (UPDATE_GOLDEN=1 writes them) |
 # | exe     | the Exe plugin tests/plugin/exe/banner, Page.up as Page.ex; `boink plugin pin` | the wasm; Page.roc.map names Page.ex; the banner line (so: HOME unset, cwd the staged dir) |
@@ -477,6 +478,27 @@ else
 		expect art-pack $? "── ● PLUGIN TOOL ── $d/Build.roc:" "zig build host boink plugin-host"
 	fi
 fi
+
+# art-encode: a picture that a check or a release has encoded is not encoded again for `boink dev`.
+art_copy art-encode
+d=$out/art-encode
+sed -i 's|{ prefix: "Art" }|{ prefix: "Art", pack: ["bytes"] }|' "$d/Build.roc"
+# The size of a slice is not that of its file.
+sed -i 's/ArtYARD.size == 12/ArtYARD.size > 0/; s/ArtHALL.size == 0/ArtHALL.size > 0/' "$d/app.roc"
+count=0 runs=
+for step in check dev change build dev; do
+	case $step in
+		check | build) $step art-encode ;;
+		*)
+			[ $step = change ] && printf 'another yard' > "$(ls "$d"/art/yard/*.raw | head -1)"
+			timeout 300 "$boink" emit --app="$d/app.roc" --roc="$roc" --assets > "$out/art-encode.log" 2>&1
+			;;
+	esac
+	files=$(ls "$d/.boink/plugin-ops" | wc -l)
+	runs+=" $((files - count))"
+	count=$files
+done
+if [ "$runs" = " $(ls "$d"/art/{yard,hall}/*.raw | wc -l) 0 1 1 0" ]; then say "art-encode ok"; else bad "art-encode: the encoder ran$runs times" art-encode; fi
 
 # exe: an Exe plugin (P12) next to the Roc plugin. Page.up is Page.ex, so the Exe plugin
 # makes the module Page. HOME is set here: the plugin fails when boink passes it on.

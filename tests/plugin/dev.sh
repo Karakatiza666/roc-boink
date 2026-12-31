@@ -22,8 +22,8 @@
 # | markup of hello.txt (the button's text) | level 2: `markup 1 with no build`, no build 2    |
 # | code of hello.txt (`n + 1` to `n + 2`)  | level 1: build 2                                |
 # | then, the plugin tests/plugin/art, after a `boink check`: |
-# | none (the first build)                  | no batch runs, and no asset is written          |
-# | a comment in app.roc                    | build 2, and the same                           |
+# | none (the first build)                  | the batches run once more, with `Env.dev`       |
+# | a comment in app.roc                    | build 2, no batch runs, and no asset is written |
 # | bytes of art/yard/1.raw, the same size  | no build: the new pack, `assets with no build`  |
 # | a file of the app's assets/             | no build, `assets with no build`                |
 # | bytes that the plugin refuses           | no build: the report, and the old pack stays    |
@@ -146,8 +146,9 @@ fi
 kill "$pid" 2> /dev/null
 wait "$pid" 2> /dev/null
 
-# Assets (`emit`): the title of a stored warning is changed. A batch that runs again writes its
-# record again, and then the title is the old one.
+# Assets (`emit`): after the first build, the title of a stored warning is changed. A batch that runs again writes
+# its record again, and then the title is the old one. The records of a check are not those of `boink dev`, because
+# a plugin can make other files for `Env.dev`. run.sh (art-encode) tests that no encoder runs twice.
 rm -rf "$d"
 cp -r examples/plugin "$d"
 rm -rf "$d/.boink"
@@ -157,14 +158,13 @@ printf 'yard one' > "$d/art/yard/1.raw"
 sed -i 's|^\tupper: "plugins/upper/main.roc",|&\n\tart: "../../tests/plugin/art/main.roc",|; s|^import upper.Upper|&\nimport art.Art|; s|^\t\tBoinkPlugin.use(Upper.plugin, .*|&\n\t\tBoinkPlugin.use(Art.plugin, { prefix: "Art" }),|' "$d/Build.roc"
 "$boink" check --roc="$roc" "$d/app.roc" > "$log" 2>&1 || { say "assets: boink check failed"; sed 's/^/    /' "$log"; fail=1; }
 emit=$d/.boink/app/plugins/art/emit
-sed -i 's/EMPTY ART/KEPT ART/' "$emit"/*.batch
 times() { (cd "$d/.boink/app" && stat -c '%n %y' assets/packs/* plugins/art/emit/*.batch plugins/art/emit/join); }
-before=$(times)
 unchanged() { grep -qF "KEPT ART" "$emit"/*.batch && [ "$(times)" = "$before" ]; }
 "$boink" dev --roc="$roc" --port="$port" --max-seconds=200 "$d/app.roc" > "$log" 2>&1 &
 pid=$!
 if wait_for "build 1 ok" 180; then
-	if unchanged; then say "assets ok (the first build runs no batch)"; else say "assets: the first build made a batch again"; fail=1; fi
+	sed -i 's/EMPTY ART/KEPT ART/' "$emit"/*.batch
+	before=$(times)
 	sleep 0.5
 	echo '# a change of the app' >> "$d/app.roc"
 	if wait_for "build 2 ok" 120; then

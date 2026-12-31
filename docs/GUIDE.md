@@ -3217,7 +3217,7 @@ boink roc --seconds=180 check app.roc
 
 The app that `boink run` starts has no limit. The limits of a plugin are in [Files and modules from bytes](#files-and-modules-from-bytes).
 
-When boink ends, also after Ctrl+C, it stops roc, the plugins and their child processes. On Linux and macOS they go on when boink itself is killed with SIGKILL.
+When boink ends, also after Ctrl+C, it stops roc, the plugins and their child processes. On Linux and macOS they go on when boink itself is killed with SIGKILL, so a program that starts boink ends it with SIGTERM.
 
 ## Run a web app in dev mode
 
