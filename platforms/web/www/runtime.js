@@ -2918,6 +2918,8 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
     if (life.dead) return false;
     try {
       const r = f();
+      // A turn that does not refresh the view can write lines too.
+      drainLog();
       // An idle frame loop (game.js) starts again after an update.
       root[WAKE]?.();
       return r;

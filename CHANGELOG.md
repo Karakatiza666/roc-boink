@@ -79,6 +79,7 @@ Games of [rocconstein](https://github.com/Karakatiza666/rocconstein) on Boink.
 
 ### Fixed
 
+- Web: a `dbg` or `echo!` line of a turn of a game is on the console in that turn. Before, it waited for the next change of the page, so a paused game showed no line.
 - Android, iOS, macOS and DVUI: the workgroup memory of a compute shader starts at zero, as WGSL says and as in browsers. Before, a kernel that counts on it could give wrong results there, such as the radix sort of `gpu-prims`. Large workgroup memory costs time on phones: 4 ms for 1024 workgroups with 6 KB each on a Pixel 8 Pro.
 - `rocl check` after a crash of the compiler runs `check --no-cache` again, and no longer reads `check` as the name of a shorthand.
 - `rocl check`, `eval` and `fmt` give an error with its reason when the compiler dies, prints nothing or stops after a part of its output. Before, a check could end with `0 errors`. A compiler that cannot run is an error of `check` too.
