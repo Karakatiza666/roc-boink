@@ -380,8 +380,7 @@ impl Media {
         unsafe { (self.table.hold)(self.service, held as u32) };
     }
 
-    /// The spec host: files of `assets/` changed, a path on each line. True: a task takes them.
-    #[cfg(feature = "spec")]
+    /// Dev mode and the spec host: files of `assets/` changed, a path on each line. True: a task takes them.
     pub fn changed(&self, paths: &str) -> bool {
         unsafe { (self.table.changed)(self.service, paths.as_ptr(), paths.len()) != 0 }
     }

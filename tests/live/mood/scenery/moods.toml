@@ -1,0 +1,7 @@
+[picture.day]
+near = 260
+blue = 0.5
+
+[picture.night]
+near = 90
+blue = 0.1

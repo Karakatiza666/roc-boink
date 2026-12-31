@@ -94,8 +94,23 @@ BoinkPlugin :: [].{
 	Op : { tool : Str, args : List(Str), input : List(U8) }
 
 	## What `emit` and `join` give. `files`: the assets of the app. `modules`: Roc modules, by name
-	## (`Props`). `facts`: what `join` gets of this batch. `diags`: warnings.
-	Emitted : { files : List(File), modules : List({ name : Str, text : Str }), facts ?: Str, diags ?: List(Diag) }
+	## (`Props`). `facts`: what `join` gets of this batch. `diags`: warnings. `values`: at
+	## most one for each of `modules`.
+	Emitted : { files : List(File), modules : List({ name : Str, text : Str }), facts ?: Str, diags ?: List(Diag), values ?: List(Value) }
+
+	## A value of a module of `emit`, such as the numbers of a picture. When a change in `boink dev` is only
+	## in this value, the running app gets `bytes`, and no build runs. It is as `Data`, but the plugin has
+	## the bytes itself.
+	##
+	## `module`: its name (`Scenery`). `name`: the value in it (`rows`). The app names it at one place (`Scenery.rows`), and has the
+	## text `"Scenery.rows"` of `file` in its code. `file`: the path of the bytes, a name with no `/`. It is empty after each
+	## build. `key`: all of the module that the app can see but this value, such as its types and
+	## the names of the pictures. Another `key` needs a build.
+	##
+	## `schema`: a hash of the form of `bytes`. The module has the same number, so an app with another
+	## form does not read the file. boink writes it before the bytes, in 8 bytes, the lowest first
+	## (`DevMode.watch_value!`, `DevMode.value`).
+	Value : { module : Str, name : Str, file : Str, schema : U64, bytes : List(U8), key : Str }
 
 	## The plugin object.
 	##

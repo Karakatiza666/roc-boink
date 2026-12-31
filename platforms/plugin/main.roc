@@ -409,7 +409,7 @@ expect {
 	got.line == "{\"blobs\":[2],\"ok\":true,\"ops\":[{\"args\":[\"-q\"],\"tool\":\"bc7\"}]}" and got.blobs == [[1, 2]]
 }
 
-## The reply to `emit` and `join`: the blobs are the bytes of the files.
+## The reply to `emit` and `join`: the blobs are the bytes of the files, then those of the values.
 emitted : Try(Emitted, List(Diag)) -> WithBytes
 emitted = |got|
 	match got {
@@ -418,19 +418,27 @@ emitted = |got|
 				ok: Bool.True,
 				files: out.files.map(|f| f.path),
 				modules: out.modules,
+				values: (out.?values ?? []).map(|v| { module: v.module, name: v.name, file: v.file, schema: v.schema, key: v.key }),
 				facts: out.?facts ?? "",
 				diags: diag_infos(out.?diags ?? []),
-				blobs: out.files.map(|f| f.bytes.len()),
+				blobs: blobs_of(out).map(|b| b.len()),
 			}),
-			blobs: out.files.map(|f| f.bytes),
+			blobs: blobs_of(out),
 		}
 		Err(diags) => without_bytes(refused(diags))
 	}
 
+blobs_of : Emitted -> List(List(U8))
+blobs_of = |out| out.files.map(|f| f.bytes).concat((out.?values ?? []).map(|v| v.bytes))
+
 expect {
-	got = emitted(Ok({ files: [{ path: "a.bin", bytes: [7] }], modules: [{ name: "A", text: "x" }] }))
-	got.line == "{\"blobs\":[1],\"diags\":[],\"facts\":\"\",\"files\":[\"a.bin\"],\"modules\":[{\"name\":\"A\",\"text\":\"x\"}],\"ok\":true}" and got.blobs == [[7]]
+	value = { module: "A", name: "rows", file: "A.rows", schema: 18446744073709551615, bytes: [8, 9], key: "k" }
+	got = emitted(Ok({ files: [{ path: "a.bin", bytes: [7] }], modules: [{ name: "A", text: "x" }], values: [value] }))
+	info = "{\"file\":\"A.rows\",\"key\":\"k\",\"module\":\"A\",\"name\":\"rows\",\"schema\":18446744073709551615}"
+	got.line == "{\"blobs\":[1,2],\"diags\":[],\"facts\":\"\",\"files\":[\"a.bin\"],\"modules\":[{\"name\":\"A\",\"text\":\"x\"}],\"ok\":true,\"values\":[${info}]}" and got.blobs == [[7], [8, 9]]
 }
+
+expect emitted(Ok({ files: [], modules: [{ name: "A", text: "x" }] })).blobs.is_empty()
 
 ## The reply of a hook that gave `Err`.
 refused : List(Diag) -> Str

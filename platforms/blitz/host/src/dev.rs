@@ -22,6 +22,7 @@ pub struct Table {
     apply_notice: fn() -> bool,
     apply_error: fn() -> bool,
     apply_specs: fn() -> bool,
+    apply_assets: fn(),
     painted: fn(),
     error_path: fn() -> Option<PathBuf>,
     key_of: fn(&crate::blitzview::Blitz, usize) -> String,
@@ -58,6 +59,7 @@ static IMPL: Table = Table {
     apply_notice: d::apply_notice,
     apply_error: d::apply_error,
     apply_specs: d::apply_specs,
+    apply_assets: d::apply_assets,
     painted: d::painted,
     error_path: d::error_path,
     key_of: d::key_of,
@@ -142,6 +144,11 @@ pub fn apply_error() -> bool {
 }
 pub fn apply_specs() -> bool {
     t().is_some_and(|t| (t.apply_specs)())
+}
+pub fn apply_assets() {
+    if let Some(t) = t() {
+        (t.apply_assets)()
+    }
 }
 pub fn painted() {
     if let Some(t) = t() {

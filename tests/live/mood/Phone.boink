@@ -1,0 +1,17 @@
+<script lang="roc">
+import core.Ctx
+import Sky
+
+Model : { sky : Sky }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, ctx| {
+	ctx.at(sky).run!(Sky.watch!)
+	{ sky: Sky.new({}) }
+}
+</script>
+
+<column spacing={12} padding={All(20)}>
+	<text>{Sky.line(sky)}</text>
+	<button onclick={|_| sky = Sky.tap(sky)}>tap</button>
+</column>

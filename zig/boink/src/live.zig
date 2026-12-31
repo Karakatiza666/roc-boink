@@ -20,6 +20,8 @@ pub const Uses = struct {
     module: []const u8,
     name: []const u8,
     file: []const u8,
+    /// `plugin.Value`: its key has all other names of the module, so a use of them is no problem.
+    others_in_key: bool = false,
     value: usize = 0,
     other: ?[]const u8 = null,
     takes: bool = false,
@@ -44,7 +46,7 @@ pub const Uses = struct {
                 const word = nameAt(line, at);
                 if (std.mem.eql(u8, word, u.name)) {
                     u.value += 1;
-                } else if (word.len > 0 and !std.ascii.isUpper(word[0])) u.other = try textm.print(a, "{s}.{s}", .{ u.module, word });
+                } else if (!u.others_in_key and word.len > 0 and !std.ascii.isUpper(word[0])) u.other = try textm.print(a, "{s}.{s}", .{ u.module, word });
             }
         }
     }
@@ -173,6 +175,17 @@ test "Uses: when the value alone is enough" {
         const got = try u.problem(a);
         if (row.problem) |want| try std.testing.expectEqualStrings(want, got orelse "none") else try std.testing.expect(got == null);
     }
+}
+
+test "Uses: the key of a `plugin.Value` has the other names" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var u: Uses = .{ .module = "Sky", .name = "rows", .file = "Sky.rows", .others_in_key = true };
+    try u.read(a, "import Sky\nx = f(Sky.rows, \"Sky.rows\", Sky.day)\n");
+    try std.testing.expectEqual(null, try u.problem(a));
+    try u.read(a, "y = Sky.rows\n");
+    try std.testing.expectEqualStrings("the app has `Sky.rows` at 2 places", (try u.problem(a)).?);
 }
 
 test "imports, withPackages and bytesOf" {

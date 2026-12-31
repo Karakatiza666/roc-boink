@@ -699,8 +699,8 @@ fn opCount(n: pluginm.Needed) usize {
     return n.ops.len;
 }
 
-fn fileCount(e: pluginm.Emitted) usize {
-    return e.files.len;
+fn blobCount(e: pluginm.Emitted) usize {
+    return e.files.len + e.values.len;
 }
 
 /// The line of `needs` or `emit`, and the blobs after it: the files, then `results`.
@@ -726,12 +726,12 @@ fn boundNeeds(p: *anyopaque, a: std.mem.Allocator, batch: pluginm.Batch) anyerro
 
 fn boundEmit(p: *anyopaque, a: std.mem.Allocator, batch: pluginm.Batch, results: []const []const u8) anyerror!pluginm.WithBlobs(pluginm.Emitted) {
     const line, const blobs = try batchLine(p, a, "emit", batch, results);
-    return boundBatch(pluginm.Emitted, fileCount, p, a, "emit", line, blobs);
+    return boundBatch(pluginm.Emitted, blobCount, p, a, "emit", line, blobs);
 }
 
 fn boundJoin(p: *anyopaque, a: std.mem.Allocator, facts: []const pluginm.Facts) anyerror!pluginm.WithBlobs(pluginm.Emitted) {
     const b: *Bound = @ptrCast(@alignCast(p));
-    return boundBatch(pluginm.Emitted, fileCount, p, a, "join", try pluginm.encode(a, pluginm.JoinRequest{ .plugin = b.name, .facts = facts }), &.{});
+    return boundBatch(pluginm.Emitted, blobCount, p, a, "join", try pluginm.encode(a, pluginm.JoinRequest{ .plugin = b.name, .facts = facts }), &.{});
 }
 
 /// The plugin `info` of `Build.roc` as boink calls it.

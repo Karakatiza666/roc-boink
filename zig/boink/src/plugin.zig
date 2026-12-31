@@ -308,16 +308,28 @@ pub const PackRequest = struct { op: []const u8 = "pack", args: []const []const 
 
 pub const Module = struct { name: []const u8, text: []const u8 };
 
+/// `BoinkPlugin.Value`.
+pub const Value = struct {
+    module: []const u8 = "",
+    name: []const u8 = "",
+    file: []const u8 = "",
+    schema: u64 = 0,
+    key: []const u8 = "",
+    /// The file for the running app: `schema`, then the bytes of the plugin. Not in a reply, whose blobs have them.
+    contents: []const u8 = "",
+};
+
 /// What `join` gets of a batch.
 pub const Facts = struct { name: []const u8, facts: []const u8 };
 
 pub const JoinRequest = struct { op: []const u8 = "join", plugin: []const u8, facts: []const Facts };
 
-/// The reply to `emit` and `join`. The blobs are the bytes of the files.
+/// The reply to `emit` and `join`. The blobs are the bytes of the files, then those of the values.
 pub const Emitted = struct {
     ok: bool,
     files: []const []const u8 = &.{},
     modules: []const Module = &.{},
+    values: []const Value = &.{},
     facts: []const u8 = "",
     diags: []const Diag = &.{},
 };

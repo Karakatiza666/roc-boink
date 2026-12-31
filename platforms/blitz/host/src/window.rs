@@ -783,6 +783,8 @@ impl App {
         crate::dev::apply_notice();
         // Level 2 (an app built by `boink dev`): new markup from boink, the window and the model kept.
         crate::dev::apply_specs();
+        // New files of `assets/` for the tasks that watch them.
+        crate::dev::apply_assets();
         // The app-level quit (Cmd+Q on macOS, quit.rs): the main window's close.
         if crate::quit::take() {
             self.close_requested(el, 0);

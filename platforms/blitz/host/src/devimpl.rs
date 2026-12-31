@@ -58,6 +58,10 @@
 //!   The first frame of a window after a swap prints its save-to-paint time: from the
 //!   file's mtime to the end of that frame's render (`painted`).
 //!
+//! - **Assets.** A new first line `assets <seq>` of `dev-assets` next to the state file: the other
+//!   lines are paths of `assets/` that changed. The tasks that watch them hear of it, and
+//!   `<seq> 1`, or `<seq> 0` when no task took them, goes into `dev-assets-taken`.
+//!
 //! The headless harness (`--boink-ui`) runs the same code: the windows are its documents
 //! (sizes only), its `wait` and `until` steps take the signal and the error file.
 
@@ -88,6 +92,8 @@ struct Dev {
     restore: HashMap<String, Geo>,
     /// `dev-specs`: new markup from boink (level 2, the dev host).
     specs: PathBuf,
+    /// `dev-assets`: the changed files of `assets/`.
+    assets: PathBuf,
     /// `BOINK_DEV_BUILD`: the build number boink gave this app (None: any).
     build: Option<String>,
 }
@@ -99,6 +105,12 @@ static TERM: AtomicBool = AtomicBool::new(false);
 static ERROR_CHANGED: AtomicBool = AtomicBool::new(true);
 /// The stamp of `dev-specs` changed since the loop last read it (level 2).
 static SPECS_CHANGED: AtomicBool = AtomicBool::new(false);
+/// The stamp of `dev-assets` changed, or no task took the last paths yet.
+static ASSETS_CHANGED: AtomicBool = AtomicBool::new(false);
+/// The last message of `dev-assets`: its number, when it came, and whether it has its answer.
+static ASSETS: Mutex<Option<(u32, Instant, bool)>> = Mutex::new(None);
+/// How long a message waits for the watch of a task, which an app at its start may not have yet.
+const ASSETS_WAIT: Duration = Duration::from_secs(1);
 /// The last swap not painted yet: its seq and the mtime of its `dev-specs` (level 2).
 static SWAPPED: Mutex<Option<(String, std::time::SystemTime)>> = Mutex::new(None);
 /// The quit file was seen: SIGTERM's path runs, and `save` deletes the file.
@@ -184,6 +196,7 @@ pub fn init() -> bool {
     install_term();
     eprintln!("[host] dev: state {} ({} windows), errors from {}, quit file {}", state.display(), restore.len(), error.display(), quit.display());
     let specs = state.parent().unwrap_or(Path::new(".")).join("dev-specs");
+    let assets = state.parent().unwrap_or(Path::new(".")).join("dev-assets");
     let build = std::env::var("BOINK_DEV_BUILD").ok().filter(|v| !v.is_empty());
     eprintln!("[host] dev: markup from {} (build {})", specs.display(), build.as_deref().unwrap_or("any"));
     let _ = DEV.set(Dev {
@@ -194,6 +207,7 @@ pub fn init() -> bool {
         model_len,
         restore,
         specs,
+        assets,
         build,
     });
     true
@@ -233,12 +247,14 @@ pub fn watch(wake: Arc<dyn Fn() + Send + Sync>) {
     let path = d.error.clone();
     let quit = d.quit.clone();
     let specs = d.specs.clone();
+    let assets = d.assets.clone();
     let t = std::thread::Builder::new()
         .name("boink-dev".into())
         .spawn(move || {
             let mut last = stamp_of(&path);
             // None: a file there at the start is read once (its build number decides).
             let mut last_specs = None;
+            let mut last_assets = None;
             loop {
                 let poked = match WAKE.get() {
                     Some(w) => w.wait(POLL_MS),
@@ -264,6 +280,14 @@ pub fn watch(wake: Arc<dyn Fn() + Send + Sync>) {
                         SPECS_CHANGED.store(true, Ordering::SeqCst);
                     }
                     changed || c
+                };
+                let changed = {
+                    let now = specs_key(&assets);
+                    if specs_changed(&last_assets, &now) {
+                        ASSETS_CHANGED.store(true, Ordering::SeqCst);
+                    }
+                    last_assets = now;
+                    changed || ASSETS_CHANGED.load(Ordering::SeqCst)
                 };
                 // The quit file: as SIGTERM (once).
                 let quit_now = !QUIT.load(Ordering::SeqCst) && quit.exists();
@@ -523,6 +547,43 @@ pub fn apply_specs() -> bool {
     true
 }
 
+/// After a change of `dev-assets`: its paths go to the tasks that watch them, and the answer to boink.
+pub fn apply_assets() {
+    let Some(d) = DEV.get() else { return };
+    if !ASSETS_CHANGED.load(Ordering::SeqCst) {
+        return;
+    }
+    ASSETS_CHANGED.store(false, Ordering::SeqCst);
+    let Ok(text) = std::fs::read_to_string(&d.assets) else { return };
+    let Some((seq, paths)) = parse_assets(&text) else { return };
+    let mut last = ASSETS.lock().unwrap_or_else(|e| e.into_inner());
+    let since = match *last {
+        Some((n, _, true)) if n == seq => return,
+        Some((n, since, false)) if n == seq => since,
+        _ => Instant::now(),
+    };
+    let taken = crate::media::loaded().is_some_and(|m| m.changed(paths));
+    let answered = taken || since.elapsed() >= ASSETS_WAIT;
+    *last = Some((seq, since, answered));
+    if !answered {
+        // The next turn of the watch thread asks again.
+        ASSETS_CHANGED.store(true, Ordering::SeqCst);
+        return;
+    }
+    let to = d.assets.with_file_name("dev-assets-taken");
+    let new = d.assets.with_file_name("dev-assets-taken.tmp");
+    if let Err(e) = std::fs::write(&new, format!("{seq} {}", taken as u8)).and_then(|()| std::fs::rename(&new, &to)) {
+        eprintln!("[host] dev: cannot write {}: {e}", to.display());
+    }
+    eprintln!("[host] dev: changed assets {seq} {}", if taken { "taken" } else { "not taken" });
+}
+
+/// The number and the paths of a `dev-assets` file.
+fn parse_assets(text: &str) -> Option<(u32, &str)> {
+    let (head, paths) = text.split_once('\n')?;
+    Some((head.strip_prefix("assets ")?.parse().ok()?, paths))
+}
+
 /// A window rendered a frame: the first one after a swap prints the save-to-paint time.
 pub fn painted() {
     let Some((seq, m)) = SWAPPED.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
@@ -592,6 +653,7 @@ pub fn harness_turn() -> Vec<String> {
     if apply_notice() {
         out.push("  dev: the notice changed".to_string());
     }
+    apply_assets();
     if apply_specs() {
         out.push("  dev: new markup swapped in".to_string());
     }

@@ -53,7 +53,7 @@ pub const Options = struct {
 };
 
 /// A module that a plugin made.
-pub const Made = struct { name: []const u8, text: []const u8, plugin: []const u8 };
+pub const Made = struct { name: []const u8, text: []const u8, value: ?pluginm.Value = null, plugin: []const u8 };
 
 /// Run the batch hooks of `plugins`. The modules, or null after a message.
 pub fn run(o: Options, plugins: []const pluginm.Transformer) !?[]const Made {
@@ -90,6 +90,7 @@ const Record = struct {
     key: u64,
     files: []const struct { path: []const u8, hash: u64 } = &.{},
     modules: []const pluginm.Module = &.{},
+    values: []const pluginm.Value = &.{},
     facts: []const u8 = "",
     diags: []const pluginm.Diag = &.{},
 };
@@ -385,7 +386,9 @@ const Bake = struct {
             break :record try b.make(p, s, who, key, record_path) orelse return null;
         };
         if (!try plugin_diagm.tell(b.a, b.io, b.o.err, b.o.app_dir, e.name, try b.own(e), record.diags)) return null;
+        const first = b.modules.items.len;
         for (record.modules) |m| if (!try b.addModule(e, who, m)) return null;
+        for (record.values) |v| if (!try b.addValue(e, who, b.modules.items[first..], v)) return null;
         return record.facts;
     }
 
@@ -400,6 +403,20 @@ const Bake = struct {
         };
         try b.modules.append(b.a, .{ .name = m.name, .text = m.text, .plugin = e.name });
         return true;
+    }
+
+    /// Give the value to its module, one of `modules`.
+    fn addValue(b: *Bake, e: pluginm.Entry, who: []const u8, modules: []Made, v: pluginm.Value) !bool {
+        if (std.mem.indexOfScalar(u8, v.file, '/') != null) {
+            try b.tell(e, "PLUGIN PATH", "{s} gives the value `{s}.{s}` the file `{s}`. The file of a value is in no directory.", .{ who, v.module, v.name, v.file });
+            return false;
+        }
+        for (modules) |*m| if (std.mem.eql(u8, m.name, v.module) and m.value == null) {
+            m.value = v;
+            return b.claimAsset(e, who, v.file);
+        };
+        try b.tell(e, "PLUGIN MODULE", "{s} makes the value `{s}.{s}`. It makes no module `{s}`, or one with another value.", .{ who, v.module, v.name, v.module });
+        return false;
     }
 
     /// Call the hooks for `s`, write the assets and the record. Null after a message.
@@ -421,8 +438,8 @@ const Bake = struct {
             try b.refused(e, who, got.reply.diags);
             return null;
         }
-        const files = try arena.alloc(@typeInfo(@FieldType(Record, "files")).pointer.child, got.blobs.len);
-        for (got.reply.files, got.blobs, files) |path, bytes, *f| {
+        const files = try arena.alloc(@typeInfo(@FieldType(Record, "files")).pointer.child, got.reply.files.len);
+        for (got.reply.files, got.blobs[0..files.len], files) |path, bytes, *f| {
             if (!try b.claimAsset(e, who, path)) return null;
             f.* = .{ .path = path, .hash = std.hash.Wyhash.hash(0, bytes) };
             b.writeAsset(path, bytes, f.hash) catch |x| switch (x) {
@@ -433,7 +450,12 @@ const Bake = struct {
                 },
             };
         }
-        try b.writeJson(record_path, Record{ .key = key, .files = files, .modules = got.reply.modules, .facts = got.reply.facts, .diags = got.reply.diags });
+        const values = try arena.dupe(pluginm.Value, got.reply.values);
+        for (values, got.blobs[files.len..]) |*v, bytes| {
+            const schema = std.mem.toBytes(std.mem.nativeToLittle(u64, v.schema));
+            v.contents = try std.mem.concat(arena, u8, &.{ &schema, bytes });
+        }
+        try b.writeJson(record_path, Record{ .key = key, .files = files, .modules = got.reply.modules, .values = values, .facts = got.reply.facts, .diags = got.reply.diags });
         // In the memory of the build: `got` is in `arena`.
         return b.readJson(Record, record_path) orelse error.ReadFailed;
     }
@@ -875,6 +897,53 @@ test "run: only a batch with a change is made again; assets, facts, messages, cl
     // No plugin: no assets.
     _ = (try run(o, &.{})).?;
     try std.testing.expectError(error.FileNotFound, tmp.dir.access(io, ".boink/app/assets", .{}));
+}
+
+test "run: a value goes to its module, also from the record, with its schema before the bytes" {
+    const ValuePlugin = struct {
+        var emits: u32 = 0;
+        var value: pluginm.Value = .{};
+        fn emit(_: *anyopaque, a: std.mem.Allocator, batch: pluginm.Batch, _: []const []const u8) anyerror!pluginm.WithBlobs(pluginm.Emitted) {
+            emits += 1;
+            return .{
+                .reply = .{ .ok = true, .files = &.{"a.bin"}, .modules = &.{ .{ .name = "Other", .text = "o" }, .{ .name = "Sky", .text = "s" } }, .values = try a.dupe(pluginm.Value, &.{value}) },
+                .blobs = try a.dupe([]const u8, &.{ "file", batch.files[0].bytes }),
+            };
+        }
+    };
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const app_dir = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    var err: std.ArrayList(u8) = .empty;
+    const o: Options = .{ .a = a, .io = io, .err = &err, .dir = try std.fs.path.join(a, &.{ app_dir, ".boink/app" }), .app_dir = app_dir };
+    for ([_][]const u8{ "art", ".boink/app/plugins" }) |d| try tmp.dir.createDirPath(io, d);
+    try tmp.dir.writeFile(io, .{ .sub_path = "art/1.a", .data = "\xff\x00z" });
+    var plugin = ArtPlugin.plugin;
+    plugin.emit = ValuePlugin.emit;
+    plugin.join = null;
+
+    ValuePlugin.value = .{ .module = "Sky", .name = "rows", .file = "Sky.rows", .schema = 258, .key = "k" };
+    for (0..2) |_| {
+        const made = (try run(o, &.{plugin})).?;
+        try std.testing.expect(made[0].value == null);
+        try std.testing.expectEqualStrings("Sky.rows", made[1].value.?.file);
+        try std.testing.expectEqualSlices(u8, "\x02\x01\x00\x00\x00\x00\x00\x00\xff\x00z", made[1].value.?.contents);
+    }
+    try std.testing.expectEqual(@as(u32, 1), ValuePlugin.emits);
+
+    // No such module, and a file in a directory.
+    for ([_][3][]const u8{ .{ "None", "None.rows", "PLUGIN MODULE" }, .{ "Sky", "a/Sky.rows", "PLUGIN PATH" } }, [_][]const u8{ "2", "3" }) |case, version| {
+        err.clearRetainingCapacity();
+        plugin.entry.version = version;
+        ValuePlugin.value.module = case[0];
+        ValuePlugin.value.file = case[1];
+        try std.testing.expect(try run(o, &.{plugin}) == null);
+        try std.testing.expect(std.mem.indexOf(u8, err.items, case[2]) != null);
+    }
 }
 
 test "run: a plugin with the name `assets`" {

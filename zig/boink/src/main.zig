@@ -688,7 +688,7 @@ const modules_record = "plugins/modules";
 
 fn modulesHash(a: std.mem.Allocator, made: []const plugin_emitm.Made) ![]const u8 {
     var h = std.hash.Wyhash.init(0);
-    for (made) |m| for ([_][]const u8{ m.name, m.text }) |part| {
+    for (made) |m| for ([_][]const u8{ m.name, if (m.value) |v| v.key else m.text }) |part| {
         h.update(std.mem.asBytes(&part.len));
         h.update(part);
     };
@@ -697,8 +697,8 @@ fn modulesHash(a: std.mem.Allocator, made: []const plugin_emitm.Made) ![]const u
 
 /// `boink emit --app=app.roc --assets`: the files that the plugins of `app` make from their
 /// `sources`, into `.boink/<app>/assets/`, with no build. Exit 0: the app's modules are those of
-/// the last build, so its program fits the new files. Exit 3: they changed, so the app must be
-/// built. Exit 1: after the messages of a plugin.
+/// the last build but for their values (`plugin.Value`), so its program fits the new files and takes the new
+/// values. Exit 3: another change, so the app must be built, and stdout says why. Exit 1: after the messages of a plugin.
 fn emitAssets(ctx: *Ctx, app: []const u8) !u8 {
     const app_dir = std.fs.path.dirname(app) orelse ".";
     const name = std.fs.path.stem(app);
@@ -720,7 +720,36 @@ fn emitAssets(ctx: *Ctx, app: []const u8) !u8 {
     try Io.Dir.cwd().createDirPath(ctx.io, dir);
     const made = try plugin_emitm.run(.{ .a = ctx.a, .io = ctx.io, .err = &ctx.err, .dir = dir, .app_dir = app_dir, .env = ctx.env, .verify = false, .quick = ctx.quick_assets }, loaded.plugins) orelse return 1;
     const built = Io.Dir.cwd().readFileAlloc(ctx.io, try std.fs.path.join(ctx.a, &.{ dir, modules_record }), ctx.a, .limited(64)) catch return 3;
-    return if (std.mem.eql(u8, built, try modulesHash(ctx.a, made))) 0 else 3;
+    if (!std.mem.eql(u8, built, try modulesHash(ctx.a, made))) return livePrint(ctx, "a module of a plugin changed");
+    for (made) |m| if (m.value) |value| {
+        const code = try giveValue(ctx, dir, app, m, value);
+        if (code != 0) return code;
+    };
+    return 0;
+}
+
+/// Write the value of the module `m` for the running app. The exit code of `emitAssets`.
+fn giveValue(ctx: *Ctx, dir: []const u8, app: []const u8, m: plugin_emitm.Made, value: pluginm.Value) !u8 {
+    const live = try livem.liveDir(ctx.a, dir);
+    const built = readText(ctx, try textm.print(ctx.a, "{s}/{s}.built", .{ live, m.name })) orelse return livePrint(ctx, "there is no build with the values of the plugins");
+    const asset = try std.fs.path.join(ctx.a, &.{ live, sitem.assets_dir, value.file });
+    if (std.mem.eql(u8, built, m.text) and isEmpty(ctx, asset)) return 0;
+    var uses: livem.Uses = .{ .module = m.name, .name = value.name, .file = value.file, .others_in_key = true };
+    const app_src = readText(ctx, try std.fs.path.join(ctx.a, &.{ dir, std.fs.path.basename(app) })) orelse return livePrint(ctx, "there is no build of the app");
+    var texts: std.ArrayList([]const u8) = .empty;
+    try texts.append(ctx.a, app_src);
+    var seen: std.StringHashMapUnmanaged(void) = .empty;
+    var i: usize = 0;
+    while (i < texts.items.len) : (i += 1) {
+        try uses.read(ctx.a, texts.items[i]);
+        for (try livem.imports(ctx.a, texts.items[i])) |mod| {
+            if (std.mem.eql(u8, mod, m.name) or (try seen.getOrPut(ctx.a, mod)).found_existing) continue;
+            try texts.append(ctx.a, readText(ctx, try textm.print(ctx.a, "{s}/{s}.roc", .{ dir, mod })) orelse continue);
+        }
+    }
+    if (try uses.problem(ctx.a)) |why| return if (uses.takes) livePrint(ctx, why) else livePrint(ctx, try textm.print(ctx.a, "the app does not take `{s}` while it runs", .{value.file}));
+    try writeIfChanged(ctx, asset, value.contents);
+    return 0;
 }
 
 /// A build has the newest value of the module `mod`: its file is empty.
@@ -3635,6 +3664,10 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
             const record = try std.fs.path.join(ctx.a, &.{ dir, modules_record });
             try Io.Dir.cwd().createDirPath(io, std.fs.path.dirname(record).?);
             try writeIfChanged(ctx, record, try modulesHash(ctx.a, made));
+            if (kp != null) for (made) |m| if (m.value) |value| {
+                try startLive(ctx, dir, m.name, .{ .name = value.name, .file = value.file, .key = value.key });
+                try writeIfChanged(ctx, try textm.print(ctx.a, "{s}/{s}.built", .{ try livem.liveDir(ctx.a, dir), m.name }), m.text);
+            };
         } else failed = true;
     }
     // The type text of the copy (keep.zig `typesHash`), one sum over its modules.

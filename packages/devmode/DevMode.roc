@@ -9,6 +9,16 @@ DevMode :: [].{
 	watch_assets! : Io(s), Str, (Io(s) => st), (Io(s), List(Str), st => st) => {}
 	watch_assets! = |_, _, _, _| {}
 
+	## In `boink dev`: `take!` gets the bytes of the value of a module of a plugin (`plugin.Value`) that is newer than the
+	## build, at the start and after each change. `file` is `"Scenery.rows"`, and `schema` the number of the module.
+	watch_value! : Io(s), { file : Str, schema : U64 }, (Io(s), List(U8) => {}) => {}
+	watch_value! = |_, _, _| {}
+
+	## The bytes of the file of a value. `Older`: the value of the build is the newest one, or the file
+	## has another form, and a build comes.
+	value : U64, List(U8) -> Try(List(U8), [Older])
+	value = |_, _| Err(Older)
+
 	## `f!({})` in `boink dev` only.
 	run! : ({} => {}) => {}
 	run! = |_| {}

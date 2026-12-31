@@ -133,6 +133,20 @@ Live :: [].{
 		renew: |world| set(world, get(world)),
 	}
 
+	## `data`: the file of a value of a module of a plugin's `emit` (`plugin.Value`), such as `"Scenery.rows"`. `schema`: the
+	## number of that module. `take`: the world with the new value from its bytes. An error, such as for a
+	## wrong length, keeps the old value, and `Kit.fault` has the text.
+	values : { data : Str, schema : U64, take : w, List(U8) -> Try(w, Str) } -> Live.Rows(w)
+	values = |{ data, schema, take }| {
+		data: [data],
+		take: |world, _, bytes|
+			match DevMode.value(schema, bytes) {
+				Ok(own) => take(world, own)
+				Err(Older) => Ok(world)
+			},
+		renew: |world| Ok(world),
+	}
+
 	## `data`: `Depot.rows` for `Depot.rocl`. `get`: the map of the world. `set`: the world with another map, and
 	## the boxes in metres outside of which nothing changed (`Areas.Built.changed`), so the game makes only these
 	## parts again of what it has from the map, such as the cells of a grid and the picture. After a new build it gets
