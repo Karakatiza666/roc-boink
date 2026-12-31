@@ -6,7 +6,7 @@
 # | --- | --- |
 # | roc test, mutants.py | which entities go on, enter or go |
 # | `boink check` | the games get each package from one folder |
-# | release.py | a release build of yard/ has the same bytes with and without `live` and `keep`, but for a few |
+# | release.py | a release build of a game with `live` and `keep` is the same program as one without them |
 # | live.mjs | yard/ under `boink dev` in headless Chromium. No Playwright: it does not run |
 # | mood.mjs | mood/ takes the value of a plugin's module, in Chromium, on Blitz and on DVUI |
 # | field.mjs | the same for a map of areas, with the picture on the GPU |
