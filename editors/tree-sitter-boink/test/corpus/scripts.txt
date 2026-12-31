@@ -24,6 +24,8 @@ init! = |_flags, _ctx| { todos: [], draft: "" }
       (attribute_name)
       (quoted_value
         (attribute_text)))
+    (import
+      (import_path))
     (raw_text)
     (script_close))
   (script_element
@@ -111,5 +113,43 @@ small = |n| if n < 3 Bool.True else n <= 4
       (attribute_name)
       (quoted_value
         (attribute_text)))
+    (raw_text)
+    (script_close)))
+
+============================================================
+import lines at the top of a script, by path
+============================================================
+
+<script lang="roc">
+# Roc comment
+import /lib/functions/Format
+import ../ui/Card as Panel
+import pf.Stdout exposing [line!]
+import "note.txt" as note : Str
+
+x = 1
+</script>
+
+---
+
+(document
+  (script_element
+    (script_open)
+    (attribute
+      (attribute_name)
+      (quoted_value
+        (attribute_text)))
+    (roc_comment)
+    (import
+      (import_path))
+    (import
+      (import_path)
+      (identifier))
+    (import
+      (import_path))
+    (import
+      (import_file)
+      (identifier)
+      (import_type))
     (raw_text)
     (script_close)))

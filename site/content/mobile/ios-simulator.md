@@ -12,7 +12,7 @@ boink uses a simulator that is already booted, and does not boot one for you.
 xcrun simctl list devices available
 xcrun simctl boot "NAME"
 open -a Simulator
-boink dev --host=ios app.roc
+boink dev --host=ios
 ```
 
 With more than one booted simulator, pass `--device=NAME` or its UDID. On a system other than macOS, `boink dev --host=ios` stops with a message.
@@ -20,7 +20,7 @@ With more than one booted simulator, pass `--device=NAME` or its UDID. On a syst
 ## Without boink dev
 
 ```sh
-boink build --target=arm64mac --output=app.a app.roc
+boink build --target=arm64mac --output=app.a
 sh <platform>/ios/ios.sh link sim app.a Notes.app
 xcrun simctl install booted Notes.app
 ```

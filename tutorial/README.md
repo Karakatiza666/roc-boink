@@ -30,7 +30,7 @@ The Blitz, DVUI, macOS and phone lessons need other tools than the web lessons. 
 
 ## In your own project
 
-`boink new my-app` makes a new project with the same layout. Copy a lesson's `.boink` files into it, and keep the project's own `app.roc`. In that file, change `import Counter` and `Counter.` to the name of the page that you copied. For a lesson with a `routes/` directory, start from `boink new my-app --routes`.
+`boink new my-app` makes a new project, with `app.roc` in `src/`. Copy a lesson's `.boink` files into `src/`, beside `app.roc`, and keep the project's own `app.roc`. In that file, change `import /lib/components/Counter` to the `import` line of the page that you copied, and each `Counter.` to its name. For a lesson with a `routes/` directory, start from `boink new my-app --routes`.
 
 ## The lessons
 

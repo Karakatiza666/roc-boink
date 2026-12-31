@@ -40,3 +40,11 @@
 <!--                               ^ keyword -->
         <!-- a comment -->
 <!--         ^ comment -->
+<script lang="roc" component>
+import /lib/misc/Badge as MiscBadge
+<!-- <- keyword -->
+<!--    ^ string.special.path -->
+<!--         ^ string.special.path -->
+<!--                ^ keyword -->
+<!--                   ^ type -->
+</script>

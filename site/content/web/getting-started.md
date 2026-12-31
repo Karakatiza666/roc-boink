@@ -21,19 +21,36 @@ Then get that version of [Roc](https://github.com/roc-lang/roc/releases), `night
 ```sh
 boink new my-app
 cd my-app
-boink dev app.roc
+boink dev
 ```
 
 Open the address that `boink dev` prints, which is `http://127.0.0.1:8788/` when that port is free. You see a counter with two buttons.
 
-For an app with URL routing, run `boink new my-site --routes`. Each directory in `routes/` that has a `Page.boink` is then a page. See [Routing](/docs/boink/routing).
+For an app with URL routing, run `boink new my-site --routes`. Each directory in `src/routes/` that has a `Page.boink` is then a page. See [Routing](/docs/boink/routing).
 
 ## Look inside
 
+```
+my-app/
+  .gitignore
+  src/
+    app.roc
+    routes/
+    lib/
+      components/Counter.boink
+      functions/
+      types/
+      services/
+```
+
+The directories with no file yet have a `.gitkeep`, so git keeps them. A `routes/` with no other file does not make a routed app.
+
+`app.roc` imports the counter by its path, `import /lib/components/Counter`, where `/` is the directory of `app.roc`. See [Components in directories](/docs/boink/boink-files#components-in-directories).
+
 | File | What it is |
 |---|---|
-| `Counter.boink` | The view and its data. This is where you work |
-| `app.roc` | Names the web platform and the packages, and wires the view to them |
+| `src/lib/components/Counter.boink` | The view and its data. This is where you work |
+| `src/app.roc` | Names the web platform and the packages, and wires the view to them |
 | `.gitignore` | Excludes `.boink/`, where boink keeps its generated files, and `dist/` |
 
 `Counter.boink` consists of a script and one root element:
@@ -55,7 +72,7 @@ init! = |_args, _ctx| { count: 0 }
 </div>
 ```
 
-The elements are the standard HTML elements, with their usual attributes. An event handler attribute is `on` followed by the name of the event. Put CSS files, images and your own `index.html` in the `www/` directory beside `app.roc`. See [Assets and index.html](/docs/web/assets).
+The elements are the standard HTML elements, with their usual attributes. An event handler attribute is `on` followed by the name of the event. Put CSS files, images and your own `index.html` in the `src/www/` directory, beside `app.roc`. See [Assets and index.html](/docs/web/assets).
 
 ## Change something
 
@@ -69,26 +86,26 @@ When you make a mistake, boink reports the error at its line in the `.boink` fil
 ## Check, test and build
 
 ```sh
-boink check app.roc
-boink test app.roc
-boink build app.roc
+boink check
+boink test
+boink build
 ```
 
 `check` reports type errors, `test` runs the `expect`s in your modules, and `build` produces a deployable site.
 
 ## Build the site
 
-`boink build` writes the site to the `dist/` directory, which any static host can serve. To try it locally:
+`boink build` writes the site to the `src/dist/` directory, which any static host can serve. To try it locally:
 
 ```sh
-python3 -m http.server -d dist 8080
+python3 -m http.server -d src/dist 8080
 ```
 
 | Path | What it is |
 |---|---|
 | `index.html`, `404.html` | The page that loads the app |
 | `_boink/` | The compiled app, the runtime, and `boot.js`, which starts them |
-| Everything from `www/` | Your files, copied unchanged |
+| Everything from `src/www/` | Your files, copied unchanged |
 
 Except for `boot.js`, the file names in `_boink/` include a hash of their content. A browser can therefore cache these files for a long time, and a new version never mixes with an old one.
 

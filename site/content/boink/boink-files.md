@@ -34,7 +34,82 @@ init! = |_args, _ctx| { count: 0 }
 
 The markup has one root element. Two sibling elements at the top level are the error `ONE ROOT`, so wrap them in an element.
 
-The script is plain Roc, so `import` works as usual. `import core.Ctx` imports a module of a package that `app.roc` names, and `import Card` imports `Card.boink` or `Card.roc` from the same directory.
+The script is plain Roc, so `import` works as usual. `import core.Ctx` imports a module of a package that `app.roc` names, and `import Card` imports `Card.boink` or `Card.roc` from the same directory. A file of another directory needs its [path](#components-in-directories).
+
+## Components in directories
+
+Import a file of another directory by its path. The first `/` is the directory of `app.roc`, and `as` gives the import another name. An app of `boink new` keeps its code in `src/`:
+
+```
+src/
+  app.roc
+  Shop.boink
+  lib/
+    components/Badge.boink
+    sale/Badge.boink
+    functions/Price.roc
+```
+
+```boink Shop.boink
+<script lang="roc">
+import core.Ctx
+import /lib/components/Badge
+import /lib/functions/Price
+import /lib/sale/Badge as SaleBadge
+
+Model : { count : U64 }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { count: 1 }
+</script>
+
+<main>
+	<button onclick={|_| count = count + 1}>Add one</button>
+	<b>{Price.show(count * 250)}</b>
+	<Badge label="tea" />
+	<SaleBadge label="two for one" />
+</main>
+```
+
+```boink lib/components/Badge.boink
+<script lang="roc" component>
+Props : { label : Str }
+</script>
+
+<b>{label}</b>
+```
+
+```boink lib/sale/Badge.boink
+<script lang="roc" component>
+Props : { label : Str }
+</script>
+
+<i>Sale: {label}</i>
+```
+
+```roc lib/functions/Price.roc
+Price := [].{
+	## A price in cents as text: 250 is "2.50".
+	show : U64 -> Str
+	show = |cents| {
+		rest = cents % 100
+		pad = if rest < 10 "0" else ""
+		"${(cents // 100).to_str()}.${pad}${rest.to_str()}"
+	}
+}
+```
+
+| Case | Rule |
+|---|---|
+| A tag with an import | The module that the script binds to that name |
+| A tag with no import | The file in the directory of the template. In a route file, the file beside `app.roc` |
+| A tag that only another directory has | An error that gives the import line. boink does not search for it |
+| Two imports with one name | An error. Give one another name with `as` |
+| `import ./X`, `../a/X` | Relative to the file. A route file takes only the `/` form |
+
+The directory names under `lib/` are a convention. A `.roc` file uses the same paths, but `roc check`, `roc test` and the Roc language server take `/` from the file that you give them. On a file inside `lib/`, they report false errors for `/` and `../` imports. Run `boink check` and `boink test`, which check the whole app.
+
+The imports work the same way on each platform. They have not run on a Mac, an Android or iOS device, or Windows yet.
 
 ## Kinds of file
 
@@ -104,7 +179,7 @@ Inside `Card.boink`, both script blocks and the markup use these names without a
 `boink emit` prints the Roc module that boink generates from a file. You do not need it to write an app:
 
 ```sh
-boink emit Counter.boink
+boink emit src/lib/components/Counter.boink
 ```
 
 `boink dev`, `check`, `build` and `test` run this step for you.

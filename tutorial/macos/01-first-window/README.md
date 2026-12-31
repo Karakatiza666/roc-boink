@@ -28,7 +28,7 @@ To run it, make a project, then copy the `Page.boink` of this lesson over its `C
 ```sh
 boink new my-app --platform=macos
 cd my-app
-boink dev app.roc
+boink dev
 ```
 
 Run the other lessons the same way. In a checkout of this repository, you can run `boink dev app.roc` in the lesson directory. First build the macOS host with `scripts/macos.sh host`, which needs Xcode.

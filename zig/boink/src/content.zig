@@ -311,8 +311,7 @@ const Walk = struct {
     /// The root nodes of a component, checked in the place of its use.
     fn component(w: *Walk, el: *const parse.Element) Allocator.Error!void {
         if (w.via != null) return;
-        const name = el.tag.text(w.text);
-        const ctext = w.comps.read(w.comps.ctx, name) orelse return;
+        const ctext = (try w.comps.find(w.a, el.tag.text(w.text)) orelse return).src;
         var d: diagm.Diag = .{ .gpa = w.a, .file = "", .src = ctext };
         var ps: parse.Parser = .{ .src = ctext, .gpa = w.a, .diag = &d, .schema = w.sc };
         const f = ps.parseFile() catch |e| switch (e) {

@@ -1,0 +1,28 @@
+<script lang="roc">
+import core.Ctx
+import site.Banner
+import /lib/functions/Fmt
+import /lib/misc/Badge as MiscBadge
+import ./Card as Panel
+import ../../pkg/site/Thing
+
+Model : { n : U64, open : Bool, seen : Str }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { n: 1, open: Bool.False, seen: "" }
+</script>
+
+<main>
+	<Badge label={n.to_str()} />
+	<MiscBadge label="" />
+	<Panel bind:open={open} bind:seen={seen} title="one">
+		<em>{Fmt.twice(n)}</em>
+		{#snippet foot(text)}<small>{text}</small>{/snippet}
+	</Panel>
+	<Banner text="banner" />
+	<p>{Thing.name}</p>
+	<button onclick={|_, ctx| {
+		n = n + 1
+		ctx.focus!("#card-name")
+	}}>+</button>
+</main>

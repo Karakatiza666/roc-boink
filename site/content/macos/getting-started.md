@@ -23,22 +23,22 @@ Then get that version of [Roc](https://github.com/roc-lang/roc/releases), `night
 
 You do not need Xcode, because the platform ships with what the linker needs.
 
-A macOS app can only be built on a Mac. On Linux (x64 and arm64) and Windows (x64) the same command installs `boink`, and `boink check app.roc` reports the errors there too.
+A macOS app can only be built on a Mac. On Linux (x64 and arm64) and Windows (x64) the same command installs `boink`, and `boink check` reports the errors there too.
 
 ## Make an app
 
 ```sh
 boink new my-app --platform=macos
 cd my-app
-boink dev app.roc
+boink dev
 ```
 
-A window opens with a counter. The project has these files:
+A window opens with a counter. The project has these files, and directories in `src/` for your routes and code, each with only a `.gitkeep` so that git keeps it:
 
 | File | What it is |
 |---|---|
-| `Counter.boink` | The model and the view. This is where you work |
-| `app.roc` | Names the macOS platform and the packages, and wires the view to them |
+| `src/lib/components/Counter.boink` | The model and the view. This is where you work |
+| `src/app.roc` | Names the macOS platform and the packages, and wires the view to them |
 | `.gitignore` | Excludes `.boink/`, where boink keeps its generated files |
 
 
@@ -76,9 +76,9 @@ When you make a mistake, the terminal reports the error at its line in the `.boi
 ## Check and build
 
 ```sh
-boink check app.roc
-boink test app.roc
-boink build --output=my-app app.roc
+boink check
+boink test
+boink build --output=my-app
 ```
 
 `check` reports type errors, `test` runs the `expect`s in your modules, and `build` writes the executable. To package it as a `.app` folder, see [Build a .app bundle](/docs/macos/bundle).

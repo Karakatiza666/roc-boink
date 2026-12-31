@@ -4,6 +4,7 @@ import Lines
 import Twin
 import Late
 import Plain
+import /lib/ui/Plain as LibPlain
 
 Model : { n : U64, late : Bool }
 
@@ -15,6 +16,7 @@ init! = |_flags, _ctx| { n: 1, late: Bool.False }
 	<Lines id="lines" n={n} />
 	<Twin id="twin" n={n} />
 	<Plain id="plain" n={n} />
+	<LibPlain id="lib-plain" n={n} />
 	{#if late}
 		<Late id="late" n={n} />
 	{/if}

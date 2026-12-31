@@ -2,19 +2,19 @@
 # The D1 and D2 gates of `boink dev` on the web host (docs/TEMPLATES_DESIGN.md 12.1):
 # tests/e2e/dev_web.mjs edits copies of examples/todomvc_l3 (L3) and examples/todomvc (a
 # template) while `boink dev` serves them, in headless Chromium.
-# Usage: dev-web.sh <roc> <port> (uses <port> to <port>+4). Run from the repo root after
+# Usage: dev-web.sh <roc> <port> (uses <port> to <port>+5). Run from the repo root after
 # zig build host boink plugin-host (BOINK: another boink; level 2 needs platforms/web/dev.roc). The copies are .tmp/dev-web-l3/ and .tmp/dev-web-boink/:
 # two levels deep, as examples/<app>/, so the relative paths of the app headers hold. The
 # terminal of each `boink dev` is .tmp/dev-web-l3.log and .tmp/dev-web-boink.log (not in the
 # app directory, which boink dev watches). A third copy, .tmp/dev-web-routed/, is the routed
-# template (templates/new/web-routes) with `Web.base("/docs")` and a www/ subdirectory:
+# template (templates/new/web-routes, its app in src/) with `Web.base("/docs")` and a www/ subdirectory:
 # tests/e2e/dev_site.mjs checks the site that boink dev serves (RT16d).
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 roc=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 port=$2
 cd "$root"
-scripts/free-port.sh --check "$port" 5 || exit 1
+scripts/free-port.sh --check "$port" 6 || exit 1
 export TMPDIR=$root/.tmp/tmp
 mkdir -p "$TMPDIR"
 boink=${BOINK:-zig-out/bin/boink}
@@ -37,17 +37,17 @@ grep -q '<li animate:flip class:completed' "$tpl/TodoMvc.boink" || { echo "no to
 
 # The routed template as an app of this checkout, with a base path and a www/ subdirectory.
 rt=.tmp/dev-web-routed
-rm -rf "$rt/www" "$rt/routes"
+rm -rf "$rt/src/www" "$rt/src/routes"
 mkdir -p "$rt"
 cp -r templates/new/web-routes/. "$rt/"
-sed -i -e 's#{{roc-boink-web}}#../../platforms/web/main.roc#' -e 's#{{roc-boink-core}}#../../packages/core/main.roc#' -e 's#{{roc-boink-html}}#../../packages/html/main.roc#' "$rt/app.roc"
-mkdir -p "$rt/www/img"
-printf '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8"/></svg>\n' > "$rt/www/img/logo.svg"
-printf 'body { margin: 0 }\n' > "$rt/www/style.css"
+sed -i -e 's#{{roc-boink-web}}#../../../platforms/web/main.roc#' -e 's#{{roc-boink-core}}#../../../packages/core/main.roc#' -e 's#{{roc-boink-html}}#../../../packages/html/main.roc#' "$rt/src/app.roc"
+mkdir -p "$rt/src/www/img"
+printf '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8"/></svg>\n' > "$rt/src/www/img/logo.svg"
+printf 'body { margin: 0 }\n' > "$rt/src/www/style.css"
 # A page that imports a file (the path starts at the directory of the page) and has a transition.
-printf 'from about.txt' > "$rt/about.txt"
-{ printf '<script lang="roc">\nimport "../../about.txt" as about_txt : Str\n\nModel : { open : Bool }\n\ninit : {} -> Model\ninit = |_| { open: Bool.False }\n</script>\n\n'; sed 's#</section>#\t<i>{about_txt}</i>\n\t<button onclick={|_| open = !open}>Turn</button>\n\t{\#if open}<div id="slide" transition:slide={{ duration: 800 }} style="height: 200px"></div>{/if}\n&#' templates/new/web-routes/routes/about/Page.boink; } > "$rt/routes/about/Page.boink"
-printf 'app [build] {\n\tpf: platform "../../platforms/plugin/main.roc",\n\tplugin: "../../packages/plugin/main.roc",\n}\n\nimport plugin.Build\nimport plugin.Web\n\nbuild : Build\nbuild = Build.{ web: Web.site("dist").base("/docs") }\n' > "$rt/Build.roc"
+printf 'from about.txt' > "$rt/src/about.txt"
+{ printf '<script lang="roc">\nimport "../../about.txt" as about_txt : Str\n\nModel : { open : Bool }\n\ninit : {} -> Model\ninit = |_| { open: Bool.False }\n</script>\n\n'; sed 's#</section>#\t<i>{about_txt}</i>\n\t<button onclick={|_| open = !open}>Turn</button>\n\t{\#if open}<div id="slide" transition:slide={{ duration: 800 }} style="height: 200px"></div>{/if}\n&#' templates/new/web-routes/src/routes/about/Page.boink; } > "$rt/src/routes/about/Page.boink"
+printf 'app [build] {\n\tpf: platform "../../../platforms/plugin/main.roc",\n\tplugin: "../../../packages/plugin/main.roc",\n}\n\nimport plugin.Build\nimport plugin.Web\n\nbuild : Build\nbuild = Build.{ web: Web.site("dist").base("/docs") }\n' > "$rt/src/Build.roc"
 
 # The lazy `{#each}` (WN3): a copy of examples/lazy with 2,000 rows, and the same list as a plain
 # `{#each}` of 1,500 rows (tests/e2e/dev_lazy.mjs: the dev warning, the scroll position over a
@@ -66,8 +66,18 @@ grep -q '?? 2000' "$lz/Rows.boink" && grep -q '?? 1500' "$pl/Rows.boink" && ! gr
 
 pids=()
 trap 'kill "${pids[@]}" 2>/dev/null || true' EXIT
-dev() { # dir port: boink dev in the background, with a time limit; wait for its first build
-  "$boink" dev --roc="$roc" --port="$2" --max-seconds=240 "$1/app.roc" > "$1.log" 2>&1 &
+# The web template of `boink new` as an app of this checkout: its root template is in src/lib/
+# (tests/e2e/dev_lib.mjs).
+lib=.tmp/dev-web-lib
+rm -rf "$lib/src"
+mkdir -p "$lib"
+cp -r templates/new/web/. "$lib/"
+sed -i -e 's#{{roc-boink-web}}#../../../platforms/web/main.roc#' -e 's#{{roc-boink-core}}#../../../packages/core/main.roc#' -e 's#{{roc-boink-html}}#../../../packages/html/main.roc#' "$lib/src/app.roc"
+# Level 2 finds the root of the paths of a template with an app file of another name too.
+mv "$lib/src/app.roc" "$lib/src/site.roc"
+
+dev() { # dir port [app file in dir]: boink dev in the background, with a time limit; wait for its first build
+  "$boink" dev --roc="$roc" --port="$2" --max-seconds=240 "$1/${3:-app.roc}" > "$1.log" 2>&1 &
   pids+=($!)
   for _ in $(seq 600); do
     grep -q 'build 1 ok' "$1.log" && return
@@ -80,7 +90,7 @@ dev() { # dir port: boink dev in the background, with a time limit; wait for its
 }
 dev "$l3" "$port"
 dev "$tpl" "$((port + 1))"
-dev "$rt" "$((port + 2))"
+dev "$rt" "$((port + 2))" src/app.roc
 dev "$lz" "$((port + 3))"
 dev "$pl" "$((port + 4))"
 bad=0
@@ -91,7 +101,37 @@ PW="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwrigh
   timeout 120 node tests/e2e/dev_lazy.mjs "http://127.0.0.1:$((port + 3))/" "$lz" "http://127.0.0.1:$((port + 4))/" || bad=1
 # The site of the routed copy: the base, the history fallback, www/ subdirectories (RT16d).
 PW="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" \
-  timeout 120 node tests/e2e/dev_site.mjs "http://127.0.0.1:$((port + 2))" "$rt" || bad=1
+  timeout 120 node tests/e2e/dev_site.mjs "http://127.0.0.1:$((port + 2))" "$rt/src" || bad=1
+# Files imported by path: edits below src/lib/. The session starts here, so the tests before
+# take none of its time.
+dev "$lib" "$((port + 5))" src/site.roc
+PW="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" \
+  timeout 200 node tests/e2e/dev_lib.mjs "http://127.0.0.1:$((port + 5))/" "$lib/src" "$lib.log" || bad=1
+# An app that starts with no template gets level 2 with its first one: the L3 app gets the app.roc
+# and the Counter of the web template, then a markup edit of the Counter runs no build.
+kill "${pids[5]}" 2>/dev/null
+wait "${pids[5]}" 2>/dev/null
+late=.tmp/dev-web-late
+rm -rf "$late/src/lib"
+mkdir -p "$late/src/lib/components"
+sed 's#"\.\./\.\./#"../../../#g' examples/todomvc_l3/app.roc > "$late/src/app.roc"
+dev "$late" "$((port + 5))" src/app.roc
+line() { # pattern: wait for it in the terminal of the last session
+  for _ in $(seq 600); do
+    grep -q "$1" "$late.log" && return
+    sleep 0.1
+  done
+  return 1
+}
+cp "$lib/src/site.roc" "$late/src/app.roc.new"
+cp templates/new/web/src/lib/components/Counter.boink "$late/src/lib/components/"
+mv "$late/src/app.roc.new" "$late/src/app.roc"
+line 'build 2 ok' && sed -i 's#<b>{count}</b>#<b class="n">{count}</b>#' "$late/src/lib/components/Counter.boink"
+if line 'markup 1 with no build'; then
+  echo "PASS $late: level 2 from the first template on"
+else
+  echo "FAIL $late: no level 2 after the app got a template"; cat "$late.log"; bad=1
+fi
 # The terminal has each failed build's report too.
 for d in "$l3" "$tpl"; do
   if grep -q 'failed in .* ms; the page keeps the last good build' "$d.log"; then

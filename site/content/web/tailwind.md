@@ -9,6 +9,7 @@ You can style templates with [Tailwind](https://tailwindcss.com) classes. Boink 
 Install Tailwind and its command line tool. This needs Node.js.
 
 ```sh
+cd src    # the directory of app.roc
 npm install -D tailwindcss @tailwindcss/cli
 ```
 
@@ -18,17 +19,18 @@ Write the input file, and tell it where the templates are:
 @import "tailwindcss";
 @source "./*.boink";
 @source "./routes/**/*.boink";
+@source "./lib/**/*.boink";
 ```
 
 A path in `@source` is relative to the CSS file. List each directory that contains `.boink` files. Add the `.roc` files too if they contain class names.
 
-Then build the stylesheet into `www/`:
+Then build the stylesheet into `www/`, also in `src/`:
 
 ```sh
 npx @tailwindcss/cli -i app.css -o www/app.css --watch
 ```
 
-Keep this command running next to `boink dev app.roc`. For a release, run it once with `--minify` and without `--watch`, before `boink build`.
+Keep this command running next to `boink dev`. For a release, run it once with `--minify` and without `--watch`, before `boink build`.
 
 If your app has no `www/index.html`, boink links `www/app.css` itself. With your own page, add `<link rel="stylesheet" href="app.css">` to its head. See [CSS files](/docs/web/css#css-files).
 

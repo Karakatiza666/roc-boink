@@ -1,0 +1,7 @@
+<script lang="roc" component>
+import /ui/Strike
+
+Props : { text : Str }
+</script>
+
+<div><u>{text}</u><Strike text={text} /></div>

@@ -1,0 +1,8 @@
+<script lang="roc" component>
+import /lib/misc/Badge
+
+# The chart of this directory.
+import Chart
+</script>
+
+<section><h2>The long static text of the panel in ui, which goes out of the program.</h2><Badge /><Chart n={3}><p>beside the panel</p></Chart></section>

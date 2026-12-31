@@ -1,0 +1,23 @@
+<script lang="roc" component>
+import core.Io
+import core.Writer
+import /lib/misc/Badge
+
+Binds : { open : Bool, seen : Str }
+
+Props : { title : Str }
+
+look! : Str, Io({}), Writer(Str) => Try({}, [Canceled])
+look! = |title, _io, w| {
+	w.write!(|_| title)
+	Ok({})
+}
+</script>
+
+<section>
+	<h2 id="toggle" onclick={|_| open = !open}><Badge label={title} /></h2>
+	<input id="card-name" aria-label="Name" />
+	{#if open}<div>{@render children()}</div>{/if}
+	{@render foot(title)}
+	<boink:effect at={seen} run={|io, w| look!(title, io, w)} />
+</section>

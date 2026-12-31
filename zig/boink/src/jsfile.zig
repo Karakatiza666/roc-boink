@@ -1,5 +1,6 @@
 //! A `.js` or `.ts` file beside the templates as a component (docs/TEMPLATES_DESIGN.md "JavaScript components").
-//! `import Chart` and `<Chart>` find `Chart.js`. Its default export says what it wraps: a function starts a
+//! `import Chart` and `<Chart>` find `Chart.js`, and `import /lib/ui/Chart` finds `lib/ui/Chart.js`
+//! (imports.zig). Its default export says what it wraps: a function starts a
 //! library, and a text names a web component.
 //!
 //! | In the template                               | After `lower`                                            |
@@ -17,7 +18,9 @@ const jsstrip = @import("jsstrip.zig");
 const schemam = @import("schema.zig");
 const scopem = @import("scope.zig");
 const gen = @import("gen.zig");
+const importsm = @import("imports.zig");
 const nearm = @import("near.zig");
+const sortm = @import("sort.zig");
 const Allocator = std.mem.Allocator;
 const Span = parse.Span;
 const E = error{ Reported, OutOfMemory };
@@ -26,9 +29,38 @@ const eql = std.mem.eql;
 /// The element that a function component gets (js.js defines it).
 pub const host_tag = "boink-js";
 
-/// The value of `data-js` for the file `Chart.js` or `Chart.ts`.
-pub fn mark(a: Allocator, name: []const u8) ![]const u8 {
-    return std.fmt.allocPrint(a, "boink:js/{s}.js", .{name});
+const mark_start = "boink:js/";
+
+/// The value of `data-js` for the file `Chart.js` or `Chart.ts` with this key (imports.zig).
+pub fn mark(a: Allocator, key: []const u8) ![]const u8 {
+    return std.mem.concat(a, u8, &.{ mark_start, key, ".js" });
+}
+
+/// The keys of the marks in `wasm`, sorted, each one time. A text of the app can look like a mark, so
+/// a key can have no file. It is always a path that an import can name.
+pub fn marked(a: Allocator, wasm: []const u8) ![]const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    var at: usize = 0;
+    next: while (std.mem.indexOfPos(u8, wasm, at, mark_start)) |start| {
+        at = start + mark_start.len;
+        const end = std.mem.indexOfPos(u8, wasm, at, ".js") orelse break;
+        const key = wasm[at..end];
+        const im: importsm.Import = .{ .at = 0, .form = .rooted, .path = wasm[at - 1 .. end], .name = "" };
+        if (try importsm.targetOf(a, "", im) != .key) continue;
+        for (out.items) |x| if (eql(u8, x, key)) continue :next;
+        try out.append(a, key);
+    }
+    sortm.texts(out.items);
+    return out.items;
+}
+
+/// The path `file` of a component file as one name with no extension: `lib-ui-Chart` of
+/// `lib/ui/Chart.js` when `sep` is `-`. A part of a path has no `-` and no `$`, so two files never get
+/// one name.
+pub fn flatName(a: Allocator, file: []const u8, sep: u8) ![]const u8 {
+    const name = try a.dupe(u8, file[0 .. file.len - std.fs.path.extension(file).len]);
+    std.mem.replaceScalar(u8, name, '/', sep);
+    return name;
 }
 
 /// The extensions of a component file.
@@ -43,21 +75,24 @@ pub fn componentName(file: []const u8) ?[]const u8 {
     return name;
 }
 
-/// The files beside a template.
+/// The files that a template can import.
 pub const Files = struct {
     a: Allocator,
     io: std.Io,
+    /// The root of the imports (imports.zig).
     dir: []const u8,
-    /// Gets the name of each component file that a template uses. `boink check` bundles them.
+    /// The key of the template. When empty, the template is in `dir`.
+    from: []const u8 = "",
+    /// Gets the path from `dir` of each component file that a template uses. `boink check` bundles them.
     used: ?*std.ArrayList([]const u8) = null,
 
-    fn read(f: Files, name: []const u8, ext: []const u8) ?[]const u8 {
-        const path = std.fmt.allocPrint(f.a, "{s}/{s}{s}", .{ f.dir, name, ext }) catch return null;
+    fn read(f: Files, key: []const u8, ext: []const u8) ?[]const u8 {
+        const path = std.fmt.allocPrint(f.a, "{s}/{s}{s}", .{ f.dir, key, ext }) catch return null;
         return std.Io.Dir.cwd().readFileAlloc(f.io, path, f.a, .limited(16 << 20)) catch null;
     }
 
-    fn has(f: Files, name: []const u8, ext: []const u8) bool {
-        const path = std.fmt.allocPrint(f.a, "{s}/{s}{s}", .{ f.dir, name, ext }) catch return false;
+    fn has(f: Files, key: []const u8, ext: []const u8) bool {
+        const path = std.fmt.allocPrint(f.a, "{s}/{s}{s}", .{ f.dir, key, ext }) catch return false;
         std.Io.Dir.cwd().access(f.io, path, .{}) catch return false;
         return true;
     }
@@ -251,28 +286,16 @@ pub const In = struct {
     schema: *const schemam.Schema,
 };
 
-/// `src` with the tail, and the imports that name no Roc module.
-pub const Out = struct {
-    src: []const u8,
-    imports: []const []const u8 = &.{},
-
-    /// The import lines `lines` without those of `.js` files.
-    pub fn rocImports(o: Out, a: Allocator, lines: []const []const u8) ![][]const u8 {
-        var out: std.ArrayList([]const u8) = .empty;
-        for (lines) |l| for (o.imports) |x| {
-            if (eql(u8, std.mem.trim(u8, l["import ".len..], " \t"), x)) break;
-        } else try out.append(a, l);
-        return out.items;
-    }
-};
-
-const Import = struct { name: []const u8, at: u32, file: []const u8, text: []const u8, used: bool = false, kind: ?Kind = null };
+/// The import statement `src[at..end]`. `file` is the path from the root.
+const Import = struct { name: []const u8, at: u32, end: u32, key: []const u8, file: []const u8, text: []const u8, used: bool = false, kind: ?Kind = null };
 
 const P = struct {
     in: In,
     a: Allocator,
     out: std.ArrayList(u8),
     imports: []Import,
+    /// The names that the imports of the template give (imports.zig).
+    binds: []const importsm.Binding,
 
     fn fail(p: *P, at: usize, title: []const u8, comptime fmt: []const u8, args: anytype) E {
         return p.in.diag.report(at, title, fmt, args);
@@ -350,8 +373,10 @@ const P = struct {
             if (eql(u8, x.name, name)) break x;
         } else {
             const f = p.in.files;
-            if (f.has(name, ".boink") or f.has(name, ".roc")) return null;
-            for (extensions) |ext| if (f.has(name, ext))
+            if (importsm.find(p.binds, name) != null) return null;
+            const key = try importsm.inDir(p.a, importsm.dirOf(f.from), name);
+            if (f.has(key, ".boink") or f.has(key, ".roc")) return null;
+            for (extensions) |ext| if (f.has(key, ext))
                 return p.fail(el.tag.start, "JS IMPORT", "`<{s}>` is the file `{s}{s}`. Add `import {s}` to the `<script>`.", .{ name, name, ext, name });
             return null;
         };
@@ -374,18 +399,20 @@ const P = struct {
         }
         switch (im.kind.?) {
             .element => |tag| {
-                const attr = try p.static(el.tag.start, "data-js", try mark(p.a, name));
+                const attr = try p.static(el.tag.start, "data-js", try mark(p.a, im.key));
                 el.tag = try p.wrote(el.tag.start, tag);
                 try p.out.append(p.a, '\n');
                 el.attrs = try std.mem.concat(p.a, parse.Attr, &.{ el.attrs, &.{attr} });
             },
-            .function => try p.function(el, name, im.file),
+            .function => try p.function(el, im),
             .bad => unreachable,
         }
         return null;
     }
 
-    fn function(p: *P, el: *parse.Element, name: []const u8, file: []const u8) E!void {
+    fn function(p: *P, el: *parse.Element, im: *const Import) E!void {
+        const name = im.name;
+        const file = im.file;
         const at = el.tag.start;
         var host: std.ArrayList(parse.Attr) = .empty;
         var binds: std.ArrayList(parse.Attr) = .empty;
@@ -405,7 +432,7 @@ const P = struct {
             for (props.items) |y| if (eql(u8, p.text(y.arg), field)) return p.fail(x.name.start, "JS PROP", "`{s}` is on this `<{s}>` two times. A `bind:{s}` gives the value to `{s}` too.", .{ field, name, field, file });
             try props.append(p.a, x);
         }
-        try host.append(p.a, try p.static(at, "data-js", try mark(p.a, name)));
+        try host.append(p.a, try p.static(at, "data-js", try mark(p.a, im.key)));
         const props_name = try p.wrote(at, "props");
         try p.out.appendSlice(p.a, "=");
         const start = (try p.wrote(at, "{")).start;
@@ -463,41 +490,45 @@ fn isField(name: []const u8) bool {
 /// The imports of `file` that a `.js` file answers.
 fn importsOf(in: In) E![]Import {
     var out: std.ArrayList(Import) = .empty;
-    for (in.file.scripts) |s| for ((try parse.scanScript(in.a, in.src, s.body)).imports) |line| {
-        const rest = std.mem.trim(u8, line["import ".len..], " \t");
-        const name = rest[0 .. std.mem.indexOfAny(u8, rest, " \t") orelse rest.len];
-        if (name.len == 0 or !std.ascii.isUpper(name[0]) or std.mem.indexOfScalar(u8, name, '.') != null) continue;
+    for (in.file.scripts) |s| for (try importsm.scan(in.a, s.body.text(in.src))) |im| {
+        const at = s.body.start + im.at;
+        const end: u32 = @intCast(std.mem.indexOfScalarPos(u8, in.src[0..s.body.end], at, '\n') orelse s.body.end);
+        const rest = std.mem.trim(u8, in.src[at + "import".len .. end], " \t\r");
+        const key = switch (try importsm.targetOf(in.a, importsm.dirOf(in.files.from), im)) {
+            .key => |k| k,
+            else => continue,
+        };
+        const name = im.name;
         const ext, const text = for (extensions) |x| {
-            if (in.files.read(name, x)) |t| break .{ x, t };
+            if (in.files.read(key, x)) |t| break .{ x, t };
         } else continue;
-        const file = try std.fmt.allocPrint(in.a, "{s}{s}", .{ name, ext });
-        const at: u32 = @intCast(@intFromPtr(line.ptr) - @intFromPtr(in.src.ptr));
-        if (in.files.has(name, ".boink")) return in.diag.report(at, "JS NAME", "`{s}` and `{s}.boink` are both here, and `<{s}>` can be one of them only. Rename one.", .{ file, name, name });
-        if (eql(u8, ext, ".js") and in.files.has(name, ".ts")) return in.diag.report(at, "JS NAME", "`{s}.js` and `{s}.ts` are both here, and `<{s}>` can be one of them only. Rename one.", .{ name, name, name });
+        const file = try std.fmt.allocPrint(in.a, "{s}{s}", .{ key, ext });
+        if (in.files.has(key, ".boink")) return in.diag.report(at, "JS NAME", "`{s}` and `{s}.boink` are both here, and `<{s}>` can be one of them only. Rename one.", .{ file, key, name });
+        if (eql(u8, ext, ".js") and in.files.has(key, ".ts")) return in.diag.report(at, "JS NAME", "`{s}.js` and `{s}.ts` are both here, and `<{s}>` can be one of them only. Rename one.", .{ key, key, name });
         // A Roc module: `<Chart>` is no component then.
-        if (in.files.has(name, ".roc")) continue;
-        if (name.len != rest.len) return in.diag.report(at, "JS IMPORT", "`{s}` is a component, and its import is only `import {s}`: the name is the tag.", .{ file, name });
-        try out.append(in.a, .{ .name = name, .at = at, .file = file, .text = text });
+        if (in.files.has(key, ".roc")) continue;
+        // Only an import by path gives the tag another name.
+        const same = eql(u8, name, importsm.lastPart(im.path));
+        const only = if (same or !im.isPath()) im.path else try std.mem.concat(in.a, u8, &.{ im.path, " as ", name });
+        if (!eql(u8, rest, only)) return in.diag.report(at, "JS IMPORT", "`{s}` is a component, and its import is only `import {s}`: the name is the tag.", .{ file, only });
+        try out.append(in.a, .{ .name = name, .at = at, .end = end, .key = key, .file = file, .text = text });
     };
     return out.items;
 }
 
-/// The uses of the components of `.js` files as elements (the table above).
-pub fn lower(in: In) E!Out {
-    var p: P = .{ .in = in, .a = in.a, .out = .empty, .imports = try importsOf(in) };
+/// `in.src` with the tail, where the uses of the components of `.js` files are elements (the table
+/// above). Spaces are in place of their imports, which name no Roc module.
+pub fn lower(in: In) E![]const u8 {
+    var p: P = .{ .in = in, .a = in.a, .out = .empty, .imports = try importsOf(in), .binds = try importsm.bindingsOf(in.a, in.files.from, try importsm.scanTemplate(in.a, in.src)) };
     try p.out.appendSlice(in.a, in.src);
     if (in.diag.tail.items.len == 0) in.diag.tail_at = @intCast(in.src.len);
     in.file.nodes = try p.nodes(in.file.nodes);
-    var names: std.ArrayList([]const u8) = .empty;
     for (p.imports) |x| {
         if (!x.used) try in.diag.warn(x.at, "JS UNUSED", "Nothing in this file uses `<{s}>`, so the page does not load `{s}`. Remove the import.", .{ x.name, x.file });
-        try names.append(in.a, x.name);
+        @memset(p.out.items[x.at..x.end], ' ');
     }
-    if (in.diag.tail.items.len == 0) {
-        in.diag.tail_at = std.math.maxInt(u32);
-        return .{ .src = in.src, .imports = names.items };
-    }
-    return .{ .src = p.out.items, .imports = names.items };
+    if (in.diag.tail.items.len == 0) in.diag.tail_at = std.math.maxInt(u32);
+    return p.out.items;
 }
 
 test "kindOf: a function, the name of a web component, and what is no component" {
@@ -588,6 +619,18 @@ test "asBody: the default export of a file as the result of a function" {
     var why: []const u8 = "";
     try std.testing.expect(try asBody(a, "const f = 1;\nexport { f as default };", &why) == null);
     try std.testing.expect(why.len > 0);
+}
+
+test "marked: the keys of the marks in a wasm, and no text that only looks like one" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var wasm: std.ArrayList(u8) = .empty;
+    for ([_][]const u8{ "lib/ui/Chart", "Chart", "lib/ui/Chart", "lib/other_2/Chart" }) |key| try wasm.appendSlice(a, try mark(a, key));
+    for ([_][]const u8{ "", "../Up", "/etc/Abs", "lib/../Up", "lib//Two", "my-lib/Chart", "lib/chart", "a b/Chart", "x\x00/Chart" }) |key| try wasm.appendSlice(a, try mark(a, key));
+    try wasm.appendSlice(a, "boink:js/Last");
+    const got = try std.mem.join(a, " ", try marked(a, wasm.items));
+    try std.testing.expectEqualStrings("Chart lib/other_2/Chart lib/ui/Chart", got);
 }
 
 test "componentName: a file with a capital letter and one extension" {
