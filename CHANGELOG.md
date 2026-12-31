@@ -75,6 +75,7 @@ Games of [rocconstein](https://github.com/Karakatiza666/rocconstein) on Boink.
 - `boink dev` builds a file that got another text of the same size and its old time, as `cp -p` gives it.
 - The names of the land files of a game, the version of the encoders, and what `boink dev` compares of asset packs and of the types of an app use a hash that never loses a part of a file (XxHash64). The packs of a game are made again once.
 - `rocl`: the compile time and memory of a `.rocl` file grow with the number of its named items, and no longer with its square. `boink check` of 2,000 named things takes 1.3 s and 390 MB in place of 7.0 s and 2.5 GB, and 8,000 take 3.7 s and 850 MB.
+- `rocl`: the compile time of a `.rocl` file grows with the number of its `for` blocks, and no longer with its square. `roc check` of a level with 2,000 takes 1.3 s in place of 13.8 s.
 - The check of a captured model could tell of a capture that was not there, when a number in the model had the value of an address, as the nanoseconds of a frame loop can.
 - `boink dev`: a file that was saved while a build ran was not built until the next change. It is now built after that build.
 - DVUI: a `ctx.store!` in the handler of `<boink:window event="quit">`, or in a click just before the window closes, was often lost, because the exit canceled it before it began. The exit now lets each task begin first, so the value is kept.

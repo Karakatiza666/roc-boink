@@ -649,7 +649,7 @@ refs_of = |src, tokens|
 		},
 	)
 
-## The most `_` at the end of a name of the form `n1`, `$n1` or `$p1`, and one more. 0 with no such name.
+## The most `_` at the end of a name of the form `n1`, `p1` or `l1`, with or without a `$`, and one more. 0 with no such name.
 locals_of : List(U8), List(Lex.Token) -> U64
 locals_of = |src, tokens| {
 	var $most = 0
@@ -659,7 +659,7 @@ locals_of = |src, tokens| {
 		$i = $i + 1
 		start = if (t.kind == Var) t.at + 1 else t.at
 		b = byte(src, start)
-		if (b == 'n' or (b == 'p' and t.kind == Var)) and (t.kind == Var or t.kind == Word) and is_digit(byte(src, start + 1)) {
+		if (b == 'n' or b == 'p' or b == 'l') and (t.kind == Var or t.kind == Word) and is_digit(byte(src, start + 1)) {
 			$most = max($most, bars(src, start + 1, t.at + t.len))
 		}
 	}

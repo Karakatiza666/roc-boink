@@ -168,16 +168,20 @@ Yard :: [].{
 			.is(Kind.Crate({ hp: 3 })))
 		$p1 = $p1.own(27, hut(4).at(6, 0, -6).named(Ref.of("home")))
 		$p1 = $p1.own(28, hut(3).at(-6, 0, -6).edit(Ref.of("lamp"), |t| t.at(0, 2, 0)))
-		var $n1 = 0.U64
-		for i in 0.U64..<4 {
-			n1 = $n1
-			$n1 = n1 + 1
-			x = 4 * i.to_f32() - 6
-			$p1 = $p1.own(31, Thing.new({}).at(x, 0, 3).named(Ref.of("post").nth(n1)))
-			if i % 2 == 0 {
-				$p1 = $p1.own(33, Thing.wall(0.1, 0.5, 0.1).at(x, 0.5, 3))
+		$p1 = (|p2| {
+			var $p2 = p2
+			var $n1 = 0.U64
+			for i in 0.U64..<4 {
+				n1 = $n1
+				$n1 = n1 + 1
+				x = 4 * i.to_f32() - 6
+				$p2 = $p2.own(31, Thing.new({}).at(x, 0, 3).named(Ref.of("post").nth(n1)))
+				if i % 2 == 0 {
+					$p2 = $p2.own(33, Thing.wall(0.1, 0.5, 0.1).at(x, 0.5, 3))
+				}
 			}
-		}
+			$p2
+		})($p1)
 		$p1 = $p1.own(34, Thing.spawn(Kind.Guard({ from: names.post.nth(0), to: Ref.of("home").inner(Ref.of("lamp")) })).at(0, 1, 3))
 		$p1
 	}
@@ -195,6 +199,7 @@ Yard :: [].{
 | `Yard :: [].{ .. }` | All definitions are inside the type of the module, so they see each other by their own names, as in the file |
 | `own(31, ..)` | The number is the source line. The engine puts it into its messages |
 | `.named(Ref.of("post").nth(n1))` | The reader adds `named` to an item with a name. In a `for` it also adds the number of the turn. An expression with an operator gets brackets: `sum = a + b` gives `(a + b).named(Ref.of("sum"))` |
+| `$p1 = (\|p2\| { .. })($p1)` | In a constant, each outermost `for` is in a function of its own. The compiler evaluates a constant, and N loops that change one variable of it cost it N x N |
 | `$p1`, `n1` | The names that the reader makes get a `_` at their end when the file uses the same name |
 | `names` | A record with a `Ref` for each name of the file, for other modules and for definitions with no items. An item does not read it, because N reads of a record with N fields cost the compiler N x N. An option of the plugin says which module has `Ref`. It is `scene.Ref` without the option |
 
@@ -235,7 +240,7 @@ A name before an item is written as a Roc definition.
 | A definition at column 0 that is called `names`, or like a generated lens (`at_slew`) | Error at the line |
 | An item whose type has no method `named`, such as a step of a `Do` | Error at the line: the tool says that this item cannot have a name |
 
-`&bench` is a `Ref`, the name of the item and not its value. The file can use it before and after the line of the item. Another module writes `Yard.names.bench`.
+`&bench` is a `Ref`, the name of the item and not its value. The file can use it before and after the line of the item. Another module writes `Yard.names.bench`. Each such read of a file with N names costs the compiler time and memory for all N, so a module that needs hundreds of names writes `Ref.of("bench")`.
 
 | Reference | Meaning |
 |---|---|
@@ -1002,14 +1007,18 @@ Street :: [].{
 	street : Level(Kind)
 	street = {
 		var $p1 = Level.new({})
-		var $n1 = 0.U64
-		for i in 0..<3 {
-			n1 = $n1
-			$n1 = n1 + 1
-			(x, z) = place(i)
-			$p1 = $p1.own(14, Thing.spawn(Kind.Lamp).at(x, 3, z).named(Ref.of("lamp").nth(n1)))
-			$p1 = $p1.own(15, Thing.spawn(Kind.Moth({ around: Ref.of("lamp").nth(n1) })).at(x, 3.2, z))
-		}
+		$p1 = (|p2| {
+			var $p2 = p2
+			var $n1 = 0.U64
+			for i in 0..<3 {
+				n1 = $n1
+				$n1 = n1 + 1
+				(x, z) = place(i)
+				$p2 = $p2.own(14, Thing.spawn(Kind.Lamp).at(x, 3, z).named(Ref.of("lamp").nth(n1)))
+				$p2 = $p2.own(15, Thing.spawn(Kind.Moth({ around: Ref.of("lamp").nth(n1) })).at(x, 3.2, z))
+			}
+			$p2
+		})($p1)
 		$p1 = $p1.own(16, Thing.spawn(Kind.Moth({ around: names.lamp.nth(2) })).at(0, 1, 0))
 		$p1
 	}
@@ -1065,12 +1074,16 @@ Crane :: [].{
 						.centre(0, 0, 4)
 						.named(Ref.of("boom"))
 					$p4 = $p4.own(19, Part.box(0.3, 0.1, 0.3).on(0, -0.3, -4).slide(Z, at_arm_reach).limits(0.5, 7.5).named(Ref.of("trolley")))
-					var $n1 = 0.U64
-					for side in [-1, 1] {
-						n1 = $n1
-						$n1 = n1 + 1
-						$p4 = $p4.own(21, Part.box(0.1, 0.1, 0.1).on(0.2 * side, 0.3, 4).named(Ref.of("lamp").nth(n1)))
-					}
+					$p4 = (|p5| {
+						var $p5 = p5
+						var $n1 = 0.U64
+						for side in [-1, 1] {
+							n1 = $n1
+							$n1 = n1 + 1
+							$p5 = $p5.own(21, Part.box(0.1, 0.1, 0.1).on(0.2 * side, 0.3, 4).named(Ref.of("lamp").nth(n1)))
+						}
+						$p5
+					})($p4)
 					$p4
 				})
 				$p3 = $p3.own(22, Part.box(0.5, 0.5, 0.5).on(0.8, 1, 0).named(Ref.of("cab")))

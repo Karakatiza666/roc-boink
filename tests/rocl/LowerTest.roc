@@ -37,8 +37,42 @@ expect body(["y = A.a()", "\tb = c ?? d", "\te = f", "\t\t\t+ g # h", "\ti = -1.
 ]
 
 # The counter of an inner loop goes on in the next turn of the outer one. A loop without names has none.
+# In a constant, each outermost loop is in a function of its own.
 expect body(["y = A.a()", "\tfor i in b", "\t\tfor k in c", "\t\t\te = D.d(&e.f)", "\t\tif i", "\t\t\tD.d()", "\t\telse if k", "\t\telse", "\t\t\tlet g = 1", "\tfor h in b", "\t\tD.d()"]) == [
 	"\ty = {",
+	"\t\tvar \$p1 = A.a()",
+	"\t\t\$p1 = (|p2| {",
+	"\t\t\tvar \$p2 = p2",
+	"\t\t\tvar \$n1 = 0.U64",
+	"\t\t\tfor i in b {",
+	"\t\t\t\tfor k in c {",
+	"\t\t\t\t\tn1 = \$n1",
+	"\t\t\t\t\t\$n1 = n1 + 1",
+	"\t\t\t\t\t\$p2 = \$p2.own(4, D.d(Ref.of(\"e\").nth(n1).inner(Ref.of(\"f\"))).named(Ref.of(\"e\").nth(n1)))",
+	"\t\t\t\t}",
+	"\t\t\t\tif i {",
+	"\t\t\t\t\t\$p2 = \$p2.own(6, D.d())",
+	"\t\t\t\t} else if k {",
+	"\t\t\t\t} else {",
+	"\t\t\t\t\tg = 1",
+	"\t\t\t\t}",
+	"\t\t\t}",
+	"\t\t\t\$p2",
+	"\t\t})(\$p1)",
+	"\t\t\$p1 = (|p2| {",
+	"\t\t\tvar \$p2 = p2",
+	"\t\t\tfor h in b {",
+	"\t\t\t\t\$p2 = \$p2.own(11, D.d())",
+	"\t\t\t}",
+	"\t\t\t\$p2",
+	"\t\t})(\$p1)",
+	"\t\t\$p1",
+	"\t}",
+]
+
+# A function keeps its loops: a `?` in one of them leaves this function.
+expect body(["y = |z| A.a()", "\tfor i in b", "\t\tfor k in c", "\t\t\te = D.d(&e.f)", "\t\tif i", "\t\t\tD.d()", "\t\telse if k", "\t\telse", "\t\t\tlet g = 1", "\tfor h in b", "\t\tD.d()"]) == [
+	"\ty = |z| {",
 	"\t\tvar \$p1 = A.a()",
 	"\t\tvar \$n1 = 0.U64",
 	"\t\tfor i in b {",
@@ -62,6 +96,8 @@ expect body(["y = A.a()", "\tfor i in b", "\t\tfor k in c", "\t\t\te = D.d(&e.f)
 ]
 
 # Generated names give way to the names of the file.
+expect body(["y = A.a()", "\tfor p2 in b", "\t\tB.b(p2)"]).get(2) == Ok("\t\t\$p1_ = (|p2_| {")
+
 expect body(["y = A.a()", "\tlet n1 = 1", "\tB.b(n1)"]) == ["\ty = {", "\t\tvar \$p1_ = A.a()", "\t\tn1 = 1", "\t\t\$p1_ = \$p1_.own(3, B.b(n1))", "\t\t\$p1_", "\t}"]
 
 expect body(["state { a : U8, # x", "\tb : U8 }", "f = &a"]) == [

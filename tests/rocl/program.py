@@ -260,21 +260,26 @@ def check_eval(rocl, roc, yard):
 
 
 def check_growth(rocl, roc):
-    # The memory and not the time, which changes with the load of the machine. With a read of the record `names`
-    # for each thing it was 266 MB and 2.5 GB. The limit keeps a failure small.
-    def peak_mb(count):
+    # The limit of the memory keeps a failure small.
+    def cost(count, item):
         lines = ["import scene.Level", "import scene.Thing", "", "Kind := [Oak]", "", "yard : Level(Kind)", "yard = Level.new({})"]
-        lines += [f"\tt{i} = Thing.spawn(Kind.Oak).at({i}, 0, 1)" for i in range(count)]
+        lines += [item % i for i in range(count)]
         write(os.path.join(APP, "Many.rocl"), "\n".join(lines) + "\n")
         rocl.run("check", "Many.rocl", code=0)
         child = subprocess.Popen([roc, "check", "--no-cache", "main.roc"], cwd=os.path.join(APP, ".boink/rocl"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_AS, (6 << 30, 6 << 30)))
         _, status, used = os.wait4(child.pid, 0)
         child.returncode = os.waitstatus_to_exitcode(status)
-        return used.ru_maxrss // 1024 if child.returncode in (0, 2) else None
+        return {"MB": used.ru_maxrss // 1024, "s": used.ru_utime + used.ru_stime} if child.returncode in (0, 2) else None
 
-    small, large = peak_mb(500), peak_mb(2000)
+    bad = []
+    # With a read of the record `names` for each thing it was 266 MB and 2.5 GB. With each `for` in the
+    # definition itself it was 0.9 s and 13.8 s of processor time.
+    for what, unit, item in [("named things", "MB", "\tt%d = Thing.spawn(Kind.Oak).at(1, 0, 1)"), ("loops", "s", "\tfor k in 0.U64..<2\n\t\tThing.spawn(Kind.Oak).at(k.to_f32(), 0, %d)")]:
+        small, large = cost(500, item), cost(2000, item)
+        if not (small and large and large[unit] < 4 * small[unit]):
+            bad.append(f"check of 500 and 2,000 {what}: {small} and {large}, not less than 4 times as much {unit}")
     os.remove(os.path.join(APP, "Many.rocl"))
-    return [] if small and large and large < 4 * small else [f"check of 500 and 2,000 named things: {small} MB and {large} MB, not less than 4 times as much"]
+    return bad
 
 
 REPORT = "── ✗ type mismatch ─── main.roc:1:1\\n\\nBad.\\n\\n"
@@ -351,7 +356,7 @@ def main():
     bad += check_eval(rocl, roc, examples["Yard.rocl"])
     bad += check_growth(rocl, roc)
     bad += check_bad_compilers(rocl)
-    print("\n".join(bad) if bad else f"rocl: {len(shared.FAULTS)} faults, {len(texts)} files formatted, 60 damaged files, the rows of 3 levels, 2,000 names and {len(BAD_COMPILERS)} bad compilers pass")
+    print("\n".join(bad) if bad else f"rocl: {len(shared.FAULTS)} faults, {len(texts)} files formatted, 60 damaged files, the rows of 3 levels, 2,000 names, 2,000 loops and {len(BAD_COMPILERS)} bad compilers pass")
     sys.exit(1 if bad else 0)
 
 

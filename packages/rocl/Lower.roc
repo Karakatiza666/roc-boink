@@ -74,9 +74,10 @@ Lower :: [].{
 
 ## What all functions below read. `bars`: the end of each generated local name. `ref`: the name of
 ## the type `Ref` in this file. `counters`: for each `for` whose turns need a number, its number in the
-## definition, else 0. `has_items`: whether the definition that is written now owns items (`name_of`). `lines`: how `own` writes
-## the line of an item, `From` with the variable that has the line `at`.
-Work : { doc : Doc, src : List(U8), items : List(Doc.Item), names : Dict(Str, U64), counters : List(U64), bars : Str, ref : Str, has_items : Bool, lines : [Fixed, From({ name : Str, at : U64 })] }
+## definition, else 0. `has_items`: whether the definition that is written now owns items (`name_of`).
+## `is_constant`: whether it has no parameters (`loop`). `lines`: how `own` writes the line of an item, `From` with
+## the variable that has the line `at`.
+Work : { doc : Doc, src : List(U8), items : List(Doc.Item), names : Dict(Str, U64), counters : List(U64), bars : Str, ref : Str, has_items : Bool, is_constant : Bool, lines : [Fixed, From({ name : Str, at : U64 })] }
 
 ## A part of the module. `Copy` and `Mark` have byte offsets of the file. A `Mark` gives the
 ## source of the text after it. `Line` starts a line with this number of tabs.
@@ -92,6 +93,7 @@ work_of = |doc, options, alias| {
 	bars: Str.repeat("_", Doc.locals(doc)),
 	ref: alias ?? last_name(options.ref),
 	has_items: True,
+	is_constant: True,
 	lines: Fixed,
 }
 
@@ -152,7 +154,7 @@ import_of = |w, item| {
 ## The name that the file has for the module `ref`, when it imports it.
 ref_alias : Doc, Str -> Try(Str, [NotImported])
 ref_alias = |doc, ref| {
-	w = { doc, src: Doc.bytes(doc), items: Doc.items(doc), names: Dict.empty(), counters: [], bars: "", ref: "", has_items: False, lines: Fixed }
+	w = { doc, src: Doc.bytes(doc), items: Doc.items(doc), names: Dict.empty(), counters: [], bars: "", ref: "", has_items: False, is_constant: True, lines: Fixed }
 	match w.items.keep_if(|i| i.piece.kind == Import and !i.is_left_out).map(|i| import_of(w, i)).find_first(|i| i.path == ref) {
 		Ok(found) => Ok(found.name)
 		Err(_) => Err(NotImported)
@@ -274,7 +276,7 @@ definition = |w, parts, i, item| {
 	start = parts.append(Line(1))
 	if has_owned(w, i, item) {
 		head = copy(w, start.append(Mark(item.at + p.head)), item, p.head, p.body, 1)
-		block(w, head, i, item, 1, 1, False)
+		block({ ..w, is_constant: p.body == p.expr }, head, i, item, 1, 1, False)
 	} else {
 		whole(w, start, item, 1)
 	}
@@ -378,10 +380,33 @@ turn = |w, loop_|
 		Loop(l) => ".nth(${local(w, "n", w.counters.get(l) ?? 0)})"
 	}
 
-## A `for`. The counters of all turns are in front of the outermost `for`, so that an inner `for`
-## goes on to count in the next turn of the outer one.
+## A `for`. In a constant, each outermost one is in a function that gets the value and gives it back:
+## `$p1 = (|p2| { var $p2 = p2, the loop, $p2 })($p1)`.
+##
+## The compiler evaluates a constant, and N loops that change one variable of it cost it N x N. The
+## function gets the line of `lines` as a parameter, because it must not read a variable from outside.
 loop : Work, List(Part), U64, Doc.Item, U64, U64 -> List(Part)
 loop = |w, parts, i, item, tabs, level| {
+	if item.loop == Once and w.is_constant {
+		mark = Mark(item.at + item.piece.head)
+		(outer, inner, given) = (local(w, "$p", level), local(w, "$p", level + 1), local(w, "p", level + 1))
+		line = local(w, "l", 1)
+		(params, args, lines) =
+			match w.lines {
+				Fixed => (given, outer, Fixed)
+				From({ name, at }) => ("${given}, ${line}", "${outer}, ${name}", From({ name: line, at }))
+			}
+		open = parts.append(Line(tabs)).append(mark).append(Text("${outer} = (|${params}| {")).append(Line(tabs + 1)).append(Text("var ${inner} = ${given}"))
+		turns({ ..w, lines }, open, i, item, tabs + 1, level + 1).append(Line(tabs + 1)).append(mark).append(Text(inner)).append(Line(tabs)).append(mark).append(Text("})(${args})"))
+	} else {
+		turns(w, parts, i, item, tabs, level)
+	}
+}
+
+## The `for` itself. The counters of all turns are in front of the outermost `for`, so that an inner `for`
+## goes on to count in the next turn of the outer one.
+turns : Work, List(Part), U64, Doc.Item, U64, U64 -> List(Part)
+turns = |w, parts, i, item, tabs, level| {
 	mark = Mark(item.at + item.piece.head)
 	var $parts = parts
 	if item.loop == Once {
