@@ -82,13 +82,13 @@ On MacOS, `<drag-source>` lets the user drag a file of the app to Finder or anot
 
 ## Paste files, pictures and text
 
-On MacOS, `<boink:paste>` gets a paste that no text field takes. A focused text field or text area pastes by itself. If more than one `<boink:paste>` is mounted, the newest one gets the paste.
+On MacOS and the web, `<boink:paste>` gets a paste that no text field takes. A focused text field or text area pastes by itself. If more than one `<boink:paste>` is mounted, the newest one gets the paste.
 
 ```html
 <boink:paste on={|p| match p {
-	Files(got) => names = got.files.map(|f| f.name)
-	Text(text) => note = text
-	TooLarge => note = "too large"
+	Files(got) => { names = got.files.map(|f| f.name) },
+	Text(text) => { note = text },
+	TooLarge => { note = "too large" },
 }} />
 ```
 
@@ -96,7 +96,7 @@ The event has the type `Files.Pasted`:
 
 | Value | When |
 |---|---|
-| `Files({ files, refused })` | Files from Finder, or a picture. A picture is one app file `Pasted picture.png`. `refused` counts the files over the limit of 64 handles |
+| `Files({ files, refused })` | Copied files, or a picture. A picture is one file `Pasted picture.png`. On MacOS, `refused` counts the files over the limit of 64 handles. On the web it is 0 |
 | `Text(text)` | A text of at most 1 MiB |
 | `TooLarge` | A longer text |
 
@@ -112,7 +112,7 @@ On MacOS, `<boink:open>` gets the files that Finder opens with the app, or that 
 
 The host keeps the files that arrive while no `<boink:open>` is mounted, for example when the open starts the app. It keeps at most 64. Finder offers the app only for the document types of its `Info.plist`.
 
-With [`grants`](/docs/boink/grants), `<boink:paste>` and `<boink:open>` need `Grant.files`. Without it, the app stops when the element mounts.
+On macOS, with [`grants`](/docs/boink/grants), `<boink:paste>` and `<boink:open>` need `Grant.files`. Without it, the app stops when the element mounts. The web does not check elements.
 
 ## Errors
 
@@ -133,6 +133,6 @@ With [`grants`](/docs/boink/grants), every call needs `Grant.files`.
 | Platform | `core.Files` |
 |---|---|
 | MacOS | folders (`pick_folder!` to `make_folder_in!`), `<file-button folder>`, `remember!`, `recall!`, `forget!` and `make!`. `reveal!` (in Finder), `preview!` (Quick Look) and `open!`. `<boink:paste>` and `<boink:open>`. `<drag-source>` |
-| Web | not yet: the calls give `NotHere`, and boink refuses `<boink:open>`. No `<drag-source>` |
+| Web | `<boink:paste>`. The calls give `NotHere`, and boink refuses `<boink:open>`. No `<drag-source>` |
 | Blitz and DVUI | no. Use the paths of `pf.File`. boink refuses `<boink:paste>`, `<boink:open>` and `<drag-source>` |
 | iOS and Android | no. boink refuses `<boink:paste>`, `<boink:open>` and `<drag-source>` |

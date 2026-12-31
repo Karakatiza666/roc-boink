@@ -2192,9 +2192,10 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
         const stop = streams('effects', 0, 0, arg, go);
         return () => stop.then((f) => f.call?.());
       }
-      // `<boink:region>`: region.js sends the formats and gives its stop function.
-      case 'boink:core.Region': {
-        const stop = streams('region', 0, go);
+      // `<boink:region>` and `<boink:paste>`: the add-on calls `go` and gives its stop function.
+      case 'boink:core.Region':
+      case 'paste': {
+        const stop = streams(kind === 'paste' ? 'paste' : 'region', 0, go);
         return () => stop.then((f) => f.call?.());
       }
       // The frame clock (`Html.on_frame`, docs/ANIMATION_DESIGN.md 5.4, 8.7): on each animation

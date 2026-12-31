@@ -67,7 +67,7 @@ pub const boink_dir = "_boink";
 const shell_dir = "_boink_shell/";
 
 /// The add-ons a platform's `www/` may have, by the name the runtime asks for.
-pub const addon_names = [_][]const u8{ "router", "pointer", "stream", "locks", "gpu", "jobs", "game", "render", "controls", "observe", "media", "region", "pages", "effects", "js" };
+pub const addon_names = [_][]const u8{ "router", "pointer", "stream", "locks", "gpu", "jobs", "game", "render", "controls", "observe", "media", "region", "paste", "pages", "effects", "js" };
 
 /// The text of kind 120 (`open_mark` in packages/core/GpuDevice.roc): a wasm that holds it can
 /// open the GPU device. Only then does a site get the add-on `gpu` (gpu.js, about 13 KB), so an
@@ -97,11 +97,15 @@ pub const media_mark = "boink:core.Media";
 /// `<boink:region>` (packages/core/Region.roc, packages/html/boink.zon).
 const region_mark = "boink:core.Region";
 
+/// The same for `paste` (paste.js): the text that `Files.pasted` keeps in a program
+/// (`pasted_mark` in packages/core/Files.roc), so only an app with a `<boink:paste>` has it.
+const paste_mark = "boink:core.Files.pasted";
+
 /// The same for `effects` (effects.js): the text of the calls of core Js. Only then does the boot
 /// have the table of the effect modules (`fx`).
 const effects_mark = "boink:core.Js";
 
-/// `in` with the add-ons that its wasm can ask for: `region`, `effects`, `gpu`, `game`, `render`, `jobs`, `controls` and `media` only with their mark in the wasm.
+/// `in` with the add-ons that its wasm can ask for: `region`, `paste`, `effects`, `gpu`, `game`, `render`, `jobs`, `controls` and `media` only with their mark in the wasm.
 /// `pages` (pages.js) is for a site with `.export` whose boot has the option `pages`. `js` (js.js) is for an
 /// app that uses a component of a `.js` file, and the boot loads it (`startJs`).
 fn usedAddons(a: Allocator, io: Io, in: Input) !Input {
@@ -110,6 +114,7 @@ fn usedAddons(a: Allocator, io: Io, in: Input) !Input {
     const gpu = std.mem.indexOf(u8, in.wasm, gpu_mark) != null or std.mem.indexOf(u8, in.wasm, game_mark) != null;
     for (in.platform.addons) |ad| {
         if (std.mem.eql(u8, ad.name, "region") and std.mem.indexOf(u8, in.wasm, region_mark) == null) continue;
+        if (std.mem.eql(u8, ad.name, "paste") and std.mem.indexOf(u8, in.wasm, paste_mark) == null) continue;
         const used = if (std.mem.eql(u8, ad.name, "gpu") or std.mem.eql(u8, ad.name, "game")) gpu else if (std.mem.eql(u8, ad.name, "render")) std.mem.indexOf(u8, in.wasm, render_mark) != null else if (std.mem.eql(u8, ad.name, "effects")) std.mem.indexOf(u8, in.wasm, effects_mark) != null else if (std.mem.eql(u8, ad.name, "controls")) std.mem.indexOf(u8, in.wasm, controls_mark) != null else if (std.mem.eql(u8, ad.name, "media")) std.mem.indexOf(u8, in.wasm, media_mark) != null else if (std.mem.eql(u8, ad.name, "jobs")) std.mem.indexOf(u8, in.wasm, jobs_mark) != null else if (std.mem.eql(u8, ad.name, "pages")) try pagesOf(a, in) != null else if (std.mem.eql(u8, ad.name, "js")) components.len > 0 else true;
         if (used) try keep.append(a, ad);
     }
@@ -2426,4 +2431,21 @@ test "project site: each app under its base, one set of host configs at the root
     try std.testing.expectEqual(@as(u32, 1), clash.errors);
     try std.testing.expect(std.mem.indexOf(u8, clash.messages, "WEB CLASH") != null);
     try std.testing.expect(std.mem.indexOf(u8, clash.messages, "the app `shop/app.roc` and the app `admin/app.roc` both write `admin/index.html`") != null);
+}
+
+test "site: the add-on paste only when the wasm holds the mark of Files.pasted" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var in = testIn(null, .{});
+    in.wasm = "wasm bytes";
+    in.platform = .{
+        .runtime = "export async function mount(o) {\n  return o;\n}\n",
+        .addons = &.{.{ .name = "paste", .text = "export function paste() {}\n" }},
+    };
+    const without = try make(a, std.testing.io, in);
+    try std.testing.expect(std.mem.indexOf(u8, try listOf(a, without.files), "_boink/paste.") == null);
+    in.wasm = "wasm boink:core.Files.pasted.mark bytes";
+    const with = try make(a, std.testing.io, in);
+    try std.testing.expect(std.mem.indexOf(u8, fileOf(with.files, "_boink/boot.js"), "paste: () => import('./paste.") != null);
 }

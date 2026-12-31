@@ -368,6 +368,47 @@ const cases = {
     await is('and a task reads them', text(page, '#asked-region'), 'de_DE 1.234.567');
   },
 
+  async paste() {
+    const page = await open();
+    const got = text(page, '#paste-got');
+    // A paste of `items` (a text, or files as [name, type, content]) on `selector`, as the
+    // browser makes it. A chromium test cannot fill the system clipboard with files.
+    const paste = (items, selector = 'body') =>
+      page.evaluate(
+        ([items, selector]) => {
+          const data = new DataTransfer();
+          for (const item of items) {
+            if (typeof item === 'string') data.setData('text/plain', item);
+            else data.items.add(new File([item[2]], item[0], { type: item[1] }));
+          }
+          document.querySelector(selector).dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+        },
+        [items, selector],
+      );
+    await is('the app loads', text(page, '#paste-read'), 'Read');
+    // The first paste can come before paste.js is there.
+    await is('a text', async () => (await paste(['two\nlines']), await got()), 'text two\nlines');
+    await paste([['a.txt', 'text/plain', 'abc'], ['b.bin', '', '12345']]);
+    await is('files, with no refused', got, 'files a.txt:text/plain:3 b.bin::5');
+    await page.click('#paste-read');
+    await is('a pasted file is a picked file', text(page, '#paste-text'), 'abc');
+    await paste([['image.png', 'image/png', 'png']]);
+    await is('a picture of the clipboard', got, 'files Pasted picture.png:image/png:3');
+    await paste(['cells', ['image.png', 'image/png', 'png']]);
+    await is('a text wins over the picture of it', got, 'text cells');
+    await paste(['x'.repeat((1 << 20) + 1)]);
+    await is('a text over 1 MiB', got, 'too large');
+    await paste(['in a field'], '#paste-field');
+    await paste([], 'body');
+    await is('a text field and an empty clipboard are left alone', got, 'too large');
+    await paste(['mine'], '#paste-taken');
+    await is('onpaste|prevent takes the paste', got, 'the element');
+    await page.click('#paste-newer');
+    await is('the newest one gets the paste', async () => (await paste(['y']), await got()), 'the newer one');
+    await page.click('#paste-newer');
+    await is('and the one before it again', async () => (await paste(['z']), await got()), 'text z');
+  },
+
   async 'ports-init'() {
     const page = await open();
     const sent = (name) => () => page.evaluate((name) => document.body.dataset[name], name);
