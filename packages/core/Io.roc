@@ -89,9 +89,9 @@ Io(s) :: {
 	}
 
 	## Wait until `f` of the model is `Ok`, and give its value. Returns at once
-	## when it already is; else `f` runs again after each write to the model
-	## (level-triggered: it sees the model after a write, not every value in
-	## between). For a task that follows the model without being restarted:
+	## when it already is; else `f` runs again after each write to the model:
+	## a write of a handler, a `bind:` or a task (level-triggered: it sees the
+	## model after a write, not every value in between). For a task that follows the model without being restarted:
 	## a socket that syncs its subscriptions, a scheduler that fills free
 	## slots, a submit that waits for checks.
 	when! : Io(s), (s -> Try(a, e)) => Try(a, [Canceled])

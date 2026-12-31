@@ -1,5 +1,9 @@
 ## Unreleased
 
+### macOS, iOS and Android: `when!` wakes on a handler's write
+
+- A task that waits in `io.when!` (or `w.when!`) now wakes when a handler or a `bind:` writes the model. Before, only a write of another task woke it, so the task could wait forever. The web, Blitz and DVUI did this already. [Tasks](/docs/boink/tasks)
+
 ### macOS: audio level in drawings
 
 - A `surface` scene can read the source `audio.level`: the loudness of the open audio captures, 0 to 1 (the loudest of several, 0 with none). Example: `examples/macos/visualizer`, mode Level. [Surface sources](site/content/macos/templates.md#surface-sources).

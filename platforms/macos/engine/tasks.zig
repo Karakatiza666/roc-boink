@@ -187,6 +187,9 @@ var root_next = false;
 var top_next = false;
 /// Tasks parked until the next model write (kind 13).
 var parked: std.ArrayList(S.Waker) = .empty;
+/// The engine's epoch at the last wake of parked `when!`s: a refresh since then (a handler's
+/// or a `bind:`'s write) wakes them at the end of the entry, as a task write does (R10).
+var woke_epoch: u32 = 0;
 
 fn oom() noreturn {
     guard.fatal("tasks: out of memory");
@@ -309,6 +312,7 @@ pub fn deinit() void {
 
 /// The end of an engine entry (`A.run_tasks`): run the runnable tasks, then the next wake.
 fn run() adapter.Wake {
+    if (A.epoch() != woke_epoch) afterWrite();
     var turns: usize = 0;
     while (turns < MAX_TURNS) : (turns += 1) {
         // Worker jobs past their timeout (M18) wake their askers first.
@@ -519,6 +523,7 @@ fn doWrite(ctx: *anyopaque) void {
 
 /// After each applied write: tasks parked on kind 13 run again (R10).
 fn afterWrite() void {
+    woke_epoch = A.epoch();
     const ps = parked.toOwnedSlice(gpa) catch oom();
     defer gpa.free(ps);
     for (ps) |p| sched.wakeIf(p.id, p.seq);

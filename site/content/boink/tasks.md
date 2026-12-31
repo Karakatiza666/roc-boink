@@ -46,6 +46,7 @@ search! = |q, io, hits| {
 |---|---|
 | `io : Io({})` | Waits and effects: HTTP, `io.sleep!`, `io.now!`, child tasks. It cannot read the model |
 | A writer | `write!(f)` changes its place and refreshes what reads it. `read!(f)` reads it now |
+| `w.when!(f)` | Waits until `f` of the place of writer `w` gives `Ok`. Each write to the model runs `f` again: a write of a handler, a `bind:` or a task |
 
 With one path the task gets the writer. With several, such as `ctx.at(hits, busy)`, it gets a record of writers: `w.hits` and `w.busy`. A task reads other values when it starts, as with `query` in the sample.
 

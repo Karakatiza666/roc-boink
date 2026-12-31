@@ -101,7 +101,8 @@ Writer(a) :: {
 		}
 
 	## Wait until `g` of the place is `Ok`, as `Io.when!`: a cancellation point,
-	## then `g` again after each write to the model.
+	## then `g` again after each write to the model (a handler's, a `bind:`'s
+	## or a task's).
 	when! : Writer(a), (a -> Try(b, e)) => Try(b, [Canceled])
 	when! = |w, g| {
 		match (w.access!)(4, |a| a) {

@@ -1,0 +1,25 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+
+# The template of tests/spec/specs/when_wake.scm (WK1): a task waits in `io.when!` for `go`,
+# which only a template handler writes. That write must wake it, as a task write does.
+Model : { go : Bool, log : Str }
+
+waiter! : Io(Model) => Try({}, [Canceled])
+waiter! = |io| {
+	io.write!(|m| { ..m, log: "waits" })
+	io.when!(|m| if (m.go) Ok({}) else Err(NotYet))?
+	io.write!(|m| { ..m, log: "woke" })
+	Ok({})
+}
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { go: Bool.False, log: "idle" }
+</script>
+
+<main>
+	<button id="park" onclick={|_, ctx| ctx.run!(waiter!)}>Park</button>
+	<button id="go" onclick={|_| go = Bool.True}>Go</button>
+	<p id="log">{log}</p>
+</main>
