@@ -26,6 +26,9 @@
 # | a comment in app.roc                    | build 2, and the same                           |
 # | bytes of art/yard/1.raw, the same size  | no build: the new pack, `assets with no build`  |
 # | a file of the app's assets/             | no build, `assets with no build`                |
+# | bytes that the plugin refuses           | no build: the report, and the old pack stays    |
+# | good bytes of the same size             | no build: the new pack                          |
+# | refused bytes, then the good ones again | no build, and `mended` two times on /events     |
 # | a file of art/yard of another size      | level 1: build 3, the module has the new size   |
 set -u
 boink=$1 roc=$2 port=$3
@@ -175,6 +178,20 @@ if wait_for "build 1 ok" 180; then
 	mkdir -p "$d/assets"
 	echo one > "$d/assets/note.txt"
 	if timeout 60 bash -c 'until [ "$(grep -c "assets with no build" "$1")" = 2 ]; do sleep 0.2; done' _ "$log" && ! grep -qF "build 3" "$log"; then say "assets ok (a file of assets/, no build)"; else say "assets: a file of assets/"; fail=1; fi
+	curl -sN "http://127.0.0.1:$port/__boink/events" > "$log.events" 2> /dev/null &
+	events=$!
+	# count FILE TEXT N: FILE has N lines with TEXT within a minute.
+	count() { timeout 60 bash -c 'until [ "$(grep -cF -- "$2" "$1")" = "$3" ]; do sleep 0.2; done' _ "$@"; }
+	printf 'refused' > "$d/art/yard/1.raw"
+	if count "$log" "the assets failed in" 1 && [ "$(cat "$pack")" = 'yard two' ]; then say "assets ok (a refused source, the old pack stays)"; else say "assets: a refused source"; fail=1; fi
+	printf 'yard six' > "$d/art/yard/1.raw"
+	if count "$log" "assets with no build" 3 && [ "$(cat "$pack")" = 'yard six' ] && count "$log.events" "event: mended" 1; then say "assets ok (a good source after it)"; else say "assets: a good source after a refused one"; fail=1; fi
+	printf 'refused' > "$d/art/yard/1.raw"
+	count "$log" "the assets failed in" 2 || { say "assets: a source refused again"; fail=1; }
+	printf 'yard six' > "$d/art/yard/1.raw"
+	if count "$log.events" "event: mended" 2; then say "assets ok (the source of before)"; else say "assets: the source of before"; fail=1; fi
+	kill "$events"
+	if grep -qF "build 3" "$log" || grep -qF "event: reload" "$log.events"; then say "assets: a build or a page load after a refused source"; fail=1; fi
 	printf 'yard three' > "$d/art/yard/1.raw"
 	if wait_for "build 3 ok" 120; then
 		if [ "$(cat "$pack")" = 'yard three' ] && grep -qF 'size = 10' "$d/.boink/app/ArtYARD.roc"; then say "assets ok (another size is a build)"; else say "assets: another size"; fail=1; fi

@@ -3905,7 +3905,15 @@ A tool is a program with a path and a `sha256` in the options of the plugin. boi
 | Output of one call | 512 MiB |
 | Memory of all Roc plugins of an app together | 1 GiB. Split a large source into batches |
 
-In `boink dev`, a change in a source directory is a build. How to write such a plugin: [docs/RECIPES.md](RECIPES.md#a-plugin-for-assets).
+In `boink dev`, a change in a source directory runs only the plugins, and a build follows when a module of theirs changed:
+
+| Host | A changed asset | A source that the plugin refuses |
+|---|---|---|
+| Web, DVUI | The running app gets the new files (`Asset.changed!`). A DVUI app with no task that waits for them starts again | The app shows the report and goes on with the old files. The next good save needs no build |
+| Blitz, macOS | A build, and the app starts again | The build fails, and the app goes on |
+| Android, iOS simulator | A build, and the app starts again. `boink dev` puts no files of `assets/` on a device, so look at them on the web, in DVUI or in an APK | The build fails, and the app goes on |
+
+How to write such a plugin: [docs/RECIPES.md](RECIPES.md#a-plugin-for-assets).
 
 ### The markdown plugin
 

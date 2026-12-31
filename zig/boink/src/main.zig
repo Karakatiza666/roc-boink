@@ -307,6 +307,8 @@ fn run(ctx: *Ctx, args: []const [:0]const u8) !u8 {
             }
             if (std.mem.eql(u8, x, "--assets") and std.mem.eql(u8, cmd, "emit")) {
                 ctx.emit_assets = true;
+                // As in the builds of `boink dev`, which share the store of the encoders.
+                ctx.quick_assets = true;
                 continue;
             }
             if (std.mem.eql(u8, x, "--live") and std.mem.eql(u8, cmd, "emit")) {

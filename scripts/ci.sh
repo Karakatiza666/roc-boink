@@ -323,6 +323,7 @@
 #                      (tests/boink/target_dvui*: form, typed, labels, loads, items, comps, comp, match, slots) built with roc, each
 #                      script on the headless host (60 s each); then scripts/dev-dvui.sh (boink dev on a
 #                      examples/dvui/counter copy, D3: a markup swap, a handler edit with the model kept)
+#                      and scripts/dev-dvui-assets.sh (changed, refused and mended files of a plugin)
 #   dvui-test-window   zig build dvui-test-window -Ddvui (skipped without DISPLAY)
 #   dvui-release-smoke zig build dvui-release-smoke -Ddvui: the SDK archive (release
 #                      path B) unpacked elsewhere builds and runs examples with roc alone
@@ -1255,7 +1256,7 @@ capped dvui-hello "${Z[@]}" dvui-hello -Ddvui
 capped dvui-test-walk "${Z[@]}" dvui-test-walk -Ddvui
 capped spec-dvui-walk "${Z[@]}" spec-dvui-walk -Ddvui
 capped dvui-test "${Z[@]}" dvui-test -Ddvui -Dapp=examples/dvui/search_l3/search.roc -Dscript=examples/dvui/search_l3/search.test.txt -- --boink-seeds 0..20
-capped_jobs dvui-tpl "${Z[*]} dvui-tpl" "${Z[*]} boink dvui-dev-host" "scripts/dev-dvui.sh $ROC"
+capped_jobs dvui-tpl "${Z[*]} dvui-tpl" "${Z[*]} boink dvui-dev-host plugin-host media-libs" "scripts/dev-dvui.sh $ROC" "scripts/dev-dvui-assets.sh $ROC"
 if [ -n "${DISPLAY:-}" ]; then
 	capped dvui-test-window "${Z[@]}" dvui-test-window -Ddvui
 else
