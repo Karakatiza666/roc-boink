@@ -205,7 +205,7 @@ The generated code already works with an alias: `MiscBadge.view(...)` and `MiscB
 
 ### 5.3 JavaScript components
 
-The mark in the wasm is `boink:js/Chart.js` today, and `boink site` looks for the file beside `app.roc`. The mark becomes the path (`boink:js/lib/ui/Chart.js`), and stays the same for files beside `app.roc`. `usedComponents` reads the paths from the list that the build recorded. The import line is removed from the generated module, as today. A component file in a package stays the error `JS PACKAGE`.
+The mark in the wasm is `boink:js/Chart.js` today, and `boink site` looks for the file beside `app.roc`. The mark becomes the path (`boink:js/lib/ui/Chart.js`), and stays the same for files beside `app.roc`. `usedComponents` reads the paths from the marks in the wasm, because `boink site --wasm=` has no record of the build. The site has the file as `_boink/lib-ui-Chart.<hash>.js`, and `boink dev` as `_boink/js/lib-ui-Chart.js`: no part of a path has a `-`, so two files never get one name. An import by path can have `as`. A plain `import Chart as C` stays the error `JS IMPORT`. The import line is removed from the generated module, as today. A component file in a package stays the error `JS PACKAGE`.
 
 ### 5.4 Errors
 

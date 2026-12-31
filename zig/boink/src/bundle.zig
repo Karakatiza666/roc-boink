@@ -4,7 +4,7 @@
 //! esbuild is the only program that boink starts for JavaScript. It comes from the `node_modules/` of the
 //! app, or from `.boink/node_modules/` when `Build.roc` has the field `npm` (npm.zig). boink runs it with no shell, with fixed arguments and with an
 //! environment that has only `NODE_PATH`, and only when its real path is inside the app directory. The only text of the app in the
-//! arguments is the name of a component file, which has letters and digits only (jsfile.zig).
+//! arguments is the path of a component file, whose parts have letters, digits and `_` only (jsfile.zig).
 //!
 //! | Mode     | esbuild writes                                                                       |
 //! |----------|--------------------------------------------------------------------------------------|
@@ -18,6 +18,7 @@ const sortm = @import("sort.zig");
 const plugin_pathm = @import("plugin_path.zig");
 const builtin = @import("builtin");
 const diagm = @import("diag.zig");
+const jsfilem = @import("jsfile.zig");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const eql = std.mem.eql;
@@ -28,7 +29,7 @@ pub const In = struct {
     app_dir: []const u8,
     /// The app's file name without `.roc`: the work files are in `.boink/<name>/`.
     name: []const u8,
-    /// The component files, for example `Chart.js`.
+    /// The component files, from the app directory: `Chart.js`, `lib/ui/Chart.js`.
     files: []const []const u8,
     mode: Mode,
     /// The packages are those of `npm` in `Build.roc`.
@@ -150,7 +151,7 @@ pub fn run(a: Allocator, io: Io, in: In) !Made {
     } else {
         try argv.appendSlice(a, &.{ "--format=esm", "--splitting", "--chunk-names=[name].[hash]", "--asset-names=[name].[hash]", try cat(a, &.{ "--outdir=", out_dir }) });
         try argv.appendSlice(a, if (in.mode == .dev) &.{"--entry-names=[name]"} else &.{ "--entry-names=[name].[hash]", "--minify" });
-        for (in.files) |f| try argv.append(a, try cat(a, &.{ "./", f }));
+        for (in.files) |f| try argv.append(a, try cat(a, &.{ try jsfilem.flatName(a, f, '-'), "=./", f }));
     }
 
     var env: std.process.Environ.Map = .init(a);
@@ -181,7 +182,7 @@ pub fn run(a: Allocator, io: Io, in: In) !Made {
 /// The script of `single`: `boink_files.Chart()` runs `Chart.js` at its first call.
 fn singleEntry(a: Allocator, files: []const []const u8) ![]const u8 {
     var o: std.ArrayList(u8) = .empty;
-    for (files) |f| try o.appendSlice(a, try cat(a, &.{ "export const ", std.fs.path.stem(f), " = () => import('../../../", f, "');\n" }));
+    for (files) |f| try o.appendSlice(a, try cat(a, &.{ "export const ", try jsfilem.flatName(a, f, '$'), " = () => import('../../../", f, "');\n" }));
     return o.items;
 }
 

@@ -106,24 +106,18 @@ fn usedAddons(a: Allocator, io: Io, in: Input) !Input {
     return out;
 }
 
-/// The `.js` and `.ts` files of the app directory that are components of the app: their mark is in the wasm.
+/// The component files of the app: the `.js` and `.ts` files whose mark is in the wasm.
 fn usedComponents(a: Allocator, io: Io, in: Input) ![]const Component {
     var out: std.ArrayList(Component) = .empty;
-    if (std.mem.indexOf(u8, in.wasm, "boink:js/") == null) return out.items;
-    var dir = try Io.Dir.cwd().openDir(io, in.app_dir, .{ .iterate = true });
-    defer dir.close(io);
-    var it = dir.iterate();
-    while (try it.next(io)) |e| {
-        const name = jsfilem.componentName(e.name) orelse continue;
-        const mark = try jsfilem.mark(a, name);
-        if (std.mem.indexOf(u8, in.wasm, mark) == null) continue;
-        try out.append(a, .{ .name = try a.dupe(u8, name), .mark = mark, .file = try a.dupe(u8, e.name), .text = try dir.readFileAlloc(io, e.name, a, .limited(16 << 20)) });
-    }
-    std.mem.sort(Component, out.items, {}, struct {
-        fn lt(_: void, x: Component, y: Component) bool {
-            return std.mem.lessThan(u8, x.name, y.name);
-        }
-    }.lt);
+    for (try jsfilem.marked(a, in.wasm)) |key| for (jsfilem.extensions) |ext| {
+        const file = try bundlem.cat(a, &.{ key, ext });
+        const text = Io.Dir.cwd().readFileAlloc(io, try std.fs.path.join(a, &.{ in.app_dir, file }), a, .limited(16 << 20)) catch |e| switch (e) {
+            error.FileNotFound, error.NotDir => continue,
+            else => return e,
+        };
+        try out.append(a, .{ .name = try jsfilem.flatName(a, file, '-'), .mark = try jsfilem.mark(a, key), .file = file, .text = text });
+        break;
+    };
     return out.items;
 }
 
@@ -135,8 +129,10 @@ pub const dev_npm_dir = "packages";
 
 /// A component of a `.js` file (jsfile.zig).
 pub const Component = struct {
-    /// `Chart` for the file `Chart.js`.
+    /// The name in the site before the hash: `Chart` for the file `Chart.js`, `lib-ui-Chart` for
+    /// `lib/ui/Chart.js`.
     name: []const u8,
+    /// The path from the app directory.
     file: []const u8,
     /// The value of `data-js` on its elements.
     mark: []const u8,
@@ -435,7 +431,7 @@ pub fn make(a: Allocator, io: Io, all: Input) !Made {
     var addon_files: std.ArrayList(Addon) = .empty;
     for (in.platform.addons) |ad| try addon_files.append(a, .{ .name = ad.name, .text = if (in.dev) try std.fmt.allocPrint(a, "{s}.js", .{ad.name}) else try hashed(a, ad.name, ad.text, "js") });
 
-    if (in.components.len > 0 and addonOf(in.platform, "js") == null) try m.fail(try std.fmt.allocPrint(a, "{s}.js", .{in.components[0].name}), "JS PLATFORM", "The web platform of this app has no js.js, which starts the component. Use a newer release of the platform.", .{});
+    if (in.components.len > 0 and addonOf(in.platform, "js") == null) try m.fail(in.components[0].file, "JS PLATFORM", "The web platform of this app has no js.js, which starts the component. Use a newer release of the platform.", .{});
 
     // `www/`: the files copied as they are, the CSS links, the template.
     var template: ?[]const u8 = null;
@@ -1061,7 +1057,7 @@ pub fn makeSingle(a: Allocator, io: Io, all: Input) !Made {
     var bundle: ?bundlem.Made = null;
     if (try needsBundle(a, in.components)) {
         bundle = try bundled(&m, .single);
-        for (in.components) |c| try bodies.append(a, try std.fmt.allocPrint(a, "return " ++ bundlem.single_name ++ ".{s}();\n", .{c.name}));
+        for (in.components) |c| try bodies.append(a, try std.fmt.allocPrint(a, "return " ++ bundlem.single_name ++ ".{s}();\n", .{try jsfilem.flatName(a, c.file, '$')}));
     } else for (in.components) |c| {
         var why: []const u8 = "";
         if (try jsfilem.asBody(a, c.text, &why)) |body| try bodies.append(a, body) else try m.fail(c.file, "WEB SINGLE", "`{s}` cannot go into the one file: {s}.", .{ c.file, why });
@@ -1748,9 +1744,28 @@ test "site: js.js and the component files that the wasm uses, and the messages o
     try tmp.dir.writeFile(io, .{ .sub_path = "MyChart.js", .data = "const f = 1;\nexport { f as default };\n" });
     try has((try makeSingle(a, io, in)).messages, "`MyChart.js` cannot go into the one file: it has an export list", true);
 
+    // Two files of one name in directories.
+    try tmp.dir.createDirPath(io, "lib/ui");
+    try tmp.dir.createDirPath(io, "lib/misc");
+    for ([_][]const u8{ "lib/ui/Chart.js", "lib/misc/Chart.js", "lib/ui/Unused.js" }) |f| try tmp.dir.writeFile(io, .{ .sub_path = f, .data = try std.fmt.allocPrint(a, "export default () => '{s}';\n", .{f}) });
+    in.wasm = "boink:js/lib/ui/Chart.js boink:js/lib/misc/Chart.js";
+    const inlined = fileOf((try makeSingle(a, io, in)).files, "a.html");
+    for ([_][]const u8{ "ui", "misc" }) |d| try has(inlined, try std.fmt.allocPrint(a, "  'boink:js/lib/{s}/Chart.js': async () => {{\nconst boink_default = () => 'lib/{s}/Chart.js';\n", .{ d, d }), true);
+    in.web = .{ .base = "/s" };
+    const two = try make(a, io, in);
+    const both = fileOf(two.files, "_boink/boot.js");
+    for ([_][]const u8{ "ui", "misc" }) |d| try has(both, try std.fmt.allocPrint(a, "  'boink:js/lib/{s}/Chart.js': () => import('/s/_boink/lib-{s}-Chart.", .{ d, d }), true);
+    try has(try listOf(a, two.files), "_boink/lib-ui-Chart.", true);
+    try has(try listOf(a, two.files), "Unused", false);
+    in.dev = true;
+    try std.testing.expectEqualStrings("export default () => 'lib/ui/Chart.js';\n", fileOf((try make(a, io, in)).files, "_boink/js/lib-ui-Chart.js"));
+    in.dev = false;
+
     in.platform.addons = in.platform.addons[0..1];
     in.web = .{};
-    try has((try make(a, io, in)).messages, "The web platform of this app has no js.js", true);
+    const old = (try make(a, io, in)).messages;
+    try has(old, "The web platform of this app has no js.js", true);
+    try has(old, "lib/misc/Chart.js:1:1", true);
 }
 
 test "single: an import or an export of another shape is WEB SINGLE; a </script in the text is escaped" {

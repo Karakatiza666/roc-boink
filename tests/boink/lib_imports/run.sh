@@ -5,6 +5,8 @@
 #            depth 2, a directory pkg/ beside a local package, and a package with directories of its own.
 #            Its only templates are below lib/
 #   routed   pages that import from lib/
+#   js       a site and an export with two Chart.js in directories, and a component beside a .js file of its name
+#   emit     `boink emit --out` keeps the paths
 #   cleanup  what the copy has after an edit, after a failed build and after the next one
 #   forms    roc and boink take the same forms of an import, for the same module (section 2 of the design)
 #   errors   the message of each wrong import (expected/errors.txt; UPDATE=1 writes it)
@@ -15,7 +17,7 @@ case $roc in */*) roc=$(realpath "$roc") ;; esac
 fail=0
 bad() { echo "  FAIL lib_imports $1"; fail=1; }
 rm -rf "$work"; mkdir -p "$work"; work=$(realpath "$work")
-cp -r "$here/app" "$here/site" "$here/routed" "$work/"
+cp -r "$here/app" "$here/site" "$here/routed" "$here/js" "$work/"
 
 boink_in() { (cd "$work/$1" && shift && timeout 300 "$boink" "$@" 2>&1); }
 # passes <app> <the text that the output has> <command and flags>
@@ -38,6 +40,23 @@ passes routed "^All ([0-9]*) tests passed" test --roc="$roc" app.roc
 sed -i 's/"\[4\]"/"[5]"/' "$work/app/lib/functions/Fmt.roc"
 boink_in app test --roc="$roc" app.roc | grep -q "lib/functions/Fmt.roc:9" || bad "app: an expect of lib/ that fails"
 sed -i 's/"\[5\]"/"[4]"/' "$work/app/lib/functions/Fmt.roc"
+
+# ---- js ----
+passes js "^0 errors" build --roc="$roc" app.roc
+dist=$work/js/dist
+same "js: the files" "js lib-misc-Chart lib-ui-Chart" "$(cd "$dist/_boink" && ls | sed -nE 's/^(lib-.*|js|Badge)\.[0-9a-f]{8}\.js$/\1/p' | LC_ALL=C sort | xargs)"
+for d in ui misc; do
+  file=$(sed -nE "s|^ *'boink:js/lib/$d/Chart.js': \(\) => import\('(\./\|/_boink/)?([^']*)'\).*|\2|p" "$dist/_boink/boot.js")
+  cmp "$dist/_boink/$file" "$work/js/lib/$d/Chart.js" || bad "js: the boot has not lib/$d/Chart.js at its mark"
+done
+for text in 'data-js="boink:js/lib/ui/Chart.js"' 'data-js="boink:js/lib/misc/Chart.js"' "the misc chart" "beside the panel" "the badge of misc"; do
+  grep -qF "$text" "$dist/index.html" || bad "js: the exported page has no $text"
+done
+
+# ---- emit ----
+mkdir "$work/emit"
+boink_in js emit --out="$work/emit" lib/ui/Panel.boink lib/misc/Badge.boink || bad "emit: exit $?"
+same "emit: the files" "./lib/misc/Badge.roc ./lib/misc/Badge.roc.map ./lib/ui/Panel.roc ./lib/ui/Panel.roc.map" "$(cd "$work/emit" && find . -type f | LC_ALL=C sort | xargs)"
 
 # ---- cleanup ----
 copy() { (cd "$work/routed/.boink/app" && find lib -type f 2>/dev/null | LC_ALL=C sort | tr '\n' ' '; cat imports.list 2>/dev/null); }
@@ -137,6 +156,10 @@ fresh; sed -i 's/<UiBadge label="home"/<UiBadge lable="home"/' routes/Page.boink
 fresh; printf '<script lang="roc" component>\nimport /lib/ui/Badge as B\n\nhidden : Str\nhidden = "h"\n</script>\n\n<p>{B.secret}{hidden}</p>\n' >lib/ui/Card.boink
 printf '<script lang="roc" component>\nProps : { label : Str }\nsecret : Str\nsecret = "s"\n</script>\n\n<b>{label}{secret}</b>\n' >$badge
 imports routes/Page.boink "import /lib/ui/Card as UiBadge"; sed -i 's/<UiBadge label="home"/<UiBadge/' routes/Page.boink; error "a private name of another template"
+chart='export default (node, props) => {};'
+fresh; echo "$chart" >lib/ui/Chart.js; cp $badge lib/ui/Chart.boink; sed -i -e 's|^import.*|&\nimport Chart|' -e 's|</b>|<Chart /></b>|' $badge; error "a .js file beside a template of its name"
+fresh; echo "$chart" >lib/ui/Chart.js; sed -i 's|</b>|<Chart /></b>|' $badge; error "a .js file with no import"
+fresh; echo "$chart" >lib/ui/Chart.js; sed -i -e 's|^import.*|&\nimport /lib/ui/Chart as Plot exposing []|' -e 's|</b>|<Plot /></b>|' $badge; error "an import of a .js file with more than a name"
 
 cd "$here" || exit 1
 if [ "${UPDATE:-}" = 1 ]; then cp "$got" expected/errors.txt; fi

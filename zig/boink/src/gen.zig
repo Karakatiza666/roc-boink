@@ -19427,8 +19427,7 @@ fn compileFile(a: Allocator, src0: []const u8, given: Options, diag: *Diag) E!Ou
     const loaded = try lowerLoads(a, src0, &file, opts, diag);
     // Before the components of `.js` files, which get their attributes as one record.
     const named = if (opts.npm) |files| try pkgfilem.lower(.{ .a = a, .diag = diag, .src = loaded.src, .file = &file, .files = files, .schema = opts.schema }) else loaded.src;
-    const js: jsfilem.Out = if (opts.js) |files| try jsfilem.lower(.{ .a = a, .diag = diag, .src = named, .file = &file, .files = files, .schema = opts.schema }) else .{ .src = named };
-    const src = js.src;
+    const src = if (opts.js) |files| try jsfilem.lower(.{ .a = a, .diag = diag, .src = named, .file = &file, .files = files, .schema = opts.schema }) else named;
     try checkMods(opts.schema, a, src, file.nodes, .{}, diag);
     try checkHoleFree(opts.schema, a, src, file.nodes, diag);
     try checkConstPlace(src, file.nodes, diag);
@@ -19439,8 +19438,7 @@ fn compileFile(a: Allocator, src0: []const u8, given: Options, diag: *Diag) E!Ou
     var infos: std.ArrayList(parse.ScriptInfo) = .empty;
     var private: ?usize = null;
     for (file.scripts, 0..) |s, k| {
-        var info = try parse.scanScript(a, src, s.body);
-        info.imports = try js.rocImports(a, info.imports);
+        const info = try parse.scanScript(a, src, s.body);
         try infos.append(a, info);
         if (!s.module) {
             private = k;

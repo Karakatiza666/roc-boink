@@ -853,7 +853,8 @@ fn pluginTable(ctx: *Ctx) !?pluginm.Table {
     return table;
 }
 
-/// `emit --out=<dir> <file.boink>...`: `<dir>/Foo.roc` and `<dir>/Foo.roc.map` of each.
+/// `emit --out=<dir> <file.boink>...`: `<dir>/Foo.roc` and `<dir>/Foo.roc.map` of each. A
+/// template in a directory of the app keeps its path: `<dir>/lib/ui/Card.roc`.
 fn emitOut(ctx: *Ctx, out: []const u8, files: []const [:0]const u8) !u8 {
     if (files.len == 0) {
         try ctx.err.appendSlice(ctx.a, usage);
@@ -880,9 +881,14 @@ fn emitOut(ctx: *Ctx, out: []const u8, files: []const [:0]const u8) !u8 {
         if (isRoutesName(f)) {
             try writeIfChanged(ctx, try std.fmt.allocPrint(ctx.a, "{s}/{s}.boink", .{ out, f }), ctx.routes.?.routes_boink);
             base = f;
-        } else if (routesm.appOf(f)) |at| if (ctx.routes) |t| if (std.mem.eql(u8, ctx.routes_app, at.app_dir)) if (t.byRel(at.rel)) |rf| {
-            base = rf.module;
-        };
+        } else if (routesm.appOf(f)) |at| {
+            if (ctx.routes) |t| if (std.mem.eql(u8, ctx.routes_app, at.app_dir)) if (t.byRel(at.rel)) |rf| {
+                base = rf.module;
+            };
+        } else {
+            base = (try importsm.placeOf(ctx.a, ctx.io, f)).key;
+            try Io.Dir.cwd().createDirPath(ctx.io, try std.fs.path.join(ctx.a, &.{ out, importsm.dirOf(base) }));
+        }
         try writeIfChanged(ctx, try std.fmt.allocPrint(ctx.a, "{s}/{s}.roc", .{ out, base }), r.roc);
         try writeIfChanged(ctx, try std.fmt.allocPrint(ctx.a, "{s}/{s}.roc.map", .{ out, base }), r.map);
     }
@@ -1034,7 +1040,7 @@ fn compileText(ctx: *Ctx, src: []const u8, path: []const u8, dir: []const u8, ex
     defer if (ctx.npm) |s| {
         _ = s.take();
     };
-    const r = gen.compile(ctx.a, src, .{ .npm = npm, .file = base, .module = module, .explain = explain, .schema = sc, .comps = comps, .js = .{ .a = ctx.a, .io = ctx.io, .dir = try std.fs.path.join(ctx.a, &.{ dir, importsm.dirOf(key) }), .used = &ctx.js_files }, .upstream = if (up) |u| u.map else null, .route = ctx.route, .file_prefix = try filePrefix(ctx, base, key), .output = if (ctx.browser) .browser else .whole, .static = try staticsOf(ctx, key, src), .static_html = ctx.parts_html, .app_uses = if (own) app_files.uses() else null }, &d) catch |e| switch (e) {
+    const r = gen.compile(ctx.a, src, .{ .npm = npm, .file = base, .module = module, .explain = explain, .schema = sc, .comps = comps, .js = .{ .a = ctx.a, .io = ctx.io, .dir = dir, .from = key, .used = &ctx.js_files }, .upstream = if (up) |u| u.map else null, .route = ctx.route, .file_prefix = try filePrefix(ctx, base, key), .output = if (ctx.browser) .browser else .whole, .static = try staticsOf(ctx, key, src), .static_html = ctx.parts_html, .app_uses = if (own) app_files.uses() else null }, &d) catch |e| switch (e) {
         error.Reported => {
             try ctx.err.appendSlice(ctx.a, d.out.items);
             return null;
