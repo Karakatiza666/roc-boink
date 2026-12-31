@@ -50,4 +50,4 @@ In a checkout of the repository, an app on `platforms/blitz/main.roc` uses a hos
 
 ## Without a window
 
-`boink test app.roc` runs the `expect`s in your modules. It needs no display and no GPU. See [Testing](/docs/boink/testing).
+`boink test app.roc` runs the `expect`s in your modules, then the specs of `specs/` on the spec driver of Blitz. It needs no display and no GPU. See [Testing](/docs/boink/testing).

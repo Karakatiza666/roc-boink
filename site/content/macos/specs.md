@@ -1,15 +1,14 @@
 ---
-description: "Specs are scripts, run in a checkout of the boink repository, that click through a macOS app and check what it shows."
+description: "Specs are scripts that click through a macOS app and check what it shows. boink test runs them on Linux and on a Mac."
 ---
 
-A **spec** is a script that drives an app and checks it. Spec files end in `.scm`. Specs run the real engine, on a Mac against AppKit, and on Linux against a test host that records what AppKit would get.
+A spec is a script that drives an app and checks it. Spec files end in `.scm`. Specs run the real engine, on a Mac against AppKit, and on Linux against a test host that records what AppKit would get.
 
-The spec runner is part of the boink repository, not of the `boink` command. It runs the apps in `examples/macos/`. For your own app, test the Roc code with `expect` and `boink test`. See [Testing](/docs/boink/testing).
+Put the specs of your app in its `specs/` directory. `boink test` runs them after the `expect`s. See [Testing](/docs/boink/testing#specs).
 
 ```sh
 (test "Counter: two clicks up, one down"
-  (setup
-    (app "examples/macos/counter/app.roc" macos))
+  (setup)
   (steps
     (expect-text (css "text") "0")
     (click (role button :name "+"))
@@ -21,12 +20,19 @@ The spec runner is part of the boink repository, not of the `boink` command. It 
 
 ## Run them
 
-| Where | Command in the checkout |
-|---|---|
-| Linux | `tools/zig/zig build macos-linux-spec` runs the specs of all macOS examples |
-| Mac | `scripts/macos.sh spec APP NAME` runs one, after `scripts/macos.sh host test` and `scripts/macos.sh build APP` |
+```sh
+boink test app.roc
+boink test --spec='counter*' app.roc
+```
 
-Each spec has a golden file `NAME.verdict` beside it, which contains the expected output, with one line for each step. The run fails when its output differs from that file.
+| Where | What runs the spec |
+|---|---|
+| x86_64 Linux | The Linux test host: the engine of the macOS platform with a recorder in place of AppKit. An app on a release URL gets the host of its release |
+| An arm64 Mac | The Swift test host, on AppKit views. It needs a checkout of the repository, Xcode and a window server. Run `scripts/macos.sh host test` first |
+
+A golden file `NAME.verdict` beside a spec is optional. When it is there, the lines of the run must be equal to it. `boink test --bless` writes it. The specs of the examples in `examples/macos/` run in a checkout with `tools/zig/zig build macos-linux-spec`.
+
+The test host does not run `test-id` locators, `wait`, `until` and `expect-react`. `expect-rect` checks a frame on the Mac only.
 
 ## Parts of a spec
 
