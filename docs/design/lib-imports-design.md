@@ -1,6 +1,6 @@
 # Imports from `lib/` and other directories
 
-Status: design, not built. Date: 2026-12-31. Base: master `c3e6a48d0`, Roc nightly 2026-12-16 (the pin). Labels: **[measured]** run on this machine (Linux x64), **[source]** read in the named file, **[inferred]** reasoning only. "By hand" means that a script wrote the copy that this design asks boink to write. No boink code was changed.
+Status: accepted by the owner on 2026-12-31 (section 11 has the owner's additions), being built. Date: 2026-12-31. Base: master `c3e6a48d0`, Roc nightly 2026-12-16 (the pin). Labels: **[measured]** run on this machine (Linux x64), **[source]** read in the named file, **[inferred]** reasoning only. "By hand" means that a script wrote the copy that this design asks boink to write. No boink code was changed.
 
 ## 1. Summary
 
@@ -310,3 +310,13 @@ L1 alone is useful: `.roc` modules in directories. L2 needs L1. L3, L4 and L5 ne
 | 4 | Templates in `lib/` that nothing imports | `boink check` skips them |
 | 5 | Where the docs put `app.roc` | In `src/`, so that the path is `/lib/...`. An `app.roc` at the root works too, with `/src/lib/...` |
 | 6 | The budget, if L2 or L5 does not fit | Decide with the measured number after L2 |
+
+## 11. The owner's decisions (2026-12-31)
+
+All recommendations of section 10 are accepted. In addition:
+
+- The repo's `examples/` keep `app.roc` at the top of each example.
+- The docs and the templates of `boink new` have `app.roc` in `src/`.
+- Every template of `boink new` has these directories: `src/routes/`, `src/lib/components/`, `src/lib/functions/`, `src/lib/types/`, `src/lib/services/`.
+
+This adds step L7: `templates/new/`, `zig/boink/src/new.zig`, `zig/boink/build.zig` (`newFiles`), `tests/boink/new_cmd/` and each release test that makes an app with `boink new`. L7 needs L2 and L4. The docs of L6 use the same structure.
