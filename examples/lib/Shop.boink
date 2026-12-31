@@ -1,0 +1,18 @@
+<script lang="roc">
+import core.Ctx
+import /lib/components/Badge
+import /lib/functions/Price
+import /lib/sale/Badge as SaleBadge
+
+Model : { count : U64 }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { count: 1 }
+</script>
+
+<main id="shop">
+	<button id="add" onclick={|_| count = count + 1}>Add one</button>
+	<p id="total">{Price.show(count * 250)}</p>
+	<Badge label="tea" />
+	<SaleBadge label="two for one" />
+</main>

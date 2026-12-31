@@ -5,8 +5,8 @@ description: "Run a DVUI app with boink dev: markup changes apply with no build,
 `boink dev` builds your app, opens its window, watches its files and pushes every change to the running app. It needs only `boink` and `roc`, because the platform ships with a prebuilt host.
 
 ```sh
-boink dev app.roc
-boink dev app.roc -- one two    # arguments for the app
+boink dev
+boink dev -- one two    # arguments for the app
 ```
 
 boink reads the platform from the header of `app.roc`, and `--host=dvui` names it explicitly.
@@ -51,4 +51,4 @@ An app whose header names `platforms/dvui/main.roc` runs in dev mode on Linux on
 
 ## Without a window
 
-`boink test app.roc` runs the `expect`s in your modules. To script clicks and typing, see [Test scripts](/docs/dvui/testing).
+`boink test` runs the `expect`s in your modules. To script clicks and typing, see [Test scripts](/docs/dvui/testing).

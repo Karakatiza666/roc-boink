@@ -109,3 +109,12 @@ y = when_ok(|v| v.len() > 0, |_| x != 1 and !y)
 #                                  ^^ keyword.operator.comparison.roc
 z = 'a'
 #   ^^^ string.quoted.single.roc
+
+import /lib/misc/Badge as MiscBadge
+#<------ keyword.control.import.roc
+#      ^^^^^^^^^^^^^^^ string.unquoted.path.import.roc
+#                      ^^ keyword.control.roc
+#                         ^^^^^^^^^ entity.name.type.tag.roc
+
+import ../ui/Card
+#      ^^^^^^^^^^ string.unquoted.path.import.roc

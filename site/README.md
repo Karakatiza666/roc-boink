@@ -78,7 +78,7 @@ Model : { todos : List({ id : U64, text : Str }) }
 -->
 ```
 
-A sample is checked for the platform of its group; one in `boink/` for the web. `<!-- with dvui` as the first line of the comment names another platform (`web`, `blitz`, `dvui`, `macos`, `mobile`). A sample can import another file of the same page: a block named `Card.boink`, `Prices.roc` or `Chart.js`. A component is checked with the sample that imports it. `<!-- not checked: why -->` leaves a sample out, such as one that shows an error. `roc` samples are not compiled.
+A sample is checked for the platform of its group; one in `boink/` for the web. `<!-- with dvui` as the first line of the comment names another platform (`web`, `blitz`, `dvui`, `macos`, `mobile`). A sample can import another file of the same page: a block named `Card.boink`, `Prices.roc` or `Chart.js`. A block in a subdirectory, as `lib/ui/Card.boink`, is for `import /lib/ui/Card`. A component is checked with the sample that imports it. `<!-- not checked: why -->` leaves a sample out, such as one that shows an error. `roc` samples are not compiled.
 
 ### Icons
 

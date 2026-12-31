@@ -23,8 +23,8 @@ In `app.roc`, the platform is `android`, and the package `mobile` contains the e
 Your own project starts with `boink new my-app --platform=android`, or `--platform=ios`. In the lesson directory, or in that project:
 
 ```sh
-boink dev --host=android app.roc
-boink dev --host=ios app.roc
+boink dev --host=android
+boink dev --host=ios
 ```
 
 | Host | What it needs |

@@ -4,7 +4,7 @@ description: "Solve common DVUI problems: compiler errors, tasks that do not run
 
 ## Errors of the compiler
 
-`boink check app.roc` shows the errors at the lines of the `.boink` file.
+`boink check` shows the errors at the lines of the `.boink` file.
 
 | Error | Cause and fix |
 |---|---|

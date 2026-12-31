@@ -1,0 +1,8 @@
+<script lang="roc" component>
+import "note.txt" as note : Str
+import ./Pad
+
+Props : { label : Str }
+</script>
+
+<b class="misc">{Pad.pad(note.trim())} {label}</b>

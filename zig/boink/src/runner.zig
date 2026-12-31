@@ -39,6 +39,7 @@ const std = @import("std");
 const sortm = @import("sort.zig");
 const builtin = @import("builtin");
 const Io = std.Io;
+const FileHash = @import("file_hash.zig").FileHash;
 const pluginm = @import("plugin.zig");
 const diagm = @import("diag.zig");
 const gen = @import("gen.zig");
@@ -107,9 +108,9 @@ pub fn isUrl(loc: []const u8) bool {
 /// The runner's cache key (module doc). `roc_version` is roc's `version` line; `got` is
 /// `sources` of `build_src`; `boink` is `buildId`.
 pub fn key(a: std.mem.Allocator, io: Io, build_src: []const u8, got: Sources, roc_version: []const u8, boink: u64) !u64 {
-    var h = std.hash.Wyhash.init(0x504c31);
+    var h = FileHash.init(0x504c31);
     const part = struct {
-        fn f(hh: *std.hash.Wyhash, bytes: []const u8) void {
+        fn f(hh: *FileHash, bytes: []const u8) void {
             var n: [8]u8 = undefined;
             std.mem.writeInt(u64, &n, bytes.len, .little);
             hh.update(&n);
@@ -397,7 +398,7 @@ fn fileId(a: std.mem.Allocator, io: Io, path: []const u8, store: []const u8) !u6
     const had = Io.Dir.cwd().readFileAlloc(io, store, a, .limited(1 << 16)) catch "";
     if (had.len == stamp.len + 16 and std.mem.startsWith(u8, had, stamp))
         if (std.fmt.parseInt(u64, had[stamp.len..], 16)) |id| return id else |_| {};
-    const id = std.hash.Wyhash.hash(0, try Io.Dir.cwd().readFileAlloc(io, path, a, .limited(1 << 30)));
+    const id = FileHash.hash(0, try Io.Dir.cwd().readFileAlloc(io, path, a, .limited(1 << 30)));
     // A store that cannot be written costs a hash in each run, no more.
     if (std.fs.path.dirname(store)) |d| Io.Dir.cwd().createDirPath(io, d) catch {};
     Io.Dir.cwd().writeFile(io, .{ .sub_path = store, .data = try std.fmt.allocPrint(a, "{s}{x:0>16}", .{ stamp, id }) }) catch {};

@@ -5,7 +5,7 @@ description: "Test a Boink app with expect and boink test: its functions, its vi
 A view is a function of the model, so most of an app can be tested without a browser. Write `expect` lines in the script of a template or in a Roc module, and run:
 
 ```sh
-boink test app.roc
+boink test
 ```
 
 It runs `roc test` on the app and its modules, then the [specs](#specs) of the app. An `expect` passes when its last value is true. When `Build.roc` names a server, `boink test` also checks the server file.

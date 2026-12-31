@@ -29,6 +29,7 @@
 
 const std = @import("std");
 const diagm = @import("diag.zig");
+const importsm = @import("imports.zig");
 const jsfilem = @import("jsfile.zig");
 const jsstrip = @import("jsstrip.zig");
 const portsm = @import("ports.zig");
@@ -44,9 +45,8 @@ pub const from_file = "boink-from";
 
 /// The JS file of one module name, for example `Pdf.js` for `Js.call("Pdf.text")`.
 pub const Module = struct {
-    name: []const u8,
-    /// The key path of its package (jsfile.zig `Place`); empty for the app.
-    key: []const u8 = "",
+    /// `Pdf`, or `maps/Pdf` of the package `maps`: its name in the table `fx` of the site.
+    id: []const u8,
     /// From the app directory; of a package, the file in its copy.
     file: []const u8,
     text: []const u8,
@@ -103,7 +103,7 @@ fn jsAlias(a: Allocator, src: []const u8, lang: portsm.Lang) error{OutOfMemory}!
 const Import = struct {
     /// Byte offset of `import`.
     at: usize,
-    /// `X`, or `pkg.X`.
+    /// `X`, `pkg.X`, or a path such as `/lib/services/X` (imports.zig).
     name: []const u8,
     /// Byte offset after the name.
     end: usize,
@@ -120,7 +120,7 @@ fn importsOf(a: Allocator, src: []const u8, lang: portsm.Lang) error{OutOfMemory
         var start = i + "import ".len;
         while (start < src.len and src[start] == ' ') start += 1;
         var end = start;
-        while (end < src.len and (portsm.isWord(src[end]) or src[end] == '.')) end += 1;
+        while (end < src.len and (portsm.isWord(src[end]) or src[end] == '.' or src[end] == '/')) end += 1;
         if (end > start) try out.append(a, .{ .at = i, .name = src[start..end], .end = end });
     }
     return out.items;
@@ -148,8 +148,8 @@ pub fn prefixNames(a: Allocator, src: []const u8, key: []const u8) error{OutOfMe
 }
 
 /// Whether boink copies the package in `dir` into the copy of the app: it has templates, or a
-/// module of it declares an effect.
-pub fn isCopiedPackage(a: Allocator, io: Io, dir: []const u8) !bool {
+/// module of it declares an effect, beside its header file `main` or where the imports lead.
+pub fn isCopiedPackage(a: Allocator, io: Io, dir: []const u8, main: []const u8) !bool {
     var d = Io.Dir.cwd().openDir(io, dir, .{ .iterate = true }) catch return false;
     defer d.close(io);
     var it = d.iterate();
@@ -159,6 +159,9 @@ pub fn isCopiedPackage(a: Allocator, io: Io, dir: []const u8) !bool {
         if (!std.mem.endsWith(u8, e.name, ".roc")) continue;
         const src = try readFrom(a, io, dir, e.name) orelse continue;
         if ((try declsOf(a, src, .roc)).len > 0) return true;
+    }
+    for (try importsm.nestedOf(a, io, try std.fs.path.join(a, &.{ dir, main }))) |f| {
+        if (f.kind == .boink or (try declsOf(a, f.src, .roc)).len > 0) return true;
     }
     return false;
 }
@@ -176,7 +179,6 @@ fn splitName(name: []const u8) ?struct { []const u8, []const u8 } {
 }
 
 const Effect = struct {
-    key: []const u8,
     file: []const u8,
     /// `file` as the messages name it.
     shown: []const u8,
@@ -191,8 +193,8 @@ const Source = struct {
     root: []const u8,
     /// From `root`.
     file: []const u8,
-    /// The key path of the package; empty for the app.
-    key: []const u8 = "",
+    /// The package (`maps`, `maps/ui`); empty for the app.
+    package: []const u8 = "",
     /// The directory of the package's copy, from the app directory; empty for the app.
     copy_dir: []const u8 = "",
 };
@@ -203,12 +205,11 @@ fn sourcesOf(a: Allocator, io: Io, app_dir: []const u8, out_dir: []const u8, nam
     const cwd = try std.process.currentPathAlloc(io, a);
     var packages: std.ArrayList(Source) = .empty;
     var package_dirs: std.ArrayList([]const u8) = .empty;
-    for (try sitem.jsDirs(a, io, app_dir, name)) |d| {
-        if (d.key.len == 0) continue;
+    for (try sitem.packageDirs(a, io, app_dir, name)) |d| {
         const from = try readFrom(a, io, app_dir, try std.fs.path.join(a, &.{ d.dir, from_file })) orelse continue;
         try package_dirs.append(a, from);
         const root = try std.fs.path.relativeAlloc(a, cwd, null, cwd, from);
-        // A package's modules are in its root (main.zig `stageAt`).
+        // A package's modules are in its root, and below it those that the build copied (main.zig `stageAt`).
         var dir = Io.Dir.cwd().openDir(io, from, .{ .iterate = true }) catch continue;
         defer dir.close(io);
         var it = dir.iterate();
@@ -224,8 +225,10 @@ fn sourcesOf(a: Allocator, io: Io, app_dir: []const u8, out_dir: []const u8, nam
             }
             try files.append(a, try a.dupe(u8, e.name));
         }
+        const record = try readFrom(a, io, app_dir, try std.fs.path.join(a, &.{ d.dir, importsm.record_name })) orelse "";
+        try files.appendSlice(a, try importsm.recordedFiles(a, record));
         sortm.texts(files.items);
-        for (files.items) |file| try packages.append(a, .{ .root = root, .file = file, .key = d.key, .copy_dir = d.dir });
+        for (files.items) |file| try packages.append(a, .{ .root = root, .file = file, .package = d.package, .copy_dir = d.dir });
     }
 
     var files: std.ArrayList([]const u8) = .empty;
@@ -267,7 +270,7 @@ pub fn check(a: Allocator, io: Io, app_dir: []const u8, out_dir: []const u8, nam
     var modules: std.ArrayList(Module) = .empty;
     for (ids) |id| {
         const x = effects.get(id).?;
-        try modules.append(a, .{ .name = std.fs.path.basename(id), .key = x.key, .file = x.file, .text = x.text });
+        try modules.append(a, .{ .id = id, .file = x.file, .text = x.text });
     }
     return .{ .text = out.items, .errors = errors, .modules = modules.items };
 }
@@ -286,13 +289,13 @@ fn checkDecl(a: Allocator, io: Io, d: *diagm.Diag, source: Source, decl: Decl, e
     } else return d.report(decl.at, "JS EFFECT FILE", "`Js.{s}(\"{s}\")`: there is no {s}.js or {s}.ts beside {s}.", .{ decl.func, name, module, module, std.fs.path.basename(source.file) });
     const rel, const text = found;
 
-    const id = if (source.key.len == 0) module else try std.fmt.allocPrint(a, "{s}/{s}", .{ source.key, module });
+    const id = if (source.package.len == 0) module else try std.fmt.allocPrint(a, "{s}/{s}", .{ source.package, module });
     const file = try std.fs.path.join(a, &.{ source.copy_dir, rel });
     // An app's file from the app directory; a package's with the directory of the package.
-    const shown = if (source.key.len == 0) rel else try portsm.shownPath(a, source.root, rel);
+    const shown = if (source.package.len == 0) rel else try portsm.shownPath(a, source.root, rel);
     const entry = try effects.getOrPut(a, id);
     if (!entry.found_existing) {
-        entry.value_ptr.* = .{ .key = source.key, .file = file, .shown = shown, .text = text, .exports = try exportsOf(a, text) };
+        entry.value_ptr.* = .{ .file = file, .shown = shown, .text = text, .exports = try exportsOf(a, text) };
         try checkFile(a, try portsm.shownPath(a, source.root, rel), text, std.fs.path.basename(source.file), out);
     } else if (!eql(u8, entry.value_ptr.file, file)) {
         return d.report(decl.at, "JS EFFECT NAME", "`{s}` names two files: {s} and {s}. Rename one module.", .{ module, entry.value_ptr.shown, shown });
@@ -474,9 +477,13 @@ fn readFrom(a: Allocator, io: Io, app_dir: []const u8, file: []const u8) !?[]con
     };
 }
 
-/// The module `name` (`X`, `pkg.X`) that the file of `node` imports; null: it is no file of this
+/// The module `name` (`Import.name`) that the file of `node` imports; null: it is no file of this
 /// app or of a local package.
 fn resolve(a: Allocator, io: Io, app_dir: []const u8, node: Node, name: []const u8) !?Node {
+    if (std.mem.indexOfScalar(u8, name, '/')) |slash| {
+        const dir, const path = if (slash == 0) .{ node.scope.dir, name[1..] } else .{ std.fs.path.dirname(node.file) orelse "", name };
+        return .{ .file = try moduleFile(a, io, app_dir, dir, path) orelse return null, .scope = node.scope };
+    }
     if (std.mem.indexOfScalar(u8, name, '.')) |dot| if (locationOf(node.scope.header, name[0..dot])) |loc| {
         if (runnerm.isUrl(loc)) return null;
         const main = try std.fs.path.resolveAlloc(a, &.{ node.scope.dir, loc });
@@ -494,7 +501,7 @@ fn resolve(a: Allocator, io: Io, app_dir: []const u8, node: Node, name: []const 
 /// The `.roc` file of the module `name` in `dir`, when there is one.
 fn moduleFile(a: Allocator, io: Io, app_dir: []const u8, dir: []const u8, name: []const u8) !?[]const u8 {
     const path = try a.dupe(u8, name);
-    std.mem.replaceScalar(u8, path, '.', '/');
+    if (std.mem.indexOfScalar(u8, name, '/') == null) std.mem.replaceScalar(u8, path, '.', '/');
     const file = try std.fs.path.resolveAlloc(a, &.{ dir, try std.mem.concat(a, u8, &.{ path, ".roc" }) });
     Io.Dir.cwd().access(io, try std.fs.path.join(a, &.{ app_dir, file }), .{}) catch return null;
     return file;
@@ -607,9 +614,9 @@ test "jsfx: NAME, FILE with the line, EXPORT with the list; each export form; th
     try has(said.text, "Pdf.roc:10:5");
     try has(said.text, "`Js.call(\"Lost.x\")`: there is no Lost.js or Lost.ts beside Pdf.roc.");
     try testing.expectEqual(2, said.modules.len);
-    try testing.expectEqualStrings("Page", said.modules[0].name);
+    try testing.expectEqualStrings("Page", said.modules[0].id);
     try testing.expectEqualStrings("sub/Page.js", said.modules[0].file);
-    try testing.expectEqualStrings("Pdf", said.modules[1].name);
+    try testing.expectEqualStrings("Pdf", said.modules[1].id);
 }
 
 test "jsfx: a module name with two files; a `.ts` file; `export *` hides no export" {
@@ -720,10 +727,10 @@ test "jsfx: a copied package is a source with its key; its files are in the copy
     // The package is inside the app directory, and it is not a second module `Maps` of the app.
     try f.write("maps/Maps.roc", roc_header ++ "a = Js.call(\"Maps.find\")\nb = Js.call(\"Maps.lost\")\n");
     try f.write("maps/Maps.js", "export function find() {}\n");
-    try f.write(".boink/app/pkg/maps/boink-from", try std.fs.path.resolveAlloc(a, &.{ cwd, f.dir, "maps" }));
+    try f.write(".boink/app/_pkg/maps/boink-from", try std.fs.path.resolveAlloc(a, &.{ cwd, f.dir, "maps" }));
     try f.write("Maps.roc", roc_header ++ "a = Js.call(\"Maps.go\")\n");
     try f.write("Maps.js", "export function go() {}\n");
-    try testing.expect(try isCopiedPackage(a, testing.io, try std.fs.path.join(a, &.{ f.dir, "maps" })));
+    try testing.expect(try isCopiedPackage(a, testing.io, try std.fs.path.join(a, &.{ f.dir, "maps" }), "main.roc"));
 
     const said = try f.checked();
     try testing.expectEqual(1, said.errors);
@@ -731,7 +738,40 @@ test "jsfx: a copied package is a source with its key; its files are in the copy
     try has(said.text, "maps/Maps.roc:4:5");
     try testing.expectEqual(2, said.modules.len);
     try testing.expectEqualStrings("Maps.js", said.modules[0].file);
-    try testing.expectEqualStrings("maps", said.modules[1].key);
-    try testing.expectEqualStrings("Maps", said.modules[1].name);
-    try testing.expectEqualStrings(".boink/app/pkg/maps/Maps.js", said.modules[1].file);
+    try testing.expectEqualStrings("maps/Maps", said.modules[1].id);
+    try testing.expectEqualStrings(".boink/app/_pkg/maps/Maps.js", said.modules[1].file);
+}
+
+test "jsfx: modules in a directory of the app and of a package" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var f: Fixture = try .init(a);
+    defer f.tmp.cleanup();
+    const cwd = try std.process.currentPathAlloc(testing.io, a);
+    try f.write("app/app.roc", "app [main] {\n    pf: platform \"../pf/main.roc\",\n    maps: \"../maps/main.roc\",\n}\nimport maps.Api\nimport /lib/services/Pdf\n");
+    try f.write("app/lib/services/Pdf.roc", roc_header ++ "a = Js.call(\"Pdf.text\")\n");
+    try f.write("app/lib/services/Pdf.js", "export function text() {}\n");
+    try f.write("maps/main.roc", "package [Api] {}\n");
+    try f.write("maps/Api.roc", "import ./services/Maps\n");
+    try f.write("maps/services/Maps.roc", roc_header ++ "a = Js.call(\"Maps.find\")\n");
+    try f.write("maps/services/Maps.js", "export function find() {}\n");
+    const package = try std.fs.path.join(a, &.{ f.dir, "maps" });
+    try testing.expect(try isCopiedPackage(a, testing.io, package, "main.roc"));
+    try f.write("app/.boink/app/_pkg/maps/boink-from", try std.fs.path.resolveAlloc(a, &.{ cwd, package }));
+    try f.write("app/.boink/app/_pkg/maps/" ++ importsm.record_name, "file services/Maps.roc\nmissing Lost\nold services/Old\n");
+
+    const dir = try std.fs.path.join(a, &.{ f.dir, "app" });
+    const said = try check(a, testing.io, dir, "dist", "app");
+    try testing.expectEqualStrings("", said.text);
+    try testing.expectEqual(2, said.modules.len);
+    try testing.expectEqualStrings("Pdf", said.modules[0].id);
+    try testing.expectEqualStrings("lib/services/Pdf.js", said.modules[0].file);
+    try testing.expectEqualStrings("maps/Maps", said.modules[1].id);
+    try testing.expectEqualStrings(".boink/app/_pkg/maps/services/Maps.js", said.modules[1].file);
+
+    const other = try platformCheck(a, testing.io, dir, "app.roc", "dist", "dvui");
+    try testing.expectEqual(2, other.errors);
+    try has(other.text, "`Pdf.text` is a JS effect, and dvui has no JS. Pdf is imported by ");
+    try has(other.text, "`Maps.find` is a JS effect, and dvui has no JS. Maps is imported by ");
 }

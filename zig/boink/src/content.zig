@@ -317,8 +317,7 @@ const Walk = struct {
     /// The root nodes of a component, checked in the place of its use.
     fn component(w: *Walk, el: *const parse.Element) Allocator.Error!void {
         if (w.via != null) return;
-        const name = el.tag.text(w.text);
-        const ctext = w.comps.read(w.comps.ctx, name) orelse return;
+        const ctext = (try w.comps.find(w.a, el.tag.text(w.text)) orelse return).src;
         var d: diagm.Diag = .{ .gpa = w.a, .file = "", .src = ctext };
         var ps: parse.Parser = .{ .src = ctext, .gpa = w.a, .diag = &d, .schema = w.sc };
         const f = ps.parseFile() catch |e| switch (e) {
@@ -392,6 +391,7 @@ fn lower(a: Allocator, s: []const u8) ![]const u8 {
 const NestWalk = struct {
     a: Allocator,
     sc: *const schemam.Schema,
+    /// The components for the tags of `text`.
     comps: ?scopem.Components,
     /// The template's source: the places of the problems.
     src: []const u8,
@@ -403,7 +403,7 @@ const NestWalk = struct {
     up: std.ArrayList(?[]const u8) = .empty,
     /// The outermost component use being checked: its root nodes' problems go there.
     via: ?*const parse.Element = null,
-    /// The snippets and components being expanded (a recursion stops).
+    /// The names of the snippets and the keys of the components being expanded (a recursion stops).
     expanding: std.ArrayList([]const u8) = .empty,
     out: *std.ArrayList(Warning),
 
@@ -579,23 +579,26 @@ const NestWalk = struct {
             try w.nodes(el.kids);
         }
         const comps = w.comps orelse return;
-        if (has(w.expanding.items, name)) return;
-        const ctext = comps.read(comps.ctx, name) orelse return;
+        const found = try comps.find(w.a, name) orelse return;
+        if (has(w.expanding.items, found.key)) return;
+        const ctext = found.src;
         var d: diagm.Diag = .{ .gpa = w.a, .file = "", .src = ctext };
         var ps: parse.Parser = .{ .src = ctext, .gpa = w.a, .diag = &d, .schema = w.sc };
         const f = ps.parseFile() catch |e| switch (e) {
             error.OutOfMemory => return error.OutOfMemory,
             error.Reported => return, // the component's own compile says it
         };
-        try w.expanding.append(w.a, name);
+        try w.expanding.append(w.a, found.key);
         const saved_text = w.text;
         const saved_nodes = w.file_nodes;
         const saved_via = w.via;
         if (w.via == null) w.via = el;
         w.text = ctext;
         w.file_nodes = f.nodes;
+        w.comps = found.inside;
         defer {
             _ = w.expanding.pop();
+            w.comps = comps;
             w.text = saved_text;
             w.file_nodes = saved_nodes;
             w.via = saved_via;

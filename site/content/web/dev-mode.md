@@ -5,13 +5,13 @@ description: "Run boink dev for a web app: the dev server, how each kind of chan
 `boink dev` builds your app, serves it and pushes every change to the open page. It needs only `boink` and `roc`.
 
 ```sh
-boink dev app.roc
+boink dev
 ```
 
 boink prints the address immediately, `http://127.0.0.1:8788/` by default. When port 8788 is in use, boink takes the next free one, up to 8807, and prints it. To open a specific route first, pass it after `--`, and use `--port=9000` to choose another port:
 
 ```sh
-boink dev --port=9000 app.roc -- /about
+boink dev --port=9000 -- /about
 ```
 
 A port that you choose with `--port` must be free, otherwise the command stops with `port 9000 is already in use`.

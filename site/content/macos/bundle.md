@@ -5,7 +5,7 @@ description: "Make a .app folder of a macOS app with boink bundle: Info.plist, i
 `boink build` writes a program. `boink bundle` builds the same program and puts it in a `.app` folder, which you can open from Finder. It runs on a Mac.
 
 ```sh
-boink bundle --name=Notes --id=com.example.notes app.roc
+boink bundle --name=Notes --id=com.example.notes
 ```
 
 ```sh
@@ -26,7 +26,7 @@ A program finds its assets in `Contents/Resources/assets`, else in `assets/` bes
 
 | Option | Sets | Without it and [Build.roc](#bundle-data-in-buildroc) |
 |---|---|---|
-| `--name=NAME` | The name of the `.app` and in the menu bar | The name of the app file, or of its directory for `app.roc` |
+| `--name=NAME` | The name of the `.app` and in the menu bar | The name of the app file, or of its directory for `app.roc`. For `src/app.roc`, the directory above `src/` |
 | `--id=ID` | The bundle identifier | `dev.boink.NAME` |
 | `--icon=PNG` | The icon, a PNG of 1024 x 1024 pixels | `assets/icon.png`, else no icon |
 | `--version=V`, `--build=N` | The version and the build number | `1.0` and `1` |
@@ -143,7 +143,7 @@ The other grants need no entitlement.
 An ad-hoc signature is good for your own Mac. To give the app to others, you need a Developer ID Application certificate, and Apple must notarize the app. With `--sign` the command signs for that, with the hardened runtime and a timestamp. With `--notarize` it also has the app notarized:
 
 ```sh
-boink bundle --name=Notes --id=com.example.notes --sign="Developer ID Application: Your Name (TEAMID)" --notarize app.roc
+boink bundle --name=Notes --id=com.example.notes --sign="Developer ID Application: Your Name (TEAMID)" --notarize
 ```
 
 | Step | Command |

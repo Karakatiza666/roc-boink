@@ -82,31 +82,48 @@ The tutorial and the examples follow the current main branch, so a released boin
 ## Quickstart
 
 ```sh
-boink new my-app          # a web app: app.roc, Counter.boink and a .gitignore
+boink new my-app          # a web app
 cd my-app
-boink dev app.roc         # build, serve and watch; prints http://127.0.0.1:8788/
+boink dev                 # build, serve and watch; prints http://127.0.0.1:8788/
 ```
 
 `boink new` prints:
 
 ```
 boink new: a web app in my-app. Next:
-  cd my-app && boink dev app.roc
+  cd my-app && boink dev
 ```
 
-Open the address in your browser. Edit `Counter.boink`: a markup change appears with no build, and a code change rebuilds with the counter's value kept.
+Open the address in your browser. Edit `src/lib/components/Counter.boink`: a markup change appears with no build, and a code change rebuilds with the counter's value kept.
 
-The project is two files. `app.roc` names the platform and the packages by their release URLs and wires up the template; `Counter.boink` is the counter. boink writes the modules it generates into a hidden copy, `.boink/<app>/`, and nothing next to your sources, so the `.gitignore` is two lines, `.boink/` and `dist/`.
+The project looks like this:
+
+```
+my-app/
+  .gitignore
+  src/
+    app.roc                  the platform and the packages, and the wiring of the template
+    routes/                  the pages of a routed app
+    lib/
+      components/Counter.boink
+      functions/
+      types/
+      services/
+```
+
+The directories with no file yet have a `.gitkeep`, so git keeps them. A `routes/` with no other file is not a route tree.
+
+`app.roc` names the platform and the packages by their release URLs. It imports the counter by its path, `import /lib/components/Counter`, where `/` is the directory of `app.roc` ([imports by path](docs/GUIDE.md#imports-by-path)). boink writes the modules it generates into a hidden copy, `src/.boink/<app>/`, and nothing next to your sources, so the `.gitignore` is two lines, `.boink/` and `dist/`.
 
 Then check, test and build:
 
 ```sh
-boink check app.roc                                    # type-check, errors mapped to your .boink lines
-boink test app.roc                                     # roc test: your expects, and TestHost tests
-boink build --opt=size --specialize=yes --target=wasm32 --wasm-stack-size=1048576 --output=www/app.wasm app.roc
+boink check                                            # type-check, errors mapped to your .boink lines
+boink test                                             # roc test: your expects, and TestHost tests
+boink build --opt=size --specialize=yes --target=wasm32 --wasm-stack-size=1048576 --output=src/www/app.wasm
 ```
 
-The last line is the production build of a web app with a hand-written `www/index.html`, which loads it with the runtime ([the steps](docs/DEVELOPING.md#release-bundles-and-using-them)). Without `--output`, `boink build app.roc` writes a deployable site into `dist/`: the shell, the boot, the hashed runtime and wasm, and `www/` ([the site](docs/GUIDE.md#the-site-of-a-web-build)). Use `boink new my-app --platform blitz` for a desktop app (`--platform=web|blitz|dvui|macos|android`); `--platform=android` makes an Android app ([the APK](docs/DEVELOPING.md#an-android-app)).
+The last line is the production build of a web app with a hand-written `src/www/index.html`, which loads it with the runtime ([the steps](docs/DEVELOPING.md#release-bundles-and-using-them)). Without `--output`, `boink build` writes a deployable site into `src/dist/`: the shell, the boot, the hashed runtime and wasm, and `www/` ([the site](docs/GUIDE.md#the-site-of-a-web-build)). Use `boink new my-app --platform blitz` for a desktop app (`--platform=web|blitz|dvui|macos|android`); `--platform=android` makes an Android app ([the APK](docs/DEVELOPING.md#an-android-app)).
 
 ## Platforms
 
@@ -134,7 +151,7 @@ One model, one set of handlers, several targets. Each has a page with the comman
 
 ## The `boink` command
 
-`boink` compiles your templates into a copy of the app in `.boink/<app>/`, runs `roc` on it and reports errors at the `.boink` lines. `check`, `build`, `test`, `run`, `dev` and `site` take the app file. Without it, they take `app.roc` of the working directory, the file that `boink new` writes, and say so in their first line. With no `app.roc` there, they stop with exit code 2.
+`boink` compiles your templates into a copy of the app in `.boink/<app>/`, runs `roc` on it and reports errors at the `.boink` lines. `check`, `build`, `test`, `run`, `dev`, `site`, `bundle` and `plugin pin` take the app file. Without it, they take `app.roc` of the working directory, else `src/app.roc`, the file that `boink new` writes, and say so in their first line. With neither file, they stop with exit code 2.
 
 | Command | What it does |
 |---|---|

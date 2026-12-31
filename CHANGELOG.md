@@ -16,7 +16,21 @@
 - `boink bundle` now gives an app without `grants` that uses `Media` the Camera and Microphone entitlement of each usage text of `MacBundle`. With `--sign` and without a sandbox, the hardened runtime blocked the device before. With `sandbox`, a missing entitlement is now an error. [Bundle](/docs/macos/bundle#entitlements-of-the-hardened-runtime)
 
 ### Other fixes
+### Imports by path and the project layout
 
+- A template or a `.roc` module imports a file of another directory by its path, as `import /lib/functions/Price`, where `/` is the directory of `app.roc`. A tag names what the script imported, and `as` gives it another name. With no import, a tag is the file in the same directory, and in a route file the file beside `app.roc`. The same path finds a `.js` or `.ts` component file, so one site can have two `Chart.js`. New messages: IMPORT NOT FOUND, IMPORT PATH, IMPORT CASE, IMPORT CYCLE. Not yet tried on Blitz, macOS, Android, iOS or Windows. [GUIDE](docs/GUIDE.md#imports-by-path), example `examples/lib`.
+- `boink new` makes the app in `src/`, with the counter in `src/lib/components/` and the directories `src/routes/` and `src/lib/functions/`, `types/` and `services/`. A directory with no file yet has a `.gitkeep`. It prints `cd my-app && boink dev`.
+- `check`, `build`, `test`, `run`, `dev`, `site`, `bundle` and `plugin pin` with no app file take `app.roc` of the working directory, else `src/app.roc`. `bundle` names a `src/app.roc` after the directory above `src/`.
+- A `routes/` directory with no file, or with hidden files only, is not a route tree.
+- The directory of local packages in the copy of an app, `.boink/<app>/pkg/`, is now `_pkg/`.
+- An existing project needs no change.
+
+### Fixed
+
+- An `import` of a `.js` or `.ts` component file works after a comment too. Before, boink said that the import was missing.
+- `boink migrate` follows imports by path, so an alias that a file in another directory names goes to `<script public>`.
+- `boink dev` and `boink build` could keep an old build after an edit that did not change the size of a file: the hash of the build lost the edit when a file after it, such as a program, had certain bytes. The keys are now XxHash64, and each build is made again once.
+- `boink dev` builds a file that got another text of the same size and its old time, as `cp -p` gives it.
 - A lambda in a handler that reads the model, as `ctx.run!(|io| open!(r.id, io))` in an item of an `{#each}` or `n = rows.count_if(|r| r > limit)`, now reads a value that boink takes before the statement. Before, the lambda held the whole model, so while its task waited, the next write to a list copied the list.
 - macOS, iOS and Android: `io.when!` did not wake after a write of a handler or a refresh of the frame loop, only after a write of a task. It now wakes after each of them, as on the web.
 - Android: after Home and back, or a turn of the screen, a `gpu-surface` was black until the app got a new surface, and `frame!` on the old one failed. The surface now keeps its handle and its picture, and `frame!` waits while the app is hidden.
