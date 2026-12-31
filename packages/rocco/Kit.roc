@@ -462,7 +462,7 @@ Kit(w, a, ev, c) := {
 
 		## The game with other heights in these cells of level 0, before the cache has them. `None`: it has no
 		## `Live.land`.
-		land : [None, Land((Game.State(w, Actions(a), ev, c), Cells, List({ cell : StreamGrid.Cell, data : List(U8) }) -> Game.State(w, Actions(a), ev, c)))],
+		land : DevMode.Part([None, Land((Game.State(w, Actions(a), ev, c), Cells, List({ cell : StreamGrid.Cell, data : List(U8) }) -> Game.State(w, Actions(a), ev, c)))]),
 	}
 
 	## The field `keep` of `App`: `boink dev` builds a change, and the game goes on from where it
@@ -496,7 +496,7 @@ Kit(w, a, ev, c) := {
 		# A constant that holds lists makes them again in each call, so the turn holds none.
 		rest = without_lists(spec)
 		turned = match DevMode.only(|{}| |k| Kit.checked(rest.picture, k)) {
-			On(check) => |k, i| check(Kit.turn(rest, k, i))
+			On(check) => |k, i| check(Kit.turn(rest, Kit.relanded(rest, k), i))
 			Off => |k, i| Kit.turn(rest, k, i)
 		}
 		Frame.loop(RoccoFrame.spec(spec.canvas, at, spec.game), lens, turned, Kit.out)
@@ -732,9 +732,8 @@ Kit(w, a, ev, c) := {
 		{ game: game0, parts, library, art, enc, devices, events, status, fault, paused, told: _, branches, kept, loads, extra: extra0, rules } = controlled(spec, k, acts.first)
 		({ bindings, mapper, speakers, rumble, stage, models, cells, land_files }, place) = parts.take()
 		(extra, game) = debugged(spec, extra0, game0, i)
-		game_ = relanded(spec, land_files, cells, game)
-		(land1, cells1, enc1, stage1) = streamed(spec, land_files, cells, enc.reset(), game_.user, stage, extra, i)
-		(game1, x) = Game.step(Box.unbox(rules), game_, { now_ns: i.now_ns, first: acts.first, later: acts.later }, RoccoFrame.lend(enc1, i, cells1, events))
+		(land1, cells1, enc1, stage1) = streamed(spec, land_files, cells, enc.reset(), game.user, stage, extra, i)
+		(game1, x) = Game.step(Box.unbox(rules), game, { now_ns: i.now_ns, first: acts.first, later: acts.later }, RoccoFrame.lend(enc1, i, cells1, events))
 		(game2, enc2) = passed(spec, viewed(spec, game1, acts.first, i), x.post, i)
 		{
 			game: game2,
@@ -844,6 +843,21 @@ Kit(w, a, ev, c) := {
 			}
 		}
 
+	## In `boink dev`, before each turn: the colliders and what else the game has from the heights of its land change in the
+	## turn that changes the picture. `Kit.loop` calls it.
+	relanded : Kit.Spec(w, a, ev, c), Kit(w, a, ev, c) -> Kit(w, a, ev, c)
+	relanded = |spec, k|
+		match (k.status, land_of(spec)) {
+			(Ready, Land(change)) => {
+				{ cells, land_files, .. } = k.parts.get()
+				match RoccoLand.fresh(land_files, cells) {
+					[] => k
+					fresh => { ..k, game: change(k.game, cells, fresh) }
+				}
+			}
+			_ => k
+		}
+
 	## The output of a turn, for `Frame.loop`. When the room of `net` has something to send, the task of
 	## `online!` runs now, and not at the next refresh of the view.
 	out : Kit(w, a, ev, c) -> Frame.Out
@@ -902,17 +916,15 @@ seed_of = |spec, world|
 		Err(MissingField) => 0
 	}
 
-# In `boink dev`: the colliders and what else the game has from the heights change in the turn that changes the
-# picture.
-relanded : Kit.Spec(w, a, ev, c), RoccoLand.State, Cells, Game.State(w, Actions(a), ev, c) -> Game.State(w, Actions(a), ev, c)
-relanded = |spec, state, cells, game|
+land_of : Kit.Spec(w, a, ev, c) -> [None, Land((Game.State(w, Actions(a), ev, c), Cells, List({ cell : StreamGrid.Cell, data : List(U8) }) -> Game.State(w, Actions(a), ev, c)))]
+land_of = |spec|
 	match spec.?live {
-		Ok(On({ land: Land(change), .. })) =>
-			match RoccoLand.fresh(state, cells) {
-				[] => game
-				cells_now => change(game, cells, cells_now)
+		Ok(On(part)) =>
+			match DevMode.of_part(part.land) {
+				On(land) => land
+				Off => None
 			}
-		_ => game
+		_ => None
 	}
 
 # The arrivals and the jobs of the cells. `stage` starts its turn here, because the vertices of the
@@ -1428,6 +1440,10 @@ stream! = |io, spec|
 				cells = Cells.new(opened.cells) ? |Refused(why)| "the cells: ${Str.join_with(why, ", ")}"
 				io.write!(|k| { ..k, parts: k.parts.edit(|p| { ..p, cells: cells.restart(seed_of(spec, k.game.user)) }) })
 				(opened.load!)(io, land_desk({}))
+				match DevMode.only(|{}| {}) {
+					On({}) => tell_land!(io, spec)
+					Off => {}
+				}
 			} else {
 				io.write!(|k| { ..k, parts: k.parts.edit(|p| { ..p, cells: p.cells.restart(seed_of(spec, k.game.user)) }) })
 			}
@@ -1435,6 +1451,34 @@ stream! = |io, spec|
 		}
 		Err(MissingField) => Ok({})
 	}
+
+# In `boink dev`: say it one time when a land changes and the game has no `Live.land`. Then the picture is new, and the
+# colliders are old.
+tell_land! : Io(Kit(w, a, ev, c)), Kit.Spec(w, a, ev, c) => {}
+tell_land! = |io, spec| {
+	takes_land = match land_of(spec) {
+		Land(_) => True
+		None => False
+	}
+	DevMode.watch_assets!(
+		io,
+		land_key,
+		|_| takes_land,
+		|task, paths, is_done|
+			if is_done or !paths.any(|path| path.ends_with(".land")) {
+				is_done
+			} else {
+				task.eprint!(no_live_land)
+				True
+			},
+	)
+}
+
+land_key : Str
+land_key = "rocco.Kit.land"
+
+no_live_land : Str
+no_live_land = "boink dev: the picture has the new heights of the land, but the bodies stand on the old ones. Add `land` to `Live.tables` or `Live.level` in the field `live` of the spec: land: Live.land({ ground: World.ground, sim: World.sim }), with the lenses of your ground and physics world. The README of `terrain` shows it."
 
 # How the load task of a land reads and writes the kit.
 land_desk : {} -> RoccoLand.Desk(Kit(w, a, ev, c))

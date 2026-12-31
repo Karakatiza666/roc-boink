@@ -17,6 +17,11 @@ import stream.Cells
 import stream.Grid
 import terrain.Ground
 import terrain.Terrain
+# For the tests.
+import phys.Phys
+import phys_cpu.Inline
+import stream.Lane
+import stream.Zone
 
 ## A game that goes on after a change of its level, its tables or its code in `boink dev`.
 ##
@@ -206,7 +211,7 @@ Live :: [].{
 				w1,
 				{ ground: held, cells, fresh },
 				|s, work| {
-					done = Ground.relaid(s, work.ground, work.cells, work.fresh, "Live.land")
+					done = Ground.relaid(s, work.ground, work.cells, work.fresh)
 					(done.sim, { ground: done.ground, boxes: done.boxes })
 				},
 			)
@@ -288,7 +293,7 @@ part = |config| {
 			old = if (Game.tick(game) == 0) [] else (config.level)(game.user).rows()
 			renewed(config, game, { old, built, file: Save.write_game((config.sections)({}), game) })
 		},
-		land: land_part(config.?land),
+		land: DevMode.part(|{}| land_part(config.?land)),
 	}
 }
 
@@ -384,7 +389,7 @@ tables_part = |config| {
 		with_world(loaded, renew(config.tables, loaded.user))
 	},
 	take: |game, name, bytes| taken_table(config.tables, game, name, bytes),
-	land: land_part(config.?land),
+	land: DevMode.part(|{}| land_part(config.?land)),
 }
 
 # The lines `LINE KIND ROUND SOFT HEIGHTS NUMBERS` of `rocl.Forms`.
@@ -811,4 +816,53 @@ expect {
 	height = |heights| shapes_of("7 circle 0 0 ${heights} 20 20 5".to_utf8()).map_ok(|list| field_map(10, 0).build().reshaped(list).map_ok(|b| b.heights().at(|_, _| 1, 20, 20)) ?? 99)
 	height("-") == Ok(1) and height("cut:2:3") == Ok(-1) and height("raise:2:3") == Ok(3) and height("level:4:3,raise:1:3").map_ok(|h| h > 4) == Ok(True)
 		and height("cut:2").is_err() and height("dig:2:3").is_err() and height("cut:x:3").is_err()
+}
+
+# `Live.land` calls `changed` with a box around the samples that differ and with the new heights there, those of the
+# cache beside them, and `Pending` where no cell is. The same heights again call nothing.
+LandW : { ground : Ground, sim : Sim(Inline), calls : List({ boxes : List(Live.Part), inside : Try(F32, [Pending, Empty]), beside : Try(F32, [Pending, Empty]), far : Try(F32, [Pending, Empty]) }) }
+
+land_ground : Game.Lens(LandW, Ground, b, c)
+land_ground = |w, b, f| {
+	(a, c) = f(w.ground, b)
+	({ ..w, ground: a }, c)
+}
+
+land_sim : Game.Lens(LandW, Sim(Inline), b, c)
+land_sim = |w, b, f| {
+	(a, c) = f(w.sim, b)
+	({ ..w, sim: a }, c)
+}
+
+flat_land : Lane.Maker(Terrain.Scratch)
+flat_land = Terrain.tile({ edge: 32, height: |_, _, _| 2, material: |_, _, _, _| 0 })
+
+land_cells : Cells, U64 -> Cells
+land_cells = |cells, left|
+	match cells.next() {
+		(asked, Want({ cell, stamp, .. })) if left > 0 => land_cells(asked.deliver(stamp, Lane.new(Terrain.scratch, flat_land).step(Lane.write_job([], { cell, seed: 0 })).1), left - 1)
+		_ => cells
+	}
+
+expect {
+	config = { dims: Flat, edge: 32, radii: [40], keep: 1, capacity: 64, in_flight: 8, data_bytes: Terrain.data_bytes, solid_bytes: 0, lanes: [], only: All }
+	zone = Zone.new({ edge: 32, radius: 40, keep: 1, delay: 1, per_step: 1, window: 1 })
+	empty = Cells.new(config) ?? crash "the cache refuses the config"
+	cells = land_cells(empty.look({ x: 16, y: 0, z: 16 }, zone, 0), 64)
+	cell = { level: 0, x: 0, y: 0, z: 0 }
+	old = cells.data(cell, [])
+	# The sample at (10, 5) m is 3 m high.
+	at = 4 * (5 * 33 + 10)
+	raised = [0.U64, 1, 2, 3].fold(old, |d, k| d.set(at + k, (3.F32).to_bits().shr_zf_wrap(k.to_u8_wrap() * 8).to_u8_wrap()) ?? [])
+	start : LandW
+	start = { ground: Ground.new({}), sim: Sim.start(Phys.config(32), Inline.new([])) ?? crash "the CPU world refuses the config", calls: [] }
+	made : Live.Land(LandW)
+	made = Live.land({
+		ground: land_ground,
+		sim: land_sim,
+		changed: |w, parts, height| { ..w, calls: w.calls.append({ boxes: parts, inside: height(10, 5), beside: height(-1, 5), far: height(5000, 5) }) },
+	})
+	after = (made.take)(start, cells, [{ cell, data: raised }])
+	after.calls == [{ boxes: [{ min: { x: 9, z: 4 }, max: { x: 11, z: 6 } }], inside: Ok(3), beside: Ok(2), far: Err(Pending) }]
+		and (made.take)(start, cells, [{ cell, data: old }]).calls.is_empty()
 }

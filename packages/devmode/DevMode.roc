@@ -27,4 +27,16 @@ DevMode :: [].{
 	## `make` out.
 	only : ({} -> a) -> [Off, On(a)]
 	only = |_| Off
+
+	## A value that a record holds in `boink dev` only. In a release build it has no size, so the record is the same as
+	## without the field.
+	Part(a) :: {}
+
+	part : ({} -> a) -> DevMode.Part(a)
+	part = |_| {}
+
+	of_part : DevMode.Part(a) -> [Off, On(a)]
+	of_part = |_| Off
 }
+
+expect DevMode.of_part(DevMode.part(|{}| 7.U8)) == Off

@@ -29,6 +29,14 @@ DevMode :: [].{
 
 	only : ({} -> a) -> [Off, On(a)]
 	only = |make| On(make({}))
+
+	Part(a) :: { made : a }
+
+	part : ({} -> a) -> DevMode.Part(a)
+	part = |make| { made: make({}) }
+
+	of_part : DevMode.Part(a) -> [Off, On(a)]
+	of_part = |{ made }| On(made)
 }
 
 file_of! : Io(s), Str => Try(List(U8), Asset.Error)
@@ -46,6 +54,8 @@ le8 = |n| [0, 8, 16, 24, 32, 40, 48, 56].map(|by| n.shr_zf_wrap(by).to_u8_wrap()
 expect DevMode.value(258, [2, 1, 0, 0, 0, 0, 0, 0, 7]) == Ok([7])
 expect DevMode.value(258, [2, 1, 0, 0, 0, 0, 0, 1, 7]) == Err(Older)
 expect DevMode.value(0, []) == Err(Older)
+
+expect DevMode.of_part(DevMode.part(|{}| 7.U8)) == On(7)
 
 changes! : Io(s), st, (Io(s), List(Str), st => st) => Try({}, [Canceled])
 changes! = |io, state, changed!|

@@ -163,6 +163,17 @@ const tellCrash = (() => {
     fetch('/__boink/keep', { method: 'POST', body: `the app crashed: ${text}` }).catch(() => {});
   };
 })();
+// A package tells the author something with `io.eprint!("boink dev: ..")`: the terminal gets it too.
+{
+  const { error } = console;
+  console.error = (...args) => {
+    error.apply(console, args);
+    const [line] = args;
+    if (typeof line === 'string' && line.startsWith('boink dev: ') && !line.startsWith('boink dev: build failed'))
+      fetch('/__boink/keep', { method: 'POST', body: line.slice(11) }).catch(() => {});
+  };
+}
+
 let restarts = 0;
 let failures = 0;
 setInterval(() => {

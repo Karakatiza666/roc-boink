@@ -9,6 +9,7 @@ package
 		input: "../../.tmp/rocconstein/packages/input/main.roc",
 		msgpack: "https://github.com/Karakatiza666/roc-msgpack/releases/download/0.2.0/E6yMhatM66Dj56HTe7vbwK8dFng3hW2DaT8PmB3Z11Mk.tar.zst",
 		phys: "../../.tmp/rocconstein/packages/phys/main.roc",
+		phys_cpu: "../../.tmp/rocconstein/packages/phys-cpu/main.roc",
 		rb: "../../.tmp/rocconstein/packages/core/main.roc",
 		roc: "nightly-2026-12-28-23ebd0a",
 		rocco: "../rocco/main.roc",
