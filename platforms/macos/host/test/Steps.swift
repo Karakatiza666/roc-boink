@@ -234,7 +234,7 @@ final class StepRun {
                 // One display pass, as the window server would give a shown window: a
                 // table makes the views of the rows in sight then (`realize`).
                 host.window.display()
-                noteResponders("display after step \(lineNo)", changed: true)
+                noteResponders("display after step \(lineNo)")
                 lists()
                 if !["dump", "render", "select", "caret"].contains(w[0]), !StepRun.quietVerbs.contains(w[0]) { summary() }
             } catch Stop.bad {

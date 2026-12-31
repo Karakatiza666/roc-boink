@@ -18,6 +18,8 @@ final class Toolbar: NSObject, NSToolbarDelegate {
     var items: [NSToolbarItem.Identifier: (node: Node, item: NSToolbarItem)] = [:]
     /// The identifiers in the order of the nodes.
     var wanted: [NSToolbarItem.Identifier] = []
+    /// The icon that each item shows: a new image of the same symbol would lay out the bar again.
+    var icons: [NSToolbarItem.Identifier: String] = [:]
 
     init(_ node: Node) {
         self.node = node
@@ -72,20 +74,26 @@ extension Host {
             if owners.contains(where: { $0 === target }) { fatal("<toolbar>: a window has one toolbar; this window has two") }
             owners.append(target)
             let attrs = toolbar.node.attrs
+            // AppKit lays out the bar again for each assignment, also of the same value, and that
+            // collapses the search item and ends its editing: assign only a change.
+            let display: NSToolbar.DisplayMode
             switch attrs["display"] ?? "standard" {
-            case "standard": toolbar.bar.displayMode = .default
-            case "icon-only": toolbar.bar.displayMode = .iconOnly
-            case "icon-and-label": toolbar.bar.displayMode = .iconAndLabel
-            case "label-only": toolbar.bar.displayMode = .labelOnly
+            case "standard": display = .default
+            case "icon-only": display = .iconOnly
+            case "icon-and-label": display = .iconAndLabel
+            case "label-only": display = .labelOnly
             case let word: fatal("display \(word) is not standard, icon-only, icon-and-label or label-only")
             }
+            if toolbar.bar.displayMode != display { toolbar.bar.displayMode = display }
+            let style: NSWindow.ToolbarStyle
             switch attrs["style"] ?? "automatic" {
-            case "automatic": target.toolbarStyle = .automatic
-            case "unified": target.toolbarStyle = .unified
-            case "unified-compact": target.toolbarStyle = .unifiedCompact
-            case "expanded": target.toolbarStyle = .expanded
+            case "automatic": style = .automatic
+            case "unified": style = .unified
+            case "unified-compact": style = .unifiedCompact
+            case "expanded": style = .expanded
             case let word: fatal("style \(word) is not automatic, unified, unified-compact or expanded")
             }
+            if target.toolbarStyle != style { target.toolbarStyle = style }
             #if BOINK_TEST
             noteSearchFocus("the display mode or style of a toolbar")
             #endif
@@ -133,7 +141,7 @@ extension Host {
                 wanted.append(id)
                 if let made = toolbar.items[id], made.node !== child { drop(id, from: toolbar) }
                 if toolbar.items[id] == nil { toolbar.items[id] = (child, makeItem(child, id)) }
-                updateItem(toolbar.items[id]!.item, child)
+                updateItem(toolbar.items[id]!.item, child, in: toolbar)
             }
         }
         for id in Array(toolbar.items.keys) where !live.contains(id) { drop(id, from: toolbar) }
@@ -151,6 +159,7 @@ extension Host {
 
     private func drop(_ id: NSToolbarItem.Identifier, from toolbar: Toolbar) {
         guard let made = toolbar.items.removeValue(forKey: id) else { return }
+        toolbar.icons.removeValue(forKey: id)
         dropItem(made.item)
         if let at = toolbar.bar.items.firstIndex(where: { $0.itemIdentifier == id }) { toolbar.bar.removeItem(at: at) }
     }
@@ -187,25 +196,32 @@ extension Host {
         }
     }
 
-    private func updateItem(_ item: NSToolbarItem, _ n: Node) {
+    /// Show the node on its item. As `syncToolbars`, it assigns only a change.
+    private func updateItem(_ item: NSToolbarItem, _ n: Node, in toolbar: Toolbar) {
         let name = Host.accessibleName(n.attrs["aria-label"])
         if let search = item as? NSSearchToolbarItem {
             guard let field = search.searchField as? SearchField else { return }
-            field.placeholderString = n.attrs["placeholder"]
+            if field.placeholderString != n.attrs["placeholder"] { field.placeholderString = n.attrs["placeholder"] }
             field.setAccessibilityLabel(name)
-            item.label = name ?? "Search"
-            // Only a value that differs, and not while an input method composes in the field.
+            let label = name ?? "Search"
+            if item.label != label { item.label = label }
+            // Not while an input method composes in the field.
             if let value = n.attrs["value"], field.stringValue != value, composition(of: n) == nil { field.stringValue = value }
             return
         }
         let label = item is NSMenuToolbarItem ? n.attrs["title"] ?? "" : n.textContent
-        item.label = label
-        item.paletteLabel = label
-        item.toolTip = name ?? label
-        let image = Host.menuIcon(n)
-        image?.accessibilityDescription = name ?? label
-        item.image = image
-        item.isEnabled = n.attrs["enabled"] != "false" && !isBlocked(n)
+        if item.label != label { item.label = label }
+        if item.paletteLabel != label { item.paletteLabel = label }
+        let toolTip = name ?? label
+        if item.toolTip != toolTip { item.toolTip = toolTip }
+        let icon = "\(n.attrs["icon"] ?? "none") \(toolTip)"
+        if toolbar.icons.updateValue(icon, forKey: item.itemIdentifier) != icon {
+            let image = Host.menuIcon(n)
+            image?.accessibilityDescription = toolTip
+            item.image = image
+        }
+        let enabled = n.attrs["enabled"] != "false" && !isBlocked(n)
+        if item.isEnabled != enabled { item.isEnabled = enabled }
     }
 
     /// The node of a toolbar button's item.
@@ -221,15 +237,12 @@ extension Host {
         dispatch("click", at: n)
     }
 
-    /// The toolbar search fields that edit now, each with its selection (`apply`).
-    func editingSearches() -> [(Toolbar, NSSearchField, NSRange)] {
-        toolbars.compactMap { toolbar in
-            guard let field = toolbar.search?.searchField, let editor = field.currentEditor() else { return nil }
-            return (toolbar, field, editor.selectedRange)
-        }
+    #if BOINK_TEST
+    /// The toolbar search fields that edit now (`noteSearchFocus`).
+    func editingSearches() -> [NSSearchField] {
+        toolbars.compactMap { $0.search?.searchField }.filter { $0.currentEditor() != nil }
     }
 
-    #if BOINK_TEST
     /// Log `phase` of a batch once a watched search field no longer edits after it.
     func noteSearchFocus(_ phase: String) {
         for field in watchedSearches where field.currentEditor() == nil {
@@ -245,26 +258,6 @@ extension Host {
         return "in window \(window != nil), key \(window?.isKeyWindow == true), first responder \(responder), editing \(field.currentEditor() != nil), hidden \(field.isHiddenOrHasHiddenAncestor), accepts \(field.acceptsFirstResponder), width \(Double(field.frame.width)), window width \(Double(size?.width ?? 0))"
     }
     #endif
-
-    /// A batch moves no focus, as on the Linux test host: a search field of `typing` that
-    /// stopped editing, with nothing else focused in its window, edits again.
-    func keepSearchFocus(_ typing: [(Toolbar, NSSearchField, NSRange)]) {
-        for (toolbar, field, selection) in typing where field.currentEditor() == nil {
-            guard toolbars.contains(where: { $0 === toolbar }), let item = toolbar.search, item.searchField === field,
-                  let window = toolbar.window, windowPages.contains(where: { $0.window === window }),
-                  window.attachedSheet == nil, window.firstResponder === window else { continue }
-            #if BOINK_TEST
-            fputs("boink-macos: search focus restore: before: \(searchState(field))\n", __stderrp)
-            #endif
-            // As Edit > Find... (`findInToolbar`): the item can have its field collapsed.
-            item.beginSearchInteraction()
-            let taken = window.makeFirstResponder(field)
-            if taken { field.currentEditor()?.selectedRange = selection }
-            #if BOINK_TEST
-            fputs("boink-macos: search focus restore: makeFirstResponder \(taken), after: \(searchState(field))\n", __stderrp)
-            #endif
-        }
-    }
 
     /// The toolbar of the key window, when it has a search field.
     var keyToolbarSearch: (window: NSWindow, item: NSSearchToolbarItem)? {

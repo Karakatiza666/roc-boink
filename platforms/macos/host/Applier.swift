@@ -98,10 +98,9 @@ extension Host {
         var size = 0
         let ops = boink_engine_ops(&count)
         let arena = boink_engine_arena(&size)
-        let typing = editingSearches()  // Toolbar.swift
         applying = true
         #if BOINK_TEST
-        watchedSearches = typing.map { $0.1 }
+        watchedSearches = editingSearches()  // Toolbar.swift
         #endif
         if count > 0, let ops {
             let records = UnsafeBufferPointer(start: ops, count: count)
@@ -155,7 +154,6 @@ extension Host {
         noteSearchFocus("the menu bar")
         watchedSearches = []
         #endif
-        keepSearchFocus(typing)
         let done = timed ? Bench.now() : 0
         #if BOINK_TEST
         probe?.apply += laidOut - applied
