@@ -163,6 +163,7 @@ Step := [
 	Menu(List(Str)),
 	ContextMenu(Loc, List(Str)),
 	MenuButton(Loc, List(Str)),
+
 	## A choice in the menu of a `<status-item>` (MS-SI1): the item's key, then the path of
 	## titles; with the key alone, a click on an item that has no menu.
 	StatusItem(List(Str)),

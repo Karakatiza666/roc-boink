@@ -490,7 +490,7 @@ fold_piece_bytes = 1_048_576
 deadline_of! : Io(s), Worker.Spec => [None, At(I64)]
 deadline_of! = |io, spec| {
 	timeout = spec.?timeout_ms ?? 0
-	if timeout == 0 None else At(io.now!() + timeout.to_i64_wrap())
+	if (timeout == 0) None else At(io.now!() + timeout.to_i64_wrap())
 }
 
 past! : Io(s), [None, At(I64)] => Bool
@@ -915,7 +915,6 @@ expect
 		Ok(_) => Bool.False
 		Err(why) => why == "no service physics"
 	}
-
 
 # A stream on `run_turn`: each ask is a message; the answers are read back as `stream!` reads them.
 counting : Worker.Unfold(U64, U64)

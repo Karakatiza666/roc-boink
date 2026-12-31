@@ -13,7 +13,7 @@ scripts/gpu-web.sh scripts/worker-web.sh scripts/dev-blitz.sh scripts/spec-macos
 scripts/macos-misplaced-mutant.sh scripts/macos.sh scripts/blitz.sh tests/native/run.sh tests/web/fl1_mutants/mutant.sh
 tests/blitz/fl1_mutants/mutant.sh tests/dvui/fl1_mutants/mutant.sh tests/release/stages_mutants/mutant.sh
 tests/release/dvui_mutants/mutant.sh tests/mobile/mutants.py tests/ios/app_mutants.py tests/ios/core_mutants.py
-tests/mandelbrot/mutants.py tests/gpu/mutants.py tests/wgsl/mutants.py tests/unit/frame_mutants.py tests/unit/valid_mutants.py tests/macos/loop_mutants.py tests/jobs/mutants.py tests/dvui/gpu/mutant.sh tests/boink/jsstrip_mutants.py tests/boink/devserve_mutants.py tests/boink/dev_start_mutants.py tests/boink/no_node_mutants.py tests/macos/frame_write_mutants.py tests/rocco/mutants.py""".split()
+tests/mandelbrot/mutants.py tests/gpu/mutants.py tests/wgsl/mutants.py tests/unit/frame_mutants.py tests/unit/valid_mutants.py tests/macos/loop_mutants.py tests/jobs/mutants.py tests/dvui/gpu/mutant.sh tests/boink/jsstrip_mutants.py tests/boink/devserve_mutants.py tests/boink/dev_start_mutants.py tests/boink/no_node_mutants.py tests/boink/app_path_mutants.py tests/boink/plugin_path_mutants.py tests/boink/roc_target_mutants.py tests/macos/frame_write_mutants.py tests/rocco/mutants.py""".split()
 ROOT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(__file__), ".."))
 bad = []
 counts = {}
@@ -375,6 +375,10 @@ def python_lists():
     s = "tests/jobs/mutants.py"
     for name, old, _ in module(s)["muts"]:
         check(s, name, "hostlib/jobs/jobs.zig", old)
+    for unit in ("app_path", "plugin_path", "roc_target"):
+        s = f"tests/boink/{unit}_mutants.py"
+        for name, old, _ in module(s)["muts"]:
+            check(s, name, f"zig/boink/src/{unit}.zig", old)
     s = "tests/boink/no_node_mutants.py"
     for name, f, old, _, _ in module(s)["muts"]:
         check(s, name, "zig/boink/src/" + f, old)

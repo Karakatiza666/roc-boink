@@ -50,7 +50,7 @@ page_result = |r|
 	}
 
 pdf_result : Io.Answer -> Try(List(U8), Print.Err)
-pdf_result = |r| if r.status == 200 Ok(r.body) else Err(error(r))
+pdf_result = |r| if (r.status == 200) Ok(r.body) else Err(error(r))
 
 # ------------------------------------------------------------ expects
 

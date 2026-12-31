@@ -7,13 +7,14 @@ import os, shutil, subprocess, sys
 
 SRC = "zig/boink/src"
 SPAWN = '_ = std.process.run(a, io, .{ .argv = &.{ %s, "-v" } }) catch {};'
-SELF = "const self = try std.process.executablePathAlloc(io, a);"
+# The blank line: only the start of one app has one here (not the start of a project).
+SELF = "const self = try std.process.executablePathAlloc(io, a);\n\n"
 STRIP = "if (!repo) return text;"
 # (name, file, old, new, the check that must fail). The runtime mutants hide the name from the static one.
 muts = [
-    ("node-literal: boink dev spawns node", "dev.zig", SELF, SELF + " " + SPAWN % '"node"', "static"),
+    ("node-literal: boink dev spawns node", "dev.zig", SELF, SELF + SPAWN % '"node"' + "\n", "static"),
     ("node-build: the runtime is stripped with node", "site.zig", STRIP, STRIP + " " + SPAWN % '"no" ++ "de"', "runtime"),
-    ("node-dev: boink dev starts node", "dev.zig", SELF, SELF + " " + SPAWN % '"no" ++ "de"', "runtime"),
+    ("node-dev: boink dev starts node", "dev.zig", SELF, SELF + SPAWN % '"no" ++ "de"' + "\n", "runtime"),
 ]
 
 

@@ -15,7 +15,9 @@ import Grants
 Model : Grants.Model
 
 main = App.{
-	init!, view, ops,
+	init!,
+	view,
+	ops,
 	grants: [
 		Grant.http({ origins: ["https://api.example.com"] }),
 		Grant.files,

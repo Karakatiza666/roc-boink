@@ -589,7 +589,7 @@ EOF
 		mutant 'no #app scope' tests/spec/web.roc 'Css(s) => "#app >> css=${s}"' 'Css(s) => "css=${s}"' "${specs[0]}" scope
 		# No test clock: the page URL has no `manual-time`, so serve.mjs does not put
 		# test-clock.js in the page, and the `advance` steps of locators.scm fail.
-		mutant 'no test clock' tests/spec/web.roc '/?manual-time${bare}${hooks}"' '/?no-clock${bare}${hooks}"' tests/spec/specs/locators.scm clock
+		mutant 'no test clock' tests/spec/web.roc '?manual-time${bare}${hooks}"' '?no-clock${bare}${hooks}"' tests/spec/specs/locators.scm clock
 		# SP5a (BOINK_SPECS 6.11): the runner that ignores `(bare)` opens todos_flip on the styled
 		# TodoMVC page, where an add moves the rows; the runner that always adds `bare` opens the
 		# styled-page spec without its style.css, where a todo's edit field shows.
@@ -643,7 +643,7 @@ EOF
 		mutant 'the store is not seeded' tests/spec/web.roc '${Str.join_with(sets, "")}' '' $sw/reload.scm not-seeded
 		mutant 'reload keeps the page' tests/spec/web.roc 'open!(page, st.url, location)?' '_ = location' $sw/reload.scm reload-keeps-page
 		mutant 'reload seeds again' tests/spec/web.roc " || sessionStorage.getItem('spec-store') === '\${n}'" '' $sw/reload.scm reload-reseeds
-		mutant 'the storage steps without the key prefix' tests/spec/web.roc 'localStorage.getItem(${prefix_js(js_str(st.url))} + ' 'localStorage.getItem(' $sw/start-stop-reset.scm storage-no-prefix
+		mutant 'the storage steps without the key prefix' tests/spec/web.roc 'localStorage.getItem(${prefix_js(st.served_at, js_str(st.url))} + ' 'localStorage.getItem(' $sw/start-stop-reset.scm storage-no-prefix
 		mutant 'expect-no-storage inverted' tests/spec/web.roc $'Ok(got) => Err("${Emit.quote(key)} is ${Emit.quote(got)}")\n\t\t\t\tErr(Missing) => Ok(st)' $'Ok(_) => Ok(st)\n\t\t\t\tErr(Missing) => Err("inverted")' $sw/initial.scm no-storage-inverted
 		mutant 'the key prefix of another wasm' tests/spec/web.roc "(new URL('app.wasm', \${url})" "(new URL('app2.wasm', \${url})" $sw/reload.scm storage-prefix
 		# SP5d: a `check` that sets `checked` and sends `change` with no click: the checkbox of
@@ -872,7 +872,7 @@ EOF
 	# wins), no final URL, no opaque status. (A `boink-` line sent as a header: F1's mutant of
 	# upload.scm, below.)
 	served_mutant 'redirect error follows the redirect' tests/spec/specs/fetch_directives.scm until platforms/web/www/runtime.js 'redirect: d.redirect, ' ''
-	served_mutant 'boink-init spread after the explicit options' tests/spec/specs/fetch_directives.scm until platforms/web/www/runtime.js 'const opts = { ...(d.init && JSON.parse(d.init)), method: first.slice(0, sp), headers, credentials: d.credentials, redirect: d.redirect, signal: ac.signal, body: d.file ? files.get(+d.file) : c.length ? c : null };' 'const opts = { method: first.slice(0, sp), headers, credentials: d.credentials, redirect: d.redirect, signal: ac.signal, body: d.file ? files.get(+d.file) : c.length ? c : null, ...(d.init && JSON.parse(d.init)) };'
+	served_mutant 'boink-init spread after the explicit options' tests/spec/specs/fetch_directives.scm until platforms/web/www/runtime.js 'const opts = { ...(d.init && JSON.parse(d.init)), method: first.slice(0, sp), headers, credentials: d.credentials, redirect: d.redirect, signal: ac.signal, body: d.file ? fileBody(d.file) : c.length ? c : null };' 'const opts = { method: first.slice(0, sp), headers, credentials: d.credentials, redirect: d.redirect, signal: ac.signal, body: d.file ? fileBody(d.file) : c.length ? c : null, ...(d.init && JSON.parse(d.init)) };'
 	served_mutant 'boink-url not reported after a redirect' tests/spec/specs/fetch_directives.scm until platforms/web/www/runtime.js "['boink-url', r.url]" "['boink-url', '']"
 	served_mutant 'an opaque response is not status 4' tests/spec/specs/fetch_directives.scm until platforms/web/www/runtime.js "r.type[0] == 'o' ? 4 : r.status" 'r.status'
 	served_mutant 'an ended task keeps its key' examples/structured_l3/specs/structured.scm expect-text platforms/web/www/runtime.js '    if (t.key !== null && taskKeys.get(t.key) === t.id) taskKeys.delete(t.key);' ''
@@ -951,7 +951,7 @@ EOF
 	served_mutant $'a wheel of lines not scaled' tests/spec/specs/pointer_web.scm expect-text platforms/web/www/runtime.js $'e.deltaMode === 1 ? parseFloat(s.lineHeight) || parseFloat(s.fontSize) * 1.2 : ' $''
 	served_mutant $'a wheel listener always passive' tests/spec/specs/pointer_web.scm expect-text platforms/web/www/runtime.js $'passive: type === \'wheel\' && !hard' $'passive: type === \'wheel\''
 	served_mutant $'a click of a key at the origin' tests/spec/specs/pointer_web.scm expect-text platforms/web/www/runtime.js $'const x = key ? k.left + k.width / 2 : e.clientX;' $'const x = e.clientX;'
-	served_mutant $'a toggle\'s change before its input' tests/spec/specs/pointer_web.scm expect-text platforms/web/www/runtime.js $'    const path = e.composedPath();\n' $'    const path = e.composedPath();\n    if (e.type === \'input\' && /^(checkbox|radio)$/.test(t.type)) return void setTimeout(() => handle(e, \'input\', t, path.slice(path.indexOf(t)), true));\n'
+	served_mutant $'a toggle\'s change before its input' tests/spec/specs/pointer_web.scm expect-text platforms/web/www/runtime.js $'    const path = e.composedPath();\n    const from' $'    const path = e.composedPath();\n    if (e.type === \'input\' && /^(checkbox|radio)$/.test(t.type)) return void setTimeout(() => handle(e, \'input\', t, path.slice(path.indexOf(t)), true));\n    const from'
 	served_mutant $'a toggle\'s click not held' tests/spec/specs/pointer_values.scm expect-text platforms/web/www/runtime.js $'    if (type === \'click\' && !(flags & 8) && /^(checkbox|radio)$/' $'    if (false && type === \'click\' && !(flags & 8) && /^(checkbox|radio)$/'
 	served_mutant $'a prevented click that toggles' tests/spec/specs/pointer_values.scm expect-text platforms/web/www/runtime.js $'    if (flags & 8) e?.preventDefault();' $'    if (flags & 8 && type !== \'click\') e?.preventDefault();'
 	served_mutant $'a label\'s click that reaches the handlers' tests/spec/specs/pointer_web.scm host platforms/web/www/runtime.js $'    if (label && nameOf(label) === \'label\' && label.control && !label.control.disabled) return;\n' $''
@@ -1084,7 +1084,7 @@ EOF
 	served_mutant 'select multiple sends the first choice only' tests/spec/specs/typed_multiple.scm expect-text platforms/web/www/runtime.js 't?.multiple && t.selectedOptions ?' 'false ?'
 	# The decoder that takes a U+FEFF at the start of a string away.
 	served_mutant 'the decoder drops U+FEFF' tests/spec/specs/bom.scm expect-count platforms/web/www/runtime.js 'new TextDecoder('"'"'utf-8'"'"', { ignoreBOM: true })' 'new TextDecoder()'
-	served_mutant 'the parents by name' tests/spec/specs/clobber.scm expect-text platforms/web/www/runtime.js 'const path = e.composedPath();' 'const path = []; for (let n = e.target; n && path.length < 99; n = n.parentNode) path.push(n);'
+	served_mutant 'the parents by name' tests/spec/specs/clobber.scm expect-text platforms/web/www/runtime.js $'const path = e.composedPath();\n    const from' $'const path = []; for (let n = e.target; n && path.length < 99; n = n.parentNode) path.push(n);\n    const from'
 	# SVG animation: the URL is followed by a click on the link, so each way that gets through
 	# fails at its own link.
 	served_mutant 'a template refuses no animated URL' tests/spec/specs/anim_urls.scm expect-document-title platforms/web/www/runtime.js 'refuses(a[1], v, tag)' 'refuses(a[1], v)'

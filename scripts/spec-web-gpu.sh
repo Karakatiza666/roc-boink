@@ -177,7 +177,7 @@ mutants=(
 	'the workgroups of a dispatch are rounded down' gpu_atomics game.js '[Math.ceil(arg(1) / p.wg), 1, 1]' '[Math.floor(arg(1) / p.wg), 1, 1]'
 	'an answer is given twice' gpu_readback game.js 'put(s.arrived.splice(0))' 'put(s.arrived.slice(0))'
 	'an answer has the frame after its list' gpu_readback game.js 'for (const job of encode(s, d, env, b, c, frame,' 'for (const job of encode(s, d, env, b, c, frame + 1,'
-	'no arrival turn' gpu_readback game.js 'if (got) arrive();' ''
+	'no arrival turn' gpu_readback game.js $'s.jobs.shift().ready);\n    arrive();' $'s.jobs.shift().ready);'
 	'a render pass in an arrival turn runs' gpu_readback game.js "if (arrival && op === 0x0101) return bad('a render pass in the list of an arrival turn');" ''
 	'the reads of a list that did not run are dropped' gpu_readback game.js 'return push({ ready: unrun(b, frame, 9) });' 'return push({ ready: [] });'
 	'a Post gets no answer' gpu_readback game.js 'for (const [port, stamp, bytes] of posts) send(port, stamp, frame, bytes);' ''
