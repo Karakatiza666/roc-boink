@@ -122,7 +122,10 @@ function scriptDefs(text: string, bodyOff: number, bodyEnd: number, L: Lines): S
   const out: Sym[] = [];
   const byName = new Map<string, Sym>();
   const re = /^(?:([a-z_][A-Za-z0-9_]*!?)|([A-Z][A-Za-z0-9_]*)(?:\([^)\n]*\))?)[ \t]*(:=|::|:|=)(?![=>])(.*)$/gm;
-  const body = text.slice(bodyOff, bodyEnd);
+  let body = text.slice(bodyOff, bodyEnd);
+  // The indentation of an indented script goes to the end of the line before, so offsets stay (boink's `outdent`).
+  const indent = /\n([ \t]*)[^\s#]/.exec(body)?.[1];
+  if (indent) body = body.replaceAll("\n" + indent, indent + "\n");
   // Column-0 lines: the end of each definition is the line before the next one.
   const tops: number[] = [];
   for (const m of body.matchAll(/^\S/gm)) tops.push(m.index!);
