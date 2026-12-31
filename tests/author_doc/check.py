@@ -72,11 +72,11 @@ def expected(item, names, turns):
     def reference(m):
         head, *rest = m.group(1).split(".")
         if head in names:
-            return "names." + head + (".nth(n1)" if head in turns else "") + "".join(f'.inner(Ref.of("{r}"))' for r in rest)
+            return f'Ref.of("{head}")' + (".nth(n1)" if head in turns else "") + "".join(f'.inner(Ref.of("{r}"))' for r in rest)
         return "at_" + "_".join([head, *rest])
 
     expr = re.sub(r"&([a-z_][\w.]*\w|[a-z])", reference, expr)
-    named = f".named(names.{name}{'.nth(n1)' if looped else ''})" if name else ""
+    named = f".named(Ref.of(\"{name}\"){'.nth(n1)' if looped else ''})" if name else ""
     return line, squash(expr + named)
 
 
@@ -139,21 +139,21 @@ FAULTS = [
     ("Yard.roc", "Kind.Start", "Kind.Strat", ["Kind.Strat", "invalid nominal tag"]),
     ("Yard.roc", "Kind.Start", "Strat", ["But the annotation says it should be"]),
     ("Yard.roc", "hx: 0.55", "hx: -0.55", ["compile time crash", "(line 20): the sizes of a body are above 0"]),
-    ("Yard.roc", 'names.home.inner(Ref.of("lamp"))', "names.lamp", ["line 34, points to lamp, but 2 things of the level have that name"]),
-    ("Yard.roc", "names.home.inner", "names.hoem.inner", ["does not have a field named hoem"]),
+    ("Yard.roc", 'Ref.of("home").inner(Ref.of("lamp"))', 'Ref.of("lamp")', ["line 34, points to lamp, but 2 things of the level have that name"]),
+    ("Yard.roc", "names.post.nth(0)", "names.hoem.nth(0)", ["does not have a field named hoem"]),
     ("Patrol.roc", "Do.wait(2)", "Do.wait(2).own(13, Do.wait(1))", ["line 13: the item above is a wait, which has no steps"]),
     ("Patrol.roc", "Do.wait(2)", "Do.wait(2).named(Yard.names.post)", ["missing method", "named"]),
     ("Crane.roc", "s1.luff, b", "s1.lufff, b", ["does not have a field named lufff"]),
-    ("Crane.roc", ".own(24, Rope.between(names.trolley", ".own(24, Rope.between(names.lamp", ["the rope from lamp to mast (line 24): no part of the rig has the name lamp"]),
+    ("Crane.roc", '.own(24, Rope.between(Ref.of("trolley")', '.own(24, Rope.between(Ref.of("lamp")', ["the rope from lamp to mast (line 24): no part of the rig has the name lamp"]),
     ("Crane.roc", ".hinge(X, at_arm_luff)\n", "\n", ["(0, 3, 0): `limits` comes after a `hinge` or a `slide`"]),
 ]
 
 TAMPERED = [
     ("Yard", "own(12, ", "own(13, "),
-    ("Yard", ".named(names.post.nth(n1))", ".named(names.post)"),
+    ("Yard", '.named(Ref.of("post").nth(n1))', '.named(Ref.of("post"))'),
     ("Yard", "$p1 = $p1.own(17, Thing.spawn(Kind.Start).at(0, 1, -8))\n", ""),
     ("Yard", "ref(from)", "from"),
-    ("Street", "around: names.lamp.nth(n1)", "around: names.lamp"),
+    ("Street", 'around: Ref.of("lamp").nth(n1)', 'around: Ref.of("lamp")'),
     ("Crane", "Z, at_arm_reach", "Z, at_arm_luff"),
 ]
 

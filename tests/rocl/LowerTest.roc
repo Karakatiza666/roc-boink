@@ -26,12 +26,12 @@ expect lower("# only\n\nimport a.B\nx = 1\n\n# c\ny = 2 # d\n").text == "import 
 expect body(["y = A.a()", "\tb = c ?? d", "\te = f", "\t\t\t+ g # h", "\ti = -1.x()?", "\tj = K.k()?"]) == [
 	"\ty = {",
 	"\t\tvar \$p1 = A.a()",
-	"\t\t\$p1 = \$p1.own(2, (c ?? d).named(names.b))",
+	"\t\t\$p1 = \$p1.own(2, (c ?? d).named(Ref.of(\"b\")))",
 	"\t\t\$p1 = \$p1.own(3, (f",
 	"\t\t\t+ g)",
-	"\t\t\t.named(names.e))",
-	"\t\t\$p1 = \$p1.own(5, (-1.x()?).named(names.i))",
-	"\t\t\$p1 = \$p1.own(6, K.k()?.named(names.j))",
+	"\t\t\t.named(Ref.of(\"e\")))",
+	"\t\t\$p1 = \$p1.own(5, (-1.x()?).named(Ref.of(\"i\")))",
+	"\t\t\$p1 = \$p1.own(6, K.k()?.named(Ref.of(\"j\")))",
 	"\t\t\$p1",
 	"\t}",
 ]
@@ -45,7 +45,7 @@ expect body(["y = A.a()", "\tfor i in b", "\t\tfor k in c", "\t\t\te = D.d(&e.f)
 	"\t\t\tfor k in c {",
 	"\t\t\t\tn1 = \$n1",
 	"\t\t\t\t\$n1 = n1 + 1",
-	"\t\t\t\t\$p1 = \$p1.own(4, D.d(names.e.nth(n1).inner(Ref.of(\"f\"))).named(names.e.nth(n1)))",
+	"\t\t\t\t\$p1 = \$p1.own(4, D.d(Ref.of(\"e\").nth(n1).inner(Ref.of(\"f\"))).named(Ref.of(\"e\").nth(n1)))",
 	"\t\t\t}",
 	"\t\t\tif i {",
 	"\t\t\t\t\$p1 = \$p1.own(6, D.d())",
@@ -113,7 +113,10 @@ expect body(["y = A.a()", "  B.b({", "    c: 1,", "", "     # d", "    e: 2,", "
 ]
 
 # An item with an error is left out with what it owns, and its name stays. A definition with an error takes its type with it.
-expect lower("z : B\nz = (\ny = A.a()\n\tb = B.b(\n\t\tC.c()\n\tD.d(&b)\n").text == "import scene.Ref\n\nYard :: [].{\n\tnames : { b : Ref }\n\tnames = { b: Ref.of(\"b\") }\n\ty = {\n\t\tvar \$p1 = A.a()\n\t\t\$p1 = \$p1.own(6, D.d(names.b))\n\t\t\$p1\n\t}\n}\n"
+expect lower("z : B\nz = (\ny = A.a()\n\tb = B.b(\n\t\tC.c()\n\tD.d(&b)\n").text == "import scene.Ref\n\nYard :: [].{\n\tnames : { b : Ref }\n\tnames = { b: Ref.of(\"b\") }\n\ty = {\n\t\tvar \$p1 = A.a()\n\t\t\$p1 = \$p1.own(6, D.d(Ref.of(\"b\")))\n\t\t\$p1\n\t}\n}\n"
+
+# A definition with no items reads the constant, because the game can call it in each frame.
+expect body(["y = A.a()", "\te = B.b(&e)", "z = |x| g(&e.d, x)"]) == ["\ty = {", "\t\tvar \$p1 = A.a()", "\t\t\$p1 = \$p1.own(2, B.b(Ref.of(\"e\")).named(Ref.of(\"e\")))", "\t\t\$p1", "\t}", "\tz = |x| g(names.e.inner(Ref.of(\"d\")), x)"]
 
 # The module of `Ref`.
 expect {
@@ -135,5 +138,5 @@ expect {
 		col = ((lines.last() ?? "").count_utf8_bytes() + 1).to_u32_wrap() + more
 		Lower.source(made, { line, col })
 	}
-	at("B.b(", 2) == Ok({ line: 3, col: 8 }) and at("x, ", 0) == Ok({ line: 4, col: 5 }) and at("b).named", 0) == Ok({ line: 4, col: 9 }) and at("\$p1.own", 4) == Ok({ line: 3, col: 2 }) and at(".named(", 1) == Ok({ line: 3, col: 2 }) and at("import", 0) == Ok({ line: 3, col: 2 })
+	at("B.b(", 2) == Ok({ line: 3, col: 8 }) and at("x, ", 0) == Ok({ line: 4, col: 5 }) and at("b\")).named", 0) == Ok({ line: 4, col: 9 }) and at("\$p1.own", 4) == Ok({ line: 3, col: 2 }) and at(".named(", 1) == Ok({ line: 3, col: 2 }) and at("import", 0) == Ok({ line: 3, col: 2 })
 }

@@ -142,7 +142,7 @@ Yard :: [].{
 	hut = |h| {
 		var $p1 = Thing.wall(2, h / 2, 2).at(0, h / 2, 0)
 		$p1 = $p1.own(11, {
-			var $p2 = Thing.spawn(Kind.Lamp).at(0, h / 2, 0).named(names.lamp)
+			var $p2 = Thing.spawn(Kind.Lamp).at(0, h / 2, 0).named(Ref.of("lamp"))
 			$p2 = $p2.own(12, Look.ball(0.2, 0xFFA0_E0FF))
 			$p2
 		})
@@ -155,8 +155,8 @@ Yard :: [].{
 		$p1 = $p1.own(16, Thing.wall(12, 0.5, 12).at(0, -0.5, 0))
 		$p1 = $p1.own(17, Thing.spawn(Kind.Start).at(0, 1, -8))
 		$p1 = $p1.own(18, {
-			var $p2 = Thing.wall(1.2, 0.5, 0.9).at(-6, 0.5, 6).named(names.bench)
-			$p2 = $p2.own(19, Thing.prop(Capsule({ r: 0.1, half: 0.1 })).at(0.4, 0.7, 0).paint(0xFF30_70A0).named(names.mug))
+			var $p2 = Thing.wall(1.2, 0.5, 0.9).at(-6, 0.5, 6).named(Ref.of("bench"))
+			$p2 = $p2.own(19, Thing.prop(Capsule({ r: 0.1, half: 0.1 })).at(0.4, 0.7, 0).paint(0xFF30_70A0).named(Ref.of("mug")))
 			$p2
 		})
 		$p1 = $p1.own(20, Thing.prop(Box({
@@ -166,19 +166,19 @@ Yard :: [].{
 		}))
 			.at(8, 0.55, 8)
 			.is(Kind.Crate({ hp: 3 })))
-		$p1 = $p1.own(27, hut(4).at(6, 0, -6).named(names.home))
-		$p1 = $p1.own(28, hut(3).at(-6, 0, -6).edit(names.lamp, |t| t.at(0, 2, 0)))
+		$p1 = $p1.own(27, hut(4).at(6, 0, -6).named(Ref.of("home")))
+		$p1 = $p1.own(28, hut(3).at(-6, 0, -6).edit(Ref.of("lamp"), |t| t.at(0, 2, 0)))
 		var $n1 = 0.U64
 		for i in 0.U64..<4 {
 			n1 = $n1
 			$n1 = n1 + 1
 			x = 4 * i.to_f32() - 6
-			$p1 = $p1.own(31, Thing.new({}).at(x, 0, 3).named(names.post.nth(n1)))
+			$p1 = $p1.own(31, Thing.new({}).at(x, 0, 3).named(Ref.of("post").nth(n1)))
 			if i % 2 == 0 {
 				$p1 = $p1.own(33, Thing.wall(0.1, 0.5, 0.1).at(x, 0.5, 3))
 			}
 		}
-		$p1 = $p1.own(34, Thing.spawn(Kind.Guard({ from: names.post.nth(0), to: names.home.inner(Ref.of("lamp")) })).at(0, 1, 3))
+		$p1 = $p1.own(34, Thing.spawn(Kind.Guard({ from: names.post.nth(0), to: Ref.of("home").inner(Ref.of("lamp")) })).at(0, 1, 3))
 		$p1
 	}
 
@@ -194,9 +194,9 @@ Yard :: [].{
 |---|---|
 | `Yard :: [].{ .. }` | All definitions are inside the type of the module, so they see each other by their own names, as in the file |
 | `own(31, ..)` | The number is the source line. The engine puts it into its messages |
-| `.named(names.post.nth(n1))` | The reader adds `named` to an item with a name. In a `for` it also adds the number of the turn. An expression with an operator gets brackets: `sum = a + b` gives `(a + b).named(names.sum)` |
+| `.named(Ref.of("post").nth(n1))` | The reader adds `named` to an item with a name. In a `for` it also adds the number of the turn. An expression with an operator gets brackets: `sum = a + b` gives `(a + b).named(Ref.of("sum"))` |
 | `$p1`, `n1` | The names that the reader makes get a `_` at their end when the file uses the same name |
-| `names` | A record with a `Ref` for each name of the file. An option of the plugin says which module has `Ref`. It is `scene.Ref` without the option |
+| `names` | A record with a `Ref` for each name of the file, for other modules and for definitions with no items. An item does not read it, because N reads of a record with N fields cost the compiler N x N. An option of the plugin says which module has `Ref`. It is `scene.Ref` without the option |
 
 The types decide what may own what:
 
@@ -1007,8 +1007,8 @@ Street :: [].{
 			n1 = $n1
 			$n1 = n1 + 1
 			(x, z) = place(i)
-			$p1 = $p1.own(14, Thing.spawn(Kind.Lamp).at(x, 3, z).named(names.lamp.nth(n1)))
-			$p1 = $p1.own(15, Thing.spawn(Kind.Moth({ around: names.lamp.nth(n1) })).at(x, 3.2, z))
+			$p1 = $p1.own(14, Thing.spawn(Kind.Lamp).at(x, 3, z).named(Ref.of("lamp").nth(n1)))
+			$p1 = $p1.own(15, Thing.spawn(Kind.Moth({ around: Ref.of("lamp").nth(n1) })).at(x, 3.2, z))
 		}
 		$p1 = $p1.own(16, Thing.spawn(Kind.Moth({ around: names.lamp.nth(2) })).at(0, 1, 0))
 		$p1
@@ -1054,31 +1054,31 @@ Crane :: [].{
 	crane = {
 		var $p1 = Rig.new({})
 		$p1 = $p1.own(11, {
-			var $p2 = Part.box(2, 0.3, 2).named(names.base)
+			var $p2 = Part.box(2, 0.3, 2).named(Ref.of("base"))
 			$p2 = $p2.own(13, {
-				var $p3 = Part.box(0.3, 3, 0.3).on(0, 0.3, 0).hinge(Y, at_slew).centre(0, 3, 0).named(names.mast)
+				var $p3 = Part.box(0.3, 3, 0.3).on(0, 0.3, 0).hinge(Y, at_slew).centre(0, 3, 0).named(Ref.of("mast"))
 				$p3 = $p3.own(14, {
 					var $p4 = Part.box(0.2, 0.2, 4) # the arm
 						.on(0, 3, 0)
 						.hinge(X, at_arm_luff)
 						.limits(-1.2, 0.1)
 						.centre(0, 0, 4)
-						.named(names.boom)
-					$p4 = $p4.own(19, Part.box(0.3, 0.1, 0.3).on(0, -0.3, -4).slide(Z, at_arm_reach).limits(0.5, 7.5).named(names.trolley))
+						.named(Ref.of("boom"))
+					$p4 = $p4.own(19, Part.box(0.3, 0.1, 0.3).on(0, -0.3, -4).slide(Z, at_arm_reach).limits(0.5, 7.5).named(Ref.of("trolley")))
 					var $n1 = 0.U64
 					for side in [-1, 1] {
 						n1 = $n1
 						$n1 = n1 + 1
-						$p4 = $p4.own(21, Part.box(0.1, 0.1, 0.1).on(0.2 * side, 0.3, 4).named(names.lamp.nth(n1)))
+						$p4 = $p4.own(21, Part.box(0.1, 0.1, 0.1).on(0.2 * side, 0.3, 4).named(Ref.of("lamp").nth(n1)))
 					}
 					$p4
 				})
-				$p3 = $p3.own(22, Part.box(0.5, 0.5, 0.5).on(0.8, 1, 0).named(names.cab))
+				$p3 = $p3.own(22, Part.box(0.5, 0.5, 0.5).on(0.8, 1, 0).named(Ref.of("cab")))
 				$p3
 			})
 			$p2
 		})
-		$p1 = $p1.own(24, Rope.between(names.trolley, names.mast, 9))
+		$p1 = $p1.own(24, Rope.between(Ref.of("trolley"), Ref.of("mast"), 9))
 		$p1
 	}
 }

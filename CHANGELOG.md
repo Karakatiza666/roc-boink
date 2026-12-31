@@ -63,6 +63,7 @@ Games of [rocconstein](https://github.com/Karakatiza666/rocconstein) on Boink.
 - Android, iOS, macOS and DVUI: the workgroup memory of a compute shader starts at zero, as WGSL says and as in browsers. Before, a kernel that counts on it could give wrong results there, such as the radix sort of `gpu-prims`. Large workgroup memory costs time on phones: 4 ms for 1024 workgroups with 6 KB each on a Pixel 8 Pro.
 - `rocl check` after a crash of the compiler runs `check --no-cache` again, and no longer reads `check` as the name of a shorthand.
 - `rocl check`, `eval` and `fmt` give an error with its reason when the compiler dies, prints nothing or stops after a part of its output. Before, a check could end with `0 errors`. A compiler that cannot run is an error of `check` too.
+- `rocl`: the compile time and memory of a `.rocl` file grow with the number of its named items, and no longer with its square. `boink check` of 2,000 named things takes 1.3 s and 390 MB in place of 7.0 s and 2.5 GB, and 8,000 take 3.7 s and 850 MB.
 - The check of a captured model could tell of a capture that was not there, when a number in the model had the value of an address, as the nanoseconds of a frame loop can.
 - `boink dev`: a file that was saved while a build ran was not built until the next change. It is now built after that build.
 - DVUI: a `ctx.store!` in the handler of `<boink:window event="quit">`, or in a click just before the window closes, was often lost, because the exit canceled it before it began. The exit now lets each task begin first, so the value is kept.

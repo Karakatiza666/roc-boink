@@ -33,6 +33,7 @@ Lower :: [].{
 			counters: counters_of(Doc.items(doc)),
 			bars: Str.repeat("_", Doc.locals(doc)),
 			ref: alias ?? last_name(options.ref),
+			has_items: True,
 		}
 		parts = file(w, options, alias.is_ok())
 		made = write(w.src, parts)
@@ -55,8 +56,8 @@ Lower :: [].{
 
 ## What all functions below read. `bars`: the end of each generated local name. `ref`: the name of
 ## the type `Ref` in this file. `counters`: for each `for` whose turns need a number, its number in the
-## definition, else 0.
-Work : { doc : Doc, src : List(U8), items : List(Doc.Item), names : Dict(Str, U64), counters : List(U64), bars : Str, ref : Str }
+## definition, else 0. `has_items`: whether the definition that is written now owns items (`name_of`).
+Work : { doc : Doc, src : List(U8), items : List(Doc.Item), names : Dict(Str, U64), counters : List(U64), bars : Str, ref : Str, has_items : Bool }
 
 ## A part of the module. `Copy` and `Mark` have byte offsets of the file. A `Mark` gives the
 ## source of the text after it. `Line` starts a line with this number of tabs.
@@ -119,7 +120,7 @@ import_of = |w, item| {
 ## The name that the file has for the module `ref`, when it imports it.
 ref_alias : Doc, Str -> Try(Str, [NotImported])
 ref_alias = |doc, ref| {
-	w = { doc, src: Doc.bytes(doc), items: Doc.items(doc), names: Dict.empty(), counters: [], bars: "", ref: "" }
+	w = { doc, src: Doc.bytes(doc), items: Doc.items(doc), names: Dict.empty(), counters: [], bars: "", ref: "", has_items: False }
 	match w.items.keep_if(|i| i.piece.kind == Import and !i.is_left_out).map(|i| import_of(w, i)).find_first(|i| i.path == ref) {
 		Ok(found) => Ok(found.name)
 		Err(_) => Err(NotImported)
@@ -233,7 +234,7 @@ names_record = |w, parts| {
 
 ## A line at column 0 with no items, as it is.
 whole : Work, List(Part), Doc.Item, U64 -> List(Part)
-whole = |w, parts, item, tabs| copy(w, parts.append(Mark(item.at + item.piece.head)), item, item.piece.head, item.piece.end, tabs)
+whole = |w, parts, item, tabs| copy({ ..w, has_items: False }, parts.append(Mark(item.at + item.piece.head)), item, item.piece.head, item.piece.end, tabs)
 
 definition : Work, List(Part), U64, Doc.Item -> List(Part)
 definition = |w, parts, i, item| {
@@ -315,8 +316,19 @@ expression = |w, parts, item, tabs| {
 			}
 		lined = if (p.chain) value.append(Line(tabs + 1)) else value
 		at = item.at + p.name_at
-		lined.append(Mark(at)).append(Text(".named(names.")).append(Copy(at, p.name.count_utf8_bytes())).append(Text("${turn(w, item.loop)})"))
+		name_of(w, lined.append(Mark(at)).append(Text(".named(")), at, p.name).append(Text("${turn(w, item.loop)})"))
 	}
+}
+
+## The name of an item. `at`: where the file has it.
+##
+## A read of a record with N fields costs the compiler time and memory for all N, so N items that read their
+## names from `names` cost N x N. A definition with no items can be a function that the game calls in each
+## frame. It reads the constant, because `Ref.of` allocates.
+name_of : Work, List(Part), U64, Str -> List(Part)
+name_of = |w, parts, at, name| {
+	copied = Copy(at, name.count_utf8_bytes())
+	if (w.has_items) parts.append(Text("${w.ref}.of(\"")).append(copied).append(Text("\")")) else parts.append(Text("names.")).append(copied)
 }
 
 ## `.nth(n1)` for an item of a `for`.
@@ -429,7 +441,7 @@ reference = |w, parts, at, r| {
 		Err(_) => marked.append(Text(Doc.lens_name(r.path)))
 		Ok(target) => {
 			size = head.count_utf8_bytes()
-			var $parts = marked.append(Text("names.")).append(Copy(at + 1, size)).append(Text(turn(w, item_at(w, target).loop)))
+			var $parts = name_of(w, marked, at + 1, head).append(Text(turn(w, item_at(w, target).loop)))
 			var $at = at + 1 + size + 1
 			for name in r.path.drop_first(1) {
 				$parts = $parts.append(Text(".inner(${w.ref}.of(\"")).append(Copy($at, name.count_utf8_bytes())).append(Text("\"))"))
