@@ -5,7 +5,7 @@ description: "Build a Blitz desktop app into one executable, choose the optimiza
 `boink build` makes one executable. It contains your code, the renderer and the assets that you compiled in.
 
 ```sh
-boink build --opt=size --output=hello app.roc
+boink build --opt=size --output=hello
 ./hello
 ```
 
@@ -34,7 +34,7 @@ The released platform builds for these targets:
 With no `--target`, boink builds for the system that you build on. With `--target` you can build for another one, for example a Windows program on Linux:
 
 ```sh
-boink build --opt=size --target=x64mingw --output=hello.exe app.roc
+boink build --opt=size --target=x64mingw --output=hello.exe
 ```
 
 The released platform has no macOS target.

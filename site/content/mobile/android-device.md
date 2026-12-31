@@ -11,7 +11,7 @@ For a phone, turn on USB debugging in its developer options, connect it, and acc
 ```sh
 emulator -avd NAME
 adb devices
-boink dev --host=android app.roc
+boink dev --host=android
 ```
 
 boink looks for `adb` in `ANDROID_HOME/platform-tools`, and then on your `PATH`.
@@ -28,8 +28,8 @@ boink looks for `adb` in `ANDROID_HOME/platform-tools`, and then on your `PATH`.
 To install the app without `boink dev`, build an APK: first build one archive per processor architecture, then link them:
 
 ```sh
-boink build --target=arm64glibc --output=app-arm64.a app.roc
-boink build --target=x64glibc --output=app-x64.a app.roc
+boink build --target=arm64glibc --output=app-arm64.a
+boink build --target=x64glibc --output=app-x64.a
 sh <platform>/android/apk.sh apk out arm64-v8a=app-arm64.a x86_64=app-x64.a
 adb install out/app-debug.apk
 ```

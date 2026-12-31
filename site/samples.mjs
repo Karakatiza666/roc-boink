@@ -67,14 +67,15 @@ for (const file of files) {
   const text = readFileSync(file, 'utf8');
   let n = 0;
   // The blocks with a file name, and which of them a sample uses.
-  const named = [...text.matchAll(/^```(?:boink|roc|js) ([A-Z]\w*)\.(boink|roc|js)\n([^]*?)\n```$/gm)].map(([, module, ext, code]) => ({ module, name: `${module}.${ext}`, code }));
+  const named = [...text.matchAll(/^```(?:boink|roc|js) ((?:\w+\/)*)([A-Z]\w*)\.(boink|roc|js)\n([^]*?)\n```$/gm)].map(([, sub, base, ext, code]) => ({ module: sub + base, name: `${sub}${base}.${ext}`, code }));
   const used = new Set();
   const components = [];
   const place = (dir, code) => {
-    for (const [, module] of code.matchAll(/^\s*import ([A-Z]\w*)/gm)) {
+    for (const [, module] of code.matchAll(/^\s*import (?:\/(?=\w))?((?:\w+\/)*[A-Z]\w*)/gm)) {
       const f = named.find((x) => x.module === module);
       if (!f || existsSync(`${dir}/${f.name}`)) continue;
       used.add(f.name);
+      mkdirSync(path.dirname(`${dir}/${f.name}`), { recursive: true });
       writeFileSync(`${dir}/${f.name}`, `${f.code}\n`);
       place(dir, f.code);
     }

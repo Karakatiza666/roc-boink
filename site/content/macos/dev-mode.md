@@ -5,8 +5,8 @@ description: "Run a macOS app with boink dev: see markup changes immediately and
 `boink dev` builds your app, opens its window and watches its files. Run it on a Mac:
 
 ```sh
-boink dev app.roc
-boink dev app.roc -- one two
+boink dev
+boink dev -- one two
 ```
 
 The words after `--` are the arguments of the app.

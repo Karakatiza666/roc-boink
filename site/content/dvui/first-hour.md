@@ -7,10 +7,10 @@ In five steps you build one small app, and each step is a complete app. First cr
 ```sh
 boink new first --platform=dvui
 cd first
-boink dev app.roc
+boink dev
 ```
 
-Replace the content of `Counter.boink` with the code of each step, and save. Keep the file name, because `app.roc` imports it.
+Replace the content of `src/lib/components/Counter.boink` with the code of each step, and save. Keep the file name, because `app.roc` imports it.
 
 ## 1. A counter
 

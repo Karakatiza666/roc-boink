@@ -38,7 +38,7 @@ boink new my-window --platform=blitz
 cd my-window
 ```
 
-Copy the `Page.boink` of this lesson into `my-window`. In `app.roc`, change `import Counter` to `import Page`, and each `Counter.` to `Page.`. Then run `boink dev app.roc`.
+Copy the `Page.boink` of this lesson into `my-window/src`. In `src/app.roc`, change `import /lib/components/Counter` to `import Page`, and each `Counter.` to `Page.`. Then run `boink dev`.
 
 A window opens. Blitz draws it on the GPU. On Linux you need a Vulkan driver, and [No usable GPU](../../../site/content/blitz/no-gpu.md) helps when the window does not open.
 

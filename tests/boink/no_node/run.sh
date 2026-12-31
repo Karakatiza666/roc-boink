@@ -26,7 +26,8 @@ export PATH=$work/fake:$PATH NODE=$work/fake/node
 
 # `boink new` with a list of paths into this checkout: path platforms, so boink strips the runtime itself.
 rel=$(python3 -I -c 'import os, sys; print(os.path.relpath(sys.argv[1], sys.argv[2]))' "$root" "$work/apps/web")
-printf 'roc-boink-web %s\nroc-boink-core %s\nroc-boink-html %s\n' "$rel/platforms/web/main.roc" "$rel/packages/core/main.roc" "$rel/packages/html/main.roc" >"$work/urls.txt"
+# The app of `boink new` is in src/: its paths start one level further down.
+printf 'roc-boink-web %s\nroc-boink-core %s\nroc-boink-html %s\n' "../$rel/platforms/web/main.roc" "../$rel/packages/core/main.roc" "../$rel/packages/html/main.roc" >"$work/urls.txt"
 
 # step NAME LOG COMMAND...: the command (in the app directory) exits 0 within 300 s.
 step() {
@@ -39,33 +40,35 @@ step() {
 }
 
 for app in $apps; do
+	src=src/ # the directory of the app file, from the project
 	case $app in
 	web) timeout 60 "$boink" new "$work/apps/web" --urls="$work/urls.txt" >"$logs/$app-new.log" 2>&1 || { bad "$app: new"; cat "$logs/$app-new.log"; continue; } ;;
 	routed) timeout 60 "$boink" new "$work/apps/routed" --routes --urls="$work/urls.txt" >"$logs/$app-new.log" 2>&1 || { bad "$app: new"; cat "$logs/$app-new.log"; continue; } ;;
 	todomvc)
+		src=
 		mkdir -p "$work/apps/todomvc"
 		cp -r "$root/examples/todomvc_l3/tests" "$root/examples/todomvc_l3/www" "$work/apps/todomvc/"
 		sed "s#\"\.\./\.\./#\"$rel/#g" "$root/examples/todomvc_l3/app.roc" >"$work/apps/todomvc/app.roc"
 		;;
 	esac
-	step check "$app-check.log" "$boink" check --roc="$roc" app.roc || continue
-	step test "$app-test.log" "$boink" test --roc="$roc" app.roc
-	step build "$app-build.log" "$boink" build --roc="$roc" app.roc || continue
-	dist=$work/apps/$app/dist
+	step check "$app-check.log" "$boink" check --roc="$roc" "${src}app.roc" || continue
+	step test "$app-test.log" "$boink" test --roc="$roc" "${src}app.roc"
+	step build "$app-build.log" "$boink" build --roc="$roc" "${src}app.roc" || continue
+	dist=$work/apps/$app/${src}dist
 	runtime=$(ls "$dist"/_boink/runtime*.js 2>/dev/null | head -1)
 	wasm=$(ls "$dist"/_boink/*.wasm 2>/dev/null | head -1)
 	# The stripped runtime proves that the build took the path where Node stripped it before.
 	if [ -n "$runtime" ] && [ -n "$wasm" ] && ! grep -q '^[[:space:]]*//' "$runtime"; then ok "$app: build writes a site with a stripped runtime"; else bad "$app: no site, or the runtime keeps its comments"; fi
 	cp "$wasm" "$work/out/$app.wasm"
-	step site "$app-site.log" "$boink" site --roc="$roc" --wasm="$work/out/$app.wasm" app.roc
-	step "site --dev" "$app-site-dev.log" "$boink" site --roc="$roc" --wasm="$work/out/$app.wasm" --dev="$work/out/$app-dev" app.roc
+	step site "$app-site.log" "$boink" site --roc="$roc" --wasm="$work/out/$app.wasm" "${src}app.roc"
+	step "site --dev" "$app-site-dev.log" "$boink" site --roc="$roc" --wasm="$work/out/$app.wasm" --dev="$work/out/$app-dev" "${src}app.roc"
 	case $app in
-	web) templates=Counter.boink ;;
-	routed) templates=routes/Page.boink ;;
+	web) templates=src/lib/components/Counter.boink ;;
+	routed) templates=src/routes/Page.boink ;;
 	todomvc) templates= ;; # the app has no template
 	esac
 	for t in $templates; do
-		step "emit $t" "$app-emit.log" "$boink" emit --roc="$roc" --app=app.roc "$t"
+		step "emit $t" "$app-emit.log" "$boink" emit --roc="$roc" --app="${src}app.roc" "$t"
 		step "explain $t" "$app-explain.log" "$boink" explain --roc="$roc" "$t"
 	done
 
@@ -73,7 +76,7 @@ for app in $apps; do
 	# and the logs are outside the app directory, which `boink dev` watches.
 	msgs=$logs/$app-dev.messages
 	log=$logs/$app-dev.log
-	(cd "$work/apps/$app" && exec python3 -I "$here/../dev_sse.py" "$msgs" timeout 300 "$boink" dev --roc="$roc" --port=0 --max-seconds=15 app.roc) >"$log" 2>&1 &
+	(cd "$work/apps/$app" && exec python3 -I "$here/../dev_sse.py" "$msgs" timeout 300 "$boink" dev --roc="$roc" --port=0 --max-seconds=15 "${src}app.roc") >"$log" 2>&1 &
 	pid=$!
 	for _ in $(seq 600); do
 		grep -q '"type":"reload"\|"type":"fail"' "$msgs" 2>/dev/null && break

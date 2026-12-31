@@ -7,7 +7,7 @@ A DVUI app can have pages with URLs, like a web app. The window has no address b
 ```sh
 boink new my-app --routes --platform=dvui
 cd my-app
-boink dev app.roc
+boink dev
 ```
 
 The app has these files:
@@ -38,7 +38,7 @@ The root layout contains the `<window>`. Each page is one element inside it. A w
 
 | Subject | In a DVUI window |
 |---|---|
-| Start URL | The first argument of the program, when it starts with `/`. Otherwise `/`. With dev mode: `boink dev app.roc -- /about` |
+| Start URL | The first argument of the program, when it starts with `/`. Otherwise `/`. With dev mode: `boink dev -- /about` |
 | Back and Forward | Alt+Left and Alt+Right, and the mouse buttons 4 and 5. A text field with the focus keeps Alt+Left and Alt+Right |
 | History | The window keeps the history until the app ends. Back does not restore a scroll position |
 | `<boink:title>` | The title of the window |

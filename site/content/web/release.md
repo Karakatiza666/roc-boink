@@ -5,7 +5,7 @@ description: "See what boink build does for a web app, how to set the output dir
 `boink build` of a web app writes a site that any static file server can serve. It builds the program for size: `--target=wasm32 --opt=size` and a stack of 1 MiB, unless you give these options yourself. [Getting started](/docs/web/getting-started#build-the-site) lists the files of the site.
 
 ```sh
-boink build app.roc
+boink build
 ```
 
 ## Choose the output directory
@@ -61,8 +61,8 @@ style-src-attr 'unsafe-hashes' 'sha256-tcbDxjMo+xKqM21aCGYbs/QAJqB7yUXC06oPWDapB
 A script that makes its own page can build only the program, and write the site from that file later:
 
 ```sh
-boink build --output=app.wasm app.roc
-boink site --wasm=app.wasm app.roc
+boink build --output=app.wasm
+boink site --wasm=app.wasm
 ```
 
 To start the app from your own page, see [Single-page apps](/docs/web/spa#your-own-page).

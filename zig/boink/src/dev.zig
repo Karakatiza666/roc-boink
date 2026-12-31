@@ -5,7 +5,8 @@
 //!   boink dev [--host=web|blitz|macos|dvui|android|ios] [--device=ID] [--port=N] [--poll-ms=N] [--max-seconds=N]
 //!             [--max-builds=N] [--no-host-build] [boink build options] [app.roc] [-- app arguments]
 //!
-//! Without `app.roc`, `dev` takes `app.roc` of the working directory.
+//! Without an app file in the arguments, `dev` takes the default app of the working directory
+//! (app_path.zig).
 //!
 //! The loop is the same on both hosts: build with `boink build --dev-keep`, poll the stamps
 //! of the app directory's files (not subdirectories, no inotify), and on a change build
@@ -89,6 +90,7 @@ const devremote = @import("devremote.zig");
 const devserve = @import("devserve.zig");
 const dvuidevm = @import("dvuidev.zig");
 const app_pathm = @import("app_path.zig");
+const routesm = @import("routes.zig");
 
 /// The web server's port without `--port`, and how many ports from it `dev` tries.
 const default_port: u16 = 8788;
@@ -135,7 +137,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
     var o: Opts = .{};
     var pass: std.ArrayList([]const u8) = .empty;
     var app: ?[]const u8 = null;
-    // A word that is not an option and not the app: then `app.roc` is no default.
+    // A word that is not an option and not the app: then there is no default app.
     var has_word = false;
     var has_opt = false;
     var has_dep = false;
@@ -1364,13 +1366,12 @@ pub fn hasBuildFile(io: Io, dir_path: []const u8) bool {
     return true;
 }
 
-/// The app has a route tree (RT3): `routes/` next to `app.roc`.
+/// The app has a route tree (RT3): `routes/` next to `app.roc` with a file (routes.zig).
 pub fn hasRoutes(io: Io, dir_path: []const u8) bool {
-    var dir = Io.Dir.cwd().openDir(io, dir_path, .{}) catch return false;
-    defer dir.close(io);
-    var sub = dir.openDir(io, "routes", .{}) catch return false;
-    sub.close(io);
-    return true;
+    var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+    defer arena.deinit();
+    const files = routesm.readDisk(arena.allocator(), io, dir_path) catch return false;
+    return files != null;
 }
 
 fn hasBoink(io: Io, dir_path: []const u8) bool {

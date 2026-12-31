@@ -12,9 +12,13 @@
 //! `--urls FILE` reads the list from a file instead: a urls.txt (`name url` lines) or a
 //! manifest.json (`files`: `name`, `url`). A dev build has no release and needs `--urls`.
 //!
+//! A template has its app in `src/`: `src/app.roc`, `src/routes/` and the directories of
+//! `src/lib/`. A directory with no file yet has a `.gitkeep`, so git keeps it.
+//!
 //! `--routes` (RT4) makes a routed app on a platform that has a routed template, web, Blitz or
-//! DVUI: the template `<platform>-routes` (a `routes/` tree of a layout, a page, an `about` page
-//! and a not-found page, and no Build.roc: the defaults are a site in dist/ at / on the web).
+//! DVUI: the template `<platform>-routes` (a `src/routes/` tree of a layout, a page, an `about`
+//! page and a not-found page, and no Build.roc: the defaults are a site in src/dist/ at / on the
+//! web).
 //! It is not a `--platform` value. The web and Blitz trees are the same; DVUI has no `<a href>`
 //! links, so its tree has buttons that call `Router.push!`. For the other platforms `--routes`
 //! names the ones that have a template.
@@ -31,6 +35,8 @@ const fetch_seconds = 60;
 
 /// The suffix of the template that `--routes` selects: `<platform>-routes`.
 const routes_suffix = "-routes";
+/// The app file of a template: the one that has the placeholders and gets the `roc:` entry.
+const app_file = @import("app_path.zig").src_name;
 
 /// The `--platform` values, from the embedded template list: `web|blitz|...`; and the ones
 /// that have a routed template (`--routes`).
@@ -178,16 +184,17 @@ fn checkPrefix(io: Io, urls: []const Url, source: []const u8, prefix: []const u8
     return true;
 }
 
-/// The command after `cd <dir>`: `boink dev`, with `--host` for a phone app.
+/// The command after `cd <dir>`: `boink dev`, with `--host` for a phone app. It takes
+/// `src/app.roc` by itself (app_path.zig).
 fn nextStep(platform: []const u8) []const u8 {
-    if (std.mem.eql(u8, platform, "ios")) return "boink dev --host=ios app.roc";
-    return if (std.mem.eql(u8, platform, "android")) "boink dev --host=android app.roc" else "boink dev app.roc";
+    if (std.mem.eql(u8, platform, "ios")) return "boink dev --host=ios";
+    return if (std.mem.eql(u8, platform, "android")) "boink dev --host=android" else "boink dev";
 }
 
 test nextStep {
-    for ([_][]const u8{ "web", "blitz", "dvui", "macos" }) |p| try std.testing.expectEqualStrings("boink dev app.roc", nextStep(p));
-    try std.testing.expectEqualStrings("boink dev --host=android app.roc", nextStep("android"));
-    try std.testing.expectEqualStrings("boink dev --host=ios app.roc", nextStep("ios"));
+    for ([_][]const u8{ "web", "blitz", "dvui", "macos" }) |p| try std.testing.expectEqualStrings("boink dev", nextStep(p));
+    try std.testing.expectEqualStrings("boink dev --host=android", nextStep("android"));
+    try std.testing.expectEqualStrings("boink dev --host=ios", nextStep("ios"));
 }
 
 fn hasTemplate(platform: []const u8) bool {
@@ -265,7 +272,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
     const out = try a.alloc([]const u8, template.files.len);
     for (template.files, out) |f, *o| {
         // Rule 1 of the template convention: placeholders are only in the app.roc header.
-        if (!std.mem.eql(u8, f.name, "app.roc")) {
+        if (!std.mem.eql(u8, f.name, app_file)) {
             o.* = f.text;
             continue;
         }
@@ -293,12 +300,12 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
         if (std.fs.path.dirname(path)) |parent| try cwd.createDirPath(io, parent);
         try cwd.writeFile(io, .{ .sub_path = path, .data = text });
     }
-    // The folder of the site's own files (`www/` is copied into the site as it is).
+    // The folder of the site's own files, beside the app (`www/` is copied into the site as it is).
     const web = std.mem.eql(u8, platform, "web");
-    if (routes and web) try cwd.createDirPath(io, try std.fs.path.join(a, &.{ target, "www" }));
+    if (routes and web) try cwd.createDirPath(io, try std.fs.path.join(a, &.{ target, "src/www" }));
     var msg: std.ArrayList(u8) = .empty;
     try msg.print(a, "boink new: a {s}{s} app in {s}. Next:\n  cd {s} && {s}\n", .{ if (routes) "routed " else "", platform, target, target, nextStep(platform) });
-    if (routes and web) try msg.appendSlice(a, "  boink build app.roc writes the site into dist/ (RECIPES, \"Deploy a site\": the base path, the fallback and Web.single)\n");
+    if (routes and web) try msg.appendSlice(a, "  boink build writes the site into src/dist/ (RECIPES, \"Deploy a site\": the base path, the fallback and Web.single)\n");
     try Io.File.stdout().writeStreamingAll(io, msg.items);
     return 0;
 }
@@ -342,6 +349,19 @@ test "pinRoc: the roc entry is the last entry of the header, with the version of
     try std.testing.expectError(error.NoHeader, pinRoc(arena.allocator(), "x", "v"));
 }
 
+test "every template has its app in src/ and every directory of the layout" {
+    for (files.templates) |t| {
+        for ([_][]const u8{ app_file, "src/routes/", "src/lib/components/", "src/lib/functions/", "src/lib/types/", "src/lib/services/" }) |want| {
+            const has = for (t.files) |f| {
+                if (std.mem.startsWith(u8, f.name, want)) break true;
+            } else false;
+            try std.testing.expect(has);
+        }
+        // Nothing of the app is at the top of the project.
+        for (t.files) |f| try std.testing.expect(std.mem.startsWith(u8, f.name, "src/") or std.mem.eql(u8, f.name, ".gitignore"));
+    }
+}
+
 test "parseUrls: urls.txt lines and a manifest" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -359,7 +379,7 @@ test "every template keeps the template rules (RELEASING.md, template/ in a plat
         try std.testing.expect(std.mem.indexOf(u8, f.text, ".tar.zst") == null);
         try std.testing.expect(std.mem.indexOf(u8, f.text, "\troc:") == null);
         // Rule 1: placeholders only in the app.roc header (up to the first line `}`).
-        const header_end = if (std.mem.eql(u8, f.name, "app.roc")) std.mem.indexOf(u8, f.text, "\n}\n") orelse return error.NoHeader else 0;
+        const header_end = if (std.mem.eql(u8, f.name, app_file)) std.mem.indexOf(u8, f.text, "\n}\n") orelse return error.NoHeader else 0;
         try std.testing.expect(std.mem.indexOfPos(u8, f.text, header_end, "{{") == null);
         // Rule 3: each key is a bundle name.
         var at: usize = 0;
@@ -381,7 +401,7 @@ test "a routed template has the platform's template and the route files of the w
         for (files.templates) |w| {
             if (!std.mem.eql(u8, w.platform, "web-routes")) continue;
             for (t.files) |f| {
-                if (!std.mem.startsWith(u8, f.name, "routes/")) continue;
+                if (!std.mem.startsWith(u8, f.name, "src/routes/")) continue;
                 // DVUI has no `<a href>`: its pages have their own elements, so only the name counts.
                 const text_too = !std.mem.eql(u8, t.platform, "dvui-routes");
                 const same = for (w.files) |g| {

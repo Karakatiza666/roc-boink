@@ -3,7 +3,7 @@ tags = ["boink", "android", "mobile", "compose", "kotlin", "native", "apk"]
 license = "UPL-1.0"
 docs = "https://github.com/Karakatiza666/roc-boink/tree/master/templates/new/android"
 examples = '''
-The starter app is `app.roc` and `Counter.boink` (templates/new/android):
+The starter app is `src/app.roc` and `src/lib/components/Counter.boink` (templates/new/android):
 
 ```roc
 app [Model, main] {
@@ -16,7 +16,7 @@ import core.App
 import core.View
 import core.Ctx
 import core.Template
-import Counter
+import /lib/components/Counter
 
 Model : Counter.Model
 

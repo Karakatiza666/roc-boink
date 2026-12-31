@@ -41,10 +41,10 @@ boink new my-app --platform=dvui
 cd my-app
 ```
 
-Copy this lesson's `Page.boink` into `my-app`. In `my-app/app.roc`, change `Counter` to `Page` in the `import` line and after it. Then run:
+Copy this lesson's `Page.boink` into `my-app/src`, beside `app.roc`. In `my-app/src/app.roc`, change `import /lib/components/Counter` to `import Page`, and each `Counter.` to `Page.`. Then run:
 
 ```sh
-boink dev app.roc
+boink dev
 ```
 
 A window opens. See [Getting started](../../../site/content/dvui/getting-started.md) for what `boink dev` does when you save a file.

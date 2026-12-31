@@ -9,7 +9,7 @@ build : Build
 build = Build.{ web: Web.single("app.html") }
 ```
 
-`boink build app.roc` writes `app.html` and prints its size.
+`boink build` writes `app.html` beside `app.roc` (`src/app.html`) and prints its size.
 
 ## What the file contains
 
