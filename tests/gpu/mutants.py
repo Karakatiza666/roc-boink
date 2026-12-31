@@ -5,7 +5,7 @@
 # Exits 1 when a mutant survives, does not apply or does not compile. No adapter: skipped. A
 # mutant whose test skips here for another reason (a hardware adapter) is named and left out.
 # BOINK_GPU_MUTANTS=A:B runs only the mutants A to B - 1 of the list (a part of a long run).
-import os, shutil, subprocess, sys
+import os, shutil, signal, subprocess, sys, time
 
 G = "gpu.zig"
 C = "commands.zig"
@@ -203,6 +203,7 @@ muts = [
     # The helpers that make render pipelines (pipes.zig).
     ("pipes: the first error that is ready answers", G, "                if (!m.done.load(.acquire)) return false;\n", "                if (!m.done.load(.acquire)) continue;\n", "pipes: the first wrong"),
     ("pipes: G waits for the pipelines", "pipes.zig", "            try p.queue.append(p.gpa, item);\n", "            work(item);\n            if (true) return;\n            try p.queue.append(p.gpa, item);\n", "pipes: the GPU thread goes on"),
+    ("pipes: with no helper nobody makes them", "pipes.zig", "work(p.take(null) orelse return);", "", "pipes: the first wrong"),
     ("pipes: equal shapes are made twice", G, "(!m.done.load(.acquire) or m.result != .id) and std.mem.eql(u8, m.key, key)", "false", "pipes: the GPU thread goes on"),
     ("pipes: an error of a helper is an uncaptured error", G, "    sink.open();\n    defer sink.close();\n    var wgsl", "    sink = .{};\n    var wgsl", "pipes: the first wrong"),
     ("pipes: a request is not cancelled", G, "if (a.ticket == j.ticket) {", "if (a.ticket == j.ticket and false) {", "pipes: the GPU thread goes on"),
@@ -218,6 +219,11 @@ muts = [
 
 # The line of gpu_test.zig, present_test.zig, uirec_test.zig and start_test.zig with no adapter.
 NO_ADAPTER = "SKIP: no GPU adapter here"
+
+
+# Seconds for the build and the run of one test. A mutant that reaches it is killed, when the same
+# test without the mutant takes less than a quarter.
+LIMIT = 240
 
 
 def main():
@@ -236,7 +242,15 @@ def main():
                "--dep", "gpu", "-Mroot=" + os.path.join(d, "gpu_test.zig"),
                "--dep", "wgpu_c", "-Mgpu=" + os.path.join(d, "gpu.zig"), "-Mwgpu_c=" + wgpu_c,
                lib, "-lc", "-lm", "-ldl", "-lpthread", "-lgcc_s"]
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=240)
+        # zig starts the test as a child, so a test that never ends goes only with its process group.
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+        try:
+            out, err = p.communicate(timeout=LIMIT)
+        except BaseException:
+            os.killpg(p.pid, signal.SIGKILL)
+            p.communicate()
+            raise
+        return subprocess.CompletedProcess(cmd, p.returncode, out, err)
 
     def copy(d):
         shutil.rmtree(d, ignore_errors=True)
@@ -251,8 +265,11 @@ def main():
     # the run. A filter whose test skips for another reason (start_test.zig on a hardware adapter:
     # "SKIP: a hardware adapter here") cannot kill its mutants here: they are named and left out.
     skips = {}
+    seconds = {}
     for name_filter in sorted({m[4] for m in chosen}):
+        began = time.monotonic()
         r = run(d, name_filter)
+        seconds[name_filter] = time.monotonic() - began
         if NO_ADAPTER in r.stderr:
             print("gpu mutants: SKIP, no GPU adapter here")
             return 0
@@ -279,7 +296,9 @@ def main():
         try:
             r = run(d, name_filter)
         except subprocess.TimeoutExpired:
-            print("TIMEOUT ", name)
+            ends = seconds[name_filter] < LIMIT / 4
+            print("killed  " if ends else "TIMEOUT ", name, f"(no end in {LIMIT} s, without the mutant {seconds[name_filter]:.0f} s)", flush=True)
+            killed += ends
             continue
         # A failed or aborted test run; a compile error has no test command.
         failed = r.returncode != 0 and "the following test command" in r.stderr
