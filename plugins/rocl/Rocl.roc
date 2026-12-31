@@ -166,7 +166,7 @@ expect {
 	key = |points, kind| quick(points, kind).map_ok(|q| q.map_ok(|it| it.key))
 	base = "(6, 30), (15, 27), (19, 36)"
 	map(base, "Zone.Mud").map_ok(|d| (d.name, d.file, d.program.contains("Depot.depot.rows()"))) == Ok(("built", "Depot.rows", True))
-		and quick(base, "Zone.Mud").map_ok(|q| q.map_ok(|it| (it.file, it.text))) == Ok(Ok(("Depot.shapes", "5 outline 2 0 6 30 15 27 19 36")))
+		and quick(base, "Zone.Mud").map_ok(|q| q.map_ok(|it| (it.file, it.text))) == Ok(Ok(("Depot.shapes", "5 outline 2 0 - 6 30 15 27 19 36")))
 		and key("(6, 30), (15, 28), (19, 36)", "Zone.Mud") == key(base, "Zone.Mud")
 		and key(base, "Zone.Wood") != key(base, "Zone.Mud")
 		and quick("(0, 0), (9, 9), (9, 0), (0, 9)", "Zone.Mud").map_ok(|q| q.is_ok()) == Ok(False)

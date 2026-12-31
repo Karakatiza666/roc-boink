@@ -25,6 +25,8 @@ MUTANTS = [
     ("the numbers of an area are read as rows", "next = if name == shapes {", "next = if name != shapes {"),
     ("the game gets no changed boxes", "parts = old.changed(next)", "parts = next.changed(next)"),
     ("a map that the game refuses is taken", "set(world, next, parts)", "Ok(set(world, next, parts) ?? world)"),
+    ("a cut goes up", "Ok(Up({ height: 0 - depth, bank }))", "Ok(Up({ height: depth, bank }))"),
+    ("the heights of the text are lost", "heights.split_on(\",\").map_try(does_of)?", "[]"),
     ("a word that is no number is 0", "words.map_try(F32.from_str)", "Ok(words.map(|w| F32.from_str(w) ?? 0))"),
     ("a new build ignores the sections", "read: |base| Save.read_game((config.sections)({}), base, file),", "read: |base| Ok(base),"),
 ]

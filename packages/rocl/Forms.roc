@@ -16,9 +16,14 @@ Forms :: [].{
 	Shape : [Outline(List(Point)), Line(Arg, List(Point)), Circle(Arg, Arg, Arg)]
 
 	## One item of the map. `item`: its number in `Doc.items`. `kind`: its first argument, as the
-	## text has it. `round` and `soft`: those of its last call, if there is one. `is_once`: it is in no `for` and no
-	## `if`, so it is one area of the map.
-	Form : { item : U64, line : U64, kind : Str, shape : Shape, round : [None, Some(Arg)], soft : [None, Some(Arg)], is_once : Bool }
+	## text has it. `round` and `soft`: those of its last call, if there is one. `does`: its last call of
+	## `level` or `flat` and that of `cut` or `raise`. `is_once`: it is in no `for` and no `if`, so it is one
+	## area of the map.
+	Form : { item : U64, line : U64, kind : Str, shape : Shape, round : [None, Some(Arg)], soft : [None, Some(Arg)], does : List(Does), is_once : Bool }
+
+	## `level({ at, bank })`, `flat({ by, bank })`, `cut({ depth, bank })` or `raise({ height, bank })`. `size` is
+	## the number that is not `bank`.
+	Does : { call : Str, size : Arg, bank : Arg }
 
 	## The name of the constant with the type `Areas(..)`.
 	map_name : Doc -> Try(Str, [NoMap])
@@ -138,7 +143,7 @@ Forms :: [].{
 	}
 
 	## For `boink dev`: the forms of all areas that have only numbers, one on each line, as
-	## `LINE KIND ROUND SOFT NUMBERS`. `key` is the rest of the file: two files with one key differ only
+	## `LINE KIND ROUND SOFT HEIGHTS NUMBERS`. HEIGHTS is `-`, or `level:2.1:5,cut:2:3`. `key` is the rest of the file: two files with one key differ only
 	## in these forms. `Err(Slow)`: no such area, or an outline that perhaps crosses itself, which
 	## only the compiler tells with its place.
 	quick : Doc -> Try({ text : Str, key : Str }, [Slow])
@@ -160,10 +165,11 @@ Forms :: [].{
 					Line(_, _) => "line"
 					Circle(_, _, _) => "circle"
 				}
-				Str.join_with([f.line.to_str(), kind, number(f.round), number(f.soft)].concat(args(f.shape).map(word)), " ")
+				heights = numbers_of(f).map(|d| "${d.call}:${word(d.size)}:${word(d.bank)}")
+				Str.join_with([f.line.to_str(), kind, number(f.round), number(f.soft), if (heights.is_empty()) "-" else Str.join_with(heights, ",")].concat(args(f.shape).map(word)), " ")
 			},
 		)
-		holes = forms.join_map(|f| hole(f.shape).concat(option(f.round).concat(option(f.soft)).map(|a| (a.at, a.at + a.len))))
+		holes = forms.join_map(|f| hole(f.shape).concat(option(f.round).concat(option(f.soft)).concat(numbers_of(f).join_map(|d| [d.size, d.bank])).map(|a| (a.at, a.at + a.len)))).sort_with(|(a, _), (b, _)| if (a < b) Before else if (a > b) After else Same)
 		(rest, last) = holes.fold(("", 0), |(out, from), (at, end)| ("${out}${part(doc, from, at)}\n", end))
 		# The lines are the names of the areas.
 		lines = Doc.items(doc).map(|i| i.line.to_str())
@@ -177,6 +183,10 @@ is_number = |arg|
 		Number(_) => True
 		Code(_) => False
 	}
+
+# The calls for heights with a number for each number. The others stay as code in `key`.
+numbers_of : Forms.Form -> List(Forms.Does)
+numbers_of = |f| f.does.keep_if(|d| is_number(d.size) and is_number(d.bank))
 
 option : [None, Some(Forms.Arg)] -> List(Forms.Arg)
 option = |given|
@@ -294,8 +304,32 @@ form = |doc, item, index, once| {
 			Ok([tokens_of]) => Some(arg_of(src, tokens_of))
 			_ => None
 		}
-	Ok({ item: index, line: item.line, kind: arg_of(src, kind) |> text_of(doc), shape, round: last("round"), soft: last("soft"), is_once: once })
+	last_of = |pair|
+		match all.find_last(|c| pair.any(|(name, _)| c.name == name)) {
+			Ok({ name, args: [record] }) => {
+				size = pair.find_first(|(call, _)| call == name).map_ok(|(_, main)| main) ?? ""
+				match (field(src, record, size), field(src, record, "bank")) {
+					(Ok(given), Ok(bank)) => [{ call: name, size: given, bank }]
+					_ => []
+				}
+			}
+			_ => []
+		}
+	does = last_of([("level", "at"), ("flat", "by")]).concat(last_of([("cut", "depth"), ("raise", "height")]))
+	Ok({ item: index, line: item.line, kind: arg_of(src, kind) |> text_of(doc), shape, round: last("round"), soft: last("soft"), does, is_once: once })
 }
+
+# The value of a field in the record `{ name: value, .. }`.
+field : List(U8), List(Lex.Token), Str -> Try(Forms.Arg, [NoField])
+field = |src, record, name|
+	match (record.first(), record.last()) {
+		(Ok(open), Ok(close)) if word_of(src, open) == "{" and word_of(src, close) == "}" => {
+			parts = split(src, record.drop_first(1).drop_last(1), open.depth + 1)
+			one = parts.find_first(|p| p.first().map_ok(|t| word_of(src, t)) == Ok(name) and p.get(1).map_ok(|t| word_of(src, t)) == Ok(":")).map_err(|_| NoField)?
+			Ok(arg_of(src, one.drop_first(2)))
+		}
+		_ => Err(NoField)
+	}
 
 text_of : Forms.Arg, Doc -> Str
 text_of = |arg, doc| part(doc, arg.at, arg.at + arg.len)
@@ -411,21 +445,24 @@ expect {
 expect {
 	of = |text| Forms.quick(Doc.read(text))
 	key = |from, to| of(land.replace_each(from, to)).map_ok(|q| q.key)
-	of(land).map_ok(|q| q.text) == Ok("6 outline 2 0 6 30 15 27.5 19 36\n7 outline 0 0.5 1 1 -9 10 9 9 1 9\n13 circle 0 0 5 5 2")
+	of(land).map_ok(|q| q.text) == Ok("6 outline 2 0 - 6 30 15 27.5 19 36\n7 outline 0 0.5 - 1 1 -9 10 9 9 1 9\n13 circle 0 0 - 5 5 2")
 		and [key("27.5", "28"), key("(19, 36)]", "(19, 36), (5, 36)]"), key("round(2)", "round(3)"), key("5, 5, 2", "6, 6, 1")].all(|k| k == key("", ""))
 		and [key("Zone.Mud", "Zone.Wood"), key("side: 64", "side: 60"), key("half", "31"), key("8 * i", "9 * i"), key("# The land.", "#\n"), key("dark: 1", "dark: 2"), key(".soft(0.5)", "")].all(|k| k != key("", ""))
 }
 
-# A call of `areas` that this module does not know, such as a height: the points can move, and a change of its numbers needs
-# the compiler.
+# The numbers of the calls for heights. A change of the call, or of a number that is code, needs the compiler.
 expect {
-	high = |at| land.replace_each("round(2)", "round(2).level({ at: ${at}, bank: 5 })")
-	key = |text| Forms.quick(Doc.read(text)).map_ok(|q| q.key)
-	points = |text| Forms.read(Doc.read(text)).map(|f| Forms.points(f.shape))
-	points(high("2.1")).map(|l| l.len()) == points(land).map(|l| l.len())
-		and Forms.read(Doc.read(high("2.1"))).map(|f| f.round != None) == Forms.read(Doc.read(land)).map(|f| f.round != None)
-		and key(high("2.1").replace_each("27.5", "28")) == key(high("2.1"))
-		and key(high("2.1")).is_ok() and key(high("2.1")) != key(high("3"))
+	with = |calls_of| land.replace_each(".round(2) # wet", "${calls_of} # wet")
+	of = |calls_of| Forms.quick(Doc.read(with(calls_of)))
+	first = |calls_of| of(calls_of).map_ok(|q| q.text.split_on("\n").first() ?? "")
+	key = |calls_of| of(calls_of).map_ok(|q| q.key)
+	pond = |at, depth| ".level({ at: ${at}, bank: 5 }).round(2).cut({ bank: 3, depth: ${depth} })"
+	first(pond("2.1", "1_0")) == Ok("6 outline 2 0 level:2.1:5,cut:10:3 6 30 15 27.5 19 36")
+		and first(".flat({ by: -0.7, bank: 4 })") == Ok("6 outline 0 0 flat:-0.7:4 6 30 15 27.5 19 36")
+		and first(".cut({ depth: 1, bank: 1 }).raise({ height: 2, bank: 3 })") == Ok("6 outline 0 0 raise:2:3 6 30 15 27.5 19 36")
+		and first(pond("deep", "2")) == Ok("6 outline 2 0 cut:2:3 6 30 15 27.5 19 36")
+		and key(pond("2.1", "2")) == key(pond("3", "9")) and key(pond("2.1", "2")).is_ok()
+		and key(pond("deep", "2")) != key(pond("high", "2")) and key(".cut({ depth: 1, bank: 1 })") != key(".raise({ height: 1, bank: 1 })")
 }
 
 # An outline that crosses itself or almost touches itself, and too few points, need the compiler.

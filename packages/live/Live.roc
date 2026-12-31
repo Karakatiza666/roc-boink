@@ -250,20 +250,35 @@ tables_part = |config| {
 	take: |game, name, bytes| taken_table(config.tables, game, name, bytes),
 }
 
-# The lines `LINE KIND ROUND SOFT NUMBERS` of `rocl.Forms`.
+# The lines `LINE KIND ROUND SOFT HEIGHTS NUMBERS` of `rocl.Forms`.
 shapes_of : List(U8) -> Try(List(Areas.Reshape), Str)
 shapes_of = |bytes|
 	Str.from_utf8_lossy(bytes).split_on("\n").map_try(
 		|text|
 			match text.split_on(" ") {
-				[line, kind, round, soft, .. as words] =>
+				[line, kind, round, soft, heights, .. as words] =>
 					match (U32.from_str(line), F32.from_str(round), F32.from_str(soft), words.map_try(F32.from_str)) {
-						(Ok(at), Ok(r), Ok(s), Ok(numbers)) => Ok({ line: at, form: form_of(kind, numbers)?, round: r, soft: s })
+						(Ok(at), Ok(r), Ok(s), Ok(numbers)) => Ok({ line: at, form: form_of(kind, numbers)?, round: r, soft: s, does: if (heights == "-") [] else heights.split_on(",").map_try(does_of)? })
 						_ => Err("no numbers in `${text}`")
 					}
 				_ => Err("no area in `${text}`")
 			},
 	)
+
+# `level:2.1:5`, `flat:-0.7:4`, `cut:2:3` or `raise:2:3`.
+does_of : Str -> Try(Areas.Does, Str)
+does_of = |text|
+	match text.split_on(":") {
+		[call, size, over] =>
+			match (call, F32.from_str(size), F32.from_str(over)) {
+				("level", Ok(at), Ok(bank)) => Ok(Level({ at, bank }))
+				("flat", Ok(by), Ok(bank)) => Ok(Flat({ by, bank }))
+				("cut", Ok(depth), Ok(bank)) => Ok(Up({ height: 0 - depth, bank }))
+				("raise", Ok(height), Ok(bank)) => Ok(Up({ height, bank }))
+				_ => Err("no height `${text}`")
+			}
+		_ => Err("no height `${text}`")
+	}
 
 form_of : Str, List(F32) -> Try(Area.Form, Str)
 form_of = |kind, numbers| {
@@ -624,7 +639,7 @@ field_after = |name, bytes| {
 # Rows and the text of numbers give the same map, and one area tells its old and its new box.
 expect {
 	rows = Save.write([Save.part("rows", |r| r, |_, r| Ok(r))], field_map(30, 0).rows())
-	text = |x| "7 outline 1 0 ${x} 10 40 10 40 20 ${x} 20\n9 circle 0 0 50 50 4".to_utf8()
+	text = |x| "7 outline 1 0 - ${x} 10 40 10 40 20 ${x} 20\n9 circle 0 0 - 50 50 4".to_utf8()
 	field_after("Field.rows", rows) == Ok({ mud: [False, True, True], boxes: 2 })
 		and field_after("Field.shapes", text("30")) == Ok({ mud: [False, True, True], boxes: 2 })
 		and field_after("Field.shapes", text("3e1x")).is_err()
@@ -632,7 +647,14 @@ expect {
 
 # A form that the map refuses, a line with no area, and a game that refuses the map.
 expect
-	field_after("Field.shapes", "7 outline 1 0 1 1 2 2".to_utf8()).is_err()
-		and field_after("Field.shapes", "8 circle 0 0 1 1 1".to_utf8()) == Err("line 8 has no area")
-		and field_after("Field.shapes", "7 circle 0 0 60 60 9".to_utf8()) == Err("mud in the corner")
+	field_after("Field.shapes", "7 outline 1 0 - 1 1 2 2".to_utf8()).is_err()
+		and field_after("Field.shapes", "8 circle 0 0 - 1 1 1".to_utf8()) == Err("line 8 has no area")
+		and field_after("Field.shapes", "7 circle 0 0 - 60 60 9".to_utf8()) == Err("mud in the corner")
 		and field_part({}).data == ["Field.rows", "Field.shapes"]
+
+# The heights of the text, and a wrong one.
+expect {
+	height = |heights| shapes_of("7 circle 0 0 ${heights} 20 20 5".to_utf8()).map_ok(|list| field_map(10, 0).build().reshaped(list).map_ok(|b| b.heights().at(|_, _| 1, 20, 20)) ?? 99)
+	height("-") == Ok(1) and height("cut:2:3") == Ok(-1) and height("raise:2:3") == Ok(3) and height("level:4:3,raise:1:3").map_ok(|h| h > 4) == Ok(True)
+		and height("cut:2").is_err() and height("dig:2:3").is_err() and height("cut:x:3").is_err()
+}
