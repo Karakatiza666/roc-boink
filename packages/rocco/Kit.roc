@@ -366,12 +366,12 @@ Kit(w, a, ev, c) := {
 	## `ground` with colours from a paint function on the GPU (`Terrain.painted`): for the field
 	## `ground` of `made_land`, or `Kit.painted_ground(layer)(config)` for a streamed world.
 	## `Show.repaint_ground` writes a part of the data again.
-	painted_ground : { data : List(U8), source : Str, .. } -> (Terrain.Config -> Kit.GroundPart(Kit(w, a, ev, c)))
-	painted_ground = |{ data, source, .. }|
+	painted_ground : { data : List(U8), source : Str, level : U32, .. } -> (Terrain.Config -> Kit.GroundPart(Kit(w, a, ev, c)))
+	painted_ground = |{ data, source, level, .. }|
 		|conf| {
 			conf,
 			new: Terrain.new,
-			make!: |screen, config, parts, of| make_painted!(screen, config, parts, of, { data, source }),
+			make!: |screen, config, parts, of| make_painted!(screen, config, parts, of, { data, source, level }),
 			take: take_ground,
 		}
 
@@ -1341,11 +1341,11 @@ make_ground! = |screen, config, parts, conf| {
 	Ok({})
 }
 
-make_painted! : RoccoGpu.Screen(Kit(w, a, ev, c)), Stage.Config, Stage.Parts, Terrain.Config, { data : List(U8), source : Str } => Try({}, Str)
+make_painted! : RoccoGpu.Screen(Kit(w, a, ev, c)), Stage.Config, Stage.Parts, Terrain.Config, { data : List(U8), source : Str, level : U32 } => Try({}, Str)
 make_painted! = |screen, config, parts, conf, layer| {
 	io = screen.device.host()
 	made = RoccoGpu.make!(screen, Terrain.painted(Terrain.kit(config, conf), layer)) ? GpuDevice.message
-	ground = Terrain.new(conf).install_painted(made, parts, layer.data.len())
+	ground = Terrain.new(conf).install_painted(made, parts, layer)
 	io.write!(|k| { ..k, extra: k.extra.edit(|p| { ..p, grounds: [ground] }) })
 	Ok({})
 }

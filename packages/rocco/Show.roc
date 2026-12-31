@@ -219,8 +219,8 @@ repainted = |stage, extra, offset, bytes| {
 	({ grounds, crowds, panels }, place) = extra.take()
 	match grounds.replace(0, no_ground) {
 		Ok({ list, prev }) => {
-			written = prev.repaint(stage, offset, bytes)
-			(written, place.put({ grounds: list.set(0, prev) ?? [], crowds, panels }))
+			(ground, written) = prev.repaint(stage, offset, bytes)
+			(written, place.put({ grounds: list.set(0, ground) ?? [], crowds, panels }))
 		}
 		Err(_) => crash "Show.repaint_ground: the spec has no `ground: Kit.ground(..)` in its field `stream`"
 	}
@@ -238,8 +238,8 @@ no_troops = "Show.troops and Show.fallen: the spec has no `troops: Kit.troops(..
 # `repaint_ground` writes into the paint of the ground, and keeps the ground for the next frame.
 expect {
 	parts = { ..Stage.no_parts, records: 9, frame: 6, view_group: 7, lit_group: 8 }
-	made = { pipelines: [101, 102], buffers: [201, 202, 203, 204], textures: [], samplers: [], groups: [301, 302] }
-	ground = Terrain.new({ edge: 1, slots: 1, materials: [{ colour: 0, rough: 1 }] }).install_painted(made, parts, 16)
+	made = { pipelines: [101, 102, 103], buffers: [201, 202, 203, 204, 205, 206], textures: [401], samplers: [501], groups: [301, 302, 303] }
+	ground = Terrain.new({ edge: 1, slots: 1, materials: [{ colour: 0, rough: 1 }] }).install_painted(made, parts, { data: List.repeat(0, 16), level: 512 })
 	stage = Stage.new(Stage.flat).install(parts).turn()
 	writes = |s| s.finish().commands().len() > stage.finish().commands().len()
 	(once, extra) = repainted(stage, Extra.new({ grounds: [ground], crowds: [], panels: [] }), 0, [1, 2, 3, 4])
