@@ -4,6 +4,7 @@
 
 Games of [rocconstein](https://github.com/Karakatiza666/rocconstein) on Boink.
 
+- `boink build` stops when `libboink_packs` does not read the asset packs of this `boink` (a library of an older build), and a program or page that meets such a pack writes one line with the cure to its log.
 - `rocco`: `Kit` runs a whole game from one `Kit.Spec`: the canvas, the input, the fixed steps, the picture of `Show`, sounds, rumble, models and asset packs. A turn of `Kit.loop` allocates the new model and nothing else. The parts that a game can do without are fields of the spec, and a game that does not write a field does not have its code. `Held` keeps the large parts of a game that has no `Kit`, so that a turn does not copy them into the model. [README](packages/rocco/README.md)
 - `rocco`: `Kit.rebind` changes the keys of the player, and `Kit.keys`, `listening` and `heard` serve a form for it. `Kit.debug` is a panel with the allocations of each phase, probes and knobs. `Kit.run_without_gpu` steps a game with no GPU. `told` gets the texts of the page (`Frame.tell!`), so a tape starts from the menu. `Show.labels` draws names over heads.
 - `rocco`: a game starts with the small levels of its textures, its loads run side by side, and the large levels follow while it runs. A large level that fails is tried again. `RoccoWorker.close!` stops a physics service.

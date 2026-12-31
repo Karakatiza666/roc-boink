@@ -12,6 +12,9 @@ const gpa = sys.heap;
 pub const std_options: std.Options = if (builtin.abi.isAndroid()) .{ .signal_stack_size = null, .allow_stack_tracing = false, .networking = false } else .{};
 pub const std_options_debug_io: std.Io = .failing;
 
+/// `boink build` finds this text in the bytes of the library (hostlib/pack/formats.zig).
+export const boink_packs_formats: [pack.formats_mark.len:0]u8 = pack.formats_mark[0..pack.formats_mark.len].*;
+
 fn problem(e: pack.texture.Error) api.Problem {
     return switch (e) {
         error.Damaged => .damaged,

@@ -99,6 +99,7 @@ function start() {
   workers.add(w);
   w.worker.onmessage = ({ data: { status, out } }) => {
     const { done, fail } = w.job;
+    if (status === 2) tellOlder(w.job.file);
     if (status) fail(ANSWERS[status]);
     else done(out);
     rest(w);
@@ -111,6 +112,15 @@ function start() {
     next();
   };
   return w;
+}
+
+let toldOlder = false;
+
+// One line for the first slice that the decoders are too old for.
+function tellOlder(file) {
+  if (toldOlder) return;
+  toldOlder = true;
+  console.error(`boink: cannot load a pack: packs.${file}.wasm is of an older build than the pack. Build the decoders again (\`zig build host\`) and then the app.`);
 }
 
 // The codes of `decode` in hostlib/pack/wasm.zig.

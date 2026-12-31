@@ -6,6 +6,7 @@
 # Usage: run.sh <boink> <roc> <work dir> (scripts/boink-test.sh runs it from the repo root).
 set -u
 boink=$1 work=$3
+here=$(cd "$(dirname "$0")" && pwd)
 rm -rf "$work"
 mkdir -p "$work/bin" "$work/proj/assets/icons" "$work/gpu"
 work=$(cd "$work" && pwd)
@@ -192,7 +193,8 @@ no_partial media
 echo dylib > "$pkg/arm64mac/libboink_media.dylib"
 FAKE_PROGRAM=boink:core.Asset.open!.media run --name=NoPacks
 expect 1 "libboink_packs.dylib in the platform bundle" "media without the decoders of packs"
-echo dylib > "$pkg/arm64mac/libboink_packs.dylib"
+# The bytes that a `libboink_packs` of this boink has (hostlib/pack/formats.zig).
+sed -n 's/^pub const mark = "\(.*\)";$/\1/p' "$here/../../../hostlib/pack/formats.zig" > "$pkg/arm64mac/libboink_packs.dylib"
 FAKE_PROGRAM=boink:core.Asset.open!.media run --name=Media --id=com.example.media --sign="$id"
 expect 0 "$id)" media
 same "./Contents/Frameworks

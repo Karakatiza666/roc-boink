@@ -57,6 +57,8 @@ pub fn addModules(b: *std.Build, m: *std.Build.Module, root: []const u8, version
         .{ "macos_boink", "packages/macos/boink.zon" },
         .{ "mobile_boink", "packages/mobile/boink.zon" },
         .{ "urls", "hostlib/urls.zig" },
+        // What `libboink_packs` of this checkout reads (media.zig).
+        .{ "pack_formats", "hostlib/pack/formats.zig" },
         // The names a page refuses, and the tables of the printer's rules (statichtml.zig; tests).
         .{ "names", "hostlib/engine/names.zig" },
         .{ "names_table", "hostlib/test/names.txt" },

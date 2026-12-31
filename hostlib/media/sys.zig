@@ -12,6 +12,16 @@ const win = std.os.windows;
 const ns_per_s = std.time.ns_per_s;
 const ns_per_ms = std.time.ns_per_ms;
 
+// ---------------------------------------------------------------- standard error
+
+extern fn write(fd: c_int, buf: [*]const u8, n: usize) isize;
+extern fn _write(fd: c_int, buf: [*]const u8, n: c_uint) c_int;
+
+/// A line for the log of the program. The libraries have no `std.debug` output.
+pub fn warn(line: []const u8) void {
+    _ = if (windows) _write(2, line.ptr, @intCast(line.len)) else write(2, line.ptr, line.len);
+}
+
 // ---------------------------------------------------------------- memory
 
 extern fn malloc(n: usize) ?*anyopaque;

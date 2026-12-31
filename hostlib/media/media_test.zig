@@ -601,7 +601,10 @@ test "upload packed slices" {
     try h.expect(200, "", 145, f, try std.fmt.bufPrint(&buf, "0 {d} {d} packed\trange 8 4", .{ words.len, text.len }), "");
     try g.expect("range 8 4 68;", text);
     try h.expect(9, "damaged", 145, f, try std.fmt.bufPrint(&buf, "0 {d} {d} packed\trange 8 4", .{ words.len, text.len - 4 }), "");
+    try testing.expect(!h.s.told_older);
     try h.expect(3, "older than the pack", 145, f, "1 9 68 packed\trange 8 4", "");
+    // The log has had its line about the old library.
+    try testing.expect(h.s.told_older);
     try h.expect(9, "68 bytes at 2999996", 145, f, try std.fmt.bufPrint(&buf, "0 {d} {d} packed\trange 8 2999996", .{ words.len, text.len }), "");
 
     // A picture becomes the blocks of the texture, or its texels.

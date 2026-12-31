@@ -1972,6 +1972,11 @@ fn nativeFiles(ctx: *Ctx, args: []const [:0]const u8, code: u8) !u8 {
     var exe = outputArg(args) orelse std.fs.path.stem(app);
     if (std.mem.endsWith(u8, exe, "/")) exe = try std.fs.path.join(ctx.a, &.{ exe, std.fs.path.stem(app) });
     const r = try mediam.ship(ctx.a, ctx.io, ctx.env, .{ .app = app, .spec = spec, .exe = exe, .target = if (mac) "arm64mac" else dvuigpum.target(args), .www = which == &schemam.blitz });
+    if (r.stale) |file| {
+        try ctx.err.print(ctx.a, "boink: {s} {s}, and {s} does not read the packs of this boink: the program would show no picture. Build the media libraries again (`zig build media-libs`), or use the platform of the release of this boink.\n", .{ app, r.missing_part.use(), file });
+        flushErr(ctx);
+        return 1;
+    }
     if (r.missing) |m| {
         try ctx.err.print(ctx.a, "boink: {s} {s}, but there is no {s}{s}\n", .{ app, r.missing_part.use(), m, if (r.bundle) " in the platform bundle" else " (zig build media-libs, or MEDIA_DIR); without it these calls fail" });
         flushErr(ctx);

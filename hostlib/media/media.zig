@@ -107,6 +107,8 @@ const Job = struct {
     answer: ?Answer = null,
 };
 
+const older_host = "this host is older than the pack";
+
 /// The files that `open!` gave for one path. They share its bytes.
 const Shared = struct {
     path: []u8,
@@ -120,6 +122,7 @@ const File = struct { source: *files.Source, shared: ?*Shared };
 
 pub const Service = struct {
     options: Options,
+    told_older: bool = false,
     lock: sys.Lock = .{},
     /// For every change of the fields under `lock` that a thread waits for.
     turn: sys.Cond = undefined,
@@ -277,10 +280,20 @@ pub const Service = struct {
         s.lock.lock();
         const canceled = j.answer != null;
         if (!canceled) j.answer = a;
+        if (!canceled and std.mem.endsWith(u8, a.text, older_host)) s.tellOlder(j.num);
         const ticket = j.ticket;
         s.lock.unlock();
         if (canceled) s.discard(j.kind, a) else s.options.wake(s.options.ctx, ticket);
         s.unuse(j);
+    }
+
+    /// One line for the first pack that this host is too old for. With `lock` held.
+    fn tellOlder(s: *Service, num: u64) void {
+        if (s.told_older) return;
+        s.told_older = true;
+        const path = if (s.files.get(num)) |f| if (f.shared) |x| x.path else "a pack" else "a pack";
+        var buf: [512]u8 = undefined;
+        sys.warn(std.fmt.bufPrint(&buf, "boink: cannot load {s}: {s}. The media libraries are of an older build than the pack: build them again (`zig build media-libs`) and then the app.\n", .{ path, older_host }) catch return);
     }
 
     /// Nobody gets this answer.
@@ -478,7 +491,7 @@ pub const Service = struct {
             error.OutOfMemory => .{ .status = 8 },
             error.BadDeflate => .say(9, "deflate: the bytes are damaged", .{}),
             error.BadPack => .say(9, "packed: the bytes are damaged, or the slice has another size", .{}),
-            error.NewerPack => .say(3, "packed: this host is older than the pack", .{}),
+            error.NewerPack => .say(3, "packed: {s}", .{older_host}),
             error.NoPacks => .say(3, no_packs, .{}),
             error.WrongSize => .say(9, "deflate: the slice has another size", .{}),
             error.Changed => .say(0, "the file on the disk has changed", .{}),

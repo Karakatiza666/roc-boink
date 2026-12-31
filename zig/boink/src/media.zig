@@ -9,6 +9,7 @@
 //! of a checkout (`zig build media-libs`), or from `MEDIA_DIR/<triple>/`.
 
 const std = @import("std");
+const formats = @import("pack_formats");
 const Io = std.Io;
 const stage = @import("stage.zig");
 const noticesm = @import("notices.zig");
@@ -132,6 +133,8 @@ pub const Result = struct {
     /// The file that the platform does not have, and the library it belongs to.
     missing: ?[]const u8 = null,
     missing_part: Part = .media,
+    /// A `libboink_packs` of the platform that does not read the packs of this boink.
+    stale: ?[]const u8 = null,
     /// The platform is a URL bundle: a missing file is a fault of the bundle.
     bundle: bool = false,
     /// The program is in the app's folder, where the app has `assets/` and its plugins made
@@ -182,6 +185,12 @@ pub fn ship(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, o
             }
             const library_file = try std.fs.path.join(a, &.{ from.libs, file });
             r.missing_part = p;
+            if (p == .packs) if (cwd.readFileAlloc(io, library_file, a, .limited(64 << 20)) catch null) |bytes| {
+                if (std.mem.indexOf(u8, bytes, formats.mark) == null) {
+                    r.stale = library_file;
+                    return r;
+                }
+            };
             replace(io, library_file, beside) catch |e| switch (e) {
                 error.FileNotFound => {
                     r.missing = library_file;
@@ -343,7 +352,7 @@ const TestTree = struct {
         for ([_][]const u8{ "pf/media/x64glibc", "app/www/img", "app/.boink/a/assets", "out" }) |d| try tmp.dir.createDirPath(io, d);
         for ([_][2][]const u8{
             .{ "pf/media/x64glibc/libboink_media.so", "lib" },
-            .{ "pf/media/x64glibc/libboink_packs.so", "decoders" },
+            .{ "pf/media/x64glibc/libboink_packs.so", "decoders" ++ formats.mark },
             .{ "pf/media/PACKS-LICENSES.md", "packs licenses" },
             .{ "pf/media/x64glibc/libboink_audio.so", "mixer" },
             .{ "pf/media/AUDIO-LICENSES.md", "audio licenses" },
@@ -496,7 +505,7 @@ test "ship: the macOS libraries beside a program, and nothing beside an archive"
     t.o.target = "arm64mac";
     t.o.www = false;
     try tmp.dir.createDirPath(std.testing.io, "pf/media/arm64mac");
-    for ([_][]const u8{ "media", "packs" }) |p| try tmp.dir.writeFile(std.testing.io, .{ .sub_path = try std.mem.print(try a.alloc(u8, 100), "pf/media/arm64mac/libboink_{s}.dylib", .{p}), .data = "lib" });
+    for ([_][]const u8{ "media", "packs" }) |p| try tmp.dir.writeFile(std.testing.io, .{ .sub_path = try std.mem.print(try a.alloc(u8, 100), "pf/media/arm64mac/libboink_{s}.dylib", .{p}), .data = "lib" ++ formats.mark });
     try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "out/a", .data = "!<arch>\n" ++ marks[0] });
     var r = try ship(a, std.testing.io, &t.env, t.o);
     try std.testing.expect(r.library == null and r.missing == null and !has(&tmp, "out/assets"));
@@ -520,6 +529,23 @@ test "ship: in the app's folder nothing is copied over the sources, and two asse
     try tmp.dir.createDirPath(std.testing.io, "app/assets");
     r = try ship(a, std.testing.io, &t.env, t.o);
     try std.testing.expect(r.split_assets);
+}
+
+test "ship: a library of other pack formats stops, and is not put beside the program" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var t = try TestTree.init(a, &tmp, true);
+    try writeProgram(&tmp, packs_mark);
+    // None at all (a library before this check), and the formats of another build.
+    for ([_][]const u8{ "decoders", "boink:packs.formats=1.1,2.1;" }) |old| {
+        try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "pf/media/x64glibc/libboink_packs.so", .data = old });
+        const r = try ship(a, std.testing.io, &t.env, t.o);
+        try std.testing.expect(std.mem.endsWith(u8, r.stale.?, "libboink_packs.so"));
+        try std.testing.expect(!has(&tmp, "out/libboink_packs.so"));
+    }
 }
 
 test "ship: a platform without the library" {

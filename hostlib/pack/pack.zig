@@ -81,6 +81,16 @@ const most_decoders = [_]Decoder{
     .{ .kind = .motion, .version = motion.version, .scratch = motion.scratch, .decode = motion.decode },
 };
 
+/// The text that `libboink_packs` shows to `boink build` (formats.zig): each kind and version, in the
+/// order of the table.
+pub const formats_mark = @import("formats.zig").mark;
+
+comptime {
+    var text: []const u8 = "boink:packs.formats=";
+    for (most_decoders ++ heights_decoders, 0..) |d, k| text = text ++ std.fmt.comptimePrint("{s}{d}.{d}", .{ if (k == 0) "" else ",", @backingInt(d.kind), d.version });
+    if (!std.mem.eql(u8, text ++ ";", formats_mark)) @compileError("formats.zig must say: " ++ text ++ ";");
+}
+
 pub const head_bytes = 2;
 
 /// The scratch memory of a decoder that needs the same for each body.
