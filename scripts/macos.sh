@@ -1150,12 +1150,12 @@ bundle_media() { # exe dir
 	local texts=${MEDIA_DIR:-zig-out/media}/aarch64-macos
 	uses_media "$1" || return 0
 	media_libs "$2/Contents/Frameworks" || return 1
-	mkdir -p "$2/Contents/Resources"
+	mkdir -p "$2/Contents/Resources/licenses"
 	if opens_assets "$1"; then
-		packs_lib "$2/Contents/Frameworks" && cp "$texts/PACKS-LICENSES.md" "$2/Contents/Resources/boink-packs.md" || return 1
+		packs_lib "$2/Contents/Frameworks" && cp "$texts/PACKS-LICENSES.md" "$2/Contents/Resources/licenses/boink-packs.md" || return 1
 	fi
 	if opens_audio "$1"; then
-		audio_lib "$2/Contents/Frameworks" && cp "$texts/AUDIO-LICENSES.md" "$2/Contents/Resources/boink-audio.md" || return 1
+		audio_lib "$2/Contents/Frameworks" && cp "$texts/AUDIO-LICENSES.md" "$2/Contents/Resources/licenses/boink-audio.md" || return 1
 	fi
 }
 
@@ -1170,11 +1170,13 @@ bundle() { # app
 	mkdir -p "$dir/Contents/MacOS" "$dir/Contents/Resources"
 	cp "$exe" "$dir/Contents/MacOS/$name"
 	cp -R "$src" "$dir/Contents/Resources/assets"
+	mkdir "$dir/Contents/Resources/licenses"
+	cp platforms/macos/NOTICES.md "$dir/Contents/Resources/licenses/boink.md"
 	if uses_gpu "$exe"; then
 		local lic=${GPU_LICENSES:-${GPU_DIR:-zig-out/macos-gpu}/THIRD_PARTY_LICENSES.md}
 		[ -f "$lic" ] || { echo "macos: $app uses core GpuDevice: no $lic (zig build -Dgpu macos-gpu, or GPU_LICENSES)" >&2; return 1; }
 		gpu_libs "$dir/Contents/Frameworks"
-		cp "$lic" "$dir/Contents/Resources/wgpu-native.md"
+		cp "$lic" "$dir/Contents/Resources/licenses/wgpu-native.md"
 	fi
 	bundle_media "$exe" "$dir" || return 1
 	# The icon: the sizes of an .iconset from the 1024 px PNG, then iconutil.
@@ -1242,6 +1244,7 @@ gpu() {
 	uses_gpu "$exe" || { echo "macos: FAIL gpu: $exe has no mark of GpuDevice.open!"; return 1; }
 	build frame
 	build present
+	build over
 	# No library in the app: status 3, shown as the app's error. After both builds: each `boink build`
 	# puts the libraries beside its program.
 	rm -f "$OUT"/libboink_gpu.dylib "$OUT"/libwgpu_native.dylib
@@ -1257,6 +1260,9 @@ gpu() {
 	rm -f "$OUT/present.png"
 	BOINK_CAPTURE=$ROOT/$OUT/present.png gpu_run present "$ROOT/$OUT/present" tests/macos/present
 	echo "macos: gpu: present (reported): $(grep '^capture ' "$OUT/gpu-present.err" || echo 'no capture'), $(grep '^drawables ' "$OUT/gpu-present.err" | tail -1)"
+	# Controls over the surface: which presses the game gets.
+	rm -f "$OUT/over.png"
+	BOINK_CAPTURE=$ROOT/$OUT/over.png gpu_run over "$ROOT/$OUT/over" tests/macos/over
 	# The real display link of `frame` in the step mode's window. Reported, not gated.
 	printf 'start\ngpu-surface pic 64 32\nframe-link\n' > "$OUT/frame-link.steps"
 	BOINK_EXE=$ROOT/$OUT/frame STEPS_LIMIT=60 run_steps gpu "$ROOT/$OUT/frame-link.steps" "$OUT/frame-link.out" || code=$?
@@ -1327,7 +1333,7 @@ gpu_check() {
 gpu_run() { # what exe steps
 	local what=$1 code=0 out=$OUT/gpu-$1.out has=no want=no
 	[ ! -e "$(dirname "$2")/libboink_gpu.dylib" ] || has=yes
-	case $what in beside | frame | present) want=yes ;; esac
+	case $what in beside | frame | present | over) want=yes ;; esac
 	[ "$has" = "$want" ] || { echo "macos: FAIL gpu $what: libboink_gpu.dylib beside the program: $has, want $want"; return 1; }
 	BOINK_EXE=$2 run_steps gpu "$ROOT/$3.steps" "$out" || code=$?
 	show_err "$OUT/gpu-$what.err" "gpu $what"

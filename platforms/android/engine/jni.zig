@@ -74,6 +74,7 @@ const POINTER = 6;
 const AUDIO_OPEN = 7;
 const RUMBLE = 8;
 const FOCUS = 9;
+const SOCKET = 10;
 
 fn dup(p: ?[*]const u8, n: usize) []u8 {
     if (n == 0) return &.{};
@@ -388,6 +389,14 @@ fn jHttpDone(env: [*c]c.JNIEnv, _: c.jclass, id: c.jint, status: c.jint, head: c
     leave(env);
 }
 
+fn jSocket(env: [*c]c.JNIEnv, _: c.jclass, id: c.jint, what: c.jint, num: c.jlong, bytes: c.jbyteArray) callconv(.c) void {
+    const b = bytesIn(env, bytes);
+    defer release(b);
+    enter();
+    c.boink_engine_socket(@bitCast(id), @bitCast(what), @bitCast(num), b.ptr, b.len);
+    leave(env);
+}
+
 fn jSaveDone(env: [*c]c.JNIEnv, _: c.jclass, id: c.jint, status: c.jint, where: c.jbyteArray) callconv(.c) void {
     if (status < 0 or status > 0xffff) {
         _ = env.*.*.ThrowNew.?(env, env.*.*.FindClass.?(env, "java/lang/IllegalArgumentException"), "boink: a save status is 0 to 65535");
@@ -659,9 +668,28 @@ fn focusAction(action: u32) callconv(.c) void {
     push(FOCUS, action, &.{}, &.{});
 }
 
+/// The id has `what` (BOINK_SOCKET_*) in its high half, `a` is `num` in 8 bytes and `b` the bytes.
+fn socketAsk(id: u32, what: u32, num: u64, bytes: [*c]const u8, len: usize) callconv(.c) void {
+    push(SOCKET, @as(u64, what) << 32 | id, dup(@ptrCast(&num), 8), dup(bytes, len));
+}
+
+/// `pf.WebSocket`. An app that opens one is linked with `boink_use_sockets` as a second name of this function
+/// (platforms/android/apk.sh). In each other app nothing names it, and the linker drops it with the connections of the engine.
+export fn boink_jni_sockets(env: [*c]c.JNIEnv, class: c.jclass) callconv(.c) void {
+    if (env.*.*.RegisterNatives.?(env, class, &socket_methods, socket_methods.len) != 0) return;
+    c.boink_engine_sockets(&socketAsk);
+}
+
+fn socketGlue() ?*const fn (env: [*c]c.JNIEnv, class: c.jclass) callconv(.c) void {
+    const Start = ?*const fn (env: [*c]c.JNIEnv, class: c.jclass) callconv(.c) void;
+    var weak = @extern(Start, .{ .name = "boink_use_sockets", .linkage = .weak, .visibility = .hidden });
+    // Volatile, because the optimizer takes an extern for a function that is there.
+    return @as(*volatile Start, &weak).*;
+}
+
 /// Before `start`: the files of `assets` (an AssetManager), the folder of the saves, the text engine.
 /// The engine finds `boink_media_api` and `boink_gpu_api` by its weak references.
-fn jHost(env: [*c]c.JNIEnv, _: c.jclass, assets: c.jobject, saves: c.jbyteArray) callconv(.c) void {
+fn jHost(env: [*c]c.JNIEnv, class: c.jclass, assets: c.jobject, saves: c.jbyteArray, sockets: c.jboolean) callconv(.c) void {
     const s = bytesIn(env, saves);
     defer release(s);
     var parts = std.mem.zeroes(c.boink_host_parts);
@@ -683,6 +711,7 @@ fn jHost(env: [*c]c.JNIEnv, _: c.jclass, assets: c.jobject, saves: c.jbyteArray)
     const text: c.boink_text = .{ .add = &Text.add, .metrics = &Text.metrics, .measure = &Text.measure, .draw = &Text.draw };
     if (pthread_key_create(&detach_key, &detach) == 0 and Text.find(env)) parts.text = &text else env.*.*.ExceptionClear.?(env);
     c.boink_engine_host(&parts);
+    if (sockets != 0) if (socketGlue()) |start| start(env, class);
 }
 
 // ---------------------------------------------------------------- input devices and the app's life (main thread, no Roc runs)
@@ -1025,7 +1054,7 @@ pub const methods = [_]c.JNINativeMethod{
     native("gpuWindow", "(Ljava/lang/Object;)J", &jGpuWindow),
     native("gpuSurface", "([BJIII)V", &jGpuSurface),
     native("gpuRelease", "(J)V", &jGpuRelease),
-    native("host", "(Ljava/lang/Object;[B)V", &jHost),
+    native("host", "(Ljava/lang/Object;[BZ)V", &jHost),
     native("input", "(IJFFFFJ)V", &jInput),
     native("surfacePlace", "([BFFFF)I", &jSurfacePlace),
     native("pads", "([J[FI)V", &jPads),
@@ -1035,6 +1064,8 @@ pub const methods = [_]c.JNINativeMethod{
     native("frameVsync", "(JJF)V", &jFrameVsync),
     native("frameVisible", "(I)V", &jFrameVisible),
 };
+
+const socket_methods = [_]c.JNINativeMethod{native("socket", "(IIJ[B)V", &jSocket)};
 
 /// The natives of dev mode, registered apart: only the debug host calls them, and a class that
 /// does not declare them (or lost them to R8) still loads the others.

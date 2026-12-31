@@ -7,6 +7,8 @@
 //           `;` between: `click TEXT` (the button with that text, through the host, not the screen) and `wait MS`
 //           (from the step before). The answer comes after the last wait.
 //   idle    counts the frame callbacks of the main thread for M ms (2000), after W ms (--ei boink.wait W, 500): "frames"
+//   fingers runs the script S of touches on the window, with `;` between: `down N X Y`, `move N X Y`, `up N` (finger N, in px
+//           of the window) and `wait MS`. The answer "done" comes after the last step
 //   state also gives "screens" (the handles of the live screens of the stack, O1), "shown" (those that the container
 //           composes now, in the order they came) and "back" (boink_engine_nav_back).
 //           A script click is on the screen on top of the stack when there is one.
@@ -32,6 +34,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import android.view.InputDevice
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import androidx.compose.ui.geometry.Offset
@@ -216,10 +220,41 @@ object Probe {
                 m["nodes"] = progress(root)
                 m["panes"] = panes(root)
             }
+            "fingers" -> return fingers(ctx as Activity, (intent.getStringExtra("boink.script") ?: "").split(";")) { answer(ctx, seq, what, m + ("done" to it)) }
             "idle" -> return idle(intent.getIntExtra("boink.wait", 500).toLong(), intent.getIntExtra("boink.ms", 2000).toLong()) { answer(ctx, seq, what, m + it) }
             else -> m["error"] = "no probe $what"
         }
         answer(ctx, seq, what, m)
+    }
+
+    private fun fingers(a: Activity, steps: List<String>, done: (Boolean) -> Unit) {
+        val down = LinkedHashMap<Int, MotionEvent.PointerCoords>()
+        var start = 0L
+        var taken = true
+        fun send(id: Int, action: Int) {
+            val now = SystemClock.uptimeMillis()
+            if (down.size == 1 && action == MotionEvent.ACTION_POINTER_DOWN) start = now
+            val ids = down.keys.map { MotionEvent.PointerProperties().apply { this.id = it; toolType = MotionEvent.TOOL_TYPE_FINGER } }
+            val all = if (action == MotionEvent.ACTION_MOVE) action
+                else if (down.size == 1) action - MotionEvent.ACTION_POINTER_DOWN
+                else action or (down.keys.indexOf(id) shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
+            val e = MotionEvent.obtain(start, now, all, down.size, ids.toTypedArray(), down.values.toTypedArray(), 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+            taken = a.dispatchTouchEvent(e) && taken
+            e.recycle()
+        }
+        fun run(i: Int) {
+            val w = steps.getOrNull(i)?.trim()?.split(" ") ?: return done(taken)
+            if (w[0] == "wait") {
+                main.postDelayed({ run(i + 1) }, w[1].toLong())
+                return
+            }
+            val id = w[1].toInt()
+            if (w[0] != "up") down[id] = MotionEvent.PointerCoords().apply { x = w[2].toFloat(); y = w[3].toFloat(); pressure = 1f; size = 1f }
+            send(id, when (w[0]) { "down" -> MotionEvent.ACTION_POINTER_DOWN; "move" -> MotionEvent.ACTION_MOVE; else -> MotionEvent.ACTION_POINTER_UP })
+            if (w[0] == "up") down.remove(id)
+            run(i + 1)
+        }
+        run(0)
     }
 
     private fun answer(ctx: Context, seq: Int, what: String, m: Map<String, Any?>) {

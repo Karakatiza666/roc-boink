@@ -432,19 +432,24 @@ if [ $only_mutants = 0 ] && ! scripts/react.sh check --runner "$host" --out "$wo
 fi
 # An app without assets, sounds, text and saves does not load libboink_media, also when the
 # library is there; the asset app is the control. The loader's log (LD_DEBUG) names each file
-# that it loads.
+# that it loads. In parts, the specs of the two apps are in different ones, so the first part of the
+# mutants builds both and has this check.
 loads_media() { # SPEC: a run of the spec's app loads the library
-	local lines=$work/lines/$(key "$1").txt exe
-	exe=$work/bin/$(sed -n 's/^app "\([^"]*\)" .*/\1/p' "$lines" | head -1 | tr / _ | sed 's/\.roc$//').dev
+	local lines=$work/lines/$(key "$1").txt app exe
+	app=$(sed -n 's/^app "\([^"]*\)" .*/\1/p' "$lines" | head -1)
+	exe=$work/bin/$(tr / _ <<<"${app%.roc}").dev
+	[ -x "$exe" ] || build_app "$root" "$app" "$exe" dev || return 2
 	# The DVUI spec host checks with no flag.
 	LD_DEBUG=files timeout $limit "$exe" --boink-spec "$lines" $([ "$host" = dvui ] || echo --boink-check) 2>&1 | grep -a 'file=[^ ]*libboink_media' >/dev/null
 }
 with=tests/spec/specs/asset_files.scm
 without=tests/spec/specs/controls.scm
 [ "$host" != dvui ] || without=tests/dvui/specs/tasks.scm
-if [ "$host" != dvui-walk ] && [ "$(uname -s)" = Linux ] && [[ " ${specs[*]} " == *" $without "* && " ${specs[*]} " == *" $with "* ]]; then
-	if ! loads_media "$with"; then echo "spec-$host: the asset app did not load libboink_media: the check is broken" >&2; bad=1
-	elif loads_media "$without"; then echo "spec-$host: an app without assets loads libboink_media" >&2; bad=1
+if [ "$host" != dvui-walk ] && [ "$(uname -s)" = Linux ] && { [ $only_mutants = 0 ] || in_part 1; } && [[ " ${specs[*]} " == *" $without "* && " ${specs[*]} " == *" $with "* ]]; then
+	loads_media "$with"; with=$?
+	loads_media "$without"; without=$?
+	if [ $with != 0 ]; then echo "spec-$host: the asset app did not load libboink_media: the check is broken" >&2; bad=1
+	elif [ $without != 1 ]; then echo "spec-$host: an app without assets loads libboink_media" >&2; bad=1
 	else echo "spec-$host: an app without assets does not load libboink_media"; fi
 fi
 # An app without the field `editor` in `main` has none of the code of editor.zig, when the link
@@ -665,6 +670,7 @@ if [ $mutant = 1 ]; then
 	if [ "$host" = dvui ]; then
 		kill_host_mutant tests/spec/specs/frame_write.scm dvui-frame-no-refresh "no labeled refresh after a turn" '^fail [0-9]* advance ' "at the first turn" || exit 1
 		kill_host_mutant tests/spec/specs/frame_tell.scm dvui-tell-dropped "a text of the page that the frame loop does not get" '^fail [0-9]* expect-text' "at the first text" || exit 1
+		kill_host_mutant tests/spec/specs/frame_wake.scm dvui-wake-late "a \`Wake\` that waits for the next refresh" '^fail [0-9]* expect-text css "#heard"' "at the text of the task" || exit 1
 	fi
 	# The state lists and the counters of a turn and of a service step (perf-010 T4 to T6): a step
 	# that keeps a second holder of its list copies the list at each turn or message.
@@ -844,6 +850,7 @@ if [ $mutant = 1 ]; then
 		kill_host_mutant tests/spec/specs/frame_write.scm game-no-refresh "no labeled refresh after a turn" '^fail [0-9]* advance ' "at the first turn" || exit 1
 		kill_host_mutant tests/blitz/specs/frame_size.scm game-size-ignored "a new size leaves the frame loop idle" '^fail [0-9]* expect-text' "at the new size" || exit 1
 		kill_host_mutant tests/spec/specs/frame_tell.scm tell-dropped "a text of the page that the frame loop does not get" '^fail [0-9]* expect-text' "at the first text" || exit 1
+		kill_host_mutant tests/spec/specs/frame_wake.scm game-wake-late "a \`Wake\` that waits for the next refresh" '^fail [0-9]* expect-text css "#heard"' "at the text of the task" || exit 1
 		# The services (jobs/services.rs, game.rs): the Blitz twins of the DVUI mutants above.
 		f=tests/spec/specs/service_frame.scm
 		kill_host_mutant $f service-no-post "the posts of a frame not sent" '^fail [0-9]* expect-text' "at the first answer" || exit 1

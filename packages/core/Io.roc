@@ -100,17 +100,17 @@ Io(s) :: {
 		# once, so a loop whose write keeps its own condition true runs one
 		# turn per frame instead of freezing the UI.
 		io.yield!()?
-		var $got = io.read!(f)
-		while $got.is_err() {
-			if (io.call!)(13, 0, "", []).status == 2 {
-				return Err(Canceled)
+		# One call of `f` in the code: the compiler makes a copy of `f` for each.
+		var $goes_on = True
+		while $goes_on {
+			match io.read!(f) {
+				Ok(a) => return Ok(a)
+				Err(_) => {
+					$goes_on = (io.call!)(13, 0, "", []).status != 2
+				}
 			}
-			$got = io.read!(f)
 		}
-		match $got {
-			Ok(a) => Ok(a)
-			Err(_) => Err(Canceled)
-		}
+		Err(Canceled)
 	}
 
 	## The `Io` of a part: writes and reads go through `lens`. Inside an

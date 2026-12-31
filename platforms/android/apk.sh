@@ -32,10 +32,17 @@
 # of Audio adds libboink_audio.a (or AUDIO_A) with boink-audio.md in the same way, and an Opus sound in the ASSETS of such
 # an app adds libboink_opus.a (or OPUS_A).
 #
+# WebSocket (`pf.WebSocket`): `release` and `bundle` compile host/sockets/on when a library in JNI_DIR has the mark of
+# `opens_socket`, and host/sockets/off when not. A debug APK always has it. `link` keeps the connections of the engine
+# (boink_engine_sockets) only in such a library.
+#
 #   ASSETS            the folder of the files of core Asset, which go to assets/app/ (after `boink build` of an
 #                     app with plugins it is .boink/NAME/assets for the app file NAME.roc)
 #   ORIENTATION       landscape, portrait or another value of android:screenOrientation, for `apk`, `release`,
 #                     `bundle` and `assemble`      (default unspecified)
+#   FRAME_TIMES       1: a report of the times of a frame in the log, for `link`, `apk`, `release` and `bundle`: a line with
+#                     the tag BoinkTimes every 2 seconds (hostlib/gpu/times.zig, libboink_times.a beside ENGINE_A or
+#                     TIMES_A). Another app has nothing of it
 #   FULLSCREEN        1: the app hides the bars of the system, and a gpu-surface goes under the camera
 #
 # The app's icon and the image of its launch screen (`apk`, `release`, `bundle` and `assemble`), each a PNG file:
@@ -98,11 +105,19 @@ link() { # ABI ENGINE_A JNI_A APP_A OUT_DIR [GPU_A]
 			fi
 		fi
 	fi
+	times=""
+	if [ "${FRAME_TIMES:-0}" = 1 ]; then
+		times=${TIMES_A:-$(dirname "$2")/libboink_times.a}
+		[ -f "$times" ] || die "FRAME_TIMES=1: no $times (set TIMES_A)"
+		times="-Wl,-u,boink_times_api $times"
+	fi
+	socket=""
+	if opens_socket "$4"; then socket=-Wl,--defsym=boink_use_sockets=boink_jni_sockets; fi
 	# shellcheck disable=SC2086
 	"$BIN/$(triple "$1")$API-clang" -shared -o "$5/libboink_app.so" -Wl,-soname,libboink_app.so \
 		-Wl,-z,defs -Wl,-z,text -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384 \
 		-Wl,--gc-sections -Wl,--version-script="$HERE/engine/libboink_app.map" -Wl,-u,JNI_OnLoad \
-		-Wl,--start-group "$3" "$2" "$4" $gpu $media -Wl,--end-group -llog -lm -ldl
+		-Wl,--start-group "$3" "$2" "$4" $gpu $media $times $socket -Wl,--end-group -llog -lm -ldl
 	"$BIN/llvm-strip" --strip-all -o "$5/stripped/libboink_app.so" "$5/libboink_app.so"
 }
 
@@ -111,6 +126,9 @@ media_marks='boink:core.Asset.open!.media
 boink:core.TextRaster.media
 boink:core.Audio.open!.media
 boink:core.Saves.libmedia'
+
+# The text that `WebSocket.connect!` sends with its question for the network (platforms/android/WebSocket.roc).
+opens_socket() { grep -aqrF 'boink:pf.WebSocket.connect!' "$1"; }
 
 uses_media() { grep -aqF "$media_marks" "$1"; }
 opens_assets() { grep -aqF 'boink:core.Asset.open!.media' "$1"; }
@@ -123,7 +141,7 @@ has_opus() {
 	[ -n "$(find -L "$ASSETS" -type f -exec env LC_ALL=C grep -laF "$(printf '\216BkOpus\001')" {} +)" ]
 }
 
-# The notices every APK carries as assets/licenses/ (bionic crt BSD-2-Clause, Apache-2.0 of AndroidX); repo or bundle layout.
+# The notices every APK carries as assets/licenses/ (boink.md: the code of the platform, bionic crt BSD-2-Clause, Apache-2.0 of AndroidX); repo or bundle layout.
 # With a libwgpu_native.so in JNI_DIR, also wgpu-native.md (the file next to JNI_DIR).
 notices() { # BUILD_DIR JNI_DIR: prints the asset root
 	d=$1/license-assets/licenses
@@ -132,6 +150,8 @@ notices() { # BUILD_DIR JNI_DIR: prints the asset root
 	for r in "$HERE/../.." "$HERE/.."; do [ -f "$r/licenses/android-ndk/bionic-crt-BSD-2-Clause.txt" ] && break; done || true
 	cp "$r/licenses/android-ndk/bionic-crt-BSD-2-Clause.txt" "$d/" || { echo "apk.sh: no licenses/android-ndk/bionic-crt-BSD-2-Clause.txt" >&2; exit 2; }
 	for a in "$HERE/LICENSE-APACHE" "$HERE/../LICENSE-APACHE"; do [ -f "$a" ] && break; done || true
+	for n in "$HERE/NOTICES.md" "$HERE/../NOTICES.md"; do [ -f "$n" ] && break; done || true
+	cp "$n" "$d/boink.md" || { echo "apk.sh: no NOTICES.md of the platform" >&2; exit 2; }
 	cp "$a" "$d/apache-2.0-androidx.txt" || { echo "apk.sh: no LICENSE-APACHE" >&2; exit 2; }
 	if ls "$2"/*/libwgpu_native.so > /dev/null 2>&1; then
 		cp "$2/../wgpu-native.md" "$d/wgpu-native.md" || { echo "apk.sh: libwgpu_native.so in $2 and no wgpu-native.md next to it" >&2; exit 2; }
@@ -217,6 +237,8 @@ gpu_lib() { # ABI APP_A JNI_DIR
 	if opens_assets "$2"; then
 		for m in "$HERE/media/PACKS-LICENSES.md" "$HERE/../../hostlib/media/PACKS-LICENSES.md"; do [ -f "$m" ] && break; done || true
 		cp "$m" "$3/../boink-packs.md" || die "$2 calls Asset.open!: no licenses of libboink_packs"
+		# `boink dev` sends the files to the device itself.
+		[ -n "${ASSETS:-}" ] || [ -n "${BOINK_DEV:-}" ] || echo "apk.sh: note: $2 opens files of assets/, and the APK has none: set ASSETS (after boink build of an app with plugins it is .boink/NAME/assets)" >&2
 	fi
 	if opens_audio "$2"; then
 		for m in "$HERE/media/AUDIO-LICENSES.md" "$HERE/../../hostlib/media/AUDIO-LICENSES.md"; do [ -f "$m" ] && break; done || true
@@ -268,6 +290,9 @@ assemble() { # JNI_DIR ABIS BUILD_DIR [release|bundle] [identity]
 	fi
 	case ${4:-} in release) task=:app:assembleRelease id=identity ;; bundle) task=:app:bundleRelease id=identity ;; esac
 	if [ -n "${4:-}" ] && [ "${BOINK_RELEASE_DEBUG_SIGN:-0}" = 1 ]; then sign=-PreleaseDebugSign=1; fi
+	sockets=""
+	# `boink dev` puts later builds of the app into the same host, so a debug host always has it.
+	if [ -z "${4:-}" ] || opens_socket "$1"; then sockets=-Psockets=1; fi
 	case ${ORIENTATION:-} in *[!A-Za-z]*) die "ORIENTATION=$ORIENTATION: a value of android:screenOrientation" ;; esac
 	screen="${ORIENTATION:+-Porientation=$ORIENTATION} ${FULLSCREEN:+-PfullScreen=$FULLSCREEN}"
 	if [ -n "$id" ]; then
@@ -276,7 +301,7 @@ assemble() { # JNI_DIR ABIS BUILD_DIR [release|bundle] [identity]
 	fi
 	# shellcheck disable=SC2086
 	"$GRADLE" --no-daemon -q -p "$HERE" --project-cache-dir "$3/gradle" \
-		-PjniLibs="$1" -PlicenseAssets="$lic" -Pabis="$2" -PbuildDir="$3" -Pkotlin.project.persistent.dir="$3/kotlin" $sign $links $res $screen $id $task
+		-PjniLibs="$1" -PlicenseAssets="$lic" -Pabis="$2" -PbuildDir="$3" -Pkotlin.project.persistent.dir="$3/kotlin" $sign $links $res $screen $sockets $id $task
 }
 
 case ${1:-} in

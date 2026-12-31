@@ -1141,6 +1141,7 @@ jobs:
             .tmp/macos/gpu*.out
             .tmp/macos/gpu*.err
             .tmp/macos/present.png
+            .tmp/macos/over.png
             .tmp/macos/frame*.out
             .tmp/macos/frame*.err
           include-hidden-files: true
@@ -1350,8 +1351,8 @@ jobs:
             build/plugin-smoke/*.log
             build/plugin-smoke/pages.txt
             .tmp/npm-field/*.log
-            .tmp/npm-field/log*
-            .tmp/npm-field/requests
+            .tmp/npm-field/log*.txt
+            .tmp/npm-field/requests.txt
           retention-days: 7
 
   # TL1, the Talon install of boink on macOS (scripts/boink-tool-mac.sh ci): the boink tool hosts, then

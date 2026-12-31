@@ -1,16 +1,18 @@
 #!/bin/sh
 # dvui-gpu-window: the DVUI GPU host (window-gpu) with no display of the machine.
-# Usage: run.sh LIBWGPU COUNTER WINDOWS CANVAS PLAIN_CANVAS LOOP ODD_IMAGES. The Vulkan ICD: VK_ICD_FILENAMES.
+# Usage: run.sh LIBWGPU COUNTER WINDOWS CANVAS PLAIN_CANVAS LOOP ODD_IMAGES HUD. The Vulkan ICD: VK_ICD_FILENAMES.
 #
 # | Run | Video | Checks |
 # | --- | --- | --- |
 # | counter, windows | offscreen | screenshots of P's target against the goldens, the window shows with its first frame |
 # | counter, frame loop | offscreen | `Dvui.latency` reaches `Present.Options.latency` (1 with no prop, 2 for `Smooth`) |
 # | canvas | offscreen, P 40 ms per record | a GPU canvas in DVUI's pass (goldens), no read-back, `frame!` answers after its present, no wait for a record slot, the canvas goes and comes back |
+# | controls over a canvas | offscreen | the picture shows through a panel (golden), a press beside the controls is one of the game |
 # | frame loop, P 40 ms per record | P's record slots pace the turns, arrival turns come, a hidden window stops the loop (golden) |
 # | frame loop | with no vsync the turns run above 60 a second |
 # | frame loop, one record held back | P reports `throttled`: the loop stops, retries and goes on |
 # | frame loop | x11: the turns advance on a real swapchain |
+# | canvas; frame loop, twice | offscreen | the pipelines are in a file of the app (hostlib/gpu/pipe_file.zig), also after a run that read one |
 # | canvas on the plain `window` host | offscreen | GPU kinds answer status 3 with the cause |
 # | odd pictures | offscreen | a picture over the limit of the device, or with an odd header, leaves the rest of the window (tests/dvui/window/odd-images.sh) |
 # | 5 failed starts | offscreen, dummy | the exact stderr line, exit code 1, no window |
@@ -18,7 +20,7 @@
 #
 # UPDATE=1 writes the goldens from this run.
 abs() { case $1 in /*) echo "$1" ;; *) echo "$PWD/$1" ;; esac; }
-WGPU=$(abs "$1") COUNTER=$(abs "$2") WINDOWS=$(abs "$3") CANVAS=$(abs "$4") PLAIN=$(abs "$5") LOOP=$(abs "$6") ODD=$(abs "$7")
+WGPU=$(abs "$1") COUNTER=$(abs "$2") WINDOWS=$(abs "$3") CANVAS=$(abs "$4") PLAIN=$(abs "$5") LOOP=$(abs "$6") ODD=$(abs "$7") HUD=$(abs "$8")
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../../.." && pwd)
 DIR=$ROOT/.tmp/dvui-gpu
@@ -30,7 +32,7 @@ bad() {
 	echo "[gpu] FAILED: $*"
 	fails=$((fails + 1))
 }
-export BOINK_LOG=0
+export BOINK_LOG=0 XDG_CACHE_HOME="$DIR/cache"
 
 # One app run with --input: name, exe, input, video, environment...
 app() {
@@ -84,6 +86,13 @@ grep -q '^\[host\] gpu: display readbacks 0, slot waits 0$' "$DIR/canvas.err" ||
 	bad "canvas: a read-back for display, or a frame that waited for a slot"
 	grep '^\[host\] gpu: display' "$DIR/canvas.err"
 }
+kept() { # name, the file name of the program
+	folder=$XDG_CACHE_HOME/$(basename "$2")
+	[ -s "$folder/gpu-pipelines" ] && [ ! -e "$folder/gpu-pipelines.used" ] || bad "$1: no file of the pipelines in $folder"
+}
+kept canvas "$CANVAS"
+app hud "$HUD" "$HERE/hud.txt" offscreen
+shot hud.png
 # The frame loop. `turns NAME A B`: the vsync turns between the A-th and B-th `window turns`.
 # `records NAME A B`: the records handed to P between the same two.
 delta() { # field name a b
@@ -110,7 +119,9 @@ shot loop.png
 latency loop 2
 # With no slow present and no vsync (offscreen): above the 60 a second of a timer or of max_fps.
 grep -v '#shown' "$HERE/loop.txt" | grep -v '#show$' > "$DIR/loop-fast.in"
+kept loop "$LOOP"
 app loop-fast "$LOOP" "$DIR/loop-fast.in" offscreen
+kept loop-fast "$LOOP"
 between "loop: 1 s, no slow present" "$(turns loop-fast 1 2)" 80 1000000
 between "loop: hidden, no slow present" "$(turns loop-fast 3 4)" 0 1
 # P holds the 40th record back: the loop stops, retries after 250 ms and goes on.

@@ -4,6 +4,7 @@ const std = @import("std");
 const pack = @import("pack.zig");
 const picture_write = @import("picture_write.zig");
 const mesh = @import("mesh.zig");
+const rows_of = @import("row.zig");
 const motion = @import("motion.zig");
 const heights = @import("heights.zig");
 const Allocator = std.mem.Allocator;
@@ -147,15 +148,16 @@ pub const Blocks = [3][]const u8;
 
 fn vertex(row: []u8, p: [3]f64, n: [3]f64, uv: [2]f64) void {
     for (p, 0..) |x, i| put(i16, row, 2 * i, snorm(x));
-    put(u16, row, 6, 0);
     const sum = @abs(n[0]) + @abs(n[1]) + @abs(n[2]);
     var o: [2]f64 = .{ n[0] / sum, n[1] / sum };
     if (n[2] < 0) o = .{ std.math.copysign(1 - @abs(o[1]), o[0]), std.math.copysign(1 - @abs(o[0]), o[1]) };
+    var normal: [2]i32 = undefined;
     for (0..2) |i| {
-        put(i16, row, 8 + 2 * i, snorm(o[i]));
-        put(u16, row, 12 + 2 * i, @intFromFloat(@round(std.math.clamp(uv[i], 0, 1) * 65535)));
+        normal[i] = @intFromFloat(@round(std.math.clamp(o[i], -1, 1) * rows_of.one));
+        put(u16, row, 8 + 2 * i, @intFromFloat(@round(std.math.clamp(uv[i], 0, 1) * 65535)));
     }
-    put(u32, row, 16, 0xffff_ffff);
+    put(u32, row, 12, 0x00ff_ffff);
+    rows_of.put(row, .{ .normal = normal, .slot = 0, .more = 0xffff });
 }
 
 fn listed(arena: Allocator, tri: []const u32) ![]u8 {
@@ -219,8 +221,13 @@ pub fn meshes(arena: Allocator, random: std.Random, round: usize) !struct { Bloc
                 var p: [3]f64 = undefined;
                 for (&p) |*x| x.* = @as(f64, @floatFromInt(random.intRangeAtMost(i32, -2, 2))) / 2;
                 vertex(row, p, .{ random.float(f64) - 0.5, random.float(f64) - 0.5, random.float(f64) - 0.5001 }, .{ random.float(f64), random.float(f64) });
-                put(u16, row, 6, random.uintLessThan(u16, 3));
-                if (shape == 3) put(u32, row, 16, random.int(u32));
+                var parts = rows_of.get(row);
+                parts.slot = random.uintLessThan(u16, 3);
+                if (shape == 3) {
+                    put(u32, row, 12, random.int(u32));
+                    parts.more = random.int(u16);
+                }
+                rows_of.put(row, parts);
             }
             for (0..random.uintAtMost(usize, 3 * n)) |_| try list.append(arena, random.uintLessThan(u32, n));
             while (list.items.len % 3 != 0) _ = list.pop();

@@ -1,4 +1,5 @@
-//! Vertices and indices of a pack, as `draw` lays them out: 20 bytes a vertex, 28 with a skin.
+//! Vertices and indices of a pack, as `draw` lays them out: 20 bytes a vertex, 28 with a skin. row.zig reads and
+//! writes the packed parts.
 //!
 //! The triangles come first. The coder walks over the surface: the next triangle shares an edge with
 //! an earlier one, so most of them cost about a bit. Vertices at one place share their position and
@@ -11,6 +12,7 @@
 //! A slice with vertices holds the slice with the indices, because both need the triangles.
 const std = @import("std");
 const nib = @import("nibble.zig");
+const row_parts = @import("row.zig");
 const Bit = nib.Bit;
 const Sym = nib.Sym;
 const Num = nib.Num;
@@ -367,7 +369,8 @@ fn Walk(comptime C: type) type {
 const Point = struct {
     normal: [2]i16 = .{ 0, 0 },
     uv: [2]u16 = .{ 0, 0 },
-    colour: u32 = 0,
+    /// The colour, and the two bytes behind the material.
+    tints: [2]u32 = .{ 0x00ff_ffff, 0xffff },
     slot: u16 = 0,
     joints: [4]u8 = @splat(0),
     weights: [4]u8 = @splat(0),
@@ -405,8 +408,8 @@ const Tables = struct {
     side: [3]Bit,
     slot_same: Bit,
     slot: Num,
-    colour_same: [2]Bit,
-    colour: Num,
+    tint_same: [2][2]Bit,
+    tint: [2]Num,
     skin_same: [2]Bit,
     joint_count: [5]Sym,
     joint: [4]Sym,
@@ -587,7 +590,7 @@ fn positions(c: anytype, t: *Tables, s: *Values) void {
         };
         const real = s.at[p];
         if (any) if (s.likeness(p, guess)) |x| {
-            hit = c.bit(&t.image[if (x.sure) hit else 2][@intFromBool(x.sure)], @intFromBool(@reduce(.Max, @abs(real - x.at)) <= 2));
+            hit = c.bit(&t.image[if (x.sure) hit else 2][@intFromBool(x.sure)], @intFromBool(@reduce(.Max, @abs(real -% x.at)) <= 2));
             if (hit == 1) {
                 kind = 3;
                 guess = x.at;
@@ -878,23 +881,22 @@ fn neighbour(s: *const Values, v: u32) u32 {
 }
 
 fn colours(c: anytype, t: *Tables, s: *Values) void {
-    var same: u32 = 1;
+    var same: [2]u32 = .{ 1, 1 };
     for (0..s.m.vertices) |i| {
         const p = &s.points[i];
-        const q: Point = if (i > 0) s.points[neighbour(s, @intCast(i))] else .{ .colour = 0xffff_ffff };
+        const q: Point = if (i > 0) s.points[neighbour(s, @intCast(i))] else .{};
         if (c.bit(&t.slot_same, @intFromBool(p.slot == q.slot)) == 1) p.slot = q.slot else {
             p.slot = @truncate(@as(u32, @bitCast(q.slot +% nib.num(c, &t.slot, 0, @as(i32, p.slot) - q.slot))));
         }
-        same = c.bit(&t.colour_same[same], @intFromBool(p.colour == q.colour));
-        if (same == 1) p.colour = q.colour else {
-            var got: u32 = 0;
-            for (0..4) |x| {
+        for (&p.tints, q.tints, &same, &t.tint_same, &t.tint) |*new, old, *was, *bits, *n| {
+            was.* = c.bit(&bits[was.*], @intFromBool(new.* == old));
+            var got = old;
+            if (was.* == 0) for (0..4) |x| {
                 const shift: u5 = @intCast(8 * x);
-                const old: i32 = @intCast(q.colour >> shift & 255);
-                const e = nib.num(c, &t.colour, @intCast(x), @as(i32, @intCast(p.colour >> shift & 255)) - old);
-                got |= (@as(u32, @bitCast(old +% e)) & 255) << shift;
-            }
-            p.colour = got;
+                const e = nib.num(c, n, @intCast(x), @as(i32, @intCast(new.* >> shift & 255)) - @as(i32, @intCast(old >> shift & 255)));
+                got = got & ~(@as(u32, 255) << shift) | ((old >> shift) +% @as(u32, @bitCast(e)) & 255) << shift;
+            };
+            new.* = got;
         }
     }
 }
@@ -1017,7 +1019,7 @@ fn skins(c: anytype, t: *Tables, s: *Values) void {
 //
 // So the triangles, which all three need, are there once.
 
-pub const version = 1;
+pub const version = 2;
 const kind_mesh = 4;
 /// What a slice gives: the first byte of its body.
 const Part = enum(u8) { vertices, skinned, indices };
@@ -1231,12 +1233,13 @@ fn write(s: *const Values, model: *const Model, out: []u8) void {
     for (s.points[0..s.m.vertices], s.m.place[0..s.m.vertices], 0..) |*p, place, i| {
         const row = out[i * stride ..][0..stride];
         inline for (0..3) |x| std.mem.writeInt(i16, row[2 * x ..][0..2], wide16(s.at[place][x], model.grid), .little);
-        std.mem.writeInt(u16, row[6..8], p.slot, .little);
+        var normal: [2]i32 = undefined;
         for (0..2) |x| {
-            std.mem.writeInt(i16, row[8 + 2 * x ..][0..2], @intCast(@divFloor(p.normal[x] * @as(i32, 65534) + one, 2 * one)), .little);
-            std.mem.writeInt(u16, row[12 + 2 * x ..][0..2], @intCast((p.uv[x] * @as(u32, 65535) + wide[x] / 2) / wide[x]), .little);
+            normal[x] = @divFloor(p.normal[x] * @as(i32, 2 * row_parts.one) + one, 2 * one);
+            std.mem.writeInt(u16, row[8 + 2 * x ..][0..2], @intCast((p.uv[x] * @as(u32, 65535) + wide[x] / 2) / wide[x]), .little);
         }
-        std.mem.writeInt(u32, row[16..20], p.colour, .little);
+        std.mem.writeInt(u32, row[12..16], p.tints[0], .little);
+        row_parts.put(row, .{ .normal = normal, .slot = p.slot, .more = @truncate(p.tints[1]) });
         if (model.skinned) {
             row[20..24].* = p.joints;
             row[24..28].* = p.weights;
@@ -1269,12 +1272,13 @@ fn pointOf(row: []const u8, model: *const Model) struct { [3]i16, Point } {
         const size: i32 = @intCast(@min((@abs(v) + (@as(u32, 1) << model.grid >> 1)) >> model.grid, @as(u32, @intCast(most))));
         x.* = @intCast(if (v < 0) -size else size);
     }
-    var p: Point = .{ .slot = get(u16, row, 6), .colour = get(u32, row, 16) };
+    const own = row_parts.get(row);
+    var p: Point = .{ .slot = own.slot, .tints = .{ get(u32, row, 12), own.more } };
     for (0..2) |x| {
-        const v = @as(i32, get(i16, row, 8 + 2 * x)) * one * 2;
-        p.normal[x] = @intCast(@divTrunc(if (v < 0) v - 32767 else v + 32767, 65534));
+        const v = own.normal[x] * one * 2;
+        p.normal[x] = @intCast(@divTrunc(if (v < 0) v - row_parts.one else v + row_parts.one, 2 * row_parts.one));
         const wide = (@as(u32, 1) << (if (x == 0) model.u_bits else model.v_bits)) - 1;
-        p.uv[x] = @intCast((get(u16, row, 12 + 2 * x) * @as(u64, wide) * 2 + 65535) / 131070);
+        p.uv[x] = @intCast((get(u16, row, 8 + 2 * x) * @as(u64, wide) * 2 + 65535) / 131070);
     }
     if (model.skinned) {
         p.joints = row[20..24].*;

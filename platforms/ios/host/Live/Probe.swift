@@ -5,10 +5,12 @@
 // field of the top screen), `back` (the Back of the bar), `close` (the X of a sheet or a cover), `tab K` (a tap on a tab), `link URL`
 // (the system opens the URL: the app's own scheme comes back through onOpenURL), `alert LABEL` (an action of the alert of a dialog),
 // `tree` (nothing is done; one more log line 1.1 s after it, the mirror tree of the views and texts).
-// `mark TEXT` (nothing is done), `until TEXT` (waits until the texts have it, at most 30 s), `hide` (waits until the app was hidden and is
-// active again).
+// `mark TEXT` (nothing is done), `until TEXT` (waits until the texts have it, at most 30 s), `gone TEXT` (until they do not have it,
+// at most 90 s), `gate NAME` (waits for the file NAME in the folder BOINK_IOS_GATES, at most 300 s: the test takes its pictures and then
+// makes it), `hide` (waits until the app was hidden and is active again).
 // In an app with a game or a surface each step has one more line, `ios game`, and there are more steps: `finger N down|move|up|cancel ID [DX DY]` (a
-// finger on the element with this id, DX and DY points from its corner; tests/ios/fingers.m makes the touch), `key HID down|up`,
+// finger on the element with this id, DX and DY points from its corner or a part of its size as `40%`; tests/ios/fingers.m makes the
+// touch), `sound` (what the device played since the last `sound`, from the same library), `key HID down|up`,
 // `rotate landscape|portrait`, `rate N` (frames each second, 0 for all), `audio began|ended|reset` (what the system says about the
 // session) and `focus N` (a move of `Controls.port`).
 import Foundation
@@ -63,9 +65,10 @@ import UIKit
         case "link": if let u = URL(string: arg) { UIApplication.shared.open(u) } else { did = false }
         case "alert": did = Alerts.tap(arg)
         case "tree", "mark": break
-        case "until":
-            did = state(host).contains(arg)
-            if !did, waits < 300 {
+        case "until", "gone", "gate":
+            did = word[0] == "gate" ? FileManager.default.fileExists(atPath: gates + "/" + arg) : state(host).contains(arg) == (word[0] == "until")
+            if !did, waits < ["until": 300, "gone": 900][word[0], default: 3000] {
+                if waits == 0 { logLine("[host] ios nav soon \(k) \(step): waits") }
                 waits += 1
                 return after(0.1) { nav(host, steps, k) }
             }
@@ -74,6 +77,10 @@ import UIKit
             logLine("[host] ios nav soon \(k) hide: waits")
             hides = true
             return back { nav(host, steps, k + 1) }
+        case "sound":
+            guard let heard = systemSymbol("boink_test_sound").map({ unsafeBitCast($0, to: Heard.self) }) else { did = false; break }
+            let frames = heard(1)
+            logLine("[host] ios sound \(k): frames \(Int(frames)) peak \(heard(0)) empty \(Int(heard(2))) bytes \(Int(heard(3)))")
         case "finger", "key", "rotate", "rate", "audio", "focus": did = game(host, word[0], arg.split(separator: " ").map(String.init))
         default: did = false
         }
@@ -87,7 +94,8 @@ import UIKit
         after(1.5) { nav(host, steps, k + 1) }
     }
 
-    /// How often the step `until` has looked.
+    private static let gates = ProcessInfo.processInfo.environment["BOINK_IOS_GATES"] ?? ""
+    /// How often a step that waits has looked.
     private static var waits = 0
 
     /// The app was not hidden since the step `hide`.
@@ -101,6 +109,7 @@ import UIKit
     }
 
     private typealias Finger = @convention(c) (Int32, Int32, Double, Double) -> Int32
+    private typealias Heard = @convention(c) (Int32) -> Double
     private static let phases = ["down": 0, "move": 1, "up": 2, "cancel": 3]
 
     private static func game(_ host: LiveHost, _ what: String, _ args: [String]) -> Bool {
@@ -110,7 +119,11 @@ import UIKit
             guard args.count >= 3, let id = Int32(first), let phase = phases[args[1]], let box = box(host, args[2]),
                 let send = systemSymbol("boink_test_finger").map({ unsafeBitCast($0, to: Finger.self) })
             else { return false }
-            let dx = args.count > 4 ? Double(args[3]) ?? 0 : Double(box.width / 2), dy = args.count > 4 ? Double(args[4]) ?? 0 : Double(box.height / 2)
+            func part(_ i: Int, _ size: CGFloat) -> Double {
+                guard args.count > 4 else { return Double(size / 2) }
+                return args[i].hasSuffix("%") ? (Double(args[i].dropLast()) ?? 0) / 100 * Double(size) : Double(args[i]) ?? 0
+            }
+            let dx = part(3, box.width), dy = part(4, box.height)
             return send(id, Int32(phase), Double(box.minX) + dx, Double(box.minY) + dy) == 1
         case "key":
             guard let code = Int(first), args.count > 1 else { return false }

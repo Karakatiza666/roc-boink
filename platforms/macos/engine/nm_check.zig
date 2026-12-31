@@ -38,7 +38,7 @@ const LIBSYSTEM = [_][]const u8{
     "clock_gettime",     "_tlv_bootstrap",       "pthread_create",            "pthread_detach", "pthread_mutex_lock", "pthread_mutex_unlock", "pthread_cond_wait", "pthread_cond_timedwait", "pthread_cond_signal",
     "pthread_attr_init", "pthread_attr_destroy", "pthread_attr_setstacksize", "pthread_kill",   "pthread_self",       "sysconf",              "getenv",            "open",                   "pread",
     "close",             "flock",                "mkdir",                     "fopen",          "fwrite",             "fclose",               "memset_pattern16",  "pthread_cond_broadcast", "dlopen",
-    "dlsym",
+    "dlsym",             "lseek",                "rename",
 };
 /// Defined by the library.
 const DEFINED = [_][]const u8{
@@ -53,7 +53,8 @@ const DEFINED = [_][]const u8{
     "roc_dev",                  "boink_engine_dev_on",        "boink_engine_dev_poll",        "boink_engine_dev_save",      "boink_engine_dev_place",
     "boink_engine_dev_error",   "boink_engine_frame_state",   "boink_engine_frame_vsync",     "boink_engine_frame_visible", "boink_engine_host",
     "boink_engine_input",       "boink_engine_pads",          "boink_engine_key_labels",      "boink_engine_app",           "boink_engine_surface_place",
-    "roc_services",
+    "roc_services",             "boink_engine_socket",
+    "boink_engine_sockets",
 };
 
 const Syms = struct {

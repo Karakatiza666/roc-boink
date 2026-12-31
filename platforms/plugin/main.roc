@@ -453,6 +453,9 @@ diag_infos = |diags|
 		},
 	)
 
+# No quick file has the name "".
+data_info = |data| { name: data.name, file: data.file, program: data.program, key: data.key, quick: data.?quick ?? { file: "", text: "", key: "" } }
+
 ## The reply line of a `transform` (or `load`): the output with its map as text, or the
 ## plugin's messages.
 reply : Str, Try(Output, List(Diag)) -> Str
@@ -471,11 +474,11 @@ reply = |file, got|
 				lines,
 				|acc, x| "${acc}a ${x.out_line.to_str()} ${x.out_col.to_str()} ${x.src_line.to_str()} ${x.src_col.to_str()}\n",
 			)
-			Encoding.Json.to_str({ ok: Bool.True, kind, text: out.text, runs, deps: out.deps, diags: diag_infos(out.?diags ?? []), data: out.?data ?? { name: "", file: "", program: "", key: "" } })
+			Encoding.Json.to_str({ ok: Bool.True, kind, text: out.text, runs, deps: out.deps, diags: diag_infos(out.?diags ?? []), data: data_info(out.?data ?? { name: "", file: "", program: "", key: "" }) })
 		}
 		Err(diags) => refused(diags)
 	}
 
-expect reply("P.up", Ok({ kind: Boink, text: "<p>A</p>", runs: [{ out_line: 1, out_col: 4, src_line: 1, src_col: 1, len: 1 }], anchors: [{ out_line: 1, out_col: 1, src_line: 1, src_col: 1 }], deps: ["a.txt"] })) == "{\"data\":{\"file\":\"\",\"key\":\"\",\"name\":\"\",\"program\":\"\"},\"deps\":[\"a.txt\"],\"diags\":[],\"kind\":\"boink\",\"ok\":true,\"runs\":\"# source P.up\\n1 4 1 1 1\\na 1 1 1 1\\n\",\"text\":\"<p>A</p>\"}"
+expect reply("P.up", Ok({ kind: Boink, text: "<p>A</p>", runs: [{ out_line: 1, out_col: 4, src_line: 1, src_col: 1, len: 1 }], anchors: [{ out_line: 1, out_col: 1, src_line: 1, src_col: 1 }], deps: ["a.txt"] })) == "{\"data\":{\"file\":\"\",\"key\":\"\",\"name\":\"\",\"program\":\"\",\"quick\":{\"file\":\"\",\"key\":\"\",\"text\":\"\"}},\"deps\":[\"a.txt\"],\"diags\":[],\"kind\":\"boink\",\"ok\":true,\"runs\":\"# source P.up\\n1 4 1 1 1\\na 1 1 1 1\\n\",\"text\":\"<p>A</p>\"}"
 expect reply("P.up", Err([{ line: 2, col: 3, title: "EMPTY", text: "x" }])) == "{\"diags\":[{\"col\":3,\"file\":\"\",\"line\":2,\"severity\":\"error\",\"text\":\"x\",\"title\":\"EMPTY\"}],\"ok\":false}"
 expect refused([{ line: 1, col: 1, title: "T", text: "x", severity: Warning, file: "a/b.txt" }]) == "{\"diags\":[{\"col\":1,\"file\":\"a/b.txt\",\"line\":1,\"severity\":\"warning\",\"text\":\"x\",\"title\":\"T\"}],\"ok\":false}"

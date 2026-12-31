@@ -24,7 +24,7 @@ import stage.Stage
 import Dots
 
 # The game of Dots.roc on a page, for web.mjs. The page gives the flag "pack" for the game whose
-# pack the server does not have.
+# pack the server does not have, and "held" for a world that `start` captures.
 Model : { kit : Kit(Dots.W, Dots.Act, Dots.Ev, Dots.Cue) }
 
 kit : Lens(Model, Kit(Dots.W, Dots.Act, Dots.Ev, Dots.Cue))
@@ -36,7 +36,14 @@ loop = Kit.loop(Dots.spec, "kit", kit)
 main = App.{ init!, view, game: loop }
 
 init! : Str, Ctx(Model) => Model
-init! = |flags, ctx| { kit: Kit.start!(ctx, if (flags == "pack") packed else Dots.spec, kit) }
+init! = |flags, ctx| { kit: Kit.start!(ctx, if (flags == "pack") packed else if (flags == "held") held(flags) else Dots.spec, kit) }
+
+# `start` gives a world that it captures. The load must not keep it, or the first write copies the world.
+held : Str -> Kit.Spec(Dots.W, Dots.Act, Dots.Ev, Dots.Cue)
+held = |flags| {
+	world = Dots.start(flags.count_utf8_bytes() * 160)
+	{ ..Dots.spec, start: |_| world }
+}
 
 packed : Kit.Spec(Dots.W, Dots.Act, Dots.Ev, Dots.Cue)
 packed = { canvas: "board", picture: Stage.flat, keys: Dots.spec.keys, game: Dots.spec.game, start: Dots.spec.start, show: Dots.spec.show, packs: Kit.packs([{ id: 7, ids: 1 }]) }

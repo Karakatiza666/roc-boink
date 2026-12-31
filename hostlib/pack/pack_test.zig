@@ -13,6 +13,7 @@ test {
     _ = @import("motion_test.zig");
     _ = @import("nibble.zig");
     _ = @import("picture_test.zig");
+    _ = @import("row.zig");
     _ = @import("tool.zig");
 }
 

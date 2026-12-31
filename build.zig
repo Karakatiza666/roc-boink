@@ -52,6 +52,7 @@
 //!   zig build android-linux-test  the Android template apps on the recording sink (tests/android/), parity with tests/macos/
 //!   zig build dev-android         `boink dev` on an Android app with a fake adb (scripts/dev-android.sh)
 //!   zig build dev-ios             `boink dev` on an iOS app with a fake simctl (scripts/dev-ios.sh linux)
+//!   zig build dev-android-assets  `boink dev` on a phone app with files of assets/ (scripts/dev-mobile-assets.sh; also dev-ios-assets)
 //!   zig build mobile-parity  boink_mobile.h, the wire v1 vectors and the op corpus of tests/mobile/parity (P1)
 //!   zig build -Dgpu gpu-zig-test  the GPU kinds of the native hosts (hostlib/gpu): unit tests, a compute round trip and the DVUI present thread on a Vulkan ICD, compiled for the GPU targets
 //!   zig build -Dgpu gpu-present-x11  the DVUI present thread on an X11 window of an Xvfb (a real swapchain)
@@ -452,7 +453,7 @@ pub fn build(b: *std.Build) void {
     // under --specialize=yes, so in one run with the rest of tests/unit it went past the 16G
     // cap of a heavy job when cold. A step of its own, in a slot of its own.
     const test_roc_host = b.step("test-roc-host", "Part of test: roc test of tests/unit/TestHostTests.roc (TestHost's expects)");
-    const roc_test_host = b.addSystemCommand(&.{ roc, "test", roc_lower, "tests/unit/TestHostTests.roc" });
+    const roc_test_host = b.addSystemCommand(&.{ "scripts/roc-ok.sh", roc, "test", roc_lower, "tests/unit/TestHostTests.roc" });
     roc_test_host.has_side_effects = true;
     test_roc_host.dependOn(&roc_test_host.step);
     const test_native = b.step("test-native", "Part of test: spec-native, the scripted task tests, the Zig unit tests of hostlib, the allocator's wasm driver");
@@ -460,7 +461,7 @@ pub fn build(b: *std.Build) void {
     for ([_]*std.Build.Step{ test_roc, test_roc_host, test_native, test_node }) |s| test_step.dependOn(s);
     // The core (layer 2) and html (layer 3) packages: tests/unit/main.roc imports both,
     // so `roc test` runs their expects too.
-    const roc_test_layers = b.addSystemCommand(&.{ roc, "test", roc_lower, "tests/unit/main.roc" });
+    const roc_test_layers = b.addSystemCommand(&.{ "scripts/roc-ok.sh", roc, "test", roc_lower, "tests/unit/main.roc" });
     roc_test_layers.has_side_effects = true;
     test_roc.dependOn(&roc_test_layers.step);
     // The mutants of packages/valid (VA2): each edit must fail `roc test` of tests/unit; it runs roc
@@ -469,11 +470,11 @@ pub fn build(b: *std.Build) void {
     valid_mutants.has_side_effects = true;
     valid_mutants.step.dependOn(&roc_test_layers.step);
     test_roc.dependOn(&valid_mutants.step);
-    const roc_test_boink = b.addSystemCommand(&.{ roc, "test", roc_lower, "platforms/web/main.roc" });
+    const roc_test_boink = b.addSystemCommand(&.{ "scripts/roc-ok.sh", roc, "test", roc_lower, "platforms/web/main.roc" });
     roc_test_boink.has_side_effects = true;
     test_roc.dependOn(&roc_test_boink.step);
     // All core expects (the ones above run only through the modules each imports).
-    const roc_test_core = b.addSystemCommand(&.{ roc, "test", roc_lower, "packages/core/main.roc" });
+    const roc_test_core = b.addSystemCommand(&.{ "scripts/roc-ok.sh", roc, "test", roc_lower, "packages/core/main.roc" });
     roc_test_core.has_side_effects = true;
     test_roc.dependOn(&roc_test_core.step);
     // The mutants of the command list, the frame loop and the GPU limits (core Encoder, Frame,
@@ -497,7 +498,7 @@ pub fn build(b: *std.Build) void {
     const md_spec = b.addSystemCommand(&.{ "sh", "tests/plugin/markdown/spec.sh" });
     md_spec.has_side_effects = true;
     for ([_][]const u8{ "platforms/plugin/main.roc", "examples/plugin/plugins/upper/main.roc", "tests/plugin/bad/main.roc", "tests/plugin/virt/main.roc", "tests/plugin/art/main.roc", "plugins/markdown/main.roc", "tests/plugin/markdown/main.roc", "packages/rocl/main.roc", "tests/rocl/main.roc", "plugins/rocl/main.roc" }) |f| {
-        const t = b.addSystemCommand(&.{ roc, "test", roc_lower, f });
+        const t = b.addSystemCommand(&.{ "scripts/roc-ok.sh", roc, "test", roc_lower, f });
         t.has_side_effects = true;
         if (std.mem.eql(u8, f, "tests/plugin/markdown/main.roc")) t.step.dependOn(&md_spec.step);
         test_roc.dependOn(&t.step);
@@ -505,7 +506,7 @@ pub fn build(b: *std.Build) void {
     // The markdown package (packages/markdown): the rules of Tree and the CommonMark examples
     // through Md.parse (tests/markdown, with the data of spec.sh), the GFM table and autolink examples, and the bounded pathological
     // inputs of tests/markdown/patho.sh (each case with a 10 s limit).
-    const md_pkg_test = b.addSystemCommand(&.{ roc, "test", roc_lower, "tests/markdown/main.roc" });
+    const md_pkg_test = b.addSystemCommand(&.{ "scripts/roc-ok.sh", roc, "test", roc_lower, "tests/markdown/main.roc" });
     md_pkg_test.has_side_effects = true;
     md_pkg_test.step.dependOn(&md_spec.step);
     // The GFM examples (tables, autolinks): gfm.sh downloads the pinned spec once (into .tmp/gfm,
@@ -518,7 +519,7 @@ pub fn build(b: *std.Build) void {
     md_patho.has_side_effects = true;
     test_roc.dependOn(&md_patho.step);
     // The components package (packages/ui, the Blitz platform's milestone M5; web too).
-    const roc_test_ui = b.addSystemCommand(&.{ roc, "test", roc_lower, "packages/ui/main.roc" });
+    const roc_test_ui = b.addSystemCommand(&.{ "scripts/roc-ok.sh", roc, "test", roc_lower, "packages/ui/main.roc" });
     roc_test_ui.has_side_effects = true;
     test_roc.dependOn(&roc_test_ui.step);
     // The Mandelbrot package (packages/mandelbrot, on the released bigfloat and floatexp): its
@@ -526,7 +527,7 @@ pub fn build(b: *std.Build) void {
     // 10000-digit product (tests/numeric) and the render loop and the `where` fixture on CPU
     // fakes (tests/mandelbrot/run.sh).
     const gpu_packages = b.step("gpu-packages-test", "roc test of packages/mandelbrot, its mutants, its render! on a CPU fake, and the time of a 10000-digit BigFloat product at --opt=speed");
-    const mandelbrot_test = b.addSystemCommand(&.{ roc, "test", roc_lower, "packages/mandelbrot/main.roc" });
+    const mandelbrot_test = b.addSystemCommand(&.{ "scripts/roc-ok.sh", roc, "test", roc_lower, "packages/mandelbrot/main.roc" });
     mandelbrot_test.has_side_effects = true;
     test_roc.dependOn(&mandelbrot_test.step);
     gpu_packages.dependOn(&mandelbrot_test.step);
@@ -574,7 +575,7 @@ pub fn build(b: *std.Build) void {
     // The counter spec (examples/counter_l3/specs/counter.scm) runs on the app itself in
     // spec-native below (examples/counter_l3/app.roc has no spec import: it builds from the release URLs).
     // The test page of the spec runners (tests/spec/spec_page.roc): its specs on the native runner.
-    const roc_test_spec_page = b.addSystemCommand(&.{ roc, "test", roc_lower, "tests/spec/spec_page.roc" });
+    const roc_test_spec_page = b.addSystemCommand(&.{ "scripts/roc-ok.sh", roc, "test", roc_lower, "tests/spec/spec_page.roc" });
     roc_test_spec_page.has_side_effects = true;
     test_roc.dependOn(&roc_test_spec_page.step);
     // The specs (examples/*/specs, tests/spec/specs) natively with effects: each app built on
@@ -720,13 +721,19 @@ pub fn build(b: *std.Build) void {
     }
 
     // Browser suite (headless Chromium): tests/e2e/ and examples/*/tests/.
-    b.step("e2e-web", "Run the Boink browser suite").dependOn(&addWebE2e(b, roc, opt, e2e_web_port, web_apps_step, null).step);
+    const e2e_web = addWebE2e(b, roc, opt, e2e_web_port, web_apps_step, null);
+    // tests/boink/site_export and other apps of the suite have plugins and `.export` in their Build.roc.
+    e2e_web.step.dependOn(plugin_host_step);
+    e2e_web.step.dependOn(export_host_step);
+    b.step("e2e-web", "Run the Boink browser suite").dependOn(&e2e_web.step);
     // The same suite in seven parts of about equal time (tests/e2e/parts.txt; the list of
     // scripts/e2e-web-parts.sh), each a CI step under about 300 s on a loaded machine (CI5).
     // By hand, run them one at a time or give each its own -De2e-web-port.
     for ([_][]const u8{ "1", "2", "3", "4", "5", "6", "7" }) |part| {
-        b.step(b.fmt("e2e-web-{s}", .{part}), b.fmt("Run part {s} of the Boink browser suite (tests/e2e/parts.txt)", .{part}))
-            .dependOn(&addWebE2e(b, roc, opt, e2e_web_port, if (prebuilt_apps) null else web_apps_step, part).step);
+        const run = addWebE2e(b, roc, opt, e2e_web_port, if (prebuilt_apps) null else web_apps_step, part);
+        run.step.dependOn(plugin_host_step);
+        run.step.dependOn(export_host_step);
+        b.step(b.fmt("e2e-web-{s}", .{part}), b.fmt("Run part {s} of the Boink browser suite (tests/e2e/parts.txt)", .{part})).dependOn(&run.step);
     }
     {
         // GPU compute on the web (docs/design/gpu-worker-design.md 10.1): examples/gpu_l3 on gpu.js in
@@ -828,6 +835,8 @@ pub fn build(b: *std.Build) void {
         build_run.step.dependOn(host_step);
         // The template apps (tests/parity/specs/todos_flip_tpl.scm, SP4a) build with boink.
         if (boink_step) |s| build_run.step.dependOn(s);
+        // Some of them have plugins in their Build.roc.
+        build_run.step.dependOn(plugin_host_step);
         b.step("spec-web-build", "Build what the web specs and their mutants open (scripts/spec-web.sh --build): the spec apps, hydrate and the web runner").dependOn(&build_run.step);
         const run = b.addSystemCommand(&.{ "scripts/spec-web.sh", roc, opt, e2e_web_port, "--no-mutant" });
         run.has_side_effects = true;
@@ -994,7 +1003,7 @@ fn addMacosEngine(b: *std.Build) void {
     turn.stdio = .inherit;
     test_step.dependOn(&turn.step);
     var last: ?*std.Build.Step = null;
-    for ([_][]const u8{ "platforms/macos/engine/ops.zig", "platforms/macos/engine/controls.zig", "platforms/macos/engine/text.zig", "platforms/macos/engine/nav.zig", "platforms/macos/engine/storage_sync.zig", "platforms/macos/engine/adapter_test.zig", "platforms/macos/engine/anim_eval.zig", "platforms/macos/engine/scene_eval.zig", "platforms/macos/engine/frame.zig" }) |f| {
+    for ([_][]const u8{ "platforms/macos/engine/ops.zig", "platforms/macos/engine/controls.zig", "platforms/macos/engine/sockets.zig", "platforms/macos/engine/text.zig", "platforms/macos/engine/nav.zig", "platforms/macos/engine/storage_sync.zig", "platforms/macos/engine/adapter_test.zig", "platforms/macos/engine/anim_eval.zig", "platforms/macos/engine/scene_eval.zig", "platforms/macos/engine/frame.zig", "platforms/macos/engine/work_hint.zig" }) |f| {
         const mod = b.createModule(.{
             .root_source_file = b.path(f),
             .target = b.graph.host,
@@ -1236,6 +1245,8 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
     dev_ios.stdio = .inherit;
     if (boink_step) |s| dev_ios.step.dependOn(s);
     b.step("dev-ios", "boink dev on an iOS app with a fake simctl: a build, a markup swap, a rebuild with the model kept, a compile error on the app, a failed launch, the quit file (scripts/dev-ios.sh)").dependOn(&dev_ios.step);
+    const ios_assets = addDevAssets(b, "ios", roc, host.getEmittedBin(), boink_path, boink_step);
+    if (ios_assets) |s| b.step("dev-ios-assets", "boink dev on an iOS app with files of a plugin and a fake device: the files at the start, a changed, a refused and a missing one, a new session (scripts/dev-mobile-assets.sh)").dependOn(s);
 
     // The spec runner of the Linux test host (step M3, docs/BOINK_SPECS.md 6.13): every spec of
     // examples/macos/*/specs, on the canonical step lines, compared with its verdict golden.
@@ -1439,6 +1450,9 @@ fn addGpu(b: *std.Build, dvui: DvuiOptions) void {
     const unit_frame = b.addRunArtifact(b.addTest(.{ .name = "gpu-uiframe", .root_module = b.createModule(.{ .root_source_file = b.path("hostlib/gpu/uiframe.zig"), .target = b.graph.host, .optimize = .debug }) }));
     unit_frame.has_side_effects = true;
     step.dependOn(&unit_frame.step);
+    const unit_times = b.addRunArtifact(b.addTest(.{ .name = "gpu-times", .root_module = b.createModule(.{ .root_source_file = b.path("hostlib/gpu/times.zig"), .target = b.graph.host, .optimize = .debug }) }));
+    unit_times.has_side_effects = true;
+    step.dependOn(&unit_times.step);
 
     const lic = b.step("wgpu-licenses", "The license list of wgpu-native v30.0.0-rb.1 (its Cargo.lock, cargo tree) into zig-out/wgpu/THIRD_PARTY_LICENSES.md, then --verify (needs cargo and -Dgpu)");
     // A lazy entry is fetched when the build asks for it, whatever the step: only -Dgpu asks.
@@ -1750,6 +1764,7 @@ fn addAndroidEngine(b: *std.Build, roc: []const u8) void {
             .{ .name = "anim", .module = animModule(b, b.graph.host, .debug) },
         },
     });
+    jni_mod.addCSourceFile(.{ .file = b.path("platforms/android/engine/jni_use.c") });
     const jni_run = b.addRunArtifact(b.addTest(.{ .name = "android-engine-jni", .root_module = jni_mod }));
     jni_run.has_side_effects = true;
     test_step.dependOn(&jni_run.step);
@@ -1832,6 +1847,8 @@ fn addAndroidDevice(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) voi
         .{ .name = "anim", .dir = "tests/android/anim_tpl", .module = "Cases" },
         // The element `progress`: the items progress-*.
         .{ .name = "progress", .dir = "tests/android/progress_tpl", .module = "Bars" },
+        // Controls over a `gpu-surface`: the items overlay-*.
+        .{ .name = "overlay", .dir = "tests/android/overlay_tpl", .module = "Hud" },
         // Share, copy, haptics and the app state: the items phone-*.
         .{ .name = "phone", .dir = "tests/android/phone_tpl", .module = "Phone" },
         // The loops of `play:`: the items play-*.
@@ -1847,6 +1864,8 @@ fn addAndroidDevice(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) voi
         .{ .name = "images", .dir = "tests/android/images", .module = "Images" },
         // GP4: dialogs of a routed app (tests/android/dialog.py).
         .{ .name = "dialog", .dir = "examples/android/dialog", .module = "" },
+        // `pf.WebSocket` (tests/android/websocket.py).
+        .{ .name = "socket", .dir = "tests/android/socket_tpl", .module = "Socket" },
         // `{@render e}`: the item value.
         .{ .name = "value", .dir = "examples/android/value", .module = "Value" },
         .{ .name = "persist", .dir = "examples/android/persist", .module = "Persist" },
@@ -1903,7 +1922,7 @@ fn addAndroidApk(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void {
     run.stdio = .inherit;
     step.dependOn(&run.step);
     // The link kit of the roc-boink-android bundle (scripts/release-android.sh): both archives per ABI.
-    const release = b.step("android-release", "Install the release files of the roc-boink-android bundle: zig-out/android/<abi>/lib/libboink_engine.a, libboink_jni.a, libboink_media.a, libboink_packs.a, libboink_audio.a and libboink_opus.a (arm64-v8a, x86_64; needs the NDK), and zig-out/android/include/boink_engine.h; with -Dgpu also <abi>/lib/libboink_gpu.a and zig-out/android/wgpu/ (libwgpu_native.so and its licenses; needs cargo)");
+    const release = b.step("android-release", "Install the release files of the roc-boink-android bundle: zig-out/android/<abi>/lib/libboink_engine.a, libboink_jni.a, libboink_times.a, libboink_media.a, libboink_packs.a, libboink_audio.a and libboink_opus.a (arm64-v8a, x86_64; needs the NDK), and zig-out/android/include/boink_engine.h; with -Dgpu also <abi>/lib/libboink_gpu.a and zig-out/android/wgpu/ (libwgpu_native.so and its licenses; needs cargo)");
     release.dependOn(&b.addInstallFileWithDir(dir.path(b, "boink_engine.h"), .{ .custom = "android/include" }, "boink_engine.h").step);
     std.Io.Dir.accessAbsolute(b.graph.io, sysroot, .{}) catch {
         run.addArg("none");
@@ -1937,7 +1956,10 @@ fn addAndroidApk(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void {
         run.addFileArg(engine_a);
         run.addFileArg(jni_a);
         run.addFileArg(app_a);
+        const times_a = androidTimesLib(b, target).getEmittedBin();
+        run.addFileArg(times_a);
         const lib_dir: std.Build.InstallDir = .{ .custom = b.fmt("android/{s}/lib", .{x.abi}) };
+        release.dependOn(&b.addInstallFileWithDir(times_a, lib_dir, "libboink_times.a").step);
         release.dependOn(&b.addInstallFileWithDir(engine_a, lib_dir, "libboink_engine.a").step);
         release.dependOn(&b.addInstallFileWithDir(jni_a, lib_dir, "libboink_jni.a").step);
         // Files, sounds, saves and texts, for an app that uses them (apk.sh).
@@ -2041,6 +2063,7 @@ fn addAndroidBatchReplay(b: *std.Build, dir: std.Build.LazyPath) void {
         .link_libc = true,
         .imports = &.{ .{ .name = "jni_c", .module = host_c }, .{ .name = "jar", .module = jarModule(b, b.graph.host, .Debug) }, .{ .name = "anim", .module = animModule(b, b.graph.host, .Debug) } },
     }) });
+    lib.root_module.addCSourceFile(.{ .file = b.path("platforms/android/engine/jni_use.c") });
     const run = b.addSystemCommand(&.{ "scripts/android-host.sh", "test" });
     run.addFileArg(lib.getEmittedBin());
     run.has_side_effects = true;
@@ -2164,6 +2187,8 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
         .{ .name = "lazy", .module = "Notes", .in = "tests" },
         // The element `progress` with each kind of value; the app of the device items progress-*.
         .{ .name = "progress", .module = "Bars", .in = "tests" },
+        // `overlay`, `anchor`, `fill` and `radius`; the app of the device items overlay-*.
+        .{ .name = "overlay", .module = "Hud", .in = "tests" },
         // Share, copy, haptics and the `app-state` media feature; the app of the device items phone-*.
         .{ .name = "phone", .module = "Phone", .in = "tests" },
         // AD5: storage (`<boink:persist>`, a local file seed, a removed key, `io.exclusive!`) and HTTP (a load, replies, a timeout).
@@ -2197,6 +2222,8 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
         .{ .name = "frame_tell", .module = "Game", .in = "tests" },
         // Tasks that follow the frame loop in the replay of a tape.
         .{ .name = "frame_tape", .module = "Game", .in = "tests" },
+        // `pf.WebSocket`: what the engine asks of the host, and what a task gets.
+        .{ .name = "socket", .module = "Socket", .in = "tests" },
     };
     const gpu_test = b.step("android-gpu-test", "The GPU kinds and the frame loop of the Android engine on the recording sink with the Linux x64 wgpu-native on a Vulkan ICD: tests/android/gpu-lib.steps and frame-gpu.steps (needs -Dgpu)");
     if (!gpuFlag(b)) gpu_test.dependOn(&b.addFail("android-gpu-test: give -Dgpu (it fetches wgpu-native, about 16 MB)").step);
@@ -2265,6 +2292,8 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
     dev.stdio = .inherit;
     if (boink_step) |s| dev.step.dependOn(s);
     b.step("dev-android", "boink dev on an Android app with a fake adb: a build, a markup swap, a rebuild with the model kept, a compile error on the app, the quit file (scripts/dev-android.sh)").dependOn(&dev.step);
+    const android_assets = addDevAssets(b, "android", roc, host.getEmittedBin(), boink_path, boink_step);
+    if (android_assets) |s| b.step("dev-android-assets", "boink dev on an Android app with files of a plugin and a fake device: the files at the start, a changed, a refused and a missing one, a new session (scripts/dev-mobile-assets.sh)").dependOn(s);
     addMobileParity(b, roc, dir, host);
 }
 
@@ -2575,6 +2604,7 @@ fn macosSched(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
 fn addAndroidGpu(b: *std.Build, m: *std.Build.Module) void {
     m.addImport("gpu_api", b.createModule(.{ .root_source_file = b.path("hostlib/gpu/api.zig"), .target = m.resolved_target, .optimize = m.optimize }));
     m.addImport("gpu_commands", b.createModule(.{ .root_source_file = b.path("hostlib/gpu/commands.zig") }));
+    m.addImport("times_api", b.createModule(.{ .root_source_file = b.path("hostlib/gpu/times_api.zig") }));
     m.addImport("host_frame", hostFrame(b));
     // The C table of `libboink_media`, reached in the same way, and the sheet of core `TextRaster`.
     m.addImport("media_api", b.createModule(.{ .root_source_file = b.path("hostlib/media/api.zig") }));
@@ -2914,6 +2944,23 @@ fn hostMediaLibs(b: *std.Build, target: std.Build.ResolvedTarget, linkage: std.b
     return .{ mediaLib(b, target, linkage, sysroot), packsLib(b, target, linkage, sysroot), audioLib(b, target, linkage, sysroot), opusLib(b, target, linkage, sysroot) };
 }
 
+/// `boink dev` of a phone app with files of `assets/`. `host`: the Linux sink of the platform. Null until
+/// miniaudio is fetched.
+fn addDevAssets(b: *std.Build, mode: []const u8, roc: []const u8, host: std.Build.LazyPath, boink: []const u8, built: ?*std.Build.Step) ?*std.Build.Step {
+    const media = mediaBesideParts(b, b.resolveTargetQuery(.{ .cpu_arch = .x86_64, .os_tag = .linux, .abi = .gnu })) orelse return null;
+    const run = b.addSystemCommand(&.{ "sh", "-c", "BOINK_MEDIA_LIB=$1; export BOINK_MEDIA_LIB; exec scripts/dev-mobile-assets.sh \"$2\" \"$3\" \"$4\"", "sh" });
+    run.addFileArg(media);
+    run.addArgs(&.{ mode, roc });
+    run.addFileArg(host);
+    run.setEnvironmentVariable("ZIG", b.graph.zig_exe);
+    run.setEnvironmentVariable("BOINK", boink);
+    run.has_side_effects = true;
+    run.stdio = .inherit;
+    if (built) |s| run.step.dependOn(s);
+    run.step.dependOn(&b.top_level_steps.get("plugin-host").?.step);
+    return &run.step;
+}
+
 /// `libboink_media` in a folder with `libboink_packs` and `libboink_audio`, for the tests of a host.
 fn mediaBesideParts(b: *std.Build, target: std.Build.ResolvedTarget) ?std.Build.LazyPath {
     const folder = b.addWriteFiles();
@@ -3022,6 +3069,25 @@ fn gpuLib(b: *std.Build, target: std.Build.ResolvedTarget, linkage: std.builtin.
             // The C heap, the threads and dlopen.
             .link_libc = if (linkage == .dynamic) true else null,
             .imports = &.{ .{ .name = "gpu", .module = gpu }, .{ .name = "api", .module = api } },
+        }),
+    });
+    lib.link_function_sections = true;
+    lib.link_data_sections = true;
+    return lib;
+}
+
+/// `libboink_times`: the report of the times of a frame, for FRAME_TIMES=1 of platforms/android/apk.sh.
+fn androidTimesLib(b: *std.Build, target: std.Build.ResolvedTarget) *std.Build.Step.Compile {
+    const lib = b.addLibrary(.{
+        .linkage = .static,
+        .name = "boink_times",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("hostlib/gpu/times.zig"),
+            .target = target,
+            .optimize = .ReleaseSafe,
+            .pic = true,
+            .stack_check = false,
+            .strip = true,
         }),
     });
     lib.link_function_sections = true;
@@ -3704,6 +3770,7 @@ fn addDvuiGpuWindow(b: *std.Build, roc: []const u8, with_dvui: bool, target: std
         .{ "plain-canvas", "tests/dvui/apps/gpu_canvas.roc", true },
         .{ "loop", "tests/dvui/apps/gpu_loop.roc", false },
         .{ "odd-images", "tests/dvui/apps/odd_images.roc", false },
+        .{ "hud", "tests/dvui/apps/gpu_hud.roc", false },
     }) |a| {
         const host_lib = if (a[2]) plain.lib else g.lib;
         const host_sdl = if (a[2]) plain.sdl else g.sdl;
@@ -3727,7 +3794,7 @@ fn addDvuiGpuWindow(b: *std.Build, roc: []const u8, with_dvui: bool, target: std
         }
         cc.addArgs(&.{ "-lm", "-ldl", "-lpthread" });
     }
-    for ([_][]const u8{ "run.sh", "counter.txt", "windows.txt", "canvas.txt", "loop.txt", "loop.png", "plain.txt", "fail.txt", "pngdiff.py", "counter.png", "counter-2.png", "windows.png", "canvas.png", "canvas-2.png", "canvas-3.png" }) |f| run.addFileInput(b.path(b.fmt("tests/dvui/gpu/{s}", .{f})));
+    for ([_][]const u8{ "run.sh", "counter.txt", "windows.txt", "canvas.txt", "loop.txt", "loop.png", "plain.txt", "fail.txt", "pngdiff.py", "counter.png", "counter-2.png", "windows.png", "canvas.png", "canvas-2.png", "canvas-3.png", "hud.txt", "hud.png" }) |f| run.addFileInput(b.path(b.fmt("tests/dvui/gpu/{s}", .{f})));
     run.addFileInput(b.path("tests/dvui/window/odd-images.sh"));
     run.addFileInput(b.path("tests/gpu/x11.sh"));
     if (b.graph.environ_map.get("VK_ICD_FILENAMES") == null and b.graph.environ_map.get("VK_DRIVER_FILES") == null) {
@@ -3891,13 +3958,18 @@ fn addSpecDvui(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget,
 /// ICD is set). spec-dvui runs the other specs (SPEC_DVUI_GPU in scripts/spec-driver.sh).
 fn addSpecDvuiGpu(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, host_obj: std.Build.LazyPath) void {
     const step = b.step("spec-dvui-gpu", "Run the shared GPU specs and their mutants on the DVUI spec driver with libboink_gpu and wgpu-native on a Vulkan ICD (needs -Dgpu; Linux x64)");
+    const made = b.step("dvui-spec-host", "Install the DVUI spec host (an object file), libboink_gpu.so and libwgpu_native.so into zig-out/dvui-spec-host/ for tests that link an app of their own (needs -Dgpu; Linux x64)");
     if (!gpuFlag(b)) {
-        step.dependOn(&b.addFail("spec-dvui-gpu: give -Dgpu (it fetches wgpu-native, about 16 MB)").step);
+        const fail = &b.addFail("spec-dvui-gpu, dvui-spec-host: give -Dgpu (it fetches wgpu-native, about 16 MB)").step;
+        step.dependOn(fail);
+        made.dependOn(fail);
         return;
     }
     const t = target.result;
     if (t.os.tag != .linux or t.cpu.arch != .x86_64 or b.graph.host.result.os.tag != .linux or b.graph.host.result.cpu.arch != .x86_64) {
-        step.dependOn(&b.addFail("spec-dvui-gpu: a Linux x64 build host and target").step);
+        const fail = &b.addFail("spec-dvui-gpu, dvui-spec-host: a Linux x64 build host and target").step;
+        step.dependOn(fail);
+        made.dependOn(fail);
         return;
     }
     const dep = b.lazyDependency("wgpu_linux_x86_64", .{}) orelse return;
@@ -3908,6 +3980,10 @@ fn addSpecDvuiGpu(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarg
     r.setEnvironmentVariable("SPEC_DVUI_GPU", "1");
     r.addPrefixedFileArg("--gpu-lib=", lib.getEmittedBin());
     r.addPrefixedFileArg("--wgpu-lib=", dep.path("lib/libwgpu_native.so"));
+    const dir: std.Build.InstallDir = .{ .custom = "dvui-spec-host" };
+    made.dependOn(&b.addInstallFileWithDir(host_obj, dir, "host.o").step);
+    made.dependOn(&b.addInstallFileWithDir(lib.getEmittedBin(), dir, "libboink_gpu.so").step);
+    made.dependOn(&b.addInstallFileWithDir(dep.path("lib/libwgpu_native.so"), dir, "libwgpu_native.so").step);
     if (b.graph.environ_map.get("VK_ICD_FILENAMES") == null and b.graph.environ_map.get("VK_DRIVER_FILES") == null) {
         if (swiftshaderIcd(b)) |icd| r.setEnvironmentVariable("VK_ICD_FILENAMES", icd);
     }
@@ -4681,8 +4757,23 @@ fn addDvuiWindow(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.Bu
         run.stdio = .inherit;
         walk_step.dependOn(&run.step);
 
+        // A step settles with no frame after it: a lazy list with inputs in its rows, and
+        // the focus of a field that is out of the view of its scroll.
+        var last_app = l.build;
+        for ([_][]const u8{ "lazy_inputs", "off_view" }) |name| {
+            const a = link.app(b, roc, "offscreen", .{ .name = name, .src = b.fmt("tests/dvui/apps/{s}.roc", .{name}) }, host_lib, sdl, ft_lib, ak_lib, last_app);
+            const step_run = b.addSystemCommand(&.{ "env", "SDL_VIDEO_DRIVER=offscreen", "BOINK_LOG=0", "BOINK_CHECK=1", "timeout", "60" });
+            step_run.addFileArg(a.exe);
+            step_run.addArg("--input");
+            step_run.addFileArg(b.path(b.fmt("tests/dvui/apps/{s}.txt", .{name})));
+            step_run.has_side_effects = true;
+            step_run.stdio = .inherit;
+            walk_step.dependOn(&step_run.step);
+            last_app = a.build;
+        }
+
         // A run with no check renders no whole view after an `every` tick.
-        const ticks = link.app(b, roc, "offscreen", .{ .name = "every_law", .src = "tests/dvui/apps/every_law.roc", .warns = true }, host_lib, sdl, ft_lib, ak_lib, l.build);
+        const ticks = link.app(b, roc, "offscreen", .{ .name = "every_law", .src = "tests/dvui/apps/every_law.roc", .warns = true }, host_lib, sdl, ft_lib, ak_lib, last_app);
         const no_law = b.addSystemCommand(&.{ "sh", "tests/dvui/window/every-law.sh" });
         no_law.addFileArg(ticks.exe);
         no_law.addFileInput(b.path("tests/dvui/window/every-law.sh"));

@@ -110,7 +110,7 @@ Value: what an app author gains (high, med, low). Cost: work for Boink on both h
 |---|---|---|---|---|---|
 | HTTP | URLSession (`/modules/skip-foundation/`) | yes: `core.Http` on Android (GUIDE "HTTP"); iOS with the live host | - | - | |
 | Streams, upload progress | URLSession bytes and upload | partial: `Http.open!` is "not on Android yet" (GUIDE "HTTP") | med | M | |
-| WebSocket | URLSessionWebSocketTask | no on mobile: `pf.WebSocket` is web, Blitz and DVUI (GUIDE "Tasks") | med | M | Same API on the mobile platform |
+| WebSocket | URLSessionWebSocketTask | yes: `pf.WebSocket` on Android and iOS, with the API of the web and DVUI (GUIDE "Tasks") | - | - | |
 | Cookies across starts | yes | partial: in memory per run (GUIDE "HTTP") | low | S | |
 | Network status | SkipDevice, SkipKit | no | low | S | A `media`-like subscription |
 | Background transfer | not documented | no | low | L | |
@@ -205,7 +205,7 @@ Order: GP1 and GP6 at any time; GP2, GP3, GP5 after the live iOS host row; GP4 a
 | Photo and document picker, camera | M; needs the file model of macOS (`file_body`) on mobile first |
 | Date picker, pull to refresh, swipe actions, menus, search bar, grids, sections | M each; good next element rows once GP2 to GP4 set the pattern |
 | App icon from one image | M; needs an image resize step in the release tools |
-| WebSocket and `Http.open!` on mobile | M; the API exists, only the hosts lack it |
+| `Http.open!` on mobile | M; the API exists, only the hosts lack it |
 | Notifications (local, push), location, biometrics, permissions | M to L each; they need a permission flow design |
 | Web view, maps, video, Lottie | L; better served by a host extension design than by core elements (`play:` keyframes cover simple Lottie uses) |
 | In-app purchase, Firebase, analytics SDKs | L; vendor SDKs; HTTP-only services already work with `core.Http` |

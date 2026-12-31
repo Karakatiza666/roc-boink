@@ -63,12 +63,15 @@ Project :: [].{
 	## With `Typed` the kind of the game must have a codec, and only a program that knows its type can
 	## read it. With `Text` each kind is the text of its value, so any program can read the rows as
 	## `List(Level.Row(Str))`.
-	eval_text : { module : Str, name : Str, kinds : [Typed, Text] }, List(Dependency) -> Str
+	eval_text : { module : Str, name : Str, kinds : [Typed, Text, Map(Str), MapText(Str)] }, List(Dependency) -> Str
 	eval_text = |level, list| {
 		rows =
 			match level.kinds {
 				Typed => "${level.module}.${level.name}.rows()"
 				Text => "${level.module}.${level.name}.rows().map(kind_text)"
+				MapText(authored) => "if (${level.module}.${level.name}.side() > 0) map_text(${level.module}.${authored}.rows()) else map_text(${level.module}.${authored}.rows())"
+				# The build of the map finds its faults.
+				Map(authored) => "if (${level.module}.${level.name}.side() > 0) ${level.module}.${authored}.rows() else ${level.module}.${authored}.rows()"
 			}
 		\\app [main!] {
 		\\${lines_of(list)}}
@@ -83,6 +86,11 @@ Project :: [].{
 		\\			Kind(k) => Kind(Str.inspect(k))
 		\\		}
 		\\	{ number: row.number, at: row.at, name: row.name, line: row.line, owner: row.owner, kind, body: row.body, look: row.look }
+		\\}
+		\\
+		\\map_text = |m| {
+		\\	area = |a| { name: a.name, line: a.line, owner: a.owner, form: a.form, kind: Str.inspect(a.kind), round: a.round, soft: a.soft }
+		\\	{ side: m.side, below: Str.inspect(m.below), areas: m.areas.map(area) }
 		\\}
 		\\
 		\\rows = |w, b, f| {

@@ -22,6 +22,10 @@
 #                                  and the add-ons; the server is part of boink). boink picks check/ or dev/
 #                                  with `--replace-dep <URL> <roc cache>/<hash>/check/main.roc`
 #                                  (zig/boink/src/stage.zig). Plain and template apps share it.
+#   roc-boink-devmode              what a package does only in `boink dev`: packages/devmode, which
+#                                  rocco names
+#   roc-boink-live                 a game that goes on after a change in `boink dev`: packages/live.
+#                                  It names rocco, so it is there when rocco is
 #   rocco                          the adapter of the rocconstein game packages: packages/rocco
 #                                  (alias `rocco`; `roc-boink/rocco` in a Talon registry). Its
 #                                  `core` path becomes the core URL of this release, and each
@@ -30,15 +34,11 @@
 # Apps keep short header aliases (`pf`, `core`, `html`, `ui`): Roc aliases cannot contain `-`.
 # The runtime.js of roc-boink-web's root and roc-boink-runtime.js (the file a page hosts, for a
 # check build too) has no comments (`boink strip-js`, SJ1); dev/www/ keeps
-# platforms/web/www/runtime.js as it is, for `boink dev`. The add-ons are the same: router.js
-# (RT4), pointer.js (EV2), stream.js (F10), locks.js (ST10), gpu.js (GPU1), jobs.js (core Worker),
-# game.js (core Frame), send.js (`Gpu.send!`), render.js (core Render), controls.js (core Controls), devices.js (core Facts and the gamepads of
-# Controls), assets.js (core Asset), pictures.js (its pictures and mip levels), packs.js (its packed slices, with packs.decode.wasm and packs.heights.wasm), blocks.js (its packed pictures as GPU blocks), text.js (core TextRaster), audio.js (core Audio, with its
-# audio.*.wasm when they are there), saves.js (core Saves) and tape.js (the recorder of core Tape): www/<name>.js of the bundle and the assets roc-boink-router.js,
-# roc-boink-pointer.js, roc-boink-stream.js, roc-boink-locks.js, roc-boink-gpu.js, roc-boink-jobs.js,
-# roc-boink-game.js, roc-boink-send.js, roc-boink-render.js, roc-boink-controls.js, roc-boink-devices.js,
-# roc-boink-assets.js, roc-boink-pictures.js, roc-boink-packs.js, roc-boink-blocks.js, roc-boink-text.js, roc-boink-audio.js, roc-boink-saves.js and
-# roc-boink-tape.js.
+# platforms/web/www/runtime.js as it is, for `boink dev`. The add-ons of `addon_names` and their
+# other files of `addon_parts` (zig/boink/src/site.zig) are the same: www/<name> of the bundle, and
+# the asset roc-boink-<name>. An add-on makes the URL of its other files from its own, so
+# roc-boink-packs.js finds roc-boink-packs.decode.wasm beside it. `pages.js` and `js.js` are in the
+# bundle only, because only a site of `boink build` uses them.
 #
 # Usage: scripts/release.sh [version] [base_url] [out_dir]   (an empty argument: the default)
 #   version   MAJOR.MINOR.PATCH, default .version of build.zig.zon (scripts/zon-version.sh)
@@ -147,29 +147,6 @@ mkdir -p "$new"
 new_home "$home"
 serve_dir "$new" "$stage"
 
-# rocconstein_fetch HOME: the rocconstein bundles that lie beside ROCCONSTEIN_URLS into the Roc
-# cache of HOME, in the order of that file (dependencies first). They are served from a folder of
-# `new` that is removed again: they are no part of this release. Without them, Roc downloads.
-rocconstein_fetch() {
-  local dir name url file n=0 rows=0
-  dir=$(dirname "$rocconstein")
-  while read -r name url; do
-    [ -n "$name" ] || continue
-    rows=$((rows + 1))
-    [ ! -f "$dir/${url##*/}" ] || n=$((n + 1))
-  done <"$rocconstein"
-  [ "$n" -ne 0 ] || return 0
-  [ "$n" -eq "$rows" ] || die "$dir holds $n of the $rows bundles of $rocconstein: all or none"
-  mkdir -p "$new/rocconstein"
-  while read -r name url; do
-    [ -n "$name" ] || continue
-    file=${url##*/}
-    cp "$dir/$file" "$new/rocconstein/"
-    fetch "$1" "$stage" "rocconstein/$file" package || die "cannot fetch the rocconstein bundle $file"
-  done <"$rocconstein"
-  rm -rf "$new/rocconstein"
-}
-
 # Layer 2: packages/core.
 mkdir "$stage/roc-boink-core"
 cp packages/core/*.roc "$stage/roc-boink-core/"
@@ -221,6 +198,17 @@ notices "$stage/roc-boink-appkit"
 replace "$stage/roc-boink-appkit/main.roc" 'core: "../core/main.roc"' "core: \"$core_url\""
 appkit_file=$(bundle roc-boink-appkit)
 
+# What a package does only in `boink dev`: packages/devmode. The package of `boink dev` is on/
+# (zig/boink/src/stage.zig `devMode`).
+mkdir "$stage/roc-boink-devmode"
+cp -r packages/devmode/{main.roc,DevMode.roc,on} "$stage/roc-boink-devmode/"
+notices "$stage/roc-boink-devmode" --only
+replace "$stage/roc-boink-devmode/main.roc" 'core: "../core/main.roc"' "core: \"$core_url\""
+replace "$stage/roc-boink-devmode/on/main.roc" 'core: "../../core/main.roc"' "core: \"$core_url\""
+devmode_file=$(bundle roc-boink-devmode)
+devmode_url="$base/$devmode_file"
+fetch "$home" "$stage" "$devmode_file" package
+
 # The adapter of the rocconstein packages: packages/rocco. rocconstein_deps: its header lines
 # that name rocconstein, for the check app below.
 rocco_url=
@@ -230,24 +218,26 @@ if [ "$rocconstein" != none ]; then
   cp packages/rocco/*.roc "$stage/rocco/"
   notices "$stage/rocco"
   replace "$stage/rocco/main.roc" 'core: "../core/main.roc"' "core: \"$core_url\""
-  python3 -I - "$stage/rocco/main.roc" "$rocconstein" <<'PY' || die "the header of rocco"
-import re, sys
-main, urls = sys.argv[1:]
-known = dict(l.split() for l in open(urls) if l.strip())
-def sub(m):
-    if m.group(1) not in known:
-        sys.exit(f"{urls}: no row of the rocconstein package {m.group(1)}, which packages/rocco names")
-    return f'"{known[m.group(1)]}"'
-text = re.sub(r'"(?:\.\./)+\.tmp/rocconstein/packages/([^/"]+)/main\.roc"', sub, open(main).read())
-open(main, "w").write(text)
-PY
+  replace "$stage/rocco/main.roc" 'devmode: "../devmode/main.roc"' "devmode: \"$devmode_url\""
+  rocconstein_urls "$stage/rocco/main.roc" "$rocconstein"
   # The comments that describe the checkout of the tree are wrong in the bundle.
   sed -i '/^## The rocconstein paths are/,/^## until rocconstein/c\## The rocconstein packages are those of one rocconstein release. Apps import this package as `rocco`.' "$stage/rocco/main.roc"
-  rocconstein_deps=$(grep -E '^[[:space:]]*[a-z_]+: "https://[^"]*",$' "$stage/rocco/main.roc" | grep -vF "\"$core_url\"")
+  rocconstein_deps=$(grep -E '^[[:space:]]*[a-z_]+: "https://[^"]*",$' "$stage/rocco/main.roc" | grep -vF -e "\"$core_url\"" -e "\"$devmode_url\"")
   [ -n "$rocconstein_deps" ] || die "the header of rocco names no rocconstein package"
-  rocconstein_fetch "$home"
+  rocconstein_fetch "$home" "$rocconstein"
   rocco_file=$(bundle rocco)
   rocco_url="$base/$rocco_file"
+
+  # A game that goes on after a change in `boink dev`: packages/live, which names rocco.
+  fetch "$home" "$stage" "$rocco_file" package
+  mkdir "$stage/roc-boink-live"
+  cp packages/live/*.roc "$stage/roc-boink-live/"
+  notices "$stage/roc-boink-live"
+  replace "$stage/roc-boink-live/main.roc" 'devmode: "../devmode/main.roc"' "devmode: \"$devmode_url\""
+  replace "$stage/roc-boink-live/main.roc" 'rocco: "../rocco/main.roc"' "rocco: \"$rocco_url\""
+  rocconstein_urls "$stage/roc-boink-live/main.roc" "$rocconstein"
+  live_file=$(bundle roc-boink-live)
+  live_url="$base/$live_file"
 fi
 
 # Layer 1: platforms/web, one bundle (FL1 F6). Roc enters a URL platform only through main.roc
@@ -296,41 +286,35 @@ while read -r t inputs; do
   chmod -R u+w "$web_dir/export/targets/$t"
   python3 -I scripts/release-normalize.py "$web_dir/export/targets/$t" </dev/null || die "the export host of $t was not normalized"
 done <<<"$export_targets"
+# The files of www/ that the runtime can load: the add-ons, then their other files.
+names=$(browser_list addon_names)
+parts=$(browser_list addon_parts)
+addons=()
+for f in $names; do addons+=("$f.js"); done
+addons+=($parts)
+# browser_file NAME OUT: a file of www/ into OUT, a script without its comments.
+browser_file() {
+  [ -s "platforms/web/www/$1" ] || die "platforms/web/www/$1 is missing: run tools/zig/zig build host"
+  case $1 in
+  *.js) strip_runtime "$2" "platforms/web/www/$1" ;;
+  *) cp "platforms/web/www/$1" "$2" ;;
+  esac
+}
 # runtime.js: without its comments at the root (SJ1); as it is in dev/www/, with the files of
 # `boink dev` (boink serves that runtime.js).
 mkdir "$web_dir/www" "$web_dir/dev/www"
-strip_runtime "$web_dir/www/runtime.js"
-strip_runtime "$web_dir/www/router.js" platforms/web/www/router.js
-strip_runtime "$web_dir/www/pointer.js" platforms/web/www/pointer.js
-strip_runtime "$web_dir/www/stream.js" platforms/web/www/stream.js
-strip_runtime "$web_dir/www/locks.js" platforms/web/www/locks.js
-strip_runtime "$web_dir/www/gpu.js" platforms/web/www/gpu.js
-strip_runtime "$web_dir/www/jobs.js" platforms/web/www/jobs.js
-strip_runtime "$web_dir/www/game.js" platforms/web/www/game.js
-strip_runtime "$web_dir/www/send.js" platforms/web/www/send.js
-strip_runtime "$web_dir/www/render.js" platforms/web/www/render.js
-strip_runtime "$web_dir/www/controls.js" platforms/web/www/controls.js
-strip_runtime "$web_dir/www/devices.js" platforms/web/www/devices.js
-strip_runtime "$web_dir/www/assets.js" platforms/web/www/assets.js
-strip_runtime "$web_dir/www/pictures.js" platforms/web/www/pictures.js
-strip_runtime "$web_dir/www/packs.js" platforms/web/www/packs.js
-strip_runtime "$web_dir/www/blocks.js" platforms/web/www/blocks.js
-strip_runtime "$web_dir/www/text.js" platforms/web/www/text.js
-strip_runtime "$web_dir/www/audio.js" platforms/web/www/audio.js
-strip_runtime "$web_dir/www/audio.decode.js" platforms/web/www/audio.decode.js
-strip_runtime "$web_dir/www/audio.opus.js" platforms/web/www/audio.opus.js
-strip_runtime "$web_dir/www/saves.js" platforms/web/www/saves.js
-strip_runtime "$web_dir/www/tape.js" platforms/web/www/tape.js
-# Only `boink build` uses these two, for an exported site and for components of `.js` files, so they are in the bundle and no assets of their own.
-strip_runtime "$web_dir/www/pages.js" platforms/web/www/pages.js
-strip_runtime "$web_dir/www/js.js" platforms/web/www/js.js
-cp platforms/web/www/{runtime.js,router.js,pointer.js,stream.js,locks.js,gpu.js,jobs.js,game.js,send.js,render.js,controls.js,devices.js,assets.js,pictures.js,packs.js,blocks.js,text.js,audio.js,audio.decode.js,audio.opus.js,saves.js,tape.js,pages.js,js.js,dev-client.js} "$web_dir/dev/www/"
-# The wasm files of audio.js and packs.js (site.zig `addon_parts`).
-for part in platforms/web/www/{audio,packs}.*.wasm; do
-  if [ -f "$part" ]; then cp "$part" "$web_dir/www/" && cp "$part" "$web_dir/dev/www/"; fi
+cp platforms/web/www/dev-client.js "$web_dir/dev/www/"
+for f in runtime.js "${addons[@]}"; do
+  browser_file "$f" "$web_dir/www/$f"
+  cp "platforms/web/www/$f" "$web_dir/dev/www/"
 done
 # A file for the bundle's root joins here: bundle() takes every file of the directory.
 notices "$web_dir"
+# The files of licenses/ in a site (zig/boink/src/site.zig).
+cp platforms/web/NOTICES.md "$web_dir/"
+mkdir -p "$web_dir/media"
+cp hostlib/media/AUDIO-LICENSES.md "$web_dir/media/"
+cp hostlib/opus/LICENSE.md "$web_dir/media/OPUS-LICENSE.md"
 # kernel32.lib (export/targets/x64win) is made from mingw-w64's .def files.
 mkdir -p "$web_dir/licenses/boink"
 cp zig/boink/licenses/mingw-w64-COPYING "$web_dir/licenses/boink/"
@@ -339,26 +323,12 @@ web=$(bundle roc-boink-web)
 export_bundle_check "$new/$web" || die "the bundle $web does not hold the export host of each target"
 
 # The runtime a page hosts, the release's: without comments, also for a check build's page.
-strip_runtime "$new/roc-boink-runtime.js"
-strip_runtime "$new/roc-boink-router.js" platforms/web/www/router.js
-strip_runtime "$new/roc-boink-pointer.js" platforms/web/www/pointer.js
-strip_runtime "$new/roc-boink-stream.js" platforms/web/www/stream.js
-strip_runtime "$new/roc-boink-locks.js" platforms/web/www/locks.js
-strip_runtime "$new/roc-boink-gpu.js" platforms/web/www/gpu.js
-strip_runtime "$new/roc-boink-jobs.js" platforms/web/www/jobs.js
-strip_runtime "$new/roc-boink-game.js" platforms/web/www/game.js
-strip_runtime "$new/roc-boink-send.js" platforms/web/www/send.js
-strip_runtime "$new/roc-boink-render.js" platforms/web/www/render.js
-strip_runtime "$new/roc-boink-controls.js" platforms/web/www/controls.js
-strip_runtime "$new/roc-boink-devices.js" platforms/web/www/devices.js
-strip_runtime "$new/roc-boink-assets.js" platforms/web/www/assets.js
-strip_runtime "$new/roc-boink-pictures.js" platforms/web/www/pictures.js
-strip_runtime "$new/roc-boink-packs.js" platforms/web/www/packs.js
-strip_runtime "$new/roc-boink-blocks.js" platforms/web/www/blocks.js
-strip_runtime "$new/roc-boink-text.js" platforms/web/www/text.js
-strip_runtime "$new/roc-boink-audio.js" platforms/web/www/audio.js
-strip_runtime "$new/roc-boink-saves.js" platforms/web/www/saves.js
-strip_runtime "$new/roc-boink-tape.js" platforms/web/www/tape.js
+browser_files=()
+for f in runtime.js "${addons[@]}"; do
+  case $f in pages.js | js.js) continue ;; esac
+  browser_file "$f" "$new/roc-boink-$f"
+  browser_files+=("roc-boink-$f")
+done
 notices "$new"
 # A release page has no directories: licenses/joy/LICENSE is licenses-joy-LICENSE there.
 list=$(cd "$new" && find licenses -type f)
@@ -373,9 +343,10 @@ roc-boink-valid $valid_url
 roc-boink-markdown $markdown_url
 roc-boink-rocl $rocl_url
 roc-boink-appkit $base/$appkit_file
+roc-boink-devmode $devmode_url
 roc-boink-web $base/$web
 TXT
-[ -z "$rocco_url" ] || sed -i "s|^roc-boink-web |rocco $rocco_url\n&|" "$new/urls.txt"
+[ -z "$rocco_url" ] || sed -i "s|^roc-boink-web |rocco $rocco_url\nroc-boink-live $live_url\n&|" "$new/urls.txt"
 # The compiler and the pin of .roc-version are one: a header pins the Roc that the release was checked with.
 nightly=$("$roc" version) || die "$roc version failed"
 [[ $nightly =~ nightly-[0-9a-z-]+ ]] || die "$roc version names no nightly: $nightly"
@@ -402,19 +373,19 @@ ROC
 header_msgpack "$new/header.roc" || die "header.roc"
 # One core: every header of the release (but core's own) names core by its release URL, and no
 # header has a path dependency, which would be a second core.
-for f in "$stage"/{roc-boink-*,rocco}/main.roc "$web_dir"/{check,dev,export}/main.roc "$new"/header.roc; do
+for f in "$stage"/{roc-boink-*,rocco}/main.roc "$stage/roc-boink-devmode/on/main.roc" "$web_dir"/{check,dev,export}/main.roc "$new"/header.roc; do
   [ -f "$f" ] || [ "$f" != "$stage/rocco/main.roc" ] || continue # ROCCONSTEIN_URLS=none
   ! grep -nE '^[^#]*: (platform )?"\.{1,2}/' "$f" >&2 || die "$f has a path dependency"
-  [ "$f" = "$stage/roc-boink-core/main.roc" ] || [ "$f" = "$stage/roc-boink-valid/main.roc" ] || [ "$f" = "$stage/roc-boink-markdown/main.roc" ] || [ "$f" = "$stage/roc-boink-rocl/main.roc" ] || grep -qF "core: \"$core_url\"" "$f" || die "$f does not name $core_url"
+  [ "$f" = "$stage/roc-boink-core/main.roc" ] || [ "$f" = "$stage/roc-boink-valid/main.roc" ] || [ "$f" = "$stage/roc-boink-markdown/main.roc" ] || [ "$f" = "$stage/roc-boink-rocl/main.roc" ] || [ "$f" = "$stage/roc-boink-live/main.roc" ] || grep -qF "core: \"$core_url\"" "$f" || die "$f does not name $core_url"
 done
 
 commit=$(git rev-parse HEAD 2>/dev/null) || commit=unknown
 if [ "$commit" != unknown ]; then
   commit+=$(release_guard) || die "the tree is dirty"
 fi
-python3 -I - "$new" "$version" "$commit" "${GITHUB_RUN_ID:-}" "$nightly" "$base" "$stage" "$rocl_file" <<'PY'
+python3 -I - "$new" "$version" "$commit" "${GITHUB_RUN_ID:-}" "$nightly" "$base" "$stage" "$rocl_file" "${browser_files[@]}" <<'PY'
 import hashlib, json, os, re, sys
-new, version, commit, run, roc, base, stage, rocl = sys.argv[1:]
+new, version, commit, run, roc, base, stage, rocl, *browser = sys.argv[1:]
 files = []
 def add(name, file, url, **more):
     data = open(os.path.join(new, file), "rb").read()
@@ -429,26 +400,8 @@ for line in open(os.path.join(new, "urls.txt")):
     add(name, file, url, kind=head, hash=file[len(name) + 1:-len(".tar.zst")])
 # No header names the app `rocl`, so it is not in urls.txt.
 add("rocl", rocl, f"{base}/{rocl}", kind="app", hash=rocl[len("rocl-"):-len(".tar.zst")])
-add("roc-boink-runtime.js", "roc-boink-runtime.js", base + "/roc-boink-runtime.js")
-add("roc-boink-router.js", "roc-boink-router.js", base + "/roc-boink-router.js")
-add("roc-boink-pointer.js", "roc-boink-pointer.js", base + "/roc-boink-pointer.js")
-add("roc-boink-stream.js", "roc-boink-stream.js", base + "/roc-boink-stream.js")
-add("roc-boink-locks.js", "roc-boink-locks.js", base + "/roc-boink-locks.js")
-add("roc-boink-gpu.js", "roc-boink-gpu.js", base + "/roc-boink-gpu.js")
-add("roc-boink-jobs.js", "roc-boink-jobs.js", base + "/roc-boink-jobs.js")
-add("roc-boink-game.js", "roc-boink-game.js", base + "/roc-boink-game.js")
-add("roc-boink-send.js", "roc-boink-send.js", base + "/roc-boink-send.js")
-add("roc-boink-render.js", "roc-boink-render.js", base + "/roc-boink-render.js")
-add("roc-boink-controls.js", "roc-boink-controls.js", base + "/roc-boink-controls.js")
-add("roc-boink-devices.js", "roc-boink-devices.js", base + "/roc-boink-devices.js")
-add("roc-boink-assets.js", "roc-boink-assets.js", base + "/roc-boink-assets.js")
-add("roc-boink-pictures.js", "roc-boink-pictures.js", base + "/roc-boink-pictures.js")
-add("roc-boink-packs.js", "roc-boink-packs.js", base + "/roc-boink-packs.js")
-add("roc-boink-blocks.js", "roc-boink-blocks.js", base + "/roc-boink-blocks.js")
-add("roc-boink-text.js", "roc-boink-text.js", base + "/roc-boink-text.js")
-add("roc-boink-audio.js", "roc-boink-audio.js", base + "/roc-boink-audio.js")
-add("roc-boink-saves.js", "roc-boink-saves.js", base + "/roc-boink-saves.js")
-add("roc-boink-tape.js", "roc-boink-tape.js", base + "/roc-boink-tape.js")
+for file in browser:
+    add(file, file, f"{base}/{file}")
 with open(os.path.join(new, "manifest.json"), "w") as f:
     json.dump({"version": version, "commit": commit, "run": run, "roc": roc, "base_url": base, "files": files}, f, indent=2)
     f.write("\n")
@@ -460,7 +413,7 @@ PY
 check_home="$stage/check-home"
 new_home "$check_home"
 # rocco's dependencies first: fetch_all fetches rocco with the others.
-[ -z "$rocco_url" ] || rocconstein_fetch "$check_home"
+[ -z "$rocco_url" ] || rocconstein_fetch "$check_home" "$rocconstein"
 fetch_all "$check_home" "$stage" "$new"
 mkdir "$stage/check"
 body='
@@ -533,11 +486,12 @@ echo "ok   roc-msgpack: roc check of an app beside core" >&2
 if [ -n "$rocco_url" ]; then
   app="$stage/check/rocco.roc"
   { sed "/^\thtml: /r /dev/stdin" "$new/header.roc" <<<"	rocco: \"$rocco_url\",
+	live: \"$live_url\",
 $rocconstein_deps"
-    printf 'import rocco.RoccoFrame\nimport rocco.RoccoGpu\nimport rocco.RoccoInput\nimport rocco.RoccoWorker\n%s%s' "$body" "$plain"; } >"$app"
+    printf 'import live.Live\nimport rocco.RoccoFrame\nimport rocco.RoccoGpu\nimport rocco.RoccoInput\nimport rocco.RoccoWorker\n%s%s' "$body" "$plain"; } >"$app"
   log=$(roc_in "$check_home" check $ROC_LOWER "$app" 2>&1) || true
-  grep -qE '^No errors found|^── 0 errors? and' <<<"$log" || { printf '%s\n' "$log" >&2; die "roc check of an app on rocco failed"; }
-  echo "ok   rocco: roc check of an app" >&2
+  grep -qE '^No errors found|^── 0 errors? and' <<<"$log" || { printf '%s\n' "$log" >&2; die "roc check of an app on rocco and live failed"; }
+  echo "ok   rocco and roc-boink-live: roc check of an app" >&2
 fi
 # A template app (its `main` gives `ops`) names the same URL.
 check_app roc-boink-web header.roc "$ops"

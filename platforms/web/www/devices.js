@@ -335,8 +335,9 @@ export function service(canvas, root, controls) {
     const t = touch(e);
     if (t) t.canceled = true;
   });
-  // A long press must not open a menu, which would cancel the pointer.
-  on('contextmenu', (e) => (virtual.size || touches.some(Boolean)) && e.preventDefault());
+  // A long press must not open a menu, which would cancel the pointer. On the surface the
+  // secondary button is the game's, like its wheel.
+  on('contextmenu', (e) => (virtual.size || touches.some(Boolean) || e.composedPath()[0] === surface) && e.preventDefault());
 
   const wheel = (e) => {
     const el = e.currentTarget;

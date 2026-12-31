@@ -65,8 +65,9 @@ object Session {
         // The local storage area: one file in the app's files directory (ad.md 1).
         val store = FileStore(File(context.applicationContext.filesDir, "boink"), log = { level, text -> Log.println(if (level == 2) Log.ERROR else Log.INFO, "Boink", text) })
         val engine = JniEngine()
+        val sockets = systemSockets { main.post(it) }
         val h = Host(engine, clock = System::currentTimeMillis, uptime = SystemClock::uptimeMillis, player = ComposePlayer(), playLog = Probe.playLog(context), isMain = { Looper.myLooper() == Looper.getMainLooper() }, store = store,
-            net = HttpNet({ main.post(it) }, JniCookieJar(), { level, text -> Log.println(if (level == 2) Log.ERROR else Log.INFO, "Boink", text) }))
+            net = HttpNet({ main.post(it) }, JniCookieJar(), { level, text -> Log.println(if (level == 2) Log.ERROR else Log.INFO, "Boink", text) }), sockets = sockets)
         // Native callbacks arrive after the entry returned; effects become turns of their own.
         BoinkEngine.callbacks = object : NativeCallbacks {
             override fun log(level: Int, bytes: ByteArray) {
@@ -115,7 +116,7 @@ object Session {
             scaleListener = listener
         }
         BoinkEngine.text = SystemText
-        BoinkEngine.host(context.applicationContext.assets, File(context.applicationContext.filesDir, "saves").path.toByteArray())
+        BoinkEngine.host(context.applicationContext.assets, File(context.applicationContext.filesDir, "saves").path.toByteArray(), sockets != null)
         // A debuggable (check) build runs the convention check; a release build has 0 B of it.
         h.start(options = if (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) 1 else 0)
         devices.begin()

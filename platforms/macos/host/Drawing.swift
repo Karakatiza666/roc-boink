@@ -1009,24 +1009,36 @@ final class FrameLink: NSObject {
 
 // MARK: - Overlay
 
-/// `ui-overlay`: a background filling the view and sizing it, and a
-/// foreground over it, inside `padding`, placed by `horizontal` and
-/// `vertical`. The foreground is drawn by its own views, above the
+/// `ui-overlay`: a background filling the view and sizing it, and the
+/// others over it, inside `padding`, each placed by its `anchor`, else by
+/// `horizontal` and `vertical`. They are drawn by their own views, above the
 /// background's layer, so it never enters a surface's history.
 final class Overlay: NSView {
     private(set) var back: NSView?
-    private(set) var front: NSView?
+    private(set) var fronts: [(view: NSView, anchor: String?)] = []
     private var pins: [NSLayoutConstraint] = []
     private var horizontal = "fill"
     private var vertical = "bottom"
     private var insets: [Double] = [16, 16, 16, 16]
+    private weak var host: Host?
 
-    init() {
+    init(host: Host) {
+        self.host = host
         super.init(frame: .zero)
         wantsLayer = true
     }
 
     required init?(coder: NSCoder) { fatal("Overlay is not archived") }
+
+    /// As on the phones: a text, an image or a container with no `fill` lets the pointer through to what is under it.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hit = super.hitTest(point), let host, hit !== self else { return super.hitTest(point) }
+        let local = convert(point, from: superview)
+        for front in fronts.reversed() {
+            if let v = front.view.hitTest(local), host.keepsPointer(v, in: self) { return v }
+        }
+        return back?.hitTest(local) ?? hit
+    }
 
     override var isFlipped: Bool { true }
 
@@ -1040,18 +1052,21 @@ final class Overlay: NSView {
         place()
     }
 
-    /// Hold `background` and `foreground` (either may be nil).
-    func hold(_ background: NSView?, _ foreground: NSView?) {
-        if back === background, front === foreground { return }
-        for old in [back, front] where old !== background && old !== foreground { old?.removeFromSuperview() }
+    /// Hold `background` (which may be nil) and `foregrounds`, the last on top.
+    func hold(_ background: NSView?, _ foregrounds: [(view: NSView, anchor: String?)]) {
+        let same = back === background && fronts.count == foregrounds.count
+            && !zip(fronts, foregrounds).contains { $0.view !== $1.view || $0.anchor != $1.anchor }
+        if same { return }
+        let held = ([background] + foregrounds.map { $0.view }).compactMap { $0 }
+        for old in subviews where !held.contains(where: { $0 === old }) { old.removeFromSuperview() }
         back = background
-        front = foreground
-        for v in [background, foreground].compactMap({ $0 }) {
+        fronts = foregrounds
+        var under: NSView?
+        for v in held {
             v.translatesAutoresizingMaskIntoConstraints = false
-            if v.superview !== self { addSubview(v) }
+            if v.superview !== self || under != nil { addSubview(v, positioned: under == nil ? .below : .above, relativeTo: under) }
+            under = v
         }
-        // The foreground above the background.
-        if let background, let foreground { addSubview(foreground, positioned: .above, relativeTo: background) }
         place()
     }
 
@@ -1066,7 +1081,8 @@ final class Overlay: NSView {
                 back.bottomAnchor.constraint(equalTo: bottomAnchor),
             ]
         }
-        if let front {
+        for (front, anchor) in fronts {
+            let (horizontal, vertical) = anchor.map(Overlay.sides) ?? (self.horizontal, self.vertical)
             let top = front.topAnchor, bottom = bottomAnchor, lead = front.leadingAnchor, trail = trailingAnchor
             // Always inside the padding.
             pins += [
@@ -1094,11 +1110,40 @@ final class Overlay: NSView {
         }
         NSLayoutConstraint.activate(pins)
     }
+
+    /// The `horizontal` and the `vertical` of an `anchor`.
+    private static func sides(_ anchor: String) -> (String, String) {
+        switch anchor {
+        case "top-leading": return ("leading", "top")
+        case "top": return ("center", "top")
+        case "top-trailing": return ("trailing", "top")
+        case "leading": return ("leading", "center")
+        case "center": return ("center", "center")
+        case "trailing": return ("trailing", "center")
+        case "bottom-leading": return ("leading", "bottom")
+        case "bottom": return ("center", "bottom")
+        case "bottom-trailing": return ("trailing", "bottom")
+        default: fatal("anchor \(anchor) is not a side, a corner or center")
+        }
+    }
 }
 
 // MARK: - The host's part
 
 extension Host {
+    /// Whether an element from `view` up to the overlay takes the pointer: a control, a `fill`, a handler or a `data-control`.
+    fileprivate func keepsPointer(_ view: NSView, in overlay: Overlay) -> Bool {
+        for n in nodePath(under: view) {
+            if n.view === overlay { return false }
+            if n.attrs["fill"] != nil || n.attrs["data-control"] != nil || !n.listeners.isEmpty { return true }
+            switch n.name {
+            case nil, "ui-hstack", "ui-vstack", "ui-form", "ui-row", "ui-box", "ui-overlay", "ui-text", "ui-image", "ui-asset-image", "ui-spacer", "ui-divider", "ui-hover": break
+            default: return true
+            }
+        }
+        return false
+    }
+
     /// A surface's or an overlay's own attribute, applied; false for any
     /// other. Not inlined into `applyAttr`, whose size would leave the
     /// string helpers this uses out of line (symbols the catalog does not own).
@@ -1111,6 +1156,10 @@ extension Host {
         }
         if let overlay = n.view as? Overlay, ["horizontal", "vertical", "padding"].contains(name) {
             overlay.configure(n.attrs)
+            return true
+        }
+        if name == "anchor" {
+            if let parent = n.parent, parent.view is Overlay { markChildren(parent) }
             return true
         }
         return false

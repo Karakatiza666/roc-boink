@@ -29,6 +29,17 @@ import UIKit
             // The engine can be inside a turn.
             DispatchQueue.main.async { MainActor.assumeIsolated { LiveHost.shared.devices.moveFocus(action) } }
         }
+        if let sockets = boink_host_web_sockets {
+            // A C function captures nothing, so it reads the table again.
+            sockets.pointee.listen { id, what, num, bytes, len in
+                MainActor.assumeIsolated {
+                    LiveHost.shared.call("socket") {
+                        boink_host_web_sockets?.pointee.heard(id, what, num, bytes, len)
+                        return 1
+                    }
+                }
+            }
+        }
         let text = TextEngine.table
         Bytes.with(assets ?? "") { a, assetsLen in
             Bytes.with(saves ?? "") { s, savesLen in

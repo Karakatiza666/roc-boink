@@ -7,10 +7,12 @@ The features of Boink beyond the first app, one section each: shared state, task
 - [Install](#install)
 - [Editors](#editors)
 - [Script blocks: what is public](#script-blocks-what-is-public)
+- [One folder for several platforms](#one-folder-for-several-platforms)
 - [Shared state](#shared-state)
 - [Tasks](#tasks)
 - [Effects: `<boink:effect>`](#effects-boinkeffect)
 - [GPU compute and workers](#gpu-compute-and-workers)
+- [The licenses of an app](#the-licenses-of-an-app)
 - [Games with rocconstein](#games-with-rocconstein)
 - [HTTP](#http)
 - [Loads and the cache](#loads-and-the-cache)
@@ -176,6 +178,20 @@ boink migrate --library  # for a package of components: keep every type alias pu
 
 It changes the word, moves the known names into the `<script>`, and moves each type alias that another file names into `<script public>`. Give it all the directories that share a template in one run: `boink migrate app1 app2`. A package whose users are outside these directories needs `--library`.
 
+## One folder for several platforms
+
+A folder can have a program for each platform, and each program its own pages:
+
+```text
+app.roc       imports Page     the browser
+android.roc   imports Phone    a phone
+Page.boink    <main>...
+Phone.boink   <column>...
+Game.roc      both programs import it
+```
+
+`boink build android.roc` leaves `Page.boink` out, because only `app.roc` leads to it. So a page can use elements that another platform does not have. A program leads to the modules and components that it names, and to those that they name. boink compiles a page that no program names too, and tells its mistakes. In a folder with `routes/`, each program has all pages.
+
 ## Shared state
 
 State that many components use lives in the `shared` field of the model. A composable is a module with a state type, actions and views typed on any model or part with its field in `shared`; components import it, and no parent passes it down (as Vue 3 composables). `Html.focus_shared` and `Html.each_shared` mount a component whose part is `Html.Shared(Local, Shared)`: its own state and the shared state. An `each_shared` list refreshes all its items when the shared state changes, after any write. Guide: [docs/BOINK_SHARED_STATE.md](BOINK_SHARED_STATE.md). Example: `examples/shared_l3/` (composables `Auth.roc` and `Cart.roc`).
@@ -252,6 +268,8 @@ Task.scope!(io, |s| {
 ```
 
 `spawn!`/`await!`, `all!`, `race!`, `timeout!` and `scope!` run children as JSPI tasks owned by the current scope: a scope ends by canceling the children that still run, waiting for them, closing its WebSockets and applying its defers. `fut.cancel!()` cancels one child (and the tasks it started) and leaves its siblings running; its `await!` then gives `Err(Canceled)`, and nothing happens to a child that ended. The browser's WebSocket has no Ping or Pong (`ping!`/`pong!` give `Network(...)`), accepts only close codes 1000 and 3000 to 4999 (a scope end closes with 1000 "scope ended"), sends no extra headers, and resolves a relative URL against the page. Examples: `examples/structured_l3/app.roc`, `examples/sockets_l3/app.roc`, `examples/chat_l3/app.roc` (the task code of `examples/dvui/chat_l3/chat.roc`, unchanged).
+
+On Android and iOS `pf.WebSocket` is the same too, and there is no `pf.Task`: a connection belongs to the task that opened it, and closes with 1001 when the task ends. It sends extra headers, and has no Ping or Pong. `wss:` takes the certificates that the system trusts. `ws:` reaches any address from Android, and only the local network from iOS, after the system asked the user. An app that opens no connection does not have the client. The system stops a hidden app after a while, and its connections break then.
 
 Examples: `counter`, `todomvc/`, `shared/` (shared state with composables), `jsbench` (js-framework-benchmark), effects (`fetch`, `time`, `debounce`, `keyboard`, `ports`, `navigation`, `modal`, `upload`), `subs`, `hydrate/` (server render plus hydration), `search` (`Io` task handlers), `structured` (`pf.Task`), `sockets` and `chat` (`pf.WebSocket`), `await` (experimental JSPI tasks with `Await`).
 
@@ -438,14 +456,14 @@ The kernels of `GpuDevice` and `Gpu` can be written as Roc functions, which the 
 
 ### Which hosts answer
 
-| Host | `GpuDevice` (kinds 120 to 131) | `Worker` (kinds 140 to 142) | `Worker` services (kinds 150 to 152) | Other GPU kinds (132 to 139, 143 to 149) |
+| Host | `GpuDevice` (kinds 120 to 131) | `Worker` (kinds 140 to 142) | `Worker` services (kinds 150 to 152) | `core.Render`, `sampler!`, `target!`, command lists, limits and the frame loop of `game` (kinds 132 to 138) |
 |---|---|---|---|---|
-| Web | Yes, in a browser with WebGPU. No WebGPU: `Unsupported`. No adapter: `NoGpu` | Yes: a dedicated worker with its own wasm instance for each job, from the add-on `jobs.js` | Yes: a dedicated worker that keeps one wasm instance for each service. A frame loop also posts to a service | `core.Render`, `sampler!` and `target!` (kinds 132 to 135), command lists and limits (136, 137) and the frame loop of `game` run. The others: `Unsupported` |
-| Blitz (Linux, macOS, Windows) | Yes, on the device of the window. A run with no window (a spec, `--boink-run`) makes a device of its own. No adapter: `NoGpu` | Yes | Yes: a thread for each service. A frame loop also posts to a service | `core.Render`, `sampler!` and `target!` (kinds 132 to 135), command lists and limits (136, 137) and the frame loop of `game` run. The others: `Unsupported` |
-| macOS | Yes, when the app has `libboink_gpu.dylib` beside it. No Metal device: `NoGpu`. No library: `Unsupported` | Yes | Yes: a thread for each service | `Unsupported` |
-| Android | Yes, when the app is built with the GPU library (it calls `GpuDevice.open!`). No Vulkan adapter: `NoGpu`. Built without it: `Unsupported` | Yes | Yes: a thread for each service | `Unsupported` |
-| iOS | `Unsupported` | Yes | Yes: a thread for each service | `Unsupported` |
-| DVUI (Linux, macOS, Windows) | Yes, in a window app that `boink build` or `boink dev` builds (the app calls `GpuDevice.open!`, so it gets the GPU host). wgpu-native must be beside the program. A `--headless` tool: yes, with `libboink_gpu` and wgpu-native beside it. A window app built by plain `roc build` has no GPU host: `Unsupported`. No adapter: the app does not open (see "GPU in a DVUI window") | Yes | Yes: a thread for each service. A frame loop also posts to a service | `core.Render`, `sampler!` and `target!` (kinds 132 to 135), command lists and limits (136, 137) and the frame loop of `game`, in a window app with the GPU host and in a `--headless` tool. The others: `Unsupported` |
+| Web | Yes, in a browser with WebGPU. No WebGPU: `Unsupported`. No adapter: `NoGpu` | Yes: a dedicated worker with its own wasm instance for each job, from the add-on `jobs.js` | Yes: a dedicated worker that keeps one wasm instance for each service. A frame loop also posts to a service | Yes, in a browser with WebGPU |
+| Blitz (Linux, macOS, Windows) | Yes, on the device of the window. A run with no window (a spec, `--boink-run`) makes a device of its own. No adapter: `NoGpu` | Yes | Yes: a thread for each service. A frame loop also posts to a service | Yes |
+| macOS | Yes, when the app has `libboink_gpu.dylib` beside it. No Metal device: `NoGpu`. No library: `Unsupported` | Yes | Yes: a thread for each service | Yes, when the app has `libboink_gpu.dylib` |
+| Android | Yes, when the app is built with the GPU library (it calls `GpuDevice.open!`). No Vulkan adapter: `NoGpu`. Built without it: `Unsupported` | Yes | Yes: a thread for each service | Yes, when the app is built with the GPU library |
+| iOS | Yes, when the app is linked with the GPU library (`ios.sh link` adds it to an app that calls `GpuDevice.open!`). No Metal device: `NoGpu`. Built without it: `Unsupported` | Yes | Yes: a thread for each service | Yes, when the app is linked with the GPU library |
+| DVUI (Linux, macOS, Windows) | Yes, in a window app that `boink build` or `boink dev` builds (the app calls `GpuDevice.open!`, so it gets the GPU host). wgpu-native must be beside the program. A `--headless` tool: yes, with `libboink_gpu` and wgpu-native beside it. A window app built by plain `roc build` has no GPU host: `Unsupported`. No adapter: the app does not open (see "GPU in a DVUI window") | Yes | Yes: a thread for each service. A frame loop also posts to a service | Yes, in a window app with the GPU host and in a `--headless` tool |
 
 `Unsupported` is status 3, and its text says what is missing: `no WebGPU`, `not on blitz`, `not on macos`, `not on android`, `not on ios`, `not on dvui`, or the name of the library. `NoGpu` is status 6.
 
@@ -592,13 +610,13 @@ A job that crashes, or that overflows its stack, answers `Lost` and loses only t
 | Host | What the app ships | Where it comes from |
 |---|---|---|
 | Web | Nothing for the GPU. WebGPU is in the browser | Not needed |
-| macOS | `libboink_gpu.dylib`, `libwgpu_native.dylib` and `wgpu-native.md`, beside the program or in the app's `Frameworks` folder | `boink build` puts them beside an app that calls `GpuDevice.open!`. `boink bundle` does it for [a bundle](#a-macos-app-bundle) |
+| macOS | `libboink_gpu.dylib` and `libwgpu_native.dylib`, beside the program or in the app's `Frameworks` folder, and `licenses/wgpu-native.md` | `boink build` puts them beside an app that calls `GpuDevice.open!`. `boink bundle` does it for [a bundle](#a-macos-app-bundle) |
 | Android | `libwgpu_native.so` for each ABI, and `assets/licenses/wgpu-native.md` in the APK | `apk.sh`, for an app that calls `GpuDevice.open!`. An app with no GPU call has neither file |
 | iOS | wgpu-native in the program, and `licenses/wgpu-native.md` in the app | `ios.sh link`, for an app that calls `GpuDevice.open!`. The first such link downloads wgpu-native (22 MB, checked by its hash) into `~/.cache/boink`. Without a network, set `IOS_WGPU_LIB` to a copy of `libwgpu_native.a` |
-| Blitz | Nothing extra. The GPU code is in the Blitz host, and the Blitz release has its license files | The Blitz release |
-| DVUI | For a window app that calls `GpuDevice.open!`: wgpu-native (`libwgpu_native.so`, `wgpu_native.dll` or `libwgpu_native.dylib`) and `wgpu-native.md`, beside the program. A `--headless` tool that uses `GpuDevice` also needs `libboink_gpu`. An app that does not call `GpuDevice.open!` needs none of these files | `boink build` and `boink dev` put them beside the program. From a checkout, `zig build -Ddvui -Dgpu dvui-release` fills `zig-out/dvui-release/window-gpu/`, and `zig build -Dgpu dvui-gpu` builds `libboink_gpu` for a headless tool |
+| Blitz | Nothing extra. The GPU code is in the Blitz host, and `licenses/boink.md` has its licenses | `boink build` |
+| DVUI | For a window app that calls `GpuDevice.open!`: wgpu-native (`libwgpu_native.so`, `wgpu_native.dll` or `libwgpu_native.dylib`) beside the program, and `licenses/wgpu-native.md`. A `--headless` tool that uses `GpuDevice` also needs `libboink_gpu`. An app that does not call `GpuDevice.open!` needs none of these files | `boink build` and `boink dev` put them beside the program. From a checkout, `zig build -Ddvui -Dgpu dvui-release` fills `zig-out/dvui-release/window-gpu/`, and `zig build -Dgpu dvui-gpu` builds `libboink_gpu` for a headless tool |
 
-`wgpu-native.md` holds the license texts of the Rust crates of wgpu-native in full, in one file.
+`wgpu-native.md` holds the license texts of the Rust crates of wgpu-native in full, in one file. The other files of the folder are in [The licenses of an app](#the-licenses-of-an-app).
 
 ### GPU in a DVUI window
 
@@ -611,9 +629,9 @@ A window app that calls `GpuDevice.open!` draws its widgets through wgpu-native,
 | `libwgpu_native.so` | Linux x86_64 and arm64 |
 | `wgpu_native.dll` | Windows x64 |
 | `libwgpu_native.dylib` | macOS (Apple silicon) |
-| `wgpu-native.md` | all targets: the license texts of wgpu-native and its Rust crates |
+| `licenses/wgpu-native.md` | all targets: the license texts of wgpu-native and its Rust crates |
 
-Ship the library and `wgpu-native.md` with the program. Plain `roc build` does not add them, and it does not choose the GPU host: the window app then answers each GPU call with `Unsupported` and the text `core GpuDevice: this program has no GPU host (boink build gives it to an app that uses GpuDevice)`. The window still opens.
+Ship the library and the folder `licenses/` with the program. Plain `roc build` does not add them, and it does not choose the GPU host: the window app then answers each GPU call with `Unsupported` and the text `core GpuDevice: this program has no GPU host (boink build gives it to an app that uses GpuDevice)`. The window still opens.
 
 When the machine has no adapter, the app does not open. It writes one line to standard error and exits with code 1. Linux needs a Vulkan driver, Windows a Direct3D 12 or Vulkan driver, and macOS Metal:
 
@@ -641,6 +659,39 @@ Software adapters (lavapipe, SwiftShader, WARP) are not used for an app that a p
 | `examples/blitz/mandelbrot` | The same app in a native window on Blitz, with the same tasks (`examples/mandelbrot/explorer`) |
 
 Both name released bundles in their headers. The package `mandelbrot` (the orbit, the kernels and the render) works by path from a checkout. It imports `core` (a released bundle too) and no platform. Its numbers beyond `F64` are the released packages [bigfloat](https://github.com/Karakatiza666/roc-bigfloat) and [floatexp](https://github.com/Karakatiza666/roc-floatexp).
+
+## The licenses of an app
+
+An app has code of Boink and of other projects in it, such as Zig, Joy and libopus. Their licenses ask you to give their texts to each person who gets a copy of the app. Each build puts the texts into a folder `licenses/`:
+
+| Platform | Where the folder is |
+|---|---|
+| Web | `dist/licenses/`. With `Web.single`, beside the HTML file |
+| Blitz, DVUI, macOS | Beside the program. `boink bundle` puts it into `Contents/Resources` of the `.app` |
+| Android | `assets/licenses/` in the APK |
+| iOS | `licenses/` in the app |
+
+| File | When | What it covers |
+|---|---|---|
+| `boink.md` | Always | Boink, and all that the platform links into each app. For Blitz and DVUI also the crates and libraries of the window |
+| `boink-packs.md` | The app has the native decoders of pictures (`Asset.open!`) | stb_image |
+| `boink-audio.md` | The app plays sounds (`Audio.open!`) | stb_vorbis, dr_mp3, dr_wav and miniaudio |
+| `boink-opus.md` | The assets have Opus sounds | libopus |
+| `wgpu-native.md` | The app has wgpu-native | wgpu-native and its crates |
+
+What you do with the folder:
+
+- **Web:** upload `licenses/` with the site. No page loads it, so it adds nothing to the download of a page. You can link `licenses/boink.md` from an about page.
+- **Desktop:** put `licenses/` into the archive or the installer with the program.
+- **Phones and `boink bundle`:** nothing, because the folder is in the app.
+
+Add the licenses of your own art, fonts, sounds and Roc packages yourself, for example as `www/credits.txt`. The licenses of npm packages are in [`npm-licenses.txt`](#packages-in-a-component-file).
+
+Three builds do not have the whole folder:
+
+- A Blitz or DVUI app on the platform of a checkout has no `boink.md`, and `boink` says so. The platform of a release has the list of the crates.
+- Plain `roc build` makes the program only.
+- A page that you make yourself from the single files of a release. Copy `LICENSE`, `THIRD_PARTY_NOTICES.md` and the `licenses-*` files of the release to your site.
 
 ## Games with rocconstein
 
@@ -2494,6 +2545,44 @@ A `column` does not scroll: what is past the end of the screen is cut off. Use `
 
 `ctx.scroll_to!` also scrolls a `<scroll>`. The selector names the `<scroll>` or an element around it. `Key(id)` brings the element with that `id` into view, and `Index(i)` the child element `i` of the `<scroll>`. In Roc code without a template, the builders are `Mobile.scroll`, `Mobile.switch` and `Mobile.slider`, and the props `Mobile.secure`, `Mobile.keyboard`, `Mobile.lines`, `Mobile.autofill`, `Mobile.step`, `Mobile.number_of` and `Mobile.on_number`. `examples/android/controls` has each of them.
 
+## Phone elements: `<overlay>`, controls over a picture
+
+The first child of an `<overlay>` fills it. Each other child lies on it at its `anchor`, and a later one is on top of an earlier one. This is the layout of a game: the picture, and its controls on the picture.
+
+```html
+<overlay width={Fill} height={Fill} padding={All(12)}>
+	<gpu-surface name="game" />
+	<row anchor={Top} fill={Rgba(28, 26, 23, 184)} radius={12} padding={All(8)} spacing={8}>
+		<text color={Hex(0xffffff)}>{score}</text>
+		<button onclick={|_, ctx| Frame.tell!(ctx, "pause")}>Pause</button>
+	</row>
+	<button anchor={BottomEnd} data-control={3}>Jump</button>
+</overlay>
+```
+
+| Part | Rule |
+|---|---|
+| Size | With no `width` or `height` the overlay is as large as its first child |
+| `anchor` | On a child: `TopStart` (default), `Top`, `TopEnd`, `Start`, `Center`, `End`, `BottomStart`, `Bottom`, `BottomEnd`. It has no meaning in another parent. A bar along an edge has `width={Fill}` also |
+| Blocks | A branch of an `{#if}` has one root, so each child that comes and goes has its own `{#if}` |
+| `padding` | On the overlay: the space between its edges and the children on the picture. The first child has no such space |
+| `fill`, `radius` | On `column`, `row`, `form` and `scroll`: the background and its round corners. `Rgba(r, g, b, a)` with an `a` under 255 lets the picture through |
+| Safe area | The children are in the safe area. In a full screen game only the `<gpu-surface>` goes on to the edges of the screen |
+| Touch | A finger on a control, on a `scroll` or on an element with `fill` stays there. A finger on another place, also on a `text` or between the children of a `column`, is on the first child. Each finger is on its own: one can hold a button while another moves in the game |
+
+The same layout on the other targets:
+
+| Target | The layer | The place | A translucent panel |
+|---|---|---|---|
+| Android, iOS | `<overlay>` | `anchor={BottomEnd}` | `fill={Rgba(0, 0, 0, 160)}` |
+| macOS | `<overlay>` | `anchor={BottomTrailing}`, or `horizontal` and `vertical` of the overlay for all | `<box fill={Rgba(0, 0, 0, 160)}>` |
+| DVUI | `Dvui.stack`, with a canvas of `width(Fill)` and `height(Fill)` first | `Dvui.anchor(BottomRight)` | `background: rgba(0, 0, 0, 0.6)` |
+| Web, Blitz | An element with `position: absolute; inset: 0; pointer-events: none` beside the canvas | CSS | CSS, with `pointer-events: auto` on each panel and control |
+
+On macOS a click obeys the rule of a touch: a `text`, an `image` or a container with no `fill`, no handler and no `data-control` lets it through.
+
+In Roc code without a template, the builders are `Mobile.overlay`, `Mobile.anchor`, `Mobile.fill` and `Mobile.radius`.
+
 ## Lists of any value: `{#each}` over `iter`
 
 `{#each SRC as PAT, i (key)}` shows `SRC.iter().with_index()`: `SRC` is any value with `iter` (a `List`, `Dict`, `Set`, a range, an `Iter` chain, the call of a function of the `<script>`), `PAT` is a name, a tuple or a record pattern, and `i : U64` is the position in the shown sequence:
@@ -3052,22 +3141,36 @@ The system can show no feedback: the user can set haptics off, and a tablet ofte
 
 ### A game on Android
 
-A game with `main.game` runs in the same APK as any other Android app. `apk.sh` takes three more variables:
+A game with `main.game` runs in the same APK as any other Android app. `apk.sh` takes four more variables:
 
 | Variable | Value | Default |
 |---|---|---|
 | `ASSETS` | The folder of the files that `Asset.open!` reads. For an app file `app.roc` with plugins this is `.boink/app/assets` after `boink build` | No files |
 | `ORIENTATION` | A value of `android:screenOrientation`, such as `sensorLandscape` | `unspecified` |
 | `FULLSCREEN` | `1` hides the bars of the system, and the game is drawn under the camera too. A swipe from the edge shows the bars for a moment | The bars show |
+| `FRAME_TIMES` | `1` writes the times of the frames to the log, also in a release APK | No report |
 
 ```sh
 boink build --target=arm64glibc --opt=speed --output=game.a app.roc
 ASSETS=.boink/app/assets ORIENTATION=sensorLandscape FULLSCREEN=1 sh <platform>/android/apk.sh apk out arm64-v8a=game.a
 ```
 
-An app that reads assets, plays sounds, keeps saves or draws text into images gets the code for this (about 200 KB on arm64). An app that calls `Asset.open!` also gets the decoders of packs, PNG and JPEG (about 230 KB) and their licenses in `assets/licenses/boink-packs.md`. An app that calls `Audio.open!` also gets the mixer and the decoders of sounds (about 250 KB) and `boink-audio.md`. An `<img>` needs none of them. Another app gets nothing of this.
+An app that reads assets, plays sounds, keeps saves or draws text into images gets the code for this (about 200 KB on arm64). An app that calls `Asset.open!` also gets the decoders of packs, PNG and JPEG (about 230 KB). An app that calls `Audio.open!` also gets the mixer and the decoders of sounds (about 250 KB). Their licenses go to `assets/licenses/` ([The licenses of an app](#the-licenses-of-an-app)). An `<img>` needs none of them. Another app gets nothing of this.
 
-With `FULLSCREEN=1`, a `<gpu-surface>` at the edge of the safe area goes on to the edge of the screen. The other elements of the page stay in the safe area, so no button is under the camera. The space around the page has the `palette` of its root element. What the game draws at the edge of its surface can be under the camera or cut by a round corner: put important text in the page, or away from the edge.
+With `FULLSCREEN=1`, a `<gpu-surface>` at the edge of the safe area goes on to the edge of the screen. The other elements of the page stay in the safe area, so no button is under the camera. [`<overlay>`](#phone-elements-overlay-controls-over-a-picture) puts them on the picture. The space around the page has the `palette` of its root element. What the game draws at the edge of its surface can be under the camera or cut by a round corner: put important text in the page, or away from the edge.
+
+With `FRAME_TIMES=1`, `adb logcat -s BoinkTimes` shows a line every 2 seconds. It has the turns for each second and the refreshes of the display that ran no turn because the GPU thread was behind. Each part has three times in ms: the median, the 90th percentile and the longest.
+
+| Part | What it is |
+|---|---|
+| `turn` | The Roc code of a turn: the steps, the view and the command list |
+| `encode`, `write`, `submit` | The GPU thread with the command list: the commands, the copies of the data, the call of the driver |
+| `acquire` | The wait for the next image of the window. It is long when the GPU is behind |
+| `present` | The copy of the picture to the window |
+| `gpu` | The GPU, from the start of the first pass to the end of the last |
+| `0: 2048x2048 depth` | The GPU, for each render pass in the order of the list. The passes of a phone overlap, so their sum can be more than `gpu` |
+
+A device without GPU timestamps gives no times of the GPU. The report itself costs one query for each pass. An app without `FRAME_TIMES` has no report.
 
 A finger on the `<gpu-surface>` of the game is a touch in `Frame.Input.controls`, and the first finger is the pointer too. `data-control="N"` on an element of the page makes it the virtual button N. When the app goes to the background, the frame loop and the sound stop, and the saves are on the disk before the system can end the app. When the app comes back, the loop goes on with the same surface, also when the screen has another size. A phone call stops the sound until it ends.
 
@@ -3225,7 +3328,7 @@ boink bundle --id=com.example.notes --version=1.0 --opt=size app.roc
 
 The other options are those of `boink build`, without `--output`: the output is always `NAME.app`.
 
-The bundle holds the program, `Info.plist`, the icon and a copy of the app's `assets/`. An app that calls `GpuDevice.open!` also gets the two GPU libraries in `Contents/Frameworks` and their license list in `Contents/Resources`. An app that uses `Asset`, `TextRaster`, `Audio` or `Saves` gets `libboink_media.dylib` in the same way. One that calls `Asset.open!` also gets `libboink_packs.dylib`, and one that calls `Audio.open!` gets `libboink_audio.dylib`, each with its license list. A second run replaces `NAME.app`. A directory or file of that name that `boink bundle` did not make stays, and the command fails.
+The bundle holds the program, `Info.plist`, the icon and a copy of the app's `assets/`. An app that calls `GpuDevice.open!` also gets the two GPU libraries in `Contents/Frameworks`. The [licenses](#the-licenses-of-an-app) of the code in the bundle are in `Contents/Resources/licenses`. An app that uses `Asset`, `TextRaster`, `Audio` or `Saves` gets `libboink_media.dylib` in the same way. One that calls `Asset.open!` also gets `libboink_packs.dylib`, and one that calls `Audio.open!` gets `libboink_audio.dylib`. A second run replaces `NAME.app`. A directory or file of that name that `boink bundle` did not make stays, and the command fails.
 
 ### Sign and notarize
 
@@ -3238,7 +3341,7 @@ xcrun notarytool submit Notes.zip --keychain-profile PROFILE --wait
 xcrun stapler staple Notes.app
 ```
 
-`xcrun notarytool store-credentials PROFILE` stores your Apple account under the name `PROFILE` once. `stapler` attaches Apple's ticket to the app, so make the archive that you give to others after that step. `boink bundle` and these steps have not been run on a Mac yet.
+`xcrun notarytool store-credentials PROFILE` stores your Apple account under the name `PROFILE` once. `stapler` attaches Apple's ticket to the app, so make the archive that you give to others after that step. CI builds the bundle on a Mac. The signing with a Developer ID and the notarization have not been run.
 
 ## An iOS app
 
@@ -3272,7 +3375,7 @@ A game also has these options of `link`:
 | `--orientation landscape`, `portrait` or `all` | The sides of the phone that can be up | `all`, but not upside down |
 | `--fullscreen` | No status bar and no home indicator, and the game is drawn under the camera too | The bars of the system |
 
-An app that calls `GpuDevice.open!`, or that uses `Asset`, `TextRaster`, `Audio` or `Saves`, gets the libraries for them, and their licenses in the folder `licenses/` of the app. Another app gets neither.
+An app that calls `GpuDevice.open!`, or that uses `Asset`, `TextRaster`, `Audio` or `Saves`, gets the libraries for them. Another app gets none. The licenses of the code in the app are in its folder [`licenses/`](#the-licenses-of-an-app).
 
 Fingers, `data-control`, the full screen and the pause in the background work as in [a game on Android](#a-game-on-android). In low power mode iOS gives 30 frames each second.
 
@@ -3480,7 +3583,16 @@ build = Build.{
 
 `Build` has two optional fields: `plugins` (none by default) and `web`, what a web build writes (below).
 
-`Build.roc` can also name the plugin platform and the `BoinkPlugin` package by their release URLs, `roc-boink-plugin` and `roc-boink-plugin-api` in the release's `urls.txt`. A plugin package then names the same `roc-boink-plugin-api` URL.
+An app with no checkout of roc-boink names these packages by their release URLs. Copy `header-build.roc` of the release after 0.0.9 to `Build.roc`, remove the plugins that the app does not use, and write `build` below it:
+
+| Alias | Bundle | Plugin |
+|---|---|---|
+| `pf`, `plugin` | `roc-boink-plugin`, `roc-boink-plugin-api` | The plugin platform and the package `BoinkPlugin` |
+| `markdown` | `plugin-markdown` | `Markdown.plugin`: [`.md` files as pages](#the-markdown-plugin) |
+| `rocl` | `plugin-rocl` | `Rocl.plugin`: `.rocl` files, the levels of a game |
+| `packs` | `plugin-assets` | `Assets.plugin`: the models, pictures and sounds of a game, from [rocconstein](https://github.com/Karakatiza666/rocconstein/tree/main/plugins/assets) |
+
+A plugin works with the `roc-boink-plugin-api` that its header names. So the plugins, the plugin platform and `boink` are of one release. A plugin of another author names the same `roc-boink-plugin-api` URL.
 
 An app with a `Build.roc` builds on these systems. boink picks the target of the system that it runs on, and roc links the plugin runner from a host with no C library. No SDK and no C compiler is necessary.
 
@@ -3831,11 +3943,20 @@ A tool is a program with a path and a `sha256` in the options of the plugin. boi
 | Output of one call | 512 MiB |
 | Memory of all Roc plugins of an app together | 1 GiB. Split a large source into batches |
 
-In `boink dev`, a change in a source directory is a build. How to write such a plugin: [docs/RECIPES.md](RECIPES.md#a-plugin-for-assets).
+In `boink dev`, a change in a source directory runs only the plugins, and a build follows when a module of theirs changed:
+
+| Host | A changed asset | A source that the plugin refuses |
+|---|---|---|
+| Web, DVUI, Android, iOS simulator | The running app gets the new files (`Asset.changed!`). A native app with no task that waits for them starts again | The app shows the report and goes on with the old files. The next good save needs no build |
+| Blitz, macOS | A build, and the app starts again | The build fails, and the app goes on |
+
+On a phone and in the simulator, `boink dev` sends the files of `assets/` before the first start, and after that only the files that changed, also in the next session. The report on the screen names a file of the asset packs that is not there, and the terminal names each other missing file. An APK gets the files with `ASSETS` of `apk.sh`, and an iOS app with `--assets` of `ios.sh link`.
+
+How to write such a plugin: [docs/RECIPES.md](RECIPES.md#a-plugin-for-assets).
 
 ### The markdown plugin
 
-The markdown plugin (`plugins/markdown`, a Roc plugin) makes each `.md` file beside `app.roc` a template, and those of a folder with the option `folder` (below), except `README.md`. Add it to `Build.roc`:
+The markdown plugin (`plugins/markdown`, a Roc plugin) makes each `.md` file beside `app.roc` a template, and those of a folder with the option `folder` (below), except `README.md`. Add it to `Build.roc` (or [by its URL](#plugins)):
 
 ```roc
 md: "../../plugins/markdown/main.roc",

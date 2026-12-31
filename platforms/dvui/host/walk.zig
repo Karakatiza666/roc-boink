@@ -349,6 +349,9 @@ pub const Walker = struct {
     theme_src: std.ArrayList(u8) = .empty,
     /// A focusable widget below the container being walked has the focus.
     saw_focus: bool = false,
+    /// A node that the next walk scrolls into the view (the input driver, before it points at
+    /// it), or NONE.
+    reveal: u32 = NONE,
     /// Batch 2B (`windows.zig`): child OS windows, fonts.
     win: windows.State = .{},
     /// Batch 2A (`widgets.zig`, `cull.zig`): widget host state, culled scrolls.
@@ -874,6 +877,7 @@ pub const Walker = struct {
             return;
         }
         w.stats.walked += 1;
+        const over_game = controls.surface_walked;
         // E8: the play's alpha over the subtree; the wrapper box opened by `options` closes
         // after the node (its widget and its children); a leaving range is not hit.
         const tw_mark = w.tw_stack.items.len;
@@ -983,8 +987,17 @@ pub const Walker = struct {
             if (has and tree_mod.isEntry(n.kind)) controls.typing = true;
         }
         if (td) |t| {
+            if (w.reveal == h) {
+                dvui.scrollTo(.{ .screen_rect = t.rect });
+                w.reveal = NONE;
+            }
             // EV8: the node's pointer events, after its subtree (the innermost node first).
             if (t.visible) pointer.node(w, h, t.rect, t.id);
+            // A node after the surface of the game lies over it. It keeps the presses, unless it is a text or a plain container.
+            if (over_game and t.visible and (focusable(n.kind) or n.style.bg != .none or w.tree.handlerOf(h, "click") != null or w.tree.handlerOf(h, "pointerdown") != null)) {
+                const r = dvui.clipGet().intersect(t.rect);
+                controls.cover(.{ .x = r.x, .y = r.y, .w = r.w, .h = r.h });
+            }
             if (n.style.tooltip) |tip| {
                 if (tip.len > 0) dvui.tooltip(@src(), .{ .active_rect = t.rect }, "{s}", .{tip}, .{ .id_extra = h });
             }

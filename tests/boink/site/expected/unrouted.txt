@@ -18,6 +18,7 @@ extra.css
 favicon.ico
 img/logo.svg
 index.html
+licenses/boink.md
 staticwebapp.config.json
 style.css
 == index.html

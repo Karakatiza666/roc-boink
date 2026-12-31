@@ -1,0 +1,54 @@
+# `pf.WebSocket` on the engine of the phones. `socket ID WHAT NUM "BYTES"` is what the host tells
+# (BOINK_SOCKET_OPENED 1, FAILED 2, GOT_TEXT 3, GOT_BINARY 4, CLOSED 5, SENT 6).
+host-parts
+start
+# It does not open.
+click button "Open"
+socket 1 2 0 "no route"
+dump
+# Messages of both kinds, a send, the bytes that wait, and the close of the server.
+click button "Open"
+socket 2 1 0 "chat"
+socket 2 3 0 "hi"
+socket 2 4 0 "abc"
+click button "Text"
+click button "Amount"
+socket 2 6 5 ""
+dump
+click button "Amount"
+# A second task cannot wait, and a bad code closes nothing.
+click button "Wait"
+dump
+click button "Bad close"
+socket 2 5 69537 "bye"
+dump
+click button "Text"
+# A late event of a connection that ended, and one that never was.
+socket 2 3 0 "late"
+socket 77 3 0 "nobody"
+# This end closes; nothing goes out after it.
+click button "Open"
+socket 3 1 0 ""
+click button "Close"
+click button "Text"
+dump
+socket 3 3 0 "on its way"
+socket 3 5 69536 "done"
+dump
+# The line breaks.
+click button "Open"
+socket 4 1 0 ""
+socket 4 5 1006 ""
+dump
+# The task ends, so the connection does.
+click button "Open"
+socket 5 1 0 ""
+click button "Stop"
+socket 5 3 0 "late"
+click button "Text"
+dump
+# It ends while it opens.
+click button "Open"
+click button "Stop"
+socket 6 1 0 ""
+dump

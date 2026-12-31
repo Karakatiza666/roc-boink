@@ -5,7 +5,7 @@
 # | Bundle            | Kind     | From              | Holds |
 # |-------------------|----------|-------------------|-------|
 # | roc-boink-mobile  | package  | packages/mobile   | the .roc modules (Mobile, MobileAnim), LICENSE |
-# | roc-boink-android | platform | platforms/android | main.roc (core by its release URL; x64glibc and arm64glibc: the app as an archive), Host.roc, Worker.roc; android/: apk.sh, engine/libboink_app.map, lib/<abi>/libboink_engine.a, libboink_jni.a, libboink_gpu.a and the libraries of hostlib/media and hostlib/opus (arm64-v8a, x86_64; no debug info), media/ with their licenses, wgpu/ (<abi>/libwgpu_native.so of wgpu-native, THIRD_PARTY_LICENSES.md with every license text in full; apk.sh puts the .so and the list into a GPU app only), include/boink_engine.h and boink_mobile.h, the Gradle host (settings.gradle.kts, gradle.properties, host/app/, host/core/src/main/); template/; LICENSE, THIRD_PARTY_NOTICES.md, licenses/, LICENSE-APACHE, THIRD_PARTY_LICENSES.md, UPSTREAM.md |
+# | roc-boink-android | platform | platforms/android | main.roc (core by its release URL; x64glibc and arm64glibc: the app as an archive), Host.roc, WebSocket.roc, Worker.roc; android/: apk.sh, engine/libboink_app.map, lib/<abi>/libboink_engine.a, libboink_jni.a, libboink_gpu.a and the libraries of hostlib/media and hostlib/opus (arm64-v8a, x86_64; no debug info), media/ with their licenses, wgpu/ (<abi>/libwgpu_native.so of wgpu-native, THIRD_PARTY_LICENSES.md with every license text in full; apk.sh puts the .so and the list into a GPU app only), include/boink_engine.h and boink_mobile.h, the Gradle host (settings.gradle.kts, gradle.properties, host/app/, host/core/src/main/, host/sockets/); template/; LICENSE, THIRD_PARTY_NOTICES.md, licenses/, LICENSE-APACHE, THIRD_PARTY_LICENSES.md, UPSTREAM.md |
 #
 # An app names `pf: platform "<roc-boink-android URL>"`, core and `mobile: "<roc-boink-mobile URL>"`
 # (`boink new --platform=android`). `boink build --target=arm64glibc` (and x64glibc) makes the app
@@ -51,7 +51,7 @@ android_stage_platform() {
 	rm -rf "$st"
 	# roc bundle needs targets/ (an Archive target has no input file but the app).
 	mkdir -p "$st/android/engine" "$st/android/include" "$st/targets"
-	cp $pf/main.roc $pf/Host.roc $pf/Worker.roc $pf/LICENSE-APACHE $pf/THIRD_PARTY_LICENSES.md $pf/UPSTREAM.md "$st/"
+	cp $pf/main.roc $pf/Host.roc $pf/WebSocket.roc $pf/Worker.roc $pf/LICENSE-APACHE $pf/THIRD_PARTY_LICENSES.md $pf/NOTICES.md $pf/UPSTREAM.md "$st/"
 	replace "$st/main.roc" 'core: "../../packages/core/main.roc",' "core: \"$core_url\","
 	cp $pf/apk.sh $pf/settings.gradle.kts $pf/gradle.properties "$st/android/"
 	cp $pf/engine/libboink_app.map "$st/android/engine/"
@@ -59,14 +59,14 @@ android_stage_platform() {
 	while IFS= read -r f; do
 		mkdir -p "$st/android/$(dirname "${f#"$pf/"}")"
 		cp "$f" "$st/android/${f#"$pf/"}"
-	done < <(git ls-files --others --cached --exclude-standard -- "$pf/host/app" "$pf/host/core/src/main" | LC_ALL=C sort)
+	done < <(git ls-files --others --cached --exclude-standard -- "$pf/host/app" "$pf/host/core/src/main" "$pf/host/sockets" | LC_ALL=C sort)
 	mkdir -p "$st/android/media"
 	cp hostlib/media/PACKS-LICENSES.md hostlib/media/AUDIO-LICENSES.md "$st/android/media/"
 	cp hostlib/opus/LICENSE.md "$st/android/media/OPUS-LICENSE.md"
 	cp zig-out/android/include/boink_engine.h packages/mobile/boink_mobile.h "$st/android/include/"
 	for abi in $ANDROID_ABIS; do
 		mkdir -p "$st/android/lib/$abi"
-		for f in libboink_engine.a libboink_jni.a libboink_gpu.a libboink_media.a libboink_packs.a libboink_audio.a libboink_opus.a; do
+		for f in libboink_engine.a libboink_jni.a libboink_times.a libboink_gpu.a libboink_media.a libboink_packs.a libboink_audio.a libboink_opus.a; do
 			[ -f "zig-out/android/$abi/lib/$f" ] || die "no zig-out/android/$abi/lib/$f ($(android_steps))"
 			cp "zig-out/android/$abi/lib/$f" "$st/android/lib/$abi/"
 		done
@@ -94,14 +94,14 @@ android_stage_check() {
 	grep -qF "core: \"$core_url\"," "$st/main.roc" || { echo "release-android: $st/main.roc does not name core by $core_url" >&2; bad=1; }
 	[ -s "$st/LICENSE" ] || { echo "release-android: no LICENSE in $st" >&2; bad=1; }
 	if [ "$3" = platform ]; then
-		for f in THIRD_PARTY_NOTICES.md LICENSE-APACHE THIRD_PARTY_LICENSES.md UPSTREAM.md licenses/android-ndk/README.md licenses/android-ndk/bionic-crt-BSD-2-Clause.txt android/apk.sh android/engine/libboink_app.map android/settings.gradle.kts android/host/app/build.gradle.kts android/host/app/src/main/AndroidManifest.xml android/include/boink_engine.h android/wgpu/THIRD_PARTY_LICENSES.md android/media/PACKS-LICENSES.md android/media/AUDIO-LICENSES.md android/media/OPUS-LICENSE.md template/app.roc; do
+		for f in THIRD_PARTY_NOTICES.md NOTICES.md LICENSE-APACHE THIRD_PARTY_LICENSES.md UPSTREAM.md licenses/android-ndk/README.md licenses/android-ndk/bionic-crt-BSD-2-Clause.txt android/apk.sh android/engine/libboink_app.map android/settings.gradle.kts android/host/app/build.gradle.kts android/host/app/src/main/AndroidManifest.xml android/include/boink_engine.h android/wgpu/THIRD_PARTY_LICENSES.md android/media/PACKS-LICENSES.md android/media/AUDIO-LICENSES.md android/media/OPUS-LICENSE.md template/app.roc; do
 			[ -s "$st/$f" ] || { echo "release-android: no $f in $st" >&2; bad=1; }
 		done
 		# GPUREL2: each license text that wgpu-native's list names is in the list, in full.
 		python3 -I scripts/wgpu_notices.py check "$st/android/wgpu/THIRD_PARTY_LICENSES.md" >&2 || bad=1
 		for abi in $ANDROID_ABIS; do
 			[ -s "$st/android/wgpu/$abi/libwgpu_native.so" ] || { echo "release-android: no $st/android/wgpu/$abi/libwgpu_native.so" >&2; bad=1; }
-			for f in libboink_engine.a libboink_jni.a libboink_gpu.a libboink_media.a libboink_packs.a libboink_audio.a libboink_opus.a; do
+			for f in libboink_engine.a libboink_jni.a libboink_times.a libboink_gpu.a libboink_media.a libboink_packs.a libboink_audio.a libboink_opus.a; do
 				f=$st/android/lib/$abi/$f
 				if [ ! -s "$f" ]; then
 					echo "release-android: no $f" >&2
@@ -323,7 +323,7 @@ android_self_test() {
 	android_self_test_gpu "$w" "$rel" "$tdir" "$boink" || rc=1
 	# Mutants of the stage: each must fail android_stage_check.
 	core_url=$(url_of roc-boink-core "$rel")
-	for m in path-core no-archive no-bti no-license no-gpu-archive no-wgpu no-gpu-license no-gpu-text; do
+	for m in path-core no-archive no-bti no-license no-notices no-gpu-archive no-wgpu no-gpu-license no-gpu-text; do
 		rm -rf "$w/m"
 		cp -r "$stage/roc-boink-android" "$w/m"
 		case $m in
@@ -339,6 +339,7 @@ android_self_test() {
 				"$bin/llvm-ar" r ../android/lib/arm64-v8a/libboink_packs.a image.o
 			) ;;
 		no-license) rm "$w/m/LICENSE-APACHE" ;;
+		no-notices) rm "$w/m/NOTICES.md" ;;
 		no-gpu-archive) rm "$w/m/android/lib/arm64-v8a/libboink_gpu.a" ;;
 		no-wgpu) rm "$w/m/android/wgpu/x86_64/libwgpu_native.so" ;;
 		no-gpu-license) rm "$w/m/android/wgpu/THIRD_PARTY_LICENSES.md" ;;

@@ -1,5 +1,6 @@
-# A release build of tests/live/yard with `live` and `keep`, and of a copy with neither: no code of
-# packages/live, of the package `save` or of `Kit.keep` is in the first one.
+# A release build of tests/live/yard and of tests/live/field with `live` and `keep`, and of a copy with neither: no
+# code of packages/live, of the package `save` or of `Kit.keep` is in the first one. The view of the author in
+# field/ (`Survey`) is not in it too.
 #   python3 -I tests/live/release.py BOINK ROC
 import os, re, shutil, subprocess, sys
 
@@ -7,7 +8,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 WORK = os.path.join(ROOT, ".tmp/live-release")
 # The order of the types changes some numbers of the code.
 MOST = 16
-TEXTS = [b"live.rows", b"Yard.rows", b"has no `live`"]
+TEXTS = [b"live.rows", b"Yard.rows", b"has no `live`", b"Field.rows", b"Field.shapes", b"of the full speed"]
 
 
 def cut(text, start, end):
@@ -15,10 +16,10 @@ def cut(text, start, end):
     return text[:i] + text[text.index(end, i) + len(end) :]
 
 
-def build(boink, roc, name, edit):
+def build(boink, roc, game, name, edit):
     # As deep as tests/live, because the headers have relative paths.
     app = os.path.join(WORK, name)
-    shutil.copytree(os.path.join(ROOT, "tests/live/yard"), app, ignore=shutil.ignore_patterns(".boink"))
+    shutil.copytree(os.path.join(ROOT, "tests/live", game), app, ignore=shutil.ignore_patterns(".boink"))
     for file, change in edit.items():
         path = os.path.join(app, file)
         with open(path, encoding="utf-8") as f:
@@ -33,24 +34,31 @@ def build(boink, roc, name, edit):
         return f.read()
 
 
+def compare(boink, roc, game, file, start, end):
+    live = build(boink, roc, game, game + "-live", {})
+    plain = build(
+        boink,
+        roc,
+        game,
+        game + "-plain",
+        {
+            file: lambda t: re.sub(r"import (live\.Live|save\.Save)\n", "", cut(t, start, end)).replace("List(Live.Part)", "List({ min : { x : F32, z : F32 }, max : { x : F32, z : F32 } })"),
+            "app.roc": lambda t: re.sub(r"\t(live|save): .*\n", "", cut(t, "keep : ", "kit)\n\n").replace(", keep }", " }")),
+        },
+    )
+    bad = [f"{game}: the build has the text {t.decode()}" for t in TEXTS if t in live]
+    if len(live) - len(plain) > MOST:
+        bad.append(f"{game}: {len(live) - len(plain)} bytes more than with no `live`, and at most {MOST} are right")
+    print("\n".join(bad) if bad else f"live release: {game} {len(live)} bytes, {len(live) - len(plain)} more than with no `live`")
+    return bad
+
+
 def main():
     boink, roc = map(os.path.abspath, sys.argv[1:3])
     shutil.rmtree(WORK, ignore_errors=True)
     os.makedirs(WORK)
-    live = build(boink, roc, "live", {})
-    plain = build(
-        boink,
-        roc,
-        "plain",
-        {
-            "Place.roc": lambda t: cut(t, "\t\tlive: Live.level(", "\n\t\t}),\n").replace("import live.Live\n", "").replace("import save.Save\n", ""),
-            "app.roc": lambda t: re.sub(r"\t(live|save): .*\n", "", cut(t, "keep : ", "kit)\n\n").replace(", keep }", " }")),
-        },
-    )
-    bad = [f"the build has the text {t.decode()}" for t in TEXTS if t in live]
-    if len(live) - len(plain) > MOST:
-        bad.append(f"{len(live) - len(plain)} bytes more than with no `live`, and at most {MOST} are right")
-    print("\n".join(bad) if bad else f"live release: {len(live)} bytes, {len(live) - len(plain)} more than with no `live`")
+    bad = compare(boink, roc, "yard", "Place.roc", "\t\tlive: Live.level(", "\n\t\t}),\n")
+    bad += compare(boink, roc, "field", "Walk.roc", "\t\tlive: Live.tables(", "\n\t\t}),\n")
     sys.exit(1 if bad else 0)
 
 

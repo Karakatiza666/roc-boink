@@ -67,8 +67,8 @@ emit = |opts, batch, results| {
 	path = "packs/${name}.pack"
 	empty : List(Diag)
 	empty = batch.files.keep_if(|f| f.bytes.is_empty()).map(|f| { line: 1, col: 1, title: "EMPTY ART", text: "`${f.path}` is empty.", severity: Warning, file: f.path })
-	if name == "bad" {
-		Err([{ line: 1, col: 1, title: "BAD ART", text: "The directory `bad` is not good.", file: (batch.files.first() ?? { path: "", bytes: [] }).path }])
+	if name == "bad" or batch.files.any(|f| f.bytes == "refused".to_utf8()) {
+		Err([{ line: 1, col: 1, title: "BAD ART", text: "The directory `${name}` is not good.", file: (batch.files.first() ?? { path: "", bytes: [] }).path }])
 	} else {
 		Ok({
 			files: [{ path: if (name == "up") "../up.pack" else path, bytes }],

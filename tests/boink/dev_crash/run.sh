@@ -11,8 +11,11 @@
 # | handler | exit 139     | canned report  | the check report, then the crash line  | 3 build, check |
 # | both  | SIGSEGV        | SIGSEGV        | the crash line, no check report        | 3 build, 3 check |
 # | error | exit 1, report | (not run)      | the build report                       | build       |
+# | jobs  | SIGSEGV, passes with one job | (not run) | (not read)                    | see below   |
 # A roc that crashes runs again with --no-cache, then also with --jobs=1 (main.zig `spawnAgain`).
 # `boink dev` counts the repeats of its builds.
+# Mode `jobs`: after a build that only one job passed, the next 20 builds start with one job, but not with
+# another roc or with the author's own `-j` (main.zig `OneJob`).
 set -u
 boink=$1 work=$3
 here=$(cd "$(dirname "$0")" && pwd)
@@ -46,4 +49,25 @@ for mode in crash handler both error; do
 	esac
 	[ $fail = 0 ] || cat "$work/$mode.log"
 done
+
+# jobs: builds of one app, one after the other.
+d=$work/jobs
+mkdir -p "$d"
+printf 'app [main] { pf: platform "x.roc" }\n\nmain = 1\n' >"$d/app.roc"
+cp "$here/fake_roc.sh" "$work/roc_a.sh"
+cp "$here/fake_roc.sh" "$work/roc_b.sh"
+echo '# Another roc.' >>"$work/roc_b.sh"
+one_job() { # NAME WANTED_CALLS ROC [OPTION]
+	rm -f "$d/roc-calls.txt"
+	FAKE_ROC_LOG=$d/roc-calls.txt FAKE_ROC_MODE=jobs timeout 120 "$boink" build --dev-keep --roc="$3" ${4:+"$4"} --output="$d/out" "$d/app.roc" >"$work/jobs.log" 2>&1
+	calls=$(tr '\n' ' ' <"$d/roc-calls.txt" 2>/dev/null)
+	[ "$calls" = "$2 " ] && ok "jobs: $1" || { bad "jobs: $1: roc calls: $calls"; cat "$work/jobs.log"; }
+}
+one_job "the first build finds that one job passes" "$again_build" "$work/roc_a.sh"
+one_job "-j4 of the author decides" "$again_build" "$work/roc_a.sh" -j4
+one_job "the next build starts with one job" "build --jobs=1" "$work/roc_a.sh"
+one_job "another roc gets its parallel jobs" "$again_build" "$work/roc_b.sh"
+sed -i 's/^[0-9]* /1 /' "$d/.boink/app.jobs"
+one_job "the last build with one job" "build --jobs=1" "$work/roc_b.sh"
+one_job "then the parallel jobs get a try" "$again_build" "$work/roc_b.sh"
 exit $fail

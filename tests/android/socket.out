@@ -1,0 +1,332 @@
+> host-parts
+= | views 0 calls 0 blocks 0
+> start
+= TEMPLATE 1 PROTO 27 ATTRDEF 8 HANDLER 10 SLOT 1 CLONE 1 TEXT 2 ATTR 4 PROP 1 | views 15 calls 8 blocks 1
+> click button "Open"
+host: socket 1 open 100000 "ws://127.0.0.1:8791/echo\nchat,other\nX-Test\tyes"
+= TEXT 1 | views 0 calls 4 blocks 1 tasks 1
+  @0 t1 start
+  @0 t1 write (calls 4)
+  @0 t1 socket 1 ws://127.0.0.1:8791/echo
+> socket 1 2 0 "no route"
+= TEXT 1 | views 0 calls 8 blocks 1
+  @0 t1 write (calls 4)
+  @0 t1 write (calls 4)
+  @0 t1 end
+> dump
+(window
+  (column :spacing "8" :padding "20 20 20 20"
+    (text-field :value "ws://127.0.0.1:8791/echo" :placeholder "Address")
+    (button "TLS")
+    (text :id "state" "network: no route")
+    (text :id "said" "")
+    (row :spacing "8"
+      (button "Open")
+      (button "Stop")
+      (button "Text")
+      (button "Bytes"))
+    (row :spacing "8"
+      (button "Amount")
+      (button "Close")
+      (button "Bad close")
+      (button "Wait"))))
+> click button "Open"
+host: socket 2 open 100000 "ws://127.0.0.1:8791/echo\nchat,other\nX-Test\tyes"
+= TEXT 1 | views 0 calls 4 blocks 1 tasks 1
+  @0 t2 start
+  @0 t2 write (calls 4)
+  @0 t2 socket 2 ws://127.0.0.1:8791/echo
+> socket 2 1 0 "chat"
+= TEXT 1 | views 0 calls 4 blocks 1 tasks 1
+  @0 t2 write (calls 4)
+> socket 2 3 0 "hi"
+= TEMPLATE 1 PROTO 2 CLONE 1 TEXT 1 | views 1 calls 5 blocks 2 tasks 1
+  @0 t2 write (calls 5)
+> socket 2 4 0 "abc"
+= CLONE 1 TEXT 1 | views 1 calls 6 blocks 3 tasks 1
+  @0 t2 write (calls 6)
+> click button "Text"
+host: socket 2 text 0 "hello"
+= TEXT 1 | views 0 calls 12 blocks 3 tasks 1
+  @0 t3 start
+  @0 t3 write (calls 6)
+  @0 t3 write (calls 6)
+  @0 t3 end
+> click button "Amount"
+= TEXT 1 | views 0 calls 12 blocks 3 tasks 1
+  @0 t4 start
+  @0 t4 write (calls 6)
+  @0 t4 write (calls 6)
+  @0 t4 end
+> socket 2 6 5 ""
+= | views 0 calls 0 blocks 3 tasks 1
+> dump
+(window
+  (column :spacing "8" :padding "20 20 20 20"
+    (text-field :value "ws://127.0.0.1:8791/echo" :placeholder "Address")
+    (button "TLS")
+    (text :id "state" "open 'chat'")
+    (text :id "said" "waits 5")
+    (row :spacing "8"
+      (button "Open")
+      (button "Stop")
+      (button "Text")
+      (button "Bytes"))
+    (row :spacing "8"
+      (button "Amount")
+      (button "Close")
+      (button "Bad close")
+      (button "Wait"))
+    (text "text hi")
+    (text "bytes 3, sum 294")))
+> click button "Amount"
+= TEXT 1 | views 0 calls 12 blocks 3 tasks 1
+  @0 t5 start
+  @0 t5 write (calls 6)
+  @0 t5 write (calls 6)
+  @0 t5 end
+> click button "Wait"
+= TEXT 1 | views 0 calls 12 blocks 3 tasks 1
+  @0 t6 start
+  @0 t6 write (calls 6)
+  @0 t6 write (calls 6)
+  @0 t6 end
+> dump
+(window
+  (column :spacing "8" :padding "20 20 20 20"
+    (text-field :value "ws://127.0.0.1:8791/echo" :placeholder "Address")
+    (button "TLS")
+    (text :id "state" "open 'chat'")
+    (text :id "said" "network: another task waits for this connection")
+    (row :spacing "8"
+      (button "Open")
+      (button "Stop")
+      (button "Text")
+      (button "Bytes"))
+    (row :spacing "8"
+      (button "Amount")
+      (button "Close")
+      (button "Bad close")
+      (button "Wait"))
+    (text "text hi")
+    (text "bytes 3, sum 294")))
+> click button "Bad close"
+= TEXT 1 | views 0 calls 12 blocks 3 tasks 1
+  @0 t7 start
+  @0 t7 write (calls 6)
+  @0 t7 write (calls 6)
+  @0 t7 end
+> socket 2 5 69537 "bye"
+= TEXT 1 | views 0 calls 12 blocks 3
+  @0 t2 write (calls 6)
+  @0 t2 write (calls 6)
+  @0 t2 end
+> dump
+(window
+  (column :spacing "8" :padding "20 20 20 20"
+    (text-field :value "ws://127.0.0.1:8791/echo" :placeholder "Address")
+    (button "TLS")
+    (text :id "state" "closed 4001 'bye' by the server")
+    (text :id "said" "invalid close: 1005")
+    (row :spacing "8"
+      (button "Open")
+      (button "Stop")
+      (button "Text")
+      (button "Bytes"))
+    (row :spacing "8"
+      (button "Amount")
+      (button "Close")
+      (button "Bad close")
+      (button "Wait"))
+    (text "text hi")
+    (text "bytes 3, sum 294")))
+> click button "Text"
+= TEXT 1 | views 0 calls 12 blocks 3
+  @0 t8 start
+  @0 t8 write (calls 6)
+  @0 t8 write (calls 6)
+  @0 t8 end
+> socket 2 3 0 "late"
+= | views 0 calls 0 blocks 3
+> socket 77 3 0 "nobody"
+= | views 0 calls 0 blocks 3
+> click button "Open"
+host: socket 3 open 100000 "ws://127.0.0.1:8791/echo\nchat,other\nX-Test\tyes"
+= TEXT 1 | views 0 calls 6 blocks 3 tasks 1
+  @0 t9 start
+  @0 t9 write (calls 6)
+  @0 t9 socket 3 ws://127.0.0.1:8791/echo
+> socket 3 1 0 ""
+= TEXT 1 | views 0 calls 6 blocks 3 tasks 1
+  @0 t9 write (calls 6)
+> click button "Close"
+host: socket 3 close 4000 "done"
+= TEXT 1 | views 0 calls 12 blocks 3 tasks 1
+  @0 t10 start
+  @0 t10 write (calls 6)
+  @0 t10 write (calls 6)
+  @0 t10 end
+> click button "Text"
+= TEXT 1 | views 0 calls 12 blocks 3 tasks 1
+  @0 t11 start
+  @0 t11 write (calls 6)
+  @0 t11 write (calls 6)
+  @0 t11 end
+> dump
+(window
+  (column :spacing "8" :padding "20 20 20 20"
+    (text-field :value "ws://127.0.0.1:8791/echo" :placeholder "Address")
+    (button "TLS")
+    (text :id "state" "open ''")
+    (text :id "said" "closing")
+    (row :spacing "8"
+      (button "Open")
+      (button "Stop")
+      (button "Text")
+      (button "Bytes"))
+    (row :spacing "8"
+      (button "Amount")
+      (button "Close")
+      (button "Bad close")
+      (button "Wait"))
+    (text "text hi")
+    (text "bytes 3, sum 294")))
+> socket 3 3 0 "on its way"
+= CLONE 1 TEXT 1 | views 1 calls 7 blocks 4 tasks 1
+  @0 t9 write (calls 7)
+> socket 3 5 69536 "done"
+= TEXT 1 | views 0 calls 14 blocks 4
+  @0 t9 write (calls 7)
+  @0 t9 write (calls 7)
+  @0 t9 end
+> dump
+(window
+  (column :spacing "8" :padding "20 20 20 20"
+    (text-field :value "ws://127.0.0.1:8791/echo" :placeholder "Address")
+    (button "TLS")
+    (text :id "state" "closed 4000 'done' by this end")
+    (text :id "said" "closing")
+    (row :spacing "8"
+      (button "Open")
+      (button "Stop")
+      (button "Text")
+      (button "Bytes"))
+    (row :spacing "8"
+      (button "Amount")
+      (button "Close")
+      (button "Bad close")
+      (button "Wait"))
+    (text "text hi")
+    (text "bytes 3, sum 294")
+    (text "text on its way")))
+> click button "Open"
+host: socket 4 open 100000 "ws://127.0.0.1:8791/echo\nchat,other\nX-Test\tyes"
+= TEXT 1 | views 0 calls 7 blocks 4 tasks 1
+  @0 t12 start
+  @0 t12 write (calls 7)
+  @0 t12 socket 4 ws://127.0.0.1:8791/echo
+> socket 4 1 0 ""
+= TEXT 1 | views 0 calls 7 blocks 4 tasks 1
+  @0 t12 write (calls 7)
+> socket 4 5 1006 ""
+= TEXT 1 | views 0 calls 14 blocks 4
+  @0 t12 write (calls 7)
+  @0 t12 write (calls 7)
+  @0 t12 end
+> dump
+(window
+  (column :spacing "8" :padding "20 20 20 20"
+    (text-field :value "ws://127.0.0.1:8791/echo" :placeholder "Address")
+    (button "TLS")
+    (text :id "state" "closed 1006 '' by the line, not clean")
+    (text :id "said" "closing")
+    (row :spacing "8"
+      (button "Open")
+      (button "Stop")
+      (button "Text")
+      (button "Bytes"))
+    (row :spacing "8"
+      (button "Amount")
+      (button "Close")
+      (button "Bad close")
+      (button "Wait"))
+    (text "text hi")
+    (text "bytes 3, sum 294")
+    (text "text on its way")))
+> click button "Open"
+host: socket 5 open 100000 "ws://127.0.0.1:8791/echo\nchat,other\nX-Test\tyes"
+= TEXT 1 | views 0 calls 7 blocks 4 tasks 1
+  @0 t13 start
+  @0 t13 write (calls 7)
+  @0 t13 socket 5 ws://127.0.0.1:8791/echo
+> socket 5 1 0 ""
+= TEXT 1 | views 0 calls 7 blocks 4 tasks 1
+  @0 t13 write (calls 7)
+> click button "Stop"
+host: socket 5 drop 1001 ""
+= | views 0 calls 0 blocks 4
+  @0 t13 cancel (key)
+  @0 t13 write dropped (canceled)
+  @0 t13 end (canceled)
+> socket 5 3 0 "late"
+= | views 0 calls 0 blocks 4
+> click button "Text"
+= TEXT 1 | views 0 calls 14 blocks 4
+  @0 t14 start
+  @0 t14 write (calls 7)
+  @0 t14 write (calls 7)
+  @0 t14 end
+> dump
+(window
+  (column :spacing "8" :padding "20 20 20 20"
+    (text-field :value "ws://127.0.0.1:8791/echo" :placeholder "Address")
+    (button "TLS")
+    (text :id "state" "open ''")
+    (text :id "said" "closed 1001 '' by this end")
+    (row :spacing "8"
+      (button "Open")
+      (button "Stop")
+      (button "Text")
+      (button "Bytes"))
+    (row :spacing "8"
+      (button "Amount")
+      (button "Close")
+      (button "Bad close")
+      (button "Wait"))
+    (text "text hi")
+    (text "bytes 3, sum 294")
+    (text "text on its way")))
+> click button "Open"
+host: socket 6 open 100000 "ws://127.0.0.1:8791/echo\nchat,other\nX-Test\tyes"
+= TEXT 1 | views 0 calls 7 blocks 4 tasks 1
+  @0 t15 start
+  @0 t15 write (calls 7)
+  @0 t15 socket 6 ws://127.0.0.1:8791/echo
+> click button "Stop"
+host: socket 6 drop 1001 ""
+= | views 0 calls 0 blocks 4
+  @0 t15 cancel (key)
+  @0 t15 write dropped (canceled)
+  @0 t15 end (canceled)
+> socket 6 1 0 ""
+= | views 0 calls 0 blocks 4
+> dump
+(window
+  (column :spacing "8" :padding "20 20 20 20"
+    (text-field :value "ws://127.0.0.1:8791/echo" :placeholder "Address")
+    (button "TLS")
+    (text :id "state" "opening")
+    (text :id "said" "closed 1001 '' by this end")
+    (row :spacing "8"
+      (button "Open")
+      (button "Stop")
+      (button "Text")
+      (button "Bytes"))
+    (row :spacing "8"
+      (button "Amount")
+      (button "Close")
+      (button "Bad close")
+      (button "Wait"))
+    (text "text hi")
+    (text "bytes 3, sum 294")
+    (text "text on its way")))

@@ -27,9 +27,10 @@ Frame :: [].{
 	Spec : { surface : Str, at : Str, labels : List(Str), ui_every_ns : U64 }
 
 	## `commands`: the command list of the turn ([] for none). `Idle` stops the loop until the
-	## next write under `at`. `on_arrival`: run an `Arrival` turn when something arrives, for
-	## a step that waits for it.
-	Out : { commands : List(U8), changed : U64, run : [Continue, Idle], on_arrival : Bool }
+	## next write under `at`. `Wake` goes on, and refreshes the view now and not after `ui_every_ns`,
+	## so that a task in `Io.when!` sees the write of this turn. `on_arrival`: run an `Arrival` turn
+	## when something arrives, for a step that waits for it.
+	Out : { commands : List(U8), changed : U64, run : [Continue, Idle, Wake], on_arrival : Bool }
 
 	## What the host gives the platform for one frame, encoded.
 	Raw : { fixed : List(U8), events : List(U8), readbacks : List(U8), mail : List(U8) }
@@ -222,7 +223,10 @@ Frame :: [].{
 	## `mail` of the next turn, where `Arrivals.told` reads it, and an idle loop runs a turn for it. So
 	## it is input as a key is: a `Tape` has it, and a replay needs no page. A text that is sent before
 	## the first turn can be lost.
-	tell! : Ctx(s), Str => {}
+	##
+	## A component has no `Ctx`. It counts what it asks for, and an effect sends it:
+	## `<boink:effect do={|c| Frame.tell!(c, asked.text)} key={asked.n.to_str()} />`.
+	tell! : c, Str => {} where [c.port_send! : c, Str, Str => {}]
 	tell! = |ctx, text| ctx.port_send!("boink.tell", text)
 
 	## A frame loop over the part `w` of the model.

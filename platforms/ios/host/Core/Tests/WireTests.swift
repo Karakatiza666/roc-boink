@@ -44,6 +44,7 @@ func wireTests() {
         same(Wire.length, group(mobile, "LENGTH"), "LENGTH")
         same(Wire.halign, group(mobile, "HALIGN"), "HALIGN")
         same(Wire.valign, group(mobile, "VALIGN"), "VALIGN")
+        same(Wire.anchorWords, group(mobile, "ANCHOR"), "ANCHOR")
         same(Wire.color, group(mobile, "COLOR"), "COLOR")
         same(Wire.styleWords, group(mobile, "STYLE"), "STYLE")
         same(Wire.variant, group(mobile, "VARIANT"), "VARIANT")

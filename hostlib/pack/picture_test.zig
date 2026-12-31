@@ -10,14 +10,14 @@ const ramp_rgba = @embedFile("ramp.png.rgba");
 const photo = @embedFile("colors.jpg");
 const photo_rgba = @embedFile("colors.jpg.rgba");
 
-const File = struct { channels: u32 = 15, left: u32 = 0, top: u32 = 0, width: u32, height: u32, bytes: []const u8 };
+const File = struct { channels: u32 = 15, edge: u32 = 0, left: u32 = 0, top: u32 = 0, width: u32, height: u32, bytes: []const u8 };
 const Texture = struct { width: u32, height: u32, levels: u32 = 1, small: u32 = 0, fill: u32 = 0xffff_ffff };
 
 fn inputOf(arena: std.mem.Allocator, t: Texture, list: []const File) ![]u8 {
     var out: std.ArrayList(u8) = .empty;
     var words: std.ArrayList(u32) = .empty;
     try words.appendSlice(arena, &.{ t.width, t.height, t.levels, t.small, t.fill, @intCast(list.len) });
-    for (list) |f| try words.appendSlice(arena, &.{ f.channels, f.left, f.top, f.width, f.height, @intCast(f.bytes.len) });
+    for (list) |f| try words.appendSlice(arena, &.{ f.channels + 16 * f.edge, f.left, f.top, f.width, f.height, @intCast(f.bytes.len) });
     for (words.items) |w| try out.appendSlice(arena, std.mem.asBytes(&std.mem.nativeToLittle(u32, w)));
     for (list) |f| try out.appendSlice(arena, f.bytes);
     return out.items;
@@ -150,6 +150,33 @@ test "the tool puts picture files into a texture" {
         const want: *const [4]u8 = if (x < 8 and y < 8) ramp_rgba[4 * (y * 8 + x) ..][0..4] else if (x >= 9 and y >= 1) ramp_rgba[4 * ((y - 1) * 8 + x - 9) ..][0..4] else &.{ 1, 2, 3, 4 };
         try testing.expectEqualSlices(u8, want, texels[4 * (y * 17 + x) ..][0..4]);
     };
+}
+
+test "alpha gets 255 minus red of a file" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const slice = slicesOf(try tool.run(arena, &.{ "picture", "pixels" }, try inputOf(arena, .{ .width = 8, .height = 8, .fill = 0x04030201 }, &.{.{ .channels = 256 + 8, .width = 8, .height = 8, .bytes = ramp }})))[1];
+    const got = try texelsOf(arena, slice, 8, 8, 1);
+    for (0..64) |i| try testing.expectEqualSlices(u8, &.{ 1, 2, 3, 255 - ramp_rgba[4 * i] }, got[4 * i ..][0..4]);
+}
+
+test "the outer texels of a part go on around it" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const args: []const []const u8 = &.{ "picture", "pixels" };
+    const texture: Texture = .{ .width = 14, .height = 13, .fill = 0x04030201 };
+    const slice = slicesOf(try tool.run(arena, args, try inputOf(arena, texture, &.{.{ .edge = 2, .left = 3, .top = 2, .width = 8, .height = 8, .bytes = ramp }})))[1];
+    const got = try texelsOf(arena, slice, 14, 13, 1);
+    for (0..13) |y| for (0..14) |x| {
+        const near = 8 * @as(usize, @max(2, @min(y, 9)) - 2) + @as(usize, @max(3, @min(x, 10)) - 3);
+        const want: *const [4]u8 = if (x >= 1 and x < 13 and y < 12) ramp_rgba[4 * near ..][0..4] else &.{ 1, 2, 3, 4 };
+        try testing.expectEqualSlices(u8, want, got[4 * (y * 14 + x) ..][0..4]);
+    };
+    // An edge that leaves the texture on each of the four sides.
+    for ([_][2]u32{ .{ 1, 2 }, .{ 5, 2 }, .{ 3, 1 }, .{ 3, 4 } }) |at|
+        try testing.expectError(error.BadInput, tool.run(arena, args, try inputOf(arena, texture, &.{.{ .edge = 2, .left = at[0], .top = at[1], .width = 8, .height = 8, .bytes = ramp }})));
 }
 
 test "the small levels are a slice of their own" {

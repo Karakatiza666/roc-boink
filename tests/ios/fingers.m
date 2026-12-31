@@ -1,10 +1,13 @@
 // Touches for the simulator test (tests/ios/game_check.py), as KIF makes them: UITouch objects with a HID event, given to
 // -[UIApplication sendEvent:]. They take the way of a real touch from there on: the hit test, the recognizers of the window, the views.
-// A library of the test only: the app is started with it (DYLD_INSERT_LIBRARIES), and Live/Probe.swift finds `boink_test_finger` by name.
+// It also listens to the sound: each callback that the app gives to its output unit goes through `heard`.
+// A library of the test only: the app is started with it (DYLD_INSERT_LIBRARIES), and Live/Probe.swift finds `boink_test_finger` and `boink_test_sound` by name.
+#import <AudioToolbox/AudioToolbox.h>
 #import <UIKit/UIKit.h>
 #import <dlfcn.h>
 #import <mach/mach_time.h>
 #import <objc/runtime.h>
+#import <stdatomic.h>
 
 typedef CFTypeRef HIDEvent;
 typedef HIDEvent (*MakeHand)(CFAllocatorRef, uint64_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, double, double, double, double, double, Boolean, Boolean, uint32_t);
@@ -105,4 +108,52 @@ __attribute__((visibility("default"))) int boink_test_finger(int id, int phase, 
 	CFRelease(hand);
 	if (phase >= 2) [down removeObjectForKey:@(id)];
 	return 1;
+}
+
+static _Atomic(float) loudest;
+// The libraries of the system have units too. Only a callback of the program itself is heard. -1: none came here.
+static _Atomic(int) played = -1;
+// The callbacks with no memory for the samples, and the size of the last buffer.
+static _Atomic(int) empty, bytes;
+
+static OSStatus heard(void *ctx, AudioUnitRenderActionFlags *flags, const AudioTimeStamp *time, UInt32 bus, UInt32 count, AudioBufferList *out) {
+	const AURenderCallbackStruct *player = ctx;
+	OSStatus status = player->inputProc(player->inputProcRefCon, flags, time, bus, count, out);
+	float most = atomic_load(&loudest);
+	for (UInt32 b = 0; out && b < out->mNumberBuffers; b++) {
+		const float *sample = out->mBuffers[b].mData;
+		if (!sample) atomic_fetch_add(&empty, 1);
+		atomic_store(&bytes, (int)out->mBuffers[b].mDataByteSize);
+		for (UInt32 i = 0; sample && i < out->mBuffers[b].mDataByteSize / 4; i++) most = fmaxf(most, fabsf(sample[i]));
+	}
+	atomic_store(&loudest, most);
+	atomic_fetch_add(&played, count);
+	return status;
+}
+
+static OSStatus setProperty(AudioUnit unit, AudioUnitPropertyID what, AudioUnitScope scope, AudioUnitElement element, const void *data, UInt32 size) {
+	if (what != kAudioUnitProperty_SetRenderCallback || !data || size != sizeof(AURenderCallbackStruct)) return AudioUnitSetProperty(unit, what, scope, element, data, size);
+	Dl_info from;
+	const void *call = (const void *)((const AURenderCallbackStruct *)data)->inputProc;
+	if (!call || !dladdr(call, &from) || strcmp(strrchr(from.dli_fname, '/') ?: "", strrchr(NSBundle.mainBundle.executablePath.UTF8String, '/'))) return AudioUnitSetProperty(unit, what, scope, element, data, size);
+	// It stays, because the unit can call it at any time.
+	AURenderCallbackStruct *player = malloc(sizeof *player);
+	*player = *(const AURenderCallbackStruct *)data;
+	AURenderCallbackStruct mine = { heard, player };
+	atomic_store(&played, 0);
+	return AudioUnitSetProperty(unit, what, scope, element, &mine, sizeof mine);
+}
+
+// The loader gives `setProperty` to each other library that asks for AudioUnitSetProperty.
+__attribute__((used, section("__DATA,__interpose"))) static const struct { const void *mine, *old; } swap[] = { { (const void *)setProperty, (const void *)AudioUnitSetProperty } };
+
+/// Since the last call with the same `what`: 0 the loudest sample, 1 the count of frames (-1: the app opened no device),
+/// 2 the buffers with no memory. 3: the bytes of the last buffer.
+__attribute__((visibility("default"))) double boink_test_sound(int what) {
+	if (what == 0) return atomic_exchange(&loudest, 0);
+	if (what == 2) return atomic_exchange(&empty, 0);
+	if (what == 3) return atomic_load(&bytes);
+	int n = atomic_load(&played);
+	if (n > 0) atomic_fetch_sub(&played, n);
+	return n;
 }

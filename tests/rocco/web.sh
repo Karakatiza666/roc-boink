@@ -42,13 +42,21 @@ scripts/roc-ok.sh "$roc" test -j1 $ROC_LOWER --no-cache tests/rocco/kit/bake/mai
 for app in app cove_app; do
 	scripts/roc-build-app.sh "$roc" speed "tests/rocco/kit/$app.roc" "$work/kit-$app.wasm" || { echo "rocco-web: kit/$app.roc did not build" >&2; exit 1; }
 done
-# The reload of packs (packages/devmode): `boink dev` builds with `on/`, and a release build has no
-# byte of it.
-mark='the new assets do not fit'
+# What only `boink dev` does (packages/devmode): the reload of packs, and the messages for a model whose
+# pack nothing loads and for a picture with too many draws or lamps. It builds with `on/`, and a release build has no byte of it.
 "$roc" build $ROC_LOWER --opt=speed --target=wasm32 --wasm-stack-size=1048576 --no-cache --replace-dep ./packages/devmode/main.roc ./packages/devmode/on/main.roc \
 	--output="$work/kit-dev.wasm" tests/rocco/kit/app.roc > "$work/kit-dev.txt" 2>&1 || true
-grep -qaF "$mark" "$work/kit-dev.wasm" || { tail -20 "$work/kit-dev.txt" >&2; echo "rocco-web: the build of boink dev has no reload of packs" >&2; bad=1; }
-! grep -qaF "$mark" "$work/kit-app.wasm" || { echo "rocco-web: the release build has the reload of packs" >&2; bad=1; }
+for mark in 'the new assets do not fit' 'has no picture, because nothing loads the pack' 'draws or lamps: it can have'; do
+	grep -qaF "$mark" "$work/kit-dev.wasm" || { tail -20 "$work/kit-dev.txt" >&2; echo "rocco-web: the build of boink dev has no text \"$mark\"" >&2; bad=1; }
+	! grep -qaF "$mark" "$work/kit-app.wasm" || { echo "rocco-web: the release build has the text \"$mark\"" >&2; bad=1; }
+done
+# A game without `troops` in its spec has no shader of a crowd.
+for app in app cove_app; do
+	! grep -qaF 'fn vertex_troop' "$work/kit-$app.wasm" || { echo "rocco-web: kit/$app.roc has the shaders of troops" >&2; bad=1; }
+	# One without `net` has no line to a relay.
+	! grep -qaF 'the game left the room of the relay' "$work/kit-$app.wasm" || { echo "rocco-web: kit/$app.roc has the code of net" >&2; bad=1; }
+	! grep -qaF 'the rows of a table must have the same count of numbers' "$work/kit-$app.wasm" || { echo "rocco-web: kit/$app.roc has the code of snapshots" >&2; bad=1; }
+done
 timeout 300 "$node" tests/rocco/kit/web.mjs "$work/kit-app.wasm" "$work/kit-cove_app.wasm" "$work/packs.txt" || bad=1
 
 for opt in speed dev; do

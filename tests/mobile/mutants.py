@@ -32,6 +32,11 @@ def ty(name, case, edits):
     muts.append((name, "typing", edits, case))
 
 
+t("V1 anchor Top is top-start", M, 'Top => "top"\n\t\t\tTopEnd', 'Top => "top-start"\n\t\t\tTopEnd')
+t("V2 Rgba swaps red and blue", M, "Mobile.hex6(r.to_u32() * 65536 + g.to_u32() * 256 + b.to_u32())", "Mobile.hex6(b.to_u32() * 65536 + g.to_u32() * 256 + r.to_u32())")
+t("V3 Rgba without alpha", M, '${Mobile.hex6(a.to_u32()).drop_prefix("0000")}', "")
+t("V4 the anchor prop is align", M, 'Mobile.Prop.static("anchor",', 'Mobile.Prop.static("align",')
+
 # MobileAnim.roc (A1 to A7)
 t("A1 Fade default duration 300", A, "Fade := { duration : U64 ?? 400", "Fade := { duration : U64 ?? 300")
 t("A2 flip delta is shift(1,0)", A, '[(0, "transform:shift(1,1)")]', '[(0, "transform:shift(1,0)")]')
@@ -133,11 +138,11 @@ ty("N1 Row accepts align_x", "bad_n01_align_x_on_row", add_method("Row", "align_
 ty("N2 Column accepts align_y", "bad_n02_align_y_on_column", add_method("Column", "align_y", "align_x"))
 ty("N3 HorizontalAlign has Top", "bad_n03_top_is_not_horizontal", [
     (M, "HorizontalAlign : [Start, Center, End]", "HorizontalAlign : [Start, Center, End, Top]"),
-    (M, 'End => "end"', 'End => "end"\n' + T * 3 + 'Top => "top"'),
+    (M, 'End => "end"\n\t\t}', 'End => "end"\n' + T * 3 + 'Top => "top"\n\t\t}'),
 ])
 ty("N4 VerticalAlign has Start", "bad_n04_start_is_not_vertical", [
     (M, "VerticalAlign : [Top, Center, Bottom]", "VerticalAlign : [Top, Center, Bottom, Start]"),
-    (M, 'Bottom => "bottom"', 'Bottom => "bottom"\n' + T * 3 + 'Start => "start"'),
+    (M, 'Bottom => "bottom"\n\t\t}', 'Bottom => "bottom"\n' + T * 3 + 'Start => "start"\n\t\t}'),
 ])
 ty("N5 Button accepts field", "bad_n05_placeholder_on_button", add_method("Button", "field", "control"))
 ty("N6 Text accepts press", "bad_n06_click_on_text", add_method("Text", "press", "text"))
@@ -196,6 +201,7 @@ ty("O6 Screen has no present", "ok_o6_screen_present", [(M, "Screen : { present 
 ty("N29 a tab icon is any record", "bad_n29_tab_icon_record", [(M, "Tab(r) : { route : r, title : Str, icon : Str }", "Tab(r) : { route : r, title : Str, icon : { asset : Str } }")])
 ty("O7 Tab has no icon", "ok_o7_tabs_value", [(M, "Tab(r) : { route : r, title : Str, icon : Str }", "Tab(r) : { route : r, title : Str, image : Str }")])
 ty("N33 Button accepts entry", "bad_n33_secure_on_button", add_method("Button", "entry", "control"))
+ty("N34 Button accepts fill", "bad_n34_fill_on_button", add_method("Button", "fill", "control"))
 ty("N31 Keyboard has Search", "bad_n31_keyboard_unknown", [
     (M, "Keyboard : [Text, Number, Decimal, Email, Phone, Url]", "Keyboard : [Text, Number, Decimal, Email, Phone, Url, Search]"),
     (M, 'Url => "url"', 'Url => "url"\n' + T * 3 + 'Search => "search"'),

@@ -56,6 +56,7 @@ const stagem = @import("stage.zig");
 const flavor = @import("flavor.zig");
 const hostsm = @import("hosts.zig");
 const mediam = @import("media.zig");
+const noticesm = @import("notices.zig");
 const exportm = @import("export.zig");
 const sitemapm = @import("sitemap.zig");
 const default_icons = @import("default_icons");
@@ -270,6 +271,18 @@ fn placeComponents(m: *Maker) !void {
 
 const licenses_file = "npm-licenses.txt";
 
+/// Put the files of `licenses/` for `part` into the site. Null: those of each site. No page links them.
+fn putNotices(m: *Maker, part: ?[]const u8) !void {
+    for (m.in.platform.notices) |n| {
+        const wanted = if (n.part) |p| part != null and std.mem.eql(u8, p, part.?) else part == null;
+        if (wanted) try m.put(try noticePath(m.a, n), n.text, "");
+    }
+}
+
+fn noticePath(a: Allocator, n: Notice) ![]const u8 {
+    return try std.fmt.allocPrint(a, "{s}/{s}", .{ noticesm.dir, n.name });
+}
+
 fn dataOf(files: []const bundlem.File, path: []const u8) []const u8 {
     for (files) |f| if (std.mem.eql(u8, f.path, path)) return f.data;
     unreachable;
@@ -311,12 +324,25 @@ pub const Addon = struct {
     text: []const u8,
     /// Its other files (`addon_parts`); `path` is the name without the add-on's: `mixer.wasm`.
     parts: []const File = &.{},
+    /// The path of a file of `addon_parts` that `zig build host` makes and this checkout does not have.
+    missing: ?[]const u8 = null,
 };
 
 /// The files of the platform that a site holds.
 pub const Platform = struct {
     runtime: []const u8,
     addons: []const Addon = &.{},
+    /// The files of `licenses/` in a site (notices.zig). Empty: a release before them.
+    notices: []const Notice = &.{},
+};
+
+/// A file of `licenses/`. `part`: the site has it with this file of `addon_parts` only.
+const Notice = struct { name: []const u8, text: []const u8, part: ?[]const u8 = null };
+
+/// The license lists of the decoders: beside a release's main.roc, and in a checkout.
+const part_notices = [_]struct { part: []const u8, name: []const u8, bundled: []const u8, in_repo: []const u8 }{
+    .{ .part = "audio.decode.wasm", .name = "boink-audio.md", .bundled = "media/AUDIO-LICENSES.md", .in_repo = "../../hostlib/media/AUDIO-LICENSES.md" },
+    .{ .part = "audio.opus.wasm", .name = "boink-opus.md", .bundled = "media/OPUS-LICENSE.md", .in_repo = "../../hostlib/opus/LICENSE.md" },
 };
 
 pub const Input = struct {
@@ -520,6 +546,11 @@ pub fn make(a: Allocator, io: Io, all: Input) !Made {
 
     if (in.components.len > 0 and addonOf(in.platform, "js") == null) try m.fail(try std.fmt.allocPrint(a, "{s}.js", .{in.components[0].name}), "JS PLATFORM", "The web platform of this app has no js.js, which starts the component. Use a newer release of the platform.", .{});
 
+    for (in.platform.addons) |ad| if (ad.missing) |path| {
+        const repo = std.fs.path.dirname(std.fs.path.dirname(std.fs.path.dirname(std.fs.path.dirname(path) orelse "") orelse "") orelse "") orelse ".";
+        try m.fail(path, "WEB HOST", "The app needs this file, and the checkout has not built it. Run `zig build host` in {s}, then build the app again.", .{repo});
+    };
+
     // `www/`: the files copied as they are, the CSS links, the template.
     var template: ?[]const u8 = null;
     var www: std.ArrayList(File) = .empty;
@@ -535,6 +566,7 @@ pub fn make(a: Allocator, io: Io, all: Input) !Made {
         try npm.append(a, path);
     }
     if (!in.dev and m.errors == 0) if (try licensesOf(&m)) |text| try m.put(licenses_file, text, "");
+    if (!in.dev) try putNotices(&m, null);
 
     // The shell.
     const shell: []const u8 = blk: {
@@ -637,6 +669,7 @@ pub fn make(a: Allocator, io: Io, all: Input) !Made {
             // The decoder of Opus sounds.
             if (!opus and std.mem.startsWith(u8, p.path, "opus.")) continue;
             try m.put(try std.fmt.allocPrint(a, "{s}/{s}.{s}", .{ boink_dir, stem, p.path }), p.data, "");
+            if (!in.dev) try putNotices(&m, try std.fmt.allocPrint(a, "{s}.{s}", .{ ad.name, p.path }));
         }
     }
     var hosts_made: hostsm.Out = .{};
@@ -1155,7 +1188,8 @@ fn inlineTemplate(a: Allocator, t: []const u8, files: []const File, used: []bool
     return o.items;
 }
 
-/// The one file of `Web.single` (RT16c): `Made.files` has it, at `web.path`.
+/// The one file of `Web.single` (RT16c): `Made.files[0]` has it, at `web.path`. The files after it are
+/// those of `licenses/`, for the folder of the page.
 ///
 ///     <!DOCTYPE html>
 ///     <html lang="en"><head> ... the CSP meta (the SHA-256 of the module), <style> ... </style></head>
@@ -1278,9 +1312,11 @@ pub fn makeSingle(a: Allocator, io: Io, all: Input) !Made {
         try d.warn(0, "WEB SINGLE ASSETS", "These files of `www/` are not in the file: {s}. A page of one file reads a file only where the CSS or the page names it (`url(img/x.png)`, `<link rel=\"icon\" href=\"favicon.ico\">`). Reference them by a full URL, or use Web.site.", .{rest.items});
         try m.out.appendSlice(a, d.out.items);
     }
-    const files = try a.alloc(File, 1);
-    files[0] = .{ .path = in.web.path, .data = html };
-    return .{ .files = files, .messages = m.out.items };
+    var files: std.ArrayList(File) = .empty;
+    try files.append(a, .{ .path = in.web.path, .data = html });
+    // This shape writes no decoder files (`addon_parts`), so it needs no license of them.
+    for (in.platform.notices) |n| if (n.part == null) try files.append(a, .{ .path = try noticePath(a, n), .data = n.text });
+    return .{ .files = files.items, .messages = m.out.items };
 }
 
 /// The boot of the module: the wasm from the data block, the flags, the options and the add-ons.
@@ -1353,19 +1389,22 @@ pub fn write(a: Allocator, io: Io, app_dir: []const u8, dir: []const u8, manifes
     if (cwd.readFileAlloc(io, manifest, a, .limited(16 << 20))) |old| {
         var lines = std.mem.splitScalar(u8, old, '\n');
         var olds: std.ArrayList([]const u8) = .empty;
+        // The files that are not in `licenses/`.
+        var pages: usize = 0;
         var old_dir: ?[]const u8 = null;
         while (lines.next()) |l| {
             if (std.mem.startsWith(u8, l, dir_mark)) old_dir = plainDir(l[dir_mark.len..]);
             if (l.len == 0 or l[0] == '/' or l[0] == '\\' or hasDotDot(l)) continue;
             try olds.append(a, l);
+            pages += @intFromBool(!std.mem.startsWith(u8, l, noticesm.dir ++ "/"));
         }
         if (old_dir == null or std.mem.eql(u8, old_dir.?, plainDir(dir))) {
             try removeOld(a, io, out_dir, olds.items);
         } else for (olds.items) |l| {
             const p = if (std.mem.eql(u8, old_dir.?, ".")) l else try std.fs.path.join(a, &.{ old_dir.?, l });
             cwd.access(io, try std.fs.path.join(a, &.{ app_dir, p }), .{}) catch continue;
-            // One file (`Web.single`) by its name, a site by its directory.
-            left = if (olds.items.len == 1) p else try std.fmt.allocPrint(a, "{s}/", .{old_dir.?});
+            // The page of `Web.single` by its name, because its directory can be that of the app. A site by its directory.
+            left = if (pages == 1) p else try std.fmt.allocPrint(a, "{s}/", .{old_dir.?});
             break;
         }
     } else |_| {}
@@ -1514,18 +1553,36 @@ pub fn loadPlatform(a: Allocator, io: Io, env: *const std.process.Environ.Map, a
         const file = try std.fmt.allocPrint(a, "{s}.js", .{name});
         const text = try readJs(a, io, www, file, repo) orelse continue;
         var parts: std.ArrayList(File) = .empty;
+        var missing: ?[]const u8 = null;
         for (addon_parts) |part| {
             if (!std.mem.startsWith(u8, part, name) or part[name.len] != '.') continue;
             const is_script = std.mem.endsWith(u8, part, ".js");
-            const data = (if (is_script) try readJs(a, io, www, part, repo) else Io.Dir.cwd().readFileAlloc(io, try std.fs.path.join(a, &.{ www, part }), a, .limited(16 << 20)) catch null) orelse continue;
+            const data = (if (is_script) try readJs(a, io, www, part, repo) else Io.Dir.cwd().readFileAlloc(io, try std.fs.path.join(a, &.{ www, part }), a, .limited(16 << 20)) catch null) orelse {
+                // A release has the parts that its scripts ask for.
+                if (repo and missing == null) missing = try std.fs.path.join(a, &.{ www, part });
+                continue;
+            };
             try parts.append(a, .{ .path = part[name.len + 1 ..], .data = data });
         }
-        try ads.append(a, .{ .name = name, .text = text, .parts = parts.items });
+        try ads.append(a, .{ .name = name, .text = text, .parts = parts.items, .missing = missing });
     }
     // A boink that is older than the files leaves a new add-on out of the site, and the page then fails.
     for (0..ads.items.len + 1) |k| if (newAddon(if (k == 0) runtime else ads.items[k - 1].text)) |name|
         return .{ .fail = try std.fmt.allocPrint(a, "this boink is older than the web files in {s}: it does not know their add-on {s}.js. Build boink again (`zig build boink`), or use the boink of that release", .{ www, name }) };
-    return .{ .ok = .{ .runtime = runtime, .addons = ads.items } };
+    return .{ .ok = .{ .runtime = runtime, .addons = ads.items, .notices = try loadNotices(a, io, std.fs.path.dirname(www).?, repo) } };
+}
+
+/// The files of `licenses/` from the folder `dir` of the platform's main.roc.
+fn loadNotices(a: Allocator, io: Io, dir: []const u8, repo: bool) ![]const Notice {
+    const cwd = Io.Dir.cwd();
+    const file = try noticesm.ofPlatform(a, io, dir) orelse return &.{};
+    var out: std.ArrayList(Notice) = .empty;
+    try out.append(a, .{ .name = noticesm.own, .text = try cwd.readFileAlloc(io, file, a, .limited(16 << 20)) });
+    for (part_notices) |n| {
+        const path = try std.fs.path.join(a, &.{ dir, if (repo) n.in_repo else n.bundled });
+        try out.append(a, .{ .name = n.name, .text = try cwd.readFileAlloc(io, path, a, .limited(16 << 20)), .part = n.part });
+    }
+    return out.items;
 }
 
 /// The first add-on that the script `text` asks for (`addon('NAME')`) and `addon_names` lacks.
@@ -1952,6 +2009,41 @@ test "site: the add-ons of assets, text, audio, devices and saves, their files a
     try std.testing.expect(std.mem.indexOf(u8, one.files[0].data, "return import.meta.url;") != null);
 }
 
+test "licenses/: the notices of the platform, and those of a decoder only with the decoder" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var in = testIn(null, .{});
+    in.app_dir = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    in.platform.addons = &.{.{ .name = "audio", .text = "export function audio() {}\n", .parts = &.{ .{ .path = "decode.wasm", .data = "vorbis" }, .{ .path = "opus.js", .data = "js" }, .{ .path = "opus.wasm", .data = "opus" } } }};
+    in.platform.notices = &.{ .{ .name = "boink.md", .text = "own" }, .{ .name = "boink-audio.md", .text = "sounds", .part = "audio.decode.wasm" }, .{ .name = "boink-opus.md", .text = "libopus", .part = "audio.opus.wasm" } };
+    try tmp.dir.createDirPath(io, "assets");
+    const both = "boink:core.Asset.open! boink:core.Audio.open!";
+    for ([_]struct { wasm: []const u8, sound: []const u8, want: []const u8 }{
+        .{ .wasm = "plain", .sound = mediam.opus_mark, .want = "boink.md" },
+        .{ .wasm = both, .sound = "vorbis", .want = "boink-audio.md boink.md" },
+        .{ .wasm = both, .sound = mediam.opus_mark, .want = "boink-audio.md boink-opus.md boink.md" },
+    }) |case| {
+        try tmp.dir.writeFile(io, .{ .sub_path = "assets/s.pack", .data = case.sound });
+        in.wasm = case.wasm;
+        const made = try make(a, io, in);
+        try std.testing.expectEqual(@as(u32, 0), made.errors);
+        var got: std.ArrayList(u8) = .empty;
+        for (made.files) |f| if (std.mem.startsWith(u8, f.path, "licenses/")) try got.print(a, "{s}{s}", .{ if (got.items.len == 0) "" else " ", f.path["licenses/".len..] });
+        try std.testing.expectEqualStrings(case.want, got.items);
+    }
+    // `makeSingle` writes no decoder files, so this app of sounds gets no license of them.
+    in.web = .{ .shape = .single, .path = "app.html" };
+    in.platform.runtime = "export async function mount() {}\n";
+    const one = try makeSingle(a, io, in);
+    try std.testing.expectEqual(@as(u32, 0), one.errors);
+    try std.testing.expectEqual(@as(usize, 2), one.files.len);
+    try std.testing.expectEqualStrings("licenses/boink.md", one.files[1].path);
+}
+
 test "site: the folder assets/ and the assets of plugins, for an app of core Asset" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -2209,4 +2301,7 @@ test "site write: another output directory keeps its files and the user's, and t
     try std.testing.expectEqualStrings("b.html", (try write(a, io, root, "dist", manifest, &site)).?);
     // Only once: the next build knows only its own files.
     try std.testing.expect(try write(a, io, root, "dist/", manifest, &site) == null);
+    // The note names the page, and not the directory of the app.
+    _ = try write(a, io, root, "", manifest, &.{ .{ .path = "c.html", .data = "o" }, .{ .path = "licenses/boink.md", .data = "l" } });
+    try std.testing.expectEqualStrings("c.html", (try write(a, io, root, "dist", manifest, &site)).?);
 }

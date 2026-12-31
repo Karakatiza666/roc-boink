@@ -3,7 +3,11 @@
 //! docs/DEV-MODEL-KEEP.md 7; docs/MOBILE_DEV_DESIGN.md).
 //!
 //!   boink dev [--host=web|blitz|macos|dvui|android|ios] [--device=ID] [--port=N] [--poll-ms=N] [--max-seconds=N]
-//!             [--max-builds=N] [--no-host-build] [boink build options] [app.roc] [-- app arguments]
+//!             [--max-builds=N] [--no-host-build] [--stdio] [boink build options] [app.roc] [-- app arguments]
+//!
+//! `--stdio` is for a program that starts `boink dev`, such as an editor: the messages, and the output
+//! of a desktop app, go to standard output, and the session ends when standard input closes. So it
+//! also ends when that program crashes.
 //!
 //! Without `app.roc`, `dev` takes `app.roc` of the working directory.
 //!
@@ -20,18 +24,25 @@
 //! | `specs`  | `specs` `{"build","seq","data"}`            | `dev-specs`: `specs <build> <seq>\n` + the data     |
 //! |          |                                              | after a failed build: empty `dev-error`           |
 //! | `pages`  | `pages` `{"pages"}` (static export)         | -                                                  |
-//! | `assets` | `assets` `{"paths"}`                        | -                                                  |
+//! | `assets` | `assets` `{"paths"}`                        | DVUI: `dev-assets`: `assets <seq>\n` + the paths;    |
+//! |          |                                              | the host answers in `dev-assets-taken`            |
+//! | `mended` | `mended` `{}` (after a `fail` of assets)     | empty `dev-error`                                  |
 //!
 //! When roc crashes in a build (a signal, or exit 128 + N: boink build's `crash_prefix` line),
 //! `fail` holds the report of `boink check` on the app, then the crash line (`Dev.checkReport`).
 //! Web: boink's own server (devserve.zig) serves `<app dir>/.boink/<app>/web/app.wasm`; a change in
 //! `<app dir>/www/` reloads the page with no build; the page keeps the model (D4d).
-//! Web, assets: a change in `<app dir>/assets/` runs no build. A change in the `sources` of a
-//! plugin runs the plugins only (`boink emit --app= --assets`), and a build when a module of
-//! theirs changed. The pages get the changed paths (`assets`).
+//! Web, DVUI, Android and iOS, assets: a change in `<app dir>/assets/` runs no build. A change in the `sources` of
+//! a plugin runs the plugins only (`boink emit --app= --assets`), and a build when a module of
+//! theirs changed. The app gets the changed paths (`assets`). When a plugin refuses a source, the app
+//! goes on with the old files, and the next good save needs no build either. A DVUI app that does
+//! not take the files starts again. On the other native hosts, a changed source is a build.
+//! Web and DVUI, values (`plugin.Data`): a change of only a value of a claimed file runs no build. The app
+//! gets the file of the value (`boink emit --app= --live`). A value with a fault is a report with its
+//! line, the app goes on with the last good one, and the next good save needs no build.
 //! Packs (packlook.zig): when the running game cannot take a changed pack in place (its images,
 //! a skeleton), one line names the pack and the reason, and the pages load again, as after a
-//! build (web), or the app starts again (desktop). Not on a device, which gets no assets.
+//! build (web), or the app starts again (desktop, device).
 //! `devmode`: a dependency `.../devmode/main.roc` with an `on/main.roc` beside it is built from
 //! `on/` in each build of `boink dev` (main.zig, stage.zig `devMode`): packages/devmode, with
 //! which rocco's `Kit` loads changed packs in place, at no cost to a release build.
@@ -173,6 +184,8 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
             o.device = x[9..];
         } else if (std.mem.eql(u8, x, "--no-host-build")) {
             o.no_host_build = true;
+        } else if (std.mem.eql(u8, x, "--stdio")) {
+            devserve.to_stdout = true;
         } else if (std.mem.eql(u8, x, "--")) {
             for (args[k + 1 ..]) |w| try app_args.append(a, w);
             break;
@@ -360,6 +373,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
     // The programs of the session before can be those of this one.
     if (dev.site) dev.exported = try dev.hasPages(a);
     interrupt.install();
+    if (devserve.to_stdout) try interrupt.followStdin(io);
     defer dev.end();
 
     dev.build() catch |e| {
@@ -367,7 +381,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
         return e;
     };
     if (dev.stopped) return 1;
-    var app_stamp = stamp(io, app_dir, &dev.watch);
+    var app_stamp = dev.stampAfter();
     // The other files of the last good build: after a failed build, templates alone do not decide.
     var good_other = app_stamp.other;
     var www_stamp = stampWww(io, www);
@@ -376,6 +390,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
     const start = now(io);
     while (!interrupt.hit() and (o.max_seconds == 0 or now(io) - start < o.max_seconds * std.time.ms_per_s)) {
         try io.sleep(.fromMilliseconds(o.poll_ms), .awake);
+        dev.lookApp();
         var s = stamp(io, app_dir, &dev.watch);
         if (!std.meta.eql(s, app_stamp)) {
             // Wait until the files stay the same for one poll (an editor may write in steps).
@@ -393,9 +408,9 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
             const new_code = s.boink != app_stamp.boink or s.other != app_stamp.other;
             const only_boink = s.other == good_other and !new_sources;
             app_stamp = s;
-            // On the web, a change of the files of `assets/` and of the sources of the plugins
-            // needs no build, when the plugins' modules stay the same.
-            const no_build = host == .web and !new_code and (new_sources or new_assets) and try dev.swapAssets(new_sources);
+            // On the web, on DVUI and on a device, a change of the files of `assets/` and of the sources of the
+            // plugins needs no build, when the plugins' modules stay the same.
+            const no_build = (host == .web or host == .dvui or host.remote()) and !new_code and (new_sources or new_assets) and try dev.swapAssets(new_sources);
             // A change of `assets/` alone builds nothing on a native host either: the app reads
             // its files itself.
             const only_assets = !new_code and !new_sources;
@@ -410,7 +425,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
                     return e;
                 };
                 // The build may name other claims, deps or plugin code.
-                app_stamp = stamp(io, app_dir, &dev.watch);
+                app_stamp = dev.stampAfter();
                 if (!dev.failed) good_other = app_stamp.other;
             } else if (new_assets and !no_build) try dev.postAssets();
         }
@@ -439,7 +454,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
                         try say(io, "{s}\nboink dev: the page keeps the last good shell\n", .{text});
                         www_failed = true;
                         try dev.post(.{ .fail = text });
-                    } else if (dev.failed and !www_failed) {
+                    } else if (dev.failed and !dev.runsNewest() and !www_failed) {
                         // The page keeps the report of the failed build; the next good one reloads it.
                     } else try dev.post(.{ .reload = .{ .build = dev.good, .nokeep = dev.nokeep() } });
                 }
@@ -479,6 +494,21 @@ const interrupt = struct {
 
     fn on(_: std.posix.SIG) callconv(.c) void {
         flag.store(true, .seq_cst);
+    }
+
+    /// `--stdio`: the end of standard input is a SIGTERM to boink and its children, so that a build
+    /// that runs ends too. On Windows, and when boink does not lead its process group, the build first goes to its end.
+    fn followStdin(io: Io) !void {
+        (try std.Thread.spawn(.{}, untilEnd, .{io})).detach();
+    }
+
+    fn untilEnd(io: Io) void {
+        var buf: [256]u8 = undefined;
+        var r = Io.File.stdin().readerStreaming(io, &buf);
+        _ = r.interface.discardRemaining() catch {};
+        if (flag.swap(true, .seq_cst) or builtin.os.tag == .windows) return;
+        const pid = if (builtin.os.tag == .linux) std.os.linux.getpid() else std.c.getpid();
+        std.posix.kill(-pid, .TERM) catch {};
     }
 };
 
@@ -537,6 +567,14 @@ const Dev = struct {
     stopped: bool = false,
     /// The host shows a failed build's report.
     failed: bool = false,
+    /// That report is of a plugin that refused a source, and the running app is the newest build.
+    assets_failed: bool = false,
+    /// The report is of a value with a fault, and the running app is the newest build.
+    live_failed: bool = false,
+    /// A device: `<out>/assets/` is of this session (`mirrorAssets`).
+    mirrored: bool = false,
+    /// The number of the last `assets` for a DVUI app.
+    assets_seq: u32 = 0,
     /// How often roc crashed in a build of this session and ran again (main.zig `spawnAgain`).
     roc_crashes: u32 = 0,
     /// Level-2 changes sent.
@@ -550,6 +588,13 @@ const Dev = struct {
     /// What the plugins of the app make the loop watch, from the last build (`Watch`).
     watch: Watch = .{},
     watch_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
+    /// A source was saved while the last build ran, so the build can have the old text.
+    saved_in_build: bool = false,
+    /// The sources when the last build ended. Null: roc did not run.
+    built_sources: ?Stamp = null,
+    /// The files of `built_sources`.
+    built_watch: Watch = .{},
+    built_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
     /// The files of `assets/` that the pages have, each with its stamp (`assetStamps`).
     assets: std.StringHashMapUnmanaged(u64) = .empty,
     assets_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
@@ -557,7 +602,8 @@ const Dev = struct {
     packs: Packs = .none,
     packs_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
 
-    const Packs = union(enum) { none, unreadable, look: packlook.Look };
+    const Packs = union(enum) { none, unreadable, other_format, look: packlook.Look };
+    const other_format = std.fmt.comptimePrint("packs.index is not of format {d}, which this boink reads (use the boink that belongs to the packages of the game)", .{packlook.format});
 
     /// Read the pack index of the app or of its plugins again. Returns why the game cannot take
     /// it in place of the last one, in `a`.
@@ -574,6 +620,7 @@ const Dev = struct {
             const index = Io.Dir.cwd().readFileAlloc(d.io, try std.fs.path.join(a, &.{ dir, "packs.index" }), a, .limited(16 << 20)) catch continue;
             next = if (packlook.look(keep, d.io, index, dirs)) |l| .{ .look = l } else |e| switch (e) {
                 error.BadIndex => .unreadable,
+                error.OtherFormat => .other_format,
                 error.OutOfMemory => return e,
             };
             break;
@@ -581,9 +628,11 @@ const Dev = struct {
         const why: ?[]const u8 = switch (d.packs) {
             .none => null,
             .unreadable => "boink could not read the packs before this change",
+            .other_format => other_format,
             .look => |*old| switch (next) {
                 .none => null,
                 .unreadable => "boink cannot read packs.index or a file of its packs",
+                .other_format => other_format,
                 .look => |*new| try packlook.reason(a, old, new),
             },
         };
@@ -593,10 +642,10 @@ const Dev = struct {
         return why;
     }
 
-    /// Web, with a good build: run the plugins on their sources and tell the pages which files of
-    /// `assets/` changed. False: a build is needed.
+    /// With a good build: run the plugins on their sources and tell the app which files of `assets/`
+    /// changed, or what is wrong with a source. False: a build is needed.
     fn swapAssets(d: *Dev, sources: bool) !bool {
-        if (d.good == 0 or d.failed or d.exported) return false;
+        if (d.good == 0 or (d.failed and !d.runsNewest()) or d.exported) return false;
         const io = d.io;
         const t0 = now(io);
         if (sources) {
@@ -607,12 +656,30 @@ const Dev = struct {
                 .argv = &.{ d.self, "emit", try std.fmt.allocPrint(a, "--app={s}", .{d.app}), try std.fmt.allocPrint(a, "--roc={s}", .{d.roc()}), "--assets" },
                 .timeout = .{ .duration = .{ .raw = .fromSeconds(300), .clock = .awake } },
             }) catch return false;
+            if (res.term == .exited and res.term.exited == 1) {
+                const report = try std.mem.concat(a, u8, &.{ res.stdout, res.stderr });
+                if (std.mem.trim(u8, report, " \n\r\t").len == 0 or std.mem.indexOf(u8, report, crash_prefix) != null) return false;
+                try say(io, "{s}\nboink dev: the assets failed in {d} ms; the {s} keeps the old ones\n", .{ report, now(io) - t0, if (d.host == .web) "page" else "app" });
+                try d.post(.{ .fail = report });
+                d.assets_failed = true;
+                return true;
+            }
             if (!(res.term == .exited and res.term.exited == 0)) return false;
             // The warnings of the plugins.
             if (res.stderr.len > 0) try say(io, "{s}", .{res.stderr});
         }
-        try d.postAssets();
         try say(io, "boink dev: assets with no build in {d} ms\n", .{now(io) - t0});
+        const last = d.assets_seq;
+        try d.postAssets();
+        if (d.assets_failed) {
+            d.assets_failed = false;
+            if (!d.live_failed) try d.post(.mended);
+        }
+        const refused = if (d.rem) |r| r.took == .no else sources and d.assets_seq != last and d.desk.child != null and !d.assetsTaken();
+        if (refused) {
+            try say(io, "boink dev: no task of the app takes changed assets; the app starts again\n", .{});
+            try d.post(.{ .reload = .{ .build = d.good, .nokeep = d.nokeep() } });
+        }
         return true;
     }
 
@@ -625,19 +692,82 @@ const Dev = struct {
         try assetStamps(a, d.io, d.app_dir, d.stage, &next);
         const changed = try changedPaths(a, &d.assets, &next);
         const why = if (changed.len > 0) try d.lookPacks(a) else null;
-        if (why != null and d.good > 0 and d.rem == null) {
+        if ((d.host == .dvui or d.rem != null) and changed.len > 0) try d.copyAssets(changed);
+        if (d.rem) |r| r.took = .unknown;
+        if (why != null and d.good > 0) {
             try say(d.io, "boink dev: {s}; the {s} again\n", .{ why.?, if (d.host == .web) "page loads" else "app starts" });
             try d.post(.{ .reload = .{ .build = d.good, .nokeep = d.nokeep() } });
-        } else if (d.host == .web and d.good > 0 and changed.len > 0) try d.post(.{ .assets = changed });
+        } else if (d.good > 0 and changed.len > 0) try d.post(.{ .assets = changed });
         d.assets_arena.deinit();
         d.assets_arena = arena_state;
         d.assets = next;
     }
 
-    /// Web: when only values of plugins' modules changed that the running app takes as files
+    /// A device: the files of `assets/` for the program of this build, in `<out>/assets/`.
+    fn mirrorAssets(d: *Dev, a: std.mem.Allocator) !void {
+        if (!d.mirrored) try Io.Dir.cwd().deleteTree(d.io, try std.fs.path.join(a, &.{ d.out, sitem.assets_dir }));
+        d.mirrored = true;
+        var next: std.StringHashMapUnmanaged(u64) = .empty;
+        try assetStamps(a, d.io, d.app_dir, d.stage, &next);
+        try d.copyAssets(try changedPaths(a, &d.assets, &next));
+    }
+
+    /// The changed files at `paths` go to `<out>/assets/`: on DVUI beside the program, where `boink
+    /// build` puts them, and for a device to the folder that `Remote` sends.
+    fn copyAssets(d: *Dev, paths: []const []const u8) !void {
+        var arena_state: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+        defer arena_state.deinit();
+        const a = arena_state.allocator();
+        const cwd = Io.Dir.cwd();
+        for (paths) |path| {
+            const to = try std.fs.path.join(a, &.{ d.out, sitem.assets_dir, path });
+            for ([_][]const u8{ try livem.liveDir(a, d.stage), d.stage, d.app_dir }) |base| {
+                const from = try std.fs.path.join(a, &.{ base, sitem.assets_dir, path });
+                const bytes = cwd.readFileAlloc(d.io, from, a, .limited(1 << 30)) catch |e| switch (e) {
+                    error.FileNotFound => continue,
+                    else => return e,
+                };
+                if (std.fs.path.dirname(to)) |dir| try cwd.createDirPath(d.io, dir);
+                try writeFileAtomic(d.io, to, &.{bytes});
+                break;
+            } else cwd.deleteFile(d.io, to) catch |e| switch (e) {
+                error.FileNotFound => {},
+                else => return e,
+            };
+        }
+    }
+
+    /// Whether a task of the DVUI app took the last `assets`. The answer of a host with a slow frame can
+    /// take a while.
+    fn assetsTaken(d: *Dev) bool {
+        var buf: [4096]u8 = undefined;
+        var fixed: std.heap.FixedBufferAllocator = .init(&buf);
+        const path = d.beside(fixed.allocator(), "dev-assets-taken") catch return false;
+        const until = now(d.io) + 5000;
+        while (now(d.io) < until) {
+            var text_buf: [64]u8 = undefined;
+            var words = std.mem.tokenizeScalar(u8, Io.Dir.cwd().readFile(d.io, path, &text_buf) catch "", ' ');
+            const seq = std.fmt.parseInt(u32, words.next() orelse "", 10) catch 0;
+            if (seq == d.assets_seq) return std.mem.eql(u8, words.next() orelse "", "1");
+            d.io.sleep(.fromMilliseconds(10), .awake) catch return false;
+        }
+        return false;
+    }
+
+    /// The file `name` next to the state file of a desktop app.
+    fn beside(d: *const Dev, a: std.mem.Allocator, name: []const u8) ![]const u8 {
+        return std.fs.path.join(a, &.{ std.fs.path.dirname(d.desk.state) orelse ".", name });
+    }
+
+    /// Whether the app runs the newest build: a report is only of its assets or its values.
+    fn runsNewest(d: *const Dev) bool {
+        return d.assets_failed or d.live_failed;
+    }
+
+    /// Web, DVUI: when only values of plugins' modules changed that the running app takes as files
     /// (main.zig `emitLive`), give it those, with no build. False: a build is needed.
     fn liveOnly(d: *Dev) !bool {
-        if (d.host != .web or d.good == 0 or d.failed or d.exported) return false;
+        if ((d.host != .web and d.host != .dvui) or d.good == 0 or (d.failed and !d.runsNewest()) or d.exported) return false;
         var arena_state = std.heap.ArenaAllocator.init(std.heap.page_allocator);
         defer arena_state.deinit();
         const a = arena_state.allocator();
@@ -649,12 +779,28 @@ const Dev = struct {
             .timeout = .{ .duration = .{ .raw = .fromSeconds(300), .clock = .awake } },
         }) catch return false;
         try d.countCrash(res.stderr);
+        if (res.term == .exited and res.term.exited == 4) {
+            try say(d.io, "{s}boink dev: the values failed in {d} ms; the {s} keeps the old ones\n", .{ res.stderr, now(d.io) - t0, if (d.host == .web) "page" else "app" });
+            try d.post(.{ .fail = res.stderr });
+            d.live_failed = true;
+            return true;
+        }
         if (!(res.term == .exited and res.term.exited == 0)) {
             if (res.stdout.len > 0) try say(d.io, "boink dev: a build, because {s}\n", .{res.stdout});
             return false;
         }
+        const last = d.assets_seq;
         try d.postAssets();
         try say(d.io, "boink dev: values with no build in {d} ms\n", .{now(d.io) - t0});
+        if (d.live_failed) {
+            d.live_failed = false;
+            if (!d.assets_failed) try d.post(.mended);
+        }
+        // The state goes over a new start, but its files are those of the build.
+        if (d.assets_seq != last and d.desk.child != null and !d.assetsTaken()) {
+            try say(d.io, "boink dev: no task of the app takes the changed values: a build\n", .{});
+            return false;
+        }
         return true;
     }
 
@@ -762,8 +908,29 @@ const Dev = struct {
         return "roc";
     }
 
+    /// The stamp of the files of the last build. After a save in that build it fits no files, so the
+    /// loop builds again. After a save since that build, only the part with that file does not fit.
+    fn stampAfter(d: *Dev) Stamp {
+        if (d.saved_in_build) return .{};
+        var s = stamp(d.io, d.app_dir, &d.watch);
+        const built = d.built_sources orelse return s;
+        // Not with `d.watch`: `boink site` records more files after the stamp of the build.
+        const at_now = stampOf(d.io, d.app_dir, &d.built_watch, .sources);
+        inline for (.{ "other", "boink", "sources", "assets" }) |f| {
+            if (@field(at_now, f) != @field(built, f)) @field(s, f) +%= 1;
+        }
+        return s;
+    }
+
     fn build(d: *Dev) !void {
         const io = d.io;
+        // The session before knows more files than a first build.
+        if (d.builds == 0) d.watch = watchOf(d.watch_arena.allocator(), io, d.app_dir, d.stage) catch .{};
+        const before = stampOf(io, d.app_dir, &d.watch, .sources);
+        const no_records = d.watch.claims.len + d.watch.sources.len + d.watch.folders.len == 0;
+        const began = Io.Clock.real.now(io).nanoseconds;
+        d.saved_in_build = false;
+        d.built_sources = null;
         // The records of this build (claims, deps) decide what the loop watches next.
         defer {
             _ = d.watch_arena.reset(.free_all);
@@ -774,6 +941,8 @@ const Dev = struct {
         defer arena_state.deinit();
         const a = arena_state.allocator();
         d.builds += 1;
+        d.assets_failed = false;
+        d.live_failed = false;
         const t0 = now(io);
         // With `.export` it stays: the build says with its exit code whether it is good (main.zig).
         if (!d.exported) Io.Dir.cwd().deleteFile(io, d.next) catch {};
@@ -790,6 +959,12 @@ const Dev = struct {
             return d.post(.{ .fail = @errorName(e) });
         };
         if (interrupt.hit()) return;
+        _ = d.built_arena.reset(.free_all);
+        d.built_watch = watchOf(d.built_arena.allocator(), io, d.app_dir, d.stage) catch .{};
+        d.built_sources = stampOf(io, d.app_dir, &d.built_watch, .sources);
+        d.saved_in_build = !std.meta.eql(before, stampOf(io, d.app_dir, &d.watch, .sources));
+        // Only this build told which files are the plugins'.
+        if (no_records and !d.saved_in_build) d.saved_in_build = savedSince(io, d.app_dir, &d.built_watch, began) catch false;
         const report = try std.mem.concat(a, u8, &.{ res.stdout, res.stderr });
         const ms = now(io) - t0;
         try d.countCrash(report);
@@ -800,6 +975,7 @@ const Dev = struct {
         const keyed = if (Io.Dir.cwd().statFile(io, try std.fmt.allocPrint(a, "{s}.key", .{d.next}), .{})) |_| true else |_| false;
         const good = !keyed or res.term == .exited and (res.term.exited == 0 or res.term.exited == 2);
         if (made and errorsIn(report) == 0 and good) {
+            if (d.rem != null) try d.mirrorAssets(a);
             // BOINK_DEV_LINK: the program from the build's output, in its place (a device: in
             // the place of the program it gets).
             if (d.link) |script| {
@@ -865,7 +1041,7 @@ const Dev = struct {
 
     /// The report of a good build. A clean one says nothing; one with warnings goes to the terminal.
     fn warn(d: *Dev, report: []const u8) !void {
-        if ((std.mem.indexOf(u8, report, "0 errors and 0 warnings") == null or std.mem.indexOf(u8, report, "STATIC SCRIPT") != null or std.mem.indexOf(u8, report, "NPM LEFT") != null) and
+        if ((std.mem.indexOf(u8, report, "0 errors and 0 warnings") == null or std.mem.indexOf(u8, report, "STATIC SCRIPT") != null or std.mem.indexOf(u8, report, "NPM LEFT") != null or std.mem.indexOf(u8, report, stage.two_folders) != null) and
             std.mem.trim(u8, report, " \n\r\t").len > 0)
         {
             return say(d.io, "{s}", .{report});
@@ -987,8 +1163,18 @@ const Dev = struct {
                     const head = try std.fmt.bufPrint(&head_buf, "specs {d} {d}\n", .{ x.build, x.seq });
                     try writeFileAtomic(d.io, d.desk.specs, &.{ head, x.data });
                 },
-                // `boink dev` of a native host restarts the app at a build only.
-                .pages, .assets => {},
+                .assets => |paths| if (d.host == .dvui) {
+                    d.assets_seq += 1;
+                    var buf: [4096]u8 = undefined;
+                    var fixed: std.heap.FixedBufferAllocator = .init(&buf);
+                    var head_buf: [32]u8 = undefined;
+                    const head = try std.fmt.bufPrint(&head_buf, "assets {d}\n", .{d.assets_seq});
+                    const text = try std.mem.join(std.heap.page_allocator, "\n", paths);
+                    defer std.heap.page_allocator.free(text);
+                    try writeFileAtomic(d.io, try d.beside(fixed.allocator(), "dev-assets"), &.{ head, text });
+                },
+                .mended => try d.clearError(),
+                .pages => {},
             },
             .android, .ios => switch (m) {
                 .reload => |r| try d.rem.?.reload(r.build),
@@ -998,8 +1184,9 @@ const Dev = struct {
                     const head = try std.fmt.bufPrint(&head_buf, "specs {d} {d}\n", .{ x.build, x.seq });
                     try d.rem.?.put("dev-specs", &.{ head, x.data });
                 },
-                // `boink dev` of a native host restarts the app at a build only.
-                .pages, .assets => {},
+                .assets => try d.rem.?.change(),
+                .mended => try d.clearError(),
+                .pages => {},
             },
         }
     }
@@ -1013,23 +1200,64 @@ const Dev = struct {
             if (st.size > 0) try writeFileAtomic(io, d.desk.err, &.{""});
         } else |_| {}
         d.stopApp();
-        cwd.deleteFile(io, d.desk.specs) catch |e| switch (e) {
+        var path_buf: [4096]u8 = undefined;
+        var fixed: std.heap.FixedBufferAllocator = .init(&path_buf);
+        for ([_][]const u8{ d.desk.specs, try d.beside(fixed.allocator(), "dev-assets"), try d.beside(fixed.allocator(), "dev-assets-taken") }) |stale| cwd.deleteFile(io, stale) catch |e| switch (e) {
             error.FileNotFound => {},
             else => return e,
         };
-        try cwd.rename(d.next, cwd, d.desk.exe, io);
+        // With no new build, the same program starts again.
+        cwd.rename(d.next, cwd, d.desk.exe, io) catch |e| if (e != error.FileNotFound or build_n != d.desk.running) return e;
         var buf: [16]u8 = undefined;
         try d.desk.env.put("BOINK_DEV_BUILD", try std.fmt.bufPrint(&buf, "{d}", .{build_n}));
         var argv: std.ArrayList([]const u8) = .empty;
         defer argv.deinit(std.heap.page_allocator);
         try argv.append(std.heap.page_allocator, d.desk.exe);
         try argv.appendSlice(std.heap.page_allocator, d.desk.args);
-        d.desk.child = std.process.spawn(io, .{ .argv = argv.items, .environ_map = d.desk.env }) catch |e| {
+        d.desk.child = std.process.spawn(io, .{
+            .argv = argv.items,
+            .environ_map = d.desk.env,
+            .stdin = if (devserve.to_stdout) .ignore else .inherit,
+            .stderr = if (devserve.to_stdout) .{ .file = Io.File.stdout() } else .inherit,
+        }) catch |e| {
             try say(io, "boink dev: cannot start {s}: {s}\n", .{ d.desk.exe, @errorName(e) });
             return;
         };
         d.desk.running = build_n;
         try say(io, "boink dev: started build {d}\n", .{build_n});
+        if (d.host == .dvui) try d.giveValues();
+    }
+
+    /// The program starts with the values of its build: tell it the files with newer ones.
+    fn giveValues(d: *Dev) anyerror!void {
+        var arena_state: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+        defer arena_state.deinit();
+        const a = arena_state.allocator();
+        var dir = Io.Dir.cwd().openDir(d.io, try std.fs.path.join(a, &.{ try livem.liveDir(a, d.stage), sitem.assets_dir }), .{ .iterate = true }) catch return;
+        defer dir.close(d.io);
+        var paths: std.ArrayList([]const u8) = .empty;
+        var it = dir.iterate();
+        while (try it.next(d.io)) |e| {
+            const st = dir.statFile(d.io, e.name, .{}) catch continue;
+            if (e.kind == .file and st.size > 0) try paths.append(a, try a.dupe(u8, e.name));
+        }
+        if (paths.items.len == 0) return;
+        try d.copyAssets(paths.items);
+        try d.post(.{ .assets = paths.items });
+    }
+
+    /// Tell the end of an app that ended by itself: its window was closed, or it crashed. The next build
+    /// starts it again. Not on Windows, where only `stopApp` waits for the app.
+    fn lookApp(d: *Dev) void {
+        if (builtin.os.tag == .windows or d.desk.child == null) return;
+        const pid = d.desk.child.?.id orelse return;
+        const status = reap(pid) orelse return;
+        d.desk.child = null;
+        d.sayEnded(status);
+    }
+
+    fn sayEnded(d: *Dev, status: Ended) void {
+        say(d.io, "boink dev: build {d} ended ({s} {d})\n", .{ d.desk.running, if (status.signal) "signal" else "exit", status.code }) catch {};
     }
 
     /// End the running app as level 1 does: SIGTERM (Windows: the quit file `dev-state.quit`),
@@ -1053,7 +1281,7 @@ const Dev = struct {
         while (t < 50) : (t += 1) {
             if (reap(pid)) |status| {
                 c.id = null;
-                say(io, "boink dev: build {d} ended ({s} {d})\n", .{ d.desk.running, if (status.signal) "signal" else "exit", status.code }) catch {};
+                d.sayEnded(status);
                 return;
             }
             io.sleep(.fromMilliseconds(100), .awake) catch {};
@@ -1168,7 +1396,7 @@ pub fn errorsIn(report: []const u8) u64 {
 
 /// One number for the names, sizes and times of the template files in `dir` (`.boink`, and
 /// the extensions in `w.claims`) with the files of `w.folders` and in `w.deps`; one for the other
-/// files (not subdirectories, not dot files) with the files in `w.code`. 0 when it is not there.
+/// files (not subdirectories, not dot files) with the files in `w.code` and `w.npm`. 0 when it is not there.
 /// The order of the entries does not count.
 /// The stamps of the files of an app: templates and claimed files, other code, the sources of
 /// the plugins that make files (`sources`), and the app's own `assets/`.
@@ -1187,6 +1415,8 @@ pub const Watch = struct {
     virtual: []const []const u8 = &.{},
     deps: []const []const u8 = &.{},
     code: []const []const u8 = &.{},
+    /// Files that a build can write itself, when it installs packages: the lock files and the packages.
+    npm: []const []const u8 = &.{},
 };
 
 /// The files in the bundle of the component files (bundle.zig), a line for each: `<stage>/js-files`.
@@ -1251,24 +1481,28 @@ pub fn watchOf(a: std.mem.Allocator, io: Io, app_dir: []const u8, stage_dir: []c
             }
         }
     }
+    var npm: std.ArrayList([]const u8) = .empty;
     // The files in directories that a component file imports, and the packages, whose install is a new build.
     if (cwd.readFileAlloc(io, try std.fs.path.join(a, &.{ stage_dir, sources_file }), a, .limited(1 << 20))) |text| {
-        for ([_]bool{ false, true }) |npm| try code.append(a, try bundlem.packagesDir(a, app_dir, npm));
+        for ([_]bool{ false, true }) |own| try npm.append(a, try bundlem.packagesDir(a, app_dir, own));
         var files = std.mem.tokenizeScalar(u8, text, '\n');
-        while (files.next()) |f| if (std.mem.indexOfScalar(u8, f, '/') != null) try code.append(a, try std.fs.path.join(a, &.{ app_dir, f }));
+        while (files.next()) |f| if (std.mem.indexOfScalar(u8, f, '/') != null)
+            try (if (std.mem.indexOf(u8, f, "node_modules/") != null) &npm else &code).append(a, try std.fs.path.join(a, &.{ app_dir, f }));
     } else |_| {}
     // The files of packages that the templates name, and the packages, one of which can be missing.
     if (cwd.readFileAlloc(io, try std.fs.path.join(a, &.{ stage_dir, npm_file }), a, .limited(16 << 20))) |text| {
-        for ([_]bool{ false, true }) |npm| try code.append(a, try bundlem.packagesDir(a, app_dir, npm));
+        for ([_]bool{ false, true }) |own| try npm.append(a, try bundlem.packagesDir(a, app_dir, own));
         var lines = std.mem.tokenizeScalar(u8, text, '\n');
-        while (lines.next()) |l| if (std.mem.indexOfScalar(u8, l, '\t')) |tab| try code.append(a, try std.fs.path.join(a, &.{ app_dir, l[tab + 1 ..] }));
+        while (lines.next()) |l| if (std.mem.indexOfScalar(u8, l, '\t')) |tab| try npm.append(a, try std.fs.path.join(a, &.{ app_dir, l[tab + 1 ..] }));
     } else |_| {}
     w.code = code.items;
+    w.npm = npm.items;
     const build_src = cwd.readFileAlloc(io, try std.fs.path.join(a, &.{ app_dir, runnerm.build_file }), a, .limited(16 << 20)) catch return w;
     for ((try runnerm.sources(a, io, app_dir, build_src)).files) |f| try code.append(a, f.path);
-    if (std.mem.indexOf(u8, build_src, npmm.op ++ ":") != null) try npmm.lockFiles(a, app_dir, &code);
+    if (std.mem.indexOf(u8, build_src, npmm.op ++ ":") != null) try npmm.lockFiles(a, app_dir, &npm);
     for (try runnerm.pinSites(a, build_src)) |site| try code.append(a, try std.fs.path.join(a, &.{ app_dir, site.path }));
     w.code = code.items;
+    w.npm = npm.items;
     const pdir = try std.fs.path.join(a, &.{ stage_dir, "plugins" });
     var claims: std.ArrayList([]const u8) = .empty;
     var folders: std.ArrayList(foldersm.Folder) = .empty;
@@ -1329,19 +1563,34 @@ fn stampFile(io: Io, dir: Io.Dir, name: []const u8) u64 {
 }
 
 fn stamp(io: Io, dir_path: []const u8, w: *const Watch) Stamp {
+    return stampOf(io, dir_path, w, .all);
+}
+
+/// `.sources`: not the files of `w.npm`, and of the other files in the app directory only the `.roc`, `.css` and `.js` files, and
+/// those that a source there names in quotes, as an import does. A build can write a log there, and
+/// then a build for each change in a build would never end.
+fn stampOf(io: Io, dir_path: []const u8, w: *const Watch, files: enum { all, sources }) Stamp {
     var sum: Stamp = .{};
     for (w.deps) |p| sum.boink +%= stampFile(io, Io.Dir.cwd(), p);
     for (w.code) |p| sum.other +%= stampFile(io, Io.Dir.cwd(), p);
+    if (files == .all) for (w.npm) |p| {
+        sum.other +%= stampFile(io, Io.Dir.cwd(), p);
+    };
     var dir = Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true }) catch return sum;
     defer dir.close(io);
+    var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+    defer arena.deinit();
+    const text = if (files == .sources) sourceText(arena.allocator(), io, dir, w.claims) catch "" else "";
     var it = dir.iterate();
     while (it.next(io) catch null) |e| {
         if (e.name.len == 0 or e.name[0] == '.') continue;
         if (!(e.kind == .file or e.kind == .sym_link)) continue;
         // A dep of a plugin in the app directory is counted once, with the templates.
         if (isDep(dir_path, e.name, w.deps)) continue;
+        const claimed = claimedBy(e.name, w.claims);
+        if (files == .sources and !claimed and !isCode(e.name) and !isNamed(text, e.name)) continue;
         const h = stampFile(io, dir, e.name);
-        if (claimedBy(e.name, w.claims)) sum.boink +%= h else sum.other +%= h;
+        if (claimed) sum.boink +%= h else sum.other +%= h;
     }
     // The route tree (RT3): a file added, removed or edited there is a build (level 1). Its
     // files are components of the router, and level 2 swaps no component module.
@@ -1350,6 +1599,52 @@ fn stamp(io: Io, dir_path: []const u8, w: *const Watch) Stamp {
     stampTree(io, dir, sitem.assets_dir, &sum.assets, 0);
     stampFolders(io, dir, dir_path, w, &sum.boink) catch {};
     return sum;
+}
+
+fn isCode(name: []const u8) bool {
+    for ([_][]const u8{ ".roc", ".css", ".js" }) |x| if (std.mem.endsWith(u8, name, x)) return true;
+    return false;
+}
+
+/// Whether `text` has `"name"` or `"path/name"`.
+fn isNamed(text: []const u8, name: []const u8) bool {
+    var from: usize = 1;
+    while (std.mem.indexOfPos(u8, text, from, name)) |at| {
+        const end = at + name.len;
+        if ((text[at - 1] == '"' or text[at - 1] == '/') and end < text.len and text[end] == '"') return true;
+        from = at + 1;
+    }
+    return false;
+}
+
+/// The text of the `.roc` files and the templates of `dir`.
+fn sourceText(a: std.mem.Allocator, io: Io, dir: Io.Dir, claims: []const []const u8) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    var it = dir.iterate();
+    while (try it.next(io)) |e| {
+        if (e.name.len == 0 or e.name[0] == '.' or !(claimedBy(e.name, claims) or std.mem.endsWith(u8, e.name, ".roc"))) continue;
+        try out.append(a, '\n');
+        try out.appendSlice(a, dir.readFileAlloc(io, e.name, a, .limited(16 << 20)) catch continue);
+    }
+    return out.items;
+}
+
+/// Whether a template or a source of a plugin was saved at `time` or later.
+fn savedSince(io: Io, dir_path: []const u8, w: *const Watch, time: i96) !bool {
+    var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var dir = try Io.Dir.cwd().openDir(io, dir_path, .{});
+    defer dir.close(io);
+    var names = try templateNames(a, io, dir_path, w);
+    for (w.sources) |s| {
+        var sub = dir.openDir(io, s, .{ .iterate = true }) catch continue;
+        defer sub.close(io);
+        var walk = try sub.walk(a);
+        while (try walk.next(io)) |e| if (e.kind != .directory) try names.append(a, try std.fs.path.join(a, &.{ s, e.path }));
+    }
+    for (names.items) |n| if ((dir.statFile(io, n, .{}) catch continue).mtime.nanoseconds >= time) return true;
+    return false;
 }
 
 /// The files of the plugins' folders, each with its path, so a file that moves counts too.
@@ -1573,13 +1868,13 @@ fn now(io: Io) i64 {
 
 fn say(io: Io, comptime fmt: []const u8, args: anytype) !void {
     var buf: [4096]u8 = undefined;
-    var w = Io.File.stderr().writerStreaming(io, &buf);
+    var w = devserve.terminal().writerStreaming(io, &buf);
     try w.interface.print(fmt, args);
     try w.interface.flush();
 }
 
 fn usage(io: Io) !u8 {
-    try say(io, "usage: boink dev [--host=web|blitz|macos|dvui|android|ios] [--device=ID] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--no-host-build] [boink build options] [app.roc] [-- app arguments]\n", .{});
+    try say(io, "usage: boink dev [--host=web|blitz|macos|dvui|android|ios] [--device=ID] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--no-host-build] [--stdio] [boink build options] [app.roc] [-- app arguments]\n", .{});
     return 2;
 }
 
@@ -1675,6 +1970,31 @@ test "stamp: a folder of a plugin: an edit, a new file in a new directory, a mov
     try std.testing.expectEqual(s0, stamp(io, app_dir, &w));
 }
 
+test "savedSince: a template, a file in a folder and a source of a plugin" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const app_dir = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    for ([_][]const u8{ "content", "art/deep" }) |d| try tmp.dir.createDirPath(io, d);
+    const w: Watch = .{ .claims = &.{".up"}, .folders = &.{.{ .path = "content", .ext = ".md" }}, .sources = &.{ "art", "gone" } };
+    const files = [_]struct { []const u8, bool }{ .{ "A.up", true }, .{ "A.boink", true }, .{ "content/a.md", true }, .{ "art/deep/a.png", true }, .{ "a.txt", false }, .{ "content/a.txt", false } };
+    for (files) |f| {
+        try tmp.dir.writeFile(io, .{ .sub_path = f[0], .data = "x" });
+        const time = (try tmp.dir.statFile(io, f[0], .{})).mtime.nanoseconds;
+        try std.testing.expectEqual(f[1], try savedSince(io, app_dir, &w, time));
+        try std.testing.expectEqual(false, try savedSince(io, app_dir, &w, time + 1));
+        try tmp.dir.deleteFile(io, f[0]);
+    }
+}
+
+test "isNamed" {
+    for ([_][]const u8{ "import \"a.css\" as css", "\"x/a.css\"", "xa.css \"a.css\"" }) |t| try std.testing.expect(isNamed(t, "a.css"));
+    for ([_][]const u8{ "", "a.css", "a.css\"", "\"a.css", "\"xa.css\"", "# a.css" }) |t| try std.testing.expect(!isNamed(t, "a.css"));
+}
+
 test "watchOf (PL1b): virtual modules from the claims, deps; a dep in the app directory counts once" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -1706,6 +2026,46 @@ test "watchOf (PL1b): virtual modules from the claims, deps; a dep in the app di
     // A package of a package of the build is code of the plugins: a build.
     try tmp.dir.writeFile(io, .{ .sub_path = "deep/main.roc", .data = "package [] {} # 2\n" });
     try std.testing.expect(s2.other != stamp(io, app_dir, &w).other);
+}
+
+test "stampAfter: a file that the site records after the stamp of a build is no save, and an install is none" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const app_dir = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const stage_dir = try std.fs.path.join(a, &.{ app_dir, ".boink/app" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "Build.roc", .data = "app [build] {}\nbuild = Build.{ npm: Npm([]) }\n" });
+    try tmp.dir.createDirPath(io, ".boink/app");
+    try tmp.dir.createDirPath(io, ".boink/node_modules/tiny");
+    try tmp.dir.createDirPath(io, "lib");
+    try tmp.dir.writeFile(io, .{ .sub_path = "lib/x.js", .data = "x" });
+    var d: Dev = undefined;
+    d.io = io;
+    d.app_dir = app_dir;
+    d.saved_in_build = false;
+    d.built_watch = try watchOf(a, io, app_dir, stage_dir);
+    d.built_sources = stampOf(io, app_dir, &d.built_watch, .sources);
+    try writeSources(a, io, stage_dir, &.{ "lib/x.js", ".boink/node_modules/tiny/i.js" }, false);
+    d.watch = try watchOf(a, io, app_dir, stage_dir);
+    try std.testing.expectEqual(stamp(io, app_dir, &d.watch), d.stampAfter());
+
+    const before = stampOf(io, app_dir, &d.watch, .sources);
+    const all = stamp(io, app_dir, &d.watch);
+    try tmp.dir.writeFile(io, .{ .sub_path = "package-lock.json", .data = "{}" });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".boink/node_modules/tiny/i.js", .data = "i" });
+    try std.testing.expectEqual(before, stampOf(io, app_dir, &d.watch, .sources));
+    try std.testing.expect(stamp(io, app_dir, &d.watch).other != all.other);
+
+    // A save after the build is one.
+    try tmp.dir.writeFile(io, .{ .sub_path = "Page.boink", .data = "<p></p>" });
+    const s = d.stampAfter();
+    try std.testing.expect(s.boink != stamp(io, app_dir, &d.watch).boink);
+    try std.testing.expectEqual(stamp(io, app_dir, &d.watch).other, s.other);
+    try tmp.dir.writeFile(io, .{ .sub_path = "lib/x.js", .data = "xy" });
+    try std.testing.expect(stamp(io, app_dir, &d.watch).other != all.other);
 }
 
 test "writeSources: a failed build keeps the files of the last good one, each file once" {

@@ -44,7 +44,20 @@ def app():
     return (int(pid), log) if alive(int(pid)) else None
 
 
+def list_files(command):
+    """`run-as` without stdin: boink reads the list of the files that the device has."""
+    words = shlex.split(command)
+    if len(words) != 5 or words[:4] != ["run-as", APP, "sh", "-c"] or "files.list" not in words[4]:
+        violation("shell: " + command)
+        return 1
+    return subprocess.call(["sh", "-c", words[4]], cwd=DATA)
+
+
 def run_as(command):
+    if "tar -xf" in command and os.path.exists(os.path.join(DEV, "fail-files")):
+        os.remove(os.path.join(DEV, "fail-files"))
+        print("tar: write error: No space left on device")
+        return 1
     words = shlex.split(command)
     if len(words) != 5 or words[:4] != ["run-as", APP, "sh", "-c"]:
         violation("shell -T: " + command)
@@ -128,6 +141,8 @@ def main(args):
         print(running[0])
     elif len(args) == 3 and args[:2] == ["shell", "-T"]:
         return run_as(args[2])
+    elif len(args) == 2 and args[0] == "shell" and args[1].startswith("run-as "):
+        return list_files(args[1])
     elif args[:-1] == ["shell", "am", "start", "-W", "-n", APP + "/.MainActivity", "--es", "boink.dev.build"]:
         return start(args[-1])
     elif args == ["shell", "am", "force-stop", APP]:

@@ -3121,13 +3121,13 @@ pub fn Engine(comptime H: type) type {
         }
 
         /// After a turn of the loop at `now_ns`: show what `changed` and the turns before it wrote,
-        /// when `every_ns` passed since the last such refresh, or the loop goes idle. True when
+        /// when `every_ns` passed since the last such refresh, or `at_once`. True when
         /// the host has work: the ops of a refresh, or (check host) a report.
-        pub fn frameTurn(changed: u64, now_ns: u64, every_ns: u64, idle: bool) bool {
+        pub fn frameTurn(changed: u64, now_ns: u64, every_ns: u64, at_once: bool) bool {
             FRAME_PENDING |= changed;
             FRAME_TURNS +%= 1;
             if (FRAME_PENDING == 0) return frameCheck();
-            if (FRAME_SHOWN) |at| if (!idle and now_ns -| at < every_ns) return false;
+            if (FRAME_SHOWN) |at| if (!at_once and now_ns -| at < every_ns) return false;
             FRAME_SHOWN = now_ns;
             const bits = FRAME_PENDING;
             FRAME_PENDING = 0;
@@ -3524,7 +3524,7 @@ pub fn Engine(comptime H: type) type {
         /// in view moved in this write; the host moves the range by it, as a window move, so that
         /// the row keeps its place on the screen. `range`: the subscription of its range handler
         /// (NONE: none), which the host fires with `Lazy.data`. Then its options.
-        pub const LazyOp = struct { block: Handle, slot: u32, anchor: u32, len: u32, start: u32, end: u32, pin: u32, shift: i32, range: u32, initial: u32, overscan: u32, stripe: u32 };
+        pub const LazyOp = struct { block: Handle, slot: u32, anchor: u32, len: u32, start: u32, end: u32, pin: u32, shift: i32, range: u32, initial: u32, overscan: u32, stripe: u32, first: u32 };
 
         /// A range move is being refreshed (`lazyRange`, `lazyPin`): the header and the keys of
         /// the slot are called, though the model did not change.
@@ -3701,7 +3701,14 @@ pub fn Engine(comptime H: type) type {
 
         fn lazyRecord(i: u32, si: u32, sl: *const Slot) void {
             const lz = blk(i).slots[si].lazy.?;
-            H.lazy(&.{ .block = handleOf(i), .slot = si, .anchor = anchorOf(i, sl), .len = lz.len, .start = lz.at, .end = lz.to, .pin = lz.pin, .shift = lz.shift, .range = rangeSub(blk(i).tmpl, sl), .initial = lz.initial, .overscan = lz.overscan, .stripe = lz.stripe });
+            H.lazy(&.{ .block = handleOf(i), .slot = si, .anchor = anchorOf(i, sl), .len = lz.len, .start = lz.at, .end = lz.to, .pin = lz.pin, .shift = lz.shift, .range = rangeSub(blk(i).tmpl, sl), .initial = lz.initial, .overscan = lz.overscan, .stripe = lz.stripe, .first = firstRowNode(i, si) });
+        }
+
+        /// The first node of the first mounted row of lazy slot `si` of block `i`, or NONE: the
+        /// rows stand before the anchor, and what stands before them is not of the list.
+        fn firstRowNode(i: u32, si: u32) u32 {
+            const kids = blk(i).slots[si].kids.items;
+            return if (kids.len > 0) blk(kids[0]).base else NONE;
         }
 
         /// The subscription of the range handler of lazy slot `sl` in template `ti`: the SUB op

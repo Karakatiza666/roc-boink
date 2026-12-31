@@ -55,6 +55,8 @@ android {
     buildFeatures { compose = true }
     // One source of the applier: the JVM-tested core is the app's own code.
     sourceSets["main"].kotlin.directories += "../core/src/main/kotlin"
+    // apk.sh passes -Psockets for an app that opens a pf.WebSocket.
+    sourceSets["main"].kotlin.directories += if (providers.gradleProperty("sockets").isPresent) "../sockets/on" else "../sockets/off"
     // A8: <dir>/<abi>/libboink_app.so, linked, checked and stripped by scripts/android-apk.sh.
     providers.gradleProperty("jniLibs").orNull?.let { sourceSets["main"].jniLibs.directories += it }
     // Licence notices (bionic crt BSD-2-Clause duty): apk.sh passes the directory that holds licenses/.

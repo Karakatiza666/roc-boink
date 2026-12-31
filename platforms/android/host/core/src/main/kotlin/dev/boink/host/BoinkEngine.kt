@@ -41,6 +41,9 @@ object BoinkEngine {
     /** The id is an action of core `Controls.port`: 0 next, 1 previous, 2 up, 3 down, 4 left, 5 right, 6 press. */
     const val EFFECT_FOCUS = 9
 
+    /** [Sockets.ask]: the id has `what` in its high half, and the first bytes are `num`. */
+    const val EFFECT_SOCKET = 10
+
     // `BOINK_INPUT_*` of boink_engine.h.
     const val INPUT_KEY = 0
     const val INPUT_POINTER = 1
@@ -77,6 +80,7 @@ object BoinkEngine {
     @JvmStatic external fun timer(id: Int, now: Long): Int
     @JvmStatic external fun left(block: Long): Int
     @JvmStatic external fun httpDone(id: Int, status: Int, head: ByteArray, body: ByteArray)
+    @JvmStatic external fun socket(id: Int, what: Int, num: Long, bytes: ByteArray)
     @JvmStatic external fun saveDone(id: Int, status: Int, where: ByteArray)
     @JvmStatic external fun workDone()
 
@@ -149,7 +153,7 @@ object BoinkEngine {
 
     // The parts of the host for core Asset, Audio, Saves, TextRaster and Controls (boink_host_parts), on the main thread.
     // [host] comes before [start]: the AssetManager of the app and the folder of its saves.
-    @JvmStatic external fun host(assets: Any?, saves: ByteArray)
+    @JvmStatic external fun host(assets: Any?, saves: ByteArray, sockets: Boolean)
 
     /** An event of an input device (INPUT_*); [time] is in ns on the `System.nanoTime` base, negative when there is none. */
     @JvmStatic external fun input(what: Int, id: Long, x: Float, y: Float, z: Float, w: Float, time: Long)

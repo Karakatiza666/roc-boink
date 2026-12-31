@@ -46,6 +46,7 @@
 //!     expect-current-location "URL"  the router's current entry
 //!     scroll LOC FIRST COUNT     a lazy list: the places [FIRST, FIRST + COUNT) are mounted (the
 //!                                host's range; this host has no layout)
+//!     socket ID WHAT NUM "BYTES"  what the host tells of a WebSocket (`boink_engine_socket`)
 //!     reply ID STATUS "BODY"     the host's answer of HTTP request ID (`boink_engine_http_done`);
 //!                                an answer of a request not waited for any more is dropped
 //!     left                       the outro of every leaving block ended (LEAVE order):
@@ -134,6 +135,9 @@ const MAX_FIRES = 10_000;
 // ---------------------------------------------------------------------------
 // The C ABI (boink_engine.h)
 // ---------------------------------------------------------------------------
+
+extern fn boink_engine_sockets(ask: *const fn (id: u32, what: u32, num: u64, bytes: ?[*]const u8, len: usize) callconv(.c) void) void;
+extern fn boink_engine_socket(id: u32, what: u32, num: u64, bytes: ?[*]const u8, len: usize) void;
 
 // The entries that start a turn. With `BOINK_CORPUS` each call is an intent line (Corpus).
 const entry = struct {
@@ -2908,6 +2912,7 @@ fn step(s: *Sink, w: []const []const u8) Bad!void {
         if (w.len != 1 or STARTED) return error.BadStep;
         const p: host_parts.Parts = .{
             .flags = host_parts.flag_pads,
+            .media_api = mediaTable(),
             .assets = envText("ROC_ASSETS").ptr,
             .assets_len = envText("ROC_ASSETS").len,
             .saves = envText("BOINK_SAVES_DIR").ptr,
@@ -2918,6 +2923,7 @@ fn step(s: *Sink, w: []const []const u8) Bad!void {
             .focus = &partFocus,
         };
         boink_engine_host(&p);
+        boink_engine_sockets(&partSocket);
         return;
     }
     if (eq(u8, verb, "tape")) {
@@ -3191,6 +3197,16 @@ fn step(s: *Sink, w: []const []const u8) Bad!void {
         boink_engine_http_done(id, status, null, 0, body.ptr, body.len);
         s.calls += boink_engine_test_calls();
         s.sync();
+    } else if (eq(u8, verb, "socket")) {
+        // `socket ID WHAT NUM "BYTES"`: what the host tells of a connection (BOINK_SOCKET_OPENED and the rest).
+        if (w.len != 5 or !isQuoted(w[4])) return error.BadStep;
+        const id = std.fmt.parseInt(u32, w[1], 10) catch return error.BadStep;
+        const what = std.fmt.parseInt(u32, w[2], 10) catch return error.BadStep;
+        const value = std.fmt.parseInt(u64, w[3], 10) catch return error.BadStep;
+        const body = w[4][1..];
+        boink_engine_socket(id, what, value, body.ptr, body.len);
+        s.calls += boink_engine_test_calls();
+        s.sync();
     } else if (eq(u8, verb, "scroll")) {
         // `scroll LOC FIRST COUNT` (WN8): the rows in view of a lazy list. This host has no layout, so the
         // places `[FIRST, FIRST + COUNT)` are mounted (the host's range, a turn of its own).
@@ -3276,6 +3292,17 @@ fn devLoop(s: *Sink, ms: i64) void {
                 std.c.exit(0);
             },
             else => {},
+        }
+        // The answers of the tasks, as the host's wake gives them.
+        boink_engine_work_done();
+        var count: usize = 0;
+        _ = boink_engine_ops(&count);
+        if (count > 0) {
+            s.sync();
+            put("dev work\n");
+            s.resetCounts();
+            s.dump();
+            flushOut();
         }
         const ts: std.c.timespec = .{ .sec = 0, .nsec = 25 * std.time.ns_per_ms };
         _ = std.c.nanosleep(&ts, null);
@@ -3486,6 +3513,19 @@ fn partAudioOpen() callconv(.c) void {
 }
 fn partRumble(pad: u32, device: u64, low: f32, high: f32, ms: u32) callconv(.c) void {
     print("host: rumble pad {d} device {d} {d} {d} {d} ms\n", .{ pad, device, low, high, ms });
+}
+/// `$BOINK_MEDIA_LIB`: the Android sink has no libboink_media, and the app does not load it as on macOS.
+fn mediaTable() @FieldType(host_parts.Parts, "media_api") {
+    const path = std.c.getenv("BOINK_MEDIA_LIB") orelse return null;
+    const lib = std.c.dlopen(path, .{ .NOW = true }) orelse return null;
+    return @ptrCast(@alignCast(std.c.dlsym(lib, "boink_media_api") orelse return null));
+}
+fn partSocket(id: u32, what: u32, value: u64, ptr: ?[*]const u8, len: usize) callconv(.c) void {
+    const names = [_][]const u8{ "", "open", "text", "binary", "close", "drop" };
+    const body = if (ptr) |p| p[0..len] else "";
+    print("host: socket {d} {s} {d} ", .{ id, names[what], value });
+    if (len > 200) print("({d} bytes)", .{len}) else quoted(body);
+    put("\n");
 }
 fn partFocus(action: u32) callconv(.c) void {
     print("host: focus {d}\n", .{action});

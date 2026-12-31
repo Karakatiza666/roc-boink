@@ -186,8 +186,10 @@ pub const Devices = struct {
     keys_released: [4]u32 = @splat(0),
     /// The place of the pointer. Null before the first event.
     at: ?[2]f32 = null,
-    /// `at` gives the motion of the next move.
+    /// `at` gives the motion of the next move, and the pointer is over the window.
     follows: bool = false,
+    /// The window says that the pointer left it, and not yet that it is back.
+    outside: bool = false,
     /// CSS pixels.
     motion: [2]f32 = .{ 0, 0 },
     buttons_down: u32 = 0,
@@ -469,7 +471,7 @@ pub const Devices = struct {
         b[at_word.keys_down..][0..4].* = d.keys_down;
         if (d.at) |at| putFloats(b, at_word.pointer, &map.place(at));
         b[at_word.buttons_down] = d.buttons_down;
-        b[at_word.flags] = @as(u32, @intFromBool(d.locked)) | @as(u32, @intFromBool(d.focused)) << 1 | @as(u32, @intFromBool(d.touch_first)) << 2 | @as(u32, d.labels) << 8;
+        b[at_word.flags] = @as(u32, @intFromBool(d.locked)) | @as(u32, @intFromBool(d.focused)) << 1 | @as(u32, @intFromBool(d.touch_first)) << 2 | @as(u32, @intFromBool(d.follows and !d.outside)) << 3 | @as(u32, d.labels) << 8;
         b[at_word.surface] = view.width;
         b[at_word.surface + 1] = view.height;
         b[at_word.surface + 2] = @bitCast(view.scale);

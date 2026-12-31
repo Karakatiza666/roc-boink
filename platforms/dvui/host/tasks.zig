@@ -2604,11 +2604,23 @@ fn gpuService() ?*anyopaque {
     if (comptime gpu_none) return null;
     if (gpu_svc) |g| return g;
     const t = gpuTable() orelse return null;
+    // The GPU host starts it before `enableReal`.
+    if (comptime gpu_inproc and os.xdg) if (mode != .sim) keepPipelines() catch {};
     gpu_svc = t.start(&gpuWake, null, "dvui", 4);
     // The surfaces laid out before the service started.
     if (gpu_svc) |g| for (gpu_known.items) |k| t.surface(g, k.name.ptr, k.name.len, null, k.w, k.h, 0);
     if (media_mod.loaded()) |m| if (mediaGpu()) |service| m.table.gpu(m.svc, &service);
     return gpu_svc;
+}
+
+var pipelines_dir: [4096]u8 = undefined;
+
+/// The pipelines of the app in `$XDG_CACHE_HOME/<app>` (or `~/.cache/<app>`), for this build of the program.
+fn keepPipelines() !void {
+    const dir = try userDir(&pipelines_dir, &envValue, "XDG_CACHE_HOME", ".cache");
+    var st: os.Stat = undefined;
+    if (sys.errno(os.statAt(sys.AT.FDCWD, "/proc/self/exe", true, &st)) != .SUCCESS) return error.NoProgram;
+    @import("root").gpu_host.keepPipelines(dir, st.size ^ @as(u64, @truncate(@as(u128, @bitCast(st.mtime_ns)))));
 }
 
 /// The GPU thread: an answer is ready.
@@ -3547,7 +3559,7 @@ fn gameTurn(now: u64, arrival: bool) void {
     const goes_idle = out.run == .idle and !gpuMutant("dvui-frame-idle");
     // A replay takes the time of the tape, so a refresh wakes the tasks after the same turn.
     const shown_ns = if (taped) |turn| turn.fixed[4] | @as(u64, turn.fixed[5]) << 32 else t.now_ns;
-    if (!gpuMutant("dvui-frame-no-refresh") and E.Core.frameTurn(out.changed, shown_ns, game_spec.?.every_ns, goes_idle)) {
+    if (!gpuMutant("dvui-frame-no-refresh") and E.Core.frameTurn(out.changed, shown_ns, game_spec.?.every_ns, goes_idle or (out.run == .wake and !gpuMutant("dvui-wake-late")))) {
         if (spec_host) frame_stats.refreshed();
         afterWrite();
     }
@@ -4661,13 +4673,18 @@ fn processEnv(name: []const u8) ?[]const u8 {
 /// `dataDir` with the variables that `lookup` gives: the saves of `libboink_media` are files of the
 /// user also in the simulation.
 fn userDataDir(buf: []u8, lookup: *const fn ([]const u8) ?[]const u8) ![]const u8 {
+    return userDir(buf, lookup, "XDG_DATA_HOME", os.data_home);
+}
+
+/// `$<xdg>/<app>`, or `<home>/<app>` under `$HOME`; it is made when it is missing.
+fn userDir(buf: []u8, lookup: *const fn ([]const u8) ?[]const u8, xdg: []const u8, comptime home: []const u8) ![]const u8 {
     var nbuf: [1024]u8 = undefined;
     const app = if (lookup("BOINK_APP_NAME")) |n| n else blk: {
         const full = os.selfExe(&nbuf) orelse break :blk "boink-app";
         break :blk os.baseName(full);
     };
-    const xdg_dir = if (os.xdg) lookup("XDG_DATA_HOME") else null;
-    const dir = if (os.is_windows) os.appDir(buf, app, false) orelse return error.NoHome else if (xdg_dir) |x| try std.fmt.bufPrintSentinel(buf, "{s}/{s}", .{ x, app }, 0) else if (lookup("HOME")) |h| try std.fmt.bufPrintSentinel(buf, "{s}/" ++ os.data_home ++ "/{s}", .{ h, app }, 0) else return error.NoHome;
+    const xdg_dir = if (os.xdg) lookup(xdg) else null;
+    const dir = if (os.is_windows) os.appDir(buf, app, false) orelse return error.NoHome else if (xdg_dir) |x| try std.fmt.bufPrintSentinel(buf, "{s}/{s}", .{ x, app }, 0) else if (lookup("HOME")) |h| try std.fmt.bufPrintSentinel(buf, "{s}/" ++ home ++ "/{s}", .{ h, app }, 0) else return error.NoHome;
     if (jobs_mod.mkdirAll(dir)) |_| return error.CannotCreate;
     return dir;
 }

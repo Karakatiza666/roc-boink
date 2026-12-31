@@ -1,0 +1,35 @@
+<script lang="roc">
+import core.Ctx
+
+Model : { game : World, shown : Str, taps : U64 }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { game: { fingers: [], held: False }, shown: "", taps: 0 }
+</script>
+
+<script public lang="roc">
+# What the game saw of the fingers, and whether the button `jump` is held now.
+World : { fingers : List(Str), held : Bool }
+
+# The virtual button of `jump`.
+jump : U8
+jump = 4
+
+line : World, U64 -> Str
+line = |w, taps| "taps ${taps.to_str()}; fingers ${Str.join_with(w.fingers, ",")}"
+</script>
+
+<overlay width={Fill} height={Fill} padding={All(16)}>
+	<gpu-surface id="pic" name="pic" />
+	<row id="panel" anchor={Top} width={Fill} fill={Rgba(0, 0, 255, 128)} radius={12} padding={All(12)} spacing={12} align={Center}>
+		<button id="tap" onclick={|_| taps = taps + 1}>Tap</button>
+		<button id="show" onclick={|_| shown = line(game, taps)}>Show</button>
+		<text id="shown" color={Hex(0xffffff)}>{shown}</text>
+	</row>
+	<text id="free" anchor={Center} color={Hex(0xffffff)}>free</text>
+	<column id="open" anchor={Start} spacing={80}>
+		<button id="upper">Upper</button>
+		<button id="lower">Lower</button>
+	</column>
+	<button id="jump" anchor={BottomEnd} data-control={jump}>Jump</button>
+</overlay>

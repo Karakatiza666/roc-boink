@@ -2,7 +2,7 @@
 //! `Saves`; hostlib/media), `libboink_packs` for an app that calls `Asset.open!`, `libboink_audio` for one that calls
 //! `Audio.open!`, `libboink_opus` when the assets of such an app have Opus sounds, the license list of each of the last
 //! three, the assets, and for Blitz its `www/`. `boink bundle` moves them to
-//! their places in a .app. The hosts look beside the program: the libraries by their file names, `assets/` and `www/`. An
+//! their places in a .app. The license lists go to `licenses/`, with that of the platform (notices.zig). The hosts look beside the program: the libraries by their file names, `assets/` and `www/`. An
 //! app without one of these gets nothing of it.
 //!
 //! The libraries come from `media/<target>/` of the platform (a release bundle, the SDK), from `zig-out/media/<triple>/`
@@ -11,6 +11,7 @@
 const std = @import("std");
 const Io = std.Io;
 const stage = @import("stage.zig");
+const noticesm = @import("notices.zig");
 
 /// The texts that core sends with the calls of the libraries. Each is too long for a small string,
 /// so a program holds it when it can make the call, and only then.
@@ -28,7 +29,7 @@ pub const Part = enum {
     audio,
     opus,
 
-    /// The license list beside the program. `libboink_media` has only our own code.
+    /// The license list in `licenses/` of an app. `libboink_media` has only our own code.
     pub fn notices(p: Part) ?[]const u8 {
         return switch (p) {
             .media => null,
@@ -136,6 +137,8 @@ pub const Result = struct {
     /// The program is in the app's folder, where the app has `assets/` and its plugins made
     /// more: a program reads one folder, so it needs `--output` in another folder.
     split_assets: bool = false,
+    /// The program has no `licenses/boink.md`, because the platform has no NOTICES.md.
+    no_notices: bool = false,
 };
 
 pub fn ship(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, o: Options) !Result {
@@ -148,6 +151,11 @@ pub fn ship(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, o
     const app_dir = std.fs.path.dirname(o.app) orelse ".";
     const to = std.fs.path.dirname(exe) orelse ".";
     const in_place = try sameDir(a, io, app_dir, to);
+
+    const platform = try platformDir(a, io, env, app_dir, o.spec);
+    if (if (platform) |dir| try noticesm.ofPlatform(a, io, dir) else null) |file| {
+        try noticesm.place(a, io, file, to, noticesm.own);
+    } else r.no_notices = true;
 
     if (needsLibrary(data)) {
         const from = try source(a, io, env, app_dir, o.spec, o.target) orelse {
@@ -164,22 +172,30 @@ pub fn ship(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, o
             if (try hasOpus(a, io, own) or try hasOpus(a, io, made)) parts.insert(.opus);
         }
         for (std.enums.values(Part)) |p| {
-            const files = [_]struct { from: []const u8, name: ?[]const u8 }{
-                .{ .from = try std.fs.path.join(a, &.{ from.libs, from.lib.file(p) }), .name = from.lib.file(p) },
-                .{ .from = from.texts.get(p), .name = p.notices() },
-            };
-            for (files) |f| {
-                const beside = try std.fs.path.join(a, &.{ to, f.name orelse continue });
-                // Those of the build before go away.
-                if (!parts.contains(p)) cwd.deleteFile(io, beside) catch {} else replace(io, f.from, beside) catch |e| switch (e) {
-                    error.FileNotFound => {
-                        r.missing = f.from;
-                        r.missing_part = p;
-                        return r;
-                    },
-                    else => return e,
-                };
+            const file = from.lib.file(p);
+            const beside = try std.fs.path.join(a, &.{ to, file });
+            // Remove the files of an earlier build.
+            if (!parts.contains(p)) {
+                cwd.deleteFile(io, beside) catch {};
+                if (p.notices()) |name| try noticesm.remove(a, io, to, name);
+                continue;
             }
+            const library_file = try std.fs.path.join(a, &.{ from.libs, file });
+            r.missing_part = p;
+            replace(io, library_file, beside) catch |e| switch (e) {
+                error.FileNotFound => {
+                    r.missing = library_file;
+                    return r;
+                },
+                else => return e,
+            };
+            if (p.notices()) |name| noticesm.place(a, io, from.texts.get(p), to, name) catch |e| switch (e) {
+                error.FileNotFound => {
+                    r.missing = from.texts.get(p);
+                    return r;
+                },
+                else => return e,
+            };
         }
         r.library = exe;
         r.parts = parts;
@@ -231,16 +247,17 @@ const Source = struct {
     bundle: bool,
 };
 
+/// The folder of the platform's main.roc.
+fn platformDir(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, app_dir: []const u8, spec: []const u8) !?[]const u8 {
+    if (stage.isUrl(spec)) return try stage.cacheDir(a, env, stage.urlHash(spec) orelse return null);
+    const here = try std.process.currentPathAlloc(io, a);
+    return std.fs.path.dirname(try std.fs.path.resolve(a, &.{ here, app_dir, spec }));
+}
+
 fn source(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, app_dir: []const u8, spec: []const u8, target: []const u8) !?Source {
     const lib = library(target) orelse return null;
-    var dir: []const u8 = undefined;
+    const dir = try platformDir(a, io, env, app_dir, spec) orelse return null;
     const url = stage.isUrl(spec);
-    if (url) {
-        dir = try stage.cacheDir(a, env, stage.urlHash(spec) orelse return null) orelse return null;
-    } else {
-        const here = try std.process.currentPathAlloc(io, a);
-        dir = std.fs.path.dirname(try std.fs.path.resolve(a, &.{ here, app_dir, spec })) orelse return null;
-    }
     var r: Source = .{ .lib = lib, .libs = undefined, .texts = undefined, .bundle = false };
     for (std.enums.values(Part)) |p| r.texts.set(p, try std.fs.path.resolve(a, &.{ dir, p.inRepo() }));
     const media = try std.fs.path.join(a, &.{ dir, "media" });
@@ -384,6 +401,22 @@ test "ship: a program without the calls gets only www/, and no www/ for a host t
     try std.testing.expect(has(&tmp, "out/www/a.css") and !has(&tmp, "out/assets"));
 }
 
+test "ship: the notices of the platform with each program, and an archive has none" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var t = try TestTree.init(a, &tmp, false);
+    try std.testing.expect((try ship(a, io, &t.env, t.o)).no_notices and !has(&tmp, "out/licenses"));
+    try tmp.dir.writeFile(io, .{ .sub_path = "pf/NOTICES.md", .data = "texts" });
+    try std.testing.expect(!(try ship(a, io, &t.env, t.o)).no_notices and has(&tmp, "out/licenses/boink.md"));
+    try tmp.dir.deleteTree(io, "out/licenses");
+    try tmp.dir.writeFile(io, .{ .sub_path = "out/a", .data = "!<arch>\n" });
+    try std.testing.expect(!(try ship(a, io, &t.env, t.o)).no_notices and !has(&tmp, "out/licenses"));
+}
+
 test "ship: the decoder of Opus sounds only when a file of the assets has one" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -393,7 +426,7 @@ test "ship: the decoder of Opus sounds only when a file of the assets has one" {
     defer tmp.cleanup();
     var t = try TestTree.init(a, &tmp, true);
     try writeProgram(&tmp, audio_mark);
-    const files = [_][]const u8{ "out/libboink_opus.so", "out/boink-opus.md" };
+    const files = [_][]const u8{ "out/libboink_opus.so", "out/licenses/boink-opus.md" };
     try tmp.dir.createDirPath(io, "app/assets/deep");
     // The mark in the made assets, in a folder of the own ones, not at all, and cut off.
     for ([_]struct { path: []const u8, data: []const u8, want: bool }{
@@ -407,7 +440,7 @@ test "ship: the decoder of Opus sounds only when a file of the assets has one" {
         const r = try ship(a, io, &t.env, t.o);
         try std.testing.expect(r.library != null and r.missing == null);
         try std.testing.expect(r.parts.contains(.audio) and case.want == r.parts.contains(.opus));
-        // Those of the build before go away.
+        // Remove the files of an earlier build.
         for (files) |f| try std.testing.expectEqual(case.want, has(&tmp, f));
     }
     // A platform without it.
@@ -439,11 +472,12 @@ test "ship: the mixer and the decoders of packs each only beside a program that 
         const r = try ship(a, std.testing.io, &t.env, t.o);
         try std.testing.expect(r.missing == null and case[1].eql(r.parts));
         for (std.enums.values(Part)) |p| {
-            const files = [_]?[]const u8{ library("x64glibc").?.file(p), p.notices() };
-            for (files) |f| try std.testing.expectEqual(case[1].contains(p), has(&tmp, try std.fs.path.join(a, &.{ "out", f orelse continue })));
+            const want = case[1].contains(p);
+            try std.testing.expectEqual(want, has(&tmp, try std.fs.path.join(a, &.{ "out", library("x64glibc").?.file(p) })));
+            if (p.notices()) |name| try std.testing.expectEqual(want, has(&tmp, try std.fs.path.join(a, &.{ "out/licenses", name })));
         }
     }
-    try std.testing.expect(!has(&tmp, "out/boink-media.md"));
+    try std.testing.expect(!has(&tmp, "out/licenses/boink-media.md"));
     for ([_]struct { Part, []const u8, []const u8 }{ .{ .audio, audio_mark, "AUDIO-LICENSES.md" }, .{ .packs, packs_mark, "PACKS-LICENSES.md" } }) |case| {
         try writeProgram(&tmp, case[1]);
         try tmp.dir.deleteFile(std.testing.io, try std.fs.path.join(a, &.{ "pf/media", case[2] }));
@@ -469,7 +503,7 @@ test "ship: the macOS libraries beside a program, and nothing beside an archive"
     try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "out/a", .data = "\xcf\xfa\xed\xfe" ++ marks[0] });
     r = try ship(a, std.testing.io, &t.env, t.o);
     try std.testing.expect(r.library != null);
-    for ([_][]const u8{ "out/libboink_media.dylib", "out/libboink_packs.dylib", "out/boink-packs.md", "out/assets/x.pack" }) |p| try std.testing.expect(has(&tmp, p));
+    for ([_][]const u8{ "out/libboink_media.dylib", "out/libboink_packs.dylib", "out/licenses/boink-packs.md", "out/assets/x.pack" }) |p| try std.testing.expect(has(&tmp, p));
 }
 
 test "ship: in the app's folder nothing is copied over the sources, and two asset folders are told" {

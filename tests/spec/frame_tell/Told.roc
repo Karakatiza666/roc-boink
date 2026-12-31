@@ -1,3 +1,4 @@
+import core.Cmd
 import core.Ctx
 import core.Frame
 import core.Lens
@@ -43,3 +44,7 @@ tell = |texts| |m, ctx| {
 	}
 	m
 }
+
+# An effect of a component sends a text with a `Cmd`.
+from_effect! : Cmd => {}
+from_effect! = |c| Frame.tell!(c, "left")

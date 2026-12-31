@@ -106,11 +106,11 @@
 /* --- Tags (A1-SPEC.md 2.2) ------------------------------------------------- */
 
 /*
- * Tag          local attributes (and id, width, height, aria-label, data-control)  events
- * column       spacing padding align(horizontal) palette                -
- * row          spacing padding align(vertical) palette                  -
+ * Tag          local attributes (and id, width, height, aria-label, data-control, anchor)  events
+ * column       spacing padding align(horizontal) palette fill radius    -
+ * row          spacing padding align(vertical) palette fill radius      -
  * list         spacing padding palette                                  -
- * form         spacing padding align(horizontal) palette                submit
+ * form         spacing padding align(horizontal) palette fill radius    submit
  * text         text-style color                                         -
  * button       variant enabled submit role [compose-ripple-color: Android]   click
  * text-field   value(PROP) placeholder enabled secure keyboard lines autofill  input
@@ -124,10 +124,11 @@
  * tabs         -                                                        -
  * tab          title selected                                           -
  * dialog       title                                                    close
- * scroll       spacing padding align(horizontal) palette                -
+ * scroll       spacing padding align(horizontal) palette fill radius    -
  * switch       title checked enabled                                    change
  * slider       value(PROP) min max step enabled                         input
  * gpu-surface  name                                                     -
+ * overlay      padding palette                                          -
  * scroll: a column that scrolls. The host scrolls it for a scroll_to (ask kind 6), to a child element by its id
  *   (target k) or by its place among the element children (target i).
  * stack: the native stack of screens, made by the route scan. Each screen child is an open page; the last one is on top.
@@ -140,6 +141,8 @@
  * tab: one tab: its title, its icon (an image child) and its own stack child. A tap on another tab calls boink_engine_nav_tab.
  * gpu-surface: the GPU surface `name` of core GpuDevice.surface! (GPU14). The host gives its native surface and its size in
  *   device pixels to boink_engine_gpu_surface (Android: the ANativeWindow of an AndroidExternalSurface). Void.
+ * overlay: the first child fills it and gives it its size when it has none of its own. Each other child lies on it, later ones
+ *   on top, at its anchor inside padding. The overlay itself takes no finger: a finger beside its children is on the first child.
  * dialog: an alert while it is mounted: its title, the text of its text children (the message) and its button children (the
  *   actions, each with its role). Back and a tap outside send close. One dialog shows at a time: the last mounted one that is
  *   not in a covered, leaving or hidden screen; a Back goes to it before the stack, the sheets and the leave guards.
@@ -172,6 +175,7 @@
 #define BOINK_MOBILE_TAG_SWITCH "switch"
 #define BOINK_MOBILE_TAG_SLIDER "slider"
 #define BOINK_MOBILE_TAG_GPU_SURFACE "gpu-surface"
+#define BOINK_MOBILE_TAG_OVERLAY "overlay"
 
 #define BOINK_MOBILE_ATTR_ID "id"
 #define BOINK_MOBILE_ATTR_WIDTH "width"
@@ -179,6 +183,7 @@
 #define BOINK_MOBILE_ATTR_ARIA_LABEL "aria-label"
 #define BOINK_MOBILE_ATTR_POSE "pose"
 #define BOINK_MOBILE_ATTR_DATA_CONTROL "data-control"
+#define BOINK_MOBILE_ATTR_ANCHOR "anchor"
 #define BOINK_MOBILE_ATTR_SPACING "spacing"
 #define BOINK_MOBILE_ATTR_PADDING "padding"
 #define BOINK_MOBILE_ATTR_ALIGN "align"
@@ -211,6 +216,8 @@
 #define BOINK_MOBILE_ATTR_MIN "min"
 #define BOINK_MOBILE_ATTR_STEP "step"
 #define BOINK_MOBILE_ATTR_NAME "name"
+#define BOINK_MOBILE_ATTR_FILL "fill"
+#define BOINK_MOBILE_ATTR_RADIUS "radius"
 
 /*
  * Events and their payload bytes: click and submit send no bytes; input sends the full
@@ -253,6 +260,17 @@
 #define BOINK_MOBILE_VALIGN_CENTER "center"
 #define BOINK_MOBILE_VALIGN_BOTTOM "bottom"
 
+/* anchor: the place of a child of an overlay. Default top-start. No meaning in another parent. */
+#define BOINK_MOBILE_ANCHOR_TOP_START "top-start"
+#define BOINK_MOBILE_ANCHOR_TOP "top"
+#define BOINK_MOBILE_ANCHOR_TOP_END "top-end"
+#define BOINK_MOBILE_ANCHOR_START "start"
+#define BOINK_MOBILE_ANCHOR_CENTER "center"
+#define BOINK_MOBILE_ANCHOR_END "end"
+#define BOINK_MOBILE_ANCHOR_BOTTOM_START "bottom-start"
+#define BOINK_MOBILE_ANCHOR_BOTTOM "bottom"
+#define BOINK_MOBILE_ANCHOR_BOTTOM_END "bottom-end"
+
 /*
  * color, compose-ripple-color: a token, or "#rrggbb" (six lowercase hex digits, the same
  * in light and dark mode). The host resolves a token at render time through the active
@@ -267,6 +285,12 @@
 #define BOINK_MOBILE_COLOR_ERROR "error"
 #define BOINK_MOBILE_COLOR_OUTLINE "outline"
 #define BOINK_MOBILE_COLOR_TRANSPARENT "transparent"
+
+/*
+ * fill: a color as above, or "#rrggbbaa" (eight lowercase hex digits, aa 00 is clear). The background of the element under its
+ * padding. An element with a fill takes the fingers on it: they do not reach what is under it. radius: N, the round corners of the
+ * fill. Default 0.
+ */
 
 /*
  * palette: "TOKEN=VALUE" entries joined by ";", in the order primary, on-primary, surface,

@@ -372,7 +372,7 @@ def python_lists():
     for name, f, old, _ in module(s)["muts"]:
         check(s, name, f if "/" in f else "hostlib/frame/" + f, old)
     s = "tests/macos/frame_write_mutants.py"
-    for name, old, _ in module(s)["muts"]:
+    for name, old, *_ in module(s)["muts"]:
         check(s, name, "platforms/macos/engine/frame_loop.zig", old)
     s = "tests/jobs/mutants.py"
     for name, old, _ in module(s)["muts"]:

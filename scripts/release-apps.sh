@@ -93,8 +93,8 @@ header() {
 expects() {
   local log
   log=$(run boink test "$1" 2>&1)
-  if printf '%s\n' "$log" | grep -qE '^All \([0-9]+\) tests passed' && clean "$log"; then
-    echo "ok   boink test $1: $(printf '%s\n' "$log" | grep -oE '^All \([0-9]+\) tests passed')"
+  if printf '%s\n' "$log" | grep -qE '^(All \([0-9]+\) tests|1 test) passed' && clean "$log"; then
+    echo "ok   boink test $1: $(printf '%s\n' "$log" | grep -oE '^(All \([0-9]+\) tests|1 test) passed')"
   else
     printf '%s\n' "$log" >&2
     die "boink test $1 failed"

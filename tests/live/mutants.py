@@ -20,6 +20,13 @@ MUTANTS = [
     ("the old level stays", "(config.start)(built, running.user)", "(config.start)((config.level)(running.user), running.user)"),
     ("before the first step, the rows of the build count as entered", "if (Game.tick(game) == 0) [] else (config.level)(game.user).rows()", "(config.level)(game.user).rows()"),
     ("the row after a new one enters too", "built.enter(acc, { first, count: 1 }", "built.enter(acc, { first, count: 2 }"),
+    ("a table takes any file", "tables.find_first(|t| t.data.contains(name))", "tables.find_first(|_| True)"),
+    ("a new build keeps the numbers of the old tables", "with_world(loaded, renew(config.tables, loaded.user))", "Ok(loaded)"),
+    ("the numbers of an area are read as rows", "next = if name == shapes {", "next = if name != shapes {"),
+    ("the game gets no changed boxes", "parts = old.changed(next)", "parts = next.changed(next)"),
+    ("a map that the game refuses is taken", "set(world, next, parts)", "Ok(set(world, next, parts) ?? world)"),
+    ("a word that is no number is 0", "words.map_try(F32.from_str)", "Ok(words.map(|w| F32.from_str(w) ?? 0))"),
+    ("a new build ignores the sections", "read: |base| Save.read_game((config.sections)({}), base, file),", "read: |base| Ok(base),"),
 ]
 
 

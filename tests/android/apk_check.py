@@ -18,7 +18,7 @@ ABIS is the comma list given to Gradle. What a package installer checks, without
   5. a dex file has dev.boink.host.BoinkEngine (JNI_OnLoad finds it by name) and MainActivity;
   5b. release only: no Probe class and no probe string in the dex files, no dev loader (Dev.kt), not debuggable, and (R8)
      the JNI names of jni.zig kept: the class BoinkEngine, its natives, log, effect and workWake;
-  5c. assets/licenses/bionic-crt-BSD-2-Clause.txt (the BSD-2-Clause duty of the bionic crt objects in
+  5c. assets/licenses/boink.md (the code of the platform), assets/licenses/bionic-crt-BSD-2-Clause.txt (the BSD-2-Clause duty of the bionic crt objects in
      libboink_app.so) and assets/licenses/apache-2.0-androidx.txt are in the APK (debug and release);
   5d. HTTP (AD4): the manifest has the INTERNET permission; only the debug APK has a networkSecurityConfig, and
      its XML permits cleartext for 127.0.0.1, localhost and 10.0.2.2 only; no APK sets usesCleartextTraffic;
@@ -31,6 +31,9 @@ import hashlib, os, re, struct, subprocess, sys, zipfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../scripts"))  # python3 -I leaves it out
 import wgpu_notices  # noqa: E402
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../release"))
+import app_licenses  # noqa: E402
 
 PACKAGE = "dev.boink.host"
 OTHER = {"libandroidx.graphics.path.so"}
@@ -270,11 +273,12 @@ def main():
         if f"L{PACKAGE.replace('.', '/')}/{cls};".encode() not in dex:
             bad.append(f"no class {PACKAGE}.{cls} in the dex files")
     names = set(z.namelist())
-    for n in ("assets/licenses/bionic-crt-BSD-2-Clause.txt", "assets/licenses/apache-2.0-androidx.txt"):
+    for n in ("assets/licenses/boink.md", "assets/licenses/bionic-crt-BSD-2-Clause.txt", "assets/licenses/apache-2.0-androidx.txt"):
         if n not in names:
             bad.append(f"no {n} (the BSD-2-Clause notice of the bionic objects in libboink_app.so must be in the APK)")
     if "assets/licenses/bionic-crt-BSD-2-Clause.txt" in names and b"Redistribution and use" not in z.read("assets/licenses/bionic-crt-BSD-2-Clause.txt"):
         bad.append("assets/licenses/bionic-crt-BSD-2-Clause.txt has no licence text")
+    bad += app_licenses.problems(*app_licenses.split({n: z.read(n) for n in names if n.endswith((".so", ".md"))}))
     network_checks(bad, apk, tools, badging, tree, release)
     splash_checks(bad, apk, tools, tree)
     if release:

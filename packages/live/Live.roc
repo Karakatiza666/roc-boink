@@ -1,3 +1,5 @@
+import areas.Area
+import areas.Areas
 import devmode.DevMode
 import game.Reload
 import input.Actions
@@ -8,9 +10,10 @@ import msgpack.MsgPack
 import save.Save
 import scene.Level
 import scene.Ref
+import scene.Table
 import scene.Thing
 
-## A game that goes on after a change of its level or its code in `boink dev`.
+## A game that goes on after a change of its level, its tables or its code in `boink dev`.
 ##
 ##     live = Live.level({
 ##         data: "Yard.rows",
@@ -43,6 +46,27 @@ import scene.Thing
 ##     }
 ##
 ## An entity that was gone before the change, such as a taken coin, stays gone.
+##
+## A table of a `.rocl` file (`scene.Table`), such as the costs of units, reaches the running game in
+## the same way, and no entity starts again:
+##
+##     live = Live.tables({
+##         tables: [Live.table("Rules.rows", |w| w.rules, |w, rules| Ok({ ..w, rules, sides: w.sides.map(..) }))],
+##         sections: |{}| [Save.part("sides", |w| w.sides, |w, sides| Ok({ ..w, sides }))],
+##         rejoin: |{}| [],
+##     })
+##
+## A map of the package `areas` goes into the same list, with what the game makes from it:
+##
+##     Live.areas("Depot.rows", |w| w.map, |w, map, boxes| Ok({ ..w, map, grid: w.grid.relayer("ground", boxes, |at| map.at(at).number()).renew(), boxes, version: w.version + 1 }))
+##
+## The map keeps what `set` and `lay` changed on it. The new text of numbers alone reaches the game with no run of
+## the Roc compiler.
+##
+## A game with a level has its tables and maps in the field `tables` of `Live.level`. The world holds each
+## table, and `Rules.built` stands at one place in the app, outside of the `.rocl` files. Another
+## `.rocl` file may read `Rules.built` to check its own rows, but it must keep no number of that
+## table: its own value does not follow a live change.
 Live :: [].{
 
 	## The entities of a store that stand for things of the level. Make it with `things`.
@@ -81,7 +105,83 @@ Live :: [].{
 		things : List(Live.Things(w)),
 		sections : {} -> List(Save.Section(w)),
 		rejoin : {} -> List(Reload.Rejoin(w, ev, c)),
+		tables ?: List(Live.Rows(w)),
 	}
+
+	## A table or a map of the world. Make it with `table` or `areas`.
+	Rows(w) :: {
+		data : List(Str),
+		take : w, Str, List(U8) -> Try(w, Str),
+		renew : w -> Try(w, Str),
+	}
+
+	## `data`: the file with the rows, `Rules.rows` for `Rules.rocl`. `get`: the table of the
+	## world. `set`: the world with another table, with all that the game makes from it, such as
+	## the numbers of each side. An error keeps the old table, and `Kit.fault` has the text.
+	table : Str, (w -> Table.Built(r)), (w, Table.Built(r) -> Try(w, Str)) -> Live.Rows(w)
+		where [
+			r.MsgPack.Encodable([]),
+			r.MsgPack.Parseable(MsgPack.Err),
+		]
+	table = |data, get, set| {
+		data: [data],
+		take: |world, _, bytes| {
+			rows = Save.read([Save.part("rows", |x| x, |_, x| Ok(x))], [], bytes) ? why
+			built = Table.Built.of_rows(rows) ? |Bad(text)| text
+			set(world, built)
+		},
+		renew: |world| set(world, get(world)),
+	}
+
+	## `data`: `Depot.rows` for `Depot.rocl`. `get`: the map of the world. `set`: the world with another map, and
+	## the boxes in metres outside of which nothing changed (`Areas.Built.changed`), so the game makes only these
+	## parts again of what it has from the map, such as the cells of a grid and the picture. After a new build it gets
+	## the map of the world and one box with all of it. An error keeps the old map, and `Kit.fault` has the text.
+	areas : Str, (w -> Areas.Built(k)), (w, Areas.Built(k), List(Live.Part) -> Try(w, Str)) -> Live.Rows(w)
+		where [
+			k.is_eq : k, k -> Bool,
+			k.MsgPack.Encodable([]),
+			k.MsgPack.Parseable(MsgPack.Err),
+		]
+	areas = |data, get, set| {
+		shapes = "${data.drop_suffix(".rows")}.shapes"
+		{
+			data: [data, shapes],
+			take: |world, name, bytes| {
+				old = get(world)
+				next = if name == shapes {
+					old.reshaped(shapes_of(bytes)?) ? |Bad(text)| text
+				} else {
+					rows = Save.read([Save.part("rows", |r| r, |_, r| Ok(r))], { side: old.side(), below: old.base_kind(), areas: [] }, bytes) ? why
+					old.renewed(Areas.of_rows(rows) ? |Bad(text)| text)
+				}
+				parts = old.changed(next)
+				# The lines of the areas can be other ones.
+				set(world, next, parts)
+			},
+			renew: |world| {
+				map = get(world)
+				set(world, map, [{ min: { x: 0, z: 0 }, max: { x: map.side(), z: map.side() } }])
+			},
+		}
+	}
+
+	## A part of the map, in metres.
+	Part : { min : { x : F32, z : F32 }, max : { x : F32, z : F32 } }
+
+	## For a game with no level: the field `live` of `Kit.Spec` with these tables.
+	Tables(w, ev, c) : {
+		tables : List(Live.Rows(w)),
+		sections : {} -> List(Save.Section(w)),
+		rejoin : {} -> List(Reload.Rejoin(w, ev, c)),
+	}
+
+	tables : Live.Tables(w, ev, c) -> [Off, On(Kit.LivePart(w, a, ev, c))]
+		where [
+			ev.MsgPack.Encodable([]),
+			ev.MsgPack.Parseable(MsgPack.Err),
+		]
+	tables = |config| DevMode.only(|{}| tables_part(config))
 
 	level : Live.Config(w, k, ev, c) -> [Off, On(Kit.LivePart(w, a, ev, c))]
 		where [
@@ -104,15 +204,20 @@ part : Live.Config(w, k, ev, c) -> Kit.LivePart(w, a, ev, c)
 	]
 part = |config| {
 	kept_rows = Save.part("live.rows", |w| (config.level)(w).rows(), |w, _| Ok(w))
+	tables = config.?tables ?? []
 	{
-		data: config.data,
+		data: tables.join_map(|t| t.data).prepend(config.data),
 		save: |game| Save.write_game((config.sections)({}).append(kept_rows), game),
-		# `game` is new, so it has the level of this build.
+		# `game` is new, so it has the level and the tables of this build.
 		load: |game, file| {
 			old = Save.read([Save.part("live.rows", |r| r, |_, r| Ok(r))], [], file) ? why
-			renewed(config, game, { old, built: (config.level)(game.user), file })
+			loaded = renewed(config, game, { old, built: (config.level)(game.user), file })?
+			with_world(loaded, renew(tables, loaded.user))
 		},
-		take: |game, bytes| {
+		take: |game, name, bytes| {
+			if name != config.data {
+				return taken_table(tables, game, name, bytes)
+			}
 			rows = Save.read([Save.part("rows", |r| r, |_, r| Ok(r))], [], bytes) ? why
 			built = Level.of_rows(rows) ? |Bad(text)| text
 			# Before the first step nothing of the level is in the game.
@@ -120,6 +225,79 @@ part = |config| {
 			renewed(config, game, { old, built, file: Save.write_game((config.sections)({}), game) })
 		},
 	}
+}
+
+tables_part : Live.Tables(w, ev, c) -> Kit.LivePart(w, a, ev, c)
+	where [
+		ev.MsgPack.Encodable([]),
+		ev.MsgPack.Parseable(MsgPack.Err),
+	]
+tables_part = |config| {
+	data: config.tables.join_map(|t| t.data),
+	save: |game| Save.write_game((config.sections)({}), game),
+	# `game` is new, so it has the tables of this build. The sections bring what goes on.
+	load: |game, file| {
+		loaded = Reload.game(
+			game,
+			{
+				fresh: |{}| game.user,
+				read: |base| Save.read_game((config.sections)({}), base, file),
+				rejoin: (config.rejoin)({}),
+			},
+		) ? why
+		with_world(loaded, renew(config.tables, loaded.user))
+	},
+	take: |game, name, bytes| taken_table(config.tables, game, name, bytes),
+}
+
+# The lines `LINE KIND ROUND SOFT NUMBERS` of `rocl.Forms`.
+shapes_of : List(U8) -> Try(List(Areas.Reshape), Str)
+shapes_of = |bytes|
+	Str.from_utf8_lossy(bytes).split_on("\n").map_try(
+		|text|
+			match text.split_on(" ") {
+				[line, kind, round, soft, .. as words] =>
+					match (U32.from_str(line), F32.from_str(round), F32.from_str(soft), words.map_try(F32.from_str)) {
+						(Ok(at), Ok(r), Ok(s), Ok(numbers)) => Ok({ line: at, form: form_of(kind, numbers)?, round: r, soft: s })
+						_ => Err("no numbers in `${text}`")
+					}
+				_ => Err("no area in `${text}`")
+			},
+	)
+
+form_of : Str, List(F32) -> Try(Area.Form, Str)
+form_of = |kind, numbers| {
+	points = |list| list.chunks_of(2).map(|p| (p.get(0) ?? 0, p.get(1) ?? 0))
+	match (kind, numbers) {
+		("outline", _) => Ok(Outline(points(numbers)))
+		("line", [width, .. as rest]) => Ok(Line(points(rest), width))
+		("circle", [x, z, radius]) => Ok(Circle(x, z, radius))
+		_ => Err("no form `${kind}`")
+	}
+}
+
+# The game with the table of the file `name` from `bytes`. No entity starts again.
+taken_table : List(Live.Rows(w)), Game.State(w, i, ev, c), Str, List(U8) -> Try(Game.State(w, i, ev, c), Str)
+taken_table = |tables, game, name, bytes|
+	match tables.find_first(|t| t.data.contains(name)) {
+		Ok(t) => with_world(game, (t.take)(game.user, name, bytes))
+		Err(_) => Err("no table of `live` has the file ${name}")
+	}
+
+# What the game makes from its tables, made again.
+renew : List(Live.Rows(w)), w -> Try(w, Str)
+renew = |tables, world| tables.fold(
+	Ok(world),
+	|done, t| match done {
+		Ok(w) => (t.renew)(w)
+		Err(text) => Err(text)
+	},
+)
+
+with_world : Game.State(w, i, ev, c), Try(w, Str) -> Try(Game.State(w, i, ev, c), Str)
+with_world = |game, world| {
+	next = world?
+	Ok(Game.between(game, |g| g.edit(|_| next)))
 }
 
 # The game with the level `built` and the entities of `file`, whose level had the rows `old`.
@@ -293,7 +471,7 @@ seen : Try(TestState, Str) -> Try({ boxes : List((F32, U32, U64)), player : F32,
 seen = |done| done.map_ok(|{ user: w, .. }| { boxes: w.boxes.fold([], |l, _, b| l.append((b.at.x, b.hp, b.row))), player: w.player, loot: w.loot, starts: w.starts, sum: w.level.rows().fold(0, |sum, row| sum + row.at.x) })
 
 taken : List(Thing(TestKind)), List(Thing(TestKind)) -> Try({ boxes : List((F32, U32, U64)), player : F32, loot : U64, starts : U64, sum : F32 }, Str)
-taken = |old, new| seen((part(test_config({})).take)(played(old), rows_file(test_level(new))))
+taken = |old, new| seen((part(test_config({})).take)(played(old), "Yard.rows", rows_file(test_level(new))))
 
 # A moved wall: all entities and the player go on.
 expect taken([wall(0), start_at(1), crate(2, 9)], [wall(5), start_at(1), crate(2, 9)]) == Ok({ boxes: [(12, 8, 2)], player: 101, loot: 7, starts: 2, sum: 8 })
@@ -316,14 +494,14 @@ expect taken([crate(2, 9), crate(3, 9)], [crate(3, 9), crate(2, 9)]) == Ok({ box
 # Before the first step all things of the new level enter.
 expect {
 	new = Game.load(played([]), Game.kept(played([])), 0)
-	seen((part(test_config({})).take)(Game.between(new, |g| g.edit(|w| { ..w, level: test_level([crate(2, 9)]) })), rows_file(test_level([crate(2, 9), crate(3, 9)])))) == Ok({ boxes: [(2, 9, 0), (3, 9, 1)], player: 100, loot: 7, starts: 2, sum: 5 })
+	seen((part(test_config({})).take)(Game.between(new, |g| g.edit(|w| { ..w, level: test_level([crate(2, 9)]) })), "Yard.rows", rows_file(test_level([crate(2, 9), crate(3, 9)])))) == Ok({ boxes: [(2, 9, 0), (3, 9, 1)], player: 100, loot: 7, starts: 2, sum: 5 })
 }
 
 # An entity that was gone stays gone.
 expect {
 	list = [crate(2, 9), crate(3, 9)]
 	one_left = Game.between(played(list), |g| g.edit(|w| { ..w, boxes: w.boxes.drop_if(|b| b.row == 0) }))
-	seen((part(test_config({})).take)(one_left, rows_file(test_level(list.append(wall(0)))))) == Ok({ boxes: [(13, 8, 1)], player: 100, loot: 7, starts: 2, sum: 5 })
+	seen((part(test_config({})).take)(one_left, "Yard.rows", rows_file(test_level(list.append(wall(0)))))) == Ok({ boxes: [(13, 8, 1)], player: 100, loot: 7, starts: 2, sum: 5 })
 }
 
 # A ref in a kind has the row of its target, which is no change of the thing itself.
@@ -347,8 +525,114 @@ expect {
 
 # A file that does not fit changes nothing.
 expect (part(test_config({})).load)(played([crate(2, 9)]), [1, 2, 3]).map_ok(|_| {}) == Err("it is no save file")
-expect (part(test_config({})).take)(played([crate(2, 9)]), rows_file(test_level([])).drop_last(1)).map_ok(|_| {}).is_err()
+expect (part(test_config({})).take)(played([crate(2, 9)]), "Yard.rows", rows_file(test_level([])).drop_last(1)).map_ok(|_| {}).is_err()
 expect {
 	bad = Save.write([Save.part("rows", |r| r, |_, r| Ok(r))], test_level([crate(2, 9)]).rows().map(|r| { ..r, number: 4 }))
-	(part(test_config({})).take)(played([crate(2, 9)]), bad).map_ok(|_| {}) == Err("row 0 has the number 4")
+	(part(test_config({})).take)(played([crate(2, 9)]), "Yard.rows", bad).map_ok(|_| {}) == Err("row 0 has the number 4")
 }
+
+# A table of the file goes into the world, and what the game makes from it with it.
+TestPrice := [Price(U32)].{
+	encoder_for : _
+	parser_for : _
+}
+
+Shop : { prices : Table.Built(TestPrice), total : U32, sold : U32 }
+
+price_table : List(U32) -> Table.Built(TestPrice)
+price_table = |list| Table.new({}).add(list.map(|n| Table.row(TestPrice.Price(n)))).build()
+
+sum_prices : Shop, Table.Built(TestPrice) -> Try(Shop, Str)
+sum_prices = |held, prices|
+	if prices.len() == 0 {
+		Err("no price")
+	} else {
+		total = prices.rows().fold(
+			0,
+			|sum, x| match x.value {
+				Price(n) => sum + n
+			},
+		)
+		Ok({ ..held, prices, total })
+	}
+
+shop_part : {} -> Kit.LivePart(Shop, a, TestEvent, [NoCue])
+shop_part = |{}| tables_part({
+	tables: [Live.table("Prices.rows", |w| w.prices, sum_prices)],
+	sections: |{}| [Save.part("sold", |w| w.sold, |w, sold| Ok({ ..w, sold }))],
+	rejoin: |{}| [],
+})
+
+shop : List(U32), U32 -> Game.State(Shop, Actions(TestKey), TestEvent, [NoCue])
+shop = |list, sold| {
+	rules = { step_ns: 1, max_steps: 1, events: 4, cues: { room: 1, window: 0 }, stores: [], phases: [], huds: [], merge: |a, _| a }
+	prices = price_table(list)
+	Game.start(rules, { prices, total: 0, sold })
+}
+
+price_file : List(U32) -> List(U8)
+price_file = |list| Save.write([Save.part("rows", |r| r, |_, r| Ok(r))], price_table(list).rows())
+
+shown : Try(Game.State(Shop, Actions(TestKey), TestEvent, [NoCue]), Str) -> Try((U32, U32), Str)
+shown = |done| done.map_ok(|{ user, .. }| (user.total, user.sold))
+
+expect shown((shop_part({}).take)(shop([1], 5), "Prices.rows", price_file([2, 3]))) == Ok((5, 5))
+
+expect (shop_part({}).take)(shop([1], 5), "Other.rows", price_file([2])).map_ok(|_| {}).is_err()
+
+# A table that the game refuses, and bytes that are no table.
+expect (shop_part({}).take)(shop([1], 5), "Prices.rows", price_file([])).map_ok(|_| {}) == Err("no price")
+expect (shop_part({}).take)(shop([1], 5), "Prices.rows", [1, 2]).map_ok(|_| {}).is_err()
+
+# Over a build: the tables of the build, and the sections of the old game.
+expect {
+	file = (shop_part({}).save)(shop([1], 9))
+	shown((shop_part({}).load)(shop([4, 4], 0), file)) == Ok((8, 9))
+}
+
+# ------------------------------------------------------------ a map of areas
+
+Soil := [Grass, Mud].{
+	is_eq : _
+	encoder_for : _
+	parser_for : _
+}
+
+FieldWorld : { map : Areas.Built(Soil), boxes : List(Live.Part) }
+
+field_map : F32, F32 -> Areas(Soil)
+field_map = |x, soft| Areas.new({ side: 64, below: Soil.Grass }).add([Areas.outline(Soil.Mud, [(x, 10), (x + 10, 10), (x + 10, 20), (x, 20)]).round(1).soft(soft).at_line(7), Areas.circle(Soil.Mud, 50, 50, 4).at_line(9)])
+
+field_part : {} -> Kit.LivePart(FieldWorld, TestKey, TestEvent, [NoCue])
+field_part = |_| tables_part({
+	tables: [Live.areas("Field.rows", |w| w.map, |w, map, parts| if (map.at({ x: 63, z: 63 }) == Soil.Mud) Err("mud in the corner") else Ok({ ..w, map, boxes: parts }))],
+	sections: |{}| [],
+	rejoin: |{}| [],
+})
+
+# The kinds at points of the world after the bytes of a file, and the number of its changed boxes.
+field_after : Str, List(U8) -> Try({ mud : List(Bool), boxes : U64 }, Str)
+field_after = |name, bytes| {
+	rules = { step_ns: 1, max_steps: 1, events: 4, cues: { room: 1, window: 0 }, stores: [], phases: [], huds: [], merge: |a, _| a }
+	game : Game.State(FieldWorld, Actions(TestKey), TestEvent, [NoCue])
+	game = Game.start(rules, { map: field_map(10, 0).build(), boxes: [] })
+	next = (field_part({}).take)(game, name, bytes)?
+	mud_at = |x, z| next.user.map.at({ x, z }) == Soil.Mud
+	Ok({ mud: [mud_at(11, 15), mud_at(31, 15), mud_at(50, 50)], boxes: next.user.boxes.len() })
+}
+
+# Rows and the text of numbers give the same map, and one area tells its old and its new box.
+expect {
+	rows = Save.write([Save.part("rows", |r| r, |_, r| Ok(r))], field_map(30, 0).rows())
+	text = |x| "7 outline 1 0 ${x} 10 40 10 40 20 ${x} 20\n9 circle 0 0 50 50 4".to_utf8()
+	field_after("Field.rows", rows) == Ok({ mud: [False, True, True], boxes: 2 })
+		and field_after("Field.shapes", text("30")) == Ok({ mud: [False, True, True], boxes: 2 })
+		and field_after("Field.shapes", text("3e1x")).is_err()
+}
+
+# A form that the map refuses, a line with no area, and a game that refuses the map.
+expect
+	field_after("Field.shapes", "7 outline 1 0 1 1 2 2".to_utf8()).is_err()
+		and field_after("Field.shapes", "8 circle 0 0 1 1 1".to_utf8()) == Err("line 8 has no area")
+		and field_after("Field.shapes", "7 circle 0 0 60 60 9".to_utf8()) == Err("mud in the corner")
+		and field_part({}).data == ["Field.rows", "Field.shapes"]

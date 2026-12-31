@@ -9,6 +9,7 @@
 //! | link           | `apk.sh link ABI ENGINE_A JNI_A APP_A DIR`: `next.so`            | `ios.sh link sim APP_A next.app --bundle-id ...`, `--scheme $URL_SCHEME` |
 //! | host           | debug APK, assembled and installed when `host.stamp` differs     | in the `.app`                                      |
 //! | files          | `files/boink-dev/` through `adb shell -T run-as` (stdin)         | `Library/boink-dev/` of the data container (a Mac directory) |
+//! | `assets/`      | `files.list` there tells what it has; a tar of the others, then `dev-files/` | the same files, copied               |
 //! | stop           | `dev-state.quit`, `pidof` until empty (5 s), then `am force-stop` | `dev-state.quit`, the launch ends (5 s), then `simctl terminate`; the first start: an app that runs (`launchctl list`) ends the same way |
 //! | start          | `am start -W ... --es boink.dev.build N`; `logcat --pid` to the terminal | `simctl launch --console-pty` with `SIMCTL_CHILD_BOINK_DEV_*`; its output without CR; a launch that ends with no app output failed, a silent app that runs started |
 //!
@@ -95,12 +96,74 @@ pub fn abiTarget(abi: []const u8) ?[]const u8 {
 
 /// The device shell command that writes stdin into `files/boink-dev/<name>` through `<name>.tmp`
 /// and a rename. `lib`: the app's library, read-only before the rename, and the start's clean
-/// (no `dev-specs` of the old build, no quit file) in the same call.
+/// (no `dev-specs` and `dev-assets` of the old build, no quit file) in the same call.
 pub fn putCommand(a: std.mem.Allocator, name: []const u8, lib: bool) ![]const u8 {
     const d = android_dir;
-    const clean = if (lib) "rm -f " ++ d ++ "/dev-specs " ++ d ++ "/dev-state.quit && " else "";
+    const clean = if (lib) "rm -f " ++ d ++ "/dev-specs " ++ d ++ "/dev-state.quit " ++ d ++ "/dev-assets " ++ d ++ "/dev-assets-taken && " else "";
     const mode = if (lib) try std.fmt.allocPrint(a, "chmod 0444 {s}/{s}.tmp && ", .{ d, name }) else "";
     return std.fmt.allocPrint(a, "run-as " ++ android_id ++ " sh -c '{s}mkdir -p " ++ d ++ " && rm -f " ++ d ++ "/{s}.tmp && cat > " ++ d ++ "/{s}.tmp && {s}mv -f " ++ d ++ "/{s}.tmp " ++ d ++ "/{s}'", .{ clean, name, name, mode, name, name });
+}
+
+/// The device shell command that takes a tar from stdin (`sendTar`) into `files/boink-dev/`: new files of
+/// `assets/` for `dev-files/`, and `<name>.new` of the list and of the message. Each process of the
+/// device costs about 20 ms, so the command starts few. `all`: the files replace the folder. `gone`:
+/// the tar has the names to remove. The list is empty until all is written, so after a stop in
+/// between the next session sends all. `seq`: the running app gets the message `dev-assets`, and the
+/// command prints its answer (`dev-assets-taken`) when it comes within 5 s.
+pub fn filesCommand(a: std.mem.Allocator, all: bool, gone: bool, seq: u32) ![]const u8 {
+    const clean = if (all) "rm -rf dev-files && " else "";
+    const drop = if (gone) "(cd dev-files && xargs -0 rm -f < ../gone) && " else "";
+    const send = if (seq == 0) "" else "mv -f dev-assets.new dev-assets && ";
+    const wait = if (seq == 0) "" else try std.fmt.allocPrint(a, " && n=0 && while [ $n -lt 100 ] && pidof " ++ android_id ++ " > /dev/null; do if [ -f dev-assets-taken ]; then read -r s t < dev-assets-taken; if [ \"$s\" = {d} ]; then echo \"taken $t\"; break; fi; fi; sleep 0.05; n=$((n+1)); done", .{seq});
+    return std.fmt.allocPrint(a, "run-as " ++ android_id ++ " sh -c '([ -d " ++ android_dir ++ " ] || mkdir -p " ++ android_dir ++ ") && cd " ++ android_dir ++ " && : > files.list && {s}tar -xf - && {s}{s}mv -f files.list.new files.list{s}'", .{ clean, drop, send, wait });
+}
+
+/// The app has no file of `assets/`: nothing of an app before it stays.
+const no_files_command = "run-as " ++ android_id ++ " sh -c 'cd " ++ android_dir ++ " && rm -rf files.list dev-files'";
+
+/// Files of `assets/` with a hash of their bytes, by path.
+pub const FileSet = std.StringArrayHashMapUnmanaged(u64);
+
+/// The files below `dir`, sorted by path.
+fn hashFiles(a: std.mem.Allocator, io: Io, dir_path: []const u8) !FileSet {
+    var out: FileSet = .empty;
+    var dir = Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true }) catch return out;
+    defer dir.close(io);
+    var walk = try dir.walk(a);
+    defer walk.deinit();
+    while (try walk.next(io)) |e| {
+        if (e.kind != .file) continue;
+        const data = try dir.readFileAlloc(io, e.path, std.heap.page_allocator, .limited(1 << 30));
+        defer std.heap.page_allocator.free(data);
+        const path = try a.dupe(u8, e.path);
+        std.mem.replaceScalar(u8, path, std.fs.path.sep, '/');
+        try out.put(a, path, std.hash.Wyhash.hash(0, data));
+    }
+    const Paths = struct {
+        keys: []const []const u8,
+        pub fn lessThan(s: @This(), x: usize, y: usize) bool {
+            return std.mem.lessThan(u8, s.keys[x], s.keys[y]);
+        }
+    };
+    out.sort(Paths{ .keys = out.keys() });
+    return out;
+}
+
+/// `files.list` on the device: a line `HASH PATH` for each file.
+pub fn listText(a: std.mem.Allocator, files: *const FileSet) ![]const u8 {
+    var w: Io.Writer.Allocating = .init(a);
+    for (files.keys(), files.values()) |path, hash| try w.writer.print("{x} {s}\n", .{ hash, path });
+    return w.written();
+}
+
+pub fn readList(a: std.mem.Allocator, text: []const u8) !FileSet {
+    var out: FileSet = .empty;
+    var lines = std.mem.tokenizeAny(u8, text, "\r\n");
+    while (lines.next()) |l| {
+        const at = std.mem.indexOfScalar(u8, l, ' ') orelse continue;
+        try out.put(a, l[at + 1 ..], std.fmt.parseInt(u64, l[0..at], 16) catch continue);
+    }
+    return out;
 }
 
 /// The device shell command at a stop: an empty `dev-error` (no overlay on the next build), and,
@@ -427,6 +490,13 @@ pub const Remote = struct {
     /// The build that runs (0: none of this session), and the number of starts.
     running: u32 = 0,
     starts: u32 = 0,
+    /// The files of `assets/` that the device has (null: not read yet), in `a`.
+    on_device: ?FileSet = null,
+    /// The number of the last `dev-assets`, and what the app said to it.
+    seq: u32 = 0,
+    took: enum { unknown, yes, no } = .unknown,
+    /// The last write of files failed, and the screen says it.
+    unsent: bool = false,
     /// The exit code of the session after `error.DevStop`.
     code: u8 = 0,
 
@@ -608,6 +678,137 @@ pub const Remote = struct {
         return true;
     }
 
+    /// Files of `<out>/assets/` changed: the running app gets them.
+    pub fn change(r: *Remote) !void {
+        r.seq += 1;
+        try r.sendFiles(r.seq);
+    }
+
+    /// The files of `<out>/assets/` that the device does not have go to it, and the others there go
+    /// away. `seq` over 0: the message to the running app; `took` has its answer.
+    fn sendFiles(r: *Remote, seq: u32) !void {
+        var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const io = r.io;
+        const t0 = Io.Timestamp.now(io, .awake);
+        r.took = .unknown;
+        // Before the first start there is no container yet, and the start sends the files.
+        if (r.kind == .ios and r.state_dir.len == 0) return;
+        const dir = try std.fs.path.join(a, &.{ r.out, "assets" });
+        const want = try hashFiles(a, io, dir);
+        const have = r.on_device orelse blk: {
+            const text = switch (r.kind) {
+                .android => if (try r.adb(a, &.{ "shell", "run-as " ++ android_id ++ " sh -c 'if [ -f " ++ android_dir ++ "/files.list ]; then cat " ++ android_dir ++ "/files.list; fi'" }, null, 30)) |x| (if (x.ok) x.out else "") else "",
+                .ios => Io.Dir.cwd().readFileAlloc(io, try std.fs.path.join(a, &.{ r.state_dir, "files.list" }), a, .limited(16 << 20)) catch "",
+            };
+            r.on_device = try readList(r.a, try r.a.dupe(u8, text));
+            break :blk r.on_device.?;
+        };
+        var new: std.ArrayList([]const u8) = .empty;
+        var gone: std.ArrayList([]const u8) = .empty;
+        for (want.keys(), want.values()) |path, hash| if (have.get(path) != hash) try new.append(a, path);
+        for (have.keys()) |path| if (!want.contains(path)) try gone.append(a, path);
+        if (new.items.len + gone.items.len == 0) return;
+        // A failure below can leave some of the files.
+        r.on_device = .empty;
+        const ok = switch (r.kind) {
+            .android => try r.sendTar(a, dir, &want, new.items, gone.items, have.count() == 0, seq),
+            .ios => try r.copyFiles(a, dir, &want, new.items, gone.items, seq),
+        };
+        if (!ok) return;
+        if (r.unsent) try r.put("dev-error", &.{""});
+        r.unsent = false;
+        const list = try listText(r.a, &want);
+        r.on_device = try readList(r.a, list);
+        var bytes: u64 = 0;
+        for (new.items) |path| bytes += (try Io.Dir.cwd().statFile(io, try std.fs.path.join(a, &.{ dir, path }), .{})).size;
+        try say(io, "boink dev: {d} file{s} of assets/ ({d} KB) to {s} in {d} ms, {d} removed{s}\n", .{ new.items.len, if (new.items.len == 1) "" else "s", (bytes + 1023) / 1024, r.serial, t0.untilNow(io, .awake).toMilliseconds(), gone.items.len, if (seq == 0) "" else switch (r.took) {
+            .yes => "; the app has them",
+            .no => "",
+            .unknown => "; the app does not answer, and reads them when it runs",
+        } });
+    }
+
+    /// Android: one call of adb with a tar of the new files, the list and the message.
+    fn sendTar(r: *Remote, a: std.mem.Allocator, dir: []const u8, want: *const FileSet, new: []const []const u8, gone: []const []const u8, all: bool, seq: u32) !bool {
+        const cwd = Io.Dir.cwd();
+        const io = r.io;
+        const command = if (want.count() == 0 and seq == 0) no_files_command else try filesCommand(a, all, gone.len > 0, seq);
+        const local = try std.fs.path.join(a, &.{ r.out, "files.tar" });
+        defer cwd.deleteFile(io, local) catch {};
+        {
+            const file = try cwd.createFile(io, local, .{});
+            defer file.close(io);
+            var buf: [1 << 16]u8 = undefined;
+            var w = file.writerStreaming(io, &buf);
+            var tar: std.tar.Writer = .{ .underlying_writer = &w.interface };
+            var dirs: std.StringHashMapUnmanaged(void) = .empty;
+            try tar.writeDir("dev-files", .{});
+            for (new) |path| {
+                // The folders of the file, the outer one first.
+                for (path, 0..) |c, at| {
+                    if (c != '/' or (try dirs.getOrPut(a, path[0..at])).found_existing) continue;
+                    try tar.writeDir(try std.fmt.allocPrint(a, "dev-files/{s}", .{path[0..at]}), .{});
+                }
+                const data = try cwd.readFileAlloc(io, try std.fs.path.join(a, &.{ dir, path }), std.heap.page_allocator, .limited(1 << 30));
+                defer std.heap.page_allocator.free(data);
+                try tar.writeFileBytes(try std.fmt.allocPrint(a, "dev-files/{s}", .{path}), data, .{});
+            }
+            try tar.writeFileBytes("gone", try std.mem.join(a, "\x00", gone), .{});
+            try tar.writeFileBytes("files.list.new", try listText(a, want), .{});
+            if (seq > 0) try tar.writeFileBytes("dev-assets.new", try message(a, seq, new, gone), .{});
+            try tar.finishPedantically();
+            try w.interface.flush();
+        }
+        const res = try r.adb(a, &.{ "shell", "-T", command }, local, 300);
+        if (res == null or !res.?.ok) {
+            const why = if (res) |x| lastLine(x.out) else "adb did not run";
+            try say(io, "boink dev: cannot write the files of assets/ on {s}: {s}\n", .{ r.serial, why });
+            r.unsent = true;
+            try r.put("dev-error", &.{ "The files of assets/ are not on this device, so its models can have no picture:\n", why });
+            return false;
+        }
+        if (std.mem.indexOf(u8, res.?.out, "taken 1") != null) r.took = .yes;
+        if (std.mem.indexOf(u8, res.?.out, "taken 0") != null) r.took = .no;
+        return true;
+    }
+
+    /// iOS: the container of the simulator is a folder of this Mac.
+    fn copyFiles(r: *Remote, a: std.mem.Allocator, dir: []const u8, want: *const FileSet, new: []const []const u8, gone: []const []const u8, seq: u32) !bool {
+        const cwd = Io.Dir.cwd();
+        const io = r.io;
+        const to = try std.fs.path.join(a, &.{ r.state_dir, "dev-files" });
+        const list = try std.fs.path.join(a, &.{ r.state_dir, "files.list" });
+        cwd.deleteFile(io, list) catch |e| if (e != error.FileNotFound) return e;
+        for (new) |path| {
+            const data = try cwd.readFileAlloc(io, try std.fs.path.join(a, &.{ dir, path }), std.heap.page_allocator, .limited(1 << 30));
+            defer std.heap.page_allocator.free(data);
+            const full = try std.fs.path.join(a, &.{ to, path });
+            try cwd.createDirPath(io, std.fs.path.dirname(full).?);
+            const tmp = try std.fmt.allocPrint(a, "{s}.tmp", .{full});
+            try cwd.writeFile(io, .{ .sub_path = tmp, .data = data });
+            try cwd.rename(tmp, cwd, full, io);
+        }
+        for (gone) |path| cwd.deleteFile(io, try std.fs.path.join(a, &.{ to, path })) catch |e| if (e != error.FileNotFound) return e;
+        if (want.count() == 0 and seq == 0) try cwd.deleteTree(io, to);
+        try r.put("files.list", &.{try listText(a, want)});
+        if (seq == 0) return true;
+        try r.put("dev-assets", &.{try message(a, seq, new, gone)});
+        const taken = try std.fs.path.join(a, &.{ r.state_dir, "dev-assets-taken" });
+        var k: u32 = 0;
+        while (k < 100 and r.child != null) : (k += 1) {
+            var buf: [64]u8 = undefined;
+            var words = std.mem.tokenizeAny(u8, cwd.readFile(io, taken, &buf) catch "", " \n");
+            if ((std.fmt.parseInt(u32, words.next() orelse "", 10) catch 0) == seq) {
+                r.took = if (std.mem.eql(u8, words.next() orelse "", "1")) .yes else .no;
+                break;
+            }
+            try io.sleep(.fromMilliseconds(50), .awake);
+        }
+        return true;
+    }
+
     /// The program of the app archive `archive` into `made`. False: it failed (a message was given).
     pub fn link(r: *Remote, a: std.mem.Allocator, archive: []const u8) !bool {
         const k = try r.kit(a) orelse {
@@ -635,7 +836,11 @@ pub const Remote = struct {
                     }
                     try argv.append(a, gpu);
                 }
-                const res = try runTool(a, r.io, argv.items, null, 120) orelse return false;
+                // The sounds among the files decide which decoder the library has.
+                var env = try r.env.clone(a);
+                const assets = try std.fs.path.join(a, &.{ r.out, "assets" });
+                if (cwd.access(r.io, assets, .{})) |_| try env.put("ASSETS", assets) else |_| _ = env.swapRemove("ASSETS");
+                const res = try runEnv(a, r.io, argv.items, null, &env, 120) orelse return false;
                 if (!res.ok) {
                     try say(r.io, "{s}boink dev: {s} link failed\n", .{ res.out, k.script });
                     return false;
@@ -646,7 +851,9 @@ pub const Remote = struct {
                 // `ios.sh` marks a copy of the archive for the simulator (`boink ios-retag`).
                 cwd.deleteTree(r.io, r.made) catch {};
                 const argv = try linkArgs(a, k.script, archive, r.made, r.env.get("URL_SCHEME") orelse "");
-                const res = try runEnv(a, r.io, argv, null, r.env, 300) orelse return false;
+                var env = try r.env.clone(a);
+                try env.put("BOINK_DEV_ASSETS", try std.fs.path.join(a, &.{ r.out, "assets" }));
+                const res = try runEnv(a, r.io, argv, null, &env, 300) orelse return false;
                 if (!res.ok) {
                     try say(r.io, "{s}boink dev: {s} link failed\n", .{ res.out, k.script });
                     return false;
@@ -696,6 +903,7 @@ pub const Remote = struct {
     }
 
     fn startAndroid(r: *Remote, a: std.mem.Allocator, n: u32) !bool {
+        try r.sendFiles(0);
         // The library, read-only, through a rename; no old `dev-specs`, no quit file.
         const pushed = try r.adb(a, &.{ "shell", "-T", try putCommand(a, "libboink_app.so", true) }, r.made, 120);
         if (pushed == null or !pushed.?.ok) {
@@ -731,7 +939,8 @@ pub const Remote = struct {
         }
         try r.setStateDir(cont.?.out);
         const cwd = Io.Dir.cwd();
-        for ([_][]const u8{ "dev-specs", "dev-error", "dev-state.quit" }) |f| cwd.deleteFile(r.io, try std.fs.path.join(a, &.{ r.state_dir, f })) catch |e| switch (e) {
+        try r.sendFiles(0);
+        for ([_][]const u8{ "dev-specs", "dev-error", "dev-state.quit", "dev-assets", "dev-assets-taken" }) |f| cwd.deleteFile(r.io, try std.fs.path.join(a, &.{ r.state_dir, f })) catch |e| switch (e) {
             error.FileNotFound => {},
             else => return e,
         };
@@ -872,6 +1081,7 @@ pub const Remote = struct {
             // Also for an app with no GpuDevice: it removes the library of an earlier build.
             var env = try r.env.clone(a);
             try env.put("WGPU_DIR", wgpu);
+            try env.put("BOINK_DEV", "1");
             const lib = try runEnv(a, r.io, &.{ "sh", k.script, "gpu-lib", r.abi, r.archive, jni }, null, &env, 60);
             if (lib == null or !lib.?.ok) {
                 try say(r.io, "{s}boink dev: {s} gpu-lib failed\n", .{ if (lib) |x| x.out else "", k.script });
@@ -1048,6 +1258,12 @@ fn reap(id: std.posix.pid_t) bool {
     return std.c.waitpid(id, &st, 1) != 0; // WNOHANG
 }
 
+/// `dev-assets`: its number, then the paths that changed.
+fn message(a: std.mem.Allocator, seq: u32, new: []const []const u8, gone: []const []const u8) ![]const u8 {
+    const all = try std.mem.concat(a, []const u8, &.{ new, gone });
+    return std.fmt.allocPrint(a, "assets {d}\n{s}", .{ seq, try std.mem.join(a, "\n", all) });
+}
+
 fn lastLine(text: []const u8) []const u8 {
     const s = std.mem.trim(u8, text, " \t\r\n");
     const at = std.mem.lastIndexOfScalar(u8, s, '\n') orelse return s;
@@ -1056,7 +1272,7 @@ fn lastLine(text: []const u8) []const u8 {
 
 fn say(io: Io, comptime fmt: []const u8, args: anytype) !void {
     var buf: [4096]u8 = undefined;
-    var w = Io.File.stderr().writerStreaming(io, &buf);
+    var w = @import("devserve.zig").terminal().writerStreaming(io, &buf);
     try w.interface.print(fmt, args);
     try w.interface.flush();
 }
@@ -1096,7 +1312,7 @@ test "putCommand, stopCommand, startArgs: the device commands" {
     defer arena.deinit();
     const a = arena.allocator();
     try t.expectEqualStrings(
-        "run-as dev.boink.host sh -c 'rm -f files/boink-dev/dev-specs files/boink-dev/dev-state.quit && mkdir -p files/boink-dev && rm -f files/boink-dev/libboink_app.so.tmp && cat > files/boink-dev/libboink_app.so.tmp && chmod 0444 files/boink-dev/libboink_app.so.tmp && mv -f files/boink-dev/libboink_app.so.tmp files/boink-dev/libboink_app.so'",
+        "run-as dev.boink.host sh -c 'rm -f files/boink-dev/dev-specs files/boink-dev/dev-state.quit files/boink-dev/dev-assets files/boink-dev/dev-assets-taken && mkdir -p files/boink-dev && rm -f files/boink-dev/libboink_app.so.tmp && cat > files/boink-dev/libboink_app.so.tmp && chmod 0444 files/boink-dev/libboink_app.so.tmp && mv -f files/boink-dev/libboink_app.so.tmp files/boink-dev/libboink_app.so'",
         try putCommand(a, "libboink_app.so", true),
     );
     try t.expectEqualStrings(
@@ -1109,6 +1325,26 @@ test "putCommand, stopCommand, startArgs: the device commands" {
     try t.expectEqualStrings("shell am start -W -n dev.boink.host/.MainActivity --es boink.dev.build 7", try std.mem.join(a, " ", s));
     try t.expectEqualStrings("Error type 3", startError("Starting: Intent\nError type 3\nError: Activity class does not exist.\n").?);
     try t.expect(startError("Starting: Intent\nStatus: ok\nLaunchState: COLD\n") == null);
+}
+
+test "filesCommand, readList: a tar of new files, and the list of the device" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const start = "run-as dev.boink.host sh -c '([ -d files/boink-dev ] || mkdir -p files/boink-dev) && cd files/boink-dev && : > files.list && ";
+    try t.expectEqualStrings(start ++ "rm -rf dev-files && tar -xf - && mv -f files.list.new files.list'", try filesCommand(a, true, false, 0));
+    // One pair of single quotes: the shell of the device gives the text to `run-as` as it is.
+    const later = try filesCommand(a, false, true, 7);
+    try t.expectEqual(@as(usize, 2), std.mem.count(u8, later, "'"));
+    try t.expect(std.mem.startsWith(u8, later, start ++ "tar -xf - && (cd dev-files && xargs -0 rm -f < ../gone) && mv -f dev-assets.new dev-assets && mv -f files.list.new files.list && "));
+    var files: FileSet = .empty;
+    try files.put(a, "a b.pack", 0xfeed);
+    try files.put(a, "deep/c.bc", 1);
+    const read = try readList(a, try listText(a, &files));
+    try t.expectEqual(@as(usize, 2), read.count());
+    try t.expectEqual(@as(?u64, 0xfeed), read.get("a b.pack"));
+    try t.expectEqual(@as(?u64, 1), read.get("deep/c.bc"));
+    try t.expectEqual(@as(usize, 0), (try readList(a, "cut\r\nxyz path\n")).count());
 }
 
 test "launchArgs, stripCr: the simctl launch and the pty's line ends" {

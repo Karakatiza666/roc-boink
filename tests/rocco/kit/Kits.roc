@@ -1,20 +1,29 @@
 import assets.Library
+import assets.Pack
 import core.Encoder
 import core.Frame
 import core.Lens
 import debug.Debug
 import debug.Setting
 import draw.Draw
+import draw.Models
 import input.Rebind
+import math.Camera
 import text.Book
 import rb.Game
+import rocco.Extra
 import rocco.Kit
 import rocco.RoccoFrame
+import rocco.RoccoLand
+import rocco.RoccoMade
 import rocco.RoccoSound
 import rocco.Show
 import sound.Speakers
 import stage.Stage
+import stream.Cells
+import terrain.Terrain
 import Cove
+import CovePacks
 import Dots
 import Fake
 
@@ -158,6 +167,45 @@ expect {
 	Game.tick(k0.game) > 0 and Game.tick(k1.game) == 0 and Kit.world(k1).rocks.len() == 10
 }
 
+# A new world has the objects of the old one, here the score.
+expect {
+	owner : Kit.Spec(Dots.W, Dots.Act, Dots.Ev, Dots.Cue)
+	owner = {
+		canvas: "board",
+		picture: Dots.spec.picture,
+		keys: Dots.spec.keys,
+		game: Dots.spec.game,
+		start: Dots.spec.start,
+		show: Dots.spec.show,
+		objects: Kit.objects({ of: |w| w.score, put: |w, points| { ..w, score: points }, make!: |_| Ok(77) }),
+	}
+	ready = Fake.ready(owner, Dots.start(64))
+	k0 = { ..ready, game: { ..ready.game, user: { ..ready.game.user, score: 77 } } }
+	read = match Kit.reload(k0, owner, |game| if (game.user.score < 1000) Ok({ ..game, user: Dots.start(10) }) else Err(Broken)) {
+		Ok(k) => (Kit.world(k).score, Kit.world(k).rocks.len())
+		Err(Broken) => (0, 0)
+	}
+	Kit.world(Kit.play(k0, owner, Dots.start(10))).score == 77 and read == (77, 10) and Kit.world(Kit.play(k0, Dots.spec, Dots.start(10))).score == 0
+}
+
+# `passes` gets the cues of all steps of a frame, each one once: a hit gives 1 point and one cue, and
+# each cue gives 1,000 here. A frame of 50 ms has more than one step.
+expect {
+	burning : Kit.Spec(Dots.W, Dots.Act, Dots.Ev, Dots.Cue)
+	burning = {
+		canvas: "board",
+		picture: Dots.spec.picture,
+		keys: Dots.spec.keys,
+		game: Dots.spec.game,
+		start: Dots.spec.start,
+		show: Dots.spec.show,
+		passes: |w, pen, _, cues| ({ ..w, score: cues.fold(w.score, |n, _| n + 1000) }, pen),
+	}
+	end = List.repeat({}, 40).map_with_index(|_, n| n).fold(Fake.ready(burning, Dots.start(640)), |k, n| Kit.turn(burning, k, fire(3 * n)))
+	points = Kit.world(end).score
+	Game.tick(end.game) > 80 and points > 1000 and points // 1000 == points % 1000
+}
+
 # The shots after 8 turns with Space held.
 shots_of : DotsKit -> U64
 shots_of = |k| Kit.world([1, 2, 3, 4, 5, 6, 7, 8].fold(k, |acc, n| Kit.turn(Dots.spec, acc, fire(n)))).shots.len()
@@ -242,11 +290,50 @@ expect {
 	{ stage, models, cells, .. } = k.parts.get()
 	speakers = Speakers.new({ voices: 4 }).on_port(Fake.port).begin(RoccoSound.clock(input(9), k.game, 20))
 	field = Field({ width: 640, height: 360 })
-	seen = Show.make({ stage: stage.turn(), models, speakers, library, art, cells, alpha: 0.25, size, device: KeyboardMouse, groups: 0, grounds: [] }).eye(field).sprites(1, k.game.user.ships).parts()
+	seen = Show.make({ stage: stage.turn(), models, speakers, library, art, cells, alpha: 0.25, size, device: KeyboardMouse, groups: 0, extra: Extra.none }).eye(field).sprites(1, k.game.user.ships).parts()
 	drawn = Draw.batch(stage.turn().begin(field, size), art.sprites(), Blend(1), k.game.user.ships, 0.25).finish()
 	(_, heard) = seen.speakers.finish(Encoder.new({}))
 	(_, own) = speakers.hear_picture({ x: 320, y: 180, width: 640 }).finish(Encoder.new({}))
 	seen.stage.finish().commands() == drawn.commands() and heard.bytes() == own.bytes() and own.bytes().len() > 4
+}
+
+# `Show.sky` writes the bytes of a loaded panorama, and nothing before its pack is loaded.
+expect {
+	k = Fake.ready(Dots.spec, Dots.start(1))
+	{ models, cells, speakers, .. } = k.parts.get()
+	stage = Stage.new({ ..Stage.light_solid, shine: Stage.sky_map }).install({ ..Fake.parts, map: { texture: 40, numbers: 41 } }).turn()
+	entry = { name: "sky", ids: 7, needs: [], files: [{ variant: Any, path: "sky.pack", size: 174224 }], blocks: [], sheets: [], models: [], images: [], sounds: [], fonts: [], clips: [], data: [{ file: 0, at: 0, len: 174224, size: 174224, codec: Raw }] }
+	pack = { id: 1, ids: 7 }
+	panorama = List.repeat(7.U8, 174224)
+	library = match Library.new({ ..Library.defaults, packs: [pack] }).indexed(Pack.write_index({ packs: [entry] }) ?? []) {
+		Ok(l) => l.want({ owner: 0, pack, priority: 1 })
+		Err(_) => crash "the index of the pack"
+	}
+	loaded = match library.next() {
+		Ok(job) => library.begin(job).finish(job, Ok({ clips: [], data: job.keep.map(|_| panorama), textures: [] }))
+		Err(Nothing) => library
+	}
+	shown = |l| Show.make({ stage, models, speakers, library: l, art: k.art, cells, alpha: 0, size: { width: 640, height: 360, scale: 1 }, device: KeyboardMouse, groups: 0, extra: Extra.none }).sky({ id: 65536 }).parts().stage.finish().commands()
+	shown(library) == stage.finish().commands() and shown(loaded) == stage.sky(panorama).finish().commands() and shown(loaded) != shown(library)
+}
+
+# `remake_ground` asks the tiles of the box again, and the next turn makes them with the new heights. The same
+# number in the next frame asks none.
+expect {
+	k = Fake.ready(Dots.spec, Dots.start(64))
+	{ library, art, .. } = k
+	{ stage, models, .. } = k.parts.get()
+	speakers = Speakers.new({ voices: 4 })
+	land = { width: 32, depth: 32, height: |_, _| 2, material: |_, _| 0 }
+	conf = RoccoMade.cells(land)
+	empty = Cells.new({ ..conf, only: These(RoccoMade.keys(land, conf.radii.len())) }) ?? crash "the cells"
+	turn = |cells, extra| RoccoMade.take(land, RoccoLand.none, cells.look({ x: 9, y: 0, z: 9 }, RoccoMade.zone, 1), extra, stage.turn()).1
+	extra0 = Extra.new({ grounds: [Terrain.new({ edge: 32, slots: 0, materials: [{ colour: 0, rough: 1 }] })], crowds: [], panels: [] })
+	change = |cells, extra| Show.make({ stage: stage.turn(), models, speakers, library, art, cells, alpha: 0, size: { width: 9, height: 9, scale: 1 }, device: KeyboardMouse, groups: 0, extra }).remake_ground(1, [{ min: { x: 4, z: 4 }, max: { x: 5, z: 5 } }], |_, _| 7)
+	shown = change(turn(empty, extra0), extra0)
+	parts = shown.parts()
+	made = turn(parts.cells, parts.extra)
+	shown.height_at(9, 9) == Ok(2) and parts.cells.has_next() and Terrain.height_at(made, 32, 9, 9) == Ok(7) and !change(made, parts.extra).parts().cells.has_next()
 }
 
 # A pause stops the steps and not the picture.
@@ -345,6 +432,38 @@ expect {
 		and lacks({ ..flat, models: Kit.draw_models }).contains("remove `models`")
 		and lacks({ ..flat, library: Library.defaults }).contains("`packs: Kit.packs([])`")
 		and lacks({ ..flat, library: Library.defaults, packs: Kit.packs([]) }) == ""
+}
+
+# `unasked` names the pack of a drawn model that nothing loads, but not one that is loaded or that the game wants.
+expect {
+	turned = |library| Kit.unasked(Kit.turn(Cove.spec, { ..Fake.ready(Cove.spec, Cove.start(500)), library }, input(1)))
+	bare = Library.new({ ..Library.defaults, packs: [Cove.cove_pack] }).builtin(Models.built_in({}))
+	idle = match bare.indexed(CovePacks.index ?? []) {
+		Ok(l) => l
+		Err(_) => crash "the index of the packs"
+	}
+	wanted = idle.want({ owner: 0, pack: Cove.cove_pack, priority: 1 })
+	named = |r|
+		match r {
+			Ok(m) => (m.id.shr_zf_wrap(16), m.pack)
+			Err(None) => (0, "nothing")
+		}
+	[Fake.library({}), wanted, idle, bare].map(|l| named(turned(l))) == [(0, "nothing"), (0, "nothing"), (1, "cove"), (1, "")]
+}
+
+# `dropped` counts the lamps after the first 256 of a picture.
+expect {
+	ready = Fake.ready(Cove.spec, Cove.start(500))
+	lit = |n| {
+		eye = Deep(Camera.look_at({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 1 }))
+		lamp = Point({ at: { x: 0, y: 0, z: 5 }, range: 1, colour: { x: 1, y: 1, z: 1 } })
+		parts = ready.parts.edit(|p| {
+			begun = p.stage.turn().begin(eye, { width: 640, height: 480, scale: 1 })
+			{ ..p, stage: List.repeat({}, n).fold(begun, |s, _| s.light(lamp)).finish() }
+		})
+		Kit.dropped({ ..ready, parts })
+	}
+	lit(256) == 0 and lit(258) == 2
 }
 
 # A game with no `packs` cannot load one, and says so.

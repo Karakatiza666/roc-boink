@@ -66,7 +66,8 @@ export function controls(canvas) {
     const real = new Float32Array(f.buffer, 120, 4);
     if (x !== null) real.set([(x - left) * sx, (y - top) * sy]);
     f[34] = held;
-    f[36] = document.pointerLockElement ? 1 : 0;
+    // `seen`: the pointer is over the window.
+    f[36] = (document.pointerLockElement ? 1 : 0) | (seen ? 8 : 0);
     if (!vsync) return;
     f.set(pressed, 22);
     real.set([dx, dy], 2);

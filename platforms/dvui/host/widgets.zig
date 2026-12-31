@@ -1358,7 +1358,7 @@ fn gpuCanvas(name: []const u8, rs: dvui.RectScale) void {
     const pw: u32 = @intFromFloat(@max(@round(rs.r.w), 1));
     const ph: u32 = @intFromFloat(@max(@round(rs.r.h), 1));
     if (tasks.gameSurface()) |s| if (std.mem.eql(u8, s, name)) {
-        controls.surface = .{ .x = rs.r.x, .y = rs.r.y, .w = rs.r.w, .h = rs.r.h };
+        controls.setSurface(.{ .x = rs.r.x, .y = rs.r.y, .w = rs.r.w, .h = rs.r.h });
     };
     if (tasks.gpuKnownSize(name)) |k| {
         if (k[0] != pw or k[1] != ph) tasks.gpuSurface(name, pw, ph, 1);

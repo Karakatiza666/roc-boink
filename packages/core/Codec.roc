@@ -52,6 +52,7 @@ Codec(a) := {
 	## for every number, never `Unencodable`. A stored value has no version byte: version it by
 	## its key name or `or_older`. Bytes that boink 0.0.7 stored for a record with an absent
 	## field (a header that counts the absent fields too) are also read.
+	## A decode refuses a value that nests more than 128 lists, records, dicts, tuples and tags.
 	msgpack : {} -> Codec(a) where [a.MsgPack.Encodable([]), a.MsgPack.Parseable(MsgPack.Err)]
 	msgpack = |{}| Codec.{
 		encode: |v| Ok(MsgPack.encode(v)),

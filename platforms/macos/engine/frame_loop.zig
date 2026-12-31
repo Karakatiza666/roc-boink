@@ -17,10 +17,12 @@ const jobs = @import("jobs");
 const host_frame = @import("host_frame");
 /// The layouts of the answers and of the reports.
 const records = @import("gpu_commands");
+const times_api = @import("times_api");
 
 const controls = @import("controls.zig");
 const media = @import("media.zig");
 const parts = @import("parts.zig");
+const work_hint = @import("work_hint.zig");
 
 const A = engine.A;
 const Bytes = abi.RocListWith(u8, false);
@@ -51,6 +53,7 @@ pub var surface_rect: ?host_frame.input.Rect = null;
 var pads: [max_pads]host_frame.input.PadState = undefined;
 var pad_count: usize = 0;
 const max_pads = 16;
+var hint: if (work_hint.is_supported) work_hint.Hint else void = if (work_hint.is_supported) .{} else {};
 /// `Frame.Raw.mail` and `Frame.Raw.events` of the next turn: the contract word first, or empty.
 var mail: std.ArrayList(u8) = .empty;
 var reports: std.ArrayList(u8) = .empty;
@@ -85,6 +88,7 @@ pub fn stop() void {
     devices = .{};
     surface_rect = null;
     pad_count = 0;
+    if (work_hint.is_supported) hint.stop();
     mail.clearAndFree(gpa);
     reports.clearAndFree(gpa);
 }
@@ -138,7 +142,10 @@ fn wrote() void {
 pub fn vsync(now_ns: u64, present_ns: u64, scale: f32) void {
     if (TRACE and tape.player() != null) return;
     // The steps of a test run come faster than the GPU, and each is a turn.
-    if (!TRACE and frame.late(tasks.gpuListsWaiting())) return;
+    if (!TRACE and frame.late(tasks.gpuListsWaiting())) {
+        if (times_api.api()) |t| t.skipped();
+        return;
+    }
     var turn = m.vsync(now_ns, present_ns, scale) orelse return;
     A.external("boink_engine_frame_vsync", &doVsync, &turn);
 }
@@ -147,7 +154,11 @@ fn doVsync(ctx: *anyopaque) void {
     const turn: *frame.Turn = @ptrCast(@alignCast(ctx));
     var answer: gpu_api.Answer = .{};
     const got = tasks.gpuTakeFrame(&answer);
+    if (!work_hint.is_supported) return run(turn.*, if (got) &answer else null);
+    const start_ns = boink_host_frame_now();
     run(turn.*, if (got) &answer else null);
+    const gpu = tasks.gpuListWork();
+    hint.turn(turn.now_ns, boink_host_frame_now() -| start_ns, .{ .thread = gpu.thread, .work_ns = gpu.work_ns });
 }
 
 /// The GPU thread or a service woke the host (inside `boink_engine_work_done`).
@@ -294,7 +305,10 @@ fn call(raw: @typeInfo(@TypeOf(abi.roc_frame)).@"fn".param_types[1].?, turn: Giv
     const model = A.E.MODEL;
     A.E.MODEL = null;
     A.E.DBG_EVENT = "frame";
+    const times = times_api.api();
+    const start_ns = times_api.start(times);
     const r = abi.roc_frame(model, raw);
+    times_api.end(times, .turn, start_ns);
     A.E.MODEL = r.model;
     const commands = r.out.commands.items();
     if (TRACE) if (turn.hash) |h| tape.player().?.done(commands, h);
@@ -308,7 +322,7 @@ fn call(raw: @typeInfo(@TypeOf(abi.roc_frame)).@"fn".param_types[1].?, turn: Giv
     const idle = r.out.run == .idle;
     m.done(idle, r.out.on_arrival);
     // The ops of the refresh are in the batch of this entry, which the host applies.
-    _ = A.E.frameTurn(r.out.changed, turn.now_ns, ui_every_ns, idle);
+    _ = A.E.frameTurn(r.out.changed, turn.now_ns, ui_every_ns, r.out.run != .@"continue");
 }
 
 const no_gpu = "frame: core GpuDevice is not in this app (libboink_gpu), so no command list runs";

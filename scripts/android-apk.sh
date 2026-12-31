@@ -34,8 +34,12 @@ SIZES=${APK_SIZES:-$ROOT/tests/android/apk-sizes.txt}
 # The link of platforms/android/apk.sh, then the ELF gate of both files.
 link() { # ABI ENGINE_A JNI_A APP_A OUT_DIR
 	platforms/android/apk.sh link "$@"
-	python3 -I tests/android/elf_gate.py "$5/libboink_app.so" "$1" "$NDK" "$API" --app "$4"
-	python3 -I tests/android/elf_gate.py "$5/stripped/libboink_app.so" "$1" "$NDK" "$API" --stripped "$ROOT"
+	times=""
+	if [ "${FRAME_TIMES:-0}" = 1 ]; then times=--times; fi
+	# shellcheck disable=SC2086
+	python3 -I tests/android/elf_gate.py "$5/libboink_app.so" "$1" "$NDK" "$API" --app "$4" $times
+	# shellcheck disable=SC2086
+	python3 -I tests/android/elf_gate.py "$5/stripped/libboink_app.so" "$1" "$NDK" "$API" --stripped "$ROOT" $times
 }
 
 # The debug APK of the stripped libraries in OUT/jniLibs.
@@ -61,10 +65,11 @@ identity() {
 	st=$OUT/store
 	mkdir -p "$STAGE/engine" "$STAGE/../licenses/android-ndk" "$STAGE/host/core/src" "$st"
 	cp platforms/android/apk.sh platforms/android/settings.gradle.kts platforms/android/gradle.properties "$STAGE/"
-	cp platforms/android/LICENSE-APACHE "$STAGE/../"
+	cp platforms/android/LICENSE-APACHE platforms/android/NOTICES.md "$STAGE/../"
 	cp platforms/android/engine/libboink_app.map "$STAGE/engine/"
 	cp -R platforms/android/host/app "$STAGE/host/"
 	cp -R platforms/android/host/core/src/main "$STAGE/host/core/src/"
+	cp -R platforms/android/host/sockets "$STAGE/host/"
 	cp licenses/android-ndk/bionic-crt-BSD-2-Clause.txt "$STAGE/../licenses/android-ndk/"
 	keytool -genkeypair -keystore "$st/upload.jks" -alias upload -storepass boink-check -keypass boink-check \
 		-keyalg RSA -keysize 2048 -validity 2 -dname CN=boink-check >/dev/null 2>&1
@@ -106,7 +111,7 @@ test)
 		echo "[android-apk] SKIP: no NDK at $NDK or no build-tools at $TOOLS"
 		exit 0
 	fi
-	[ $# = 11 ] || { echo "usage: $0 test ABI ENGINE_A JNI_A APP_A ABI ENGINE_A JNI_A APP_A REAL_JNI_LIB REAL_PERSIST_LIB" >&2; exit 2; }
+	[ $# = 13 ] || { echo "usage: $0 test ABI ENGINE_A JNI_A APP_A TIMES_A ABI ENGINE_A JNI_A APP_A TIMES_A REAL_JNI_LIB REAL_PERSIST_LIB" >&2; exit 2; }
 	shift
 	rm -rf "$OUT"
 	abis="" measured="" apps=""
@@ -115,6 +120,13 @@ test)
 		abi=$1
 		echo "[android-apk] link $abi"
 		link "$abi" "$2" "$3" "$4" "$OUT/$abi"
+		echo "[android-apk] link $abi with the mark of a WebSocket"
+		cp "$4" "$OUT/$abi/talks.a"
+		printf 'boink:pf.WebSocket.connect!' > "$OUT/$abi/mark"
+		"$BIN/llvm-ar" q "$OUT/$abi/talks.a" "$OUT/$abi/mark"
+		link "$abi" "$2" "$3" "$OUT/$abi/talks.a" "$OUT/$abi/talks"
+		echo "[android-apk] link $abi with the report of frame times"
+		FRAME_TIMES=1 TIMES_A=$5 link "$abi" "$2" "$3" "$4" "$OUT/$abi/times"
 		mkdir -p "$OUT/jniLibs/$abi"
 		cp "$OUT/$abi/stripped/libboink_app.so" "$OUT/jniLibs/$abi/"
 		mkdir -p "$STAGE/lib/$abi"
@@ -123,7 +135,7 @@ test)
 		apps="$apps $abi=$(realpath "$4")"
 		abis=${abis:+$abis,}$abi
 		measured="$measured so-$abi=$(stat -c %s "$OUT/$abi/stripped/libboink_app.so")"
-		shift 4
+		shift 5
 	done
 	apk "$abis"
 	measured="$measured apk=$(stat -c %s "$APK")"

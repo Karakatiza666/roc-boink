@@ -23,7 +23,11 @@ GpuDevice(s) :: { io : Io(s), id : U64 }.{
 
 	## `Indirect`: the arguments of an indirect draw or dispatch.
 	Usage : [Storage, Uniform, Vertex, Index, CopySrc, CopyDst, Indirect]
-	TextureUsage : [Sampled, StorageWrite, Target, CopySrc, CopyDst]
+
+	## `Transient` goes with `Target` alone, for a picture that no pass keeps: each pass clears it and drops it at its
+	## end, such as the depth of a frame or its picture with 4 samples. The GPU of a phone holds it in its tiles, and it
+	## takes no memory. A pass that keeps such a texture is an error.
+	TextureUsage : [Sampled, StorageWrite, Target, CopySrc, CopyDst, Transient]
 
 	## The depth formats `Depth32` and `Depth24Stencil8` take no initial data. The `Bc` and
 	## `Astc` formats and `EacRg11` store blocks of 4x4 texels in 16 bytes. They need
@@ -270,6 +274,7 @@ texture_usage_bit = |u|
 		Target => 4
 		CopySrc => 8
 		CopyDst => 16
+		Transient => 32
 	}
 
 # Kinds 131 and 132 send each tag by its Roc name (6.5).

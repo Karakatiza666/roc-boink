@@ -389,6 +389,38 @@ typedef struct boink_host_parts {
     void (*focus)(uint32_t action);
 } boink_host_parts;
 
+/* What `ask` of boink_engine_sockets gets for a connection of pf.WebSocket, on the main thread, inside of
+ * an entry. The bytes are valid during the call. */
+enum {
+    /* `num` the longest message, `bytes` the URL, a newline, the protocols with commas, a newline, and
+     * headers as `name\tvalue` lines. */
+    BOINK_SOCKET_OPEN = 1,
+    BOINK_SOCKET_TEXT = 2,
+    BOINK_SOCKET_BINARY = 3,
+    /* `num` the code, `bytes` the reason. The host tells BOINK_SOCKET_CLOSED when it is done. */
+    BOINK_SOCKET_CLOSE = 4,
+    /* The same, but the engine knows the connection no more. */
+    BOINK_SOCKET_DROP = 5,
+};
+
+/* What happened to connection `id`: an entry, on the main thread, never inside of another one. */
+enum {
+    /* `bytes` the protocol that the server chose. */
+    BOINK_SOCKET_OPENED = 1,
+    /* It did not open. `bytes` says why. */
+    BOINK_SOCKET_FAILED = 2,
+    BOINK_SOCKET_GOT_TEXT = 3,
+    BOINK_SOCKET_GOT_BINARY = 4,
+    /* `num` the code, and 65536 more after a whole closing handshake. `bytes` the reason. */
+    BOINK_SOCKET_CLOSED = 5,
+    /* `num` bytes that were asked to be sent are gone. */
+    BOINK_SOCKET_SENT = 6,
+};
+/* Before boink_engine_start, by a host with a client for pf.WebSocket. Only the glue of an app that opens a
+ * WebSocket may name these two functions: the linker drops the connections from each other app. */
+void boink_engine_sockets(void (*ask)(uint32_t id, uint32_t what, uint64_t num, const uint8_t *bytes, size_t len));
+void boink_engine_socket(uint32_t id, uint32_t what, uint64_t num, const uint8_t *bytes, size_t len);
+
 /* Before boink_engine_start, at most once. The engine copies all of it. */
 void boink_engine_host(const boink_host_parts *parts);
 

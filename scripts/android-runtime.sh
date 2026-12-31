@@ -67,10 +67,10 @@ build_abi() { # ABI
 	# The host library: the macOS adapter on its Linux test host, with the real scheduler.
 	"$ZIG" build-lib -static -OReleaseSafe -lc $nsc -target "$t.$API" --libc "$libc" --name "host-$a" \
 		-femit-bin="$OUT/libhost-$a.a" --dep boink_engine --dep sched --dep store --dep anim_spec --dep jobs \
-		--dep gpu_api --dep gpu_commands --dep host_frame --dep media_api --dep text_sheet --dep host_tape \
+		--dep gpu_api --dep gpu_commands --dep times_api --dep host_frame --dep media_api --dep text_sheet --dep host_tape \
 		-Mroot=platforms/macos/engine/linux_host.zig -Mboink_engine=hostlib/engine/root.zig \
 		-Msched=$SCHED -Mstore=hostlib/store.zig -Manim_spec=hostlib/anim/spec.zig --dep sched -Mjobs=hostlib/jobs/jobs.zig \
-		-Mgpu_api=hostlib/gpu/api.zig -Mgpu_commands=hostlib/gpu/commands.zig -Mhost_frame=hostlib/frame/root.zig \
+		-Mgpu_api=hostlib/gpu/api.zig -Mgpu_commands=hostlib/gpu/commands.zig -Mtimes_api=hostlib/gpu/times_api.zig -Mhost_frame=hostlib/frame/root.zig \
 		-Mmedia_api=hostlib/media/api.zig -Mtext_sheet=platforms/dvui/host/text_sheet.zig -Mhost_tape=hostlib/tape/tape.zig
 	"$BIN/llvm-nm" -A "$OUT/libhost-$a.a" 2> /dev/null | grep -q 'abandonTrampoline' || {
 		echo "android-runtime: libhost-$a.a has no scheduler (guard.zig)" >&2

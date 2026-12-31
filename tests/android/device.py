@@ -58,8 +58,12 @@ TAB_ITEMS = ["bar", "switch", "back", "other", "guard", "again", "rotation", "ki
 IMAGE_ITEMS = ["placeholder", "show", "size", "failure", "change", "cache"]
 # The items of tests/android/dialog.py.
 DIALOG_ITEMS = ["show", "cancel", "root", "back", "guard", "sheet"]
+# The items of tests/android/websocket.py.
+SOCKET_ITEMS = ["talk", "close", "ended", "stop", "away", "tls"]
 # The items of tests/android/progress.py.
 PROGRESS_ITEMS = ["node", "idle", "list", "plays", "still"]
+# The items of tests/android/overlay.py.
+OVERLAY_ITEMS = ["places", "touch", "two"]
 # The items of tests/android/play.py.
 PLAY_ITEMS = ["first", "passes", "mix", "idle", "away", "rotation", "reduced", "scale", "list", "wrong", "cost"]
 # The items of the GPU kinds (GPU14, on gpu.apk: tests/android/gpu_tpl).
@@ -87,8 +91,12 @@ ITEMS = [
     *[("image-" + i, "images") for i in IMAGE_ITEMS],
     # GP4: dialogs of a routed app (tests/android/dialog.py, on dialog.apk).
     *[("dialog-" + i, "dialog") for i in DIALOG_ITEMS],
+    # `pf.WebSocket` (tests/android/websocket.py, on socket.apk).
+    *[("socket-" + i, "socket") for i in SOCKET_ITEMS],
     # The element `progress` (tests/android/progress.py, on progress.apk).
     *[("progress-" + i, "progress") for i in PROGRESS_ITEMS],
+    # `overlay` over a `gpu-surface` (tests/android/overlay.py, on overlay.apk).
+    *[("overlay-" + i, "overlay") for i in OVERLAY_ITEMS],
     # The loops of `play:` (tests/android/play.py, on play.apk).
     *[("play-" + i, "play") for i in PLAY_ITEMS],
     # `{@render e}`: a view built from data (examples/android/value, on value.apk).
@@ -117,7 +125,9 @@ GROUPS = {
     "tabs": ["tab-" + i for i in TAB_ITEMS],
     "images": ["image-" + i for i in IMAGE_ITEMS],
     "dialog": ["dialog-" + i for i in DIALOG_ITEMS],
+    "socket": ["socket-" + i for i in SOCKET_ITEMS],
     "progress": ["progress-" + i for i in PROGRESS_ITEMS],
+    "overlay": ["overlay-" + i for i in OVERLAY_ITEMS],
     "play": ["play-" + i for i in PLAY_ITEMS],
     "value": ["value"],
     "phone": ["phone-share", "phone-copy", "phone-haptic", "phone-state"],
@@ -412,7 +422,9 @@ class Run:
         self.tabs = None
         self.images = None
         self.dialogs = None
+        self.sockets = None
         self.bars = None
+        self.hud = None
         self.loops = None
         # The titles that `delete` leaves, for `filter`.
         self.titles = None
@@ -1122,6 +1134,15 @@ class Run:
             self.bars = self.load("progress").Run(self.d, player)
         return self.bars.item(name)
 
+    # ------------------------------------------------------------ overlay.apk
+
+    def overlay_item(self, name):
+        """One item of tests/android/overlay.py (controls over a `gpu-surface`) on overlay.apk."""
+        player = self.the_player()
+        if self.hud is None:
+            self.hud = self.load("overlay").Run(self.d, player)
+        return self.hud.item(name)
+
     # ------------------------------------------------------------ play.apk
 
     def play_item(self, name):
@@ -1183,6 +1204,20 @@ class Run:
             spec.loader.exec_module(images)
             self.images = images.Run(self.d, self)
         return self.images.item(name)
+
+    # ------------------------------------------------------------ socket.apk
+
+    def socket_item(self, name):
+        """One item of tests/android/websocket.py (`pf.WebSocket`) on socket.apk."""
+        if self.sockets is None:
+            import importlib.util
+            sys.modules.setdefault("device", sys.modules[__name__])
+            spec = importlib.util.spec_from_file_location("websocket", os.path.join(ROOT, "tests/android/websocket.py"))
+            sockets = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(sockets)
+            self.sockets = sockets.Run(self.d, self)
+        return self.sockets.item(name)
+
     # ------------------------------------------------------------ dialog.apk
 
     def dialog_item(self, name):
@@ -1986,8 +2021,12 @@ for _name in IMAGE_ITEMS:
     setattr(Run, "t_image_" + _name, (lambda n: lambda self: self.image_item(n))(_name))
 for _name in DIALOG_ITEMS:
     setattr(Run, "t_dialog_" + _name, (lambda n: lambda self: self.dialog_item(n))(_name))
+for _name in SOCKET_ITEMS:
+    setattr(Run, "t_socket_" + _name, (lambda n: lambda self: self.socket_item(n))(_name))
 for _name in PLAY_ITEMS:
     setattr(Run, "t_play_" + _name, (lambda n: lambda self: self.play_item(n))(_name))
+for _name in OVERLAY_ITEMS:
+    setattr(Run, "t_overlay_" + _name, (lambda n: lambda self: self.overlay_item(n))(_name))
 for _name in PROGRESS_ITEMS:
     setattr(Run, "t_progress_" + _name, (lambda n: lambda self: self.progress_item(n))(_name))
 

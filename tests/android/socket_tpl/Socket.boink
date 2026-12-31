@@ -1,0 +1,122 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+import pf.WebSocket
+import ws.Ws
+
+# `pf.WebSocket` on a phone: tests/android/socket.steps plays the server on the recording sink, and
+# tests/android/websocket.py is a real one for a device.
+Model : { url : Str, conn : [None, Open(WebSocket.Conn)], state : Str, heard : List({ id : U64, line : Str }), said : Str }
+
+talk! : Io(Model) => Try({}, [Canceled])
+talk! = |io| {
+	url = io.read!(|m| m).url
+	io.write!(|m| { ..m, state: "opening" })
+	match WebSocket.connect!(io, { url: url, protocols: ["chat", "other"], headers: [("X-Test", "yes")], max_message: 100_000 }) {
+		Ok(opened) => {
+			io.write!(|m| { ..m, state: "open '${opened.protocol}'", conn: Open(opened.conn) })
+			listen!(io, opened.conn)
+		}
+		Err(Canceled) => Err(Canceled)
+		Err(e) => {
+			io.write!(|m| { ..m, state: why(e) })
+			Ok({})
+		}
+	}
+}
+
+listen! : Io(Model), WebSocket.Conn => Try({}, [Canceled])
+listen! = |io, conn|
+	match conn.receive!() {
+		Ok((_, message)) => {
+			line = shown(message)
+			io.write!(|m| { ..m, heard: m.heard.append({ id: m.heard.len(), line: line }) })
+			listen!(io, conn)
+		}
+		Err(Canceled) => Err(Canceled)
+		Err(e) => {
+			io.write!(|m| { ..m, state: why(e) })
+			Ok({})
+		}
+	}
+
+shown : Ws.Message -> Str
+shown = |message|
+	match message {
+		Text(t) => if (t.count_utf8_bytes() > 40) "text of ${t.count_utf8_bytes().to_str()}" else "text ${t}"
+		Binary(b) => "bytes ${b.len().to_str()}, sum ${b.fold(0.U64, |sum, x| sum + x.to_u64()).to_str()}"
+	}
+
+why : WebSocket.Error -> Str
+why = |e|
+	match e {
+		Closed(c) => {
+			by =
+				match c.by {
+					Peer => "the server"
+					Us => "this end"
+					Transport => "the line"
+				}
+			"closed ${c.code.to_str()} '${c.reason}' by ${by}${if (c.clean) "" else ", not clean"}"
+		}
+		Closing => "closing"
+		Canceled => "canceled"
+		Refused(r) => "refused: ${r}"
+		Network(r) => "network: ${r}"
+		TooLarge(n) => "too large: ${n.to_str()}"
+		InvalidClose(r) => "invalid close: ${r}"
+		ControlTooLong(n) => "control too long: ${n.to_str()}"
+	}
+
+# What an operation on the connection of the model says.
+with! : Ctx(Model), (WebSocket.Conn => Try(Str, WebSocket.Error)) => {}
+with! = |ctx, op!|
+	ctx.run!(|io| {
+		said =
+			match io.read!(|m| m).conn {
+				None => "no connection"
+				Open(conn) =>
+					match op!(conn) {
+						Ok(text) => text
+						Err(e) => why(e)
+					}
+			}
+		io.write!(|m| { ..m, said: said })
+		Ok({})
+	})
+
+wait! : WebSocket.Conn => Try(Str, WebSocket.Error)
+wait! = |conn|
+	match conn.receive_within!(200)? {
+		(_, TimedOut) => Ok("nothing in 200 ms")
+		(_, Message(m)) => Ok("got ${shown(m)}")
+	}
+
+long : {} -> List(U8)
+long = |{}| List.repeat(7, 70_000)
+
+init! : Str, Ctx(Model) => Model
+init! = |args, _ctx| { url: if (args.is_empty()) "ws://127.0.0.1:8791/echo" else args, conn: None, state: "none", heard: [], said: "" }
+</script>
+
+<column spacing={8} padding={All(20)}>
+	<text-field bind:value={url} placeholder="Address" />
+	<button onclick={|_| url = "wss://localhost:8792/"}>TLS</button>
+	<text id="state">{state}</text>
+	<text id="said">{said}</text>
+	<row spacing={8}>
+		<button onclick={|_, ctx| ctx.latest!("line", talk!)}>Open</button>
+		<button onclick={|_, ctx| ctx.cancel!("line")}>Stop</button>
+		<button onclick={|_, ctx| with!(ctx, |c| c.send!(Text("hello")).map_ok(|_| "sent"))}>Text</button>
+		<button onclick={|_, ctx| with!(ctx, |c| c.send!(Binary(long({}))).map_ok(|_| "sent"))}>Bytes</button>
+	</row>
+	<row spacing={8}>
+		<button onclick={|_, ctx| with!(ctx, |c| c.buffered_amount!().map_ok(|n| "waits ${n.to_str()}"))}>Amount</button>
+		<button onclick={|_, ctx| with!(ctx, |c| c.close!(4000, "done").map_ok(|_| "closed"))}>Close</button>
+		<button onclick={|_, ctx| with!(ctx, |c| c.close!(1005, "").map_ok(|_| "closed"))}>Bad close</button>
+		<button onclick={|_, ctx| with!(ctx, wait!)}>Wait</button>
+	</row>
+	{#each heard as h (h.id)}
+		<text>{h.line}</text>
+	{/each}
+</column>

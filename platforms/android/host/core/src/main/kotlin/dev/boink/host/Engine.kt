@@ -9,6 +9,7 @@ interface Engine {
     fun left(block: Long): Int
     fun httpDone(id: Int, status: Int, head: ByteArray, body: ByteArray) {}
     fun saveDone(id: Int, status: Int, where: ByteArray) {}
+    fun socket(id: Int, what: Int, num: Long, bytes: ByteArray) {}
     fun workDone() {}
 
     /** An entry of the app's store ([area] 0 local, 1 session): put every entry before [start]. */
@@ -69,6 +70,7 @@ class JniEngine : Engine {
     override fun left(block: Long) = BoinkEngine.left(block)
     override fun httpDone(id: Int, status: Int, head: ByteArray, body: ByteArray) = BoinkEngine.httpDone(id, status, head, body)
     override fun saveDone(id: Int, status: Int, where: ByteArray) = BoinkEngine.saveDone(id, status, where)
+    override fun socket(id: Int, what: Int, num: Long, bytes: ByteArray) = BoinkEngine.socket(id, what, num, bytes)
     override fun workDone() = BoinkEngine.workDone()
     override fun storagePut(area: Int, key: ByteArray, value: ByteArray) = BoinkEngine.storagePut(area, key, value)
     override fun lazyRange(block: Long, slot: Int, start: Int, end: Int, view: Int) = BoinkEngine.lazyRange(block, slot, start, end, view)
