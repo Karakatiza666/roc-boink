@@ -7,6 +7,7 @@
 //! Each build machine must write the same bytes. So the floats use only +, -, *, /, rounding and
 //! comparison, and no function of a math library.
 const std = @import("std");
+const builtin = @import("builtin");
 const coder = @import("coder.zig");
 const pic = @import("picture.zig");
 const Allocator = std.mem.Allocator;
@@ -123,15 +124,54 @@ pub fn collect(arena: Allocator, rgba: []const u8, width: u32, height: u32, leve
     out.p = paramsOf(texels, width, height, levels, role);
     out.count = @splat(@splat(0));
     out.tiles = try arena.alloc(TileSymbols, out.p.tiles());
-    const w = try arena.create(TileWriter);
-    for (out.tiles, 0..) |*t, i| {
-        w.start(arena, out.p, effort);
-        w.load(texels, i);
-        t.* = try w.run(out.p.tileSize(i));
-        for (t.symbols) |s| out.count[s.context][s.symbol] += 1;
-    }
+    var pass: Pass = .{ .p = out.p, .effort = effort, .texels = texels, .tiles = out.tiles };
+    try pass.run(arena, max_threads);
+    for (out.tiles) |*t| for (t.symbols) |s| {
+        out.count[s.context][s.symbol] += 1;
+    };
     return out;
 }
+
+/// The plugin host for Windows has no `std.Thread` (platforms/plugin/host/sys_windows.zig).
+const max_threads = if (builtin.single_threaded or builtin.os.tag == .windows) 1 else 8;
+
+/// The tiles do not depend on each other, so the bytes are the same with each number of threads.
+const Pass = struct {
+    p: pic.Params,
+    effort: Effort,
+    texels: []const u8,
+    tiles: []TileSymbols,
+    next: std.atomic.Value(usize) = .init(0),
+    is_full: std.atomic.Value(bool) = .init(false),
+
+    fn run(pass: *Pass, arena: Allocator, comptime limit: usize) Allocator.Error!void {
+        const count = if (limit == 1) 1 else @min(limit, pass.tiles.len, std.Thread.getCpuCount() catch 1);
+        var arenas: [limit]std.heap.ArenaAllocator = @splat(.init(std.heap.page_allocator));
+        defer for (&arenas) |*a| a.deinit();
+        var threads: [limit]std.Thread = undefined;
+        var started: usize = 0;
+        while (started + 1 < count) : (started += 1) threads[started] = std.Thread.spawn(.{}, work, .{ pass, arenas[started + 1].allocator() }) catch break;
+        pass.work(arenas[0].allocator());
+        for (threads[0..started]) |t| t.join();
+        if (pass.is_full.raw) return error.OutOfMemory;
+        for (pass.tiles) |*t| t.* = .{ .symbols = try arena.dupe(Symbol, t.symbols), .plain = try arena.dupe(u8, t.plain) };
+    }
+
+    fn work(pass: *Pass, own: Allocator) void {
+        pass.takeTiles(own) catch pass.is_full.store(true, .monotonic);
+    }
+
+    fn takeTiles(pass: *Pass, own: Allocator) Allocator.Error!void {
+        const w = try own.create(TileWriter);
+        while (true) {
+            const i = pass.next.fetchAdd(1, .monotonic);
+            if (i >= pass.tiles.len) return;
+            w.start(own, pass.p, pass.effort);
+            w.load(pass.texels, i);
+            pass.tiles[i] = try w.run(pass.p.tileSize(i));
+        }
+    }
+};
 
 fn paramsOf(rgba: []const u8, width: u32, height: u32, levels: u32, role: Role) pic.Params {
     var p: pic.Params = .{ .width = width, .height = height, .levels = levels, .colour = role == .colour, .coded = @splat(false), .step = role.steps(), .weight = role.weights() };
@@ -852,4 +892,25 @@ fn forward(comptime n: usize, texels: *const [n * n]f32, co: *[n * n]f32) void {
             co[v * n + u ..][0..8].* = sum;
         }
     }
+}
+
+test "the tiles are the same with each number of threads" {
+    const testing = std.testing;
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const width = 700;
+    const height = 600;
+    const texels = try arena.alloc(u8, width * height * 4);
+    var prng: std.Random.DefaultPrng = .init(3);
+    for (texels, 0..) |*t, i| t.* = @truncate(i / 64 + prng.random().uintLessThan(u8, 24));
+    const p = paramsOf(texels, width, height, 1, .colour);
+    var lists: [2][]TileSymbols = undefined;
+    inline for (.{ 1, 5 }, &lists) |threads, *list| {
+        list.* = try arena.alloc(TileSymbols, p.tiles());
+        var pass: Pass = .{ .p = p, .effort = .quick, .texels = texels, .tiles = list.* };
+        try pass.run(arena, threads);
+    }
+    try testing.expectEqual(9, lists[0].len);
+    try testing.expectEqualDeep(lists[0], lists[1]);
 }
