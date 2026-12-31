@@ -620,7 +620,7 @@ test "upload packed slices" {
             'E' => .eac_rg11,
             else => if (format[2] == '7') .bc7 else .bc5,
         };
-        const blocks = try pack.texture.decode(gpa, white, .{ .width = 8, .height = 8, .levels = 4 }, kind, &running);
+        const blocks = try pack.texture.decode(pack.texture.NoThread, gpa, white, .{ .width = 8, .height = 8, .levels = 4 }, kind, &running);
         defer gpa.free(blocks);
         try h.expect(200, "", 145, p, try std.fmt.bufPrint(&into, "{s}\tlevels 7 1 0 4", .{slice}), "");
         try g.expect("rect 7 1 0 0 8 8 0 0 64;rect 7 1 0 0 4 4 0 1 16;rect 7 1 0 0 4 4 0 2 16;rect 7 1 0 0 4 4 0 3 16;", blocks);

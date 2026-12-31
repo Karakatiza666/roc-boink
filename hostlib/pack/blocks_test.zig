@@ -301,6 +301,49 @@ const picture = @import("picture.zig");
 const texture = @import("texture.zig");
 const samples = @import("samples.zig");
 
+const TestThread = struct {
+    t: std.Thread,
+
+    /// The number of threads that the tests started.
+    var count: usize = 0;
+
+    pub fn spawn(comptime T: type, comptime run: fn (*T) void, arg: *T) error{ThreadSpawn}!TestThread {
+        count += 1;
+        return .{ .t = std.Thread.spawn(.{}, run, .{arg}) catch return error.ThreadSpawn };
+    }
+    pub fn join(t: TestThread) void {
+        t.t.join();
+    }
+};
+
+test "threads make the same blocks, and one damaged tile or a stop ends them all" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const running: std.atomic.Value(bool) = .init(false);
+    const stopped: std.atomic.Value(bool) = .init(true);
+    const shape: texture.Shape = .{ .width = 1024, .height = 516, .levels = 11 };
+    const rgba = try samples.leaves(a, shape.width, shape.height);
+    const slice = try pack.packPicture(a, rgba, shape.width, shape.height, shape.levels, .colour, .quick);
+    const want = try texture.decode(texture.NoThread, a, slice, shape, .bc7, &running);
+    TestThread.count = 0;
+    const got = try texture.decode(TestThread, testing.allocator, slice, shape, .bc7, &running);
+    defer testing.allocator.free(got);
+    try testing.expectEqual(@as(usize, 2), TestThread.count);
+    try testing.expectEqualSlices(u8, want, got);
+    // A picture of 2 tiles needs no thread.
+    const small: texture.Shape = .{ .width = 512, .height = 256, .levels = 1 };
+    const two = try pack.packPicture(a, rgba[0 .. 512 * 256 * 4], small.width, small.height, small.levels, .colour, .quick);
+    testing.allocator.free(try texture.decode(TestThread, testing.allocator, two, small, .bc7, &running));
+    try testing.expectEqual(@as(usize, 2), TestThread.count);
+
+    try testing.expectError(error.Stopped, texture.decode(TestThread, testing.allocator, slice, shape, .bc7, &stopped));
+    // The last tile ends too early.
+    const cut = try a.dupe(u8, slice);
+    @memset(cut[cut.len - 40 ..], 0xff);
+    try testing.expectError(error.Damaged, texture.decode(TestThread, testing.allocator, cut, shape, .bc7, &running));
+}
+
 test "a picture as blocks has the texels of the picture in each level" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
@@ -316,7 +359,7 @@ test "a picture as blocks has the texels of the picture in each level" {
     }) |shape| for (std.enums.values(b.Format)) |format| {
         const rgba = if (hasTwoChannels(format)) try samples.bumps(a, shape.width, shape.height) else try samples.leaves(a, shape.width, shape.height);
         const slice = try pack.packPicture(a, rgba, shape.width, shape.height, shape.levels, if (hasTwoChannels(format)) .normal else .colour, .quick);
-        const got = try texture.decode(testing.allocator, slice, shape, format, &running);
+        const got = try texture.decode(TestThread, testing.allocator, slice, shape, format, &running);
         defer testing.allocator.free(got);
         var texels: usize = 0;
         for (0..shape.levels) |l| texels += @as(usize, picture.side(shape.width, l)) * picture.side(shape.height, l);

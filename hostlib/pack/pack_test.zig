@@ -101,7 +101,7 @@ fn checkTiles(a: std.mem.Allocator, slice: []const u8, comptime w: usize, compti
     const work = try a.create(pack.picture.Work);
 
     // Six tiles: 256 and 44 texels wide, 256, 256 and 4 high.
-    const good: pack.texture.Tiles = try .open(a, work, slice, .{ .first = 1, .count = 4 });
+    const good: pack.texture.Tiles = try .open(a, &work.tables, slice, .{ .first = 1, .count = 4 });
     const got = try a.alloc(u8, good.bytes());
     try good.write(work, got);
     var at: usize = 0;
@@ -111,9 +111,9 @@ fn checkTiles(a: std.mem.Allocator, slice: []const u8, comptime w: usize, compti
         at += row;
     };
     try testing.expectEqual(got.len, at);
-    try testing.expectError(error.Damaged, pack.texture.Tiles.open(a, work, slice, .{ .first = 3, .count = 4 }));
-    try testing.expectError(error.Damaged, pack.texture.Tiles.open(a, work, slice, .{ .first = std.math.maxInt(usize), .count = 2 }));
-    try testing.expectError(error.Unknown, pack.texture.Tiles.open(a, work, try pack.packBytes(a, "text"), null));
+    try testing.expectError(error.Damaged, pack.texture.Tiles.open(a, &work.tables, slice, .{ .first = 3, .count = 4 }));
+    try testing.expectError(error.Damaged, pack.texture.Tiles.open(a, &work.tables, slice, .{ .first = std.math.maxInt(usize), .count = 2 }));
+    try testing.expectError(error.Unknown, pack.texture.Tiles.open(a, &work.tables, try pack.packBytes(a, "text"), null));
 
     var prng: std.Random.DefaultPrng = .init(4);
     const random = prng.random();
@@ -126,7 +126,7 @@ fn checkTiles(a: std.mem.Allocator, slice: []const u8, comptime w: usize, compti
         for (0..random.uintAtMost(usize, 5)) |_| if (len > pack.head_bytes) {
             in[random.intRangeLessThan(usize, pack.head_bytes, if (random.boolean()) len else @min(len, 200))] = random.int(u8);
         };
-        const some = pack.texture.Tiles.open(testing.allocator, work, in, .{ .first = random.uintLessThan(usize, 6), .count = random.uintLessThan(usize, 3) }) catch continue;
+        const some = pack.texture.Tiles.open(testing.allocator, &work.tables, in, .{ .first = random.uintLessThan(usize, 6), .count = random.uintLessThan(usize, 3) }) catch continue;
         defer some.deinit(testing.allocator);
         const out = try testing.allocator.alloc(u8, some.bytes());
         defer testing.allocator.free(out);

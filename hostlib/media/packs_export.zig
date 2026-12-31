@@ -41,7 +41,7 @@ fn texture(in: [*]const u8, len: usize, shape: *const api.Shape, format: api.For
         .eac_rg11 => .eac_rg11,
         _ => return .too_new,
     };
-    const blocks = pack.texture.decode(gpa, in[0..len], .{ .width = shape.width, .height = shape.height, .levels = shape.levels }, to, @ptrCast(stop)) catch |e| return problem(e);
+    const blocks = pack.texture.decode(sys.Thread, gpa, in[0..len], .{ .width = shape.width, .height = shape.height, .levels = shape.levels }, to, @ptrCast(stop)) catch |e| return problem(e);
     out.* = blocks.ptr;
     out_len.* = blocks.len;
     return .ok;

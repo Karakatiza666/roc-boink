@@ -71,7 +71,7 @@ fn decodeTiles(slice: []const u8, first: usize, count: usize) Error!void {
     comptime std.debug.assert(@alignOf(pack.picture.Work) <= pack.scratch_align.toByteUnits());
     try scratch.grow(@sizeOf(pack.picture.Work));
     const work: *pack.picture.Work = @ptrCast(scratch.bytes.ptr);
-    const some: pack.texture.Tiles = try .open(gpa, work, slice, .{ .first = first, .count = count });
+    const some: pack.texture.Tiles = try .open(gpa, &work.tables, slice, .{ .first = first, .count = count });
     defer some.deinit(gpa);
     made = some.bytes();
     try out.grow(made);
