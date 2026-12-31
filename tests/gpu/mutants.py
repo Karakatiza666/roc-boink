@@ -5,7 +5,11 @@
 # Exits 1 when a mutant survives, does not apply or does not compile. No adapter: skipped. A
 # mutant whose test skips here for another reason (a hardware adapter) is named and left out.
 # BOINK_GPU_MUTANTS=A:B runs only the mutants A to B - 1 of the list (a part of a long run).
-import os, shutil, signal, subprocess, sys, time
+import os, shutil, subprocess, sys, time
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import mutant
 
 G = "gpu.zig"
 C = "commands.zig"
@@ -242,15 +246,10 @@ def main():
                "--dep", "gpu", "-Mroot=" + os.path.join(d, "gpu_test.zig"),
                "--dep", "wgpu_c", "-Mgpu=" + os.path.join(d, "gpu.zig"), "-Mwgpu_c=" + wgpu_c,
                lib, "-lc", "-lm", "-ldl", "-lpthread", "-lgcc_s"]
-        # zig starts the test as a child, so a test that never ends goes only with its process group.
-        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
-        try:
-            out, err = p.communicate(timeout=LIMIT)
-        except BaseException:
-            os.killpg(p.pid, signal.SIGKILL)
-            p.communicate()
-            raise
-        return subprocess.CompletedProcess(cmd, p.returncode, out, err)
+        code, out = mutant.run(cmd, LIMIT)
+        if code is None:
+            raise subprocess.TimeoutExpired(cmd, LIMIT)
+        return subprocess.CompletedProcess(cmd, code, "", out)
 
     def copy(d):
         shutil.rmtree(d, ignore_errors=True)
@@ -299,6 +298,10 @@ def main():
             ends = seconds[name_filter] < LIMIT / 4
             print("killed  " if ends else "TIMEOUT ", name, f"(no end in {LIMIT} s, without the mutant {seconds[name_filter]:.0f} s)", flush=True)
             killed += ends
+            continue
+        except mutant.OutOfMemory as e:
+            print("killed  ", name, f"(no end, {e})", flush=True)
+            killed += 1
             continue
         # A failed or aborted test run; a compile error has no test command.
         failed = r.returncode != 0 and "the following test command" in r.stderr

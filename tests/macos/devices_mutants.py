@@ -6,6 +6,10 @@
 # apply or does not compile. A run of an app that does not end in 60 s counts as killed, and its line says so.
 import difflib, os, re, shutil, subprocess, sys, tempfile
 
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import mutant
+
 ENGINE = "platforms/macos/engine/"
 UNIT = [
     ("a number that is not finite counts", "controls.zig", "if (!std.math.isFinite(v)) return;", "if (!std.math.isFinite(v) and false) return;"),
@@ -95,10 +99,12 @@ def main():
                 return None, r.stderr
             with tempfile.TemporaryDirectory(dir=tmp) as saves:
                 env = dict(os.environ, BOINK_MEDIA_LIB=media, ROC_ASSETS=os.path.abspath("tests/macos/devices/assets"), BOINK_SAVES_DIR=saves)
+                # The transcript is the standard output only.
                 try:
-                    return subprocess.run([exe, "tests/macos/devices.steps"], capture_output=True, text=True, env=env, timeout=60).stdout, ""
-                except subprocess.TimeoutExpired:
-                    return "timeout", ""
+                    code, out = mutant.run(["bash", "-c", 'exec "$0" tests/macos/devices.steps 2>/dev/null', exe], 60, env=env)
+                except mutant.OutOfMemory:
+                    code, out = None, ""
+                return "no end" if code is None else out, ""
 
         def verdict(name, killed, why=""):
             nonlocal bad
@@ -127,7 +133,7 @@ def main():
                 fresh()
                 edit(engine + file, old, new)
                 out, err = run_app()
-                verdict(name, out not in (None, golden), "TIMEOUT: no end in 60 s" if out == "timeout" else "" if out is not None else "does not compile: " + err[:600])
+                verdict(name, out not in (None, golden), "no end in 60 s or in 6 GB" if out == "no end" else "" if out is not None else "does not compile: " + err[:600])
     sys.exit(1 if bad else 0)
 
 

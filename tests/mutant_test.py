@@ -6,7 +6,7 @@ import contextlib, io, os, subprocess, sys, tempfile, time
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mutant
-from mutant import COMPILE, CRASH, FAILED, NO_RESULT, NOT_APPLIED, NOT_RUN, PASSED, TIMEOUT
+from mutant import COMPILE, CRASH, FAILED, MEMORY, NO_RESULT, NOT_APPLIED, NOT_RUN, PASSED, TIMEOUT
 
 bad = []
 
@@ -70,7 +70,7 @@ def loop(mutants, starts=None, **options):
 
 same("all killed", loop([(FAILED, "a"), (FAILED, "b")])[0], 0)
 same("an empty list", loop([])[0], 1)
-for verdict in (PASSED, COMPILE, TIMEOUT, CRASH, NO_RESULT):
+for verdict in (PASSED, COMPILE, TIMEOUT, MEMORY, CRASH, NO_RESULT):
     same("one " + verdict, loop([(FAILED, "a"), (verdict, "a")])[0], 1)
     same("a start with " + verdict, loop([(FAILED, "a")], {"a": verdict})[0], 0 if verdict == PASSED else 1)
 code, out = loop([(FAILED, "red"), (FAILED, "green")], {"red": FAILED})
@@ -79,6 +79,30 @@ same("a mutant without an end, after a quick start", loop([(TIMEOUT, "a")], limi
 same("a mutant without an end, after a slow start", loop([(TIMEOUT, "a")], limit=0, endless=True)[0], 1)
 code, out = mutant.run(["sh", "-c", "sleep 60 & sleep 60"], 0.3)
 same("a run without an end", code, None)
+# A program in a group of its own, as `timeout` makes it, that takes more and more memory (at most 600 MB, so that a
+# fault of the watch does no harm), and one that keeps 100 MB.
+mutant.MOST_MEMORY = 300 * 2**20
+eats = [sys.executable, "-I", "-c", "import time\nkept = []\nwhile True:\n    if len(kept) < 60: kept.append(b'x' * 10**7)\n    time.sleep(0.005)"]
+keeps = [sys.executable, "-I", "-c", "import time\nkept = b'x' * 10**8\ntime.sleep(1.5)"]
+
+
+def memory(start, runs, **options):
+    """The exit code and the output of a list with one mutant that runs RUNS, after a start that runs START."""
+    said = io.StringIO()
+    with contextlib.redirect_stdout(said):
+        code = mutant.check("x", ["m"], lambda m, _: (FAILED if m else PASSED, mutant.run(runs if m else start, 20)[1]), limit=60, **options)
+    return code, said.getvalue()
+
+
+began = time.monotonic()
+code, out = memory(["true"], ["timeout", "20", *eats], endless=True)
+same("a mutant that takes all memory", (code, MEMORY in out, time.monotonic() - began < 15), (0, True, True))
+same("it is no kill in a list where each run must end", memory(["true"], eats)[0], 1)
+same("nor after a start that takes a third of the limit", memory(keeps, eats, endless=True)[0], 1)
+same("a run below the limit", memory(["true"], keeps)[0], 0)
+same("a start that takes all memory", memory(eats, ["true"])[0], 1)
+mutant.MOST_MEMORY = 6 * 2**30
+same("no process stays", [l for l in subprocess.run(["ps", "-A", "-o", "args="], capture_output=True, text=True).stdout.splitlines() if "kept.append" in l and l.startswith((sys.executable, "timeout "))], [])
 # A runner that gets a TERM signal: its test must be gone too, so the pipe that both hold closes.
 source = f"import sys; sys.path.insert(0, {os.path.dirname(os.path.abspath(__file__))!r}); import mutant; mutant.run(['sh', '-c', 'echo on >&9; sleep 30'], 60, pass_fds=(9,))"
 there, back = os.pipe()
