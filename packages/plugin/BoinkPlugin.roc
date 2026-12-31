@@ -36,7 +36,11 @@ BoinkPlugin :: [].{
 	## a new line, `}`) that prints the bytes in hexadecimal digits. boink writes the packages of
 	## the app into the header. `key`: the part of the module that reaches the app beside the value,
 	## such as its types. Another `key` needs a build.
-	Data : { name : Str, file : Str, program : Str, key : Str }
+	##
+	## `quick`: a second file, for a change of numbers that the plugin can give with no run of `program`.
+	## The app takes `text` after the bytes of `file`. The `key` of `quick` is all of the source but these numbers.
+	## With another one, `program` runs, and the second file is empty.
+	Data : { name : Str, file : Str, program : Str, key : Str, quick ?: { file : Str, text : Str, key : Str } }
 
 	## What `configure` gives besides the state: the extensions the plugin claims (`.md`)
 	## and the modules with no file that it makes. It gets the files beside the app file with

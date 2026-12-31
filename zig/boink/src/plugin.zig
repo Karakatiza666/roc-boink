@@ -229,6 +229,14 @@ pub const Data = struct {
     file: []const u8 = "",
     program: []const u8 = "",
     key: []const u8 = "",
+    quick: Quick = .{},
+
+    /// No file: a change needs a run of `program`.
+    pub const Quick = struct {
+        file: []const u8 = "",
+        text: []const u8 = "",
+        key: []const u8 = "",
+    };
 };
 
 pub const ConfigureRequest = struct {

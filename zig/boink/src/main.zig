@@ -727,14 +727,17 @@ fn emitAssets(ctx: *Ctx, app: []const u8) !u8 {
 fn startLive(ctx: *Ctx, dir: []const u8, mod: []const u8, data: pluginm.Data) !void {
     const live = try livem.liveDir(ctx.a, dir);
     try Io.Dir.cwd().createDirPath(ctx.io, try std.fs.path.join(ctx.a, &.{ live, sitem.assets_dir }));
-    try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ live, sitem.assets_dir, data.file }), "");
+    for ([_][]const u8{ data.file, data.quick.file }) |file| if (file.len > 0) {
+        try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ live, sitem.assets_dir, file }), "");
+    };
+    try writeIfChanged(ctx, try textm.print(ctx.a, "{s}/{s}.quick", .{ live, mod }), data.quick.key);
     // Its time is that of the build (`emitLive`).
     try Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = try std.fs.path.join(ctx.a, &.{ live, try textm.print(ctx.a, "{s}.key", .{mod}) }), .data = data.key });
 }
 
 /// `boink emit --app=APP --live` (boink dev): after a change of files that plugins claim, the values
 /// of their modules (`plugin.Data`) for the running app. 0: it has the newest ones. 3: a build is
-/// needed, and stdout says why when the app takes values.
+/// needed, and stdout says why when the app takes values. 4: a value has a fault, which stderr tells.
 fn emitLive(ctx: *Ctx, app: []const u8) !u8 {
     const a = ctx.a;
     const app_dir = std.fs.path.dirname(app) orelse ".";
@@ -759,7 +762,8 @@ fn emitLive(ctx: *Ctx, app: []const u8) !u8 {
     const Module = struct { roc: []const u8, data: pluginm.Data, changed: bool };
     var made: std.StringHashMapUnmanaged(Module) = .empty;
     var built: ?Io.Timestamp = null;
-    for (try claimedFiles(ctx, app_dir) orelse return 1) |c| {
+    const claimed = try claimedFiles(ctx, app_dir) orelse return 1;
+    for (claimed) |c| {
         const r = try transformClaimed(ctx, dir, app_dir, c, .none) orelse return 3;
         const old = readText(ctx, try textm.print(a, "{s}/{s}.roc", .{ dir, c.module })) orelse return 3;
         const data = if (ctx.claimed_kind == .roc) ctx.claimed_data else pluginm.Data{};
@@ -807,28 +811,54 @@ fn emitLive(ctx: *Ctx, app: []const u8) !u8 {
         try needs.put(a, mod, {});
         var k: usize = 0;
         var changed = false;
+        // Another module of the value differs from that of the build.
+        var others = false;
         while (k < needs.count()) : (k += 1) {
-            if (made.get(needs.keys()[k])) |x| changed = changed or x.changed;
+            if (made.get(needs.keys()[k])) |x| {
+                changed = changed or x.changed;
+                others = others or (k > 0 and x.changed);
+            }
             const file = try textm.print(a, "{s}.roc", .{needs.keys()[k]});
             const text = if (made.get(needs.keys()[k])) |x| x.roc else readText(ctx, try std.fs.path.join(a, &.{ dir, file })) orelse continue;
             try writeIfChanged(ctx, try std.fs.path.join(a, &.{ live, file }), text);
             for (try livem.imports(a, text)) |x| try needs.put(a, x, {});
         }
         const asset = try std.fs.path.join(a, &.{ live, sitem.assets_dir, m.data.file });
-        // The empty file stands for the value of the build, which this still is.
-        if (!changed) if (readText(ctx, asset)) |now| if (now.len == 0) continue;
+        const quick = m.data.quick;
+        const quick_asset = try std.fs.path.join(a, &.{ live, sitem.assets_dir, quick.file });
+        const quick_key = try textm.print(a, "{s}/{s}.quick", .{ live, mod });
+        // The empty files stand for the value of the build, which this still is.
+        if (!changed and isEmpty(ctx, asset) and (quick.file.len == 0 or isEmpty(ctx, quick_asset))) continue;
         if (try uses.problem(a)) |why| return if (uses.takes) livePrint(ctx, why) else 3;
+        if (quick.file.len > 0 and !others) if (readText(ctx, quick_key)) |last| if (std.mem.eql(u8, last, quick.key)) {
+            try writeIfChanged(ctx, quick_asset, quick.text);
+            continue;
+        };
         const program = try livem.withPackages(a, m.data.program, app_src) orelse return 3;
         const path = try std.fs.path.join(a, &.{ live, "live.roc" });
         try writeIfChanged(ctx, path, program);
         var argv: std.ArrayList([]const u8) = .empty;
         try argv.appendSlice(a, &.{ roc, "--no-color", path });
         const res = try spawnAgain(ctx, &argv, 1) orelse return 3;
-        // The build tells the errors at their places.
-        const bytes = try livem.bytesOf(a, res.stdout) orelse return 3;
+        const bytes = try livem.bytesOf(a, res.stdout) orelse {
+            const rel = for (claimed) |c| {
+                if (std.mem.eql(u8, c.module, mod)) break c.rel;
+            } else mod;
+            // The build tells the other errors at their places.
+            const fault = try livem.faultOf(a, rel, try std.mem.concat(a, u8, &.{ res.stdout, res.stderr })) orelse return 3;
+            try Io.File.stderr().writeStreamingAll(ctx.io, fault);
+            return 4;
+        };
         try writeIfChanged(ctx, asset, bytes);
+        if (quick.file.len > 0) try writeIfChanged(ctx, quick_asset, "");
+        // With a changed module below it, the value is more than its own source.
+        try writeIfChanged(ctx, quick_key, if (others) "" else quick.key);
     }
     return 0;
+}
+
+fn isEmpty(ctx: *Ctx, path: []const u8) bool {
+    return if (readText(ctx, path)) |now| now.len == 0 else false;
 }
 
 fn livePrint(ctx: *Ctx, why: []const u8) !u8 {

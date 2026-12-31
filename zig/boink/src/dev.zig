@@ -37,6 +37,9 @@
 //! theirs changed. The app gets the changed paths (`assets`). When a plugin refuses a source, the app
 //! goes on with the old files, and the next good save needs no build either. A DVUI app that does
 //! not take the files starts again. On the other native hosts, a changed source is a build.
+//! Web and DVUI, values (`plugin.Data`): a change of only a value of a claimed file runs no build. The app
+//! gets the file of the value (`boink emit --app= --live`). A value with a fault is a report with its
+//! line, the app goes on with the last good one, and the next good save needs no build.
 //! Packs (packlook.zig): when the running game cannot take a changed pack in place (its images,
 //! a skeleton), one line names the pack and the reason, and the pages load again, as after a
 //! build (web), or the app starts again (desktop). Not on a device, which gets no assets.
@@ -451,7 +454,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
                         try say(io, "{s}\nboink dev: the page keeps the last good shell\n", .{text});
                         www_failed = true;
                         try dev.post(.{ .fail = text });
-                    } else if (dev.failed and !dev.assets_failed and !www_failed) {
+                    } else if (dev.failed and !dev.runsNewest() and !www_failed) {
                         // The page keeps the report of the failed build; the next good one reloads it.
                     } else try dev.post(.{ .reload = .{ .build = dev.good, .nokeep = dev.nokeep() } });
                 }
@@ -566,6 +569,8 @@ const Dev = struct {
     failed: bool = false,
     /// That report is of a plugin that refused a source, and the running app is the newest build.
     assets_failed: bool = false,
+    /// The report is of a value with a fault, and the running app is the newest build.
+    live_failed: bool = false,
     /// The number of the last `assets` for a DVUI app.
     assets_seq: u32 = 0,
     /// How often roc crashed in a build of this session and ran again (main.zig `spawnAgain`).
@@ -634,7 +639,7 @@ const Dev = struct {
     /// With a good build: run the plugins on their sources and tell the app which files of `assets/`
     /// changed, or what is wrong with a source. False: a build is needed.
     fn swapAssets(d: *Dev, sources: bool) !bool {
-        if (d.good == 0 or (d.failed and !d.assets_failed) or d.exported) return false;
+        if (d.good == 0 or (d.failed and !d.runsNewest()) or d.exported) return false;
         const io = d.io;
         const t0 = now(io);
         if (sources) {
@@ -662,7 +667,7 @@ const Dev = struct {
         try d.postAssets();
         if (d.assets_failed) {
             d.assets_failed = false;
-            try d.post(.mended);
+            if (!d.live_failed) try d.post(.mended);
         }
         if (sources and d.assets_seq != last and d.desk.child != null and !d.assetsTaken()) {
             try say(io, "boink dev: no task of the app takes changed assets; the app starts again\n", .{});
@@ -698,7 +703,7 @@ const Dev = struct {
         const cwd = Io.Dir.cwd();
         for (paths) |path| {
             const to = try std.fs.path.join(a, &.{ d.out, sitem.assets_dir, path });
-            for ([_][]const u8{ d.stage, d.app_dir }) |base| {
+            for ([_][]const u8{ try livem.liveDir(a, d.stage), d.stage, d.app_dir }) |base| {
                 const from = try std.fs.path.join(a, &.{ base, sitem.assets_dir, path });
                 const bytes = cwd.readFileAlloc(d.io, from, a, .limited(1 << 30)) catch |e| switch (e) {
                     error.FileNotFound => continue,
@@ -736,10 +741,15 @@ const Dev = struct {
         return std.fs.path.join(a, &.{ std.fs.path.dirname(d.desk.state) orelse ".", name });
     }
 
-    /// Web: when only values of plugins' modules changed that the running app takes as files
+    /// Whether the app runs the newest build: a report is only of its assets or its values.
+    fn runsNewest(d: *const Dev) bool {
+        return d.assets_failed or d.live_failed;
+    }
+
+    /// Web, DVUI: when only values of plugins' modules changed that the running app takes as files
     /// (main.zig `emitLive`), give it those, with no build. False: a build is needed.
     fn liveOnly(d: *Dev) !bool {
-        if (d.host != .web or d.good == 0 or d.failed or d.exported) return false;
+        if ((d.host != .web and d.host != .dvui) or d.good == 0 or (d.failed and !d.runsNewest()) or d.exported) return false;
         var arena_state = std.heap.ArenaAllocator.init(std.heap.page_allocator);
         defer arena_state.deinit();
         const a = arena_state.allocator();
@@ -751,12 +761,28 @@ const Dev = struct {
             .timeout = .{ .duration = .{ .raw = .fromSeconds(300), .clock = .awake } },
         }) catch return false;
         try d.countCrash(res.stderr);
+        if (res.term == .exited and res.term.exited == 4) {
+            try say(d.io, "{s}boink dev: the values failed in {d} ms; the {s} keeps the old ones\n", .{ res.stderr, now(d.io) - t0, if (d.host == .web) "page" else "app" });
+            try d.post(.{ .fail = res.stderr });
+            d.live_failed = true;
+            return true;
+        }
         if (!(res.term == .exited and res.term.exited == 0)) {
             if (res.stdout.len > 0) try say(d.io, "boink dev: a build, because {s}\n", .{res.stdout});
             return false;
         }
+        const last = d.assets_seq;
         try d.postAssets();
         try say(d.io, "boink dev: values with no build in {d} ms\n", .{now(d.io) - t0});
+        if (d.live_failed) {
+            d.live_failed = false;
+            if (!d.assets_failed) try d.post(.mended);
+        }
+        // The state goes over a new start, but its files are those of the build.
+        if (d.assets_seq != last and d.desk.child != null and !d.assetsTaken()) {
+            try say(d.io, "boink dev: no task of the app takes the changed values: a build\n", .{});
+            return false;
+        }
         return true;
     }
 
@@ -898,6 +924,7 @@ const Dev = struct {
         const a = arena_state.allocator();
         d.builds += 1;
         d.assets_failed = false;
+        d.live_failed = false;
         const t0 = now(io);
         // With `.export` it stays: the build says with its exit code whether it is good (main.zig).
         if (!d.exported) Io.Dir.cwd().deleteFile(io, d.next) catch {};
@@ -1178,6 +1205,25 @@ const Dev = struct {
         };
         d.desk.running = build_n;
         try say(io, "boink dev: started build {d}\n", .{build_n});
+        if (d.host == .dvui) try d.giveValues();
+    }
+
+    /// The program starts with the values of its build: tell it the files with newer ones.
+    fn giveValues(d: *Dev) anyerror!void {
+        var arena_state: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+        defer arena_state.deinit();
+        const a = arena_state.allocator();
+        var dir = Io.Dir.cwd().openDir(d.io, try std.fs.path.join(a, &.{ try livem.liveDir(a, d.stage), sitem.assets_dir }), .{ .iterate = true }) catch return;
+        defer dir.close(d.io);
+        var paths: std.ArrayList([]const u8) = .empty;
+        var it = dir.iterate();
+        while (try it.next(d.io)) |e| {
+            const st = dir.statFile(d.io, e.name, .{}) catch continue;
+            if (e.kind == .file and st.size > 0) try paths.append(a, try a.dupe(u8, e.name));
+        }
+        if (paths.items.len == 0) return;
+        try d.copyAssets(paths.items);
+        try d.post(.{ .assets = paths.items });
     }
 
     /// Tell the end of an app that ended by itself: its window was closed, or it crashed. The next build
