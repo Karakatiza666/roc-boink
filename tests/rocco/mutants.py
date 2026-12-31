@@ -51,7 +51,7 @@ muts = [
     ("kit: no cue has a sound", K, "sounding = cued(spec, speakers.begin(RoccoSound.clock(i, game, Box.unbox(rules).step_ns)), library, game.cues)", "sounding = if (alpha < 2) speakers.begin(RoccoSound.clock(i, game, spec.game.step_ns)) else cued(spec, speakers, library, game.cues)"),
     ("kit: the objects of the game are lost with `play`", K, "with_objects(spec, k.game.user, w1)", "w1"),
     ("kit: the objects of the game are lost with `reload`", K, "with_objects(spec, k.game.user, user)", "user"),
-    ("kit: the posts do not reach the list", K, "stage: stage1.records(enc2.bytes()).finish()", "stage: stage1.finish()"),
+    ("kit: the posts do not reach the list", K, "stage: stage2.records(enc2.bytes()).finish()", "stage: stage2.finish()"),
     ("kit: the cues go out in each frame", K, "game: Game.sent(game)", "game"),
     ("kit: the part of an empty pack", K, "if (p.total == 0) 0", "if (p.total == 0) 1"),
     ("show: the picture is at the last step", H, "stage: Draw.batch(a, art.sprites(), Blend(depth), all, e)", "stage: Draw.batch(a, art.sprites(), Blend(depth), all, 1)"),
