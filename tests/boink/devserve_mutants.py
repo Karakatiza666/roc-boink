@@ -3,7 +3,11 @@
 #   python3 -I tests/boink/devserve_mutants.py tools/zig/zig
 # Each runs `zig test` on a copy, beside a site.zig and an ask.zig that hold only the names it reads (seconds).
 # Exits 1 when a mutant survives or does not apply.
-import os, shutil, subprocess, sys
+import os, shutil, sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import mutant
 
 muts = [
     ("component: a file of a component is not served", 'std.mem.startsWith(u8, name, "js/")', "false"),
@@ -38,17 +42,6 @@ muts = [
 ]
 
 
-def run(zig, d, text):
-    """`zig test` of the server with `text`: (passed, output)."""
-    with open(os.path.join(d, "devserve.zig"), "w", encoding="utf-8") as h:
-        h.write(text)
-    try:
-        r = subprocess.run([zig, "test", os.path.join(d, "devserve.zig")], capture_output=True, text=True, timeout=120)
-    except subprocess.TimeoutExpired:
-        return False, "timeout"
-    return r.returncode == 0, r.stdout + r.stderr
-
-
 def main():
     zig = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "tools/zig/zig")
     with open("zig/boink/src/devserve.zig", encoding="utf-8") as h:
@@ -66,26 +59,15 @@ def main():
         h.writelines(names)
     for name in ("live.zig", "text.zig"):
         shutil.copy(os.path.join("zig/boink/src", name), d)
-    ok, out = run(zig, d, src)
-    if not ok:
-        print("the unit tests fail with no mutant:\n" + out[-3000:])
-        return 1
-    killed = 0
-    for name, old, new in muts:
-        if src.count(old) != 1:
-            print("NOT APPLIED -", name)
-            continue
-        passed, out = run(zig, d, src.replace(old, new))
-        # A kill is a failed test, not a mutant that does not compile.
-        failed = [l for l in out.splitlines() if "FAIL" in l]
-        if not passed and failed:
-            killed += 1
-            print("killed -", name, "|", failed[0][:160])
-        else:
-            print("SURVIVED -" if passed else "NOT KILLED BY A TEST -", name, "|", out[-600:])
+
+    def test(m, _):
+        with open(os.path.join(d, "devserve.zig"), "w", encoding="utf-8") as h:
+            h.write(mutant.edited(src, m[1], m[2], "devserve.zig") if m else src)
+        return mutant.zig_test([zig, "test", os.path.join(d, "devserve.zig")], 120)
+
+    code = mutant.check("devserve.zig", muts, test)
     shutil.rmtree(d)
-    print(f"devserve_mutants: {killed} of {len(muts)} killed")
-    return 0 if killed == len(muts) else 1
+    return code
 
 
 if __name__ == "__main__":

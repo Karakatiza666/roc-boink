@@ -1,8 +1,12 @@
 # Mutants of packages/valid: each edit of the package must make `roc test` fail. Run by the
 # test-roc step (zig build test-roc), inside its capped job, so roc runs here directly; alone:
 #   scripts/job.sh heavy -- python3 tests/unit/valid_mutants.py
-# Exits 1 when a mutant survives or does not apply.
-import subprocess, shutil, os, sys
+# Exits 1 when the tests fail with no mutant, or a mutant survives, does not apply or does not compile.
+import os, shutil, sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import mutant
 
 root = os.getcwd()
 muts = [
@@ -37,25 +41,24 @@ muts = [
     ("problem: the path and message keys swapped", "packages/valid/Checked.roc", r'${quote(i.path)},\"message\":${quote(text(i.code))}', r'${quote(text(i.code))},\"message\":${quote(i.path)}'),
     ("problem: entries joined with a space", "packages/valid/Checked.roc", 'Str.join_with(issues.map(entry), ",")', 'Str.join_with(issues.map(entry), ", ")'),
 ]
-killed = 0
-for name, f, a, b in muts:
+
+
+def test(m, _):
     d = os.path.join(root, ".tmp/mut/w")
     shutil.rmtree(d, ignore_errors=True)
     os.makedirs(d + "/t")
     shutil.copytree("packages/valid", d + "/packages_valid")
     shutil.copy("tests/unit/ValidTests.roc", d + "/t/ValidTests.roc")
-    open(d + "/t/main.roc", "w").write('package [ValidTests] {\n\tvalid: "../packages_valid/main.roc",\n}\n')
-    p = os.path.join(d, f.replace("packages/valid", "packages_valid"))
-    s = open(p).read()
-    if a not in s:
-        print("NOT APPLIED:", name)
-        continue
-    open(p, "w").write(s.replace(a, b, 1))
-    r = subprocess.run(["timeout", "120", "tools/roc/roc", "test", "--specialize=yes", d + "/t/main.roc"], capture_output=True, text=True)
-    out = r.stdout + r.stderr
-    ok = "All (" in out and "passed" in out and "failed" not in out
-    if not ok:
-        killed += 1
-    print("SURVIVED" if ok else "killed", "-", name, "|", [l for l in out.splitlines() if "fail" in l.lower() or "error" in l.lower()][:1])
-print(killed, "of", len(muts))
-sys.exit(0 if killed == len(muts) else 1)
+    with open(d + "/t/main.roc", "w") as f:
+        f.write('package [ValidTests] {\n\tvalid: "../packages_valid/main.roc",\n}\n')
+    if m:
+        mutant.edit_file(os.path.join(d, m[1].replace("packages/valid", "packages_valid")), m[2], m[3])
+    return mutant.roc_test(["tools/roc/roc", "test", "--no-cache", "--specialize=yes", d + "/t/main.roc"], 120)
+
+
+def main():
+    return mutant.check("packages/valid", muts, test)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

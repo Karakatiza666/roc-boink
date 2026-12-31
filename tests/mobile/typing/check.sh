@@ -2,11 +2,13 @@
 # Typed props of the mobile package: each bad_*.roc must fail `roc check` with each `# expect:` text (split by " | ") and each ok_*.roc must check clean. Usage: check.sh <roc>. Run from the repo root.
 . "$(dirname "$0")/../../../scripts/roc-env.sh"
 set -u
+shopt -s nullglob
 roc=$1
 dir=tests/mobile/typing
 work=.tmp/mobile-typing
 fail=0
 n=0
+ok=0
 # One staged package per case, with no platform.
 stage() {
   local f=$1 d
@@ -50,6 +52,9 @@ for f in "$dir"/ok_*.roc; do
     echo "typing: $f: does not check clean" >&2
     fail=1
   fi
+  ok=$((ok + 1))
 done
-echo "typing: $n wrong-prop cases fail as expected, ok cases check clean"
+# tests/mobile/mutants.py has one case in the folder.
+[ $((n + ok)) -gt 0 ] || [ $fail = 1 ] || { echo "typing: no case in $dir" >&2; fail=1; }
+echo "typing: $n wrong-prop cases fail as expected, $ok ok cases check clean"
 exit $fail

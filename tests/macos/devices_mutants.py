@@ -3,7 +3,7 @@
 #   zig build macos-linux-test -Dmacos-only=devices
 #   python3 -I tests/macos/devices_mutants.py ZIG APP.a libboink_media.so [PART_OF_A_NAME]
 # APP.a: `boink build --target=x64glibc --opt=speed` of the app. The library has libboink_audio.so beside it. Exits 1 when a mutant survives, does not
-# apply or does not compile.
+# apply or does not compile. A run of an app that does not end in 60 s counts as killed, and its line says so.
 import difflib, os, re, shutil, subprocess, sys, tempfile
 
 ENGINE = "platforms/macos/engine/"
@@ -45,8 +45,8 @@ APP = [
 
 def edit(path, old, new):
     text = open(path).read()
-    if text.count(old) != 1:
-        sys.exit(f"devices mutants: `{old}` is {text.count(old)} times in {path}")
+    if text.count(old) != 1 or old == new:
+        sys.exit(f"devices mutants: `{old}` is {text.count(old)} times in {path}, or its edit changes nothing")
     open(path, "w").write(text.replace(old, new))
 
 
@@ -127,7 +127,7 @@ def main():
                 fresh()
                 edit(engine + file, old, new)
                 out, err = run_app()
-                verdict(name, out is not None and out != golden, "" if out is not None else "does not compile: " + err[:600])
+                verdict(name, out not in (None, golden), "TIMEOUT: no end in 60 s" if out == "timeout" else "" if out is not None else "does not compile: " + err[:600])
     sys.exit(1 if bad else 0)
 
 

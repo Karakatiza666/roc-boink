@@ -1,8 +1,12 @@
 # Mutants of the frame loop state of the macOS engine (platforms/macos/engine/frame.zig) and of what it
 # shares with DVUI (hostlib/frame): each edit must fail the tests of its file. Run by zig build
 # macos-engine-test, which gives the argument: python3 -I tests/macos/loop_mutants.py ZIG [PART_OF_A_NAME]
-# Exits 1 when a mutant survives, does not apply or does not compile.
-import os, shutil, subprocess, sys
+# Exits 1 when a test fails with no mutant, or a mutant survives, does not apply or does not compile.
+import os, shutil, sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import mutant
 
 LOOP = "platforms/macos/engine/frame.zig"
 SHARED = "hostlib/frame/"
@@ -91,26 +95,21 @@ def main():
     shutil.copytree(SHARED, os.path.join(work, SHARED))
     os.makedirs(os.path.join(work, os.path.dirname(LOOP)))
     shutil.copy(LOOP, os.path.join(work, LOOP))
-    killed = 0
-    for name, file, old, new in chosen:
-        path = file if file == LOOP else SHARED + file
-        text = open(path, encoding="utf-8").read()
-        if text.count(old) != 1:
-            print("NOT APPLIED:", name)
-            continue
-        copy = os.path.join(work, path)
-        open(copy, "w", encoding="utf-8").write(text.replace(old, new))
-        r = subprocess.run(test_command(zig, work, file), capture_output=True, text=True, timeout=240)
-        open(copy, "w", encoding="utf-8").write(text)
-        # A failed or aborted test run; a compile error has no test command.
-        failed = r.returncode != 0 and "the following test command" in r.stderr
-        killed += failed
-        print("killed  " if failed else "SURVIVED" if r.returncode == 0 else "BROKEN  ", name, flush=True)
-        if not failed and r.returncode != 0:
-            print(r.stderr[-2000:])
+
+    def test(m, file):
+        if m:
+            path = file if file == LOOP else SHARED + m[1]
+            copy = os.path.join(work, path)
+            shutil.copy(path, copy)
+            mutant.edit_file(copy, m[2], m[3])
+        verdict = mutant.zig_test(test_command(zig, work, file), 240)
+        if m:
+            shutil.copy(path, copy)
+        return verdict
+
+    code = mutant.check("the frame loop", chosen, test, start=lambda m: m[1] if m[1] == LOOP else SHARED)
     shutil.rmtree(work, ignore_errors=True)
-    print(f"loop mutants: {killed} of {len(chosen)} killed")
-    return 0 if killed == len(chosen) else 1
+    return code
 
 
 if __name__ == "__main__":

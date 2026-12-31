@@ -2,8 +2,12 @@
 # input block, files, sound, text, saves, facts and tapes): each edit must make an expect of those
 # modules fail under `roc test`. Run by the test-roc step
 # (zig build test-roc), inside its capped job; alone: python3 -I tests/unit/frame_mutants.py [ROC]
-# Exits 1 when a mutant survives, does not apply or does not compile.
-import os, shutil, subprocess, sys
+# Exits 1 when the tests fail with no mutant, or a mutant survives, does not apply or does not compile.
+import os, shutil, sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import mutant
 
 roc = sys.argv[1] if len(sys.argv) > 1 else "tools/roc/roc"
 E = "Encoder.roc"
@@ -152,32 +156,27 @@ muts = [
     ("tape: an answer to no call", P, "(after.next <= b.len() and after.value >= calls)", "False"),
     ("frame: each answer is a text of the page", F, "if r.tag == page_port {", "if r.tag != 0 {"),
 ]
-work = os.path.join(".tmp", "frame-mutants")
-killed = 0
-for i, (name, f, old, new) in enumerate(muts):
-    d = os.path.join(work, str(i))
+
+
+def test(m, _):
+    d = os.path.join(".tmp", "frame-mutants", str(muts.index(m)) if m else "start")
     shutil.rmtree(d, ignore_errors=True)
     shutil.copytree(os.path.join("packages", "core"), d)
     # Only these modules and what they import: the other expects of core are not needed here.
-    main = open(os.path.join(d, "main.roc")).read()
-    open(os.path.join(d, "main.roc"), "w").write("package [Asset, Audio, Controls, Encoder, Facts, Frame, Gpu, GpuDevice, Render, Saves, Tape, TextRaster]\n" + main[main.index("\n\t{\n") + 1 :])
-    path = os.path.join(d, f)
-    text = open(path).read()
-    if text.count(old) != 1:
-        print("NOT APPLIED:", name)
-        continue
-    open(path, "w").write(text.replace(old, new))
-    try:
-        r = subprocess.run([roc, "test", "--specialize=yes", os.path.join(d, "main.roc")], capture_output=True, text=True, timeout=120)
-    except subprocess.TimeoutExpired:
-        print("TIMEOUT:", name)
-        continue
-    out = r.stdout + r.stderr
-    failed = r.returncode != 0 and ("✗ fail" in out or "crashed" in out)
-    killed += failed
-    print("killed  " if failed else "SURVIVED" if r.returncode == 0 else "BROKEN  ", name, flush=True)
-    if not failed and r.returncode != 0:
-        print(out[-2000:])
-shutil.rmtree(work, ignore_errors=True)
-print(f"frame mutants: {killed} of {len(muts)} killed")
-sys.exit(0 if killed == len(muts) else 1)
+    with open(os.path.join(d, "main.roc")) as f:
+        main = f.read()
+    with open(os.path.join(d, "main.roc"), "w") as f:
+        f.write("package [Asset, Audio, Controls, Encoder, Facts, Frame, Gpu, GpuDevice, Render, Saves, Tape, TextRaster]\n" + main[main.index("\n\t{\n") + 1 :])
+    if m:
+        mutant.edit_file(os.path.join(d, m[1]), m[2], m[3])
+    return mutant.roc_test([roc, "test", "--specialize=yes", os.path.join(d, "main.roc")], 120)
+
+
+def main():
+    code = mutant.check("the game modules of core", muts, test)
+    shutil.rmtree(os.path.join(".tmp", "frame-mutants"), ignore_errors=True)
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

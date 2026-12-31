@@ -30,6 +30,7 @@
 #                      (docs/RELEASING.md "package.toml"), a second of time
 #                      and scripts/check-mutants.py: the search text of every mutant is in its file,
 #                      as its harness needs it, so a stale mutant fails here (0.1 s)
+#                      and tests/mutant_test.py: a red start, a compile error and a run with no end are no kill
 #                      and scripts/no-node-check.sh: no literal of boink's sources names a Node program
 #                      and scripts/roc-hazards.py (self-test, then the .roc files): no nominal type has a
 #                      type parameter that it does not use (roc-lang/roc#14731)
@@ -927,7 +928,7 @@ Z=("$ZIG" build -Droc="$ROC")
 [ -n "$JOBS" ] && Z+=(-j"$JOBS")
 
 capped boink-build bash -c 'bash tests/ci/boink_build_test.sh && bash tests/ci/gate_fixes_test.sh && bash tests/ci/roc_cache_test.sh && bash tests/ci/oom_count_test.sh'
-capped_jobs package-toml "python3 -I scripts/package-toml.py --self-test" "python3 -I scripts/package-toml.py" "python3 -I scripts/check-mutants.py" "python3 -I scripts/roc-hazards.py --self-test" "python3 -I scripts/roc-hazards.py" "bash scripts/no-node-check.sh"
+capped_jobs package-toml "python3 -I scripts/package-toml.py --self-test" "python3 -I scripts/package-toml.py" "python3 -I scripts/check-mutants.py" "python3 -I tests/mutant_test.py --roc $ROC --zig $ZIG" "python3 -I scripts/roc-hazards.py --self-test" "python3 -I scripts/roc-hazards.py" "bash scripts/no-node-check.sh"
 capped tutorial env ROC="$ROC" scripts/tutorial-check.sh web
 capped tutorial-desktop env ROC="$ROC" scripts/tutorial-check.sh blitz
 capped tutorial-dvui env ROC="$ROC" scripts/tutorial-check.sh dvui

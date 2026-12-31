@@ -71,6 +71,7 @@ serve() {
 	done
 	return 1
 }
+has_verdict() { grep -q '^\(passed\|failed at\) ' "$1"; }
 # run URL OUTDIR SPEC...: one runner call per spec; 0 when every spec equals its golden.
 run() {
 	local u=$1 out=$2 s name ok=0
@@ -80,7 +81,7 @@ run() {
 		name=$(basename "$s" .scm)
 		SPEC_WEBGPU=1 JOY_E2E_URL=$u timeout 120 "$work/web.bin" "$s" > "$out/$name.web" 2> "$out/$name.err"
 		# A run with no verdict lines (the browser did not start) is a failure, also under BLESS.
-		grep -q '^\(passed\|failed at\) ' "$out/$name.web" || { cat "$out/$name.err" >&2; ok=1; continue; }
+		has_verdict "$out/$name.web" || { cat "$out/$name.err" >&2; ok=1; continue; }
 		scripts/spec-verdict.sh web "$s" "$out/$name.web" 2> "$out/$name.diff" || ok=1
 	done
 	return $ok
@@ -148,6 +149,9 @@ for ((i = 0; i < ${#mutants[@]}; i += 4)); do
 	serve "$m" "$m/serve.log" || { echo "spec-web-gpu: the mutant server did not start" >&2; bad=1; continue; }
 	if run "$url" "$m/out" "$spec"; then
 		echo "spec-web-gpu: mutant '$name' survived ($spec)" >&2
+		bad=1
+	elif ! has_verdict "$m/out/$(basename "$spec" .scm).web"; then
+		echo "spec-web-gpu: mutant '$name': the run of $spec has no verdict" >&2
 		bad=1
 	else
 		echo "spec-web-gpu: mutant '$name' killed by $(basename "$spec")"
@@ -219,6 +223,9 @@ for ((i = 0; i < ${#mutants[@]}; i += 5)); do
 	serve "$m" "$m/serve.log" || { echo "spec-web-gpu: the mutant server did not start" >&2; bad=1; continue; }
 	if run "$url" "$m/out" "$spec"; then
 		echo "spec-web-gpu: mutant '$name' survived ($spec)" >&2
+		bad=1
+	elif ! has_verdict "$m/out/$(basename "$spec" .scm).web"; then
+		echo "spec-web-gpu: mutant '$name': the run of $spec has no verdict" >&2
 		bad=1
 	else
 		echo "spec-web-gpu: mutant '$name' killed by $(basename "$spec")"
@@ -313,6 +320,9 @@ for ((i = 0; i < ${#mutants[@]}; i += 5)); do
 	if run "$url" "$m/out" "$spec"; then
 		echo "spec-web-gpu: mutant '$name' survived ($spec)" >&2
 		bad=1
+	elif ! has_verdict "$m/out/$(basename "$spec" .scm).web"; then
+		echo "spec-web-gpu: mutant '$name': the run of $spec has no verdict" >&2
+		bad=1
 	else
 		echo "spec-web-gpu: mutant '$name' killed by $(basename "$spec")"
 	fi
@@ -358,6 +368,9 @@ if [ -z "$part" ] || [ "$part" = 10 ]; then
 		if GPU_FAST=1 cube "$m/platforms/web/www" > "$m/log" 2>&1; then
 			echo "spec-web-gpu: mutant '$name' survived (log $m/log)" >&2
 			bad=1
+		elif ! grep -q '^FAIL' "$m/log"; then
+			echo "spec-web-gpu: mutant '$name': no check failed, but the test did not end well (log $m/log)" >&2
+			bad=1
 		else
 			echo "spec-web-gpu: mutant '$name' killed: $(grep -m1 '^FAIL' "$m/log")"
 		fi
@@ -396,6 +409,9 @@ if [ -z "$part" ] || [ "$part" = 10 ]; then
 		mutant_www "$m" "$file" "$from" "$to" || { echo "spec-web-gpu: mutant '$name': its text is not in $file" >&2; bad=1; continue; }
 		if GPU_FAST=1 binds "$m/platforms/web/www" > "$m/log" 2>&1; then
 			echo "spec-web-gpu: mutant '$name' survived (log $m/log)" >&2
+			bad=1
+		elif ! grep -q '^FAIL' "$m/log"; then
+			echo "spec-web-gpu: mutant '$name': no check failed, but the test did not end well (log $m/log)" >&2
 			bad=1
 		else
 			echo "spec-web-gpu: mutant '$name' killed: $(grep -m1 '^FAIL' "$m/log")"
@@ -436,6 +452,9 @@ if [ -z "$part" ] || [ "$part" = 10 ]; then
 		if GPU_FAST=1 controls "$m/platforms/web/www" > "$m/log" 2>&1; then
 			echo "spec-web-gpu: mutant '$name' survived (log $m/log)" >&2
 			bad=1
+		elif ! grep -q '^FAIL' "$m/log"; then
+			echo "spec-web-gpu: mutant '$name': no check failed, but the test did not end well (log $m/log)" >&2
+			bad=1
 		else
 			echo "spec-web-gpu: mutant '$name' killed: $(grep -m1 '^FAIL' "$m/log")"
 		fi
@@ -461,6 +480,9 @@ if [ -z "$part" ] || [ "$part" = 10 ]; then
 		mutant_www "$m" "$file" "$from" "$to" || { echo "spec-web-gpu: mutant '$name': its text is not in $file" >&2; bad=1; continue; }
 		if GPU_FAST=1 ports "$m/platforms/web/www" > "$m/log" 2>&1; then
 			echo "spec-web-gpu: mutant '$name' survived (log $m/log)" >&2
+			bad=1
+		elif ! grep -q '^FAIL' "$m/log"; then
+			echo "spec-web-gpu: mutant '$name': no check failed, but the test did not end well (log $m/log)" >&2
 			bad=1
 		else
 			echo "spec-web-gpu: mutant '$name' killed: $(grep -m1 '^FAIL' "$m/log")"

@@ -1,7 +1,11 @@
 # Mutants of packages/live/Live.roc: each edit must make an expect of the module fail.
 #   python3 -I tests/live/mutants.py [ROC]
 # Exits 1 when the module fails with no mutant, or when a mutant survives, does not apply or does not compile.
-import os, re, shutil, subprocess, sys
+import os, shutil, sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import mutant
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # As deep as packages/live, because its header has relative paths.
@@ -33,18 +37,6 @@ MUTANTS = [
 ]
 
 
-def test(roc, text):
-    # (passes, what happened)
-    with open(os.path.join(WORK, "Live.roc"), "w", encoding="utf-8") as f:
-        f.write(text)
-    done = subprocess.run([roc, "test", os.path.join(WORK, "Live.roc")], capture_output=True, text=True, timeout=600)
-    out = done.stdout + done.stderr
-    if re.search(r"^All \(\d+\) tests passed", out, re.M):
-        return "passes"
-    failed = re.search(r"^\s+(\d+) failed", out, re.M)
-    return "fails" if failed and failed[1] != "0" else "does not compile\n" + out[-2000:]
-
-
 def main():
     roc = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "tools/roc/roc"))
     shutil.rmtree(WORK, ignore_errors=True)
@@ -56,19 +48,15 @@ def main():
         f.write(header)
     with open(os.path.join(source, "Live.roc"), encoding="utf-8") as f:
         code, tests = f.read().split(TESTS)
-    bad = []
-    if test(roc, code + TESTS + tests) != "passes":
-        bad.append("the module fails with no mutant")
-    for what, old, new in MUTANTS:
-        if code.count(old) != 1:
-            bad.append(f"{what}: `{old}` is {code.count(old)} times in the module")
-            continue
-        got = test(roc, code.replace(old, new) + TESTS + tests)
-        if got != "fails":
-            bad.append(f"{what}: survives, the test {got}")
+
+    def test(m, _):
+        with open(os.path.join(WORK, "Live.roc"), "w", encoding="utf-8") as f:
+            f.write((mutant.edited(code, m[1], m[2], "Live.roc") if m else code) + TESTS + tests)
+        return mutant.roc_test([roc, "test", "--no-cache", os.path.join(WORK, "Live.roc")], 600)
+
+    result = mutant.check("packages/live", MUTANTS, test)
     shutil.rmtree(WORK)
-    print("\n".join(bad) if bad else f"live: {len(MUTANTS)} mutants fail")
-    sys.exit(1 if bad else 0)
+    sys.exit(result)
 
 
 if __name__ == "__main__":

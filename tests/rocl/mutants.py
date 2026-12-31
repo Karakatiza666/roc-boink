@@ -3,9 +3,12 @@
 #   python3 -I tests/rocl/mutants.py [ROC [FILE]]
 # FILE: only the mutants of this module, such as Diff.roc.
 # Exits 1 when the tests fail with no mutant, or when a mutant survives, does not apply or does not
-# compile. A mutant that runs for more than 60 s counts as killed: some of them never end.
-import os, re, shutil, subprocess, sys, tempfile
-from concurrent.futures import ThreadPoolExecutor
+# compile. A mutant that runs for more than 60 s counts as killed when the start took less than 15 s: some never end.
+import os, shutil, sys, tempfile
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import mutant
 
 BOINK = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 D, X, L, S = "Doc.roc", "Lex.roc", "Lower.roc", "Scan.roc"
@@ -94,34 +97,16 @@ MUTANTS = [
 ]
 
 
-def test(roc, root):
-    out = ""
-    for package in ("packages/rocl/main.roc", "tests/rocl/main.roc"):
-        try:
-            done = subprocess.run([roc, "test", "--no-cache", "-j1", package], cwd=root, capture_output=True, text=True, timeout=60)
-        except subprocess.TimeoutExpired:
-            return "FAILED"
-        out = done.stdout + done.stderr
-        # A failed test can quote a report, but not at the start of a line.
-        if re.search(r"^── ✗ (?!fail|crash)|[1-9]\d* compiler error", out, re.M):
-            return "DOES NOT COMPILE\n" + out[-1500:]
-        if not re.search(r"All \(\d+\) tests passed", out):
-            return "FAILED"
-    return "PASSED"
-
-
-def run(roc, mutant):
-    name, file, old, new = mutant
+def test(roc, m):
     with tempfile.TemporaryDirectory() as root:
         copy(root)
-        path = os.path.join(root, "packages/rocl", file)
-        with open(path, encoding="utf-8") as f:
-            text = f.read()
-        if text.count(old) != 1:
-            return name, f"NOT APPLIED, the text is there {text.count(old)} times"
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(text.replace(old, new))
-        return name, test(roc, root)
+        if m:
+            mutant.edit_file(os.path.join(root, "packages/rocl", m[1]), m[2], m[3])
+        for package in ("packages/rocl/main.roc", "tests/rocl/main.roc"):
+            verdict, out = mutant.roc_test([roc, "test", "--no-cache", "-j1", package], LIMIT, cwd=root)
+            if verdict != mutant.PASSED:
+                break
+        return verdict, out
 
 
 def copy(root):
@@ -129,23 +114,14 @@ def copy(root):
         shutil.copytree(os.path.join(BOINK, folder), os.path.join(root, folder), ignore=shutil.ignore_patterns("yard"))
 
 
+# Seconds. Some of the mutants never end.
+LIMIT = 60
+
+
 def main():
     roc = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(BOINK, "tools/roc/roc"))
-    with tempfile.TemporaryDirectory() as root:
-        copy(root)
-        found = test(roc, root)
-        if found != "PASSED":
-            sys.exit("rocl mutants: the tests fail with no mutant: " + found)
     only = sys.argv[2] if len(sys.argv) > 2 else ""
-    mutants = [m for m in MUTANTS if only in m[1]]
-    bad = 0
-    with ThreadPoolExecutor(3) as pool:
-        for name, found in pool.map(lambda m: run(roc, m), mutants):
-            if found != "FAILED":
-                bad += 1
-                print(f"{name}: {'SURVIVED' if found == 'PASSED' else found}", flush=True)
-    print(f"rocl mutants: {len(mutants) - bad} of {len(mutants)} killed")
-    sys.exit(1 if bad else 0)
+    sys.exit(mutant.check("packages/rocl", [m for m in MUTANTS if only in m[1]], lambda m, _: test(roc, m), jobs=3, limit=LIMIT, endless=True))
 
 
 main()

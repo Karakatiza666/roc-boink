@@ -47,6 +47,7 @@ for kind in site single; do
 	PW="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" timeout 200 node tests/e2e/gpu_web.mjs "$kind" "$out" || bad=1
 done
 
+[ $bad = 0 ] || { echo "gpu-web: a test fails with no mutant, so no mutant ran" >&2; exit 1; }
 # Mutants: name, the file of www/, its text, its replacement.
 mutants=(
 	'the kernel is not dispatched' gpu.js 'if (groups.every((g) => g > 0)) pass.dispatchWorkgroups(...groups);' 'if (false) pass.dispatchWorkgroups(...groups);'
@@ -66,6 +67,9 @@ for ((i = 0; i < ${#mutants[@]}; i += 4)); do
 		{ echo "gpu-web: mutant '$name': its text is not in $f" >&2; bad=1; continue; }
 	if GPU_FAST=1 run www "$dir" "$wasm" > "$dir/log" 2>&1; then
 		echo "gpu-web: mutant '$name' survived (log $dir/log)" >&2
+		bad=1
+	elif ! grep -q '^FAIL' "$dir/log"; then
+		echo "gpu-web: mutant '$name': no check failed, but the test did not end well (log $dir/log)" >&2
 		bad=1
 	else
 		echo "gpu-web: mutant '$name' killed: $(grep -m1 '^FAIL' "$dir/log")"

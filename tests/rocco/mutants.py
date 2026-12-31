@@ -4,7 +4,11 @@
 # python3 -I tests/rocco/mutants.py [ROC]
 # The load task has no expect, so it has no mutant: tests/rocco/kit/web.mjs runs it.
 # Exits 1 when the tests fail with no mutant, or when a mutant survives, does not apply or does not compile.
-import os, shutil, subprocess, sys
+import os, shutil, sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import mutant
 
 roc = sys.argv[1] if len(sys.argv) > 1 else "tools/roc/roc"
 F = "RoccoFrame.roc"
@@ -95,8 +99,6 @@ muts = [
     ("made: the tiles keep the heights of the spec", M, "terrain.height_or(land.height)", "land.height"),
     ("show: another ground asks no tile", H, "library, art, cells: asked, alpha: e", "library, art, cells, alpha: e"),
 ]
-work = os.path.join(".tmp", "rocco-mutants")
-killed = 0
 
 
 # One package or test folder, two levels below the work folder.
@@ -109,36 +111,24 @@ def copied(source, target, extra):
     open(main, "w").write(text)
 
 
-def unedited():
-    r = subprocess.run(["scripts/roc-ok.sh", roc, "test", os.path.join("tests", "rocco", "kit", "main.roc")], capture_output=True, text=True)
-    if r.returncode != 0:
-        sys.exit((r.stdout + r.stderr)[-4000:] + "\nrocco mutants: the tests fail with no mutant")
-
-
-unedited()
-
-for i, (name, f, old, new) in enumerate(muts):
-    d = os.path.join(work, str(i))
+def test(m, _):
+    d = os.path.join(".tmp", "rocco-mutants", str(muts.index(m)) if m else "start")
     shutil.rmtree(d, ignore_errors=True)
     copied(os.path.join("packages", "rocco"), os.path.join(d, "rocco"), [('"../core/', '"../../../../packages/core/'), ('"../devmode/', '"../../../../packages/devmode/'), ('"../../.tmp/rocconstein/', '"../../../rocconstein/')])
     copied(os.path.join("tests", "rocco", "kit"), os.path.join(d, "kit"), [('"../../../packages/rocco/', '"../rocco/'), ('"../../../packages/', '"../../../../packages/'), ('"../../../.tmp/rocconstein/', '"../../../rocconstein/')])
-    path = os.path.join(d, "rocco", f)
-    text = open(path).read()
-    if text.count(old) != 1:
-        print("NOT APPLIED:", name)
-        continue
-    open(path, "w").write(text.replace(old, new))
-    try:
-        r = subprocess.run(["scripts/roc-ok.sh", roc, "test", os.path.join(d, "kit", "main.roc")], capture_output=True, text=True, timeout=300)
-    except subprocess.TimeoutExpired:
-        print("TIMEOUT:", name)
-        continue
-    out = r.stdout + r.stderr
-    failed = r.returncode != 0 and ("✗ fail" in out or "crashed" in out)
-    killed += failed
-    print("killed  " if failed else "SURVIVED" if r.returncode == 0 else "BROKEN  ", name, flush=True)
-    if not failed and r.returncode != 0:
-        print(out[-2000:])
-shutil.rmtree(work, ignore_errors=True)
-print(f"rocco mutants: {killed} of {len(muts)} killed")
-sys.exit(0 if killed == len(muts) else 1)
+    if m:
+        mutant.edit_file(os.path.join(d, "rocco", m[1]), m[2], m[3])
+    # Only the warnings that scripts/roc-ok.sh takes may be there: with others it ends with code 2.
+    code, out = mutant.run(["scripts/roc-ok.sh", roc, "test", os.path.join(d, "kit", "main.roc")], 300)
+    verdict = mutant.of_roc_test(code, out)
+    return (mutant.NO_RESULT if verdict == mutant.PASSED and code != 0 and not m else verdict), out
+
+
+def main():
+    code = mutant.check("packages/rocco", muts, test)
+    shutil.rmtree(os.path.join(".tmp", "rocco-mutants"), ignore_errors=True)
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())
