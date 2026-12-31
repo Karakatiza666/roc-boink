@@ -246,8 +246,16 @@ extension StepRun {
             out.line("close: the app ends")
             out.flush()
         }
+        // For the log of a focus that a close takes from another window.
+        func responders(_ when: String) {
+            let words = host.windowPages.map { "\(StepRun.className($0.window.firstResponder))\($0.window.isKeyWindow ? " (key)" : "")" }
+            fputs("boink-macos: close-window \(at) \(when): first responders \(words.joined(separator: ", "))\n", __stderrp)
+        }
+        responders("before")
         page.window.performClose(nil)
+        responders("after performClose")
         host.drain()
+        responders("after the turn")
     }
 }
 

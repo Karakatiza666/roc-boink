@@ -263,6 +263,10 @@ extension Host {
                 }
                 if let tokens = n.view as? TokenInput {
                     let draft = tokens.draft
+                    #if BOINK_TEST
+                    let shown = (tokens.currentEditor() as? NSTextView)?.string
+                    fputs("boink-macos: token field removed: editor \(shown.map { "\($0.unicodeScalars.map { $0.value })" } ?? "none"), draft \"\(draft)\"\n", __stderrp)
+                    #endif
                     if !draft.isEmpty {
                         lostTexts.append(LostText(draft, from: tokens.window, host: self))
                         compositions.removeValue(forKey: ObjectIdentifier(n))
