@@ -174,10 +174,16 @@ fn copySources(a: std.mem.Allocator, io: Io, dir: []const u8, check_copy: []cons
         try compiled.copyFile(module, to, module, io, .{});
         try names.put(a, module, {});
     }
-    // The files below the root that the package imports, and its JS and CSS there.
+    // The files below the root that the package imports, and the JS and CSS of those directories: an
+    // imported `lib/ui/Card.boink` takes those of all of `lib/`.
     const record = compiled.readFileAlloc(io, importsm.record_name, a, .limited(16 << 20)) catch "";
     const recorded = try importsm.recordedFiles(a, record);
-    for (try std.mem.concat(a, []const u8, &.{ recorded, try importsm.assetsOf(a, io, dir) })) |file| {
+    var files: std.ArrayList([]const u8) = .empty;
+    try files.appendSlice(a, recorded);
+    for (try importsm.assetsOf(a, io, dir)) |asset| {
+        for (recorded) |f| if (std.mem.eql(u8, topDir(f), topDir(asset))) break try files.append(a, asset);
+    }
+    for (files.items) |file| {
         const parent = std.fs.path.dirname(file) orelse continue;
         try to.createDirPath(io, parent);
         try src.copyFile(file, to, file, io, .{});
@@ -189,6 +195,11 @@ fn copySources(a: std.mem.Allocator, io: Io, dir: []const u8, check_copy: []cons
     }
     std.mem.sort([]const u8, names.keys(), {}, lessThan);
     return names.keys();
+}
+
+/// The first directory of a path. Empty for a file at the root.
+fn topDir(file: []const u8) []const u8 {
+    return file[0 .. std.mem.indexOfScalar(u8, file, '/') orelse 0];
 }
 
 fn lessThan(_: void, x: []const u8, y: []const u8) bool {
