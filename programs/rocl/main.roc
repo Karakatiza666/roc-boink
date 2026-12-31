@@ -217,12 +217,17 @@ with_roc_fmt! : Str, Doc => Try(Str, Str)
 with_roc_fmt! = |roc, doc| {
 	source = Fmt.roc_source(doc)
 	match Cmd.new(OsStr.from_str(roc)).args(["fmt", "--stdin"]).stdin(Bytes(source.to_utf8())).run!() {
-		Ok(output) if output.status == Exited(0) =>
-			match Fmt.with_roc(doc, Str.from_utf8_lossy(output.stdout_bytes)) {
-				Ok(text) => Ok(text)
-				Err(_) => Err("its new layout would mean something else. This is a fault of rocl")
+		Ok(output) =>
+			match output.status {
+				Exited(0) if output.stdout_bytes.is_empty() => Err("roc fmt printed nothing")
+				Exited(0) =>
+					match Fmt.with_roc(doc, Str.from_utf8_lossy(output.stdout_bytes)) {
+						Ok(text) => Ok(text)
+						Err(_) => Err("its new layout would mean something else. This is a fault of rocl")
+					}
+				Exited(code) if code <= 2 => Err("roc fmt cannot read an expression. rocl check shows the error")
+				_ => Err("roc fmt crashed")
 			}
-		Ok(_) => Err("roc fmt cannot read an expression. rocl check shows the error")
 		Err(_) => Err("cannot run ${roc}. Name the compiler with --roc PATH")
 	}
 }

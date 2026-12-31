@@ -32,11 +32,11 @@ App :: [].{
 				Ok(list) => {
 					names = modules.map(|m| m.name)
 					match write!(work(dir), modules.map(|m| { file: "${m.name}.roc", text: m.roc }).append({ file: "main.roc", text: Project.package_text(names, list) })) {
-						Err(NotWritten(why)) => { problems, notes: ["${file}: only the format was checked: ${why}"] }
+						Err(NotWritten(why)) => { problems: problems.append(not_checked(file, why)), notes: [] }
 						Ok({}) =>
-							match run_roc!(o.roc, work(dir), ["--no-color", "check", "main.roc"]) {
-								Err(NoRoc(why)) => { problems, notes: ["${file}: only the format was checked: ${why}"] }
-								Ok(output) => { problems: problems.concat(Modules.told_problems(modules, file, output)), notes: [] }
+							match run_roc!(o.roc, work(dir), ["--no-color", "check", "main.roc"], |output| Modules.error_count(output.text).is_ok()) {
+								Err(NoRoc(why)) => { problems: problems.append(not_checked(file, why)), notes: [] }
+								Ok(output) => { problems: problems.concat(Modules.check_problems(modules, file, output)), notes: [] }
 							}
 					}
 				}
@@ -62,11 +62,11 @@ App :: [].{
 					match write!(work(dir), modules.map(|m| { file: "${m.name}.roc", text: m.roc }).append({ file: "eval.roc", text: program })) {
 						Err(NotWritten(why)) => Err(Stopped(why))
 						Ok({}) =>
-							match run_roc!(o.roc, work(dir), ["--no-color", "eval.roc"]) {
+							match run_roc!(o.roc, work(dir), ["--no-color", "eval.roc"], |_| True) {
 								Err(NoRoc(why)) => Err(Stopped(why))
 								Ok(output) =>
 									match Project.from_hex(output.stdout) {
-										Ok(bytes) if !bytes.is_empty() => Ok(bytes)
+										Ok(bytes) if !bytes.is_empty() and !output.is_crash => Ok(bytes)
 										_ => Err(Faulty(Modules.eval_problems(modules, file, level.name, output)))
 									}
 							}
@@ -76,6 +76,10 @@ App :: [].{
 		}
 	}
 }
+
+## A file that passes only the format is not good, so this is an error and no note.
+not_checked : Str, Str -> Report.Problem
+not_checked = |file, why| { file, line: 1, col: 1, len: 1, severity: Error, title: "NOT CHECKED", text: "Only the format was checked: ${why}" }
 
 slashed : Str -> Str
 slashed = |text| text.replace_each("\\", "/")
@@ -187,13 +191,13 @@ write! = |dir, files| {
 
 Output : { stdout : Str, text : Str, is_crash : Bool }
 
-## Runs roc. When the compiler crashes it runs once more with no cache, because a constant that crashed
-## before can crash the compiler (roc-lang/roc #15281).
-run_roc! : Str, Str, List(Str) => Try(Output, [NoRoc(Str)])
-run_roc! = |roc, dir, args|
+## Runs roc. When the compiler crashes, or `is_whole` finds no end of its output, it runs once more with no
+## cache, because a constant that crashed before can crash the compiler (roc-lang/roc #15281).
+run_roc! : Str, Str, List(Str), (Output -> Bool) => Try(Output, [NoRoc(Str)])
+run_roc! = |roc, dir, args, is_whole|
 	match run_once!(roc, dir, args) {
 		# The flags of `check` stand after its name, so the flag goes before the file.
-		Ok(output) if output.is_crash => run_once!(roc, dir, args.drop_last(1).append("--no-cache").concat(args.take_last(1)))
+		Ok(output) if output.is_crash or !is_whole(output) => run_once!(roc, dir, args.drop_last(1).append("--no-cache").concat(args.take_last(1)))
 		other => other
 	}
 
@@ -204,13 +208,14 @@ run_once! = |roc, dir, args| {
 	match Cmd.new(OsStr.from_str(program)).args(args.map(OsStr.from_str)).cwd(App.path(dir)).run!() {
 		Ok(output) => {
 			stdout = Str.from_utf8_lossy(output.stdout_bytes)
-			text = "${stdout}\n${Str.from_utf8_lossy(output.stderr_bytes)}"
-			status =
+			printed = "${stdout}\n${Str.from_utf8_lossy(output.stderr_bytes)}"
+			(status, ended) =
 				match output.status {
-					Exited(code) => Exited(code)
-					Signaled(_) => Signaled
+					Exited(code) => (Exited(code), "ended with the exit code ${code.to_str()}")
+					Signaled(signal) => (Signaled, "was killed by the signal ${signal.to_str()}")
 				}
-			Ok({ stdout, text, is_crash: Modules.is_crash(status, text) })
+			is_crash = Modules.is_crash(status, printed)
+			Ok({ stdout, text: if (is_crash) "The compiler ${ended}.\n${printed}" else printed, is_crash })
 		}
 		Err(_) => Err(NoRoc("cannot run ${roc}. Name the compiler with --roc PATH"))
 	}

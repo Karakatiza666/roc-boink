@@ -10,6 +10,7 @@
 # | fmt | all .rocl files here and in the author document: twice gives the same bytes, and the items stay |
 # | damaged files | cut and changed files give messages: no crash, and `fmt` does not write them |
 # | eval | the bytes go through `Level.of_rows` and give the rows of the constant, and a kind with no codec has a message |
+# | a bad compiler | one that dies, says nothing, or stops after a part of its output is an error with a text, never `0 errors` |
 import importlib.util, json, os, random, re, shutil, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -257,6 +258,56 @@ def check_eval(rocl, roc, yard):
     return bad
 
 
+REPORT = "── ✗ type mismatch ─── main.roc:1:1\\n\\nBad.\\n\\n"
+SUMMARY = "── 1 error and 0 warnings ─── main.roc\\n"
+GOOD = "No errors found in 8ms for main.roc\\n"
+CHECK, EVAL, FMT = ["check"], ["eval", "--kinds-as-text"], ["fmt", "--check"]
+SILENT = "The compiler printed nothing."
+
+# What the compiler does (a line of a shell script, or None for no compiler), the command of `rocl`, its
+# exit code and what it says.
+BAD_COMPILERS = [
+    ("kill -KILL $$", CHECK, 1, ["ROC CRASHED", "was killed by the signal 9"]),
+    (f"printf '{GOOD}'; kill -SEGV $$", CHECK, 1, ["ROC CRASHED", "was killed by the signal 11"]),
+    ("exit 139", CHECK, 1, ["ROC CRASHED", "ended with the exit code 139"]),
+    (f"printf '{REPORT}'; kill -SEGV $$", CHECK, 1, ["ROC CRASHED", "type mismatch"]),
+    ("exit 0", CHECK, 1, ["ROC STOPPED", SILENT]),
+    ("exit 1", CHECK, 1, ["ROC STOPPED", SILENT]),
+    ("exit 2", CHECK, 1, ["ROC STOPPED", SILENT]),
+    ("echo 'Failed to check main.roc: SystemResources'; exit 1", CHECK, 1, ["ROC STOPPED", "SystemResources"]),
+    (f"printf '{REPORT}'; exit 1", CHECK, 1, ["type mismatch", "ROC STOPPED"]),
+    (f"printf '{SUMMARY}'; exit 1", CHECK, 1, ["error: ROC\n"]),
+    (None, CHECK, 1, ["NOT CHECKED", "cannot run"]),
+    # A crash that does not come back with --no-cache is no error.
+    (f"case \"$*\" in *--no-cache*) printf '{GOOD}' ;; *) kill -SEGV $$ ;; esac", CHECK, 0, ["\n0 errors, 0 warnings"]),
+    ("kill -KILL $$", EVAL, 1, ["ROC CRASHED", "was killed by the signal 9"]),
+    ("printf 00ff; kill -KILL $$", EVAL, 1, ["ROC CRASHED"]),
+    ("printf 00ff.; kill -KILL $$", EVAL, 1, ["ROC CRASHED"]),
+    ("printf 00ff; exit 0", EVAL, 1, ["NO ROWS"]),
+    ("exit 0", EVAL, 1, ["NO ROWS", SILENT]),
+    (None, EVAL, 2, ["cannot run"]),
+    ("kill -KILL $$", FMT, 1, ["is not changed: roc fmt crashed"]),
+    ("cat >/dev/null; exit 0", FMT, 1, ["is not changed: roc fmt printed nothing"]),
+    (None, FMT, 1, ["is not changed: cannot run"]),
+]
+
+
+def check_bad_compilers(rocl):
+    bad = []
+    path = os.path.join(WORK, "bad_roc.sh")
+    for body, command, code, wanted in BAD_COMPILERS:
+        if os.path.exists(path):
+            os.remove(path)
+        if body is not None:
+            write(path, f"#!/usr/bin/env bash\n{body}\n")
+            os.chmod(path, 0o755)
+        done = subprocess.run([rocl.path, *command, "Yard.rocl", "--roc", path], cwd=APP, capture_output=True, text=True, errors="replace", timeout=60)
+        out = "\n" + done.stdout + done.stderr
+        if done.returncode != code or not all(text in out for text in wanted):
+            bad.append(f"{command[0]} with the compiler `{body}`: exit {done.returncode}, not {code} with {wanted}:{out}")
+    return bad
+
+
 def main():
     if len(sys.argv) not in (3, 4):
         sys.exit("usage: program.py ROC ENGINE [--golden]")
@@ -279,7 +330,8 @@ def main():
     bad += check_fmt(rocl, texts)
     bad += check_damaged(rocl, texts)
     bad += check_eval(rocl, roc, examples["Yard.rocl"])
-    print("\n".join(bad) if bad else f"rocl: {len(shared.FAULTS)} faults, {len(texts)} files formatted, 60 damaged files and the rows of 3 levels pass")
+    bad += check_bad_compilers(rocl)
+    print("\n".join(bad) if bad else f"rocl: {len(shared.FAULTS)} faults, {len(texts)} files formatted, 60 damaged files, the rows of 3 levels and {len(BAD_COMPILERS)} bad compilers pass")
     sys.exit(1 if bad else 0)
 
 

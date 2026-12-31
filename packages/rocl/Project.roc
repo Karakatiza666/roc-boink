@@ -105,19 +105,20 @@ Project :: [].{
 		\\main! = |_| {
 		\\	bytes = Save.write([Save.value("rows", rows)], { rows: ${rows} })
 		\\	hex = bytes.fold(List.with_capacity(2 * bytes.len()), |out, b| out.append(digit(b // 16)).append(digit(b % 16)))
-		\\	echo!(Str.from_utf8_lossy(hex))
+		\\	echo!("\${Str.from_utf8_lossy(hex)}.")
 		\\	Ok({})
 		\\}
 		\\
 	}
 
-	## The bytes of hexadecimal digits. White space does not count.
+	## The bytes of hexadecimal digits before a `.`, which the output of a program that died does not have.
+	## White space does not count.
 	from_hex : Str -> Try(List(U8), [NotHex])
 	from_hex = |text| {
-		digits = text.to_utf8().keep_if(|b| b != '\n' and b != '\r' and b != ' ')
+		digits = text.trim().drop_suffix(".").to_utf8().keep_if(|b| b != '\n' and b != '\r' and b != ' ')
 		var $out = List.with_capacity(digits.len() // 2)
 		var $high = Err(NotHex)
-		var $is_hex = digits.len() % 2 == 0
+		var $is_hex = digits.len() % 2 == 0 and text.trim().ends_with(".")
 		for b in digits {
 			value =
 				if b >= '0' and b <= '9' {
@@ -169,4 +170,4 @@ expect {
 expect Project.dependencies("Yard :: [].{\n}\n") == Err(NoHeader) and Project.dependencies("") == Err(NoHeader)
 expect Project.absolute({ name: "a", at: "b/main.roc" }, "C:\\game").at == "C:/game/b/main.roc"
 expect Project.local_imports("import a.B\nimport Props\nimport Rules as R\nimport Keys exposing [x]\n\timport No\nimportant = 1\n") == ["Props", "Rules", "Keys"]
-expect Project.from_hex("00ff\n1a") == Ok([0, 255, 26]) and Project.from_hex("0") == Err(NotHex) and Project.from_hex("0g") == Err(NotHex)
+expect Project.from_hex("00ff\n1a.\n") == Ok([0, 255, 26]) and Project.from_hex("0.") == Err(NotHex) and Project.from_hex("0g.") == Err(NotHex)
