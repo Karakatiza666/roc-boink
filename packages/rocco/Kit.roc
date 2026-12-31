@@ -373,6 +373,7 @@ Kit(w, a, ev, c) := {
 
 	## `ground` with colours from a paint function on the GPU (`Terrain.painted`): for the field
 	## `ground` of `made_land`, or `Kit.painted_ground(layer)(config)` for a streamed world.
+	## The picture calls `Show.painted_terrain` in place of `Show.terrain`, or it has no paint.
 	## `Show.repaint_ground` writes a part of the data again. In `boink dev` there is room for a map that gets
 	## three times as many points (`Live.areas`).
 	painted_ground : { data : List(U8), source : Str, level : U32, rough : F32, .. } -> (Terrain.Config -> Kit.GroundPart(Kit(w, a, ev, c)))

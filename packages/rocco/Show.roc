@@ -179,7 +179,7 @@ Show :: { stage : Stage, models : Models, speakers : Speakers, library : Library
 
 	## `terrain` for a ground of `Kit.painted_ground`.
 	painted_terrain : Show -> Show
-	painted_terrain = |show| with_tiles(Show.terrain(show), |ground, stage| ground.paint_tiles(stage))
+	painted_terrain = |show| with_tiles(Show.terrain(show), |ground, s| ground.paint_tiles(s))
 
 	## `terrain` for a ground of `Kit.textured_ground`. `of` has its materials, as in
 	## `s.textured_terrain(Soils.ground)`. Until its pack is there, the ground has the colours of its cells.
@@ -189,7 +189,7 @@ Show :: { stage : Stage, models : Models, speakers : Speakers, library : Library
 			Ok(row) if row.live and of.id != 0 => { group: Models.sheet_group(show.art.models(), row.sheet), row: row.material0 }
 			_ => { group: 0, row: 0 }
 		}
-		with_tiles(Show.terrain(show), |ground, stage| ground.soil_tiles(stage, soils))
+		with_tiles(Show.terrain(show), |ground, s| ground.soil_tiles(s, soils))
 	}
 
 	## The water on the ground, after `terrain`: the bodies of `Water` of the package `terrain`. The
