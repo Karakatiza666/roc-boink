@@ -42,6 +42,8 @@ A phase of the game has the cells of a streamed world (`RoccoFrame.here`) and th
 
 A model whose pack is not loaded is a box, and a figure of `troops` is missing. In `boink dev`, `fault` names the model and its pack when nothing in the game asks for the pack. `Kit.unasked` gives the same to a test.
 
+A picture has 256 lamps, and `frame_bytes` of the `Stage.Config` is the room for its draws and lamps. The picture leaves out what comes after that. In `boink dev`, `fault` tells it once, with the count. `Kit.dropped` gives the count of the last picture.
+
 ## Optional parts
 
 A part of `Kit` that a game can do without is a field of the spec, and the field holds the code of the part. A game that does not write the field does not have that code in its wasm.

@@ -370,8 +370,8 @@ Kit(w, a, ev, c) := {
 	## `ground` of `made_land`, or `Kit.painted_ground(layer)(config)` for a streamed world.
 	## `Show.repaint_ground` writes a part of the data again. In `boink dev` there is room for a map that gets
 	## three times as many points (`Live.areas`).
-	painted_ground : { data : List(U8), source : Str, level : U32, .. } -> (Terrain.Config -> Kit.GroundPart(Kit(w, a, ev, c)))
-	painted_ground = |{ data, source, level, .. }|
+	painted_ground : { data : List(U8), source : Str, level : U32, rough : F32, .. } -> (Terrain.Config -> Kit.GroundPart(Kit(w, a, ev, c)))
+	painted_ground = |{ data, source, level, rough, .. }|
 		|conf| {
 			room = match DevMode.only(|{}| List.repeat(0, 2 * data.len() + 65536)) {
 				On(bytes) => data.concat(bytes)
@@ -380,7 +380,7 @@ Kit(w, a, ev, c) := {
 			{
 				conf,
 				new: Terrain.new,
-				make!: |screen, config, parts, of| make_painted!(screen, config, parts, of, { data: room, source, level }),
+				make!: |screen, config, parts, of| make_painted!(screen, config, parts, of, { data: room, source, level, rough }),
 				take: take_ground,
 			}
 		}
@@ -644,7 +644,10 @@ Kit(w, a, ev, c) := {
 					_ => {}
 				}
 				match DevMode.only(|{}| io) {
-					On(host) => host.latest!(boxes_key, |task| tell_boxes!(task, []))
+					On(host) => {
+						host.latest!(boxes_key, |task| tell_boxes!(task, []))
+						host.latest!(lost_key, tell_lost!)
+					}
 					Off => {}
 				}
 				match spec.?live {
@@ -779,6 +782,11 @@ Kit(w, a, ev, c) := {
 			Ok({ id, pack: "" })
 		}
 	}
+
+	## The draws and lamps that the last picture left out, because it has too many. In `boink dev` the kit
+	## tells it once in `fault`.
+	dropped : Kit(w, a, ev, c) -> U32
+	dropped = |k| k.parts.get().stage.stats().dropped
 
 	## The output of a turn, for `Frame.loop`. When the room of `net` has something to send, the task of
 	## `online!` runs now, and not at the next refresh of the view.
@@ -1378,7 +1386,7 @@ make_ground! = |screen, config, parts, conf| {
 	Ok({})
 }
 
-make_painted! : RoccoGpu.Screen(Kit(w, a, ev, c)), Stage.Config, Stage.Parts, Terrain.Config, { data : List(U8), source : Str, level : U32 } => Try({}, Str)
+make_painted! : RoccoGpu.Screen(Kit(w, a, ev, c)), Stage.Config, Stage.Parts, Terrain.Config, { data : List(U8), source : Str, level : U32, rough : F32 } => Try({}, Str)
 make_painted! = |screen, config, parts, conf, layer| {
 	io = screen.device.host()
 	made = RoccoGpu.make!(screen, Terrain.painted(Terrain.kit(config, conf), layer)) ? GpuDevice.message
@@ -1541,6 +1549,22 @@ box_text = |id, pack, names| {
 
 expect box_text(131073, "houses", "65536 Foot.drummer\n131073 Houses.hall") == "the model `Houses.hall` has no picture, because nothing loads the pack `houses`: add its `pack` to `Kit.packs` in the spec, or call `Kit.want`"
 expect box_text(131073, "houses", "1310730 Houses.hall").starts_with("model 1 of the pack `houses` has")
+
+# In `boink dev`: the first time that a picture leaves out draws or lamps, `fault` tells it.
+tell_lost! : Io(Kit(w, a, ev, c)) => Try({}, [Canceled])
+tell_lost! = |io| {
+	count = io.when!(|k| if (k.fault == "" and Kit.dropped(k) > 0) Ok(Kit.dropped(k)) else Err(None))?
+	change!(io, |l| { ..l, fault: lost_text(count) })
+	Ok({})
+}
+
+lost_text : U32 -> Str
+lost_text = |count| "a picture left out ${count.to_str()} draws or lamps: it can have ${Stage.most_lamps.to_str()} lamps, and all draws and lamps must fit into `frame_bytes` of its `Stage.Config`"
+
+expect lost_text(3).starts_with("a picture left out 3 draws or lamps: it can have 256 lamps, ")
+
+lost_key : Str
+lost_key = "rocco.Kit.lost"
 
 boxes_key : Str
 boxes_key = "rocco.Kit.boxes"

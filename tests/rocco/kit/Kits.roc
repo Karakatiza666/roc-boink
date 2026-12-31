@@ -7,6 +7,7 @@ import debug.Setting
 import draw.Draw
 import draw.Models
 import input.Rebind
+import math.Camera
 import text.Book
 import rb.Game
 import rocco.Extra
@@ -404,6 +405,21 @@ expect {
 			Err(None) => (0, "nothing")
 		}
 	[Fake.library({}), wanted, idle, bare].map(|l| named(turned(l))) == [(0, "nothing"), (0, "nothing"), (1, "cove"), (1, "")]
+}
+
+# `dropped` counts the lamps after the first 256 of a picture.
+expect {
+	ready = Fake.ready(Cove.spec, Cove.start(500))
+	lit = |n| {
+		eye = Deep(Camera.look_at({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 1 }))
+		lamp = Point({ at: { x: 0, y: 0, z: 5 }, range: 1, colour: { x: 1, y: 1, z: 1 } })
+		parts = ready.parts.edit(|p| {
+			begun = p.stage.turn().begin(eye, { width: 640, height: 480, scale: 1 })
+			{ ..p, stage: List.repeat({}, n).fold(begun, |s, _| s.light(lamp)).finish() }
+		})
+		Kit.dropped({ ..ready, parts })
+	}
+	lit(256) == 0 and lit(258) == 2
 }
 
 # A game with no `packs` cannot load one, and says so.

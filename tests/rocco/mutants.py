@@ -38,6 +38,7 @@ muts = [
     ("kit: a report is not told", K, "if (k.told != Nothing or ", "if ("),
     ("kit: a problem is told again", K, "told: if (i.reports.is_empty()) Nothing else View", "told: View"),
     ("kit: a pause by control is not told", K, " or paused != before", ""),
+    ("kit: the lamps that a picture leaves out are not counted", K, "k.parts.get().stage.stats().dropped", "0"),
     ("kit: a lost device is no fault", K, 'DeviceLost(text) => "the GPU device was lost: ${text}"', "DeviceLost(_) => old"),
     ("kit: play keeps the clock", K, "game: Game.start(Box.unbox(k.rules), with_objects(spec, k.game.user, w1))", "game: { ..k.game, user: with_objects(spec, k.game.user, w1) }"),
     ("kit: reload keeps the old game", K, "Ok({ ..k, game, parts", "Ok({ ..k, parts"),
