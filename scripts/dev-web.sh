@@ -69,10 +69,12 @@ trap 'kill "${pids[@]}" 2>/dev/null || true' EXIT
 # The web template of `boink new` as an app of this checkout: its root template is in src/lib/
 # (tests/e2e/dev_lib.mjs).
 lib=.tmp/dev-web-lib
-rm -rf "$lib/src/lib" "$lib/src/routes"
+rm -rf "$lib/src"
 mkdir -p "$lib"
 cp -r templates/new/web/. "$lib/"
 sed -i -e 's#{{roc-boink-web}}#../../../platforms/web/main.roc#' -e 's#{{roc-boink-core}}#../../../packages/core/main.roc#' -e 's#{{roc-boink-html}}#../../../packages/html/main.roc#' "$lib/src/app.roc"
+# Level 2 finds the root of the paths of a template with an app file of another name too.
+mv "$lib/src/app.roc" "$lib/src/site.roc"
 
 dev() { # dir port [app file in dir]: boink dev in the background, with a time limit; wait for its first build
   "$boink" dev --roc="$roc" --port="$2" --max-seconds=240 "$1/${3:-app.roc}" > "$1.log" 2>&1 &
@@ -102,7 +104,7 @@ PW="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwrigh
   timeout 120 node tests/e2e/dev_site.mjs "http://127.0.0.1:$((port + 2))" "$rt/src" || bad=1
 # Files imported by path: edits below src/lib/. The session starts here, so the tests before
 # take none of its time.
-dev "$lib" "$((port + 5))" src/app.roc
+dev "$lib" "$((port + 5))" src/site.roc
 PW="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" \
   timeout 200 node tests/e2e/dev_lib.mjs "http://127.0.0.1:$((port + 5))/" "$lib/src" "$lib.log" || bad=1
 # An app that starts with no template gets level 2 with its first one: the L3 app gets the app.roc
@@ -121,7 +123,7 @@ line() { # pattern: wait for it in the terminal of the last session
   done
   return 1
 }
-cp "$lib/src/app.roc" "$late/src/app.roc.new"
+cp "$lib/src/site.roc" "$late/src/app.roc.new"
 cp templates/new/web/src/lib/components/Counter.boink "$late/src/lib/components/"
 mv "$late/src/app.roc.new" "$late/src/app.roc"
 line 'build 2 ok' && sed -i 's#<b>{count}</b>#<b class="n">{count}</b>#' "$late/src/lib/components/Counter.boink"

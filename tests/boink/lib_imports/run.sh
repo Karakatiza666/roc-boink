@@ -5,8 +5,11 @@
 #            depth 2, a directory pkg/ beside a local package, and a package with directories of its own.
 #            Its only templates are below lib/
 #   routed   pages that import from lib/
-#   js       a site and an export with two Chart.js in directories, and a component beside a .js file of its name
-#   emit     `boink emit --out` keeps the paths
+#   js       a site and an export with two Chart.js in directories, two components of one name, and a component
+#            beside a .js file of its name
+#   mobile   an Android app whose template has an element with no closing tag
+#   scripts  the scripts of a page in another language, and a Roc script in a comment, are no imports
+#   emit     `boink emit --out` keeps the paths, also with an app file of another name and with lib/main.roc
 #   cleanup  what the copy has after an edit, after a failed build and after the next one
 #   forms    roc and boink take the same forms of an import, for the same module (section 2 of the design)
 #   errors   the message of each wrong import (expected/errors.txt; UPDATE=1 writes it)
@@ -17,13 +20,19 @@ case $roc in */*) roc=$(realpath "$roc") ;; esac
 fail=0
 bad() { echo "  FAIL lib_imports $1"; fail=1; }
 rm -rf "$work"; mkdir -p "$work"; work=$(realpath "$work")
-cp -r "$here/app" "$here/site" "$here/routed" "$here/js" "$work/"
+cp -r "$here/app" "$here/site" "$here/routed" "$here/js" "$here/mobile" "$work/"
 
 boink_in() { (cd "$work/$1" && shift && timeout 300 "$boink" "$@" 2>&1); }
 # passes <app> <the text that the output has> <command and flags>
 passes() {
   local app=$1 want=$2 out; shift 2
   out=$(boink_in "$app" "$@") && grep -q "$want" <<<"$out" || { bad "$app: boink $*"; head -40 <<<"$out"; }
+}
+emits() { # emits <what> <app> <flags and files>: the files that `boink emit --out` writes, in $emitted
+  local what=$1 app=$2; shift 2
+  rm -rf "$work/emit"; mkdir "$work/emit"
+  boink_in "$app" emit --out="$work/emit" "$@" || bad "$what: exit $?"
+  emitted=$(cd "$work/emit" && find . -type f | LC_ALL=C sort | xargs)
 }
 check() { passes "$1" "^No errors found" check --roc="$roc" app.roc; }
 same() { diff -u <(printf '%s\n' "$2") <(printf '%s\n' "$3") || bad "$1"; }
@@ -49,14 +58,47 @@ for d in ui misc; do
   file=$(sed -nE "s|^ *'boink:js/lib/$d/Chart.js': \(\) => import\('(\./\|/_boink/)?([^']*)'\).*|\2|p" "$dist/_boink/boot.js")
   cmp "$dist/_boink/$file" "$work/js/lib/$d/Chart.js" || bad "js: the boot has not lib/$d/Chart.js at its mark"
 done
-for text in 'data-js="boink:js/lib/ui/Chart.js"' 'data-js="boink:js/lib/misc/Chart.js"' "the misc chart" "beside the panel" "the badge of misc"; do
+for text in 'data-js="boink:js/lib/ui/Chart.js"' 'data-js="boink:js/lib/misc/Chart.js"' "the misc chart" "beside the panel" "the badge of misc" \
+  "The long static text of the panel in ui" "The long static text of the panel in misc"; do
   grep -qF "$text" "$dist/index.html" || bad "js: the exported page has no $text"
 done
 
+# ---- mobile ----
+check mobile
+
+# ---- scripts ----
+cp -r "$work/routed" "$work/scripts"
+printf '%s\n' '<!--' '<script lang="roc">' 'import /lib/old/Gone' '</script>' '-->' >>"$work/scripts/lib/ui/Badge.boink"
+# `Fmt` is a name of a Roc import of the Badge too.
+sed -i 's|<b>\(.*\)</b>|<span><b>\1</b><script type="module">\nimport Fmt from "https://esm.sh/fmt"\n</script></span>|' "$work/scripts/lib/ui/Badge.boink"
+check scripts
+
 # ---- emit ----
-mkdir "$work/emit"
-boink_in js emit --out="$work/emit" lib/ui/Panel.boink lib/misc/Badge.boink || bad "emit: exit $?"
-same "emit: the files" "./lib/misc/Badge.roc ./lib/misc/Badge.roc.map ./lib/ui/Panel.roc ./lib/ui/Panel.roc.map" "$(cd "$work/emit" && find . -type f | LC_ALL=C sort | xargs)"
+badge_files="./lib/ui/Badge.roc ./lib/ui/Badge.roc.map"
+emits emit js lib/ui/Panel.boink lib/misc/Badge.boink
+same "emit: the files" "./lib/misc/Badge.roc ./lib/misc/Badge.roc.map ./lib/ui/Panel.roc ./lib/ui/Panel.roc.map" "$emitted"
+cp -r "$work/routed" "$work/named"; mv "$work/named/app.roc" "$work/named/web.roc"
+emits "emit: web.roc" named lib/ui/Badge.boink
+same "emit: the files of web.roc" "$badge_files" "$emitted"
+cp -r "$work/routed" "$work/libmain"; printf 'package [] {}\n' >"$work/libmain/lib/main.roc"
+emits "emit: lib/main.roc" libmain lib/ui/Badge.boink
+same "emit: the files with lib/main.roc" "$badge_files" "$emitted"
+# This template has no import that tells the root.
+printf '<script lang="roc" component>\n</script>\n\n<p></p>\n' >"$work/libmain/lib/ui/Plain.boink"
+emits "emit: --app" libmain --app=app.roc lib/ui/Plain.boink
+same "emit: the files with --app" "./lib/ui/Plain.roc ./lib/ui/Plain.roc.map" "$emitted"
+# The engine finds the owner of slot content by an id: two components of one name have two ids.
+printf '<script lang="roc" component>\n</script>\n\n<p>{@render children()}</p>\n' >"$work/libmain/lib/ui/Frame.boink"
+for d in ui misc; do
+  mkdir -p "$work/libmain/lib/$d"
+  printf '<script lang="roc" component>\nimport /lib/ui/Frame\n</script>\n\n<div><Frame><b>text</b></Frame></div>\n' >"$work/libmain/lib/$d/Wrap.boink"
+done
+emits "emit: slot content" libmain lib/ui/Wrap.boink lib/misc/Wrap.boink
+for d in ui misc; do
+  for id in "u(0)lib/$d/Wrap\"" "u(3)lib/$d/Wrap\""; do
+    grep -qF "$id" "$work/emit/lib/$d/Wrap.roc" || bad "emit: slot content: lib/$d/Wrap.roc has no $id"
+  done
+done
 
 # ---- cleanup ----
 copy() { (cd "$work/routed/.boink/app" && find lib -type f 2>/dev/null | LC_ALL=C sort | tr '\n' ' '; cat imports.list 2>/dev/null); }

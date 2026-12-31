@@ -467,11 +467,13 @@ fn routeLayouts(ctx: *Ctx, text: []const u8) !?[]const gen.Route.Layout {
 }
 
 /// Whether `app` imports `Routes` and nothing makes that module: the app has no route tree
-/// (`app_dir` has none) and no file of its own with that name. Says so, because roc reports only
-/// a `Routes.roc` that is not there.
-fn lacksRouteFile(ctx: *Ctx, app: []const u8, app_dir: []const u8) !bool {
+/// (`app_dir` has none), no file of its own with that name and no plugin that makes it. Says so,
+/// because roc reports only a `Routes.roc` that is not there.
+fn lacksRouteFile(ctx: *Ctx, app: []const u8, app_dir: []const u8, claimed: []const Claimed) !bool {
     const src = Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20)) catch return false;
     if (!routesm.importsRoutes(src)) return false;
+    for (claimed) |c| if (std.mem.eql(u8, c.module, routesm.routes_module)) return false;
+    for (ctx.plugins) |p| for (p.entry.virtual) |v| if (std.mem.eql(u8, v, routesm.routes_module)) return false;
     for ([_][]const u8{ ".roc", ".boink" }) |ext| {
         const own = try std.fmt.allocPrint(ctx.a, "{s}{s}", .{ routesm.routes_module, ext });
         Io.Dir.cwd().access(ctx.io, try std.fs.path.join(ctx.a, &.{ app_dir, own }), .{}) catch continue;
@@ -571,9 +573,15 @@ fn compileNamed(ctx: *Ctx, file: []const u8, explain: @FieldType(gen.Options, "e
         if (!try loadRoutes(ctx, at.app_dir)) return .failed;
         if (ctx.routes) |t| if (t.byRel(at.rel)) |f| return if (try compileRoute(ctx, f.*, explain)) |r| .{ .out = r } else .failed;
     };
-    const place = try importsm.placeOf(ctx.a, ctx.io, file);
+    const place = try placeFor(ctx, file);
     const r = if (importsm.dirOf(place.key).len == 0) try compileFileWith(ctx, file, explain) else try compileNested(ctx, place.root, place.key, file, null, explain);
     return if (r) |out| .{ .out = out } else .failed;
+}
+
+/// The place (imports.zig) of the template `file`: in the app of `--app=`, else in the app above it.
+fn placeFor(ctx: *Ctx, file: []const u8) !importsm.Place {
+    if (ctx.emit_app) |app| if (try importsm.placeIn(ctx.a, ctx.io, app, file)) |p| return p;
+    return importsm.placeOf(ctx.a, ctx.io, file, null);
 }
 
 fn isRoutesName(f: []const u8) bool {
@@ -722,9 +730,9 @@ fn withStatic(ctx: *Ctx, file: []const u8, text: []const u8, json: bool) !?[]con
     // `Route` and `Routes` are boink's own and have no content.
     if (std.mem.eql(u8, file, "Routes") or std.mem.eql(u8, file, "Route")) return text;
     const at = routesm.appOf(file);
-    const place = try importsm.placeOf(ctx.a, ctx.io, file);
+    const place = try placeFor(ctx, file);
     const app_dir = if (ctx.emit_app) |app| std.fs.path.dirname(app) orelse "." else if (at) |x| x.app_dir else place.root;
-    const app = ctx.emit_app orelse try std.fs.path.join(ctx.a, &.{ app_dir, "app.roc" });
+    const app = ctx.emit_app orelse try std.fs.path.join(ctx.a, &.{ app_dir, if (at == null) place.entry else app_pathm.of(ctx.a, ctx.io, app_dir) orelse app_pathm.name });
     // Only a `Build.roc` with the word needs its runner to say whether the app exports.
     if (!ctx.exports) {
         if (ctx.plugins.len > 0) return text;
@@ -840,7 +848,8 @@ fn staticApp(ctx: *Ctx, app: []const u8, file: []const u8, copy: ?[]const u8) !?
     var first: std.ArrayList(importsm.File) = .empty;
     try first.append(a, .{ .key = std.fs.path.stem(app), .kind = .roc, .path = app, .src = app_roc });
     for (files.items) |f| try first.append(a, .{ .key = f.module, .kind = .boink, .path = f.path, .src = f.src, .route = if (f.route != null) f.file else null });
-    var tree: importsm.Tree = .{ .a = a, .io = ctx.io, .root = app_dir };
+    const schema = ctx.target orelse schemam.forApp(app_roc);
+    var tree: importsm.Tree = .{ .a = a, .io = ctx.io, .root = app_dir, .schema = schema };
     for (try (try tree.follow(first.items)).nested(a)) |f| {
         if (f.kind == .roc) try modules.append(a, f.src) else try files.append(a, .{
             .file = try std.fmt.allocPrint(a, "{s}.boink", .{f.key}),
@@ -851,7 +860,7 @@ fn staticApp(ctx: *Ctx, app: []const u8, file: []const u8, copy: ?[]const u8) !?
         });
     }
     return .{
-        .schema = ctx.target orelse schemam.forApp(app_roc),
+        .schema = schema,
         .files = files.items,
         .app_roc = app_roc,
         .modules = modules.items,
@@ -930,7 +939,7 @@ fn emitOut(ctx: *Ctx, out: []const u8, files: []const [:0]const u8) !u8 {
                 base = rf.module;
             };
         } else {
-            base = (try importsm.placeOf(ctx.a, ctx.io, f)).key;
+            base = (try placeFor(ctx, f)).key;
             try Io.Dir.cwd().createDirPath(ctx.io, try std.fs.path.join(ctx.a, &.{ out, importsm.dirOf(base) }));
         }
         try writeIfChanged(ctx, try std.fmt.allocPrint(ctx.a, "{s}/{s}.roc", .{ out, base }), r.roc);
@@ -2826,7 +2835,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     const packages: PkgCheck = if (Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20))) |app_src| try checkPackages(ctx, app_dir, app_src) else |_| .{};
     if (packages.failed) return 1;
     const has_routes = (try routesm.readDisk(ctx.a, ctx.io, app_dir)) != null;
-    if (!has_routes and try lacksRouteFile(ctx, app, app_dir)) return 1;
+    if (!has_routes and try lacksRouteFile(ctx, app, app_dir, claimed)) return 1;
     if (!has_boinks and claimed.len == 0 and !virtuals and !dev_keep and !packages.found and !has_routes) {
         // No templates: plain roc, with the terminal.
         ctx.made = true;
@@ -3768,7 +3777,7 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
     if (cwd.readFileAlloc(io, entry_path, ctx.a, .limited(64 << 20))) |src| {
         try first.append(ctx.a, .{ .key = std.fs.path.stem(entry), .kind = .roc, .path = entry_path, .src = src });
     } else |_| {}
-    var tree: importsm.Tree = .{ .a = ctx.a, .io = io, .root = app_dir, .entry_file = entry, .made = made };
+    var tree: importsm.Tree = .{ .a = ctx.a, .io = io, .root = app_dir, .entry_file = entry, .made = made, .schema = ctx.target orelse &schemam.html };
     var followed = try tree.follow(first.items);
     if (followed.errors.items.len > 0) failed = true;
     var nested: std.ArrayList(Copy) = .empty;
@@ -3788,6 +3797,11 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
         try st.boink.put(ctx.a, roc_name, f.path);
     }
     if (!failed and try tree.reportCycle(&followed)) failed = true;
+    // A template that compiled and that the search for its tags did not read: the copy can lack a file.
+    if (!failed and followed.unread.items.len > 0) {
+        try ctx.err.appendSlice(ctx.a, followed.unread.items);
+        failed = true;
+    }
     try ctx.err.appendSlice(ctx.a, followed.errors.items);
     for (nested.items) |c| {
         const path = try std.fs.path.join(ctx.a, &.{ dir, c.name });
@@ -4180,7 +4194,7 @@ fn translate(ctx: *Ctx, st0: *const Stage, text: []const u8) ![]u8 {
         const abs = try std.fs.path.resolveAlloc(ctx.a, &.{ st0.cwd, h.file });
         var end = k + 1;
         while (end < ls.len and header(ls[end]) == null) end += 1;
-        const own = if (stageOf(st0, abs)) |s| abs[s.abs.len + 1 ..] else std.fs.path.basename(abs);
+        const own = if (stageOf(st0, abs)) |s| (try nameIn(ctx.a, s, abs)).? else std.fs.path.basename(abs);
         if (try privateHint(ctx, st0, own, ls[k + 1 .. end])) |x| {
             pending_hint = x.text;
             if (x.title) |t| {
@@ -4192,7 +4206,7 @@ fn translate(ctx: *Ctx, st0: *const Stage, text: []const u8) ![]u8 {
             try o.appendSlice(ctx.a, line);
             continue;
         };
-        const base = abs[st.abs.len + 1 ..];
+        const base = (try nameIn(ctx.a, st, abs)).?;
         const orig_abs = try std.fs.path.join(ctx.a, &.{ st.app_abs, base });
         const boink = st.boink.get(base) orelse {
             // A copied module, or the summary line: the user's file.
@@ -4584,8 +4598,13 @@ fn recount(a: std.mem.Allocator, line: []const u8, less_e: u32, less_w: u32) !?[
 fn stageOf(st: *const Stage, abs: []const u8) ?*const Stage {
     // A package's copy is inside the copy that names it: the deepest copy first.
     for (st.pkgs) |*p| if (stageOf(p, abs)) |o| return o;
-    if (std.mem.startsWith(u8, abs, st.abs) and abs.len > st.abs.len and abs[st.abs.len] == '/') return st;
-    return null;
+    const inside = std.mem.startsWith(u8, abs, st.abs) and abs.len > st.abs.len and std.fs.path.isSep(abs[st.abs.len]);
+    return if (inside) st else null;
+}
+
+/// The name of the module file `abs` in the copy `st`, as `Stage.boink` has it.
+fn nameIn(a: std.mem.Allocator, st: *const Stage, abs: []const u8) !?[]const u8 {
+    return importsm.below(a, importsm.is_windows, st.abs, abs);
 }
 
 /// `unstage` for the app's copy and each package copy.
@@ -4607,6 +4626,26 @@ fn unstage(ctx: *Ctx, st: *const Stage, line: []const u8) ![]const u8 {
         if (std.mem.indexOf(u8, l, from) != null) l = try std.mem.replaceOwned(u8, ctx.a, l, from, to);
     }
     return l;
+}
+
+test "lacksRouteFile: a file of a plugin or its virtual module can be `Routes`" {
+    const io = std.testing.io;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "app.roc", .data = "app [main] {}\n\nimport Routes\n" });
+    const dir = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const app = try std.fs.path.join(a, &.{ dir, "app.roc" });
+    var ctx: Ctx = .{ .a = a, .io = io, .env = undefined };
+    var plugin: pluginm.Transformer = .{ .entry = .{ .name = "md" }, .ctx = undefined, .transform = undefined };
+    const file: Claimed = .{ .path = "Routes.md", .rel = "Routes.md", .module = "Routes", .plugin = &plugin };
+    try std.testing.expect(try lacksRouteFile(&ctx, app, dir, &.{}));
+    try std.testing.expect(!try lacksRouteFile(&ctx, app, dir, &.{file}));
+    plugin.entry.virtual = &.{"Routes"};
+    ctx.plugins = &.{plugin};
+    try std.testing.expect(!try lacksRouteFile(&ctx, app, dir, &.{}));
 }
 
 test "stageLock: another boink can stage the app after stageUnlock" {

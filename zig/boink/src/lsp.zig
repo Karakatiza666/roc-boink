@@ -895,7 +895,7 @@ const Server = struct {
         }
         if (c.status.len > 0 and diags.len == 0) {
             // No report to show (roc missing, time limit): say so on the app file.
-            const app = findApp(a, s.io, c.app_dir) orelse app_pathm.name;
+            const app = app_pathm.of(a, s.io, c.app_dir) orelse app_pathm.name;
             const abs = std.fs.path.resolve(a, &.{ c.app_dir, app }) catch c.app_dir;
             var l: std.ArrayList(FileDiag) = .empty;
             l.append(a, .{ .file = app, .line = 1, .col = 1, .len = 0, .severity = 1, .title = "BOINK CHECK", .body = c.status }) catch {};
@@ -946,7 +946,7 @@ const Server = struct {
 /// The directory of the app of a template: above its route tree, else the root of its imports.
 fn appDirOf(a: Allocator, io: Io, path: []const u8) []const u8 {
     if (routesm.appOf(path)) |r| return r.app_dir;
-    const place = importsm.placeOf(a, io, path) catch return std.fs.path.dirname(path) orelse ".";
+    const place = importsm.placeOf(a, io, path, null) catch return std.fs.path.dirname(path) orelse ".";
     return place.root;
 }
 
@@ -989,7 +989,7 @@ fn claimedApp(gpa: Allocator, io: Io, path: []const u8) ?[]u8 {
     if (below.len > 0 and foldersm.problem(below) != null) return null;
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
-    const app = findApp(arena.allocator(), io, dir) orelse return null;
+    const app = app_pathm.of(arena.allocator(), io, dir) orelse return null;
     return std.fs.path.join(gpa, &.{ dir, app }) catch null;
 }
 
@@ -1106,7 +1106,7 @@ fn checkTask(io: Io, gpa: Allocator, cfg: Config, app_dir: []const u8, inbox: *I
     const a = arena_state.allocator();
     var status: []const u8 = "";
     var report: []const u8 = "";
-    if (findApp(a, io, app_dir)) |app| {
+    if (app_pathm.of(a, io, app_dir)) |app| {
         var argv: std.ArrayList([]const u8) = .empty;
         argv.appendSlice(a, &.{ cfg.boink, "check" }) catch {};
         if (cfg.roc) |r| argv.append(a, std.fmt.allocPrint(a, "--roc={s}", .{r}) catch "") catch {};
@@ -1123,26 +1123,6 @@ fn checkTask(io: Io, gpa: Allocator, cfg: Config, app_dir: []const u8, inbox: *I
         .report = gpa.dupe(u8, report) catch return,
         .status = gpa.dupe(u8, status) catch return,
     } });
-}
-
-/// The app file of a directory: `app.roc`, `main.roc`, else a `.roc` file
-/// whose header is `app`.
-fn findApp(a: Allocator, io: Io, dir_path: []const u8) ?[]const u8 {
-    var dir = Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true }) catch return null;
-    defer dir.close(io);
-    for ([_][]const u8{ app_pathm.name, "main.roc" }) |n| {
-        dir.access(io, n, .{}) catch continue;
-        return n;
-    }
-    var it = dir.iterate();
-    while (it.next(io) catch null) |e| {
-        if (!std.mem.endsWith(u8, e.name, ".roc")) continue;
-        const text = dir.readFileAlloc(io, e.name, a, .limited(1 << 20)) catch continue;
-        var t = std.mem.trimStart(u8, text, " \t\r\n");
-        while (std.mem.startsWith(u8, t, "#")) t = std.mem.trimStart(u8, t[(std.mem.indexOfScalar(u8, t, '\n') orelse t.len)..], " \t\r\n");
-        if (std.mem.startsWith(u8, t, "app ") or std.mem.startsWith(u8, t, "app[")) return a.dupe(u8, e.name) catch null;
-    }
-    return null;
 }
 
 // ---- roc's report (through `boink check`) as diagnostics ----

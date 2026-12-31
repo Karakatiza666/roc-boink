@@ -1075,6 +1075,46 @@ def check_imports(srv):
     srv.notes.clear()
 
 
+def check_imports_root(srv):
+    """The root of the paths of a file in lib/, the modules of plugins, and the elements of the app."""
+    case = os.path.join(WORK, "imports-root")
+    shutil.rmtree(case, ignore_errors=True)
+
+    def app(name, of):
+        path = os.path.join(case, name)
+        shutil.copytree(os.path.join(ROOT, "tests/boink/lib_imports", of), path, ignore=shutil.ignore_patterns(".boink"))
+        return path
+
+    def codes(name, path, want, text=None):
+        srv.notes.clear()
+        srv.open(path, text)
+        ds = srv.diagnostics(uri(path), 10)
+        srv.close(path)
+        if ds is not None and [d["code"] for d in ds] == want:
+            ok(f"imports: {name}")
+        else:
+            fail(f"imports: {name}", f"want {want}, got {ds}")
+
+    badge = "lib/ui/Badge.boink"
+    named = app("named", "routed")
+    os.rename(os.path.join(named, "app.roc"), os.path.join(named, "web.roc"))
+    codes("a file in lib/ of an app file with another name", os.path.join(named, badge), [])
+    both = app("both", "routed")
+    with open(os.path.join(both, "lib/main.roc"), "w", encoding="utf-8") as f:
+        f.write("package [] {}\n")
+    codes("a file in lib/ with lib/main.roc", os.path.join(both, badge), [])
+    plugin = app("plugin", "routed")
+    path = os.path.join(plugin, badge)
+    text = open(path, encoding="utf-8").read().replace("import ", "import /Intro\nimport ", 1)
+    codes("a module at the root with no file", path, ["IMPORT NOT FOUND"], text)
+    with open(os.path.join(plugin, "Build.roc"), "w", encoding="utf-8") as f:
+        f.write("app [build] {}\n")
+    codes("a module at the root that a plugin of Build.roc can make", path, [], text)
+    home = os.path.join(app("mobile", "mobile"), "lib/ui/Home.boink")
+    codes("an element with no closing tag in an Android app", home, [])
+    codes("a missing component after such an element", home, ["IMPORT NOT FOUND"], open(home, encoding="utf-8").read().replace("<Icon", "<Gone"))
+
+
 def check_imports_save(srv_cmd, roc):
     """A save in lib/ or in a route directory checks the app at the root, and roc's report is at
     the saved file."""
@@ -1323,6 +1363,7 @@ def main():
         check_crossfile(srv)
     if want("imports"):
         check_imports(srv)
+        check_imports_root(srv)
     quick = None
     if want("broken"):
         quick = Server(cmd, {**({"roc": roc} if roc else {}), "debounceMs": 0})

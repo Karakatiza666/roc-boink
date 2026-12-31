@@ -13,16 +13,19 @@
 //!     file that the given files import, and the problems of all of them.
 //!   - `record` writes what a build read, and removes the modules that no file imports.
 //!   - `watchLines` gives what `boink dev` watches for those files.
-//!   - `placeOf` gives the root and the key of a file.
+//!   - `placeOf` and `placeIn` give the root and the key of a file.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const sortm = @import("sort.zig");
 const app_pathm = @import("app_path.zig");
 const diagm = @import("diag.zig");
+const lex = @import("lex.zig");
 const nearm = @import("near.zig");
 const parsem = @import("parse.zig");
+const schemam = @import("schema.zig");
 const scopem = @import("scope.zig");
 const eql = std.mem.eql;
 
@@ -63,9 +66,14 @@ pub const Import = struct {
 pub fn parse(line: []const u8, at: u32) ?Import {
     const word = "import";
     if (!std.mem.startsWith(u8, line, word) or line.len == word.len or (line[word.len] != ' ' and line[word.len] != '\t')) return null;
-    var words = std.mem.tokenizeAny(u8, line[word.len..], " \t\r");
+    const rest = std.mem.trimStart(u8, line[word.len..], " \t\r");
+    // The name of a file can have a space.
+    if (std.mem.startsWith(u8, rest, "\"")) {
+        const end = std.mem.indexOfScalarPos(u8, rest, 1, '"') orelse return null;
+        return .{ .at = at, .form = .file, .path = rest[0 .. end + 1], .name = "" };
+    }
+    var words = std.mem.tokenizeAny(u8, rest, " \t\r");
     const path = words.next() orelse return null;
-    if (path[0] == '"') return .{ .at = at, .form = .file, .path = path, .name = "" };
     const last = lastPart(path);
     const as = if (words.next()) |w| (if (eql(u8, w, "as")) words.next() else null) else null;
     return .{ .at = at, .form = formOf(path), .path = path, .name = as orelse last };
@@ -96,15 +104,32 @@ pub fn scan(a: Allocator, src: []const u8) E![]const Import {
     return out.items;
 }
 
-/// The imports of the scripts of a template, in source order.
+/// The imports of the Roc scripts of a template, in source order. This reads a text that does not
+/// parse too. It skips what the parser takes as another thing than a Roc script: a comment, a script
+/// of another language and an expression.
 pub fn scanTemplate(a: Allocator, src: []const u8) E![]const Import {
     var out: std.ArrayList(Import) = .empty;
     var at: usize = 0;
-    while (std.mem.indexOfPos(u8, src, at, "<script")) |open| {
-        const start = std.mem.indexOfScalarPos(u8, src, open, '>') orelse break;
-        const end = std.mem.indexOfPos(u8, src, start, "</script>") orelse src.len;
-        try scanRange(a, src, start + 1, end, &out);
-        at = end;
+    while (std.mem.indexOfPos(u8, src, at, "<script") != null) {
+        at = std.mem.indexOfAnyPos(u8, src, at, "<{").?;
+        const rest = src[at..];
+        if (std.mem.startsWith(u8, rest, "<!--")) {
+            at = std.mem.indexOfPos(u8, src, at, "-->") orelse break;
+        } else if (std.mem.startsWith(u8, rest, "<script")) {
+            const start = std.mem.indexOfScalarPos(u8, src, at, '>') orelse break;
+            const end = std.mem.indexOfPos(u8, src, start, "</script>") orelse src.len;
+            if (std.mem.indexOf(u8, src[at..start], "lang=\"roc\"") != null) try scanRange(a, src, start + 1, end, &out);
+            at = end;
+        } else if (rest[0] == '{') {
+            // After the sigil of a block, because `#` starts a comment of Roc.
+            const from = at + 1 + @intFromBool(rest.len > 1 and std.mem.indexOfScalar(u8, "#:/@", rest[1]) != null);
+            var unread: u32 = 0;
+            const end = if (lex.lexUntilCloser(a, src, from, src.len, &unread)) |r| r.end else |e| switch (e) {
+                error.OutOfMemory => return error.OutOfMemory,
+                else => src.len,
+            };
+            at = if (end < src.len) end else from;
+        } else at += 1;
     }
     return out.items;
 }
@@ -291,7 +316,8 @@ pub const File = struct {
 /// A module that a file names at the offset `at`, by an import or by a tag.
 const Use = struct { key: []const u8, at: u32, found: Found };
 
-pub const Checked = struct { uses: []const Use, problems: []const Problem };
+/// `unread`: the message of the parser for a template that it does not take. Its tags are not in `uses`.
+pub const Checked = struct { uses: []const Use, problems: []const Problem, unread: []const u8 = "" };
 
 /// The files below the directory `root`. Each directory is read once.
 pub const Tree = struct {
@@ -304,6 +330,11 @@ pub const Tree = struct {
     open: []const nearm.Open = &.{},
     /// The keys of the modules that boink makes and that have no file of that name.
     made: std.StringHashMapUnmanaged(void) = .empty,
+    /// The language server: plugins of `Build.roc` can make modules at the root, and it does not know
+    /// their names. A module there that has no file counts as made.
+    plugins: bool = false,
+    /// The elements that the templates of the app have.
+    schema: *const schemam.Schema = &schemam.html,
     listings: std.StringHashMapUnmanaged([]const []const u8) = .empty,
 
     /// The sorted entries of `dir`, a path from the root. The name of a directory ends in `/`. A
@@ -369,7 +400,14 @@ pub const Tree = struct {
             if (eql(u8, real, key) and eql(u8, got, want)) return .{ .file = k };
             if (other == null) other = try inDir(t.a, dir, got);
         }
-        return if (other) |o| .{ .spelled = o } else .missing;
+        if (other) |o| return .{ .spelled = o };
+        return if (t.plugins and dir.len == 0) .made else .missing;
+    }
+
+    /// Whether the root has the first name of `path`, a path from the root. The rest of it can have an error.
+    fn hasFirst(t: *Tree, path: []const u8) E!bool {
+        if (std.mem.indexOfScalar(u8, path, '/')) |slash| return try t.entry("", path[0..slash], "/") != null;
+        return try t.lookUp(path) != .missing;
     }
 
     /// The key and the file of a module `name` in any directory of the root, for a hint.
@@ -416,7 +454,7 @@ pub const Tree = struct {
         const ims = if (f.kind == .boink) try scanTemplate(t.a, f.src) else try scan(t.a, f.src);
         for (ims) |im| try c.import(im);
         if (f.kind == .boink) try c.tags(try bindingsOf(t.a, f.key, ims)) else try c.exposed();
-        return .{ .uses = c.uses.items, .problems = c.problems.items };
+        return .{ .uses = c.uses.items, .problems = c.problems.items, .unread = c.unread };
     }
 
     /// The files `first` and each file that they import, directly or through another file.
@@ -433,6 +471,7 @@ pub const Tree = struct {
             const c = try t.check(f);
             try out.uses.append(t.a, c.uses);
             try t.print(f, c.problems, &out);
+            try out.unread.appendSlice(t.a, c.unread);
             for (c.uses) |u| switch (u.found) {
                 .file => |kind| if (kind == .boink or kind == .roc) try t.add(&out, u.key, kind),
                 .made => {},
@@ -531,6 +570,8 @@ pub const Followed = struct {
     missing: std.ArrayList([]const u8) = .empty,
     /// The messages, as boink prints them.
     errors: std.ArrayList(u8) = .empty,
+    /// The messages of `Checked.unread`. The compile of these templates gives them too.
+    unread: std.ArrayList(u8) = .empty,
     /// The uses of each of `files`, and the place of each key in it.
     uses: std.ArrayList([]const Use) = .empty,
     index: std.StringHashMapUnmanaged(u32) = .empty,
@@ -562,7 +603,8 @@ pub fn assetsOf(a: Allocator, io: Io, root: []const u8) E![]const []const u8 {
 ///
 ///     file lib/ui/Card.boink     a file that the copy has
 ///     missing lib/ui/Icon        a module that an import names and that is no file
-///     old lib/ui/Row             a module of an earlier build that is in the copy after a failed build
+///     old lib/ui/Row             a module of an earlier build that is in the copy after a failed build,
+///                                or whose name differs from that of a module of this one only in case
 ///
 /// The next build that passes removes each listed module that no file imports. `boink dev` can watch
 /// the files and the missing modules.
@@ -605,7 +647,11 @@ pub fn record(t: *Tree, copy: []const u8, x: Followed, done: bool) !bool {
     for (x.missing.items) |key| try text.appendSlice(a, try std.mem.concat(a, u8, &.{ "missing ", key, "\n" }));
     for ((try Record.read(a, last)).written.items) |key| {
         if (x.index.contains(key)) continue;
-        if (done) removeModule(t, copy, key) else try text.appendSlice(a, try std.mem.concat(a, u8, &.{ "old ", key, "\n" }));
+        // On a disk that ignores case, the file of the old name is the one of the new name.
+        const same = for (x.files.items) |f| {
+            if (std.ascii.eqlIgnoreCase(f.key, key)) break true;
+        } else false;
+        if (done and !same) removeModule(t, copy, key) else try text.appendSlice(a, try std.mem.concat(a, u8, &.{ "old ", key, "\n" }));
     }
     if (!eql(u8, text.items, last)) try cwd.writeFile(t.io, .{ .sub_path = path, .data = text.items });
     return text.items.len > 0;
@@ -670,6 +716,7 @@ const Checker = struct {
     dir: []const u8,
     uses: std.ArrayList(Use) = .empty,
     problems: std.ArrayList(Problem) = .empty,
+    unread: []const u8 = "",
     /// The names that the imports before gave.
     names: std.ArrayList(struct { name: []const u8, key: []const u8, is_path: bool }) = .empty,
 
@@ -736,12 +783,14 @@ const Checker = struct {
     /// Add each component tag that no import names. It means the file beside this one.
     fn tags(c: *Checker, binds: []const Binding) E!void {
         const a = c.t.a;
-        var d: diagm.Diag = .{ .gpa = a, .file = "", .src = c.f.src };
-        var ps: parsem.Parser = .{ .src = c.f.src, .gpa = a, .diag = &d };
-        // The compile of the template gives its messages.
+        var d: diagm.Diag = .{ .gpa = a, .file = c.f.path, .src = c.f.src, .up = c.f.up };
+        var ps: parsem.Parser = .{ .src = c.f.src, .gpa = a, .diag = &d, .schema = c.t.schema };
         const file = ps.parseFile() catch |e| switch (e) {
             error.OutOfMemory => return error.OutOfMemory,
-            error.Reported => return,
+            error.Reported => {
+                c.unread = d.out.items;
+                return;
+            },
         };
         var seen: std.StringHashMapUnmanaged(void) = .empty;
         for (try scopem.componentsUsed(a, c.f.src, file.nodes)) |u| {
@@ -793,32 +842,77 @@ const Checker = struct {
 
 // ---- the root of a file ----
 
-/// The root of a file, as the user names it, and the key of the file in it.
-pub const Place = struct { root: []const u8, key: []const u8 };
+/// The root of a file, as the user names it, and the key of the file in it. `entry`: the file of the
+/// root that roc compiles.
+pub const Place = struct { root: []const u8, key: []const u8, entry: []const u8 = app_pathm.name };
 
-/// The place of the file `path`. Its root is the nearest directory with an `app.roc` or a `main.roc`,
-/// up to a directory with `.git`. Without one, or when no import can name the path from there, the
-/// root is the directory of the file.
-pub fn placeOf(a: Allocator, io: Io, path: []const u8) !Place {
+/// The place of the file `path` with the text `text` (null: the one on the disk). Its root is a
+/// directory above it with an app file or a `main.roc`, up to a directory with `.git`: the nearest that
+/// has the first name of each `/` import of the text, else the nearest of those that have the most.
+/// `lib/main.roc` of an app can be a package too, so the nearest one alone is not always right.
+/// Without a root, or when no import can name the path from there, the root is the directory of the file.
+pub fn placeOf(a: Allocator, io: Io, path: []const u8, text: ?[]const u8) !Place {
     const stem = std.fs.path.stem(path);
-    const own: Place = .{ .root = std.fs.path.dirname(path) orelse ".", .key = stem };
+    const own = std.fs.path.dirname(path) orelse ".";
     const cwd = Io.Dir.cwd();
     const here = try std.process.currentPathAlloc(io, a);
-    var dir: []const u8 = try std.fs.path.resolveAlloc(a, &.{ here, own.root });
+    const src = text orelse cwd.readFileAlloc(io, path, a, .limited(16 << 20)) catch "";
+    const ims = if (std.mem.endsWith(u8, path, ".roc")) try scan(a, src) else try scanTemplate(a, src);
+    var dir: []const u8 = try std.fs.path.resolveAlloc(a, &.{ here, own });
     var key: []const u8 = stem;
+    var best: ?Place = null;
+    var most: usize = 0;
     while (true) {
-        for ([_][]const u8{ app_pathm.name, "main.roc", ".git" }, 0..) |name, k| {
-            cwd.access(io, try std.fs.path.join(a, &.{ dir, name }), .{}) catch continue;
-            if (k == 2 or key.len == stem.len) return own;
-            if (std.fs.path.isAbsolute(path)) return .{ .root = dir, .key = key };
-            const rel = try std.fs.path.relativeAlloc(a, here, null, here, dir);
-            return .{ .root = if (rel.len == 0) "." else rel, .key = key };
+        if (app_pathm.of(a, io, dir)) |entry| {
+            var t: Tree = .{ .a = a, .io = io, .root = dir };
+            var lacks = false;
+            var n: usize = 0;
+            for (ims) |im| if (im.form == .rooted) {
+                if (try t.hasFirst(im.path[1..])) n += 1 else lacks = true;
+            };
+            if (best == null or n > most) best = .{ .root = dir, .key = key, .entry = entry };
+            most = @max(most, n);
+            if (!lacks) break;
         }
+        if (cwd.access(io, try std.fs.path.join(a, &.{ dir, ".git" }), .{})) |_| break else |_| {}
         const name = std.fs.path.basename(dir);
-        if (!isName(name)) return own;
+        if (!isName(name)) break;
         key = try inDir(a, name, key);
-        dir = std.fs.path.dirname(dir) orelse return own;
+        dir = std.fs.path.dirname(dir) orelse break;
     }
+    var p = best orelse return .{ .root = own, .key = stem };
+    if (p.key.len == stem.len) {
+        p.root = own;
+    } else if (!std.fs.path.isAbsolute(path)) {
+        const rel = try std.fs.path.relativeAlloc(a, here, null, here, p.root);
+        p.root = if (rel.len == 0) "." else rel;
+    }
+    return p;
+}
+
+/// The place of the file `path` in the app `app`. Null when no import of the app can name it.
+pub fn placeIn(a: Allocator, io: Io, app: []const u8, path: []const u8) !?Place {
+    const here = try std.process.currentPathAlloc(io, a);
+    const root = std.fs.path.dirname(app) orelse ".";
+    const file = try below(a, is_windows, try std.fs.path.resolveAlloc(a, &.{ here, root }), try std.fs.path.resolveAlloc(a, &.{ here, path })) orelse return null;
+    const key = file[0 .. file.len - std.fs.path.extension(file).len];
+    var it = std.mem.splitScalar(u8, dirOf(key), '/');
+    while (it.next()) |name| if (name.len > 0 and !isName(name)) return null;
+    return .{ .root = root, .key = key, .entry = std.fs.path.basename(app) };
+}
+
+pub const is_windows = builtin.os.tag == .windows;
+
+/// The path of `path` from the directory `dir`, with `/` as a key has. Null when it is not below `dir`.
+/// Both are full paths of the system (`windows`: with `\`).
+pub fn below(a: Allocator, windows: bool, dir: []const u8, path: []const u8) E!?[]const u8 {
+    const seps: []const u8 = if (windows) "/\\" else "/";
+    const top = std.mem.trimEnd(u8, dir, seps);
+    const n = top.len;
+    if (!std.mem.startsWith(u8, path, top) or path.len < n + 2 or std.mem.indexOfScalar(u8, seps, path[n]) == null) return null;
+    const rel = try a.dupe(u8, path[n + 1 ..]);
+    if (windows) std.mem.replaceScalar(u8, rel, '\\', '/');
+    return rel;
 }
 
 /// The files below the directory of the module file `entry` (`app.roc`, a package's `main.roc`) that it
@@ -902,6 +996,27 @@ test "scanTemplate: the imports of the scripts, not of the markup" {
     }
 }
 
+test "scanTemplate: no imports of a comment, of a script of another language or of an expression" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const rows = [_][]const u8{
+        "<!--\n<script lang=\"roc\">\nimport /lib/Gone\n</script>\n-->\n",
+        "<div><script type=\"module\">\nimport Chart from \"https://x.y/chart.js\"\n</script></div>\n",
+        "<p>{\n\\\\<script lang=\"roc\">\n\nimport\n}</p>\n",
+        "{#if s == \"<!--\"}<p>-</p>{/if}\n",
+        // Not closed yet: the text while the author types.
+        "<p>{</p>\n",
+    };
+    const real = "<script lang=\"roc\">\nimport /lib/Card\n</script>\n";
+    for (rows) |r| for ([_][2][]const u8{ .{ r, real }, .{ real, r } }) |x| {
+        errdefer std.debug.print("in the text {s}{s}\n", .{ x[0], x[1] });
+        const src = try std.mem.concat(arena.allocator(), u8, &x);
+        const ims = try scanTemplate(arena.allocator(), src);
+        try testing.expectEqual(1, ims.len);
+        try testing.expectEqualStrings("/lib/Card", ims[0].path);
+    };
+}
+
 test "resolve: an import wins over the file beside, and a module of a package has no key" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
@@ -949,32 +1064,117 @@ test "lookUp: .boink before .roc before .js, and other letter cases are no match
     try testing.expectEqualStrings("lib/low.roc", (try t.lookUp("lib/Low")).spelled);
 }
 
-test "placeOf: the root is the nearest directory with app.roc or main.roc, not past .git" {
+test "lookUp: a module at the root that a plugin can make" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    const a = arena.allocator();
+    var t: Tree = .{ .a = a, .io = testing.io, .root = try testFiles(a, &tmp, &.{.{ "low.roc", "" }}), .plugins = true };
+    try testing.expectEqual(Found.made, try t.lookUp("Intro"));
+    try testing.expectEqual(Found.missing, try t.lookUp("lib/Intro"));
+    try testing.expectEqualStrings("low.roc", (try t.lookUp("Low")).spelled);
+}
+
+test "check: the elements of the schema decide which tags the file has" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var t: Tree = .{ .a = a, .io = testing.io, .root = ".zig-cache/tmp/none", .schema = &schemam.android };
+    // `text-field` has no closing tag, as on a phone.
+    const f: File = .{ .key = "lib/ui/Home", .kind = .boink, .path = "Home.boink", .src = "<column>\n<text-field bind:value={n}>\n<Icon />\n</column>\n" };
+    const good = try t.check(f);
+    try testing.expectEqual(1, good.uses.len);
+    try testing.expectEqualStrings("lib/ui/Icon", good.uses[0].key);
+    try testing.expectEqualStrings("", good.unread);
+    t.schema = &schemam.html;
+    const bad = try t.check(f);
+    try testing.expectEqual(0, bad.uses.len);
+    try testing.expect(std.mem.indexOf(u8, bad.unread, "Home.boink:4:1") != null);
+}
+
+test "record: a module whose name changed only in case stays, for a disk that ignores case" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    const a = arena.allocator();
+    const root = try testFiles(a, &tmp, &.{
+        .{ "lib/Card.roc", "" },                                            .{ "copy/lib/CArd.roc", "" }, .{ "copy/lib/Gone.roc", "" },
+        .{ "copy/imports.list", "file lib/CArd.roc\nfile lib/Gone.roc\n" },
+    });
+    const copy = try std.fs.path.join(a, &.{ root, "copy" });
+    var t: Tree = .{ .a = a, .io = testing.io, .root = root };
+    const with = try t.follow(&.{.{ .key = "app", .kind = .roc, .path = "app.roc", .src = "import /lib/Card\n" }});
+    try testing.expect(try record(&t, copy, with, true));
+    try tmp.dir.access(testing.io, "copy/lib/CArd.roc", .{});
+    try testing.expectError(error.FileNotFound, tmp.dir.access(testing.io, "copy/lib/Gone.roc", .{}));
+    // Nothing imports the module any more: the file goes, under each name.
+    try testing.expect(!try record(&t, copy, try t.follow(&.{.{ .key = "app", .kind = .roc, .path = "app.roc", .src = "" }}), true));
+    try testing.expectError(error.FileNotFound, tmp.dir.access(testing.io, "copy/lib", .{}));
+}
+
+test "below: with `/`, on each system" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const rows = [_]struct { windows: bool, dir: []const u8, path: []const u8, want: ?[]const u8 }{
+        .{ .windows = true, .dir = "C:\\x\\.boink\\app", .path = "C:\\x\\.boink\\app\\lib\\ui\\Card.roc", .want = "lib/ui/Card.roc" },
+        .{ .windows = true, .dir = "C:\\", .path = "C:\\app.roc", .want = "app.roc" },
+        .{ .windows = true, .dir = "C:\\x", .path = "C:\\xy\\app.roc", .want = null },
+        .{ .windows = false, .dir = "/x", .path = "/x/lib/a\\b", .want = "lib/a\\b" },
+        .{ .windows = false, .dir = "/", .path = "/app.roc", .want = "app.roc" },
+        .{ .windows = false, .dir = "/x", .path = "/x", .want = null },
+        .{ .windows = false, .dir = "/x", .path = "/xy/app.roc", .want = null },
+    };
+    for (rows) |r| {
+        errdefer std.debug.print("in the row {s} {s}\n", .{ r.dir, r.path });
+        const got = try below(arena.allocator(), r.windows, r.dir, r.path);
+        if (r.want) |w| try testing.expectEqualStrings(w, got.?) else try testing.expectEqual(null, got);
+    }
+}
+
+test "placeOf: the root is the nearest directory with an app or a main.roc that has the names of the imports, not past .git" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     const a = arena.allocator();
+    const in_lib = "<script lang=\"roc\">\nimport /lib/fns/Nope\n</script>\n";
     const root = try testFiles(a, &tmp, &.{
-        .{ "src/app.roc", "" },          .{ "src/lib/ui/Card.boink", "" },
-        .{ "src/pk/main.roc", "" },      .{ "src/pk/in/Row.boink", "" },
-        .{ "src/my-x/lib/A.boink", "" }, .{ "src/.git/config", "" },
-        .{ "repo/.git/config", "" },     .{ "repo/lib/B.boink", "" },
+        .{ "src/app.roc", "" },                                                           .{ "src/lib/ui/Card.boink", "" },
+        .{ "src/pk/main.roc", "" },                                                       .{ "src/pk/in/Row.boink", "" },
+        .{ "src/my-x/lib/A.boink", "" },                                                  .{ "src/.git/config", "" },
+        .{ "repo/.git/config", "" },                                                      .{ "repo/lib/B.boink", "" },
+        .{ "src/own/site.roc", "# A site.\napp [main] {}\n" },                            .{ "src/own/lib/Fmt.roc", "" },
+        .{ "src/own/lib/ui/C.boink", "" },                                                .{ "src/lib/main.roc", "package [] {}\n" },
+        .{ "src/lib/fns/Fmt.roc", "" },                                                   .{ "src/lib/ui/D.boink", in_lib },
+        .{ "src/lib/ui/E.boink", "<script lang=\"roc\">\nimport /fns/Fmt\n</script>\n" },
     });
-    const rows = [_]struct { file: []const u8, root: []const u8, key: []const u8 }{
+    const rows = [_]struct { file: []const u8, root: []const u8, key: []const u8, entry: []const u8 = "app.roc", text: ?[]const u8 = null }{
         .{ .file = "src/Home.boink", .root = "src", .key = "Home" },
-        .{ .file = "src/lib/ui/Card.boink", .root = "src", .key = "lib/ui/Card" },
-        .{ .file = "src/pk/in/Row.boink", .root = "src/pk", .key = "in/Row" },
+        .{ .file = "src/pk/in/Row.boink", .root = "src/pk", .key = "in/Row", .entry = "main.roc" },
+        // An app file of another name.
+        .{ .file = "src/own/lib/ui/C.boink", .root = "src/own", .key = "lib/ui/C", .entry = "site.roc" },
+        // `lib/` is a package too. The imports say from where the file reads its paths.
+        .{ .file = "src/lib/ui/D.boink", .root = "src", .key = "lib/ui/D" },
+        .{ .file = "src/lib/ui/E.boink", .root = "src/lib", .key = "ui/E", .entry = "main.roc" },
+        .{ .file = "src/lib/ui/E.boink", .root = "src", .key = "lib/ui/E", .text = in_lib },
+        .{ .file = "src/lib/ui/Card.boink", .root = "src/lib", .key = "ui/Card", .entry = "main.roc" },
         // No import can name `my-x`, and `repo` has a .git and no app, so the root is the file's directory.
         .{ .file = "src/my-x/lib/A.boink", .root = "src/my-x/lib", .key = "A" },
         .{ .file = "repo/lib/B.boink", .root = "repo/lib", .key = "B" },
     };
     for (rows) |r| {
         errdefer std.debug.print("in the row `{s}`\n", .{r.file});
-        const got = try placeOf(a, testing.io, try std.fs.path.join(a, &.{ root, r.file }));
+        const got = try placeOf(a, testing.io, try std.fs.path.join(a, &.{ root, r.file }), r.text);
         try testing.expectEqualStrings(try std.fs.path.join(a, &.{ root, r.root }), got.root);
         try testing.expectEqualStrings(r.key, got.key);
+        try testing.expectEqualStrings(r.entry, got.entry);
     }
+    const app = try std.fs.path.join(a, &.{ root, "src/app.roc" });
+    const card = (try placeIn(a, testing.io, app, try std.fs.path.join(a, &.{ root, "src/lib/ui/Card.boink" }))).?;
+    try testing.expectEqualStrings("lib/ui/Card", card.key);
+    for ([_][]const u8{ "src/my-x/lib/A.boink", "repo/lib/B.boink" }) |f| try testing.expectEqual(null, try placeIn(a, testing.io, app, try std.fs.path.join(a, &.{ root, f })));
 }
 
 test "reachesTemplate: through a module, and not a template that no module imports" {
@@ -1012,7 +1212,7 @@ test "watchLines: templates, modules, `.js`, file imports and missing modules be
     const a = arena.allocator();
     const root = try testFiles(a, &tmp, &.{
         .{ "app.roc", "import /lib/Card\nimport /lib/Gone\nimport /lib/Chart\nimport Beside\n" },
-        .{ "lib/Card.boink", "<script lang=\"roc\">\nimport ./Fmt\nimport \"data.txt\" as d : Str\n</script>\n\n<p></p>\n" },
+        .{ "lib/Card.boink", "<script lang=\"roc\">\nimport ./Fmt\nimport \"my data.txt\" as d : Str\n</script>\n\n<p></p>\n" },
         .{ "lib/Fmt.roc", "import \"../top.txt\" as t : Str\n" },
         .{ "lib/Chart.js", "" },
         .{ "Beside.roc", "" },
@@ -1021,7 +1221,7 @@ test "watchLines: templates, modules, `.js`, file imports and missing modules be
     try testing.expectEqualStrings(
         \\code ROOT/lib/Chart.js
         \\template lib/Card.boink
-        \\code ROOT/lib/data.txt
+        \\code ROOT/lib/my data.txt
         \\code ROOT/lib/Card.css
         \\code ROOT/lib/Fmt.roc
         \\code ROOT/lib/../top.txt
