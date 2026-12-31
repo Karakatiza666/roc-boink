@@ -47,7 +47,7 @@ muts = [
     ("kit: a new fault hides the old one", K, 'k.status != Ready or k.fault != "" or', "k.status != Ready or"),
     ("kit: a lost device is no fault", K, 'DeviceLost(text) => "the GPU device was lost: ${text}"', "DeviceLost(_) => old"),
     ("kit: play keeps the clock", K, "game: Game.start(Box.unbox(k.rules), with_objects(spec, k.game.user, w1))", "game: { ..k.game, user: with_objects(spec, k.game.user, w1) }"),
-    ("kit: reload keeps the old game", K, "Ok({ ..k, game, parts", "Ok({ ..k, parts"),
+    ("kit: reload keeps the old game", K, "Ok({ ..next, parts", "Ok({ ..next, game: k.game, parts"),
     ("kit: no cue has a sound", K, "sounding = cued(spec, speakers.begin(RoccoSound.clock(i, game, Box.unbox(rules).step_ns)), library, game.cues)", "sounding = if (alpha < 2) speakers.begin(RoccoSound.clock(i, game, spec.game.step_ns)) else cued(spec, speakers, library, game.cues)"),
     ("kit: the objects of the game are lost with `play`", K, "with_objects(spec, k.game.user, w1)", "w1"),
     ("kit: the objects of the game are lost with `reload`", K, "with_objects(spec, k.game.user, user)", "user"),
