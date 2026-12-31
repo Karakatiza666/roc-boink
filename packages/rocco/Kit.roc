@@ -153,7 +153,7 @@ Kit(w, a, ev, c) := {
 	## | Field | Content |
 	## | --- | --- |
 	## | `canvas` | the name of the canvas: `<canvas data-gpu="NAME">` |
-	## | `picture` | `Stage.flat`, `Stage.solid` or `Stage.light_solid`, or one with other fields |
+	## | `picture` | `Stage.flat`, `Stage.solid` or `Stage.above`, or one with other fields. The app of a phone gives `Stage.for_phone(picture)` |
 	## | `start` | the world at the start, with room in its stores |
 	## | `open!` | the world, when it needs a task, such as a physics service. `start` then gives an empty one |
 	## | `models` | write `Kit.draw_models`. A picture other than `Stage.flat` needs this field: a 3D game without models writes `Kit.no_models` |
