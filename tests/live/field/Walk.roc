@@ -281,7 +281,7 @@ show = |w, s| {
 		.light(Sun({ toward: { x: 0.3, y: 0.9, z: -0.2 }, colour: { x: 2.4, y: 2.4, z: 2.4 }, casts: False }))
 		.light(Ambient({ up: { x: 0.5, y: 0.5, z: 0.5 }, down: { x: 0.2, y: 0.2, z: 0.2 } }))
 	written = seen.repaint_ground_in(w.version, w.boxes, 0, w.picture.data)
-	drawn = written.remake_ground(w.rises, w.risen, |x, z| w.heights.at(flat, x, z)).terrain().water(w.waters, 0)
+	drawn = written.remake_ground(w.rises, w.risen, |x, z| w.heights.at(flat, x, z)).painted_terrain().water(w.waters, 0)
 	match DevMode.only(|{}| author(drawn, w)) {
 		On(next) => next
 		Off => drawn

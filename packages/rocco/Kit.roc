@@ -391,6 +391,25 @@ Kit(w, a, ev, c) := {
 			}
 		}
 
+	## `painted_ground` for areas with textures (`Areas.Built.textured`). The picture calls
+	## `Show.textured_terrain` with the model of the ground in place of `Show.terrain`. The spec needs
+	## `models: Kit.draw_models` and the pack of the model.
+	textured_ground : { data : List(U8), source : Str, level : U32, relief : U32, .. } -> (Terrain.Config -> Kit.GroundPart(Kit(w, a, ev, c)))
+	textured_ground = |{ data, source, level, relief, .. }|
+		|conf| {
+			room = match DevMode.only(|{}| List.repeat(0, 2 * data.len() + 65536)) {
+				On(bytes) => data.concat(bytes)
+				Off => data
+			}
+			{
+				conf,
+				new: Terrain.new,
+				shapes: |config, of| Terrain.textured(Terrain.kit(config, of), { data, source, level, relief }, Models.sheet_slots).shapes,
+				make!: |screen, config, parts, of| make_textured!(screen, config, parts, of, { data: room, source, level, relief }),
+				take: take_ground,
+			}
+		}
+
 	## The water of `terrain`, for the field `water` of a stream. `Show.water` gets the bodies.
 	WaterPart(s) : { shapes : Stage.Config -> List(Gfx.Shape), make! : RoccoGpu.Screen(s), Stage.Config => Try({}, Str) }
 
@@ -1491,6 +1510,15 @@ make_painted! = |screen, config, parts, conf, layer| {
 	io = screen.device.host()
 	made = RoccoGpu.make!(screen, Terrain.painted(Terrain.kit(config, conf), layer)) ? GpuDevice.message
 	ground = Terrain.new(conf).install_painted(made, parts, layer)
+	io.write!(|k| { ..k, extra: k.extra.edit(|p| { ..p, grounds: [ground] }) })
+	Ok({})
+}
+
+make_textured! : RoccoGpu.Screen(Kit(w, a, ev, c)), Stage.Config, Stage.Parts, Terrain.Config, { data : List(U8), source : Str, level : U32, relief : U32 } => Try({}, Str)
+make_textured! = |screen, config, parts, conf, layer| {
+	io = screen.device.host()
+	made = RoccoGpu.make!(screen, Terrain.textured(Terrain.kit(config, conf), layer, Models.sheet_slots)) ? GpuDevice.message
+	ground = Terrain.new(conf).install_textured(made, parts, layer)
 	io.write!(|k| { ..k, extra: k.extra.edit(|p| { ..p, grounds: [ground] }) })
 	Ok({})
 }

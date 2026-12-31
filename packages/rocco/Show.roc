@@ -177,6 +177,21 @@ Show :: { stage : Stage, models : Models, speakers : Speakers, library : Library
 		}
 	}
 
+	## `terrain` for a ground of `Kit.painted_ground`.
+	painted_terrain : Show -> Show
+	painted_terrain = |show| with_tiles(Show.terrain(show), |ground, stage| ground.paint_tiles(stage))
+
+	## `terrain` for a ground of `Kit.textured_ground`. `of` has its materials, as in
+	## `s.textured_terrain(Soils.ground)`. Until its pack is there, the ground has the colours of its cells.
+	textured_terrain : Show, Handle.Model -> Show
+	textured_terrain = |show, of| {
+		soils = match show.library.models_of().get(show.library.row_of(of.id).to_u64()) {
+			Ok(row) if row.live and of.id != 0 => { group: Models.sheet_group(show.art.models(), row.sheet), row: row.material0 }
+			_ => { group: 0, row: 0 }
+		}
+		with_tiles(Show.terrain(show), |ground, stage| ground.soil_tiles(stage, soils))
+	}
+
 	## The water on the ground, after `terrain`: the bodies of `Water` of the package `terrain`. The
 	## field `stream` of the spec has `water: Kit.water`. `now_ns` moves the ripples: the time of the game.
 	water : Show, List(Water.Body), U64 -> Show
@@ -273,6 +288,12 @@ Show :: { stage : Stage, models : Models, speakers : Speakers, library : Library
 }
 
 # The ground after a write into its paint, which stays for the next frame.
+with_tiles : Show, (Terrain, Stage -> (Terrain, Stage)) -> Show
+with_tiles = |{ stage: a, models, speakers, library, art, cells, alpha, size, device, groups, extra: old }, draw| {
+	(stage, extra) = repainted(a, old, draw)
+	{ stage, models, speakers, library, art, cells, alpha, size, device, groups, extra }
+}
+
 repainted : Stage, Extra, (Terrain, Stage -> (Terrain, Stage)) -> (Stage, Extra)
 repainted = |stage, extra, write| {
 	({ grounds, crowds, panels }, place) = extra.take()
