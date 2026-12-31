@@ -2,12 +2,13 @@
 description: "Test a DVUI app with expect and with test scripts that click, type and check the window."
 ---
 
-A DVUI app has two kinds of tests.
+A DVUI app has three kinds of tests.
 
 | Test | What it checks | Command |
 |---|---|---|
 | `expect` in a script | Your Roc functions | `boink test app.roc` |
 | A test script | The window: texts, clicks, typing, tasks | The built program with `--boink-test` |
+| A spec in `specs/` | The app on the spec driver of DVUI, with no window | `boink test app.roc`, after the `expect`s. See [Testing](/docs/boink/testing#specs) |
 
 [Testing](/docs/boink/testing) explains `expect`.
 

@@ -491,6 +491,7 @@
 
 ### Docs
 
+- The docs site has new pages for the features of 0.0.10: [Random bytes and hashes](site/content/boink/random-bytes.md) (also HMAC and an upload in parts), [Shared packages](site/content/boink/packages.md), [Your own server](site/content/web/app-server.md) and [Many apps in one site](site/content/web/many-apps.md). [Testing](site/content/boink/testing.md) has the specs of `boink test` and its hosts, [`{#each}`](site/content/boink/each.md) has paged lists, and [CSS](site/content/web/css.md) has the stylesheet of a component.
 - `platforms/macos/UPSTREAM.md` names a second upstream commit, roc-native-macos `0039172` (release 0.1.0, 2026-12-28) beside `1b4142f`; a taken file's header may name either, and `scripts/macos-upstream-check.sh` fails on any other commit.
 - [GUIDE](docs/GUIDE.md): the state of a layout lasts as long as the app, not as long as the layout is mounted.
 - The tutorial has six new tracks, 34 lessons: routes (the file router, params, layouts, search, guards), assets (`www/`, your own `index.html`, images and SVG, bundled files, `Build.roc`, markdown pages), data (loads, effects, forms, persist, workers), templates, motion and phone. The lessons for the web and the desktop are corrected where they were out of date, and `desktop/05-pages` is a routed app. `scripts/tutorial-check.sh` checks the new tracks, and `scripts/ci.sh` has the step `tutorial-phone`.

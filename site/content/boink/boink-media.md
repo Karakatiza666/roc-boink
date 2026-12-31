@@ -34,16 +34,21 @@ Both are required, and the element has no children.
 |---|---|---|
 | `prefers-color-scheme` | `"dark"`, `"light"` | All |
 | `prefers-reduced-motion` | `"reduce"`, `"no-preference"` | Web, macOS, Blitz, DVUI |
-| `prefers-contrast` | `"more"`, `"no-preference"` | Web, macOS |
+| `prefers-contrast` | `"more"`, `"no-preference"`, and on the web also `"less"`, `"custom"` | Web, macOS |
 | `prefers-reduced-transparency` | `"reduce"`, `"no-preference"` | Web, macOS |
 | `inverted-colors` | `"inverted"`, `"none"` | Web, macOS |
+| `forced-colors` | `"active"`, `"none"` | Web |
+| `pointer` | `"coarse"`, `"none"`, `"fine"` | Web |
+| `hover` | `"none"`, `"hover"` | Web |
+| `orientation` | `"portrait"`, `"landscape"` | Web |
+| `display-mode` | `"standalone"`, `"fullscreen"`, `"minimal-ui"`, `"browser"` | Web |
 | `app-state` | `"active"`, `"background"` | Android, iOS |
 
 A name that the platform of the app does not have is the error `SUBSCRIPTION`, and its message lists the names.
 
 ## Where the values come from
 
-On the web, the values are the CSS media features of the same names. The web also has more features, such as `pointer` and `orientation`.
+On the web, the values are the CSS media features of the same names. For a media query of any text, such as `(min-width: 40rem)`, use [`<boink:match>`](/docs/web/events#facts-of-the-page-and-media-queries).
 
 On macOS, the values come from the accessibility settings of the system: Reduce Motion, Increase Contrast, Reduce Transparency and Invert Colors. A change in System Settings reports at once. The color scheme comes from the app's appearance.
 

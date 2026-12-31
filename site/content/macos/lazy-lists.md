@@ -278,7 +278,7 @@ init! = |_args, _ctx| {
 | `selected` | `row` | `Bool`, as on a `list` |
 | `onactivate` | `row` | A double click, or Return on the selected tiles |
 
-`{#each ... lazy}` works as in a `list`: the collection has one item for each place and mounts only the tiles in view. A place that is not mounted shows an empty tile until it comes in view. `onrange` gets the places in view. Tiles have no row animations, and `reorder` is not on tiles yet: use a `list` with `reorder`.
+`{#each ... lazy}` works as in a `list`: the collection has one item for each place and mounts only the tiles in view. A place that is not mounted shows an empty tile until it comes in view. `onrange` gets the places in view. Tiles have no row animations, and `reorder` is not on tiles yet: use a `list` with `reorder`. `ctx.scroll_to!` scrolls a `list` only. On tiles it does nothing yet.
 
 The spec roles are `list` for the tiles and `cell` for a tile. `(scroll LOC FIRST COUNT)` puts the line of place `FIRST` at the top. `(host select-rows "#ID" PLACE...)` selects places, also places that are not mounted. Example: `examples/macos/table` (Pictures.boink, specs/tiles.scm).
 

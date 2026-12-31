@@ -76,7 +76,7 @@ boink test app.roc
 boink build app.roc
 ```
 
-`check` reports type errors, `test` runs the `expect`s in your modules, and `build` produces a deployable site.
+`check` reports type errors, `test` runs the `expect`s in your modules, then the specs of `specs/`, and `build` produces a deployable site.
 
 ## Build the site
 

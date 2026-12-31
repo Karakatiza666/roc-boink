@@ -1,5 +1,5 @@
 ---
-description: "Show a list with {#each}: keys, the index, other sources than a List, filtered lists and lazy lists."
+description: "Show a list with {#each}: keys, the index, other sources than a List, filtered lists, lazy lists and paged lists."
 ---
 <script lang="roc" component>
 import Demo
@@ -86,3 +86,56 @@ Model : { rows : List({ id : U64, label : Str }), shown : Lazy.Shown }
 ```
 
 `onrange` runs when the rows in view change. It receives `start`, `end` (not included) and `len`. A row that is not mounted has no element, so an anchor link cannot reach it. Call `ctx.scroll_to!("#list", Index(5000), Start)` instead. The row that has the focus stays mounted while it is out of view.
+
+## Paged lists
+
+A paged list has more places than the model holds, such as a million rows on a server. The app holds one page of rows in a [load](/docs/boink/loads) and loads the page of the places in view:
+
+```boink People.boink
+<script lang="roc">
+import core.Ctx
+import core.Http
+import core.Io
+import core.Loaded
+
+Person : { id : U64, name : Str }
+
+Model : { first : U64, people : Loaded(U64, List(Person), Http.Error) }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { first: 0, people: Loaded.empty({ keep: 4, max_age: 60_000 }) }
+
+# The row of a place whose page is not loaded.
+nobody : Person
+nobody = { id: 0, name: "Loading" }
+
+get_page! : U64, Io({}) => Try(List(Person), Http.Error)
+get_page! = |n, io| Http.get("/api/people?page=${n.to_str()}").send!(io, Http.as_json({}))
+
+# The loaded rows of the page that holds place `at`.
+held : Loaded(U64, List(Person), Http.Error), U64 -> List(Person)
+held = |cache, at| cache.at(at // 100).ready() ?? []
+
+page = people.at(first // 100).from(get_page!)
+</script>
+
+{@load page}
+<div style="height: 320px; overflow-y: auto">
+	{#each held(people, first) as p (p.id) lazy={{ count: 1_000_000, offset: first // 100 * 100, placeholder: nobody }} onrange={|r| first = r.start}}
+		<p>{p.name}</p>
+	{/each}
+</div>
+```
+
+| Part | Rule |
+|---|---|
+| `count` | The number of places of the list. It can read the model. `onrange` gets it as `len` |
+| `offset` | The place of the first item of the each's list, 0 if you do not give it. Place `p` shows item `p - offset` when the list has it |
+| `placeholder` | The name of a constant of the script, or `Module.name`: the item of a place that the list does not have. A write of its item does nothing |
+| The load | `onrange` writes the first place in view. The key of the load changes, so the page of that place loads. Its rows then replace the placeholders |
+| The selection | `Lazy.pick_paged(list, offset, places)` gives the items of the page at the selected places |
+| A sort | Put the sort in the key of the load, such as `(sort, page)`. The server gives the sorted page |
+| `ctx.scroll_to!` | `Key(k)` finds a row of the loaded page only. `Index(i)` works for every place |
+| `expect-law` in a spec | It renders every place. Do not use it with a large `count` |
+
+A paged list is a lazy list of `count` places for the hosts, so it works where lazy lists work: the web, Blitz, DVUI, macOS and Android. The macOS [lazy lists](/docs/macos/lazy-lists#paged-lists) page shows it in a table.
