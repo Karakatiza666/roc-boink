@@ -10,7 +10,8 @@
 //   5. a component of lib/ with no import: a missing one that appears, then a markup edit of it
 //      (not the root template: a build);
 //   6. an `import "file"` of a template of lib/: an edit of the file is a build;
-//   7. a module that nothing imports any more: an edit of it starts no build.
+//   7. a module that nothing imports any more: an edit of it starts no build;
+//   8. a `.js` component of lib/: its import, then an edit of it.
 // Exit 1 on a failed check.
 import { readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { browserEnv } from '../../scripts/browser-env.mjs';
@@ -40,6 +41,7 @@ async function until(probe) {
 const counter = `${src}/lib/components/Counter.boink`;
 const format = `${src}/lib/functions/Format.roc`;
 const badge = `${src}/lib/components/Badge.boink`;
+const chart = `${src}/lib/components/Chart.js`;
 const note = `${src}/lib/components/note.txt`;
 
 function edit(file, from, to) {
@@ -51,6 +53,8 @@ function edit(file, from, to) {
 const badgeText = (text) => `<script lang="roc" component>\nProps : {}\n</script>\n\n<em>${text}</em>\n`;
 
 const formatText = (op) => `Format := [].{\n\tshow : I64 -> Str\n\tshow = |n| (n ${op}).to_str()\n}\n`;
+
+const chartText = (word) => `export default (node, { n }) => {\n  node.textContent = '${word} ' + n;\n};\n`;
 
 const log = () => readFileSync(logFile, 'utf8');
 const lines = (re) => (log().match(re) ?? []).length;
@@ -131,6 +135,15 @@ try {
   await new Promise((r) => setTimeout(r, 3000));
   check(good() === builds && failed() === fails0, 'a module that nothing imports starts no build');
   check(await shows('.counter b.n', '13'), 'the count is still 13');
+
+  writeFileSync(chart, chartText('chart'));
+  await build(() => {
+    edit(counter, 'import core.Ctx\n', 'import core.Ctx\nimport /lib/components/Chart\n');
+    edit(counter, '<Badge />', '<Badge /><Chart n={count} />');
+  }, good, 'the import of a .js component of lib/ builds');
+  check(await shows('.counter boink-js', 'chart 13'), 'the page runs the component');
+  await build(() => writeFileSync(chart, chartText('drawing')), good, 'an edit of the .js file is a build');
+  check(await shows('.counter boink-js', 'drawing 13'), 'the page runs the new text, the count stays');
 } catch (e) {
   check(false, String(e.stack ?? e));
 }

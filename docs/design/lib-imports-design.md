@@ -240,6 +240,7 @@ roc writes a missing name with the path: `../misc/Pad.pud does not exist.` [meas
 | `dev`: root template | `ops = Home.ops` in `app.roc` finds `Home` through the imports of `app.roc` |
 | `dev`: level 2 | On when a template is beside `app.roc` or an import reaches one. An app that gets its first template in a session has level 2 from the next good build |
 | `emit`, `explain` | Take `lib/misc/Badge.boink` and find the root upward. `emit --out` writes base names today, so two `Badge.boink` would overwrite each other: files in subdirectories keep their path |
+| `migrate` | Follows imports by path from the nearest `app.roc` or `main.roc` among the files that it reads. Else an alias that only such a file names becomes private, and the build fails after the migration |
 | `site`, static export | Component files by path (5.3). `static.zig` finds files by module name and must use the key |
 
 ### 5.6 Packages
