@@ -21419,6 +21419,18 @@ test "bind and hole entries (16): the table by tag, the decode, the hole value, 
     try std.testing.expectEqualStrings("`class:on` needs an expression in braces: `class:name={cond}`.", d4.items.items[0].body);
 }
 
+test "class: names of Tailwind: variants, `/` and brackets, each a whole string in the module" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // Tailwind reads the classes of `class:` directives from the module (docs/RECIPES.md).
+    const src = "<script lang=\"roc\">\nModel : { on : Bool }\n</script>\n<main><p class:md:hover:bg-sky-500/10={on} class:w-[calc(100%/3)]={on}>x</p></main>";
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+    const out = try compile(a, src, .{ .file = "M.boink", .module = "M" }, &d);
+    for ([_][]const u8{ "\"md:hover:bg-sky-500/10\"", "\"w-[calc(100%/3)]\"" }) |class|
+        try std.testing.expect(std.mem.indexOf(u8, out.roc, class) != null);
+}
+
 test "bind:group (16.9): the general fields `when`, `prop`, `attr`, `refuse`; `{attr}` static or a hole, mapped" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
