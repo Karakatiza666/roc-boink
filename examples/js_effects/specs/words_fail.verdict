@@ -1,0 +1,6 @@
+test "Words: a JS failure is a line of the page"
+ok 1 answer-js "Words.count" throw "no counter"
+ok 2 fill css "#words-field" "x"
+ok 3 click css "#count"
+ok 4 expect-text css "#counts" "The JavaScript threw: no counter"
+passed 4 of 4
