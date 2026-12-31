@@ -194,7 +194,9 @@
 #                      static export and `boink dev`; skipped without Playwright)
 #   npm-field          scripts/npm-field.sh  (`npm` of Build.roc: the npm of tools/node installs from a registry of
 #                      the test, with no network; skipped without Playwright, as the tools come together)
-#   release            zig build release into .tmp/ci/release (a staged dist/<version>/ is not
+#   release            the Blitz spec host of the release (package-blitz.sh build sources,
+#                      host-deps and spec-host, a job each; release-apps too), then
+#                      zig build release into .tmp/ci/release (a staged dist/<version>/ is not
 #                      touched), with its check of the bundles from an empty Roc cache and
 #                      the stages of the one web URL (scripts/release-stages.sh), then
 #                      the test of the release notes (tests/release/release_notes_test.py:
@@ -431,7 +433,8 @@
 #                      examples with roc alone on PATH (M6), the TodoMVC template with the
 #                      SDK's boink and the `ops` flavor too; each build of the SDK
 #                      (package-blitz.sh build STEP) is a job of its own, as a cold build
-#                      of all of them took 724 s (PK2), then the release whose bundles the
+#                      of all of them took 724 s (PK2), then the release's Blitz spec host
+#                      (as in release and release-apps), the release whose bundles the
 #                      SDK names by URL (zig build release into .tmp/blitz-release/web), the
 #                      release-profile host (blitz.sh host-deps and host, a job each), the
 #                      test of the smoke's window check (tests/release/smoke_window_test.sh),
@@ -1094,7 +1097,11 @@ else
 	skip npm-files "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip npm-field "no Playwright (scripts/fetch-tools.sh installs it)"
 fi
-capped_jobs release "${Z[*]} release -Drelease-out=.tmp/ci/release" "bash tests/release/version_test.sh .tmp/ci/release" "bash tests/release/release_dirty_test.sh" "bash tests/release/release_guard_entry_test.sh" "python3 -I tests/release/release_notes_test.py" "${Z[*]} plugin-host boink" "bash tests/release/url_scheme_test.sh" "bash tests/release/platform_check_test.sh" "bash tests/release/talon_lib_test.sh"
+# `zig build release` also builds the Blitz spec host (scripts/release-spec.sh), with the dist
+# profile: its dependencies and its fat LTO are jobs of their own before it, so a cold release
+# stays under the cap.
+spec_host_jobs=("env ROC=$ROC scripts/package-blitz.sh build sources" "env ROC=$ROC scripts/package-blitz.sh build host-deps" "env ROC=$ROC scripts/package-blitz.sh build spec-host")
+capped_jobs release "${spec_host_jobs[@]}" "${Z[*]} release -Drelease-out=.tmp/ci/release" "bash tests/release/version_test.sh .tmp/ci/release" "bash tests/release/release_dirty_test.sh" "bash tests/release/release_guard_entry_test.sh" "python3 -I tests/release/release_notes_test.py" "${Z[*]} plugin-host boink" "bash tests/release/url_scheme_test.sh" "bash tests/release/platform_check_test.sh" "bash tests/release/talon_lib_test.sh"
 capped_jobs release-tools "bash scripts/release-tools.sh build-one x86_64-linux" "bash scripts/release-tools.sh build-one aarch64-linux" \
 	"bash scripts/release-tools.sh build-one x86_64-windows" "bash scripts/release-tools.sh build-one aarch64-macos" \
 	"bash tests/release/tools_test.sh" "bash tests/release/path_scan_test.sh"
@@ -1135,7 +1142,7 @@ if wanted release-dvui; then
 	finish release-dvui $code
 fi
 if [ -x tools/playwright/node_modules/.bin/playwright ]; then
-	capped release-apps "${Z[@]}" release-apps
+	capped_jobs release-apps "${spec_host_jobs[@]}" "${Z[*]} release-apps"
 else
 	skip release-apps "no Playwright (scripts/fetch-tools.sh installs it)"
 fi
@@ -1283,6 +1290,7 @@ if command -v cargo > /dev/null || [ -x "$HOME/.cargo/bin/cargo" ]; then
 	# of the smoke's window check and the smoke.
 	pk_jobs=()
 	for s in $(scripts/package-blitz.sh steps); do pk_jobs+=("scripts/package-blitz.sh build $s"); done
+	pk_jobs+=("env ROC=$ROC scripts/package-blitz.sh build spec-host")
 	pk_jobs+=("${Z[*]} release -Drelease-out=.tmp/blitz-release/web")
 	pk_jobs+=("python3 -I tests/release/licenses_test.py --crates")
 	# The window check's app links the release-profile host, which no job above builds (they

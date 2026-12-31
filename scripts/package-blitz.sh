@@ -42,7 +42,8 @@
 #       patched Blitz sources), host-deps (every dependency of the host, dist profile:
 #       scripts/cargo-deps.sh, so no cold build of the host is one job), host (the dist
 #       profile), crt (scripts/blitz.sh crt-files: the C runtime files), boink.
-#       No STEP: all of them. When all of them do not fit one 600 s job (a cold target
+#       No STEP: all of them. STEP spec-host (not one of them) is the release's Blitz spec host
+#       (scripts/release-spec.sh). When all of them do not fit one 600 s job (a cold target
 #       directory), run the steps as separate jobs, then SKIP_BUILD=1 ... sdk (scripts/ci.sh
 #       blitz-release-smoke does).
 #       The hosts of the platform bundle's other targets (scripts/release-platforms.sh, REL3
@@ -160,6 +161,9 @@ build_step() { # step
 		;;
 	crt) cap scripts/blitz.sh crt-files >&2 ;;
 	boink) boink_dist ;;
+	# Not one of BUILD_STEPS (the SDK has no spec host): scripts/ci.sh builds it before the
+	# steps that run `zig build release`, which then finds it built (scripts/release-spec.sh).
+	spec-host) CARGO_ENCODED_RUSTFLAGS=$DIST_RUSTFLAGS cap env CARGO="$CARGO" scripts/blitz.sh spec-host dist >&2 ;;
 	cross-deps:*) cross_target_of "${1#*:}" > /dev/null && dist_cross cross-deps "${1#*:}" ;;
 	cross:*)
 		local t=${1#*:} rt
