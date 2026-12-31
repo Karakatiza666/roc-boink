@@ -267,7 +267,7 @@ visible = |folders, open| {
 | `ontoggle` | `row` | Gets `True` when the user opens the row (a click on the triangle, or Right), `False` when the user closes it (Left). The row does not change until the app sets `open` |
 | `bind:open` | `row` | `Bool`: `open` and `ontoggle` in one |
 
-Left on a row that is not open selects its parent. `selection`, `selected`, `onselectionchange`, `onactivate`, `column` children and `sort` are as on a `list`. A place is the index of the row among the rows in sight, so `Lazy.pick(visible(folders, open), places)` gives the items. The selected rows stay selected when rows come and go. An outline has no lazy rows: give only the rows in sight. `reorder` is not on an outline, because a drop can go into a row.
+Left on a row that is not open selects its parent. `selection`, `selected`, `onselectionchange`, `onactivate`, `column` children and `sort` are as on a `list`. A place is the index of the row among the rows in sight, so `Lazy.pick(visible(folders, open), places)` gives the items. The selected rows stay selected when rows come and go. An outline has no lazy rows: give only the rows in sight. `lazy` on an each in an outline is the error `LAZY PLACE`. `reorder` is not on an outline, because a drop can go into a row.
 
 The spec roles are `tree` for the outline and `treeitem` for its rows. `(press "ArrowRight")` and `(press "ArrowLeft")` go to the outline of the last row click. Example: `examples/macos/table` (Folders.boink, specs/outline.scm).
 
@@ -311,7 +311,7 @@ init! = |_args, _ctx| {
 | `selected` | `row` | `Bool`, as on a `list` |
 | `onactivate` | `row` | A double click, or Return on the selected tiles |
 
-`{#each ... lazy}` works as in a `list`: the collection has one item for each place and mounts only the tiles in view. A place that is not mounted shows an empty tile until it comes in view. `onrange` gets the places in view. Tiles have no row animations, and `reorder` is not on tiles yet: use a `list` with `reorder`. `ctx.scroll_to!` scrolls a `list` only. On tiles it does nothing yet.
+`{#each ... lazy}` works as in a `list`: the collection has one item for each place and mounts only the tiles in view. A place that is not mounted shows an empty tile until it comes in view. `onrange` gets the places in view. Tiles have no row animations, and `reorder` is not on tiles yet: use a `list` with `reorder`. `ctx.scroll_to!` scrolls tiles too.
 
 The spec roles are `list` for the tiles and `cell` for a tile. `(scroll LOC FIRST COUNT)` puts the line of place `FIRST` at the top. `(host select-rows "#ID" PLACE...)` selects places, also places that are not mounted. Example: `examples/macos/table` (Pictures.boink, specs/tiles.scm).
 

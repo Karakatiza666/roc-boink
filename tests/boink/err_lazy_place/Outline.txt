@@ -1,0 +1,7 @@
+── ● LAZY PLACE ── Outline.boink:8:3
+
+8 | 		{#each rows as r (r) lazy}
+    		^
+
+On macos a lazy each is the only child of a `<list>` or `<tiles>`, not in `<outline>`.
+
