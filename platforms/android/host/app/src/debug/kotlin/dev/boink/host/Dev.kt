@@ -1,9 +1,12 @@
 // Dev mode of the debug host (`boink dev`, docs/MOBILE_DEV_DESIGN.md 2.3): boink writes files/boink-dev/ through
 // `run-as`; the app loads the library there, polls the engine each 50 ms and shows the build error in a banner.
+// It also answers `boink ask picture`: the engine answers the other asks of `dev-ask` (platforms/macos/engine/dev.zig).
 package dev.boink.host
 
 import android.app.Activity
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Handler
@@ -12,11 +15,14 @@ import android.system.Os
 import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.PixelCopy
+import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.lang.ref.WeakReference
 
@@ -56,12 +62,64 @@ object Dev {
             activity.get()?.finishAndRemoveTask()
             android.os.Process.killProcess(android.os.Process.myPid())
         }
+        val dir = File(System.getenv("BOINK_DEV_STATE") ?: return).parentFile ?: return
+        var asked = ""
         val tick = object : Runnable {
             override fun run() {
+                val file = File(dir, "dev-ask")
+                val ask = if (file.exists()) file.readText().trim() else asked
+                if (ask != asked) {
+                    asked = ask
+                    val words = ask.split(' ')
+                    if (words.getOrNull(2) == "picture") picture { bytes, why -> answer(dir, words[1], bytes, why) }
+                }
                 if (poll.tick()) main.postDelayed(this, INTERVAL_MS)
             }
         }
         main.postDelayed(tick, INTERVAL_MS)
+    }
+
+    private fun answer(dir: File, number: String, bytes: ByteArray?, why: String) {
+        val new = File(dir, "dev-answer.tmp")
+        new.writeBytes("$number ${if (bytes == null) "error" else "ok"}\n".toByteArray() + (bytes ?: why.toByteArray()))
+        new.renameTo(File(dir, "dev-answer"))
+    }
+
+    /** The window of this app as a PNG, with nothing of other apps: the surfaces of the games, and the window over them. */
+    private fun picture(done: (ByteArray?, String) -> Unit) {
+        val a = activity.get()
+        val root = a?.window?.decorView
+        if (a == null || root == null || root.width == 0 || !a.hasWindowFocus()) return done(null, "the app is not in front")
+        val whole = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(whole)
+        val views = ArrayDeque(surfaces(root))
+        fun next() {
+            val view = views.removeFirstOrNull()
+            val from: View = view ?: root
+            val part = Bitmap.createBitmap(from.width, from.height, Bitmap.Config.ARGB_8888)
+            val copied = PixelCopy.OnPixelCopyFinishedListener { code ->
+                if (code != PixelCopy.SUCCESS) return@OnPixelCopyFinishedListener done(null, "the system gives no picture (PixelCopy $code)")
+                val at = IntArray(2)
+                from.getLocationInWindow(at)
+                canvas.drawBitmap(part, at[0].toFloat(), at[1].toFloat(), null)
+                if (view != null) return@OnPixelCopyFinishedListener next()
+                val out = ByteArrayOutputStream()
+                whole.compress(Bitmap.CompressFormat.PNG, 100, out)
+                done(out.toByteArray(), "")
+            }
+            try {
+                if (view == null) PixelCopy.request(a.window, part, copied, main) else PixelCopy.request(view, part, copied, main)
+            } catch (e: IllegalArgumentException) {
+                done(null, "the system gives no picture: ${e.message}")
+            }
+        }
+        next()
+    }
+
+    private fun surfaces(v: View): List<SurfaceView> = when {
+        v is SurfaceView -> if (v.isShown && v.width > 0 && v.height > 0) listOf(v) else emptyList()
+        v is ViewGroup -> (0 until v.childCount).flatMap { surfaces(v.getChildAt(it)) }
+        else -> emptyList()
     }
 
     /** A new screen (also after a rotation): it shows the error of the last poll. */

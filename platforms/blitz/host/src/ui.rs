@@ -1108,7 +1108,11 @@ pub fn write_png(path: &str, buf: &[u8], w: u32, h: u32) -> Result<(), String> {
         let _ = std::fs::create_dir_all(dir);
     }
     let f = std::fs::File::create(path).map_err(|e| format!("{path}: {e}"))?;
-    let mut enc = png::Encoder::new(std::io::BufWriter::new(f), w, h);
+    png_to(std::io::BufWriter::new(f), buf, w, h)
+}
+
+pub fn png_to(to: impl std::io::Write, buf: &[u8], w: u32, h: u32) -> Result<(), String> {
+    let mut enc = png::Encoder::new(to, w, h);
     enc.set_color(png::ColorType::Rgba);
     enc.set_depth(png::BitDepth::Eight);
     let mut wr = enc.write_header().map_err(|e| e.to_string())?;

@@ -32,6 +32,7 @@ const std = @import("std");
 const Io = std.Io;
 const FileHash = @import("file_hash.zig").FileHash;
 const builtin = @import("builtin");
+const askm = @import("ask.zig");
 const stage = @import("stage.zig");
 const devmod = @import("dev.zig");
 const gpu_mark = @import("macosgpu.zig").mark;
@@ -117,6 +118,11 @@ pub fn filesCommand(a: std.mem.Allocator, all: bool, gone: bool, seq: u32) ![]co
     const send = if (seq == 0) "" else "mv -f dev-assets.new dev-assets && ";
     const wait = if (seq == 0) "" else try std.fmt.allocPrint(a, " && n=0 && while [ $n -lt 100 ] && pidof " ++ android_id ++ " > /dev/null; do if [ -f dev-assets-taken ]; then read -r s t < dev-assets-taken; if [ \"$s\" = {d} ]; then echo \"taken $t\"; break; fi; fi; sleep 0.05; n=$((n+1)); done", .{seq});
     return std.fmt.allocPrint(a, "run-as " ++ android_id ++ " sh -c '([ -d " ++ android_dir ++ " ] || mkdir -p " ++ android_dir ++ ") && cd " ++ android_dir ++ " && : > files.list && {s}tar -xf - && {s}{s}mv -f files.list.new files.list{s}'", .{ clean, drop, send, wait });
+}
+
+/// The device shell command that gives the running app the ask on stdin and prints `dev-answer`.
+pub fn askCommand(a: std.mem.Allocator, ms: i64) ![]const u8 {
+    return std.fmt.allocPrint(a, "run-as " ++ android_id ++ " sh -c 'cd " ++ android_dir ++ " && rm -f dev-answer && cat > dev-ask.tmp && mv -f dev-ask.tmp dev-ask && n=0 && while [ $n -lt {d} ] && pidof " ++ android_id ++ " > /dev/null; do if [ -f dev-answer ]; then cat dev-answer; break; fi; sleep 0.05; n=$((n+1)); done; rm -f dev-ask dev-answer'", .{@divTrunc(ms, 50)});
 }
 
 /// The app has no file of `assets/`: nothing of an app before it stays.
@@ -1197,6 +1203,26 @@ pub const Remote = struct {
                 const tmp = try std.fmt.allocPrint(a, "{s}.tmp", .{path});
                 try cwd.writeFile(r.io, .{ .sub_path = tmp, .data = try std.mem.concat(a, u8, parts) });
                 try cwd.rename(tmp, cwd, path, r.io);
+            },
+        }
+    }
+
+    /// `boink ask`: the bytes of `dev-answer` for the ask `seq`, or null when none came. Other calls of adb can run
+    /// at the same time.
+    pub fn ask(r: *const Remote, a: std.mem.Allocator, seq: u32, line: []const u8, ms: i64) !?[]const u8 {
+        switch (r.kind) {
+            .android => {
+                const local = try std.fs.path.join(a, &.{ r.out, "ask.tmp" });
+                try Io.Dir.cwd().writeFile(r.io, .{ .sub_path = local, .data = try std.fmt.allocPrint(a, "ask {d} {s}\n", .{ seq, line }) });
+                const res = try r.adb(a, &.{ "shell", "-T", try askCommand(a, ms) }, local, @divTrunc(ms, 1000) + 10) orelse return null;
+                return if (res.ok) res.out else null;
+            },
+            .ios => {
+                if (r.state_dir.len == 0) return null;
+                return switch (try askm.askFolder(a, r.io, r.state_dir, seq, line, ms)) {
+                    .good => |bytes| try std.fmt.allocPrint(a, "{d} ok\n{s}", .{ seq, bytes }),
+                    .bad => |bytes| try std.fmt.allocPrint(a, "{d} error\n{s}", .{ seq, bytes }),
+                };
             },
         }
     }

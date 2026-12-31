@@ -28,7 +28,7 @@ use std::cell::RefCell;
 use std::collections::{HashSet, VecDeque};
 use std::ops::Range;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -1239,6 +1239,9 @@ pub(crate) fn surface() -> Option<String> {
 /// The loop wants a next frame: it has a `game` and is not `Idle`, or an update ran or its surface
 /// got a new size since it went idle.
 pub fn wants_frame() -> bool {
+    if HELD.load(Ordering::Relaxed) && STEPS.load(Ordering::Relaxed) == 0 {
+        return false;
+    }
     running() && (with(|l| !l.idle || l.epoch != crate::engine::epoch()) || has_new_size())
 }
 
@@ -1253,10 +1256,24 @@ pub fn set_queued(queued: bool) {
     with(|l| l.queued = queued);
 }
 
+/// `boink ask` (devimpl.rs): the loop stands still, but for `STEPS` turns of 1/60 s. `RAN`: how many of them ran.
+pub static HELD: AtomicBool = AtomicBool::new(false);
+pub static STEPS: AtomicU32 = AtomicU32::new(0);
+pub static RAN: AtomicU32 = AtomicU32::new(0);
+
+/// The loop has run a turn.
+pub fn has_run() -> bool {
+    with(|l| l.frame > 0)
+}
+
 /// One vsync turn, on the main stack.
 pub fn vsync() {
     if !wants_frame() {
         return;
+    }
+    if HELD.load(Ordering::Relaxed) {
+        STEPS.fetch_sub(1, Ordering::Relaxed);
+        RAN.fetch_add(1, Ordering::Relaxed);
     }
     flush();
     with(|l| {
@@ -1269,7 +1286,7 @@ pub fn vsync() {
 /// After a task turn, on the main stack: take the mapped answers, and run an arrival turn when the
 /// last turn asked for one.
 pub fn pump() {
-    if with(|l| l.present != Some(true)) {
+    if with(|l| l.present != Some(true)) || HELD.load(Ordering::Relaxed) {
         return;
     }
     flush();
@@ -1321,7 +1338,7 @@ fn turn(n: u32) {
         Some(None) => return,
         Some(turn) => turn,
     };
-    let source = now_ns();
+    let source = if HELD.load(Ordering::Relaxed) { with(|l| l.last_ns) + FRAME_NS } else { now_ns() };
     let surface = with(|l| l.surface.clone());
     let (w, h) = if surface.is_empty() { (0, 0) } else { gpu::canvas_size(&surface).unwrap_or((0, 0)) };
     let scale = crate::ui::win(0).map_or(1.0, |v| v.doc.viewport().scale_f64()) as f32;

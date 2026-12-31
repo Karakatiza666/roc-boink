@@ -3092,6 +3092,9 @@ pub extern fn roc_keep_load(arg0: RocStr, arg1: RocBox) callconv(.c) Keep_load_f
 /// Entrypoint: keep_save_for_host
 pub extern fn roc_keep_save(arg0: RocBox) callconv(.c) Keep_save_for_hostResult;
 
+/// Entrypoint: keep_text_for_host
+pub extern fn roc_keep_text(arg0: RocBox) callconv(.c) RocStr;
+
 /// Entrypoint: kernel_for_host
 pub extern fn roc_kernel(arg0: u32, arg1: u32, arg2: Kernel_for_hostArg2Result, arg3: RocListWith(u8, false), arg4: RocListWith(u8, false)) callconv(.c) __AnonStruct_4988f2abacb09b0d;
 

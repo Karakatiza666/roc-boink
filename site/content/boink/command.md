@@ -15,6 +15,7 @@ boink compiles your templates into a copy of the app in `.boink/<app>/` and runs
 |---|---|
 | `boink new <dir>` | Makes a new app |
 | `boink dev app.roc` | Builds, runs, watches and sends changes to the running app. See <PlatformLink page="dev-mode" text="Dev mode" /> |
+| `boink ask app.roc ASK` | Asks the game that `boink dev` runs for its state or a picture, or pauses it. See [ask](#ask) |
 | `boink check app.roc` | Checks the types |
 | `boink build app.roc` | Builds the app. A web app with no `--output` gets a site in `dist/` |
 | `boink test app.roc` | Runs `roc test` on the app and its modules. See [Testing](/docs/boink/testing) |
@@ -71,6 +72,27 @@ Other options go to `roc`.
 | `-- args` | Arguments of the app |
 
 It also takes the options of `boink build`.
+
+## ask
+
+`boink ask` puts a question to the game that `boink dev app.roc` runs, for a script or a tool of a language model:
+
+```sh
+boink ask app.roc state game.men[3].hp
+boink ask app.roc picture now.png
+```
+
+| Ask | Answer |
+| --- | --- |
+| `state [PATH]` | The model as `Str.inspect` writes it, or the part at the path. A part that is larger than `--limit` (32 KB) is an outline. An opaque type without `to_inspect` is `<opaque>` |
+| `picture FILE.png` | The window, or on the web the largest canvas of the page |
+| `pause`, `go` | The frame loop stands still, or goes on |
+| `step [N]` | A game that stands still runs N frames (1 to 120) of 1/60 s each |
+| `tape start`, `tape save FILE` | Web only: the game starts again and records its input. `save` writes the tape since then |
+
+`step` and `tape start` run code of the game, so a person must say yes to each one. On a phone this is so for each ask. Such an ask ends with exit code 3 and prints a question and `yes id: ID`. Show the question to the person. After a yes, give the same ask again with `--yes=ID`. An id is good for one ask in the next 5 minutes. `boink` cannot see who answered, so a tool must ask the person.
+
+`boink dev` listens on a Unix socket that only programs of the same user can use. It has no port for this, so no web page and no other computer can ask. On Windows `boink ask` is off. Give `--host=` when `boink dev` runs the app on more than one host. A host has 5 seconds for an answer, and an answer has at most 32 MB.
 
 ## explain and emit
 

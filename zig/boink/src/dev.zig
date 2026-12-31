@@ -110,6 +110,7 @@ const pkgfilem = @import("pkgfile.zig");
 const sitem = @import("site.zig");
 const livem = @import("live.zig");
 const devremote = @import("devremote.zig");
+const askm = @import("ask.zig");
 const devserve = @import("devserve.zig");
 const dvuidevm = @import("dvuidev.zig");
 const app_pathm = @import("app_path.zig");
@@ -378,6 +379,13 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
     }
     // The programs of the session before can be those of this one.
     if (dev.site) dev.exported = try dev.hasPages(a);
+    const asks = askm.Listener.start(std.heap.smp_allocator, io, env, try std.fs.path.resolveAlloc(a, &.{ cwd_abs, top, name }), @tagName(host), name, if (host == .web)
+        .{ .web = dev.server.? }
+    else if (dev.rem) |r|
+        .{ .device = r }
+    else
+        .{ .folder = std.fs.path.dirname(dev.desk.state).? });
+    defer if (asks) |l| l.stop();
     interrupt.install();
     if (devserve.to_stdout) try interrupt.followStdin(io);
     defer dev.end();
@@ -1914,6 +1922,7 @@ fn usage(io: Io) !u8 {
 }
 
 test {
+    _ = askm;
     _ = markup;
     _ = devremote;
 }

@@ -123,9 +123,9 @@ const Text = struct {
     dev_export: []const u8,
     /// release: the debug, stat and keep exports.
     debug_exports: []const u8,
-    /// release: the provides of the two keep functions.
+    /// release: the provides of the keep functions.
     keep_provides: []const u8,
-    /// release: the first and the last line of the two keep functions.
+    /// release: the first and the last line of the keep functions.
     keep_first: []const u8,
     keep_last: []const u8,
     /// release: the static render and the page render of the check platform.
@@ -139,10 +139,10 @@ const Text = struct {
 
 const web_text: Text = .{
     .dev_export = "\"start\", ",
-    .debug_exports = "\"debug_on\", \"debug_report\", \"heap_live\", \"live_templates\", \"stat_compiles\", \"stat_probes\", \"stat_allocs\", \"stat_alloc_bytes\", \"stat_all\", \"stat_list\", \"stat_keys\", \"keep_save\", \"keep_put\", \"keep_status\", \"render_page\", \"anchor_places\", ",
-    .keep_provides = "\t\t\"roc_keep_load\": keep_load_for_host,\n\t\t\"roc_keep_save\": keep_save_for_host,\n",
+    .debug_exports = "\"debug_on\", \"debug_report\", \"heap_live\", \"live_templates\", \"stat_compiles\", \"stat_probes\", \"stat_allocs\", \"stat_alloc_bytes\", \"stat_all\", \"stat_list\", \"stat_keys\", \"keep_save\", \"keep_put\", \"keep_status\", \"keep_text\", \"render_page\", \"anchor_places\", ",
+    .keep_provides = "\t\t\"roc_keep_load\": keep_load_for_host,\n\t\t\"roc_keep_save\": keep_save_for_host,\n\t\t\"roc_keep_text\": keep_text_for_host,\n",
     .keep_first = "keep_save_for_host : ",
-    .keep_last = "\t\tOk(keep) => (keep.load)(text, Box.unbox(b)).map_ok(|m| Box.box(m))\n\t\tErr(MissingField) => Err(\"no keep\")\n\t}\n",
+    .keep_last = "keep_text_for_host = |b| Str.inspect(Box.unbox(b))\n",
     .render = "render_for_host = |b| Law.render(main.view, Box.unbox(b))\n",
     .page = "page_for_host = |b| Law.page(main.view, Box.unbox(b))\n",
     .view = "view_for_host = |{}|\n\tmatch main.?ops {\n\t\tOk(ops) => ops(ctx_for, |block, part| settle_for!(block, Template.settled_await(part, ctx_for, settle_for!, Law.settle_roots)))\n\t\tErr(MissingField) => Template.lower_await(main.view, ctx_for, settle_for!, Law.settle_roots)\n\t}\n",
@@ -395,6 +395,11 @@ const test_main = "platform \"\"\n" ++
     "keep_load_for_host : Str, Box(Model) -> Try(Box(Model), Str)\n" ++
     "keep_load_for_host = |text, b|\n" ++
     "\tmatch main.?keep {\n" ++
+    "\t\tOk(keep) => (keep.load)(text, Box.unbox(b)).map_ok(|m| Box.box(m))\n" ++
+    "\t\tErr(MissingField) => Err(\"no keep\")\n" ++
+    "\t}\n" ++
+    "\n" ++
+    "keep_text_for_host : Box(Model) -> Str\n" ++
     web_text.keep_last ++
     "\n" ++
     "apply = 1\n";

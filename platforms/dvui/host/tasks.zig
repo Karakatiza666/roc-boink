@@ -130,7 +130,7 @@ const http_mod = @import("http.zig");
 const stdio_mod = @import("stdio.zig");
 const ws_mod = @import("ws.zig");
 
-const E = engine_mod.Engine(tree_mod.Tree);
+pub const E = engine_mod.Engine(tree_mod.Tree);
 const S = roc.sched.Sched(roc.Glue);
 const jobs = roc.jobs;
 const TaskId = roc.sched.TaskId;
@@ -3432,16 +3432,27 @@ pub fn gameWindow(visible: bool, scale: f32, period_ns: u64) void {
     game.vsync.period_ns = @max(period_ns, 1);
 }
 
+/// `boink ask` (dev.zig): the frame loop stands still, but for `steps` turns of 1/60 s.
+pub const Hold = struct { on: bool = false, steps: u32 = 0, ran: u32 = 0 };
+pub var hold: Hold = .{};
+
 /// The window loop: run the vsync turn when it is due.
 pub fn gameTick() void {
     const now: u64 = @intCast(clockNs());
     if (game.vsync.retry(now) and check_wanted) std.debug.print("[host] gpu: frame loop: retry after throttled\n", .{});
+    if (hold.on) {
+        if (hold.steps == 0 or !gameRunning() or !game.vsync.due(now)) return;
+        hold.steps -= 1;
+        hold.ran += 1;
+        return gameTurn(game.clock.last_ns + std.time.ns_per_s / 60, false);
+    }
     if (gameRunning() and game.vsync.due(now)) return gameTurn(now, false);
     gameArrival();
 }
 
 /// The window loop's bound on its wait, in ns: null while nothing but an event moves the loop.
 pub fn gameWait() ?u64 {
+    if (hold.on and hold.steps == 0) return null;
     const now: u64 = @intCast(clockNs());
     if (game.vsync.retry_ns) |at| if (game.vsync.visible) return at -| now;
     if (game.mail.items.len > 0 and game.arrivalDue(gameSize() != null)) return 0;
@@ -3495,6 +3506,7 @@ fn gameTake(t: *const gpu_api.Api, g: *anyopaque) void {
 
 /// An arrival turn when one is due; not while a vsync turn is due (it takes the reads).
 fn gameArrival() void {
+    if (hold.on) return;
     if (game.readbacks.items.len + game.mail.items.len == 0 or !game.arrivalDue(gameSize() != null)) return;
     if (gpuMutant("dvui-frame-no-arrival")) return;
     if (gpuMutant("dvui-service-mail-no-arrival") and game.readbacks.items.len == 0) return;

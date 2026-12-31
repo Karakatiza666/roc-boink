@@ -23,6 +23,8 @@ pub struct Table {
     apply_error: fn() -> bool,
     apply_specs: fn() -> bool,
     apply_assets: fn(),
+    apply_ask: fn(),
+    surface_image: fn(&str) -> Option<peniko::ImageData>,
     painted: fn(),
     error_path: fn() -> Option<PathBuf>,
     key_of: fn(&crate::blitzview::Blitz, usize) -> String,
@@ -60,6 +62,8 @@ static IMPL: Table = Table {
     apply_error: d::apply_error,
     apply_specs: d::apply_specs,
     apply_assets: d::apply_assets,
+    apply_ask: d::apply_ask,
+    surface_image: d::surface_image,
     painted: d::painted,
     error_path: d::error_path,
     key_of: d::key_of,
@@ -149,6 +153,15 @@ pub fn apply_assets() {
     if let Some(t) = t() {
         (t.apply_assets)()
     }
+}
+pub fn apply_ask() {
+    if let Some(t) = t() {
+        (t.apply_ask)()
+    }
+}
+/// The pixels of the GPU surface `name` while `boink ask` takes a picture.
+pub fn surface_image(name: &str) -> Option<peniko::ImageData> {
+    t().and_then(|t| (t.surface_image)(name))
 }
 pub fn painted() {
     if let Some(t) = t() {

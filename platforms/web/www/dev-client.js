@@ -18,6 +18,8 @@
 //                                  them, the page loads again
 //   mended {}                      a plugin takes its sources again, after a `fail` of assets: the
 //                                  report goes
+//   ask    {n, line}               `boink ask` (zig/boink/src/ask.zig): the page sends its answer to
+//                                  /__boink/answer?n=N, "1" and the bytes, or "0" and why not
 // Level 3 (D4d, docs/DEV-MODEL-KEEP.md 7.2): when the page goes (a reload after a build, or
 // a refresh), it saves the model (`keep_save`) in sessionStorage as `boink-dev-keep`. The
 // next page's runtime.js (served by devserve.zig) gives it to the host before `start`, which runs
@@ -79,6 +81,7 @@ function triple(x, p) {
 
 // Save the model for the next page (a reload or a refresh).
 addEventListener('pagehide', () => {
+  if (fresh) return sessionStorage.removeItem(KEY);
   const x = window.app?.exports;
   if (!x?.keep_save) return;
   let entry;
@@ -169,6 +172,103 @@ setInterval(() => {
   restarts = a.fatal ? Infinity : a.restarts;
   for (; failures < a.taskFailures.length; failures++) tellCrash(a.taskFailures[failures]);
 }, 250);
+
+// `boink ask`. devserve.zig puts two calls of `hold` into game.js: `hold(t, tick)` before each frame gives the time of
+// the frame, or -1 when there is none, and `hold()` says whether the loop stands still.
+let paused = false;
+let steps = 0;
+let ran = 0;
+// The picture of the frame at which the loop stands still. A frame for it would run a turn of the game.
+let still = null;
+// The time of the last frame, 0 before the first one, and the `tick` that waits.
+let last = 0;
+let next = null;
+// Run after the next frame, while its canvas has the picture.
+let after = [];
+// A tape starts with a new game.
+let fresh = false;
+const FRAME_MS = 1000 / 60;
+globalThis[Symbol.for('boink.hold')] = (t, tick) => {
+  if (!tick) return paused;
+  if (paused && !steps) return (next = tick), -1;
+  if (!paused) last = t;
+  else (last += FRAME_MS), steps--, ran++;
+  queueMicrotask(() => after.splice(0).forEach((f) => f()));
+  return last;
+};
+function wake() {
+  const tick = next;
+  next = null;
+  if (tick) requestAnimationFrame(tick);
+}
+// After the next frame: true. False when none comes in `ms`, such as in a game that waits for input.
+const frame = (ms) => new Promise((done) => (after.push(() => done(true)), setTimeout(done, ms, false)));
+// The largest canvas as a PNG, or null. Only right after a frame it surely has the picture.
+const shoot = () => {
+  const all = [...document.querySelectorAll('canvas')].sort((a, b) => b.width * b.height - a.width * a.height);
+  return new Promise((done) => (all[0] ? all[0].toBlob(done) : done(null)));
+};
+
+function game() {
+  if (!last) throw new Error('the app has drawn no frame of a game');
+}
+const asks = {
+  async state() {
+    const x = (await app())?.exports;
+    if (!x?.keep_text) throw new Error('the app does not run');
+    return triple(x, x.keep_text()).text;
+  },
+  async picture() {
+    if (!paused) await frame(500);
+    const png = await (paused ? still : shoot());
+    if (!png) throw new Error('the page has no canvas with a picture, and a page cannot take a picture of its text');
+    return png;
+  },
+  async pause() {
+    game();
+    if (!paused) {
+      await frame(500);
+      paused = true;
+      still = shoot();
+    }
+    return 'the game stands still';
+  },
+  async go() {
+    game();
+    paused = false;
+    wake();
+    return 'the game goes on';
+  },
+  async step(n) {
+    game();
+    if (!paused) throw new Error('the game runs: pause it first');
+    steps = Number(n);
+    ran = 0;
+    wake();
+    while (steps && (await frame(1000)));
+    steps = 0;
+    if (ran) still = shoot();
+    return `${ran} frames`;
+  },
+  async tape(what) {
+    if (what === 'start') return (fresh = true), 'the game starts again and records';
+    const tape = globalThis[Symbol.for('boink.tape')]?.now;
+    if (!tape) throw new Error('no tape runs: ask `tape start`');
+    return tape.bytes();
+  },
+};
+events.addEventListener('ask', async (e) => {
+  const { n, line } = JSON.parse(e.data);
+  const [what, arg] = line.split(' ');
+  let body;
+  try {
+    body = ['1', await asks[what](arg)];
+  } catch (why) {
+    body = ['0', why.message];
+  }
+  await fetch(`/__boink/answer?n=${n}`, { method: 'POST', body: new Blob(body) }).catch(() => {});
+  if (fresh) location.reload();
+});
 
 // The page's app (index.html sets window.app when its mount is done). Before that,
 // window.app is the element with id "app" (the root), so wait for `exports`.

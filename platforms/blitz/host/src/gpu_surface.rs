@@ -3,7 +3,8 @@
 //! scaled to its box. Vello copies the texture into its atlas each frame, so a write of the
 //! app shows at the next redraw. The widget keeps only the registered texture; the surface
 //! (name, texture, size, waiters) is in the host's registry (`gpu_compute::paint`). Without a
-//! surface, or with no GPU device in paint (headless, `vello_cpu` screenshots), it paints nothing.
+//! surface, or with no GPU device in paint (headless, `vello_cpu` screenshots), it paints nothing. Only the picture of
+//! `boink ask` (devimpl.rs) has the surface too.
 
 use anyrender::{PaintScene, RenderContext, ResourceId, Scene};
 use blitz_dom::node::ComputedStyles;
@@ -35,7 +36,15 @@ impl Widget for GpuSurfaceWidget {
 
     fn paint(&mut self, ctx: &mut dyn RenderContext, _styles: &ComputedStyles, width: u32, height: u32, _scale: f64) -> Scene {
         let mut scene = Scene::new();
-        let Some(dev) = ctx.renderer_specific_context().and_then(|c| c.downcast::<DeviceHandle>().ok()) else { return scene };
+        let Some(dev) = ctx.renderer_specific_context().and_then(|c| c.downcast::<DeviceHandle>().ok()) else {
+            // The picture of `boink ask`, which the CPU paints.
+            if let Some(image) = crate::dev::surface_image(&self.name) {
+                let fit = Affine::scale_non_uniform(width as f64 / f64::from(image.width), height as f64 / f64::from(image.height));
+                let brush = ImageBrush { image: &image, sampler: ImageSampler::default() };
+                scene.fill(Fill::NonZero, Affine::IDENTITY, anyrender::Paint::Image(brush), Some(fit), &Rect::new(0.0, 0.0, width as f64, height as f64), Default::default());
+            }
+            return scene;
+        };
         let Some((tex, generation, tw, th)) = crate::gpu_compute::paint(&self.name, &dev, width, height) else {
             if let Some((id, _)) = self.shown.take() {
                 ctx.unregister_resource(id);

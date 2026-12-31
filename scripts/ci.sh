@@ -188,7 +188,7 @@
 #   dev-web            scripts/dev-web.sh       (`boink dev` on the web host, docs/TEMPLATES_DESIGN.md
 #                      12.1 D1 and D2: edits of TodoMVC copies reach the page, a build error
 #                      shows over it, markup edits of the template need no build and keep the
-#                      todos; skipped without Playwright)
+#                      todos; skipped without Playwright); then tests/ask/run.sh web (`boink ask`)
 #   js-component       scripts/js-component.sh  (components of `.js` files as a site, one file, a static export
 #                      and in `boink dev`; the mutants of js.js; skipped without Playwright)
 #   js-bundle          scripts/js-bundle.sh  (component files that import packages, with the esbuild of site/ or
@@ -1100,7 +1100,7 @@ if [ -x tools/playwright/node_modules/.bin/playwright ]; then
 	wanted l3-sets && capped l3-sets "${ported[@]}" 3 auto "$FP" scripts/l3-sets.sh "$SHIM" speed @PORT@
 	capped browser-env tests/browser-env/run.sh "$REAL_ROC"
 	capped wgsl-gpu-test "${Z[@]}" wgsl-gpu-test
-	wanted dev-web && capped dev-web "${ported[@]}" 3 auto "$FP" sh -c '"$1" build host boink plugin-host export-host && scripts/dev-web.sh "$2" "$3"' dev-web "$ZIG" "$REAL_ROC" @PORT@
+	wanted dev-web && capped dev-web "${ported[@]}" 3 auto "$FP" sh -c '"$1" build host boink plugin-host export-host && scripts/dev-web.sh "$2" "$3" && PORT=$3 bash tests/ask/run.sh "$2" web' dev-web "$ZIG" "$REAL_ROC" @PORT@
 	wanted js-component && capped js-component "${ported[@]}" 1 auto "$FP" sh -c '"$1" build host boink plugin-host export-host && scripts/js-component.sh "$2" "$3"' js-component "$ZIG" "$REAL_ROC" @PORT@
 	wanted js-bundle && capped js-bundle "${ported[@]}" 1 auto "$FP" sh -c '"$1" build host boink plugin-host export-host && scripts/js-bundle.sh "$2" "$3"' js-bundle "$ZIG" "$REAL_ROC" @PORT@
 	wanted npm-files && capped npm-files "${ported[@]}" 1 auto "$FP" sh -c '"$1" build host boink plugin-host export-host && scripts/npm-files.sh "$2" "$3"' npm-files "$ZIG" "$REAL_ROC" @PORT@

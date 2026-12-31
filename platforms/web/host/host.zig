@@ -1669,7 +1669,7 @@ export fn render_static() usize {
 // Check host only: the release platforms neither provide nor export them.
 // ---------------------------------------------------------------------------
 
-/// [code, len, bytes] of the last `keep_save`.
+/// [code, len, bytes] of the last `keep_save` or `keep_text`.
 var KEEP_SAVED: usize = 0;
 /// [code, len, bytes] of the load in the last `start`.
 var KEEP_LOADED: usize = 0;
@@ -1691,6 +1691,15 @@ fn keepSave() callconv(.c) usize {
     const r = abi.roc_keep_save(@ptrFromInt(E.MODEL));
     const s = if (r.tag == .Ok) r.payload_ok() else r.payload_err();
     const out = keepOut(&KEEP_SAVED, @backingInt(r.tag), slice(&s));
+    abi.roc_drop_str(s);
+    return out;
+}
+
+/// The model as text (`boink ask APP state`): [1, len, text].
+fn keepText() callconv(.c) usize {
+    mem.incref(E.MODEL);
+    const s = abi.roc_keep_text(@ptrFromInt(E.MODEL));
+    const out = keepOut(&KEEP_SAVED, 1, slice(&s));
     abi.roc_drop_str(s);
     return out;
 }
@@ -2366,6 +2375,7 @@ comptime {
         @export(&statAll, .{ .name = "stat_all" });
         @export(&statList, .{ .name = "stat_list" });
         @export(&keepSave, .{ .name = "keep_save" });
+        @export(&keepText, .{ .name = "keep_text" });
         @export(&keepPut, .{ .name = "keep_put" });
         @export(&keepStatus, .{ .name = "keep_status" });
         @export(&renderPage, .{ .name = "render_page" });

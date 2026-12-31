@@ -918,8 +918,7 @@ pub fn task_handles() -> usize {
     with(|g| g.h.values().filter(|(_, o)| *o == Owner::Task).count())
 }
 
-/// Spec host only (`host surface`): the size and the RGBA rows of the surface of `name`.
-#[cfg(feature = "spec")]
+/// The size and the RGBA rows of the surface of `name`, for the spec host (`host surface`) and `boink ask`.
 pub fn read_surface(name: &str) -> Result<(u32, u32, Vec<u8>), String> {
     let (tex, w, h, d, q) = with(|g| {
         let Some((Obj::Surface(s), _)) = g.names.get(name).and_then(|id| g.h.get(id)) else { return Err(format!("no GPU surface of the name {name:?}")) };

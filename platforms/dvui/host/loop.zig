@@ -830,6 +830,11 @@ pub fn run(args_in: []const []const u8) u8 {
         if (E.Core.COUNTERS and devmod.on()) E.Core.devBigEach();
         if (devmod.on()) switch (devmod.poll(&E.devSwap)) {
             1, 3 => dvui_at = 0,
+            4 => {
+                if (st.shot) |old| gpa.free(old);
+                st.shot = gpa.dupe(u8, devmod.picture_path) catch oom();
+                dvui_at = 0;
+            },
             2 => {
                 devmod.window_place = windowPlace();
                 devmod.save(E.Core.MODEL);

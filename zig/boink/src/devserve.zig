@@ -5,10 +5,12 @@
 //! |--------------------------------------|------------------------------------------------------------|
 //! | `GET /__boink/events`                | the event stream (SSE): `hello`, then `reload`, `fail`, `specs`, `pages`, `assets`, `mended` |
 //! | `POST /__boink/keep`                 | the page's keep line, printed on the log; 204              |
+//! | `POST /__boink/answer?n=N`           | the page's answer to event `ask` N (`boink ask`, ask.zig); 204 |
 //! | `GET /__boink/dev.js`                | `dev-client.js` of the server directory                    |
 //! | `/`, when the base is not `/`        | 302 to the base                                            |
 //! | `<base>/`, `<base>/index.html`       | the shell of `<out>/site/` with the dev client, or "building" |
 //! | `<base>/_boink/runtime.js`           | the server directory's runtime.js with the keep line       |
+//! | `<base>/_boink/game.js`              | the same with the hooks of `boink ask pause` and `step`    |
 //! | `<base>/_boink/boot.js`, `app.wasm`  | `<out>/site/_boink/boot.js`, `<out>/app.wasm`              |
 //! | `<base>/_boink/js/<file>`            | `<out>/site/_boink/js/<file>`: the components of the app   |
 //! | `<base>/_boink/<add-on>.js`          | the server directory's add-on (site.zig `addon_names`)     |
@@ -33,6 +35,7 @@ const builtin = @import("builtin");
 const Io = std.Io;
 const sitem = @import("site.zig");
 const livem = @import("live.zig");
+const askm = @import("ask.zig");
 
 /// What boink tells the pages.
 pub const Msg = union(enum) {
@@ -89,6 +92,12 @@ const keep_put =
     "  // boink dev (D4d): the model the last page saved, for keep.load in start; not in a restart after a trap (KT6).\n" ++
     "  try { const k = JSON.parse(sessionStorage.getItem('boink-dev-keep') ?? 'null'); if (!life.n && k?.ok && x.keep_put) x.keep_put(...writeStr(k.text)); } catch {}\n";
 
+/// Lines of game.js, each with what comes after it: `boink ask` holds the frame loop (dev-client.js, `hold`).
+const game_hooks = [_][2][]const u8{
+    .{ "const tick = (t) => {", " if ((t = globalThis[Symbol.for('boink.hold')]?.(t, tick) ?? t) < 0) return;" },
+    .{ "const turn = (ns, n) => {", " if (n && globalThis[Symbol.for('boink.hold')]?.()) return true;" },
+};
+
 /// Served until the first good build has written the shell; its dev client loads the page then.
 const building = "<!doctype html><html><head><meta charset=\"utf-8\"><title>boink dev</title></head><body><p>boink dev: building. The app loads here when the first build is good.</p></body></html>";
 
@@ -118,6 +127,13 @@ pub const Server = struct {
     /// The number of the last event; event `n` is `ring[n % ring_len]`.
     seq: u64 = 0,
     ring: [ring_len][]u8 = @splat(&.{}),
+    /// The ask that waits for the answer of a page (0: none), and the answer, in `gpa`.
+    asked: u32 = 0,
+    /// Its words, for a page that connects while it waits.
+    asked_line: []const u8 = "",
+    answered: ?askm.Reply = null,
+    /// A tape runs: the page loads tape.js before the app.
+    taping: bool = false,
 
     /// Listen on 127.0.0.1 and serve. `gpa` must be thread-safe.
     pub fn start(gpa: std.mem.Allocator, io: Io, opts: Options) !*Server {
@@ -165,7 +181,39 @@ pub const Server = struct {
         gpa.free(s.state.@"error");
         gpa.free(s.state.nokeep);
         if (s.state.specs) |x| gpa.free(x.data);
+        s.dropAnswer();
         gpa.destroy(s);
+    }
+
+    /// `boink ask`: send `line` to the pages and wait for the first answer.
+    pub fn ask(s: *Server, a: std.mem.Allocator, n: u32, line: []const u8, ms: i64) !askm.Reply {
+        const io = s.io;
+        s.mutex.lockUncancelable(io);
+        defer s.mutex.unlock(io);
+        const starts_tape = std.mem.eql(u8, line, "tape start");
+        if (starts_tape) s.taping = true;
+        errdefer s.taping = s.taping and !starts_tape;
+        s.asked = n;
+        s.asked_line = line;
+        defer s.asked = 0;
+        defer s.dropAnswer();
+        s.sendLocked(try event(s.gpa, "ask", .{ .n = n, .line = line }));
+        const deadline = (Io.Timeout{ .duration = .{ .raw = .fromMilliseconds(ms), .clock = .awake } }).toDeadline(io);
+        while (s.answered == null) s.changed.waitTimeout(io, &s.mutex, deadline) catch |e| switch (e) {
+            error.Timeout => return .{ .bad = "no page gave an answer: open the page, and keep its tab in front" },
+            error.Canceled => return error.Canceled,
+        };
+        return switch (s.answered.?) {
+            .good => |t| .{ .good = try a.dupe(u8, t) },
+            .bad => |t| .{ .bad = try a.dupe(u8, t) },
+        };
+    }
+
+    fn dropAnswer(s: *Server) void {
+        if (s.answered) |r| switch (r) {
+            inline else => |t| s.gpa.free(t),
+        };
+        s.answered = null;
     }
 
     /// Keep the message's state and send it to every page.
@@ -224,9 +272,14 @@ pub const Server = struct {
                 break :blk f;
             },
         };
+        s.sendLocked(frame);
+    }
+
+    /// `frame` is in `gpa`, and it is the server's from here on.
+    fn sendLocked(s: *Server, frame: []u8) void {
         s.seq += 1;
         const slot = &s.ring[s.seq % ring_len];
-        gpa.free(slot.*);
+        s.gpa.free(slot.*);
         slot.* = frame;
         s.changed.broadcast(s.io);
     }
@@ -357,6 +410,7 @@ const Exchange = struct {
         const get = head.method == .GET or head.method == .HEAD;
         if (get and eql(url, "/__boink/events")) return x.events();
         if (head.method == .POST and eql(url, "/__boink/keep")) return x.keep();
+        if (head.method == .POST and eql(url, "/__boink/answer")) return x.answerAsk();
         if (!get) return x.notFound();
         const dir = blk: {
             x.s.mutex.lockUncancelable(x.s.io);
@@ -383,6 +437,7 @@ const Exchange = struct {
         if (std.mem.startsWith(u8, rest, "/_boink/")) {
             const name = rest["/_boink/".len..];
             if (eql(name, "runtime.js")) return x.runtime(dir);
+            if (eql(name, "game.js")) return x.game(dir);
             if (eql(name, "boot.js")) return x.fileOr404(try x.join(&.{ x.s.opts.out, "site", "_boink", "boot.js" }), "text/javascript", false);
             if (eql(name, "app.wasm")) return x.fileOr404(try x.join(&.{ x.s.opts.out, "app.wasm" }), "application/wasm", true);
             if (std.mem.startsWith(u8, name, "js/")) {
@@ -480,9 +535,22 @@ const Exchange = struct {
         return .{ .build = x.s.state.build, .pages = x.s.state.pages };
     }
 
+    /// The recorder of core `Tape` after `boink ask tape start`. A plain script runs before the modules that start the
+    /// app. "" when the app loads it itself.
+    fn tapeTag(x: *Exchange) ![]const u8 {
+        x.s.mutex.lockUncancelable(x.s.io);
+        const taping = x.s.taping;
+        x.s.mutex.unlock(x.s.io);
+        if (!taping) return "";
+        const boot = try x.read(try x.join(&.{ x.s.opts.out, "site", "_boink", "boot.js" })) orelse return "";
+        if (std.mem.indexOf(u8, boot, "tape.js") != null) return "";
+        const at = try x.siteBase();
+        return std.fmt.allocPrint(x.a, "<script src=\"{s}/_boink/tape.js\"></script>", .{if (eql(at, "/")) "" else at});
+    }
+
     fn withClient(x: *Exchange, html: []const u8, at: ?usize, n: Numbers, status: std.http.Status) !void {
         const pages = if (n.pages > 0) try std.fmt.allocPrint(x.a, "&pages={d}", .{n.pages}) else "";
-        const tag = try std.fmt.allocPrint(x.a, "<script type=\"module\" src=\"/__boink/dev.js?build={d}{s}\"></script>", .{ n.build, pages });
+        const tag = try std.fmt.allocPrint(x.a, "{s}<script type=\"module\" src=\"/__boink/dev.js?build={d}{s}\"></script>", .{ try x.tapeTag(), n.build, pages });
         const body = if (at) |k|
             try std.mem.concat(x.a, u8, &.{ html[0..k], tag, "\n", html[k..] })
         else
@@ -502,6 +570,20 @@ const Exchange = struct {
         };
         const body = try std.mem.concat(x.a, u8, &.{ js[0..at], keep_put, js[at..] });
         return x.send(.ok, "text/javascript", body, &.{});
+    }
+
+    /// game.js with `game_hooks`.
+    fn game(x: *Exchange, dir: ?[]const u8) !void {
+        const d = dir orelse return x.plain(.service_unavailable, "starting");
+        var js: []const u8 = try x.read(try x.join(&.{ d, "game.js" })) orelse return x.notFound();
+        for (game_hooks) |h| {
+            const at = std.mem.indexOf(u8, js, h[0]) orelse {
+                x.s.say("boink dev: game.js has no line `{s}`: update devserve.zig (`boink ask pause` does nothing)\n", .{h[0]});
+                continue;
+            };
+            js = try std.mem.concat(x.a, u8, &.{ js[0 .. at + h[0].len], h[1], js[at + h[0].len ..] });
+        }
+        return x.send(.ok, "text/javascript", js, &.{});
     }
 
     fn serverFile(x: *Exchange, dir: ?[]const u8, name: []const u8) !void {
@@ -580,10 +662,7 @@ const Exchange = struct {
     }
 
     fn keep(x: *Exchange) !void {
-        if (x.origin) |o| {
-            if (!std.mem.startsWith(u8, o, "http://") or !ourHost(o["http://".len..]))
-                return x.plain(.forbidden, "bad origin");
-        }
+        if (x.origin) |o| if (!ourOrigin(o)) return x.plain(.forbidden, "bad origin");
         var line: []const u8 = "";
         if (x.keep_alive) {
             var body_buf: [256]u8 = undefined;
@@ -606,6 +685,41 @@ const Exchange = struct {
         // Do not cut inside a UTF-8 sequence.
         while (n > 0 and n < out.items.len and out.items[n] & 0xc0 == 0x80) n -= 1;
         x.s.say("boink dev: {s}\n", .{out.items[0..n]});
+        return x.send(.no_content, "text/plain", "", &.{});
+    }
+
+    /// The body: `1` and the bytes, or `0` and why not. Only a page of this server has the `Origin`.
+    fn answerAsk(x: *Exchange) !void {
+        if (!ourOrigin(x.origin orelse "")) return x.plain(.forbidden, "bad origin");
+        const target = x.req.head.target;
+        const at = std.mem.indexOf(u8, target, "?n=") orelse return x.plain(.bad_request, "no number");
+        const n = std.fmt.parseInt(u32, target[at + 3 ..], 10) catch return x.plain(.bad_request, "no number");
+        const s = x.s;
+        const waits = blk: {
+            s.mutex.lockUncancelable(s.io);
+            defer s.mutex.unlock(s.io);
+            break :blk n != 0 and s.asked == n and s.answered == null;
+        };
+        // Nothing asked: the body is not read, so the connection ends.
+        x.keep_alive = x.keep_alive and waits;
+        if (!waits) return x.plain(.conflict, "nothing asked");
+        var body_buf: [4096]u8 = undefined;
+        const body = try x.req.readerExpectContinue(&body_buf);
+        const got = body.allocRemaining(s.gpa, .limited(askm.max_answer)) catch |e| {
+            x.keep_alive = false;
+            return if (e == error.StreamTooLong) x.plain(.payload_too_large, "too large") else e;
+        };
+        defer s.gpa.free(got);
+        if (got.len == 0) return x.plain(.bad_request, "empty");
+        const rest = try s.gpa.dupe(u8, got[1..]);
+        {
+            s.mutex.lockUncancelable(s.io);
+            defer s.mutex.unlock(s.io);
+            if (s.asked == n and s.answered == null) {
+                s.answered = if (got[0] == '1') .{ .good = rest } else .{ .bad = rest };
+                s.changed.broadcast(s.io);
+            } else s.gpa.free(rest);
+        }
         return x.send(.no_content, "text/plain", "", &.{});
     }
 
@@ -647,6 +761,12 @@ const Exchange = struct {
                     const hello = try event(s.gpa, "hello", s.state);
                     defer s.gpa.free(hello);
                     try out.appendSlice(s.gpa, hello);
+                    // A page that comes back must not run code of the game a second time for one yes.
+                    if (s.asked != 0 and s.answered == null and !std.mem.startsWith(u8, s.asked_line, "step") and !std.mem.startsWith(u8, s.asked_line, "tape")) {
+                        const again = try event(s.gpa, "ask", .{ .n = s.asked, .line = s.asked_line });
+                        defer s.gpa.free(again);
+                        try out.appendSlice(s.gpa, again);
+                    }
                 } else if (s.seq == seen) {
                     try out.appendSlice(s.gpa, ": ping\n\n");
                 } else {
@@ -709,6 +829,11 @@ fn urlPath(a: std.mem.Allocator, target: []const u8) !?[]const u8 {
     if (!std.unicode.utf8ValidateSlice(path) or std.mem.indexOfScalar(u8, path, 0) != null) return null;
     if (std.mem.startsWith(u8, path, "//")) return null;
     return path;
+}
+
+/// Whether a page of this server sent the request.
+fn ourOrigin(origin: []const u8) bool {
+    return std.mem.startsWith(u8, origin, "http://") and ourHost(origin["http://".len..]);
 }
 
 /// `name` or `name:port` where the name is this machine's loopback: any port, since a forward
@@ -1483,4 +1608,35 @@ test "a port in use is refused; a stopped server's port is free again" {
     defer e.close();
     const again = try Server.start(testing.allocator, tio, opts);
     again.stop();
+}
+
+test "ask: only a page of this server answers, once, and only what was asked" {
+    var f: Fixture = undefined;
+    try f.init(1000);
+    defer f.deinit();
+    const a = f.arena.allocator();
+    const ours = try std.fmt.allocPrint(a, "Origin: http://127.0.0.1:{d}\r\nContent-Length: 3\r\n\r\n1hi", .{f.s.port()});
+    const post_it = struct {
+        fn of(g: *Fixture, n: u32, rest: []const u8) !u16 {
+            return (try g.raw(try std.fmt.allocPrint(g.arena.allocator(), "POST /__boink/answer?n={d} HTTP/1.1\r\nHost: 127.0.0.1:{d}\r\nConnection: close\r\n{s}", .{ n, g.s.port(), rest }))).status;
+        }
+    }.of;
+    try testing.expectEqual(409, try post_it(&f, 7, ours));
+    // Its own memory: the main task uses that of the fixture.
+    var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+    defer arena.deinit();
+    var asked = try tio.concurrent(Server.ask, .{ f.s, arena.allocator(), 7, "state", 5000 });
+    defer _ = asked.cancel(tio) catch {};
+    while (blk: {
+        f.s.mutex.lockUncancelable(tio);
+        defer f.s.mutex.unlock(tio);
+        break :blk f.s.asked != 7;
+    }) try tio.sleep(.fromMilliseconds(1), .awake);
+    for ([_][]const u8{ "", "Origin: http://evil.test\r\n", "Origin: null\r\n" }) |o|
+        try testing.expectEqual(403, try post_it(&f, 7, try std.fmt.allocPrint(a, "{s}Content-Length: 3\r\n\r\n1no", .{o})));
+    try testing.expectEqual(409, try post_it(&f, 6, ours));
+    try testing.expectEqual(204, try post_it(&f, 7, ours));
+    try testing.expectEqualStrings("hi", (try asked.await(tio)).good);
+    try testing.expectEqual(409, try post_it(&f, 7, ours));
+    try testing.expectEqualStrings("no page gave an answer: open the page, and keep its tab in front", (try f.s.ask(a, 8, "state", 10)).bad);
 }

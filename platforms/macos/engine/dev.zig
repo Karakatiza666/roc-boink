@@ -34,10 +34,15 @@
 //!   when no task took them, goes into `dev-assets-taken`. A file that is not there is a line of the
 //!   log, and a report on the screen when it is a file of the packs.
 //!
+//! - **`boink ask`.** `dev-ask` next to the state file: `ask N WORDS` (zig/boink/src/ask.zig). The answer goes into
+//!   `dev-answer`: `N ok` or `N error`, a line end, and the bytes. On Android the host answers `picture` (Dev.kt).
+//!
 //! On the desktop errors of a build go to boink's terminal; the running app stays as it is.
 const std = @import("std");
+const builtin = @import("builtin");
 const engine = @import("root.zig");
 const abi = @import("roc_platform_abi.zig");
+const frame_loop = @import("frame_loop.zig");
 const media = @import("media.zig");
 const media_api = @import("media_api");
 const host_parts = @import("parts.zig");
@@ -56,6 +61,7 @@ extern fn rename(from: [*:0]const u8, to: [*:0]const u8) c_int;
 extern fn fopen(path: [*:0]const u8, mode: [*:0]const u8) ?*anyopaque;
 extern fn fwrite(p: [*]const u8, size: usize, n: usize, f: *anyopaque) usize;
 extern fn fclose(f: *anyopaque) c_int;
+extern fn boink_host_frame_now() u64;
 
 /// The entries of dev mode, set only by `roc_dev`.
 pub const Table = struct {
@@ -84,6 +90,12 @@ var ASSETS: [:0]const u8 = "";
 var TAKEN: [:0]const u8 = "";
 var TAKEN_NEW: [:0]const u8 = "";
 var ASSETS_SEQ: u32 = 0;
+var ASK: [:0]const u8 = "";
+var ASK_N: u32 = 0;
+var ANSWER: [:0]const u8 = "";
+var ANSWER_NEW: [:0]const u8 = "";
+/// The ask that waits for the frames of a `step`, and when it ends without the rest.
+var STEP: ?struct { n: u32, until_ns: u64 } = null;
 /// The text of `dev-error` at the last poll (owned).
 var ERROR: []u8 = &.{};
 /// `BOINK_DEV_BUILD` (null: any build).
@@ -122,6 +134,9 @@ pub fn on() void {
         FILES = files;
         host_parts.given.opener = &Files.opener;
     } else heap.free(files);
+    ASK = std.mem.concatWithSentinel(heap, u8, &.{ dir, "/dev-ask" }, 0) catch return;
+    ANSWER = std.mem.concatWithSentinel(heap, u8, &.{ dir, "/dev-answer" }, 0) catch return;
+    ANSWER_NEW = std.mem.concatWithSentinel(heap, u8, &.{ dir, "/dev-answer.tmp" }, 0) catch return;
     if (getenv("BOINK_DEV_BUILD")) |b| BUILD = std.fmt.parseInt(u32, std.mem.span(b), 10) catch null;
     if (readFile(STATE)) |text| {
         defer heap.free(text);
@@ -279,9 +294,57 @@ fn pollAssets() void {
     const taken = if (media.running()) |m| m.table.changed(m.svc, paths.ptr, paths.len) != 0 else false;
     say("changed assets {d} {s}", .{ seq, if (taken) "taken" else "not taken" });
     var buf: [32]u8 = undefined;
-    const answer = std.fmt.bufPrint(&buf, "{d} {d}\n", .{ seq, @intFromBool(taken) }) catch return;
+    const line = std.fmt.bufPrint(&buf, "{d} {d}\n", .{ seq, @intFromBool(taken) }) catch return;
     // The reader sees a whole answer.
-    if (!writeFile(TAKEN_NEW, &.{answer}) or rename(TAKEN_NEW, TAKEN) != 0) say("cannot write {s}", .{TAKEN});
+    if (!writeFile(TAKEN_NEW, &.{line}) or rename(TAKEN_NEW, TAKEN) != 0) say("cannot write {s}", .{TAKEN});
+}
+
+/// A new ask in `dev-ask`, and the `step` that waits.
+fn pollAsk() void {
+    const hold = &frame_loop.hold;
+    if (STEP) |w| if (hold.steps == 0 or boink_host_frame_now() >= w.until_ns) {
+        hold.steps = 0;
+        var buf: [32]u8 = undefined;
+        answer(w.n, true, std.fmt.bufPrint(&buf, "{d} frames", .{hold.ran}) catch "");
+        STEP = null;
+    };
+    const text = readFile(ASK) orelse return;
+    defer heap.free(text);
+    var words = std.mem.tokenizeAny(u8, text, " \n");
+    if (!std.mem.eql(u8, words.next() orelse "", "ask")) return;
+    const n = std.fmt.parseInt(u32, words.next() orelse "", 10) catch return;
+    if (n == ASK_N) return;
+    ASK_N = n;
+    const what = words.next() orelse "";
+    const eql = std.mem.eql;
+    if (eql(u8, what, "state")) {
+        if (A.E.MODEL == null) return answer(n, false, "the app does not run");
+        abi.increfBox(A.E.MODEL, 1);
+        const s = abi.roc_inspect(A.E.MODEL);
+        defer abi.roc_drop_str(s);
+        answer(n, true, if (s.len() == 0) "" else s.asSlice());
+    } else if (eql(u8, what, "picture")) {
+        if (!builtin.abi.isAndroid()) answer(n, false, "this host gives no picture");
+    } else if (eql(u8, what, "tape")) {
+        answer(n, false, "only the web host records a tape");
+    } else if (!frame_loop.hasRun()) {
+        answer(n, false, "the app has drawn no frame of a game");
+    } else if (eql(u8, what, "pause") or eql(u8, what, "go")) {
+        hold.on = eql(u8, what, "pause");
+        answer(n, true, if (hold.on) "the game stands still" else "the game goes on");
+    } else if (eql(u8, what, "step") and hold.on) {
+        hold.steps = std.fmt.parseInt(u32, words.next() orelse "", 10) catch 0;
+        hold.ran = 0;
+        // Each frame has 20 ms, and a game that waits for input draws none.
+        STEP = .{ .n = n, .until_ns = boink_host_frame_now() + std.time.ns_per_s + @as(u64, hold.steps) * 20 * std.time.ns_per_ms };
+    } else answer(n, false, "the game runs: pause it first");
+}
+
+fn answer(n: u32, ok: bool, bytes: []const u8) void {
+    var buf: [32]u8 = undefined;
+    const head = std.fmt.bufPrint(&buf, "{d} {s}\n", .{ n, if (ok) "ok" else "error" }) catch return;
+    // The reader sees a whole answer.
+    if (!writeFile(ANSWER_NEW, &.{ head, bytes }) or rename(ANSWER_NEW, ANSWER) != 0) say("cannot write {s}", .{ANSWER});
 }
 
 /// The first line of `dev-specs` (at most 64 bytes), or null when there is none.
@@ -324,6 +387,7 @@ fn poll() u32 {
     if (TERM.load(.acquire) or exists(QUIT)) return 2;
     readError();
     pollAssets();
+    pollAsk();
     // The dev warning of an each that is not lazy: the test hosts only, so the release archive has no scan.
     if (@hasDecl(@import("root"), "boink_test_entries")) A.devBigEach();
     var buf: [64]u8 = undefined;

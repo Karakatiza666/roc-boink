@@ -83,6 +83,7 @@ pub fn stop() void {
     gpa.free(surface_name);
     surface_name = &.{};
     m = .{};
+    hold = .{};
     unsupported = false;
     told = false;
     devices = .{};
@@ -139,6 +140,15 @@ fn wrote() void {
     m.wrote();
 }
 
+/// `boink ask` (dev.zig): the loop stands still, but for `steps` turns of 1/60 s.
+pub const Hold = struct { on: bool = false, steps: u32 = 0, ran: u32 = 0 };
+pub var hold: Hold = .{};
+
+/// The loop has run a turn.
+pub fn hasRun() bool {
+    return m.frame > 0;
+}
+
 pub fn vsync(now_ns: u64, present_ns: u64, scale: f32) void {
     if (TRACE and tape.player() != null) return;
     // The steps of a test run come faster than the GPU, and each is a turn.
@@ -146,7 +156,14 @@ pub fn vsync(now_ns: u64, present_ns: u64, scale: f32) void {
         if (times_api.api()) |t| t.skipped();
         return;
     }
-    var turn = m.vsync(now_ns, present_ns, scale) orelse return;
+    var at = now_ns;
+    if (hold.on) {
+        if (hold.steps == 0 or !m.running()) return;
+        hold.steps -= 1;
+        hold.ran += 1;
+        at = m.clock.last_ns + std.time.ns_per_s / 60;
+    }
+    var turn = m.vsync(at, present_ns, scale) orelse return;
     A.external("boink_engine_frame_vsync", &doVsync, &turn);
 }
 
@@ -164,7 +181,7 @@ fn doVsync(ctx: *anyopaque) void {
 /// The GPU thread or a service woke the host (inside `boink_engine_work_done`).
 fn arrived() void {
     if (TRACE and tape.player() != null) return;
-    if (!m.wantsArrival()) return;
+    if (hold.on or !m.wantsArrival()) return;
     var answer: gpu_api.Answer = .{};
     const got = tasks.gpuTakeFrame(&answer);
     if (!got and mail.items.len == 0) return;

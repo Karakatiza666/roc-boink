@@ -785,6 +785,7 @@ impl App {
         crate::dev::apply_specs();
         // New files of `assets/` for the tasks that watch them.
         crate::dev::apply_assets();
+        crate::dev::apply_ask();
         // The app-level quit (Cmd+Q on macOS, quit.rs): the main window's close.
         if crate::quit::take() {
             self.close_requested(el, 0);

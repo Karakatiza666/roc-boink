@@ -1,7 +1,7 @@
 # Mutants of zig/boink/src/devserve.zig: each edit must make its unit tests fail. Run by the
 # boink-test step (zig build boink-test); alone:
 #   python3 -I tests/boink/devserve_mutants.py tools/zig/zig
-# Each runs `zig test` on a copy, beside a site.zig that holds only the names it reads (seconds).
+# Each runs `zig test` on a copy, beside a site.zig and an ask.zig that hold only the names it reads (seconds).
 # Exits 1 when a mutant survives or does not apply.
 import os, shutil, subprocess, sys
 
@@ -22,7 +22,9 @@ muts = [
     ("backslash: the segment rule accepts \\", 'std.mem.indexOfAny(u8, seg, "\\\\:\\x00")', 'std.mem.indexOfAny(u8, seg, ":\\x00")'),
     ("host: the Host check is off", "if (hosts != 1 or !ourHost(x.host.?)) return", "if (false) return"),
     ("host-name: a name that starts like a loopback name is accepted", "eqlIgnoreCase(host[0..end], name)) return true;", "startsWithIgnoreCase(host, name)) return true;"),
-    ("origin: a foreign Origin is accepted", 'or !ourHost(o["http://".len..]))', "or false)"),
+    ("origin: a foreign Origin is accepted", 'and ourHost(origin["http://".len..]);', "and origin.len > 0;"),
+    ("answer-origin: a program with no Origin answers an ask", 'ourOrigin(x.origin orelse "")', 'ourOrigin(x.origin orelse "http://localhost")'),
+    ("answer-number: an answer to an older ask counts", "break :blk n != 0 and s.asked == n and", "break :blk n != 0 and"),
     ("keepline: runtime.js has no keep line", "&.{ js[0..at], keep_put, js[at..] }", "&.{ js[0..at], js[at..] }"),
     ("keepline-crlf: a CRLF runtime.js gets no keep line", 'std.mem.indexOf(u8, js, std.mem.trimEnd(u8, start_line, "\\n"))', "std.mem.indexOf(u8, js, start_line)"),
     ("hello-state: hello sends build 0", 'const hello = try event(s.gpa, "hello", s.state);', 'const hello = try event(s.gpa, "hello", State{ .@"error" = s.state.@"error", .specs = s.state.specs, .nokeep = s.state.nokeep });'),
@@ -57,6 +59,10 @@ def main():
     shutil.rmtree(d, ignore_errors=True)
     os.makedirs(d)
     with open(os.path.join(d, "site.zig"), "w", encoding="utf-8") as h:
+        h.writelines(names)
+    with open("zig/boink/src/ask.zig", encoding="utf-8") as h:
+        names = [l for l in h if l.startswith(("pub const Reply ", "pub const max_answer "))]
+    with open(os.path.join(d, "ask.zig"), "w", encoding="utf-8") as h:
         h.writelines(names)
     for name in ("live.zig", "text.zig"):
         shutil.copy(os.path.join("zig/boink/src", name), d)

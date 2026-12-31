@@ -1,0 +1,14 @@
+<script lang="roc">
+import core.Ctx
+import Dial
+
+Model : { game : Dial.World, note : Str }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, ctx| Dial.start!(ctx)
+</script>
+
+<column spacing={12} padding={All(20)}>
+	<gpu-surface id="dial" name="dial" width={Fixed(320)} height={Fixed(180)} />
+	<text id="fault">{game.fault}</text>
+</column>

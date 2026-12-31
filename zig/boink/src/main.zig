@@ -112,6 +112,7 @@ const usage =
     \\       boink flavor --platform=web --axes=release [-o out.roc] main.roc
     \\       boink flavor --pick|--list --platform=web [--axes=...]
     \\       boink dev [--host=web|blitz|macos|dvui|android|ios] [--device=ID] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--no-host-build] [build options] [app.roc] [-- app arguments]
+    \\       boink ask [--host=H] [--yes=ID] [--limit=BYTES] APP.roc state [PATH]|picture FILE|pause|go|step [N]|tape start|tape save FILE
     \\
     ;
 
@@ -374,6 +375,8 @@ fn run(ctx: *Ctx, args: []const [:0]const u8) !u8 {
     // Platform flavors (docs/BUILD_FLAVORS.md).
     if (std.mem.eql(u8, cmd, "flavor")) return @import("flavor.zig").main(ctx.a, ctx.io, args[2..]);
     if (std.mem.eql(u8, cmd, "dev")) return @import("dev.zig").main(ctx.a, ctx.io, ctx.env, args[2..]);
+    // A question to the game that `boink dev` runs.
+    if (std.mem.eql(u8, cmd, "ask")) return @import("ask.zig").main(ctx.a, ctx.io, ctx.env, args[2..]);
     if (std.mem.eql(u8, cmd, "new")) return @import("new.zig").main(ctx.a, ctx.io, ctx.env, args[2..]);
     // `<script module>` to `<script public>` and the known names, in place (docs/SCRIPT_MODULE_DESIGN.md 6.1).
     if (std.mem.eql(u8, cmd, "migrate")) return @import("migrate.zig").main(ctx.a, ctx.io, args[2..]);

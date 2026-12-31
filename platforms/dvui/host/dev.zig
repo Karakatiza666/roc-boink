@@ -29,6 +29,8 @@
 //! - **Assets.** A new first line `assets <seq>` of `dev-assets` next to the state file: the other
 //!   lines are paths of changed files, and a task of the app that watches them gets them. The answer
 //!   `<seq> 1`, or `<seq> 0` when no task took them, goes into `dev-assets-taken`.
+//! - **`boink ask`.** `dev-ask` next to the state file: `ask N WORDS` (zig/boink/src/ask.zig). The answer goes into
+//!   `dev-answer`: `N ok` or `N error`, a line end, and the bytes: a text, or the PNG of the main window.
 //! - **Window place.** The state file has `window main X Y W H` (`- -` for X Y where the system
 //!   gives no position: Wayland). The start reads it into `window_place`, the window host places
 //!   its main window from it and sets it again before `save`.
@@ -71,6 +73,16 @@ var ERROR_FILE: [:0]const u8 = "";
 var ASSETS: [:0]const u8 = "";
 var ASSETS_SEQ: u32 = 0;
 var TAKEN: [:0]const u8 = "";
+var ASK: [:0]const u8 = "";
+var ASK_N: u32 = 0;
+var ANSWER: [:0]const u8 = "";
+var ANSWER_NEW: [:0]const u8 = "";
+/// Where the window writes the picture of an ask.
+pub var picture_path: [:0]const u8 = "";
+/// Asks that wait for a picture and for the frames of a `step`: the number, and when it ends without the rest.
+var PICTURE: ?Waits = null;
+var STEP: ?Waits = null;
+const Waits = struct { n: u32, until_ns: u64 };
 /// The text of `dev-error` at the last poll (owned), and `report`'s bytes (`drawable`, owned).
 var ERROR: []u8 = &.{};
 var SHOWN: []u8 = &.{};
@@ -101,7 +113,7 @@ pub fn kept(fresh: abi.RocBox) abi.RocBox {
 }
 
 /// 0 nothing; 1 new markup swapped in through `swap`; 2 SIGTERM or the quit file: `save`, then
-/// end; 3 `report` or `notice` changed: draw a frame.
+/// end; 3 `report` or `notice` changed: draw a frame; 4 the same, with a picture of it in `picture_path`.
 pub fn poll(swap: *const fn ([]const u8) bool) u32 {
     const t = boink_dev_table orelse return 0;
     return t.poll(swap);
@@ -129,6 +141,10 @@ export fn roc_dev() callconv(.c) void {
     ERROR_FILE = std.mem.concatWithSentinel(gpa, u8, &.{ dir, "/dev-error" }, 0) catch return;
     ASSETS = std.mem.concatWithSentinel(gpa, u8, &.{ dir, "/dev-assets" }, 0) catch return;
     TAKEN = std.mem.concatWithSentinel(gpa, u8, &.{ dir, "/dev-assets-taken" }, 0) catch return;
+    ASK = std.mem.concatWithSentinel(gpa, u8, &.{ dir, "/dev-ask" }, 0) catch return;
+    ANSWER = std.mem.concatWithSentinel(gpa, u8, &.{ dir, "/dev-answer" }, 0) catch return;
+    ANSWER_NEW = std.mem.concatWithSentinel(gpa, u8, &.{ dir, "/dev-answer.tmp" }, 0) catch return;
+    picture_path = std.mem.concatWithSentinel(gpa, u8, &.{ dir, "/dev-picture.png" }, 0) catch return;
     if (std.c.getenv("BOINK_DEV_BUILD")) |b| BUILD = std.fmt.parseInt(u32, std.mem.span(b), 10) catch null;
     if (readFile(STATE)) |text| {
         defer gpa.free(text);
@@ -317,6 +333,7 @@ fn pollImpl(swap: *const fn ([]const u8) bool) u32 {
     }
     const changed = pollOverlay();
     pollAssets();
+    if (pollAsk()) return 4;
     if (pollSpecs(swap)) return 1;
     return if (changed) 3 else 0;
 }
@@ -332,9 +349,71 @@ fn pollAssets() void {
     ASSETS_SEQ = seq;
     const taken = @import("tasks.zig").assetsChanged(text[end + 1 ..]);
     var buf: [32]u8 = undefined;
-    const answer = std.fmt.bufPrint(&buf, "{d} {d}", .{ seq, @intFromBool(taken) }) catch return;
-    if (!writeFile(TAKEN, answer)) say("cannot write {s}", .{TAKEN});
+    const line = std.fmt.bufPrint(&buf, "{d} {d}", .{ seq, @intFromBool(taken) }) catch return;
+    if (!writeFile(TAKEN, line)) say("cannot write {s}", .{TAKEN});
     say("changed assets {d} {s}", .{ seq, if (taken) "taken" else "not taken" });
+}
+
+/// A new ask in `dev-ask`, and the asks that wait: true when a picture is wanted.
+fn pollAsk() bool {
+    const tasks = @import("tasks.zig");
+    const hold = &tasks.hold;
+    const now = os.monoNs();
+    if (PICTURE) |w| {
+        if (readFile(picture_path)) |png| {
+            defer gpa.free(png);
+            _ = sys.unlinkat(sys.AT.FDCWD, picture_path.ptr, 0);
+            answer(w.n, true, png);
+            PICTURE = null;
+        } else if (now >= w.until_ns) {
+            answer(w.n, false, "the window draws no frame");
+            PICTURE = null;
+        }
+    }
+    if (STEP) |w| if (hold.steps == 0 or now >= w.until_ns) {
+        hold.steps = 0;
+        var buf: [32]u8 = undefined;
+        answer(w.n, true, std.fmt.bufPrint(&buf, "{d} frames", .{hold.ran}) catch "");
+        STEP = null;
+    };
+    const text = readFile(ASK) orelse return false;
+    defer gpa.free(text);
+    var words = std.mem.tokenizeAny(u8, text, " \n");
+    if (!std.mem.eql(u8, words.next() orelse "", "ask")) return false;
+    const n = std.fmt.parseInt(u32, words.next() orelse "", 10) catch return false;
+    if (n == ASK_N) return false;
+    ASK_N = n;
+    const what = words.next() orelse "";
+    const eql = std.mem.eql;
+    if (eql(u8, what, "state")) {
+        const model = abi.roc_inspect(tasks.E.modelRef());
+        defer model.decref(&roc.host);
+        answer(n, true, model.asSlice());
+    } else if (eql(u8, what, "picture")) {
+        _ = sys.unlinkat(sys.AT.FDCWD, picture_path.ptr, 0);
+        PICTURE = .{ .n = n, .until_ns = now + 4 * std.time.ns_per_s };
+        return true;
+    } else if (eql(u8, what, "tape")) {
+        answer(n, false, "only the web host records a tape");
+    } else if (tasks.gameCounts() == null) {
+        answer(n, false, "the app has drawn no frame of a game");
+    } else if (eql(u8, what, "pause") or eql(u8, what, "go")) {
+        hold.on = eql(u8, what, "pause");
+        answer(n, true, if (hold.on) "the game stands still" else "the game goes on");
+    } else if (eql(u8, what, "step") and hold.on) {
+        hold.steps = std.fmt.parseInt(u32, words.next() orelse "", 10) catch 0;
+        hold.ran = 0;
+        // Each frame has 20 ms, and a game that waits for input draws none.
+        STEP = .{ .n = n, .until_ns = now + std.time.ns_per_s + @as(u64, hold.steps) * 20 * std.time.ns_per_ms };
+    } else answer(n, false, "the game runs: pause it first");
+    return false;
+}
+
+fn answer(n: u32, ok: bool, bytes: []const u8) void {
+    const all = std.fmt.allocPrint(gpa, "{d} {s}\n{s}", .{ n, if (ok) "ok" else "error", bytes }) catch return;
+    defer gpa.free(all);
+    // The reader sees a whole answer.
+    if (!writeFile(ANSWER_NEW, all) or std.c.rename(ANSWER_NEW, ANSWER) != 0) say("cannot write {s}", .{ANSWER});
 }
 
 /// New markup in `dev-specs`: swapped in (true).
