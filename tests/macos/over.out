@@ -12,6 +12,9 @@
   @0 t1 write (calls 1)
   @0 t1 write (calls 1)
   @0 t1 end
+> drawables screen 0
+drawables screen: 0
+= | views 0 calls 0 blocks 1
 > frame 1000
 = | views 0 calls 0 blocks 1
 > drawables screen 1

@@ -1032,7 +1032,7 @@ final class Overlay: NSView {
 
     /// As on the phones: a text, an image or a container with no `fill` lets the pointer through to what is under it.
     override func hitTest(_ point: NSPoint) -> NSView? {
-        guard let hit = super.hitTest(point), let host, hit !== self else { return super.hitTest(point) }
+        guard let hit = super.hitTest(point), let host, hit !== self, hit === self else { return super.hitTest(point) }
         let local = convert(point, from: superview)
         for front in fronts.reversed() {
             if let v = front.view.hitTest(local), host.keepsPointer(v, in: self) { return v }

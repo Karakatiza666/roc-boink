@@ -3,6 +3,7 @@
 start
 click button "setup"
 await-work
+drawables screen 0
 frame 1000
 drawables screen 1
 # The devices start with the first press, and the runner decides whether the window has the focus.
