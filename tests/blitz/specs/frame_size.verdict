@@ -1,0 +1,13 @@
+test "Idle frame loop: one turn in the new size of its canvas"
+ok 1 size 400 300 1
+ok 2 advance 100
+ok 3 expect-text css "#shown" "turns 1 size 200x40"
+ok 4 advance 100
+ok 5 expect-text css "#shown" "turns 1 size 200x40"
+ok 6 size 300 300 1
+ok 7 advance 100
+ok 8 expect-text css "#shown" "turns 2 size 150x40"
+ok 9 advance 100
+ok 10 expect-text css "#shown" "turns 2 size 150x40"
+ok 11 expect-law
+passed 11 of 11

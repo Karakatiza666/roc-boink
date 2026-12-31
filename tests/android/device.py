@@ -63,7 +63,7 @@ PROGRESS_ITEMS = ["node", "idle", "list", "plays", "still"]
 # The items of tests/android/play.py.
 PLAY_ITEMS = ["first", "passes", "mix", "idle", "away", "rotation", "reduced", "scale", "list", "wrong", "cost"]
 # The items of the GPU kinds (GPU14, on gpu.apk: tests/android/gpu_tpl).
-GPU_ITEMS = ["kinds", "textures", "owners", "surface", "return"]
+GPU_ITEMS = ["kinds", "textures", "owners", "surface", "return", "kept", "turn"]
 # item: the APK it runs on, in run order.
 ITEMS = [
     ("load", "counter"), ("abi", "counter"), ("counter", "counter"), ("rotation", "counter"),
@@ -1888,6 +1888,12 @@ class Run:
         self.d.tap("surface")
         line = self.gpu_log(lambda l: frames(l) > before and re.fullmatch(r"one surface; \d+x\d+; framed", l.split(" | ")[-1]) is not None, "surface").split(" | ")[-1]
         time.sleep(0.5)
+        a, b = self.gpu_pixels()
+        self.gradient(a, b)
+        return line, a, b
+
+    def gpu_pixels(self):
+        """The colors of the surface on the screen: 4 pixels from its left top and its right bottom."""
         view = [n for n in self.d.ui().iter("node") if n.get("class") == "android.view.SurfaceView"]
         if len(view) != 1:
             raise Fail(f"{len(view)} SurfaceView nodes, not 1")
@@ -1896,11 +1902,12 @@ class Run:
         w, h = struct.unpack_from("<2I", raw)
         start = len(raw) - w * h * 4
         at = lambda x, y: tuple(raw[start + (y * w + x) * 4 :][:3])
-        a, b = at(x1 + 4, y1 + 4), at(x2 - 5, y2 - 5)
+        return at(x1 + 4, y1 + 4), at(x2 - 5, y2 - 5)
+
+    def gradient(self, a, b, where="the surface shows"):
         # The kernel: red by x, green by y, blue 0.5.
         if not (a[0] < 40 and a[1] < 40 and b[0] > 200 and b[1] > 200 and all(100 < p[2] < 160 for p in (a, b))):
-            raise Fail(f"the surface shows {a} at its top left and {b} at its bottom right, not the gradient")
-        return line, a, b
+            raise Fail(f"{where} {a} at its top left and {b} at its bottom right, not the gradient")
 
     def t_gpu_surface(self):
         """`surface!` of the element: one surface, its size in pixels; a kernel writes it and `frame!` shows it."""
@@ -1923,6 +1930,39 @@ class Run:
             raise Fail("the process ended")
         self.d.no_crash(pid)
         return f"after Home: {line}; pixels {a} to {b}"
+
+    def t_gpu_kept(self):
+        """Home takes the window: the next one shows the last picture, and the app draws no new one."""
+        self.d.launch(cold=True)
+        pid = self.d.pid()
+        self.gpu_frame()
+        for _ in range(3):
+            self.d.key("KEYCODE_HOME")
+            time.sleep(2)
+            self.d.launch()
+            time.sleep(1)
+            self.gradient(*self.gpu_pixels(), "after Home the surface shows")
+        self.d.no_crash(pid)
+        return "the picture is there after 3 times Home, with no new frame"
+
+    def t_gpu_turn(self):
+        """A turn of the screen makes a new Activity with a new window: the picture stays, and the app draws no new one."""
+        self.d.launch(cold=True)
+        pid = self.d.pid()
+        self.gpu_frame()
+        try:
+            for to in (1, 0, 3, 0):
+                self.rotate(to)
+                time.sleep(1.5)
+                a, b = self.gpu_pixels()
+                # The other side is wider: the old picture is at the left of it.
+                self.gradient(a, b if to == 0 else (255, 255, 128), f"at rotation {to} the surface shows")
+        finally:
+            self.restore_rotation()
+        if self.d.pid() != pid:
+            raise Fail("the process ended")
+        self.d.no_crash(pid)
+        return "the picture is there after 4 turns, with no new frame"
 
     # ------------------------------------------------------------ run
 

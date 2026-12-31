@@ -23,11 +23,19 @@ frame-state
 frame 1080
 click button "show"
 dump
-frame-state
-click button "resume"
+# A new size is one turn more: the engine wakes the loop, and `pause` stops it again.
 frame 1096
+frame-state
+gpu-surface pic 80 40
+frame-state
+frame 1112
+frame-state
+click button "show"
+dump
+click button "resume"
+frame 1128
 click button "show"
 dump
 gpu-surface pic gone
 frame-state
-frame 1112
+frame 1144

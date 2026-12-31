@@ -49,6 +49,8 @@ pub const start = @import("start.zig");
 /// headless host); `frame!` then draws into an offscreen screen texture.
 pub const Native = union(enum) {
     none,
+    /// Tests: one of several windows, with the offscreen screen of `none`.
+    unseen: u32,
     metal_layer: *anyopaque,
     android_window: *anyopaque,
     /// X11. Vulkan takes XCB where the driver has it, OpenGL takes Xlib. `xcb`: the connection of
@@ -487,6 +489,15 @@ pub const Service = struct {
         try s.push(.{ .op = .frame_list, .num = frame, .body = @constCast(list), .arrival = arrival, .snap = snap, .held = held });
     }
 
+    /// The frame lists that the GPU thread has not begun.
+    pub fn listsWaiting(s: *Service) u32 {
+        s.lock.lock();
+        defer s.lock.unlock();
+        var n: u32 = 0;
+        for (s.jobs.items) |j| n += @intFromBool(j.op == .frame_list);
+        return n;
+    }
+
     // ---------------------------------------------------------------- for the present thread P
 
     /// The objects of the device that P shares with G.
@@ -710,7 +721,9 @@ pub const Service = struct {
         s.push(.{ .op = .end_scope, .scope = scope }) catch {};
     }
 
-    /// The element `name` is laid out at `w` x `h` device pixels with this native surface.
+    /// The element `name` is laid out at `w` x `h` device pixels with this native surface. Again for
+    /// the same element: its window is another one, or with `none` the system took it (then `sync`
+    /// before the host releases it). The surface keeps its handle and its picture.
     pub fn surfaceReady(s: *Service, name: []const u8, native: Native, w: u32, h: u32) void {
         const n = s.gpa.dupe(u8, name) catch return;
         s.push(.{ .op = .surface_ready, .text = n, .native = native, .w = w, .h = h }) catch s.gpa.free(n);
@@ -1196,9 +1209,10 @@ const Obj = union(enum) {
 };
 
 /// A host element that is laid out, with or without a surface handle yet.
-const Known = struct { native: Native, w: u32, h: u32, id: ?u32 = null };
+/// `away`: the system took its window, and the element stays.
+const Known = struct { native: Native, w: u32, h: u32, id: ?u32 = null, away: bool = false };
 
-/// A wait for a host event: 128 for a name, 129 for another size of a surface.
+/// A wait for a host event: 128 for a name, 129 for another size of a surface, 130 for a window.
 const Waiter = struct { ticket: u64, kind: u32, name: []u8 = &.{}, id: u32 = 0, w: u32 = 0, h: u32 = 0 };
 
 /// A staging buffer that holds the `ReadBuffer` bytes of one submission.
@@ -1492,12 +1506,12 @@ const Gpu = struct {
                     if (sf.configured) lib.wgpuSurfaceUnconfigure(sf.wsurf);
                     lib.wgpuSurfaceRelease(sf.wsurf);
                 }
-                // Waits of 129 on this surface answer 9 (stale).
+                // Waits of 129 and 130 on this surface answer 9 (stale).
                 var i: usize = g.waiters.items.len;
                 while (i > 0) {
                     i -= 1;
                     const w = g.waiters.items[i];
-                    if (w.kind == 129 and w.id == sf.id_hint) {
+                    if ((w.kind == 129 or w.kind == 130) and w.id == sf.id_hint) {
                         _ = g.waiters.orderedRemove(i);
                         g.s.answer(w.ticket, g.textAnswer(9, "stale surface {d}", .{w.id}));
                     }
@@ -1592,7 +1606,7 @@ const Gpu = struct {
             126 => g.read(j),
             128 => g.surface(j),
             129 => g.resized(j),
-            130 => g.frame(j.num),
+            130 => g.frame(j),
             131 => g.texture(j),
             132 => g.sampler(j.text),
             133 => g.surface(j),
@@ -3888,7 +3902,7 @@ const Gpu = struct {
     fn surface(g: *Gpu, j: *Job) ?Answer {
         const target = j.kind == 133;
         const name = if (target) table.field(j.text, 0) else j.text;
-        if (g.known.getPtr(name)) |k| return g.shown(name, k, target);
+        if (g.known.getPtr(name)) |k| if (!k.away or k.id != null) return g.shown(name, k, target);
         const n = g.s.gpa.dupe(u8, name) catch return .{ .status = 8 };
         g.waiters.append(g.s.gpa, .{ .ticket = j.ticket, .kind = j.kind, .name = n }) catch {
             g.s.gpa.free(n);
@@ -3958,6 +3972,7 @@ const Gpu = struct {
     fn nativeSurface(g: *Gpu, native: Native) SurfaceError!c.WGPUSurface {
         const fits = switch (native) {
             .none => true,
+            .unseen => builtin.is_test,
             .metal_layer => builtin.os.tag.isDarwin(),
             .android_window => builtin.abi.isAndroid(),
             .xlib, .wayland => x11_os,
@@ -3979,7 +3994,7 @@ const Gpu = struct {
         var wl = std.mem.zeroes(c.WGPUSurfaceSourceWaylandSurface);
         var hwnd = std.mem.zeroes(c.WGPUSurfaceSourceWindowsHWND);
         switch (native) {
-            .none => return null,
+            .none, .unseen => return null,
             .metal_layer => |l| {
                 metal.chain.sType = c.WGPUSType_SurfaceSourceMetalLayer;
                 metal.layer = l;
@@ -4164,9 +4179,19 @@ const Gpu = struct {
             };
             gop.value_ptr.* = .{ .native = native, .w = w, .h = h };
         } else {
-            gop.value_ptr.native = native;
-            gop.value_ptr.w = w;
-            gop.value_ptr.h = h;
+            const k = gop.value_ptr;
+            if (std.meta.eql(k.native, native)) {
+                if (!k.away) g.surfaceResized(name, w, h);
+            } else {
+                k.away = native == .none;
+                k.native = native;
+                if (!k.away) {
+                    k.w = w;
+                    k.h = h;
+                }
+                if (k.id) |id| g.changeWindow(id, k);
+            }
+            if (k.away) return;
         }
         // Answer the waits of 128 for this name.
         var i: usize = g.waiters.items.len;
@@ -4178,6 +4203,42 @@ const Gpu = struct {
             g.s.gpa.free(wt.name);
             const a = if (!g.opened or g.fail != null) (if (g.fail) |f| g.textAnswer(f.status, "{s}", .{f.text}) else Answer{ .status = 11 }) else g.shown(name, gop.value_ptr, wt.kind == 133);
             g.s.answer(wt.ticket, a);
+        }
+    }
+
+    /// The surface `id` gets the window of `k`, or has none until the next one. The new window shows
+    /// the last picture at once, for an app that draws no other.
+    fn changeWindow(g: *Gpu, id: u32, k: *const Known) void {
+        const sf = g.handles.get(id, .surface).?.obj.surface;
+        if (sf.wsurf != null) {
+            if (sf.configured) lib.wgpuSurfaceUnconfigure(sf.wsurf);
+            lib.wgpuSurfaceRelease(sf.wsurf);
+        }
+        sf.wsurf = null;
+        sf.configured = false;
+        sf.native = k.native;
+        if (k.away) return;
+        defer g.answerFrames(id);
+        if (g.isLost()) return;
+        // With no surface, `present` answers why.
+        sf.wsurf = g.nativeSurface(k.native) catch null;
+        const w = @max(k.w, 1);
+        const h = @max(k.h, 1);
+        if (w != sf.w or h != sf.h) g.surfaceResized(sf.name, w, h) else if (sf.wsurf != null) _ = g.configure(sf, w, h);
+        var a = g.present(sf);
+        defer a.deinit(g.s.gpa);
+        if (a.status != 200) g.report(commands.command_invalid, commands.no_index, a.text);
+    }
+
+    /// The waits of kind 130 for a window end.
+    fn answerFrames(g: *Gpu, id: u32) void {
+        var i: usize = g.waiters.items.len;
+        while (i > 0) {
+            i -= 1;
+            const wt = g.waiters.items[i];
+            if (wt.kind != 130 or wt.id != id) continue;
+            _ = g.waiters.orderedRemove(i);
+            g.s.answer(wt.ticket, if (g.isLost()) g.textAnswer(11, "{s}", .{g.lost_buf[0..g.lost_len]}) else .{ .status = 200 });
         }
     }
 
@@ -4296,12 +4357,22 @@ const Gpu = struct {
         return g.pop();
     }
 
-    // Kind 130: draw the storage texture to the screen and present.
-    fn frame(g: *Gpu, id: u64) Answer {
-        const e = g.handles.get(id, .surface) orelse return g.stale(id);
+    // Kind 130: draw the storage texture to the screen and present. While the window is away it waits.
+    fn frame(g: *Gpu, j: *Job) ?Answer {
+        const e = g.handles.get(j.num, .surface) orelse return g.stale(j.num);
         const sf = e.obj.surface;
+        if (g.known.get(sf.name)) |k| if (k.away) {
+            g.waiters.append(g.s.gpa, .{ .ticket = j.ticket, .kind = 130, .id = @intCast(j.num) }) catch return .{ .status = 8 };
+            return null;
+        };
+        return g.present(sf);
+    }
+
+    fn present(g: *Gpu, sf: *Surface) Answer {
         if (sf.wsurf == null) {
             if (g.s.opts.no_screen) return .{ .status = 200 };
+            // A window of which wgpu-native made no surface.
+            if (sf.screen == null) return g.cannotPresent(sf);
             if (g.blitTo(sf, sf.screen)) |err| return err;
             waitPoll(g.device, null);
             return .{ .status = 200 };

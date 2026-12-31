@@ -23,6 +23,7 @@
 #   another env shows another).
 # - Bind at start (Q2): a write between an await's start and its task's first step does not
 #   reach the task (the probe await of `#late`, whose `key=` reads no field).
+# - EL1: a task that an item of a computed list starts refreshes the other items too.
 # - The render law holds after every update.
 app [main!] {
 	pf: platform "https://github.com/niclas-ahden/basic-cli/releases/download/0.33.0/Fq5bDZLSFweKhmVmrg3pQQykCJmvqZsmijkN9fLwARv2.tar.zst",
@@ -130,6 +131,13 @@ main! = |_args| {
 	Browser.wait_eq!(page, text_of("tag-got"), "tag []", Probe, 40)?
 	expect_eq!(page, text_of("tag-now"), "late", ProbeWrite)?
 	law!(page, LawProbe)?
+
+	# The task of an item of a computed list: the item that was picked before refreshes too.
+	page.find("#tabs button:nth-child(1)").click!()?
+	Browser.wait_eq!(page, text_of("tabs"), "0*12", Pick, 40)?
+	page.find("#tabs button:nth-child(2)").click!()?
+	Browser.wait_eq!(page, text_of("tabs"), "01*2", PickOther, 40)?
+	law!(page, LawPick)?
 	browser.close!()?
 	Ok({})
 }

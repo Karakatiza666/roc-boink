@@ -48,7 +48,7 @@ web/size/todomvc_l3.wasm	139381	140672
 web/size/stress_l3.wasm	183913	185664
 web/size/api_l3.wasm	521421	522688
 web/size/form.wasm	269914	272512
-web/size/storage_l3.wasm	168623	170176
+web/size/storage_l3.wasm	170913	171000
 web/size/shared_l3.wasm	119275	120384
 web/size/outer.wasm	94457	95296
 web/size/widgets_l3.wasm	260625	263168

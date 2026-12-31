@@ -77,7 +77,7 @@ stage_platform() {
 	local top=$1 core_url=$2 swift=$3 s f src dest texts
 	[ ! -e "$top" ] || die "the stage $top is there already"
 	# roc bundle needs targets/ (an Archive target has no input file but the app).
-	mkdir -p "$top/targets" "$top/ios/include" "$top/ios/app"
+	mkdir -p "$top/targets" "$top/ios/include" "$top/ios/app/licenses"
 	cp $PF/main.roc $PF/Host.roc $PF/Worker.roc $PF/LICENSE-UPL $PF/THIRD_PARTY_LICENSES.md $PF/UPSTREAM.md "$top/"
 	replace "$top/main.roc" 'core: "../../packages/core/main.roc",' "core: \"$core_url\","
 	replace "$top/main.roc" '		# The app alone as an archive. arm64mac is the iOS archive (`boink ios-retag` marks it);
@@ -92,6 +92,7 @@ stage_platform() {
 	cp scripts/ios.sh "$top/ios/"
 	cp platforms/macos/engine/boink_engine.h platforms/macos/engine/module.modulemap packages/mobile/boink_mobile.h "$top/ios/include/"
 	cp $HOST_SRC/Live/Info.plist "$top/ios/app/"
+	cp $PF/NOTICES.md "$top/ios/app/licenses/boink.md"
 	cp -R $HOST_SRC/Assets.xcassets "$top/ios/app/"
 	for s in sim device; do
 		slice_dirs $s
@@ -131,6 +132,7 @@ check_stage() {
 	diff -r templates/new/ios "$top/template" > /dev/null 2>&1 || no "the stage's template/ is not templates/new/ios (boink new)"
 	cmp -s scripts/ios.sh "$top/ios/ios.sh" || no "the stage has no ios/ios.sh, or another one"
 	cmp -s $HOST_SRC/Live/Info.plist "$top/ios/app/Info.plist" || no "the stage has no ios/app/Info.plist, or another one"
+	cmp -s $PF/NOTICES.md "$top/ios/app/licenses/boink.md" || no "the stage has no ios/app/licenses/boink.md, or another text"
 	diff -r $HOST_SRC/Assets.xcassets "$top/ios/app/Assets.xcassets" > /dev/null 2>&1 || no "the stage's ios/app/Assets.xcassets is not the host's"
 	for f in LICENSE LICENSE-UPL THIRD_PARTY_NOTICES.md THIRD_PARTY_LICENSES.md UPSTREAM.md ios/include/boink_engine.h ios/include/boink_mobile.h ios/include/module.modulemap; do
 		[ -s "$top/$f" ] || no "the stage has no $f"
@@ -372,6 +374,9 @@ self_test() {
 				want = [os.path.join(lib, f"libboink_{n}.a") for n in ("host", "engine", "anim")]
 				if len(links) != 1 or any(w not in links[0] for w in want):
 				    sys.exit(f"[release-ios] FAIL: self-test: the {s} link does not take the libraries of the bundle: {links}")
+				notices = os.path.join(app, "licenses")
+				if not os.path.isdir(notices) or os.listdir(notices) != ["boink.md"]:
+				    sys.exit(f"[release-ios] FAIL: self-test: licenses/ of the {s} app is not boink.md only")
 				info = plistlib.load(open(os.path.join(app, "Info.plist"), "rb"))
 				got = (info["CFBundleIdentifier"], info["CFBundleExecutable"], info["CFBundleURLTypes"][0]["CFBundleURLSchemes"], os.path.isfile(os.path.join(app, "Assets.car")))
 				if got != ("dev.boink.check", "Counter", ["demo"], True):
@@ -430,7 +435,7 @@ self_test() {
 	# Mutants of the stage: each must fail check_stage.
 	core_url=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["files"][0]["url"])' "$rel/manifest-ios.json")
 	check_stage "$top" "$core_url" || die "self-test: the good stage fails its check"
-	for m in path-core linux-target no-sim-engine no-device-host swapped-slices no-license-upl no-ios-sh no-asset other-template; do
+	for m in path-core linux-target no-sim-engine no-device-host swapped-slices no-license-upl no-notices no-ios-sh no-asset other-template; do
 		n=$w/m-$m
 		cp -R "$top" "$n"
 		case $m in
@@ -443,6 +448,7 @@ self_test() {
 		no-sim-engine) mv "$n/ios/lib/ios-arm64-simulator/libboink_engine.a" "$w/moved-$m" ;;
 		no-device-host) mv "$n/ios/lib/ios-arm64/libboink_host.a" "$w/moved-$m" ;;
 		swapped-slices) cp "$n/ios/lib/ios-arm64/libboink_host.a" "$n/ios/lib/ios-arm64-simulator/libboink_host.a" ;;
+		no-notices) rm "$n/ios/app/licenses/boink.md" ;;
 		no-license-upl) mv "$n/LICENSE-UPL" "$w/moved-$m" ;;
 		no-ios-sh) mv "$n/ios/ios.sh" "$w/moved-$m" ;;
 		no-asset) mv "$n/ios/app/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png" "$w/moved-$m" ;;

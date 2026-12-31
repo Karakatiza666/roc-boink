@@ -63,6 +63,15 @@ expect {
 
 # ------------------------------------------------------------------ msgpack
 
+# Lists nested 129 deep in a field that the type does not have: the decode ends with an error, and
+# does not go down as deep as the bytes say (roc-msgpack 0.2.0).
+expect {
+	c = Codec.msgpack({})
+	deep = |n| [0x82, 0xA1, 0x61, 5, 0xA1, 0x62].concat(List.repeat(0x91, n)).append(0)
+	ok = c.decode(deep(100)).map_ok(|r| r.a) == Ok(5.I64)
+	ok and c.decode(deep(129)).is_err()
+}
+
 expect {
 	c : Codec(Rec)
 	c = Codec.msgpack({})

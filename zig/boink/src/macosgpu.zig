@@ -1,7 +1,7 @@
 //! The GPU libraries of a macOS app (GPUREL). The engine loads libboink_gpu.dylib by dlopen at
 //! the first GPU kind, from `@executable_path/../Frameworks` or beside the program, and that
 //! loads libwgpu_native.dylib. So `boink build` of a macOS program that uses core `GpuDevice`
-//! puts both, and wgpu-native's license list, beside the program. Another program gets nothing.
+//! puts both beside the program, and the license list of wgpu-native into `licenses/`. Another program gets nothing.
 //!
 //! They come from `gpu/` of the URL platform bundle in roc's package cache (release-macos.sh),
 //! or for a platform of a repository from `zig-out/macos-gpu` (`zig build -Dgpu macos-gpu`);
@@ -9,12 +9,13 @@
 
 const std = @import("std");
 const Io = std.Io;
+const noticesm = @import("notices.zig");
 const stage = @import("stage.zig");
 
 /// The mark of `GpuDevice.open!` (as apk.sh and scripts/macos.sh `uses_gpu`).
 pub const mark = "boink:core.GpuDevice.open!";
 pub const libs = [_][]const u8{ "libboink_gpu.dylib", "libwgpu_native.dylib" };
-/// The license list beside the program (every license text in full, scripts/wgpu-licenses.py).
+/// The license list in `licenses/` of the app (every license text in full, scripts/wgpu-licenses.py).
 pub const notices = "wgpu-native.md";
 
 /// A Mach-O program or universal file (the Linux test target of the platform is an ar archive).
@@ -53,12 +54,13 @@ pub fn place(a: std.mem.Allocator, io: Io, from: []const u8, to: []const u8) !?[
     for (libs, 0..) |f, k| sources[k] = try std.fs.path.join(a, &.{ from, f });
     sources[libs.len] = list;
     for (sources) |s| _ = cwd.statFile(io, s, .{}) catch return s;
-    for (sources, libs ++ [_][]const u8{notices}) |s, name| {
+    for (sources[0..libs.len], libs) |s, name| {
         const dest = try std.fs.path.join(a, &.{ to, name });
         // A new file, not a write into the old one: macOS keeps the signature of a file it ran.
         cwd.deleteFile(io, dest) catch {};
         try cwd.copyFile(s, cwd, dest, io, .{});
     }
+    try noticesm.place(a, io, list, to, notices);
     return null;
 }
 
@@ -87,5 +89,5 @@ test "place: the libraries and the list; nothing when one is missing" {
     try std.testing.expectError(error.FileNotFound, tmp.dir.statFile(io, "to/libboink_gpu.dylib", .{}));
     try tmp.dir.writeFile(io, .{ .sub_path = "from/libwgpu_native.dylib", .data = "w" });
     try std.testing.expect(try place(a, io, from, to) == null);
-    for (libs ++ [_][]const u8{notices}) |f| _ = try tmp.dir.statFile(io, try std.fs.path.join(a, &.{ "to", f }), .{});
+    for (libs ++ [_][]const u8{"licenses/" ++ notices}) |f| _ = try tmp.dir.statFile(io, try std.fs.path.join(a, &.{ "to", f }), .{});
 }

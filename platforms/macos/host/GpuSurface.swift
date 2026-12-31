@@ -22,6 +22,8 @@ final class GpuSurface: NSView {
     private(set) var name = ""
     /// The name and size last sent to the engine; nil when the engine does not know the view.
     private var sent: (name: String, width: UInt32, height: UInt32)?
+    /// The engine has a new layer or size of this view: an idle frame loop can run again.
+    var onReport: (() -> Void)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -90,6 +92,7 @@ final class GpuSurface: NSView {
         GpuSurface.owners[name] = self
         sent = (name, width, height)
         send(name, Unmanaged.passUnretained(layer).toOpaque(), width, height, what)
+        onReport?()
     }
 
     /// The surface goes: returns when the GPU thread has let go of the layer.

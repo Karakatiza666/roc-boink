@@ -345,6 +345,9 @@ pub const Walker = struct {
     theme_src: std.ArrayList(u8) = .empty,
     /// A focusable widget below the container being walked has the focus.
     saw_focus: bool = false,
+    /// A node that the next walk scrolls into the view (the input driver, before it points at
+    /// it), or NONE.
+    reveal: u32 = NONE,
     /// Batch 2B (`windows.zig`): child OS windows, fonts.
     win: windows.State = .{},
     /// Batch 2A (`widgets.zig`, `cull.zig`): widget host state, culled scrolls.
@@ -977,6 +980,10 @@ pub const Walker = struct {
             if (has and (n.kind == .text_input or n.kind == .text_area)) controls.typing = true;
         }
         if (td) |t| {
+            if (w.reveal == h) {
+                dvui.scrollTo(.{ .screen_rect = t.rect });
+                w.reveal = NONE;
+            }
             // EV8: the node's pointer events, after its subtree (the innermost node first).
             if (t.visible) pointer.node(w, h, t.rect, t.id);
             if (n.style.tooltip) |tip| {

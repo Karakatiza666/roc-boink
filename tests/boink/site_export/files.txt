@@ -4,6 +4,7 @@
 ./_boink/app.HASH.wasm
 ./_boink/boot.js
 ./_boink/locks.HASH.js
+./_boink/observe.HASH.js
 ./_boink/pages.HASH.js
 ./_boink/pointer.HASH.js
 ./_boink/router.HASH.js
@@ -19,6 +20,7 @@
 ./favicon.ico
 ./favicon.svg
 ./index.html
+./licenses/boink.md
 ./login.html
 ./login/index.html
 ./members.html

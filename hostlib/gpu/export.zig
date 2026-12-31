@@ -93,6 +93,10 @@ fn frameList(s: *anyopaque, list: [*]const u8, list_len: usize, frame: u64, arri
     return 1;
 }
 
+fn listsWaiting(s: *anyopaque) callconv(.c) u32 {
+    return hostOf(s).svc.listsWaiting();
+}
+
 fn takeFrame(s: *anyopaque, out: *api.Answer) callconv(.c) u32 {
     const a = hostOf(s).svc.takeFrame() orelse return 0;
     out.* = .{ .status = a.status, .text = a.text.ptr, .text_len = a.text.len, .body = a.body.ptr, .body_len = a.body.len };
@@ -121,7 +125,11 @@ fn surface(s: *anyopaque, name: [*]const u8, name_len: usize, native: ?*anyopaqu
     const svc = hostOf(s).svc;
     const n = name[0..name_len];
     switch (what) {
-        0 => svc.surfaceReady(n, if (native) |p| (if (builtin.os.tag.isDarwin()) gpu.Native{ .metal_layer = p } else gpu.Native{ .android_window = p }) else .none, w, h),
+        0 => {
+            svc.surfaceReady(n, if (native) |p| (if (builtin.os.tag.isDarwin()) gpu.Native{ .metal_layer = p } else gpu.Native{ .android_window = p }) else .none, w, h);
+            // The host releases a window that the system took.
+            if (native == null) svc.sync();
+        },
         1 => svc.surfaceResized(n, w, h),
         else => {
             svc.surfaceGone(n);
@@ -148,4 +156,5 @@ pub export const boink_gpu_api: api.Api = .{
     .screen = &screen,
     .frame_list = &frameList,
     .take_frame = &takeFrame,
+    .lists_waiting = &listsWaiting,
 };

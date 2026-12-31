@@ -252,7 +252,8 @@ export function gpu(files, prefix, root, module, signal, addon) {
     const r = canvas.getBoundingClientRect();
     const s = { kind: 'surface', name, canvas, ctx, obj: null, w: 0, h: 0, waiters: [], owned: [] };
     sizeTexture(d, s, Math.max(1, Math.round(r.width * devicePixelRatio)), Math.max(1, Math.round(r.height * devicePixelRatio)));
-    // The size in device pixels; a new size makes a new texture and wakes `resized!`.
+    // The size in device pixels; a new size makes a new texture, wakes `resized!` and runs an idle
+    // frame loop of this surface.
     s.ro = new ResizeObserver(([e]) => {
       const b = e.devicePixelContentBoxSize?.[0];
       const w = Math.max(1, b ? b.inlineSize : Math.round(e.contentRect.width * devicePixelRatio));
@@ -260,6 +261,7 @@ export function gpu(files, prefix, root, module, signal, addon) {
       if (h.get(id) !== s || (w === s.w && hh === s.h)) return;
       sizeTexture(d, s, w, hh);
       for (const f of s.waiters.splice(0)) f();
+      root[Symbol.for('boink.services')]?.sized?.(name);
     });
     try {
       s.ro.observe(canvas, { box: 'device-pixel-content-box' });

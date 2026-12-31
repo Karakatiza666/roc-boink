@@ -16,6 +16,7 @@ _boink/runtime.HASH.js
 _boink/stream.HASH.js
 _headers
 index.html
+licenses/boink.md
 staticwebapp.config.json
 theme.css
 == index.html

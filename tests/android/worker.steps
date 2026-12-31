@@ -1,18 +1,21 @@
 # tests/spec/worker/app_android.roc on the Android recording sink: `core.Worker` jobs on the job
 # threads of the shared engine (hostlib/jobs), the twin of the macOS specs worker.scm and
 # worker_stop.scm. A pool of one thread: each job after a stop needs the stopped thread to end.
-# Answers come in at `await-work` only, so the transcript is the same each time.
+# Answers come in at `await-work` only, and `await-jobs 1` waits until the loop runs on its thread, so
+# the transcript is the same each time.
 start
 worker-pool 1
 click button "sum"
 await-work
 # A loop of 10^10 steps with a 1 s timeout: Timeout at 1000 ms, its thread stopped and ended.
 click button "slow"
+await-jobs 1
 advance 999
 advance 1
 await-work
 # A pure loop canceled after 100 ms: Canceled, its thread stopped and ended.
 click button "cancel"
+await-jobs 1
 advance 100
 await-work
 # A recursion with no allocation hits the job thread's stack guard: only the job is lost.

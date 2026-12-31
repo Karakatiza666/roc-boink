@@ -44,6 +44,7 @@ const walk_mod = @import("walk.zig");
 const cull = @import("cull.zig");
 const windows_mod = @import("windows.zig");
 const assets = @import("assets.zig");
+const picture = @import("picture.zig");
 /// Widgets 3: enter animations (`transition` on dialog and expander), table columns.
 const widgets3 = @import("widgets3.zig");
 const tasks = @import("tasks.zig");
@@ -71,8 +72,9 @@ pub const State = struct {
     open: std.AutoHashMapUnmanaged(u32, Slot(bool)) = .empty,
     /// Split ratios by node.
     ratio: std.AutoHashMapUnmanaged(u32, Slot(f32)) = .empty,
-    /// Image asset names reported missing (gpa keys; reported once each).
-    images: std.StringHashMapUnmanaged(void) = .empty,
+    /// Image asset names reported (gpa keys) and the generation of the asset, 0 for a missing one:
+    /// each is reported once.
+    images: std.StringHashMapUnmanaged(u32) = .empty,
     /// Sliders' widget data of the last walk (frame arena), for the test drivers.
     sliders: std.AutoHashMapUnmanaged(u32, *dvui.WidgetData) = .empty,
     /// Culled scrolls and lists.
@@ -579,15 +581,36 @@ fn progress(w: *Walker, h: u32, ctx: Ctx) void {
     dvui.progress(@src(), .{ .percent = n.style.fraction, .color = col }, o);
 }
 
-/// The bytes of image asset `name` (`Desktop.add_assets!`); a check line, once per
-/// name, when the app did not add it.
+/// The bytes of image asset `name` (`Desktop.add_assets!`) when it can be drawn. A check line, once
+/// per name, when the app did not add it; a line on standard error, once per added asset, when its
+/// bytes are no picture or its size cannot be drawn (they can come from outside the app).
 pub fn imageBytes(w: *Walker, name: []const u8) ?[]const u8 {
-    if (assets.get(name)) |b| return b;
-    if (!w.wid.images.contains(name)) {
-        w.tree.check("<image> src: no asset \"{s}\" (add it with Desktop.add_assets! in init!)", .{name});
-        w.wid.images.put(w.gpa, w.gpa.dupe(u8, name) catch oom(), {}) catch oom();
+    const bytes = assets.get(name) orelse {
+        if (firstReport(w, name, 0)) w.tree.check("<image> src: no asset \"{s}\" (add it with Desktop.add_assets! in init!)", .{name});
+        return null;
+    };
+    var width: c_int = 0;
+    var height: c_int = 0;
+    var channels: c_int = 0;
+    const len = std.math.cast(c_int, bytes.len) orelse 0;
+    const is_picture = dvui.c.stbi_info_from_memory(bytes.ptr, len, &width, &height, &channels) == 1;
+    if (is_picture and picture.drawable(width, height)) return bytes;
+    if (firstReport(w, name, assets.generation(name))) {
+        if (is_picture)
+            std.debug.print("[host] the picture \"{s}\" is not drawn: its size is {d} x {d}. A side can have 1 to {d} pixels, and all {d}\n", .{ name, width, height, picture.max_side, picture.max_pixels })
+        else
+            std.debug.print("[host] the picture \"{s}\" is not drawn: {s}\n", .{ name, dvui.c.stbi_failure_reason() });
     }
     return null;
+}
+
+/// Whether asset `name` of this generation was not reported yet; it is from now on.
+fn firstReport(w: *Walker, name: []const u8, generation: u32) bool {
+    const got = w.wid.images.getOrPut(w.gpa, name) catch oom();
+    if (!got.found_existing) got.key_ptr.* = w.gpa.dupe(u8, name) catch oom();
+    if (got.found_existing and got.value_ptr.* == generation) return false;
+    got.value_ptr.* = generation;
+    return true;
 }
 
 fn image(w: *Walker, h: u32, ctx: Ctx) void {

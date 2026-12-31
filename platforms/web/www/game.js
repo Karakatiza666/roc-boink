@@ -613,6 +613,8 @@ function loop(x, guarded, apply, env, s) {
   const hub = (env.root[Symbol.for('boink.services')] ??= {});
   hub.lost = (port, why) => report(s, 0x8006, [port], why);
   hub.behind = (port, depth) => s.reports.push(new Uint32Array([0x38007, port, depth]));
+  // gpu.js: a surface has a new size. An idle loop drew its last frame in the old one.
+  hub.sized = (name) => name === surface && ((L.idle = false), resume());
   // One Post to its service: the answer is mail. With no open port, it is refused.
   const send = (port, stamp, frame, bytes) => {
     const give = ([status, why, data]) => {
@@ -655,8 +657,7 @@ function loop(x, guarded, apply, env, s) {
     const c = canvas();
     // The size of the Target surface (that of its textures) once there is one.
     const target = env.h.get(env.names.get(surface));
-    const width = target?.t ? target.w : c ? Math.round(c.clientWidth * devicePixelRatio) : 0;
-    const height = target?.t ? target.h : c ? Math.round(c.clientHeight * devicePixelRatio) : 0;
+    const [width, height] = target?.t ? [target.w, target.h] : c ? [c.clientWidth, c.clientHeight].map((v) => Math.round(v * devicePixelRatio)) : [0, 0];
     fixed.fill(0);
     fixed.set([1, 37, ...wide(L.frame), ...wide(ns), ...wide(ns + (L.gap || 16666667)), ...wide(gap), width, height, 0, n]);
     new Float32Array(fixed.buffer, 48, 1)[0] = devicePixelRatio;
@@ -704,7 +705,7 @@ function loop(x, guarded, apply, env, s) {
     if (env.lost()) return s.arrived.push(...unrun(b, frame, 11));
     const c = check(b, d, env, arrival, memo);
     if (!c.plan) {
-      report(s, c.status === 3 ? 0x8005 : 0x8001, c.status === 3 ? [] : [c.at], c.status === 3 ? `command ${c.at}: ${c.why}` : c.why);
+      c.status === 3 ? report(s, 0x8005, [], `command ${c.at}: ${c.why}`) : report(s, 0x8001, [c.at], c.why);
       return push({ ready: unrun(b, frame, 9) });
     }
     for (const t of c.reports) report(s, 0x8002, [], t);
@@ -719,9 +720,9 @@ function loop(x, guarded, apply, env, s) {
     flush();
   };
   const flush = () => {
-    let got = false;
-    while (s.jobs[0]?.ready) (s.arrived.push(...s.jobs.shift().ready), (got = true));
-    if (got) arrive();
+    if (!s.jobs[0]?.ready) return;
+    while (s.jobs[0]?.ready) s.arrived.push(...s.jobs.shift().ready);
+    arrive();
   };
   const tick = (t) => {
     if (L.dead) return;

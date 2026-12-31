@@ -2,7 +2,8 @@
 //! `frame.zig`, the calls of `roc_frame` on the main stack, and the replay of the command list
 //! on the GPU thread (`tasks.gpuFrame`, hostlib/gpu). The host runs `vsync` at each
 //! display refresh while `state` says so (FrameLoop.swift; Android: FrameLoop.kt). An arrival turn runs here, inside
-//! `boink_engine_work_done`, when the GPU thread woke the host. No turn waits for the GPU.
+//! `boink_engine_work_done`, when the GPU thread woke the host. No turn waits for the GPU:
+//! a refresh is skipped while lists wait for it (`frame.late`).
 //! After a turn, `Frame.Out.changed` names what it wrote: the engine shows it with a labeled
 //! refresh, at most once in `ui_every_ns`, at once on `Idle` (`Engine.frameTurn`).
 const std = @import("std");
@@ -15,6 +16,7 @@ const gpu_api = @import("gpu_api");
 const A = engine.A;
 const Bytes = abi.RocListWith(u8, false);
 const gpa = engine.heap;
+const TRACE = @hasDecl(@import("root"), "boink_test_entries");
 
 /// ns on the clock of `boink_engine_frame_vsync` (Swift: `CACurrentMediaTime`).
 extern fn boink_host_frame_now() u64;
@@ -64,10 +66,11 @@ pub fn setVisible(visible: bool) void {
     m.visible = visible;
 }
 
-/// A `gpu-surface` element (as `boink_engine_gpu_surface`).
+/// A `gpu-surface` element (as `boink_engine_gpu_surface`). With no size it has no window: the
+/// system took it, and the loop stops until the next one.
 pub fn surface(name: []const u8, w: u32, h: u32, what: u32) void {
     if (!m.needs_surface or !std.mem.eql(u8, name, surface_name)) return;
-    m.surface = if (what == 2) null else .{ .width = w, .height = h };
+    m.sized(if (what == 2 or (what == 0 and (w == 0 or h == 0))) null else .{ .width = w, .height = h });
 }
 
 fn wrote() void {
@@ -75,6 +78,8 @@ fn wrote() void {
 }
 
 pub fn vsync(now_ns: u64, present_ns: u64, scale: f32) void {
+    // The steps of a test run come faster than the GPU, and each is a turn.
+    if (!TRACE and frame.late(tasks.gpuListsWaiting())) return;
     var turn = m.vsync(now_ns, present_ns, scale) orelse return;
     A.external("boink_engine_frame_vsync", &doVsync, &turn);
 }

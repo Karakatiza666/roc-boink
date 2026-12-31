@@ -8,6 +8,15 @@ const tt = std.testing;
 /// Arrival turns between two vsync turns at most: a list that fails answers at once, so a
 /// step that sends one again each turn would spin on the main thread.
 pub const max_arrivals = 32;
+
+/// The lists that may wait for the GPU thread: one for the next refresh, and one more for a thread that is late once.
+pub const max_lists = 2;
+
+/// A refresh with this many lists `waiting` runs no turn. Else each picture of a GPU that is slower than the
+/// display comes later than the one before.
+pub fn late(waiting: u32) bool {
+    return waiting >= max_lists;
+}
 pub const fixed_len = 56;
 
 pub const Size = struct { width: u32, height: u32 };
@@ -114,6 +123,14 @@ pub const Machine = struct {
         m.on_arrival = on_arrival;
     }
 
+    /// The surface is laid out with this size, or it has no window (null). A loop that gave `Idle`
+    /// drew its last frame in the old size, so it runs again.
+    pub fn sized(m: *Machine, size: ?Size) void {
+        const is_new = !std.meta.eql(m.surface, size);
+        if (is_new) m.idle = false;
+        m.surface = size;
+    }
+
     /// A handler or a task wrote the model: a loop that gave `Idle` runs again.
     pub fn wrote(m: *Machine) void {
         m.idle = false;
@@ -158,6 +175,26 @@ test "a hidden window stops vsync and arrival turns" {
     try tt.expectEqual(null, m.arrival(31));
     m.visible = true;
     try tt.expect(m.arrival(32) != null);
+}
+
+test "a slow GPU: the lists that wait stay few, and a skipped refresh is in the gap of the next turn" {
+    var m = started();
+    var waiting: u32 = 0;
+    var turns: u64 = 0;
+    var gaps: u64 = 0;
+    // The GPU takes a list at each fifth refresh.
+    for (1..101) |i| {
+        if (i % 5 == 0) waiting -|= 1;
+        if (late(waiting)) continue;
+        const t = m.vsync(i * 10, 0, 1).?;
+        turns += 1;
+        gaps += t.gap_ns;
+        waiting += 1;
+        try tt.expectEqual(turns, t.frame);
+        try tt.expect(waiting <= 2);
+    }
+    try tt.expectEqual(2 + 20, turns);
+    try tt.expectEqual((100 - 1) * 10, gaps);
 }
 
 test "vsync numbers, gaps and the present time" {
@@ -206,6 +243,19 @@ test "Idle stops the display link, a write starts it, an arrival turn still runs
     try tt.expect(m.arrival(31) != null);
     m.wrote();
     try tt.expect(m.running());
+}
+
+test "Idle: a new size of the surface gives one turn more, the same size gives none" {
+    var m: Machine = .{ .present = true, .needs_surface = true };
+    m.sized(.{ .width = 64, .height = 32 });
+    _ = m.vsync(10, 20, 1).?;
+    m.done(true, false);
+    m.sized(.{ .width = 64, .height = 32 });
+    try tt.expect(!m.running());
+    m.sized(.{ .width = 80, .height = 32 });
+    try tt.expectEqual(80, m.vsync(30, 40, 1).?.width);
+    m.done(true, false);
+    try tt.expect(!m.running());
 }
 
 test "arrival turns are bounded until the next vsync" {

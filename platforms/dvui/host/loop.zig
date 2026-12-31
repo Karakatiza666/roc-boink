@@ -119,6 +119,7 @@ const checks = @import("checks.zig");
 const windows = @import("windows.zig");
 /// Slider points, file drops (batch 3B).
 const widgets = @import("widgets.zig");
+const picture = @import("picture.zig");
 /// The clipboard and the file choosers for tasks (batch 3C).
 const oshooks = @import("oshooks_sdl.zig");
 /// Window focus, appearance and quit subscriptions (widgets 3).
@@ -616,7 +617,7 @@ fn readOsMotion() void {
 }
 
 /// Widgets 3: the app is about to end (`reason`: `system`, `window`): every `on_quit`
-/// runs once (its write is applied; tasks it starts are canceled by the exit as any).
+/// runs once. Its write is applied; a task that it starts takes its first step in `tasks.shutdown`.
 fn quitSubs(reason: []const u8) void {
     if (st.quit_sent) return;
     st.quit_sent = true;
@@ -742,6 +743,7 @@ pub fn run(args_in: []const []const u8) u8 {
     if (comptime gpu_host) {
         Sdl.check = st.check;
         if (Sdl.startGpu(title, latency, &tasks.gpuBoot)) |code| return code;
+        if (Sdl.maxTextureSide()) |side| picture.max_side = @min(picture.max_side, side);
     }
     st.back = Sdl.initWindow(.{
         .io = st.threaded.io(),
@@ -1180,10 +1182,14 @@ const Input = struct {
                 in.at -= 1;
                 in.injected = false;
                 in.retries += 1;
+                // A widget that is out of the view of its scroll: the walk shows it, as a
+                // user would scroll to it before the click.
+                if (td != null) st.walker.reveal = h;
                 dvui.refresh(null, @src(), null);
             }
             return false;
         }
+        st.walker.reveal = tree_mod.NONE;
         _ = tw.addEventMouseMotion(.{ .pt = td.?.rect.center() }) catch {};
         return true;
     }

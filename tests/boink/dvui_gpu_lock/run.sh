@@ -26,7 +26,7 @@ sed 's#"\.\./\.\./\.\./#"../root/#' "$root/examples/dvui/counter/app.roc" >"$wor
 
 (cd "$work/app" && timeout 500 "$boink" build --roc="$roc" --opt=dev --target=x64glibc --output=counter.a app.roc) >"$work/build.out" 2>&1
 rc=$?
-if [ $rc = 0 ] && grep -q "uses core GpuDevice: wgpu-native and" "$work/build.out" && [ -f "$work/app/libwgpu_native.so" ]; then
+if [ $rc = 0 ] && grep -q "uses core GpuDevice: wgpu-native is beside it" "$work/build.out" && [ -f "$work/app/libwgpu_native.so" ]; then
 	echo "PASS dvui_gpu_lock: the GPU build ran"
 	exit 0
 fi
