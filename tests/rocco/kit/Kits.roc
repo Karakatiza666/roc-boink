@@ -457,13 +457,40 @@ expect {
 	lit = |n| {
 		eye = Deep(Camera.look_at({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 1 }))
 		lamp = Point({ at: { x: 0, y: 0, z: 5 }, range: 1, colour: { x: 1, y: 1, z: 1 } })
-		parts = ready.parts.edit(|p| {
-			begun = p.stage.turn().begin(eye, { width: 640, height: 480, scale: 1 })
-			{ ..p, stage: List.repeat({}, n).fold(begun, |s, _| s.light(lamp)).finish() }
-		})
+		parts = ready.parts.edit(
+			|p| {
+				begun = p.stage.turn().begin(eye, { width: 640, height: 480, scale: 1 })
+				{ ..p, stage: List.repeat({}, n).fold(begun, |s, _| s.light(lamp)).finish() }
+			},
+		)
 		Kit.dropped({ ..ready, parts })
 	}
 	lit(256) == 0 and lit(258) == 2
+}
+
+# `boink dev` looks at each turn: a picture that leaves lamps out, a spot too wide for its shadow, a loop whose picture lacks
+# the shadows, and a box, for which only the task wakes. The view learns of a new fault, and a fault stays.
+expect {
+	with_shadows = { ..Stage.solid, spots: Stage.spot_shadows({ size: 64 }) }
+	ready = Fake.ready(Cove.spec, Cove.start(500))
+	eye = Deep(Camera.look_at({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 1 }))
+	point = Point({ at: { x: 0, y: 0, z: 5 }, range: 1, colour: { x: 1, y: 1, z: 1 } })
+	spot = |outer| Spot({ at: { x: 0, y: 0, z: 5 }, range: 1, colour: { x: 1, y: 1, z: 1 }, toward: { x: 0, y: -1, z: 0 }, inner: 0.3, outer, casts: Bool.True })
+	lit = |k, picture, lamps| { ..k, parts: k.parts.edit(|p| { ..p, stage: lamps.fold(Stage.new(picture).install(Stage.no_parts).turn().begin(eye, { width: 640, height: 480, scale: 1 }), |s, l| s.light(l)).finish() }) }
+	seen = |k| {
+		told = Kit.checked(with_shadows, k)
+		(told.fault.split_on(" ").take_first(4), told.told)
+	}
+	right = lit(ready, with_shadows, [spot(1.3)])
+	wide = lit(ready, with_shadows, [spot(1.5)])
+	drawn = |library| Kit.checked(Cove.spec.picture, Kit.turn(Cove.spec, { ..ready, library }, input(1))).told
+	bare = Library.new({ ..Library.defaults, packs: [Cove.cove_pack] }).builtin(Models.built_in({}))
+	seen(right) == ([""], Nothing)
+		and seen(lit(ready, with_shadows, List.repeat(point, 257))) == (["a", "picture", "left", "out"], View)
+		and seen(wide) == (["a", "`Spot`", "with", "`casts`"], View)
+		and Kit.checked(Stage.solid, right).fault.starts_with("the picture lacks `spots`:")
+		and seen({ ..wide, fault: "old" }) == (["old"], Nothing) and seen({ ..wide, status: Loading(0) }) == ([""], Nothing)
+		and drawn(Fake.library({})) == Nothing and drawn(bare) == Net
 }
 
 # A game with no `packs` cannot load one, and says so.

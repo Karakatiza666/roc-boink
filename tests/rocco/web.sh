@@ -43,10 +43,11 @@ for app in app cove_app; do
 	scripts/roc-build-app.sh "$roc" speed "tests/rocco/kit/$app.roc" "$work/kit-$app.wasm" || { echo "rocco-web: kit/$app.roc did not build" >&2; exit 1; }
 done
 # What only `boink dev` does (packages/devmode): the reload of packs, and the messages for a model whose
-# pack nothing loads and for a picture with too many draws or lamps. It builds with `on/`, and a release build has no byte of it.
+# pack nothing loads, for a picture with too many draws or lamps, for a spot too wide for a shadow and for a loop
+# whose picture lacks a part. It builds with `on/`, and a release build has no byte of it.
 "$roc" build $ROC_LOWER --opt=speed --target=wasm32 --wasm-stack-size=1048576 --no-cache --replace-dep ./packages/devmode/main.roc ./packages/devmode/on/main.roc \
 	--output="$work/kit-dev.wasm" tests/rocco/kit/app.roc > "$work/kit-dev.txt" 2>&1 || true
-for mark in 'the new assets do not fit' 'has no picture, because nothing loads the pack' 'draws or lamps: it can have'; do
+for mark in 'the new assets do not fit' 'has no picture, because nothing loads the pack' 'draws or lamps: it can have' 'has no shadow, because its' 'the picture lacks '; do
 	grep -qaF "$mark" "$work/kit-dev.wasm" || { tail -20 "$work/kit-dev.txt" >&2; echo "rocco-web: the build of boink dev has no text \"$mark\"" >&2; bad=1; }
 	! grep -qaF "$mark" "$work/kit-app.wasm" || { echo "rocco-web: the release build has the text \"$mark\"" >&2; bad=1; }
 done

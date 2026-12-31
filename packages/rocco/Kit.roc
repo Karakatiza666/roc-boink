@@ -465,11 +465,17 @@ Kit(w, a, ev, c) := {
 	## The loop for the field `game` of `App`. `at` is the path of the `Kit` in the model.
 	## Give the loop a name of its own with a type, as above: the compiler makes such a constant
 	## once. A call inside `App.{ .. }` runs in each turn, with 7 more allocations.
+	## Give it the spec of `start!`. If `start!` gets another picture, that of `loop` needs its `spots` and `hero` too:
+	## their code runs from here. In `boink dev`, `fault` names a missing one.
 	loop : Kit.Spec(w, a, ev, c), Str, Lens(m, Kit(w, a, ev, c)) -> Frame.Loop(m)
 	loop = |spec, at, lens| {
 		# A constant that holds lists makes them again in each call, so the turn holds none.
 		rest = without_lists(spec)
-		Frame.loop(RoccoFrame.spec(spec.canvas, at, spec.game), lens, |k, i| Kit.turn(rest, k, i), Kit.out)
+		turned = match DevMode.only(|{}| |k| Kit.checked(rest.picture, k)) {
+			On(check) => |k, i| check(Kit.turn(rest, k, i))
+			Off => |k, i| Kit.turn(rest, k, i)
+		}
+		Frame.loop(RoccoFrame.spec(spec.canvas, at, spec.game), lens, turned, Kit.out)
 	}
 
 	## The kit for the model, in `init!`. It starts the load task.
@@ -652,10 +658,7 @@ Kit(w, a, ev, c) := {
 					_ => {}
 				}
 				match DevMode.only(|{}| io) {
-					On(host) => {
-						host.latest!(boxes_key, |task| tell_boxes!(task, []))
-						host.latest!(lost_key, tell_lost!)
-					}
+					On(host) => host.latest!(boxes_key, |task| tell_boxes!(task, []))
 					Off => {}
 				}
 				match spec.?live {
@@ -796,6 +799,30 @@ Kit(w, a, ev, c) := {
 	## tells it once in `fault`.
 	dropped : Kit(w, a, ev, c) -> U32
 	dropped = |k| k.parts.get().stage.stats().dropped
+
+	## In `boink dev`, after each turn: a mistake that the last picture shows goes to `fault`, if that is empty. `picture` is
+	## that of `Kit.loop`. A turn does not wake the tasks, so for a model that is a box this wakes `tell_boxes!`.
+	checked : Stage.Config, Kit(w, a, ev, c) -> Kit(w, a, ev, c)
+	checked = |picture, k|
+		if k.status != Ready or k.fault != "" or k.told == Net {
+			k
+		} else {
+			stage = k.parts.get().stage
+			told = |fault| { ..k, fault, told: View }
+			match stage.unmatched(picture) {
+				[] =>
+					if Kit.dropped(k) > 0 {
+						told(lost_text(Kit.dropped(k)))
+					} else if stage.wide_spots() > 0 {
+						told(wide_text)
+					} else if Kit.unasked(k).is_ok() {
+						{ ..k, told: Net }
+					} else {
+						k
+					}
+				names => told(picture_text(names))
+			}
+		}
 
 	## The output of a turn, for `Frame.loop`. When the room of `net` has something to send, the task of
 	## `online!` runs now, and not at the next refresh of the view.
@@ -1633,21 +1660,18 @@ box_text = |id, pack, names| {
 expect box_text(131073, "houses", "65536 Foot.drummer\n131073 Houses.hall") == "the model `Houses.hall` has no picture, because nothing loads the pack `houses`: add its `pack` to `Kit.packs` in the spec, or call `Kit.want`"
 expect box_text(131073, "houses", "1310730 Houses.hall").starts_with("model 1 of the pack `houses` has")
 
-# In `boink dev`: the first time that a picture leaves out draws or lamps, `fault` tells it.
-tell_lost! : Io(Kit(w, a, ev, c)) => Try({}, [Canceled])
-tell_lost! = |io| {
-	count = io.when!(|k| if (k.fault == "" and Kit.dropped(k) > 0) Ok(Kit.dropped(k)) else Err(None))?
-	change!(io, |l| { ..l, fault: lost_text(count) })
-	Ok({})
-}
-
 lost_text : U32 -> Str
 lost_text = |count| "a picture left out ${count.to_str()} draws or lamps: it can have ${Stage.most_lamps.to_str()} lamps, and all draws and lamps must fit into `frame_bytes` of its `Stage.Config`"
 
 expect lost_text(3).starts_with("a picture left out 3 draws or lamps: it can have 256 lamps, ")
 
-lost_key : Str
-lost_key = "rocco.Kit.lost"
+wide_text : Str
+wide_text = "a `Spot` with `casts` has no shadow, because its `outer` is more than 80 degrees (1.396): make it narrower, or use two spots"
+
+picture_text : List(Str) -> Str
+picture_text = |names| "the picture lacks ${Str.join_with(names, " and ")}: `Kit.start!` has a picture with it, and `Kit.loop` has one without. Give both the same spec"
+
+expect picture_text(["`spots`", "`hero`"]).starts_with("the picture lacks `spots` and `hero`: ")
 
 boxes_key : Str
 boxes_key = "rocco.Kit.boxes"

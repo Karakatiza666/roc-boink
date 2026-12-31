@@ -44,6 +44,13 @@ A model whose pack is not loaded is a box, and a figure of `troops` is missing. 
 
 A picture has 256 lamps, and `frame_bytes` of the `Stage.Config` is the room for its draws and lamps. The picture leaves out what comes after that. In `boink dev`, `fault` tells it once, with the count. `Kit.dropped` gives the count of the last picture.
 
+Two more mistakes with shadows are in `fault` in `boink dev`:
+
+| `fault` | Reason | Way out |
+| --- | --- | --- |
+| a `Spot` with `casts` has no shadow | `outer` is more than 80 degrees (1.396), and the texels of its map would be too large | a narrower spot, or two spots side by side |
+| the picture lacks `spots` or `hero` | `Kit.start!` has a picture with it, and that of `Kit.loop`, which runs its code, has none | give both the same spec. The picture of `Kit.loop` may have more than that of `Kit.start!` |
+
 ## Optional parts
 
 A part of `Kit` that a game can do without is a field of the spec, and the field holds the code of the part. A game that does not write the field does not have that code in its wasm.
