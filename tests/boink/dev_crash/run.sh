@@ -11,6 +11,7 @@
 # | handler | exit 139     | canned report  | the check report, then the crash line  | 3 build, check |
 # | both  | SIGSEGV        | SIGSEGV        | the crash line, no check report        | 3 build, 3 check |
 # | error | exit 1, report | (not run)      | the build report                       | build       |
+# | silent | exit 0, no text, an output | (not run) | the line that roc stopped         | build       |
 # | jobs  | SIGSEGV, passes with one job | (not run) | (not read)                    | see below   |
 # A roc that crashes runs again with --no-cache, then also with --jobs=1 (main.zig `spawnAgain`).
 # `boink dev` counts the repeats of its builds.
@@ -24,7 +25,7 @@ again_build="build build --no-cache build --jobs=1 --no-cache"
 ok() { echo "PASS dev_crash: $1"; }
 bad() { echo "FAIL dev_crash: $1"; fail=1; }
 rm -rf "$work"
-for mode in crash handler both error; do
+for mode in crash handler both error silent; do
 	d=$work/$mode
 	mkdir -p "$d"
 	printf 'app [main] { pf: platform "x.roc" }\n\nmain = 1\n' >"$d/app.roc"
@@ -46,6 +47,9 @@ for mode in crash handler both error; do
 		case $m in *'"type":"fail"'*'plain build error'*) ok "error: the build report" ;; *) bad "error: the fail message: $m" ;; esac
 		case $m in *'killed by signal'*) bad "error: a crash line" ;; esac
 		[ "$calls" = "build " ] && ok "error: no roc check" || bad "error: roc calls: $calls" ;;
+	silent)
+		case $m in *'"type":"fail"'*'boink: roc stopped before the end of `roc build` (exit 0)'*) ok "silent: the build fails" ;; *) bad "silent: the fail message: $m" ;; esac
+		[ "$calls" = "build " ] && ok "silent: one roc build" || bad "silent: roc calls: $calls" ;;
 	esac
 	[ $fail = 0 ] || cat "$work/$mode.log"
 done

@@ -905,13 +905,13 @@ const Server = struct {
             if (!gop.found_existing) gop.value_ptr.* = .empty;
             gop.value_ptr.append(a, fd) catch {};
         }
-        if (c.status.len > 0 and diags.len == 0) {
-            // No report to show (roc missing, time limit): say so on the app file.
+        if (c.status.len > 0) {
+            // No full report (roc missing or dead, time limit): say so on the app file.
             const app = findApp(a, s.io, c.app_dir) orelse app_pathm.name;
             const abs = std.fs.path.resolve(a, &.{ c.app_dir, app }) catch c.app_dir;
-            var l: std.ArrayList(FileDiag) = .empty;
-            l.append(a, .{ .file = app, .line = 1, .col = 1, .len = 0, .severity = 1, .title = "BOINK CHECK", .body = c.status }) catch {};
-            by.put(a, abs, l) catch {};
+            if (by.getOrPutValue(a, abs, .empty)) |of_app| {
+                of_app.value_ptr.append(a, .{ .file = app, .line = 1, .col = 1, .len = 0, .severity = 1, .title = "BOINK CHECK", .body = c.status }) catch {};
+            } else |_| {}
         }
         // Clear what the last check of this directory published.
         if (s.check_uris.fetchRemove(c.app_dir)) |kv| {
@@ -1118,7 +1118,9 @@ fn checkTask(io: Io, gpa: Allocator, cfg: Config, app_dir: []const u8, inbox: *I
         argv.append(a, app) catch {};
         if (runChild(a, io, argv.items, app_dir, null, cfg.check_timeout_ms)) |ran| {
             report = ran.stdout;
-            if (ran.timed_out) status = std.fmt.allocPrint(a, "`boink check {s}` gave no report in {d} ms: stopped.", .{ app, cfg.check_timeout_ms }) catch "";
+            if (ran.timed_out) {
+                status = std.fmt.allocPrint(a, "`boink check {s}` gave no report in {d} ms: stopped.", .{ app, cfg.check_timeout_ms }) catch "";
+            } else status = checkFailure(a, ran, app) catch "";
         } else |e| {
             status = std.fmt.allocPrint(a, "cannot run `{s} check`: {s}", .{ cfg.boink, @errorName(e) }) catch "";
         }
@@ -1128,6 +1130,14 @@ fn checkTask(io: Io, gpa: Allocator, cfg: Config, app_dir: []const u8, inbox: *I
         .report = gpa.dupe(u8, report) catch return,
         .status = gpa.dupe(u8, status) catch return,
     } });
+}
+
+/// Why the output of a `boink check` is no full report: it or roc died. "" for a full one.
+fn checkFailure(a: Allocator, ran: Ran, app: []const u8) ![]const u8 {
+    const code: ?u8 = if (ran.term) |t| (if (t == .exited) t.exited else null) else null;
+    const has_end = std.mem.indexOf(u8, ran.stdout, "boink: roc stopped before") == null;
+    if (code) |c| if (c == 0 or (c <= 2 and has_end and (try reportDiagnostics(a, ran.stdout)).len > 0)) return "";
+    return std.fmt.allocPrint(a, "`boink check {s}` did not come to its end, so there can be more errors.\n{s}", .{ app, std.mem.trim(u8, ran.stderr, " \r\n") });
 }
 
 /// The app file of a directory: `app.roc`, `main.roc`, else a `.roc` file

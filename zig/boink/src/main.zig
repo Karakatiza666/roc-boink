@@ -2642,7 +2642,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
             flushErr(ctx);
             try pass.appendSlice(ctx.a, tail);
             const res = try runRoc(ctx, roc, sub, sub, pass.items) orelse return 2;
-            return showRoc(ctx, res, try dedupe(ctx.a, res.stdout), try dedupe(ctx.a, res.stderr));
+            return showRoc(ctx, sub, res, try dedupe(ctx.a, res.stdout), try dedupe(ctx.a, res.stderr));
         }
         var argv = try rocArgv(ctx, roc, sub);
         try argv.appendSlice(ctx.a, pass.items);
@@ -2703,7 +2703,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
         }
     };
     if (kp) |*p| try writeKeepStatus(ctx, p);
-    if (keyed and known == null and res.term == .exited and (res.term.exited == 0 or res.term.exited == 2) and
+    if (keyed and known == null and res.term == .exited and (res.term.exited == 0 or res.term.exited == 2) and !rocStopped(first, res) and
         devm.errorsIn(res.stdout) == 0 and devm.errorsIn(res.stderr) == 0)
     {
         try rebuild.store(ctx.a, ctx.io, output, key, res);
@@ -2714,7 +2714,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
         res.stderr = &.{};
     }
     try crashFiles(ctx, &st, roc, pass.items, try std.mem.concat(ctx.a, u8, &.{ res.stdout, "\n", res.stderr }));
-    const code = try showRoc(ctx, res, try translate(ctx, &st, res.stdout), try translate(ctx, &st, res.stderr));
+    const code = try showRoc(ctx, if (known == null) first else null, res, try translate(ctx, &st, res.stdout), try translate(ctx, &st, res.stderr));
     if (keep_line.len > 0) try Io.File.stderr().writeStreamingAll(ctx.io, keep_line);
     // The mistake of a NEAR NAME is silent, so `boink check` fails (docs/SCRIPT_MODULE_DESIGN.md
     // 3.4); `build` and `dev` go on.
@@ -2952,12 +2952,52 @@ fn rocCrashed(res: std.process.RunResult) bool {
         std.mem.indexOf(u8, res.stdout, in_roc) != null or std.mem.indexOf(u8, res.stderr, in_roc) != null;
 }
 
+/// roc ended before the last line of `sub`, for example with too little memory. Its exit code can be 0 then.
+fn rocStopped(sub: []const u8, res: std.process.RunResult) bool {
+    const is_test = std.mem.eql(u8, sub, "test");
+    const has_failed = res.term == .exited and res.term.exited == 1;
+    for ([_][]const u8{ res.stdout, res.stderr }) |text| {
+        if (if (is_test) std.mem.indexOf(u8, text, " passed") != null else devm.errorCount(text) != null) return false;
+        if (has_failed and hasOnlyReport(text)) return false;
+    }
+    return true;
+}
+
+/// An error with no place in a file, such as an option or a host that is not there. roc has no last line after it.
+fn hasOnlyReport(text: []const u8) bool {
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |l| if (std.mem.startsWith(u8, l, dash ++ dash ++ " \u{2717} ") and std.mem.endsWith(u8, l, dash)) return true;
+    return false;
+}
+
+test "rocStopped: the last line of roc, or an error with no place" {
+    const Case = struct { sub: []const u8, code: u8, text: []const u8, has_stopped: bool };
+    const placeless = "\u{2500}\u{2500} \u{2717} unknown flag \u{2500}\u{2500}\u{2500}\n\nNo.\n";
+    const placed = "\u{2500}\u{2500} \u{2717} type mismatch \u{2500}\u{2500}\u{2500} A.roc:1:2\n\nNo.\n";
+    for ([_]Case{
+        .{ .sub = "check", .code = 0, .text = "", .has_stopped = true },
+        .{ .sub = "check", .code = 0, .text = "No errors found in 8ms for app.roc\n", .has_stopped = false },
+        .{ .sub = "build", .code = 2, .text = "0 errors and 1 warning found in 8ms\n", .has_stopped = false },
+        .{ .sub = "build", .code = 1, .text = placeless, .has_stopped = false },
+        .{ .sub = "build", .code = 0, .text = placeless, .has_stopped = true },
+        .{ .sub = "check", .code = 1, .text = placed, .has_stopped = true },
+        .{ .sub = "check", .code = 1, .text = placed ++ "\u{2500}\u{2500} 1 error and 0 warnings \u{2500}\u{2500} app.roc\n", .has_stopped = false },
+        .{ .sub = "test", .code = 0, .text = "", .has_stopped = true },
+        .{ .sub = "test", .code = 0, .text = "All (0) tests passed in 4.5 ms.\n", .has_stopped = false },
+        .{ .sub = "test", .code = 1, .text = "Ran 1 test in 3 ms:\n    0 passed\n    1 failed\n", .has_stopped = false },
+    }) |c| {
+        const res: std.process.RunResult = .{ .term = .{ .exited = c.code }, .stdout = "", .stderr = @constCast(c.text) };
+        try std.testing.expectEqual(c.has_stopped, rocStopped(c.sub, res));
+    }
+}
+
 /// What the crash handler of roc writes.
 const in_roc = "in the Roc compiler";
 
-/// Writes what is left of roc's output, `out` and `err_out`, and gives the exit code of boink: 0
-/// when every warning of roc was a `moduleAlias`.
-fn showRoc(ctx: *Ctx, res: std.process.RunResult, out: []const u8, err_out: []const u8) !u8 {
+/// Writes what is left of the output of roc, `out` and `err_out`, and gives the exit code of boink: 0
+/// when every warning of roc was a `moduleAlias`, and 1 when roc stopped before its end with 0. `sub_run` is
+/// null for the result of an earlier build, which was whole.
+fn showRoc(ctx: *Ctx, sub_run: ?[]const u8, res: std.process.RunResult, out: []const u8, err_out: []const u8) !u8 {
     // `roc build` gives its count on stdout and the reports on stderr.
     const less_e = reports(res.stderr, "\u{2717}") -| reports(err_out, "\u{2717}");
     const less_w = reports(res.stderr, "\u{25cf}") -| reports(err_out, "\u{25cf}");
@@ -2967,6 +3007,10 @@ fn showRoc(ctx: *Ctx, res: std.process.RunResult, out: []const u8, err_out: []co
     const said = try std.mem.concat(ctx.a, u8, &.{ res.stdout, "\n", res.stderr });
     const left = try std.mem.concat(ctx.a, u8, &.{ counted, "\n", err_out });
     const code = try rocCode(ctx, res.term);
+    if (sub_run) |sub| if (code <= 128 and rocStopped(sub, res)) {
+        try Io.File.stderr().writeStreamingAll(ctx.io, try textm.print(ctx.a, "boink: roc stopped before the end of `roc {s}` (exit {d}), so there can be more errors.\n", .{ sub, code }));
+        return if (code == 0 or code == 2) 1 else code;
+    };
     return if (code == 2 and aliasesOnly(said, left)) 0 else code;
 }
 

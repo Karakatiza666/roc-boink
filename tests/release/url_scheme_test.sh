@@ -33,6 +33,7 @@ cat > "$w/roc" << 'EOF'
 out=
 for a in "$@"; do case $a in --output=*) out=${a#--output=} ;; esac; done
 [ -z "$out" ] || { printf '#!/bin/sh\n' > "$out"; chmod +x "$out"; }
+echo "0 errors and 0 warnings found in 1 ms"
 exit "${FAKE_ROC_EXIT:-0}"
 EOF
 chmod +x "$w/roc"

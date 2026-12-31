@@ -15,7 +15,7 @@ title="A LIST CHANGES UNDER ITS NAME"
 rm -rf "$work"
 mkdir -p "$work"/{app,pkg,plain}
 root=$(pwd)
-printf '#!/bin/sh\nexit 0\n' >"$work/roc.sh"
+printf '#!/bin/sh\necho "0 errors and 0 warnings found"\n' >"$work/roc.sh"
 chmod +x "$work/roc.sh"
 
 loop='	while $n < 2 {

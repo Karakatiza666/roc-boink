@@ -971,9 +971,8 @@ const Dev = struct {
         const made = if (Io.Dir.cwd().statFile(io, d.next, .{})) |_| true else |_| false;
         // roc exits 0 even when it reports errors, so its summary line decides (as in
         // scripts/roc-build-app.sh). A build with warnings only is good.
-        // With `.export` (its wasm has a key, rebuild.zig) the build is two programs: the exit code is of both.
-        const keyed = if (Io.Dir.cwd().statFile(io, try std.fmt.allocPrint(a, "{s}.key", .{d.next}), .{})) |_| true else |_| false;
-        const good = !keyed or res.term == .exited and (res.term.exited == 0 or res.term.exited == 2);
+        // The exit code tells a roc that stopped (main.zig `showRoc`), and an export program that failed.
+        const good = res.term == .exited and (res.term.exited == 0 or res.term.exited == 2);
         if (made and errorsIn(report) == 0 and good) {
             if (d.rem != null) try d.mirrorAssets(a);
             // BOINK_DEV_LINK: the program from the build's output, in its place (a device: in
@@ -1380,11 +1379,18 @@ fn noColours(text: []const u8) []const u8 {
     return S.buf[0..n];
 }
 
-/// The number of errors in roc's summary line (`N errors and M warnings`), 0 without one.
+/// The number of errors in roc's summary line, 0 without one.
 pub fn errorsIn(report: []const u8) u64 {
-    var n: u64 = 0;
+    return errorCount(report) orelse 0;
+}
+
+/// The number of errors in roc's summary line (`N errors and M warnings`, or `No errors found` of
+/// `roc check`). Null without one: roc did not come to its end.
+pub fn errorCount(report: []const u8) ?u64 {
+    var n: ?u64 = null;
     var lines = std.mem.splitScalar(u8, report, '\n');
     while (lines.next()) |l| {
+        if (std.mem.startsWith(u8, l, "No errors found")) n = 0;
         const at = std.mem.indexOf(u8, l, " error") orelse continue;
         if (std.mem.indexOf(u8, l[at..], " and ") == null or std.mem.indexOf(u8, l, " warning") == null) continue;
         var s = at;
@@ -1949,6 +1955,9 @@ test "errorsIn reads roc's summary line" {
     try std.testing.expectEqual(@as(u64, 3), errorsIn("x\nFound 3 errors and 0 warnings\n"));
     try std.testing.expectEqual(@as(u64, 1), errorsIn("1 error and 1 warning found"));
     try std.testing.expectEqual(@as(u64, 0), errorsIn("no summary"));
+    try std.testing.expectEqual(null, errorCount("no summary"));
+    try std.testing.expectEqual(null, errorCount("\u{2500}\u{2500} \u{2717} type mismatch \u{2500}\u{2500} A.roc:1:1\n\n1 err"));
+    try std.testing.expectEqual(0, errorCount("No errors found in 8ms for app.roc\n"));
 }
 
 test "stamp: a folder of a plugin: an edit, a new file in a new directory, a move, a removed file, a folder that comes later" {

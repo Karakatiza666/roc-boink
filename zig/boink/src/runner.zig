@@ -1229,6 +1229,10 @@ fn buildRunner(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options
         try err.print(a, "boink: cannot run {s}: {s}\n", .{ o.roc, @errorName(e) });
         return null;
     };
+    if (!(ver.term == .exited and ver.term.exited == 0 and ver.stdout.len > 0)) {
+        try err.print(a, "{s}boink: `{s} version` gave no version ({f})\n", .{ ver.stderr, o.roc, ver.term });
+        return null;
+    }
     const got = try sources(a, io, o.app_dir, build_src);
     if (got.refusal) |r| {
         try r.write(a, err);
@@ -1261,7 +1265,7 @@ fn buildRunner(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options
     const code: u8 = if (res.term == .exited) res.term.exited else 1;
     const report = try std.mem.concat(a, u8, &.{ res.stdout, res.stderr });
     const warned = code == 2 and devm.errorsIn(report) == 0;
-    const ok = (code == 0 or warned) and if (Io.Dir.cwd().access(io, tmp, .{})) |_| true else |_| false;
+    const ok = (code == 0 or warned) and devm.errorCount(report) != null and if (Io.Dir.cwd().access(io, tmp, .{})) |_| true else |_| false;
     if (warned) {
         try err.appendSlice(a, res.stdout);
         try err.appendSlice(a, res.stderr);
@@ -1271,7 +1275,8 @@ fn buildRunner(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options
         // roc's report as it is: its places are Build.roc and the plugins' own files.
         try err.appendSlice(a, res.stdout);
         try err.appendSlice(a, res.stderr);
-        try err.print(a, "boink: the plugin runner did not build from {s} (roc's report is above)\n", .{build_path});
+        const why = if (std.mem.trim(u8, report, " \r\n").len > 0) "roc's report is above" else try std.fmt.allocPrint(a, "roc printed nothing, {f}", .{res.term});
+        try err.print(a, "boink: the plugin runner did not build from {s} ({s})\n", .{ build_path, why });
         return null;
     }
     renameRetry(io, tmp, exe, if (builtin.os.tag == .windows) 2000 else 0) catch |e| {

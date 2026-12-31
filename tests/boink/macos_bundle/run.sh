@@ -19,6 +19,7 @@ cat > "$work/bin/roc" <<'SH'
 echo "roc $*" >> "$LOG"
 for a in "$@"; do case $a in --output=*) out=${a#--output=} ;; esac; done
 [ "${FAKE_PROGRAM-}" = none ] || { printf '\317\372\355\376 %s' "${FAKE_PROGRAM-}" > "$out"; chmod +x "$out"; }
+echo "0 errors and 0 warnings found in 1 ms"
 exit "${FAKE_EXIT:-0}"
 SH
 cat > "$work/bin/sips" <<'SH'

@@ -18,6 +18,8 @@ Checks, against the server over stdio:
   debounce  a burst of edits gives one diagnostics run, not one per edit
   crossfile an edit of a component's props that breaks a template using it shows a
             diagnostic in that template; the fix clears it
+  dead      the save check with a roc that dies, or stops with no text: an error at the app file, and none after a
+            good check
   unblocked a completion answers while the save check (roc) still runs
   plugin    a file a plugin claims (PL1b): Page.md of the markdown plugin in a copy of
             examples/plugin. The runner is not built: an Information diagnostic, then
@@ -921,6 +923,35 @@ def check_crossfile(srv):
     srv.notes.clear()
 
 
+def check_dead(srv_cmd):
+    case = os.path.join(WORK, "dead")
+    shutil.rmtree(case, ignore_errors=True)
+    shutil.copytree(os.path.join(ROOT, "tests/boink/features"), case, ignore=shutil.ignore_patterns(".boink"))
+    path = os.path.join(case, "Features.boink")
+    fake = os.path.join(WORK, "dead_roc.sh")
+    app = uri(os.path.join(case, "app.roc"))
+    srv = Server(srv_cmd, {"roc": fake})
+    srv.open(path)
+    srv.diagnostics(uri(path), 10)
+    for what, does, is_good in [
+        ("a signal", "kill -KILL $$", False),
+        ("exit 0 and no text", "exit 0", False),
+        ("one report and no end", "echo '\u2500\u2500 \u2717 type mismatch \u2500\u2500\u2500 app.roc:1:1'; echo; echo Bad.; exit 1", False),
+        ("a good check", "echo 'No errors found in 1ms for app.roc'", True),
+    ]:
+        with open(fake, "w", encoding="utf-8") as f:
+            f.write(f"#!/bin/sh\n{does}\n")
+        os.chmod(fake, 0o755)
+        srv.notify("textDocument/didSave", {"textDocument": {"uri": uri(path)}})
+        ds = srv.diagnostics(app, 30)
+        said = [d for d in ds or [] if d["severity"] == 1 and "did not come to its end" in d["message"]]
+        if ds is not None and (not ds if is_good else len(said) == 1):
+            ok(f"dead: {what}")
+        else:
+            fail(f"dead: {what}", f"got {ds}")
+    srv.stop()
+
+
 def check_unblocked(srv_cmd, roc):
     case = os.path.join(WORK, "unblocked")
     shutil.rmtree(case, ignore_errors=True)
@@ -1150,6 +1181,8 @@ def main():
             fail("exit", f"status {code} after shutdown and exit, want 0")
     if roc and want("report"):
         check_report(cmd, roc)
+    if want("dead"):
+        check_dead(cmd)
     if roc and want("unblocked"):
         check_unblocked(cmd, roc)
     if roc and want("plugin"):

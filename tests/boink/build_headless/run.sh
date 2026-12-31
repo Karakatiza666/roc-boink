@@ -15,6 +15,7 @@ mkdir -p "$work/bin" "$work/cache"
 cat > "$work/bin/roc" <<'SH'
 #!/bin/sh
 printf '%s\n' "$*" >> "$ROC_LOG"
+echo "0 errors and 0 warnings found in 1 ms"
 SH
 chmod +x "$work/bin/roc"
 dvui=$(bundle_url dvui-platform)

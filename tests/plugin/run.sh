@@ -14,6 +14,7 @@
 # | dep     | upper imports a package; a change there | the same tree reuses the runner; the change gives a second runner and the new output |
 # | stale   | a stored output with `<script module>`  | the same boink uses it (SCRIPT); another boink build makes a new runner and a new output |
 # | exe-boink | as exe, checked by another boink build | a second stored transform of the Exe plugin    |
+# | dead    | a stand-in roc that dies, or prints nothing, in `version` or in the build of the runner | an error that says it; no runner |
 # | noplug  | `boink check --no-plugins`             | Page.up fails: claimed, and no plugin runs     |
 # | verify  | `boink check --verify-plugins`         | passes (Upper is deterministic)                |
 # | roc     | `{n + "x"}` in Page.up                 | roc's error at Page.up:13                     |
@@ -747,6 +748,18 @@ j = json.load(open(sys.argv[1], encoding="utf-8"))
 assert j["boink"] == open(sys.argv[2], encoding="utf-8").read()
 assert any(l[:1].isdigit() for l in j["map"].splitlines())
 PY
+
+# dead: with the good `version`, only the build of the runner is bad.
+copy dead
+for c in "version:kill -KILL \$\$:version\` gave no version (terminated with signal KILL" "version:exit 0:version\` gave no version (exited" \
+	"build:kill -KILL \$\$:(roc printed nothing, terminated with signal KILL" "build:exit 0:(roc printed nothing, exited"; do
+	sub=${c%%:*} c=${c#*:}
+	printf '#!/bin/sh\nif [ "$1" = %s ]; then %s; fi\nexec "%s" "$@"\n' "$sub" "${c%%:*}" "$(realpath "$roc")" > "$out/dead_roc.sh"
+	chmod +x "$out/dead_roc.sh"
+	timeout 60 "$boink" check --roc="$out/dead_roc.sh" "$out/dead/app.roc" > "$out/dead.log" 2>&1
+	expect dead $? "${c#*:}"
+	[ "$(runners dead)" = 0 ] || bad "dead: a runner after a dead $sub" dead
+done
 
 # golden: the map composed through each plugin, and boink check's report of roc's error
 # through each map (the check_map case of tests/boink, through a plugin).
