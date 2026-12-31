@@ -259,9 +259,12 @@ fn problem(a: std.mem.Allocator, call: []const u8, parts: []const []const u8) !P
     return .{ .call = call, .text = try std.mem.concat(a, u8, parts) };
 }
 
+/// The file of the `Bundle` in `.boink/<app>/`, which the copy of the templates keeps.
+pub const settings_name = "macos.json";
+
 /// Where `boink build` leaves the `Bundle` of the app file `app` for `boink bundle`.
 fn settingsPath(a: std.mem.Allocator, app: []const u8) ![]const u8 {
-    return std.fs.path.join(a, &.{ std.fs.path.dirname(app) orelse ".", ".boink", std.fs.path.stem(app), "macos.json" });
+    return std.fs.path.join(a, &.{ std.fs.path.dirname(app) orelse ".", ".boink", std.fs.path.stem(app), settings_name });
 }
 
 pub fn writeSettings(a: std.mem.Allocator, io: Io, app: []const u8, b: Bundle) !void {

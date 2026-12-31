@@ -1,5 +1,9 @@
 ## Unreleased
 
+### macOS: `boink bundle` of a template app
+
+- `boink bundle` now uses the `MacBundle` data of `Build.roc` for an app with `.boink` templates. Before, it ignored the data: the name, the identifier, the usage texts and the sandbox.
+
 ### macOS, iOS and Android: `when!` wakes on a handler's write
 
 - A task that waits in `io.when!` (or `w.when!`) now wakes when a handler or a `bind:` writes the model. Before, only a write of another task woke it, so the task could wait forever. The web, Blitz and DVUI did this already. [Tasks](/docs/boink/tasks)

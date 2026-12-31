@@ -24,14 +24,18 @@
 //                       stderr. Two windows on the screen at one top-left fail the step (the
 //                       `system` position cascades), and so do two windows of one template element
 //                       in different tab groups
-//     close-window I    the close button of window I (`performClose`); the transcript has what
-//                       the host did (`close: event`, `close: ask "..."`, `close: closed`)
+//     close-window [I]  the close button of the main window, or of window I (`performClose`);
+//                       the transcript has what the host does (`close: event`, `close: ask
+//                       "..."`, `close: the window closes`, `close: the app ends`)
+//     quit              Mod+Q (Spec.swift `quitStep`), each step of the quit on a `quit:` line
+//
+// `close-window` and `quit` are steps of the Linux test host too, so they print a `=` line.
 
 import AppKit
 import BoinkEngine
 
 extension StepRun {
-    static let windowVerbs: Set<String> = ["keyloop", "resize", "fullscreen", "close", "windows", "close-window"]
+    static let windowVerbs: Set<String> = ["keyloop", "resize", "fullscreen", "close", "windows"]
     static let maxKeyLoop = 64
 
     /// Run `w` if it is a window step; false for any other verb.
@@ -53,8 +57,11 @@ extension StepRun {
             if w.count != 1 { throw Stop.bad }
             try listWindows()
         case "close-window":
-            guard w.count == 2, let at = Int(w[1]) else { throw Stop.bad }
+            guard w.count <= 2, let at = w.count == 2 ? Int(w[1]) : 0 else { throw Stop.bad }
             try closeWindow(at)
+        case "quit":
+            if w.count != 1 { throw Stop.bad }
+            try quitStep()
         default:
             return false
         }
@@ -186,7 +193,8 @@ extension StepRun {
             if page.window.isDocumentEdited { words += " edited" }
             if !page.window.isVisible { words += " hidden" }
             out.put("  window \(i) ")
-            out.quoted(page.window.title)
+            // The implicit window has the `<boink:title>` text, as on the Linux test host.
+            out.quoted(page.node == nil ? host.titles.last { $0.alive }?.text ?? "" : page.window.title)
             out.line(words)
             let f = page.window.frame
             fputs("boink-macos: window \(i): frame \(Int(f.minX)) \(Int(f.maxY)) \(Int(f.width))x\(Int(f.height)), tab group \(page.window.tabbingIdentifier)\n", __stderrp)
@@ -230,6 +238,10 @@ extension StepRun {
         case UInt32(BOINK_CLOSE_ASK):
             out.line("close: ask \"\(DiscardQuestion.message)\"")
         default:
+            if all.count == 1 && host.keepsRunning() {
+                out.line("close: the window closes")
+                break
+            }
             // The app ends inside the close: what the steps wrote is out first.
             out.line("close: the app ends")
             out.flush()

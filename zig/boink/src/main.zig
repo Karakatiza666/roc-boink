@@ -3516,6 +3516,8 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
         .cwd = cwd_abs,
     };
     var keep: std.StringHashMapUnmanaged(void) = .empty;
+    // `boink bundle` reads it after the build (macapp.zig `writeSettings`).
+    try keep.put(ctx.a, macappm.settings_name, {});
     var pkg_stages: std.ArrayList(Stage) = .empty;
     var pkg_keys: std.ArrayList([]const u8) = .empty;
     var failed = false;

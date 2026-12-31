@@ -412,6 +412,14 @@ expect 1 "the app uses Sqlite, but its grants have no Grant.sqlite" "a service w
 [ ! -e Granted.app ] || bad "a service without its grant: Granted.app was written"
 no_partial grants
 
+# A template app: the copy of its templates in .boink/ keeps the data of Build.roc.
+printf '<script lang="roc">\nModel : {}\n</script>\n<text>hi</text>\n' > Note.boink
+build_roc '.name("Templates").microphone_usage("Records memos.")'
+run
+expect 0 "boink: Templates.app" "Build.roc with a template"
+same "Records memos." "$(plist Templates.app 'p.get("NSMicrophoneUsageDescription")')" "Build.roc with a template: Info.plist"
+rm -rf Templates.app Note.boink
+
 # The values of an earlier build do not stay.
 rm Build.roc
 run

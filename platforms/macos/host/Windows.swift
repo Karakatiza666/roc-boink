@@ -494,11 +494,13 @@ extension Host {
         let next = flags.withUnsafeBufferPointer { boink_engine_quit_step($0.baseAddress, $0.count, boink_engine_leave_guards(), &index) }
         switch next {
         case UInt32(BOINK_QUIT_DONE):
+            quitLine(!quitWithoutWork && boink_engine_quit_work() > 0 ? "quit: finishing work" : "quit: done")
             return true
         case UInt32(BOINK_QUIT_EVENT):
             let page = all[Int(index)]
             markQuit(page, UInt32(BOINK_WIN_ASKED))
             show(page)
+            quitLine("quit: event")
             if let n = page.node { post("close", at: n, text: "quit") }
             // After the turn of the event: the app unmounted the window, saved, opened a sheet
             // or kept the changes.
@@ -508,6 +510,7 @@ extension Host {
             let page = all[Int(index)]
             markQuit(page, UInt32(BOINK_WIN_ASKED))
             show(page)
+            quitLine("quit: ask \"\(DiscardQuestion.message)\"")
             askDiscard(page) { [weak self] discard in
                 if discard { self?.markQuit(page, UInt32(BOINK_WIN_DISCARDED)) }
                 self?.continueQuit()
@@ -515,6 +518,7 @@ extension Host {
             return nil
         case UInt32(BOINK_QUIT_WAIT):
             // The window's sheet, dialog or panel: the next step when it ends.
+            quitLine("quit: waiting")
             let window = all[Int(index)].window
             var token: NSObjectProtocol?
             token = NotificationCenter.default.addObserver(forName: NSWindow.didEndSheetNotification, object: window, queue: .main) { [weak self] _ in
@@ -525,8 +529,16 @@ extension Host {
         default:
             // CANCEL: the window that holds the quit comes into sight, also a hidden one.
             show(all[Int(index)])
+            quitLine("quit: canceled")
             return false
         }
+    }
+
+    /// A step of the quit, in the transcript of the test build's step mode.
+    private func quitLine(_ line: String) {
+        #if BOINK_TEST
+        if let out = Transcript.current, !out.spec { out.line(line) }
+        #endif
     }
 
     private func markQuit(_ page: Page, _ flag: UInt32) {
@@ -547,6 +559,7 @@ extension Host {
         if quitWithoutWork || boink_engine_quit_work() == 0 { return false }
         finishing = FinishingWork { [weak self] in
             self?.finishing = nil
+            self?.quitLine("quit: done")
             self?.replyToQuit(true)
         }
         return true

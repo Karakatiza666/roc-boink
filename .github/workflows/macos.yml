@@ -571,9 +571,10 @@ jobs:
         if: steps.libhost.outputs.cache-hit != 'true'
         shell: bash
         run: scripts/macos.sh host 2>&1 | tee host.log
-      - name: build boink
+      # plugin-host: `boink bundle` of bundle-cli runs the Build.roc of two apps.
+      - name: build boink and the plugin host
         shell: bash
-        run: tools/zig/zig build boink 2>&1 | tee boink-build.log
+        run: tools/zig/zig build boink plugin-host 2>&1 | tee boink-build.log
       # A failed build or bundle is a real failure, but the checks after it still run: the gate step at the end fails the job.
       - name: build and bundle the apps
         id: prep

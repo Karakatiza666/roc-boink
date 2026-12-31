@@ -370,6 +370,7 @@ extension StepRun {
         probe.reset()
         takeQuitReply()
         if host.lostTextsKeepApp() {
+            if !out.spec { out.line("quit: canceled by the recovery sheet") }
             quitState = "canceled"
             return
         }
