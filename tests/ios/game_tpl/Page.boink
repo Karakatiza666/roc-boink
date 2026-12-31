@@ -109,6 +109,7 @@ kept! = |io| {
 		<button onclick={|_, ctx| ctx.run!(setup!)}>setup</button>
 		<button onclick={|_, ctx| Frame.tell!(ctx, "é b")}>tell</button>
 		<button onclick={|_, ctx| ctx.run!(sound!)}>sound</button>
+		<button id="page" onclick={|_| shown = "page"}>page</button>
 	</row>
 	<row spacing={4}>
 		<button onclick={|_, ctx| ctx.run!(|io| keep!(io, 0))}>keep</button>
