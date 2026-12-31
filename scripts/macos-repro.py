@@ -13,7 +13,8 @@ ROOT_A and ROOT_B are two build roots (in the job: build A saved, and build B at
   2. the bundles of dist/macos-VERSION (roc-boink-*.tar.zst): names and sha256, and in a bundle
      that differs the sha256 of each file; an archive in it (the staged libhost.a, normalized by
      scripts/release-normalize.py in release-macos.sh) gets the member compare of 1 with evidence:
-     the first 20 differing byte offsets of each member, and on Darwin `otool -l` of both, diffed;
+     the first 20 differing byte offsets of each member, the section and symbol of
+     each run of them, and on Darwin `otool -l` of both, diffed;
   3. a path scan of each root's bundles: scripts/release-path-scan.py DIST ROOT (when it exists),
      and here PATTERNS in each bundle file and archive member (/var/folders, DerivedData and the
      Xcode paths, which release-path-scan.py does not name).
@@ -30,6 +31,7 @@ import importlib.util
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -106,10 +108,49 @@ def sha(b):
     return hashlib.sha256(b).hexdigest()
 
 
+def where(b, off):
+    """Where the file offset `off` of a 64-bit little-endian Mach-O object lies:
+    "SEGMENT,section+0xN (after SYMBOL)", the symbol being the last one at or before it in that
+    section; "" for another file or an offset in no section."""
+    if b[:4] != b"\xcf\xfa\xed\xfe":
+        return ""
+    try:
+        sections, symtab, o = [], None, 32
+        for _ in range(struct.unpack_from("<I", b, 16)[0]):
+            cmd, size = struct.unpack_from("<II", b, o)
+            if cmd == 0x19:  # LC_SEGMENT_64
+                for p in range(o + 72, o + 72 + 80 * struct.unpack_from("<I", b, o + 64)[0], 80):
+                    sect, seg = (b[q:q + 16].rstrip(b"\0").decode() for q in (p, p + 16))
+                    addr, length, start, _, _, _, flags = struct.unpack_from("<QQIIIII", b, p + 32)
+                    # S_ZEROFILL (1) has no bytes in the file.
+                    sections.append((seg, sect, addr, 0 if flags & 0xff == 1 else length, start))
+            elif cmd == 0x2:  # LC_SYMTAB
+                symtab = struct.unpack_from("<IIII", b, o + 8)
+            o += size
+        for number, (seg, sect, addr, length, start) in enumerate(sections, 1):
+            if not start <= off < start + length:
+                continue
+            at, best = addr + off - start, None
+            if symtab:
+                symoff, nsyms, stroff, _ = symtab
+                for i in range(nsyms):
+                    strx, kind, sec, _, value = struct.unpack_from("<IBBHQ", b, symoff + 16 * i)
+                    # Not a debug entry (N_STAB), defined in this section (N_SECT).
+                    if not kind & 0xe0 and kind & 0x0e == 0x0e and sec == number and value <= at and (not best or value > best[0]) and not b.startswith(b"ltmp", stroff + strx):
+                        best = value, b[stroff + strx:b.index(b"\0", stroff + strx)].decode("utf-8", "replace")
+            return "%s,%s+0x%x%s" % (seg, sect, off - start, " (after %s)" % best[1] if best else "")
+    except (struct.error, ValueError):
+        pass
+    return ""
+
+
 def evidence(name, a, b):
-    """The first 20 differing byte offsets; on Darwin `otool -l` of both, diffed (LC_UUID or a section?)."""
+    """The first 20 differing byte offsets, and the section and symbol of each run of them; on Darwin `otool -l` of both, diffed (LC_UUID or a section?)."""
     offs = [i for i in range(min(len(a), len(b))) if a[i] != b[i]][:20]
     print("    first differing offsets of %s: %s" % (name, " ".join("0x%x" % o for o in offs) or "none (only the length)"))
+    for o in (o for i, o in enumerate(offs) if not i or o != offs[i - 1] + 1):
+        if where(a, o):
+            print("    0x%x is in %s" % (o, where(a, o)))
     if sys.platform != "darwin":
         return
     import difflib
@@ -290,6 +331,18 @@ def make_root(top, version, mem, bundle_extra=b""):
     subprocess.run(["zstd", "-q", "--rm", t, "-o", t + ".zst"], check=True)
 
 
+def macho(body):
+    """A Mach-O object with one section __LLVM,__swift_modhash holding `body`, and the symbol
+    _hash at its start."""
+    start = 32 + 152 + 24
+    sym, names = start + len(body), b"\0_hash\0"
+    head = struct.pack("<8I", 0xfeedfacf, 0x100000c, 0, 1, 2, 176, 0, 0)
+    seg = struct.pack("<II16sQQQQIIII", 0x19, 152, b"", 0, len(body), start, len(body), 7, 7, 1, 0)
+    sect = struct.pack("<16s16sQQIIIIIIII", b"__swift_modhash", b"__LLVM", 0, len(body), start, 0, 0, 0, 0, 0, 0, 0)
+    symtab = struct.pack("<6I", 2, 24, sym, 1, sym + 16, len(names))
+    return head + seg + sect + symtab + body + struct.pack("<IBBHQ", 1, 0x0e, 1, 0, 0) + names
+
+
 def self_test():
     if not shutil.which("zstd"):
         print("macos-repro: self-test: no zstd CLI: FAIL")
@@ -305,11 +358,13 @@ def self_test():
         ("path in bundle", base, b"-- /var/folders/ab/T/x\n", 1, "path hit: roc-boink-macos-H.tar.zst/main.roc: /var/folders"),
         ("xcode path", base, b"/Applications/Xcode_16.4.app\n", 1, "file main.roc"),
     ]
+    cases = [(name, base, *rest) for name, *rest in cases]
+    cases.append(("named section", base + [("Panes.o", macho(b"A" * 16))], base + [("Panes.o", macho(b"AAAA" + b"B" * 12))], b"", 1, "is in __LLVM,__swift_modhash+0x4 (after _hash)"))
     fails = 0
-    for name, mem_b, extra, want, msg in cases:
+    for name, mem_a, mem_b, extra, want, msg in cases:
         w = tempfile.mkdtemp(prefix="macrepro-st-", dir=os.environ.get("TMPDIR") or None)
         try:
-            make_root(os.path.join(w, "a"), "9.9.9", base)
+            make_root(os.path.join(w, "a"), "9.9.9", mem_a)
             make_root(os.path.join(w, "bb", "b"), "9.9.9", mem_b, extra)
             out = subprocess.run([sys.executable, "-I", os.path.abspath(__file__), "compare", os.path.join(w, "a"), os.path.join(w, "bb", "b"), "9.9.9"],
                                  capture_output=True, text=True, timeout=60)

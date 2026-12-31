@@ -189,9 +189,13 @@ SWIFT_TARGET=arm64-apple-macos15.0
 # swiftc's options (as upstream scripts/src/Build.roc `swiftc_args`): no FORCE_LOAD
 # symbols and no autolinked frameworks (the link inputs are exactly main.roc's
 # `arm64mac` list), and no `objc_msgSend$<selector>` stubs, which only ld64 synthesizes.
+# No incremental LLVM codegen: it writes an MD5 of the LLVM IR into each object
+# (__LLVM,__swift_modhash), which differed between two builds of equal code (Panes.o,
+# run 53003943009); without it the section is zeros (RB1, scripts/macos-repro.py).
 SWIFT_FLAGS=(
 	-target "$SWIFT_TARGET" -parse-as-library -module-name BoinkHost
 	-Xfrontend -disable-force-load-symbols -Xfrontend -disable-autolink-frameworks
+	-Xfrontend -disable-incremental-llvm-codegen
 	-Xcc -fno-objc-msgsend-selector-stubs
 	-I "$ROOT/$PF/engine"
 )
