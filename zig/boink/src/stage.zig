@@ -23,6 +23,9 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const Io = std.Io;
+const limitm = @import("limit.zig");
+
+const deps_about: limitm.About = .{ .name = "`roc deps`", .kind = .roc, .file = "app.roc" };
 const headerRecord = @import("main.zig").headerRecord;
 const flavor = @import("flavor.zig");
 const runner = @import("runner.zig");
@@ -184,7 +187,7 @@ fn cached(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, roc
         try Io.Dir.cwd().createDirPath(io, top);
         const deps = try std.fs.path.join(a, &.{ top, "platform-deps.roc" });
         try Io.Dir.cwd().writeFile(io, .{ .sub_path = deps, .data = try std.fmt.allocPrint(a, "app [] {{\n\tpf: platform \"{s}\",\n}}\n", .{spec}) });
-        const res = std.process.run(a, io, .{ .argv = &.{ roc, "deps", deps } }) catch |e|
+        const res = limitm.run(a, io, deps_about, .{ .argv = &.{ roc, "deps", deps } }) catch |e|
             return .{ .fail = try std.fmt.allocPrint(a, "cannot run {s} deps: {s}", .{ roc, @errorName(e) }) };
         Io.Dir.cwd().deleteFile(io, deps) catch {};
         if (!exists(io, try std.fs.path.join(a, &.{ dir, "main.roc" })))
@@ -433,7 +436,7 @@ fn download(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, r
     try Io.Dir.cwd().createDirPath(io, top);
     const file = try std.fs.path.join(a, &.{ top, "package-deps.roc" });
     try Io.Dir.cwd().writeFile(io, .{ .sub_path = file, .data = try std.fmt.allocPrint(a, "package [] {{\n{s}}}\n", .{header.items}) });
-    _ = std.process.run(a, io, .{ .argv = &.{ roc, "deps", file } }) catch {};
+    _ = limitm.run(a, io, deps_about, .{ .argv = &.{ roc, "deps", file } }) catch {};
     Io.Dir.cwd().deleteFile(io, file) catch {};
 }
 

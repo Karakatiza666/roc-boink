@@ -34,6 +34,7 @@ const build_info = @import("build_info");
 const app_pathm = @import("app_path.zig");
 const roc_targetm = @import("roc_target.zig");
 const Io = std.Io;
+const limitm = @import("limit.zig");
 const FileHash = @import("file_hash.zig").FileHash;
 const gen = @import("gen.zig");
 const near = @import("near.zig");
@@ -88,6 +89,8 @@ const usage =
     \\       boink check|build|test|run [--roc=<roc>] [--target=<target>] [--locked] [roc options] [app.roc] [app args]
     \\       (check, build, test, run, dev and site: without app.roc in the arguments, app.roc of the working directory)
     \\       (--locked: the lock file of the npm packages of Build.roc must fit, for CI)
+    \\       (limits of each run of roc: BOINK_ROC_MEMORY_MB, without it 8 GB or three quarters of the RAM but not below 3 GB,
+    \\        and BOINK_ROC_SECONDS, without it 1200)
     \\       boink --version
     \\       boink emit [--target=<target>] <file.boink>
     \\       boink emit [--target=<target>] --out=<dir> <file.boink>...
@@ -112,6 +115,7 @@ const usage =
     \\       boink flavor --platform=web --axes=release [-o out.roc] main.roc
     \\       boink flavor --pick|--list --platform=web [--axes=...]
     \\       boink dev [--host=web|blitz|macos|dvui|android|ios] [--device=ID] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--no-host-build] [build options] [app.roc] [-- app arguments]
+    \\       (a build stops after BOINK_DEV_SECONDS, 300 without it)
     \\       boink ask [--host=H] [--yes=ID] [--limit=BYTES] APP.roc state [PATH]|picture FILE|pause|go|step [N]|tape start|tape save FILE
     \\
     ;
@@ -216,6 +220,8 @@ const Ctx = struct {
     /// The site that this build writes: with `.export` its export program is built beside the wasm.
     site: ?*const SitePlan = null,
     exporting: ?Exporting = null,
+    /// The file that the message of a stopped roc names (limit.zig).
+    app: []const u8 = app_pathm.name,
     /// The files that the crashes of this run name a line of (`crashFiles`).
     told: []const made_report.Told = &.{},
     /// Set for an app with a copy (`stage`).
@@ -247,10 +253,12 @@ pub fn main(init: std.process.Init) !u8 {
     const io = init.io;
     const args = try init.minimal.args.toSlice(a);
     var ctx: Ctx = .{ .a = a, .io = io, .env = init.environ_map };
+    limitm.init(io, init.environ_map);
     const code = run(&ctx, args) catch |e| blk: {
         try ctx.err.print(a, "boink: {s}\n", .{@errorName(e)});
         break :blk 2;
     };
+    limitm.end(io);
     flushErr(&ctx);
     return code;
 }
@@ -587,6 +595,7 @@ fn setBuild(ctx: *Ctx, loaded: runnerm.Loaded) void {
 
 /// The app being checked, for NEAR NAME (near.zig `belongs`): none when its file is a package.
 fn setApp(ctx: *Ctx, app: []const u8) void {
+    ctx.app = app;
     // A file that boink cannot read is no package: `emit --app=` takes its directory.
     const src = Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20)) catch "";
     if (!near.isPackage(src)) ctx.app_dir = std.fs.path.dirname(app) orelse ".";
@@ -868,6 +877,10 @@ fn emitLive(ctx: *Ctx, app: []const u8) !u8 {
     for (order.items) |valued| {
         const mod = valued.mod;
         const m = made.get(mod).?;
+        // Its own source tells more than the app.
+        for (claimed) |c| if (std.mem.eql(u8, c.module, mod)) {
+            ctx.app = try std.fs.path.join(a, &.{ ctx.app_dir orelse ".", c.rel });
+        };
         var uses: livem.Uses = .{ .module = mod, .name = m.data.name, .file = m.data.file };
         for (texts.items) |text| if (!livem.has(of_plugins.items, text)) try uses.read(a, text);
         // The program, with the modules that the value needs.
@@ -1799,7 +1812,7 @@ fn startExport(ctx: *Ctx, plan: *const SitePlan, roc: []const u8) !bool {
     // To a file: nobody reads a pipe while roc makes the wasm.
     const out = try cwd.createFile(ctx.io, log, .{});
     defer out.close(ctx.io);
-    const child = std.process.spawn(ctx.io, .{ .argv = argv.items, .stdin = .ignore, .stdout = .{ .file = out }, .stderr = .{ .file = out } }) catch |e| {
+    const child = limitm.spawn(ctx.io, .{ .kind = .boink, .name = "the build of the export program", .file = plan.app }, .{ .argv = argv.items, .stdin = .ignore, .stdout = .{ .file = out }, .stderr = .{ .file = out } }) catch |e| {
         try ctx.err.print(ctx.a, "boink: cannot run {s}: {s}\n", .{ argv.items[0], @errorName(e) });
         return false;
     };
@@ -1811,7 +1824,7 @@ fn startExport(ctx: *Ctx, plan: *const SitePlan, roc: []const u8) !bool {
 fn endExport(ctx: *Ctx, tell: bool) !?Exporting {
     var x = ctx.exporting orelse return null;
     ctx.exporting = null;
-    const term = try x.child.wait(ctx.io);
+    const term = try limitm.wait(ctx.io, &x.child);
     // roc exits 2 when it only warns; the build of the wasm has the same warnings.
     if (term == .exited and (term.exited == 0 or term.exited == 2)) if (Io.Dir.cwd().access(ctx.io, x.exe, .{})) |_| return x else |_| {};
     if (tell) {
@@ -2007,7 +2020,7 @@ const DvuiBuilds = struct {
         try argv.appendSlice(ctx.a, &.{ try std.process.executablePathAlloc(ctx.io, ctx.a), "build", "--replace-dep", d.old, d.new });
         for (b.args) |x| try argv.append(ctx.a, x);
         try stageUnlock(ctx.io);
-        return spawnInherit(ctx, argv.items);
+        return spawnInherit(ctx, .{ .kind = .boink, .name = "`boink build`", .file = appOf(b.args) }, argv.items);
     }
 };
 
@@ -2764,7 +2777,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
         var argv = try rocArgv(ctx, roc, sub);
         try argv.appendSlice(ctx.a, pass.items);
         try argv.appendSlice(ctx.a, tail);
-        return spawnInherit(ctx, argv.items);
+        return spawnInherit(ctx, run_about, argv.items);
     }
 
     // The target: `--target=`, else the platform line of the app.
@@ -2852,7 +2865,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     var run_argv = try rocArgv(ctx, roc, "run");
     try run_argv.appendSlice(ctx.a, pass.items);
     try run_argv.appendSlice(ctx.a, tail);
-    return spawnInherit(ctx, run_argv.items);
+    return spawnInherit(ctx, run_about, run_argv.items);
 }
 
 /// The warnings of held.zig for the files of a build with the options `pass`. A build for `dev` has right values.
@@ -3056,8 +3069,18 @@ fn crashBody(ctx: *Ctx, item: CrashItem, sentence: []const u8, definition: []con
     return std.mem.concat(ctx.a, u8, &.{ "\n\n", std.mem.trim(u8, lineOf(src, item.pos.line), " \t\r"), "\n^\n\n", sentence, "\n\n", std.mem.trimEnd(u8, definition, " \r"), "\n\n", try std.mem.join(ctx.a, "\n", body[made_report.crashText(body) orelse 0 ..]) });
 }
 
+/// The limits of a run of roc, and what boink says at one.
+fn aboutRoc(ctx: *Ctx, argv: []const []const u8) !limitm.About {
+    return .{
+        .kind = .roc,
+        .name = if (argv[1][0] == '-') "roc" else try std.fmt.allocPrint(ctx.a, "`roc {s}`", .{argv[1]}),
+        .file = ctx.app,
+        .hint = "A constant or an `expect` can have a loop with no end.",
+    };
+}
+
 fn spawnRoc(ctx: *Ctx, argv: []const []const u8) !?std.process.RunResult {
-    return std.process.run(ctx.a, ctx.io, .{ .argv = argv }) catch |e| {
+    return limitm.run(ctx.a, ctx.io, try aboutRoc(ctx, argv), .{ .argv = argv }) catch |e| {
         try ctx.err.print(ctx.a, "boink: cannot run {s}: {s}\n", .{ argv[0], @errorName(e) });
         return null;
     };
@@ -3149,13 +3172,15 @@ fn appendCheckOptions(ctx: *Ctx, argv: *std.ArrayList([]const u8), pass: []const
     }
 }
 
-fn spawnInherit(ctx: *Ctx, argv: []const []const u8) !u8 {
+const run_about: limitm.About = .{ .kind = .app, .name = "`roc run`" };
+
+fn spawnInherit(ctx: *Ctx, about: limitm.About, argv: []const []const u8) !u8 {
     flushErr(ctx);
-    var child = std.process.spawn(ctx.io, .{ .argv = argv }) catch |e| {
+    var child = limitm.spawn(ctx.io, about, .{ .argv = argv }) catch |e| {
         try ctx.err.print(ctx.a, "boink: cannot run {s}: {s}\n", .{ argv[0], @errorName(e) });
         return 2;
     };
-    return rocCode(ctx, try child.wait(ctx.io));
+    return rocCode(ctx, try limitm.wait(ctx.io, &child));
 }
 
 /// The exit code of boink for roc's end, as a shell gives it: roc's exit code, or 128 + N
@@ -5683,6 +5708,7 @@ test {
     _ = @import("macosgpu.zig");
     _ = @import("media.zig");
     _ = @import("file_hash.zig");
+    _ = limitm;
     _ = @import("dvuigpu.zig");
     _ = @import("notices.zig");
     _ = @import("dvuidev.zig");

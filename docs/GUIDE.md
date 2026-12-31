@@ -36,6 +36,7 @@ The features of Boink beyond the first app, one section each: shared state, task
 - [A view built from data: `{@render e}`](#a-view-built-from-data-render-e)
 - [Share, copy, haptics and the app state on a phone](#share-copy-haptics-and-the-app-state-on-a-phone)
 - [Launch screen and icon of a phone app](#launch-screen-and-icon-of-a-phone-app)
+- [The limits of memory and time](#the-limits-of-memory-and-time)
 - [Run a web app in dev mode](#run-a-web-app-in-dev-mode)
 - [Run a DVUI app in dev mode](#run-a-dvui-app-in-dev-mode)
 - [Run a phone app in dev mode](#run-a-phone-app-in-dev-mode)
@@ -3191,6 +3192,26 @@ sh <platform>/ios/ios.sh link sim app.a Notes.app --icon icon.png --launch-image
 `boink dev` has no option of its own for these. Its Android build reads the two variables from the environment, and its iOS link shows the Boink logo.
 
 The background colors have no option. On Android the theme is `Theme.Boink.Splash` (the system splash screen of Android 12 and later, a window background on Android 10 and 11), and the colors are the resources `color/boink_splash_background` and `color/ic_launcher_background` of the host project. On iOS the color is `LaunchBackground` in `Assets.xcassets` of the host.
+
+## The limits of memory and time
+
+roc computes the constants of your app while it compiles, and it runs each `expect` of a test. One with a loop that does not end takes more and more memory, or runs for ever. boink then stops roc with the message ROC LIMIT:
+
+```
+`roc check` took more than 8.0 GB of memory, so boink stopped it. A constant or an `expect` can have a loop with no end. BOINK_ROC_MEMORY_MB sets another limit.
+```
+
+| Limit | Variable | Without the variable |
+|---|---|---|
+| The memory of roc and its child processes, in MB | `BOINK_ROC_MEMORY_MB` | 8 GB or three quarters of the RAM, whichever is less, but not below 3 GB |
+| The time of one run of roc in `boink check`, `build` and `test`, in seconds | `BOINK_ROC_SECONDS` | 1200 |
+| The time of one build of `boink dev`, in seconds | `BOINK_DEV_SECONDS` | 300 |
+
+The message names the app, a `.rocl` file, or `Build.roc` with its plugins. roc does not tell which constant it was at. `boink dev` adds the files that changed since the last good build, keeps the running app, and builds again after the next save.
+
+The app that `boink run` starts has no limit. The limits of a plugin are in [Files and modules from bytes](#files-and-modules-from-bytes).
+
+When boink ends, also after Ctrl+C, it stops roc, the plugins and their child processes. On Linux and macOS they go on when boink itself is killed with SIGKILL.
 
 ## Run a web app in dev mode
 

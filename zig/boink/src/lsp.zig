@@ -44,6 +44,7 @@ const std = @import("std");
 const app_pathm = @import("app_path.zig");
 const builtin = @import("builtin");
 const Io = std.Io;
+const limitm = @import("limit.zig");
 const Allocator = std.mem.Allocator;
 const analyze = @import("lsp_analyze.zig");
 const srcmap = @import("srcmap.zig");
@@ -93,6 +94,7 @@ pub fn main(io: Io, env: *std.process.Environ.Map, args: []const [:0]const u8) !
         break :blk 1;
     };
     // The reader may still wait on stdin: end the process, not the thread.
+    limitm.end(io);
     std.process.exit(code);
 }
 
@@ -123,13 +125,13 @@ fn worker(gpa: Allocator, io: Io) !u8 {
 const Ran = struct { stdout: []u8, stderr: []u8 = "", term: ?std.process.Child.Term, timed_out: bool };
 
 /// Run `argv` (in `cwd`, with `env` when it is not null), give it `input` on stdin, and
-/// read its stdout until it ends or `timeout_ms` pass; past that it is killed.
+/// read its stdout until it ends or `timeout_ms` pass. Then it is killed, with its children.
 fn runChild(a: Allocator, io: Io, argv: []const []const u8, cwd: ?[]const u8, input: ?[]const u8, timeout_ms: i64) !Ran {
     return runChildEnv(a, io, argv, cwd, input, timeout_ms, null);
 }
 
 fn runChildEnv(a: Allocator, io: Io, argv: []const []const u8, cwd: ?[]const u8, input: ?[]const u8, timeout_ms: i64, env: ?*const std.process.Environ.Map) !Ran {
-    var child = try std.process.spawn(io, .{
+    var child = try limitm.spawn(io, .{ .name = "boink" }, .{
         .argv = argv,
         .environ_map = env,
         .cwd = if (cwd) |c| .{ .path = c } else .inherit,
@@ -148,7 +150,7 @@ fn runChildEnv(a: Allocator, io: Io, argv: []const []const u8, cwd: ?[]const u8,
     mr.init(a, io, mr_buf.toStreams(), &.{ child.stdout.?, child.stderr.? });
     // The kill first: on Windows `deinit` waits for the reads of a live program (after the time limit).
     defer {
-        child.kill(io);
+        limitm.kill(io, &child);
         mr.deinit();
     }
     var timed_out = false;
@@ -160,7 +162,7 @@ fn runChildEnv(a: Allocator, io: Io, argv: []const []const u8, cwd: ?[]const u8,
         else => return e,
     }
     if (timed_out) return .{ .stdout = "", .term = null, .timed_out = true };
-    const term = child.wait(io) catch null;
+    const term = limitm.wait(io, &child) catch null;
     const stdout = try mr.toOwnedSlice(0);
     const stderr = try mr.toOwnedSlice(1);
     // `boink check` prints roc's report on both streams.
@@ -1329,6 +1331,8 @@ pub fn serve(gpa: Allocator, io: Io, cfg: Config, input: *Io.Reader, output: *Io
         if (eof and wait == null and s.running.count() == 0 and s.claimed_runs == 0) break :loop 1;
         if (eof and wait == null) wait = 50 * std.time.ns_per_ms; // a check still runs
     };
+    // After `exit` nobody reads the report of a check that still runs.
+    if (!eof) limitm.end(io);
     if (cfg.await_reader or eof) reader.await(io);
     for (s.checks.items) |*f| f.await(io);
     s.deinit();

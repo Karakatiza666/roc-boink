@@ -1327,6 +1327,8 @@ jobs:
         env:
           SMOKE_REF: .tmp/pages-x64musl/pages.txt
         run: scripts/plugin-smoke.sh 2>&1 | tee plugin-smoke.log
+      - name: The limits of roc and the end of its children (limit.zig)
+        run: tools/zig/zig test -lc zig/boink/src/limit.zig
       # `npm` of Build.roc with npm, pnpm, Yarn and bun (ci/npm-tools) against a registry of the test.
       - uses: actions/setup-node@v7
         with:

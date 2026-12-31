@@ -46,6 +46,7 @@ const roc_targetm = @import("roc_target.zig");
 const plugin_pathm = @import("plugin_path.zig");
 const stagem = @import("stage.zig");
 const npmm = @import("npm.zig");
+const limitm = @import("limit.zig");
 
 /// The limits of one request (design 3.6): the time until the reply line, and its size.
 /// `BOINK_PLUGIN_TIMEOUT_MS` sets the time (the tests use a short one).
@@ -59,6 +60,25 @@ pub const Limits = struct {
 
 /// The file of an app that declares its plugins.
 pub const build_file = "Build.roc";
+
+/// What to look at when the build of the runner reaches a limit: the plugins of `Build.roc`.
+fn loopHint(a: std.mem.Allocator, build_src: []const u8) ![]const u8 {
+    var plugins: std.ArrayList(u8) = .empty;
+    for (try headerLocations(a, build_src)) |loc| {
+        for ([_][]const u8{ "platforms/plugin/main.roc", "packages/plugin/main.roc", "/roc-boink-plugin" }) |own| {
+            if (std.mem.indexOf(u8, loc, own) != null) break;
+        } else try plugins.print(a, "{s}`{s}`", .{ if (plugins.items.len > 0) ", " else "", loc });
+    }
+    const of_plugin = if (plugins.items.len > 0) try std.mem.concat(a, u8, &.{ " or of a plugin (", plugins.items, ")" }) else "";
+    return std.fmt.allocPrint(a, "A constant of `Build.roc`{s} can have a loop with no end.", .{of_plugin});
+}
+
+test "loopHint: the plugins, without the platform and the package of boink" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const src = "app [build] {\n\tpf: platform \"../platforms/plugin/main.roc\",\n\tplugin: \"../packages/plugin/main.roc\",\n\tupper: \"plugins/upper/main.roc\",\n}\n";
+    try std.testing.expectEqualStrings("A constant of `Build.roc` or of a plugin (`plugins/upper/main.roc`) can have a loop with no end.", try loopHint(arena.allocator(), src));
+}
 
 /// The quoted locations of an app, package or platform header: the platform and every
 /// package, in order. Empty when `src` has no such header.
@@ -294,7 +314,7 @@ fn urlRefusal(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options,
             var said: []const u8 = "";
             if (!downloaded) {
                 downloaded = true;
-                const res = std.process.run(a, io, .{ .argv = &.{ o.roc, "deps", try rocPath(a, build_path) } }) catch |e| {
+                const res = limitm.run(a, io, .{ .name = "`roc deps`", .kind = .roc, .file = build_path }, .{ .argv = &.{ o.roc, "deps", try rocPath(a, build_path) } }) catch |e| {
                     try err.print(a, "boink: cannot run {s}: {s}\n", .{ o.roc, @errorName(e) });
                     return true;
                 };
@@ -468,7 +488,7 @@ pub const Runner = struct {
             copy[0] = try spawnPath(r.a, copy[0]);
             args = copy;
         }
-        r.child = try std.process.spawn(r.io, .{
+        r.child = try limitm.spawn(r.io, .{ .name = try std.fmt.allocPrint(r.a, "the {s}", .{r.who}), .file = build_file }, .{
             .argv = args,
             .stdin = .pipe,
             .stdout = .pipe,
@@ -486,11 +506,11 @@ pub const Runner = struct {
         try r.err.appendSlice(r.a, d.out.items);
     }
 
-    /// Stop the runner by its PID (`Child.kill`) and wait for it.
+    /// Stop the runner by its PID, with its children, and wait for it.
     fn stop(r: *Runner) void {
         if (r.dead) return;
         r.dead = true;
-        r.child.kill(r.io);
+        limitm.kill(r.io, &r.child);
     }
 
     /// The subject of a message: the plugin `plugin`, or the runner itself when `plugin` is
@@ -556,7 +576,7 @@ pub const Runner = struct {
                 },
                 error.EndOfStream => {
                     r.dead = true;
-                    const term = r.child.wait(r.io) catch null;
+                    const term = limitm.wait(r.io, &r.child) catch null;
                     const how = if (term) |t| try std.fmt.allocPrint(r.a, "{f}", .{t}) else "it ended";
                     try r.tell(what, "PLUGIN CRASH", "The {s} ended in `{s}`{s} with no reply ({s}).{s}", .{ r.who, what.hook, if (plugin.len == 0) "" else try std.fmt.allocPrint(r.a, " of the plugin `{s}`", .{plugin}), how, try r.stderrNote() });
                     return null;
@@ -585,13 +605,13 @@ pub const Runner = struct {
         if (f.ok) return false;
         if (f.crash) |text| {
             r.dead = true;
-            _ = r.child.wait(r.io) catch {};
+            _ = limitm.wait(r.io, &r.child) catch {};
             try r.tell(what, "PLUGIN CRASH", "The plugin `{s}` crashed in `{s}`:\n\n    {s}", .{ plugin, what.hook, text });
             return true;
         }
         if (f.limit) |text| {
             r.dead = true;
-            _ = r.child.wait(r.io) catch {};
+            _ = limitm.wait(r.io, &r.child) catch {};
             try r.tell(what, "PLUGIN LIMIT", "{s} reached the {s} limit of the {s} in `{s}`.", .{ try r.subject(plugin), text, r.who, what.hook });
             return true;
         }
@@ -610,7 +630,7 @@ pub const Runner = struct {
             if (r.child.stdin) |s| s.close(r.io);
             r.child.stdin = null;
             r.dead = true;
-            _ = r.child.wait(r.io) catch {};
+            _ = limitm.wait(r.io, &r.child) catch {};
         } else r.stop();
         r.mr.deinit();
     }
@@ -1228,7 +1248,7 @@ fn buildRunner(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options
             return null;
         };
     };
-    const ver = std.process.run(a, io, .{ .argv = &.{ o.roc, "version" } }) catch |e| {
+    const ver = limitm.run(a, io, .{ .name = "`roc version`", .kind = .roc, .file = build_path }, .{ .argv = &.{ o.roc, "version" } }) catch |e| {
         try err.print(a, "boink: cannot run {s}: {s}\n", .{ o.roc, @errorName(e) });
         return null;
     };
@@ -1258,7 +1278,7 @@ fn buildRunner(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options
     if (Io.Dir.cwd().access(io, exe, .{})) |_| return exe else |_| {}
     // With the suffix of the target: roc then writes the file with this name on each system.
     const tmp = try std.fs.path.join(a, &.{ dir, try std.mem.concat(a, u8, &.{ "runner-part", target.exe_suffix }) });
-    const res = std.process.run(a, io, .{ .argv = &.{ o.roc, "build", "--specialize=yes", runnerOpt(got.urls), try roc_targetm.targetArg(a, target), try std.fmt.allocPrint(a, "--output={s}", .{try rocPath(a, tmp)}), try rocPath(a, build_path) } }) catch |e| {
+    const res = limitm.run(a, io, .{ .name = "`roc build` of the plugin runner", .kind = .roc, .file = build_path, .hint = try loopHint(a, build_src) }, .{ .argv = &.{ o.roc, "build", "--specialize=yes", runnerOpt(got.urls), try roc_targetm.targetArg(a, target), try std.fmt.allocPrint(a, "--output={s}", .{try rocPath(a, tmp)}), try rocPath(a, build_path) } }) catch |e| {
         try err.print(a, "boink: cannot run {s}: {s}\n", .{ o.roc, @errorName(e) });
         return null;
     };

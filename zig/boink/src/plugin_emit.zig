@@ -20,6 +20,7 @@
 
 const std = @import("std");
 const Io = std.Io;
+const limitm = @import("limit.zig");
 const FileHash = @import("file_hash.zig").FileHash;
 const diagm = @import("diag.zig");
 const foldersm = @import("folders.zig");
@@ -627,7 +628,7 @@ const Bake = struct {
             const cwd = Io.Dir.cwd();
             defer for ([_][]const u8{ job.in, job.out }) |f| cwd.deleteFile(w.io, f) catch {};
             try cwd.writeFile(w.io, .{ .sub_path = job.in, .data = job.input });
-            const res = std.process.run(w.a, w.io, .{
+            const res = limitm.run(w.a, w.io, .{ .name = try std.fmt.allocPrint(w.a, "the tool `{s}`", .{job.tool}) }, .{
                 .argv = try std.mem.concat(w.a, []const u8, &.{ &.{job.program}, job.args, &.{ job.in, job.out } }),
                 .cwd = .{ .path = w.cwd },
                 .environ_map = w.env,

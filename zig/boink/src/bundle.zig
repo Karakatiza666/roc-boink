@@ -19,6 +19,7 @@ const plugin_pathm = @import("plugin_path.zig");
 const builtin = @import("builtin");
 const diagm = @import("diag.zig");
 const Io = std.Io;
+const limitm = @import("limit.zig");
 const Allocator = std.mem.Allocator;
 const eql = std.mem.eql;
 
@@ -157,7 +158,7 @@ pub fn run(a: Allocator, io: Io, in: In) !Made {
     if (builtin.os.tag == .windows) try env.put("SystemRoot", "C:\\Windows");
     // The rules of Node do not find this directory from the files of the app.
     if (in.npm) try env.put("NODE_PATH", try std.fs.path.resolveAlloc(a, &.{ try std.process.currentPathAlloc(io, a), try packagesDir(a, in.app_dir, true) }));
-    const ran = std.process.run(a, io, .{
+    const ran = limitm.run(a, io, .{ .name = "esbuild" }, .{
         .argv = argv.items,
         .cwd = .{ .path = in.app_dir },
         .environ_map = &env,

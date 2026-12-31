@@ -94,6 +94,7 @@
 
 const std = @import("std");
 const Io = std.Io;
+const limitm = @import("limit.zig");
 const markup = @import("markup.zig");
 const flavor = @import("flavor.zig");
 const stage = @import("stage.zig");
@@ -312,7 +313,10 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
         }
     }
 
-    var dev: Dev = .{ .io = io, .host = host, .link = env.get("BOINK_DEV_LINK"), .self = self, .pass = pass.items, .app = app_path, .next = next, .out = out_abs, .app_dir = app_dir, .stage = try std.fs.path.join(a, &.{ top, name }), .level2 = level2, .site = host == .web and sitem.isWeb(app_src), .server = server };
+    var child_env = try env.clone(a);
+    try child_env.put(limitm.build_seconds, try std.fmt.allocPrint(a, "{d}", .{limitm.devSeconds(env)}));
+    var dev: Dev = .{ .io = io, .host = host, .link = env.get("BOINK_DEV_LINK"), .self = self, .pass = pass.items, .app = app_path, .next = next, .out = out_abs, .app_dir = app_dir, .stage = try std.fs.path.join(a, &.{ top, name }), .level2 = level2, .site = host == .web and sitem.isWeb(app_src), .server = server, .child_env = &child_env, .seconds = limitm.devSeconds(env) };
+    limitm.session();
     if (server) |s| {
         const www_dir = try findWww(a, io, env, self, app_src) orelse {
             try say(io, "boink dev: cannot find platforms/web/www/dev-client.js (in the platform bundle or this checkout)\n", .{});
@@ -486,7 +490,7 @@ pub fn interrupted() bool {
     return interrupt.hit();
 }
 
-/// SIGINT and SIGTERM (not on Windows): the loop ends, so `Dev.end` stops the app and boink's
+/// SIGINT, SIGTERM and SIGHUP (not on Windows): the loop ends, so `Dev.end` stops the app and boink's
 /// children. A second signal of the same kind ends boink at once. An ignored signal stays ignored.
 const interrupt = struct {
     var flag: std.atomic.Value(bool) = .init(false);
@@ -497,7 +501,7 @@ const interrupt = struct {
 
     fn install() void {
         if (builtin.os.tag == .windows) return;
-        for ([_]std.posix.SIG{ .INT, .TERM }) |sig| {
+        for ([_]std.posix.SIG{ .INT, .TERM, .HUP }) |sig| {
             var old: std.posix.Sigaction = undefined;
             std.posix.sigaction(sig, null, &old);
             if (old.handler.handler == std.posix.SIG.IGN) continue;
@@ -506,12 +510,13 @@ const interrupt = struct {
         }
     }
 
-    fn on(_: std.posix.SIG) callconv(.c) void {
+    fn on(sig: std.posix.SIG) callconv(.c) void {
         flag.store(true, .seq_cst);
+        limitm.notify(@intCast(@backingInt(sig)));
     }
 
     /// `--stdio`: the end of standard input is a SIGTERM to boink and its children, so that a build
-    /// that runs ends too. On Windows, and when boink does not lead its process group, the build first goes to its end.
+    /// that runs ends too. On Windows, and when boink does not lead its process group, only the builds end (limit.zig).
     fn followStdin(io: Io) !void {
         (try std.Thread.spawn(.{}, untilEnd, .{io})).detach();
     }
@@ -520,11 +525,17 @@ const interrupt = struct {
         var buf: [256]u8 = undefined;
         var r = Io.File.stdin().readerStreaming(io, &buf);
         _ = r.interface.discardRemaining() catch {};
-        if (flag.swap(true, .seq_cst) or builtin.os.tag == .windows) return;
+        if (flag.swap(true, .seq_cst)) return;
+        limitm.notify(15);
+        if (builtin.os.tag == .windows) return;
         const pid = if (builtin.os.tag == .linux) std.os.linux.getpid() else std.c.getpid();
         std.posix.kill(-pid, .TERM) catch {};
     }
 };
+
+/// The boink of a build stops at its limit by itself and says why (limit.zig). `boink dev` stops it only when it
+/// has not ended this many seconds later.
+const spare_seconds = 10;
 
 /// What boink tells the host (docs/TEMPLATES_DESIGN.md 12.1, "Dev channel"). `Dev.post`
 /// writes it: an event to the pages (web, devserve.zig), files and a restart (desktop).
@@ -585,6 +596,12 @@ const Dev = struct {
     assets_failed: bool = false,
     /// The report is of a value with a fault, and the running app is the newest build.
     live_failed: bool = false,
+    /// The environment of the boinks that this one starts, with `limitm.build_seconds`.
+    child_env: *const std.process.Environ.Map,
+    /// `BOINK_DEV_SECONDS`.
+    seconds: i64,
+    /// When the last good build began: the files saved since then can be at fault for a limit.
+    good_began: i96 = 0,
     /// A device: `<out>/assets/` is of this session (`mirrorAssets`).
     mirrored: bool = false,
     /// The number of the last `assets` for a DVUI app.
@@ -666,10 +683,7 @@ const Dev = struct {
             var arena_state = std.heap.ArenaAllocator.init(std.heap.page_allocator);
             defer arena_state.deinit();
             const a = arena_state.allocator();
-            const res = std.process.run(a, io, .{
-                .argv = &.{ d.self, "emit", try std.fmt.allocPrint(a, "--app={s}", .{d.app}), try std.fmt.allocPrint(a, "--roc={s}", .{d.roc()}), "--assets" },
-                .timeout = .{ .duration = .{ .raw = .fromSeconds(300), .clock = .awake } },
-            }) catch return false;
+            const res = d.boink(a, &.{ d.self, "emit", try std.fmt.allocPrint(a, "--app={s}", .{d.app}), try std.fmt.allocPrint(a, "--roc={s}", .{d.roc()}), "--assets" }) catch return false;
             if (res.term == .exited and res.term.exited == 1) {
                 const report = try std.mem.concat(a, u8, &.{ res.stdout, res.stderr });
                 if (std.mem.trim(u8, report, " \n\r\t").len == 0 or std.mem.indexOf(u8, report, crash_prefix) != null) return false;
@@ -791,14 +805,14 @@ const Dev = struct {
         // No module with a value: the plugins do not run here.
         Io.Dir.cwd().access(d.io, try livem.liveDir(a, d.stage), .{}) catch return false;
         const t0 = now(d.io);
-        const res = std.process.run(a, d.io, .{
-            .argv = &.{ d.self, "emit", try std.fmt.allocPrint(a, "--app={s}", .{d.app}), try std.fmt.allocPrint(a, "--roc={s}", .{d.roc()}), "--live" },
-            .timeout = .{ .duration = .{ .raw = .fromSeconds(300), .clock = .awake } },
-        }) catch return false;
+        const res = d.boink(a, &.{ d.self, "emit", try std.fmt.allocPrint(a, "--app={s}", .{d.app}), try std.fmt.allocPrint(a, "--roc={s}", .{d.roc()}), "--live" }) catch return false;
         try d.countCrash(res.stderr);
-        if (res.term == .exited and res.term.exited == 4) {
-            try say(d.io, "{s}boink dev: the values failed in {d} ms; the {s} keeps the old ones\n", .{ res.stderr, now(d.io) - t0, if (d.host == .web) "page" else "app" });
-            try d.post(.{ .fail = res.stderr });
+        const stopped = isStopped(res.stderr);
+        // A build would only reach the limit again.
+        if (stopped or (res.term == .exited and res.term.exited == 4)) {
+            const text = if (stopped) try d.withChanged(a, res.stderr) else res.stderr;
+            try say(d.io, "{s}boink dev: the values failed in {d} ms; the {s} keeps the old ones\n", .{ text, now(d.io) - t0, if (d.host == .web) "page" else "app" });
+            try d.post(.{ .fail = text });
             d.live_failed = true;
             return true;
         }
@@ -852,8 +866,9 @@ const Dev = struct {
                 (if (d.host == .dvui) &.{ d.self, "emit", "--target=dvui-dev", file } else if (d.host == .web) &.{ d.self, "emit", app_flag, roc_flag, file } else &.{ d.self, "emit", file })
             else
                 &.{ d.self, "emit", app_flag, roc_flag, file };
-            const res = std.process.run(a, io, .{
+            const res = limitm.run(a, io, .{ .name = "`boink emit`" }, .{
                 .argv = argv,
+                .environ_map = d.child_env,
                 .timeout = .{ .duration = .{ .raw = .fromSeconds(30), .clock = .awake } },
             }) catch return false;
             if (!(res.term == .exited and res.term.exited == 0)) return false;
@@ -968,12 +983,14 @@ const Dev = struct {
         try argv.appendSlice(a, &.{ d.self, "build" });
         try argv.appendSlice(a, d.pass);
         try argv.appendSlice(a, &.{ try std.fmt.allocPrint(a, "--output={s}", .{d.next}), d.app });
-        const res = std.process.run(a, io, .{
-            .argv = argv.items,
-            .timeout = .{ .duration = .{ .raw = .fromSeconds(300), .clock = .awake } },
-        }) catch |e| {
-            try say(io, "boink dev: build {d} did not run: {s}\n", .{ d.builds, @errorName(e) });
-            return d.post(.{ .fail = @errorName(e) });
+        const res = d.boink(a, argv.items) catch |e| {
+            if (interrupt.hit()) return;
+            const why = if (e == error.Timeout)
+                try std.fmt.allocPrint(a, "boink dev: build {d} did not end within {d} s, so boink stopped it and all its programs. BOINK_DEV_SECONDS sets another limit.", .{ d.builds, d.seconds })
+            else
+                try std.fmt.allocPrint(a, "boink dev: build {d} did not run: {s}", .{ d.builds, @errorName(e) });
+            try say(io, "{s}\n", .{why});
+            return d.post(.{ .fail = why });
         };
         if (interrupt.hit()) return;
         _ = d.built_arena.reset(.free_all);
@@ -1024,6 +1041,7 @@ const Dev = struct {
                 try writeFileAtomic(io, wasm, &.{new});
             } else if (d.host == .web) try Io.Dir.cwd().rename(d.next, Io.Dir.cwd(), wasm, io);
             d.good = d.builds;
+            d.good_began = began;
             d.www_new = false;
             _ = d.watch_arena.reset(.free_all);
             d.watch = watchOf(d.watch_arena.allocator(), io, d.app_dir, d.stage) catch .{};
@@ -1041,10 +1059,34 @@ const Dev = struct {
         }
         var text = if (std.mem.trim(u8, report, " \n\r\t").len > 0) report else "the build made no output";
         // roc crashed (main.zig `rocCode`): the report of `boink check`, then the crash line.
-        if (std.mem.indexOf(u8, report, crash_prefix)) |at| text = try d.checkReport(a, report[at..]) orelse text;
+        if (isStopped(report)) {
+            text = try d.withChanged(a, text);
+        } else if (std.mem.indexOf(u8, report, crash_prefix)) |at| text = try d.checkReport(a, report[at..]) orelse text;
         try say(io, "{s}\nboink dev: build {d} failed in {d} ms; the {s} keeps the last good build\n", .{ text, d.builds, ms, if (d.host == .web) "page" else "app" });
         d.stopped = d.good == 0 and npmm.stops(text);
         return d.post(.{ .fail = text });
+    }
+
+    /// Run a boink with the limits of a build of `boink dev`.
+    fn boink(d: *Dev, a: std.mem.Allocator, argv: []const []const u8) !std.process.RunResult {
+        return limitm.run(a, d.io, .{ .name = "boink" }, .{
+            .argv = argv,
+            .environ_map = d.child_env,
+            .timeout = .{ .duration = .{ .raw = .fromSeconds(d.seconds + spare_seconds), .clock = .awake } },
+        });
+    }
+
+    /// The boink of the report stopped a program at a limit (limit.zig).
+    fn isStopped(report: []const u8) bool {
+        return std.mem.indexOf(u8, report, limitm.title) != null;
+    }
+
+    /// `report` with the files saved since the last good build, because roc does not say which constant it was at.
+    fn withChanged(d: *Dev, a: std.mem.Allocator, report: []const u8) ![]const u8 {
+        if (d.good == 0) return report;
+        const files = savedFiles(a, d.io, d.app_dir, &d.watch, d.good_began) catch return report;
+        if (files.len == 0) return report;
+        return std.fmt.allocPrint(a, "{s}\n\nChanged since the last good build: {s}\n", .{ std.mem.trimEnd(u8, report, "\n"), try std.mem.join(a, ", ", files) });
     }
 
     /// Say how often roc crashed in this session, when `report` tells a repeat.
@@ -1079,16 +1121,13 @@ const Dev = struct {
     /// `boink site --dev=<out>` for the wasm `wasm`: the shell, the boot and the base of the page
     /// (site.zig). Null when it wrote them, else its report.
     fn writeSite(d: *Dev, a: std.mem.Allocator, wasm: []const u8) !?[]const u8 {
-        const res = std.process.run(a, d.io, .{
-            .argv = &.{
-                d.self,
-                "site",
-                try std.fmt.allocPrint(a, "--roc={s}", .{d.roc()}),
-                try std.fmt.allocPrint(a, "--dev={s}", .{d.out}),
-                try std.fmt.allocPrint(a, "--wasm={s}", .{wasm}),
-                d.app,
-            },
-            .timeout = .{ .duration = .{ .raw = .fromSeconds(300), .clock = .awake } },
+        const res = d.boink(a, &.{
+            d.self,
+            "site",
+            try std.fmt.allocPrint(a, "--roc={s}", .{d.roc()}),
+            try std.fmt.allocPrint(a, "--dev={s}", .{d.out}),
+            try std.fmt.allocPrint(a, "--wasm={s}", .{wasm}),
+            d.app,
         }) catch |e| return try std.fmt.allocPrint(a, "boink dev: cannot write the page: {s}", .{@errorName(e)});
         if (res.term == .exited and res.term.exited == 0) {
             d.exported = try d.hasPages(a);
@@ -1106,7 +1145,7 @@ const Dev = struct {
     /// program a device gets). True when it ran.
     fn linkOutput(d: *Dev, a: std.mem.Allocator, script: []const u8, into: []const u8) !bool {
         const linked = try std.fmt.allocPrint(a, "{s}.link", .{into});
-        const res = std.process.run(a, d.io, .{
+        const res = limitm.run(a, d.io, .{ .name = "the BOINK_DEV_LINK script" }, .{
             .argv = &.{ script, d.next, linked },
             .timeout = .{ .duration = .{ .raw = .fromSeconds(120), .clock = .awake } },
         }) catch return false;
@@ -1125,10 +1164,7 @@ const Dev = struct {
         try argv.appendSlice(a, &.{ d.self, "check" });
         try argv.appendSlice(a, try checkOptions(a, d.pass));
         try argv.append(a, d.app);
-        const res = std.process.run(a, d.io, .{
-            .argv = argv.items,
-            .timeout = .{ .duration = .{ .raw = .fromSeconds(300), .clock = .awake } },
-        }) catch return null;
+        const res = d.boink(a, argv.items) catch return null;
         const report = try std.mem.concat(a, u8, &.{ res.stdout, res.stderr });
         if (std.mem.trim(u8, report, " \n\r\t").len == 0 or std.mem.indexOf(u8, report, crash_prefix) != null) return null;
         const line = crash[0 .. std.mem.indexOfScalar(u8, crash, '\n') orelse crash.len];
@@ -1676,7 +1712,11 @@ pub fn savedAt(st: Io.File.Stat) i96 {
 fn savedSince(io: Io, dir_path: []const u8, w: *const Watch, time: i96) !bool {
     var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
     defer arena.deinit();
-    const a = arena.allocator();
+    return (try savedFiles(arena.allocator(), io, dir_path, w, time)).len > 0;
+}
+
+/// The templates and the sources of plugins that were saved at `time` or later.
+fn savedFiles(a: std.mem.Allocator, io: Io, dir_path: []const u8, w: *const Watch, time: i96) ![]const []const u8 {
     var dir = try Io.Dir.cwd().openDir(io, dir_path, .{});
     defer dir.close(io);
     var names = try templateNames(a, io, dir_path, w);
@@ -1686,8 +1726,9 @@ fn savedSince(io: Io, dir_path: []const u8, w: *const Watch, time: i96) !bool {
         var walk = try sub.walk(a);
         while (try walk.next(io)) |e| if (e.kind != .directory) try names.append(a, try std.fs.path.join(a, &.{ s, e.path }));
     }
-    for (names.items) |n| if (savedAt(dir.statFile(io, n, .{}) catch continue) >= time) return true;
-    return false;
+    var saved: std.ArrayList([]const u8) = .empty;
+    for (names.items) |n| if (savedAt(dir.statFile(io, n, .{}) catch continue) >= time) try saved.append(a, n);
+    return saved.items;
 }
 
 /// The files of the plugins' folders, each with its path, so a file that moves counts too.

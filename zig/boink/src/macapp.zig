@@ -9,6 +9,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const Io = std.Io;
+const limitm = @import("limit.zig");
 const macosgpu = @import("macosgpu.zig");
 const noticesm = @import("notices.zig");
 const media = @import("media.zig");
@@ -133,8 +134,8 @@ fn bundle(c: Ctx, can_run: bool, app: []const u8, args: []const [:0]const u8) !u
 
     const program = try c.join(&.{ macos_dir, name });
     try build_argv.append(c.a, try std.mem.concat(c.a, u8, &.{ "--output=", program }));
-    var child = try std.process.spawn(c.io, .{ .argv = build_argv.items });
-    const term = try child.wait(c.io);
+    var child = try limitm.spawn(c.io, .{ .kind = .boink, .name = "`boink build`", .file = app }, .{ .argv = build_argv.items });
+    const term = try limitm.wait(c.io, &child);
     const code: u8 = if (term == .exited) term.exited else 1;
     // 2 is a build with warnings.
     if (code != 0 and code != 2) return code;
