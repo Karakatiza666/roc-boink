@@ -38,9 +38,11 @@ def client_env():
         skip("no lavapipe")
     env["VK_ICD_FILENAMES"] = env["VK_DRIVER_FILES"] = icd
     try:
-        ctypes.CDLL("libxkbcommon-x11.so")
+        # winit (xkbcommon-dl) opens libxkbcommon-x11.so.0, else libxkbcommon-x11.so: a system
+        # with no -dev package has only the first.
+        ctypes.CDLL("libxkbcommon-x11.so.0")
     except OSError:
-        # The same, from the Android emulator's Qt, under the name winit opens.
+        # The same, from the Android emulator's Qt, under the second name winit opens.
         d = f"{work}/lib"
         os.mkdir(d)
         for name, src in (("libxkbcommon-x11.so", "libxkbcommon-x11.so.0"), ("libxkbcommon.so.0", "libxkbcommon.so.0"), ("libxcb-xkb.so.1", "libxcb-xkb.so.1")):
