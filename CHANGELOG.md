@@ -1,8 +1,3 @@
-## Unreleased
-
-- `boink check`, `boink build` and `boink dev` are much faster on an app with many tasks (`ctx.run!`, `ctx.at(...)`, `<boink:effect run>`) in its pages, components or one file. `boink check` of an app with 20 pages and 48 tasks takes 4 s in place of 65 s.
-- A page in check mode gives no false "model capture" line after the first items of a list were dropped.
-
 ## 0.0.10 (2027-01-01)
 
 ### Games
@@ -80,6 +75,10 @@ The package `rocco` is not part of this release. It moves to [rocconstein](https
 - `boink bundle` now gives an app without `grants` that uses `Media` the Camera and Microphone entitlement of each usage text of `MacBundle`. With `--sign` and without a sandbox, the hardened runtime blocked the device before. With `sandbox`, a missing entitlement is now an error. [Bundle](/docs/macos/bundle#entitlements-of-the-hardened-runtime)
 
 ### Other fixes
+
+- `boink check`, `boink build` and `boink dev` are much faster on an app with many tasks (`ctx.run!`, `ctx.at(...)`, `<boink:effect run>`) in its pages, components or one file. `boink check` of an app with 20 pages and 48 tasks takes 4 s in place of 65 s.
+- A page in check mode gives no false "model capture" line after the first items of a list were dropped.
+
 ### Imports by path and the project layout
 
 - A template or a `.roc` module imports a file of another directory by its path, as `import /lib/functions/Price`, where `/` is the directory of `app.roc`. A tag names what the script imported, and `as` gives it another name. With no import, a tag is the file in the same directory, and in a route file the file beside `app.roc`. The same path finds a `.js` or `.ts` component file, so one site can have two `Chart.js`. New messages: IMPORT NOT FOUND, IMPORT PATH, IMPORT CASE, IMPORT CYCLE. Not yet run on a Mac, an Android or iOS device, or Windows. [GUIDE](docs/GUIDE.md#imports-by-path), example `examples/lib`.
