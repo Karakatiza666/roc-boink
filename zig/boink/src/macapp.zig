@@ -825,7 +825,8 @@ fn placeMedia(c: Ctx, identity: []const u8, contents: []const u8, program: []con
         const library = media.library("arm64mac").?.file(part);
         // The assets decide on the decoder of Opus sounds.
         if (switch (part) {
-            .media => false,
+            // The system library: boink build puts none beside the program.
+            .media, .sqlite => false,
             .packs => !media.opensAssets(program),
             .audio => !media.opensAudio(program),
             .opus => !c.exists(try c.join(&.{ contents, "MacOS", library })),

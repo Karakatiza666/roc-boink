@@ -3,9 +3,11 @@
 //! - Apple (macOS, later iOS): the table is filled at the first `load` from the system
 //!   library (`dlopen` of `/usr/lib/libsqlite3.dylib`, then `dlsym` of each name). An app
 //!   that never opens a database loads nothing, and the app ships no SQLite.
-//! - Every other target (the Linux test host, DVUI, later Android): the table points at the
-//!   functions of the SQLite amalgamation, which the build links (`build.zig`
-//!   `sqliteAmalgamation`). Only a module that calls `load` references them.
+//! - DVUI on Linux and Windows: the table is filled from `libboink_sqlite`, which `boink build`
+//!   puts beside an app that uses core `Sqlite` (`build.zig` `sqliteLib`). The host has no
+//!   SQLite in it.
+//! - The other test hosts: the table points at the functions of the SQLite amalgamation, which
+//!   the build links (`build.zig` `sqliteAmalgamation`, build option `amalgamation`).
 //!
 //! The field names are the C names, so one list gives both the `dlsym` names and the
 //! `@extern` declarations.
@@ -19,6 +21,7 @@ pub const Stmt = opaque {};
 /// The system library on Apple targets.
 pub const system_path = "/usr/lib/libsqlite3.dylib";
 pub const uses_system = builtin.os.tag.isDarwin();
+const uses_amalgamation = !uses_system and @import("sqlite_options").amalgamation;
 
 pub const Api = struct {
     sqlite3_libversion: *const fn () callconv(.c) [*:0]const u8,
@@ -90,9 +93,10 @@ var state: std.atomic.Value(State) = .init(.unloaded);
 var load_lock: completion.Lock = .{};
 var table: Api = undefined;
 
-/// The table, loaded at the first call (any thread). Null: the system library is missing
-/// or lacks a function (Apple only; a linked amalgamation always loads).
-pub fn load() ?*const Api {
+/// The table, loaded at the first call (any thread). `library`: the path of `libboink_sqlite`,
+/// which only a host with neither the system library nor the amalgamation reads. Null: the
+/// library is missing or lacks a function.
+pub fn load(library: ?[*:0]const u8) ?*const Api {
     switch (state.load(.acquire)) {
         .loaded => return &table,
         .missing => return null,
@@ -101,18 +105,37 @@ pub fn load() ?*const Api {
     load_lock.lock();
     defer load_lock.unlock();
     if (state.load(.acquire) == .unloaded) {
-        const found: ?Api = if (uses_system) loadSystem() else linked();
+        const found: ?Api = if (uses_system)
+            loadLibrary(system_path)
+        else if (uses_amalgamation)
+            linked()
+        else if (library) |path|
+            loadLibrary(path)
+        else
+            null;
         if (found) |t| table = t;
         state.store(if (found == null) .missing else .loaded, .release);
     }
     return if (state.load(.acquire) == .loaded) &table else null;
 }
 
-fn loadSystem() ?Api {
-    const handle = std.c.dlopen(system_path, .{ .NOW = true, .LOCAL = true }) orelse return null;
+const dl = if (builtin.os.tag == .windows) struct {
+    extern "kernel32" fn LoadLibraryA(path: [*:0]const u8) callconv(.winapi) ?*anyopaque;
+    extern "kernel32" fn GetProcAddress(library: *anyopaque, name: [*:0]const u8) callconv(.winapi) ?*anyopaque;
+    const open = LoadLibraryA;
+    const symbol = GetProcAddress;
+} else struct {
+    fn open(path: [*:0]const u8) ?*anyopaque {
+        return std.c.dlopen(path, .{ .NOW = true });
+    }
+    const symbol = std.c.dlsym;
+};
+
+fn loadLibrary(path: [*:0]const u8) ?Api {
+    const handle = dl.open(path) orelse return null;
     var t: Api = undefined;
     inline for (@typeInfo(Api).@"struct".field_names) |name| {
-        const sym = std.c.dlsym(handle, name) orelse return null;
+        const sym = dl.symbol(handle, name) orelse return null;
         @field(t, name) = @ptrCast(@alignCast(sym));
     }
     // The handle stays open for the life of the process: statements outlive any caller.

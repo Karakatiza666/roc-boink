@@ -553,3 +553,20 @@ media_libs() {
   cp hostlib/media/PACKS-LICENSES.md hostlib/media/AUDIO-LICENSES.md "$st/media/"
   cp hostlib/opus/LICENSE.md "$st/media/OPUS-LICENSE.md"
 }
+
+# sqlite_libs STAGE TARGET...: libboink_sqlite of each Linux and Windows target in media/T/, beside
+# the libraries of media_libs. macOS has the system library.
+sqlite_libs() {
+  local st=$1 t lib
+  shift
+  for t in "$@"; do
+    case $t in
+    x64glibc) lib=x86_64-linux/libboink_sqlite.so ;;
+    arm64glibc) lib=aarch64-linux/libboink_sqlite.so ;;
+    x64mingw) lib=x86_64-windows/boink_sqlite.dll ;;
+    arm64mac) continue ;;
+    *) die "no libboink_sqlite for $t" ;;
+    esac
+    cp "zig-out/media/$lib" "$st/media/$t/" || die "no libboink_sqlite of $t (zig build media-libs)"
+  done
+}

@@ -94,5 +94,7 @@ add_notes! = |io, db, texts|
 | Platform | SQLite |
 |---|---|
 | MacOS | yes, the library of the system |
-| DVUI | yes, built into the app; not in the headless simulation of specs, where the calls give `NotHere` (add the step `real`) |
+| DVUI | yes; not in the headless simulation of specs, where the calls give `NotHere` (add the step `real`) |
 | Web, Blitz, iOS and Android | not yet: the calls give `NotHere` |
+
+On DVUI for Linux and Windows, SQLite is a library beside the program (`libboink_sqlite.so`, `boink_sqlite.dll`). `boink build` puts it there for an app that uses `Sqlite`. Ship the two files together. A program from plain `roc build` has no library, and the calls give `NotHere`.

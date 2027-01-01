@@ -3,9 +3,10 @@
 # HTTP pool, stdin and stdout threads, the completion queue) against the local servers
 # of tests/dvui/net/servers.py, plain and TLS, with the routes of routes.json.
 #
-#   run.sh ROC STDIO LINES DASHBOARD SEARCH UPLOADS CHECKS SIGNUP TOOL CHAT TICKER WSPROBE FSPROBE PURELOOP STOREPROBE STOREWATCH DBPROBE
+#   run.sh ROC STDIO LINES DASHBOARD SEARCH UPLOADS CHECKS SIGNUP TOOL CHAT TICKER WSPROBE FSPROBE PURELOOP STOREPROBE STOREWATCH DBPROBE SQLITE
 #
-# ROC is the compiler (it builds tests/spec/emit.roc); the rest are linked app binaries: the
+# ROC is the compiler (it builds tests/spec/emit.roc); SQLITE is
+# libboink_sqlite; the rest are linked app binaries: the
 # script apps (dashboard, search, uploads, checks, signup, chat, ticker) with the spec host
 # (`main_spec.zig`), the --run programs with the release host.
 #
@@ -51,6 +52,8 @@
 # - tests/dvui/apps/dbprobe.roc (`--run`): core Sqlite: a database in the app's data folder
 #   (`$XDG_DATA_HOME/<app>/notes.db`), refused names, a transaction and a statement that a
 #   cancel stops, a database that its scope's end closes; stdout equals dbprobe.expected.
+#   The host has no SQLite in it: the library is beside the program, and without it `open!`
+#   is `NotHere`.
 # Every process has a time limit; the servers are killed at the end. A signal (a caller's
 # time limit) ends the run after the clean-up.
 . "$(dirname "$0")/../../../scripts/roc-env.sh"
@@ -62,7 +65,7 @@ mkdir -p "$DIR" "$ROOT/.tmp/tmp"
 export TMPDIR="$ROOT/.tmp/tmp"
 ROC=$1
 shift
-STDIO=$1 LINES=$2 DASHBOARD=$3 SEARCH=$4 UPLOADS=$5 CHECKS=$6 SIGNUP=$7 TOOL=$8 CHAT=$9 TICKER=${10} WSPROBE=${11} FSPROBE=${12} PURELOOP=${13} STOREPROBE=${14} STOREWATCH=${15} DBPROBE=${16}
+STDIO=$1 LINES=$2 DASHBOARD=$3 SEARCH=$4 UPLOADS=$5 CHECKS=$6 SIGNUP=$7 TOOL=$8 CHAT=$9 TICKER=${10} WSPROBE=${11} FSPROBE=${12} PURELOOP=${13} STOREPROBE=${14} STOREWATCH=${15} DBPROBE=${16} SQLITE=${17}
 # Log files (applog.zig) of every --run go here, not to the user's ~/.local/state.
 export XDG_STATE_HOME="$DIR/state"
 PIDS=""
@@ -351,8 +354,19 @@ else
 fi
 
 # Core Sqlite on the real host: the database files stay in the data folder.
+if nm "$DBPROBE" | grep -q ' sqlite3_'; then
+	bad "dbprobe: SQLite is linked into the host"
+fi
+mkdir -p "$DIR/db"
+cp "$DBPROBE" "$DIR/db/dbprobe"
+XDG_DATA_HOME="$DIR/xdg-db" BOINK_APP_NAME=dbprobe timeout 60 "$DIR/db/dbprobe" --run > "$DIR/dbprobe-none.out" 2>&1
+grep -q '^open .*boink_sqlite library is not in this app' "$DIR/dbprobe-none.out" || {
+	bad "dbprobe without libboink_sqlite: open! is not NotHere"
+	head -20 "$DIR/dbprobe-none.out"
+}
+cp "$SQLITE" "$DIR/db/libboink_sqlite.so"
 XDG_DATA_HOME="$DIR/xdg-db" BOINK_APP_NAME=dbprobe BOINK_CHECK=1 \
-	timeout 60 "$DBPROBE" --run > "$DIR/dbprobe.out" 2> "$DIR/dbprobe.err"
+	timeout 60 "$DIR/db/dbprobe" --run > "$DIR/dbprobe.out" 2> "$DIR/dbprobe.err"
 code=$?
 if [ $code -ne 0 ]; then
 	bad "dbprobe: exit code $code"

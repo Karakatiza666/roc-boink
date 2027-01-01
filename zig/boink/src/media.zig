@@ -1,7 +1,7 @@
 //! The files that a native app needs beside its program: `libboink_media` (core `Asset`, `TextRaster`, `Audio` and
 //! `Saves`; hostlib/media), `libboink_packs` for an app that calls `Asset.open!`, `libboink_audio` for one that calls
-//! `Audio.open!`, `libboink_opus` when the assets of such an app have Opus sounds, the license list of each of the last
-//! three, the assets, and for Blitz its `www/`. `boink bundle` moves them to
+//! `Audio.open!`, `libboink_opus` when the assets of such an app have Opus sounds, `libboink_sqlite` for a DVUI app on
+//! Linux or Windows that uses `Sqlite`, the license list of `packs`, `audio` and `opus`, the assets, and for Blitz its `www/`. `boink bundle` moves them to
 //! their places in a .app. The license lists go to `licenses/`, with that of the platform (notices.zig). The hosts look beside the program: the libraries by their file names, `assets/` and `www/`. An
 //! app without one of these gets nothing of it.
 //!
@@ -20,6 +20,12 @@ const packs_mark = "boink:core.Asset.open!.media";
 const audio_mark = "boink:core.Audio.open!.media";
 const marks = [_][]const u8{ packs_mark, "boink:core.TextRaster.media", audio_mark, "boink:core.Saves.libmedia" };
 
+/// The mark of `Sqlite.open!`.
+const sqlite_mark = "boink:core.Sqlite.open.mark";
+/// The names of the SQLite library in a host that loads it (platforms/dvui/host/tasks.zig): the
+/// DVUI host on Linux and Windows. Blitz has no SQLite, and macOS has the system library.
+const sqlite_files = [_][]const u8{ "libboink_sqlite.so", "boink_sqlite.dll" };
+
 /// The first bytes of an Opus sound in an asset pack (hostlib/opus/slice.zig).
 pub const opus_mark = "\x8eBkOpus\x01";
 
@@ -29,11 +35,13 @@ pub const Part = enum {
     packs,
     audio,
     opus,
+    sqlite,
 
-    /// The license list in `licenses/` of an app. `libboink_media` has only our own code.
+    /// The license list in `licenses/` of an app. `libboink_media` has only our own code, and
+    /// SQLite is in the public domain.
     pub fn notices(p: Part) ?[]const u8 {
         return switch (p) {
-            .media => null,
+            .media, .sqlite => null,
             inline else => |x| "boink-" ++ @tagName(x) ++ ".md",
         };
     }
@@ -41,7 +49,7 @@ pub const Part = enum {
     /// The license list in `media/` of a platform.
     fn bundled(p: Part) []const u8 {
         return switch (p) {
-            .media => "",
+            .media, .sqlite => "",
             .packs => "PACKS-LICENSES.md",
             .audio => "AUDIO-LICENSES.md",
             .opus => "OPUS-LICENSE.md",
@@ -51,7 +59,7 @@ pub const Part = enum {
     /// The license list of a checkout, from the folder of a platform.
     fn inRepo(p: Part) []const u8 {
         return switch (p) {
-            .media => "",
+            .media, .sqlite => "",
             .packs => "../../hostlib/media/PACKS-LICENSES.md",
             .audio => "../../hostlib/media/AUDIO-LICENSES.md",
             .opus => "../../hostlib/opus/LICENSE.md",
@@ -65,6 +73,7 @@ pub const Part = enum {
             .packs => "calls Asset.open!",
             .audio => "calls Audio.open!",
             .opus => "has Opus sounds",
+            .sqlite => "uses core Sqlite",
         };
     }
 };
@@ -105,6 +114,13 @@ pub fn needsLibrary(data: []const u8) bool {
     return false;
 }
 
+/// Whether the program uses core `Sqlite` and its host loads `libboink_sqlite`.
+fn loadsSqlite(data: []const u8) bool {
+    if (std.mem.indexOf(u8, data, sqlite_mark) == null) return false;
+    for (sqlite_files) |f| if (std.mem.indexOf(u8, data, f) != null) return true;
+    return false;
+}
+
 pub fn opensAssets(data: []const u8) bool {
     return std.mem.indexOf(u8, data, packs_mark) != null;
 }
@@ -126,7 +142,7 @@ pub const Options = struct {
 };
 
 pub const Result = struct {
-    /// The program, when `libboink_media` is beside it.
+    /// The program, when a library of `parts` is beside it.
     library: ?[]const u8 = null,
     /// The libraries beside it.
     parts: Parts = .empty,
@@ -160,15 +176,20 @@ pub fn ship(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, o
         try noticesm.place(a, io, file, to, noticesm.own);
     } else r.no_notices = true;
 
-    if (needsLibrary(data)) {
+    const media = needsLibrary(data);
+    const sqlite = loadsSqlite(data);
+    if (media or sqlite) {
         const from = try source(a, io, env, app_dir, o.spec, o.target) orelse {
-            r.missing = try std.fmt.allocPrint(a, "libboink_media for the target {s}", .{o.target});
+            r.missing_part = if (media) .media else .sqlite;
+            r.missing = try std.fmt.allocPrint(a, "libboink_{t} for the target {s}", .{ r.missing_part, o.target });
             return r;
         };
         r.bundle = from.bundle;
         const own = try std.fs.path.join(a, &.{ app_dir, "assets" });
         const made = try std.fs.path.join(a, &.{ app_dir, ".boink", std.fs.path.stem(o.app), "assets" });
-        var parts: Parts = .initOne(.media);
+        var parts: Parts = .empty;
+        if (media) parts.insert(.media);
+        if (sqlite) parts.insert(.sqlite);
         if (opensAssets(data)) parts.insert(.packs);
         if (opensAudio(data)) {
             parts.insert(.audio);
@@ -210,7 +231,9 @@ pub fn ship(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, o
         r.parts = parts;
         // In the app's folder nothing is copied: a web build would find the copies beside the
         // plugin's files. The host reads `.boink/<program>/assets` when there is no `assets/`.
-        if (in_place) {
+        if (!media) {
+            // Only SQLite: the app has no files for the host.
+        } else if (in_place) {
             r.split_assets = isDir(io, own) and isDir(io, made);
         } else {
             const dest = try std.fs.path.join(a, &.{ to, "assets" });
@@ -492,6 +515,31 @@ test "ship: the mixer and the decoders of packs each only beside a program that 
         try tmp.dir.deleteFile(std.testing.io, try std.fs.path.join(a, &.{ "pf/media", case[2] }));
         const r = try ship(a, std.testing.io, &t.env, t.o);
         try std.testing.expect(r.missing_part == case[0] and std.mem.endsWith(u8, r.missing.?, case[2]));
+    }
+}
+
+test "ship: SQLite only beside a program that uses it and whose host loads it" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var t = try TestTree.init(a, &tmp, true);
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "pf/media/x64glibc/libboink_sqlite.so", .data = "sql" });
+    for ([_]struct { []const u8, Parts }{
+        .{ sqlite_mark ++ sqlite_files[0], .initOne(.sqlite) },
+        // A host with no SQLite of its own (Blitz).
+        .{ sqlite_mark, .empty },
+        // The DVUI host of an app that does not use it.
+        .{ sqlite_files[0], .empty },
+    }) |case| {
+        try writeProgram(&tmp, case[0]);
+        const r = try ship(a, std.testing.io, &t.env, t.o);
+        try std.testing.expect(r.missing == null and case[1].eql(r.parts));
+        if (case[1].contains(.sqlite)) {
+            try std.testing.expect(has(&tmp, "out/libboink_sqlite.so") and !has(&tmp, "out/libboink_media.so") and !has(&tmp, "out/assets"));
+            try tmp.dir.deleteFile(std.testing.io, "out/libboink_sqlite.so");
+        } else try std.testing.expect(!has(&tmp, "out/libboink_sqlite.so"));
     }
 }
 

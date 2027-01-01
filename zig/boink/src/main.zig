@@ -2726,7 +2726,7 @@ fn nativeFiles(ctx: *Ctx, args: []const [:0]const u8, code: u8) !u8 {
             names = try std.fmt.allocPrint(ctx.a, "{s}libboink_{t}, ", .{ names, part });
             if (part.notices()) |text| names = try std.fmt.allocPrint(ctx.a, "{s}licenses/{s}, ", .{ names, text });
         }
-        try Io.File.stdout().writeStreamingAll(ctx.io, try std.fmt.allocPrint(ctx.a, "boink: {s} uses libraries of boink: {s}and the assets are beside it; ship them with it\n", .{ p, names }));
+        try Io.File.stdout().writeStreamingAll(ctx.io, try std.fmt.allocPrint(ctx.a, "boink: {s} uses libraries of boink: {s}{s} beside it; ship them with it\n", .{ p, names, if (r.parts.contains(.media)) "and the assets are" else "which are" }));
     }
     return code;
 }
