@@ -11,6 +11,7 @@
 //! replaces it (a test hook: the release check serves the release directory on 127.0.0.1).
 //! `--urls FILE` reads the list from a file instead: a urls.txt (`name url` lines) or a
 //! manifest.json (`files`: `name`, `url`). A dev build has no release and needs `--urls`.
+//! boink copies each URL as it is, so a relative path starts at `src/`, the directory of app.roc.
 //!
 //! A template has its app in `src/`: `src/app.roc`, `src/routes/` and the directories of
 //! `src/lib/`. A directory with no file yet has a `.gitkeep`, so git keeps it.

@@ -424,7 +424,7 @@ jobs:
         run: |
           set -o pipefail
           printf '{"files": [{"name": "roc-boink-macos", "url": "%s"}, {"name": "roc-boink-core", "url": "%s"}, {"name": "roc-boink-appkit", "url": "%s"}]}\n' \
-            ../../platforms/macos/main.roc ../../packages/core/main.roc ../../packages/macos/main.roc > local.json
+            ../../../platforms/macos/main.roc ../../../packages/core/main.roc ../../../packages/macos/main.roc > local.json
           zig-out/bin/boink new .tmp/fresh --platform=macos --urls=local.json
           cd .tmp/fresh
           "$GITHUB_WORKSPACE/zig-out/bin/boink" test --roc="$ROC" --host=macos 2>&1 | tee "$GITHUB_WORKSPACE/boink-test.log"

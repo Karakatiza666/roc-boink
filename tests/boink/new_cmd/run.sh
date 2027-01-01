@@ -155,6 +155,12 @@ msg=$(timeout 20 "$boink" new "$work/r5" --platform=blitz-routes --urls="$here/u
 grep -qF "the platforms are $platforms" <<< "$msg" || bad "blitz-routes as a platform: $msg"
 cp -r "$work/web" "$work/web-mut"; printf ' ' >> "$work/web-mut/src/app.roc"
 if $chk compare "$root/templates/new/web" "$work/web-mut" "$here/urls.txt" 2> /dev/null; then bad "mutant: a changed output passed compare"; fi
+# The macOS CI step boink-test makes .tmp/fresh: its relative URLs start at .tmp/fresh/src.
+ci=$(sed -n '/name: boink test --host=macos/,/zig-out\/bin\/boink new/p' "$root/.github/workflows/macos.yml" | grep -oE '(\.\./)+[a-z/]+/main\.roc')
+[ "$(wc -w <<< "$ci")" = 3 ] || bad "the macos.yml boink-test step: 3 relative URLs expected, got: $ci"
+for u in $ci; do
+  [ -f "$(realpath -m "$root/.tmp/fresh/src/$u")" ] || bad "the macos.yml boink-test step: $u is no file from .tmp/fresh/src"
+done
 # The android template is an app of this checkout's Android platform (A3).
 loc=$work/android-local
 abs() { case $1 in /*) echo "$1" ;; *) echo "$PWD/$1" ;; esac; }
