@@ -9,7 +9,7 @@
 # | page | cove on a page that has only the single browser files of the release (after the part cove) |
 # | markdown | examples/docs_md, for the plugin that a game does not use |
 # | rocl | `roc install rocl URL`, then the program |
-# | faults | the messages for a missing part, for no network and for another Roc (after the part first) |
+# | faults | the messages for a missing part, for no network and for another Roc (after the part first; alone, it goes on in the WORK of `first`) |
 #
 # In each part no file of the build and of the result may have the path of this checkout, and the
 # result must have its license files. Two things are not as for a user, because the release is not
@@ -37,7 +37,7 @@ fails=0
 ok() { echo "PASS games: $*"; }
 bad() { echo "FAIL games: $*"; fails=$((fails + 1)); }
 
-rm -rf "$w"
+[ "$*" = faults ] || rm -rf "$w"
 mkdir -p "$w"/{home/bin,serve,net,work,played}
 w=$(cd "$w" && pwd)
 home=$w/home new=$w/serve/files stage=$w/serve
@@ -46,6 +46,8 @@ trap '[ -z "$serve_pid" ] || kill "$serve_pid" 2>/dev/null || true' EXIT
 trap 'exit 143' TERM
 version=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' "$rel/manifest.json")
 
+# new_user: the home of the user, with the programs, the files of the release and a full package cache.
+new_user() {
 # The two programs of the user. A link to roc would give the build the path of the checkout.
 ln "$roc" "$home/bin/roc" 2>/dev/null || cp "$roc" "$home/bin/roc"
 mkdir "$home/boink"
@@ -79,6 +81,8 @@ rocconstein_fetch "$home" "$engine/urls.txt"
 fetch_all "$home" "$stage" "$rel"
 kill "$serve_pid" && serve_pid=
 rm -r "$new"
+}
+[ "$*" = faults ] || new_user
 serve_dir "$w/net" "$stage"
 echo "http://127.0.0.1:$serve_port" >"$w/port"
 

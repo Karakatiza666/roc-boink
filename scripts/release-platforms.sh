@@ -84,6 +84,8 @@
 #       and the DVUI bundles (x64glibc only), the plugin bundles, the headers of a game, the
 #       x86_64-linux boink archive and boink-sound; then tests/release/games/run.sh on it. After
 #       the builds of blitz-dev and dvui-dev, `zig build media-libs` and `zig build sound-tools`.
+#   ROCCONSTEIN_URLS=FILE scripts/release-platforms.sh games-bundles RELEASE_DIR
+#       only that copy, in .tmp/release-platforms/games/rel: run.sh can then run its parts one by one.
 #   scripts/release-platforms.sh fetch RELEASE_DIR
 #       into the Roc cache of the caller's HOME (XDG_CACHE_HOME): every bundle of RELEASE_DIR,
 #       from a local server, by its kind. Then an app that names the release URLs builds with
@@ -696,6 +698,13 @@ dvui_dev() {
 # DVUI (tests/release/games/run.sh).
 games() {
 	local w rel version base engine
+	games_bundles "$1"
+	shift
+	bash tests/release/games/run.sh "$rel" "$(dirname "$engine")" "$w/test" "$@"
+}
+
+# games_bundles RELEASE_DIR: the release that `games` plays. Sets w, rel and engine.
+games_bundles() {
 	engine=$(engine_urls "$1")
 	[ -n "$engine" ] || die "games: $1 has no rocco (ROCCONSTEIN_URLS=none)"
 	test_release games "$1"
@@ -708,8 +717,6 @@ games() {
 	install -m 0755 zig-out/sound/x86_64-linux/boink-sound "$rel/boink-sound-$version-x86_64-linux"
 	test_release_ready
 	sums "$rel"
-	shift
-	bash tests/release/games/run.sh "$rel" "$(dirname "$engine")" "$w/test" "$@"
 }
 
 cmd=${1:-}
@@ -731,6 +738,7 @@ build)
 check) shift; check "$@" ;;
 blitz-dev) [ $# -eq 2 ] && [ -f "$2/manifest.json" ] || die "blitz-dev RELEASE_DIR (a release of scripts/release.sh)"; blitz_dev "$2" ;;
 dvui-dev) [ $# -eq 2 ] && [ -f "$2/manifest.json" ] || die "dvui-dev RELEASE_DIR (a release of scripts/release.sh)"; dvui_dev "$2" ;;
+games-bundles) [ $# -eq 2 ] && [ -f "$2/manifest.json" ] || die "games-bundles RELEASE_DIR (a release of scripts/release.sh)"; games_bundles "$2" ;;
 games) [ $# -ge 2 ] && [ -f "$2/manifest.json" ] || die "games RELEASE_DIR [PART...] (a release of scripts/release.sh)"; shift; games "$@" ;;
 fetch)
 	[ $# -eq 2 ] && [ -f "$2/urls.txt" ] || die "fetch RELEASE_DIR (a directory with urls.txt)"

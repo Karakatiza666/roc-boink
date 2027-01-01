@@ -397,7 +397,7 @@ PATH="$dir:$PATH" scripts/npm-field.sh "$PWD/tools/roc/roc" 18340 Npm Pnpm Yarn 
 
 A user gets a plugin by its URL in `Build.roc`, as they get a package. `release_plugins` of `scripts/release-plugin.sh` makes a bundle of each plugin and `header-build.roc`, which names them all. A plugin names `roc-boink-plugin-api` by its URL, so the plugins, the plugin platform and `boink` must be of one release.
 
-`ROCCONSTEIN_URLS=FILE scripts/release-platforms.sh games dist/VERSION` checks the release for games on x86_64 Linux. It follows the section "Your first game" in the README of rocconstein, block by block, and builds its examples `dots` and `cove`. Each game is built for the web, Blitz and DVUI with an empty home, and played from another folder (`tests/release/games/run.sh`).
+`ROCCONSTEIN_URLS=FILE scripts/release-platforms.sh games dist/VERSION` checks the release for games on x86_64 Linux. It follows the section "Your first game" in the README of rocconstein, block by block, and builds its examples `dots` and `cove`. Each game is built for the web, Blitz and DVUI with an empty home, and played from another folder (`tests/release/games/run.sh`). `games-bundles` makes only the release for it, so that `run.sh` can run its parts one by one, as the step `games-release` does.
 
 ### The export hosts of the web platform
 

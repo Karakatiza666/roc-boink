@@ -669,11 +669,12 @@ capped() {
 # heavy slot; every other step keeps the tier of the run.
 HEAVY_STEPS=" blitz-host tutorial tutorial-desktop test-roc test-roc-host dvui-test-engine release-boink-tool macos-linux-spec "
 
-# LONG_CAPS: NAME:SECONDS, the steps of GPU specs with a cap of three times their measured time. The cap
+# LONG_CAPS: NAME:SECONDS, the steps of GPU specs with a cap of three times their measured time, and the job
+# release-for-games of games-release (one release, which took 1,119 s here under load). The cap
 # ends a step that hangs; it is no budget of a product. They took 463 to 862 s here under load, and a
 # runner of GitHub with 4 cores and no GPU can need more than 600 s. Not with JOB_TIER or CI_TIMEOUT:
 # the 600 s protect the shared machine.
-LONG_CAPS=" spec-web-gpu-1:1620 spec-web-gpu-7:1390 spec-web-gpu-9:2590 spec-web-gpu-11:1710 spec-web-gpu-12:1440 spec-web-gpu-13:1660 spec-web-gpu-15:2090 "
+LONG_CAPS=" spec-web-gpu-1:1620 spec-web-gpu-7:1390 spec-web-gpu-9:2590 spec-web-gpu-11:1710 spec-web-gpu-12:1440 spec-web-gpu-13:1660 spec-web-gpu-15:2090 release-for-games:1800 "
 # cap_of NAME: the seconds that a job of step NAME may take.
 cap_of() {
 	case $LONG_CAPS in
@@ -702,6 +703,7 @@ run_capped() {
 # capped_jobs NAME JOB...: one step of several jobs, in order, each a command line (split on
 # spaces) in its own scope with its own time limit, stopping at the first that fails; one
 # results line for the step, whose seconds are all the jobs'. The log has each job's seconds.
+# A JOB that starts with `@NAME ` has the cap of NAME in LONG_CAPS.
 capped_jobs() {
 	if ! wanted "$1"; then return 0; fi
 	run_jobs "$@"
@@ -718,7 +720,10 @@ run_jobs() {
 	t0=$(now)
 	echo "[ci] $name: $# jobs" > "$OUT/$name.log"
 	code=0
+	local cap=$TIMEOUT TIMEOUT key
 	for j; do
+		TIMEOUT=$cap
+		case $j in @*) key=${j%% *} j=${j#* } TIMEOUT=$(cap_of "${key#@}") ;; esac
 		echo "[ci] job: $j" >> "$OUT/$name.log"
 		j0=$(now)
 		scope "$TIMEOUT" $j >> "$OUT/$name.log" 2>&1 || code=$?
@@ -1413,15 +1418,16 @@ if command -v cargo > /dev/null || [ -x "$HOME/.cargo/bin/cargo" ]; then
 	# These need a rocconstein with tests/GAME/tape. The parts of an older pin say "skipped (not passed)".
 	for s in banners prophunt3d; do for p in web dvui blitz; do gt_jobs+=("tests/rocco/tapes.sh $p $s $ROC"); done; done
 	capped_jobs game-tapes "${gt_jobs[@]}"
-	# The run of the games is four jobs: one job does not fit all of them.
+	# One job makes the bundles, then each part of the games has its own job. `faults` needs the work of `first`.
 	g=$ROOT/.tmp/games-release
 	gr="env ROC=$ROOT/$ROC ROCCONSTEIN_URLS=$g/rocconstein/urls.txt"
 	gr_jobs=("bash scripts/fetch-rocconstein.sh")
 	gr_jobs+=("env ROC=$ROOT/$ROC bash .tmp/rocconstein/scripts/release.sh 0.0.1 https://github.com/Karakatiza666/rocconstein/releases/download/0.0.1 $g/rocconstein")
-	gr_jobs+=("$gr ${Z[*]} release -Drelease-out=$g/roc-boink")
+	gr_jobs+=("@release-for-games $gr ${Z[*]} release -Drelease-out=$g/roc-boink")
 	for s in $(scripts/package-blitz.sh steps); do gr_jobs+=("scripts/package-blitz.sh build $s"); done
 	gr_jobs+=("${Z[*]} media-libs" "${Z[*]} sound-tools" "${Z[*]} plugin-host" "${Z[*]} dvui-release" "${Z[*]} dvui-release -Ddvui -Dgpu" "bash scripts/release-tools.sh build-one x86_64-linux")
-	gr_jobs+=("$gr scripts/release-platforms.sh games $g/roc-boink first faults" "$gr scripts/release-platforms.sh games $g/roc-boink markdown rocl" "$gr scripts/release-platforms.sh games $g/roc-boink dots" "$gr scripts/release-platforms.sh games $g/roc-boink cove page")
+	gr_jobs+=("$gr scripts/release-platforms.sh games-bundles $g/roc-boink")
+	for s in first faults "markdown rocl" dots "cove page"; do gr_jobs+=("env ROC=$ROOT/$ROC bash tests/release/games/run.sh .tmp/release-platforms/games/rel $g/rocconstein .tmp/release-platforms/games/test $s"); done
 	capped_jobs games-release "${gr_jobs[@]}"
 else
 	skip blitz-host "no cargo (rustup installs it)"
