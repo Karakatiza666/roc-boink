@@ -688,6 +688,43 @@ test "present: an offscreen window has one frame on the GPU, as a display" {
     };
 }
 
+test "present: threads that wait for the GPU at the same time do not stop the app" {
+    // wgpu-core 30 panics when a timed wait ends, another thread cleans the finished submissions, and the
+    // first one then finds an empty queue with its old fence value (gfx-rs/wgpu#9958).
+    const side = 64;
+    var f = try Fix.init(2) orelse return error.SkipZigTest;
+    defer f.deinit();
+    const v = [4]ui.Vertex{
+        .{ .pos = .{ 0, 0 }, .col = .{ 1, 1, 1, 9 }, .uv = .{ 0, 0 } },
+        .{ .pos = .{ side, 0 }, .col = .{ 1, 1, 1, 9 }, .uv = .{ 1, 0 } },
+        .{ .pos = .{ side, side }, .col = .{ 1, 1, 1, 9 }, .uv = .{ 1, 1 } },
+        .{ .pos = .{ 0, side }, .col = .{ 1, 1, 1, 9 }, .uv = .{ 0, 1 } },
+    };
+    const quads: [8][6]u16 = @splat(.{ 0, 1, 2, 0, 2, 3 });
+    // Short slices, so that nearly each wait ends before the GPU is done.
+    const slice = gpu.poll_slice_ns;
+    gpu.poll_slice_ns = 1;
+    defer gpu.poll_slice_ns = slice;
+    var stop: std.atomic.Value(bool) = .init(false);
+    const Waiter = struct {
+        fn run(device: gpu.c.WGPUDevice, end: *std.atomic.Value(bool)) void {
+            while (!end.load(.acquire)) gpu.waitPoll(device, null);
+        }
+    };
+    var threads: [3]std.Thread = undefined;
+    for (&threads) |*t| t.* = try std.Thread.spawn(.{}, Waiter.run, .{ f.p.dev.device, &stop });
+    defer {
+        stop.store(true, .release);
+        for (threads) |t| t.join();
+    }
+    const start = gpu.monoNs();
+    while (gpu.monoNs() - start < 8 * std.time.ns_per_s) {
+        const r = f.p.record(f.win, side, side, 0) orelse return error.NoFreeRecord;
+        try r.draw(.none, .over, &v, @ptrCast(&quads), null);
+        f.p.wait(try f.p.hand(r));
+    }
+}
+
 test "present: the scope lock: a scoped kind of G waits while P encodes; its error is its own (T-lock-2)" {
     var f = try Fix.init(2) orelse return error.SkipZigTest;
     defer f.deinit();
