@@ -474,11 +474,14 @@ pub const Parser = struct {
     /// control character, none of `"`, `'`, `<`, `>`, `/`, `=` (the name rule agreed with the
     /// engine, XS1 (f)), and no `{` or `}`: boink has no spread, shorthand or computed name, so
     /// `<p {v}>`, `<p {...v}>` and `{n}={v}` are errors, not a literal name.
+    /// The argument of `class:` is a class name, not an attribute name, so it takes `/`
+    /// (Tailwind's `class:w-1/2`).
     fn checkAttrName(ps: *Parser, name: Span) !void {
         const text = name.text(ps.src);
         if (text[0] == '{') return ps.fail(name.start, "ATTRIBUTE NAME", "`{s}`: an attribute name is text, not an expression in braces. boink has no spread (`{{...v}}`), shorthand (`{{v}}`) or computed name (`{{n}}={{v}}`): write the name and the value, `title={{v}}`.", .{text});
+        const is_class = std.mem.startsWith(u8, text, "class:");
         for (text, 0..) |c, k| {
-            const bad = c < 0x20 or c == 0x7f or c == '"' or c == '\'' or c == '<' or c == '/' or c == '{' or c == '}';
+            const bad = c < 0x20 or c == 0x7f or c == '"' or c == '\'' or c == '<' or (c == '/' and !is_class) or c == '{' or c == '}';
             if (!bad) continue;
             const shown = if (c < 0x20 or c == 0x7f) try std.fmt.allocPrint(ps.gpa, "U+{X:0>4}", .{c}) else try std.fmt.allocPrint(ps.gpa, "`{c}`", .{c});
             return ps.fail(name.start + k, "ATTRIBUTE NAME", "`{s}`: an attribute name has no {s}. HTML attribute names have no white space, control characters, `\"`, `'`, `<`, `>`, `/` or `=`, and boink names no `{{` or `}}`: write the name in letters, digits, `-`, `_`, `:` and `.`.", .{ text, shown });

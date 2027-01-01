@@ -20,9 +20,14 @@ Write the input file, and tell it where the templates are:
 @source "./*.boink";
 @source "./routes/**/*.boink";
 @source "./lib/**/*.boink";
+@source "./.boink/app";
 ```
 
 A path in `@source` is relative to the CSS file. List each directory that contains `.boink` files. Add the `.roc` files too if they contain class names.
+
+The last line is for [`class:` directives](/docs/boink/class). Tailwind reads `class:bg-sky-500` as one word, so it takes these names from the Roc modules that boink makes from your templates, in `.boink/app/`. `app` is the name of `app.roc` without `.roc`.
+
+That directory must exist when Tailwind starts. On a new checkout, start `boink dev` or run `boink check` first. A `--watch` that started before does not see the directory until you start it again.
 
 Then build the stylesheet into `www/`, also in `src/`:
 
@@ -30,7 +35,7 @@ Then build the stylesheet into `www/`, also in `src/`:
 npx @tailwindcss/cli -i app.css -o www/app.css --watch
 ```
 
-Keep this command running next to `boink dev`. For a release, run it once with `--minify` and without `--watch`, before `boink build`.
+Keep this command running next to `boink dev`. For a release, run `boink check`, then this command once with `--minify` and without `--watch`, then `boink build`.
 
 If your app has no `www/index.html`, boink links `www/app.css` itself. With your own page, add `<link rel="stylesheet" href="app.css">` to its head. See [CSS files](/docs/web/css#css-files).
 
@@ -59,12 +64,12 @@ init! = |_args, _ctx| { open: Bool.False }
 |---|---|
 | `class="p-4 text-sm"` | Yes |
 | `class={"p-4 ${if open "bg-sky-500" else "bg-sky-100"}"}` | Yes, because each name is whole |
-| `class:bg-sky-500={open}` | No, because Tailwind reads `class:bg-sky-500` as one word |
+| `class:bg-sky-500={open}` | Yes, with `@source "./.boink/app";` |
 | `class={"bg-${color}-500"}` | No, because the name is made at run time |
 
-So for a Tailwind class that depends on the model, use one expression in `class={...}`. Choose between whole names with `if`. You can still use `class:name={cond}` next to it for classes of your own CSS.
+For a class that depends on the model, write `class:name={cond}`, or one expression in `class={...}` that chooses between whole names with `if`.
 
-A variant such as `md:hover:`, a `/` as in `bg-sky-500/10`, and a value in brackets such as `w-[10px]` also go in `class`, never in a `class:` directive. A `/` there is the error `ATTRIBUTE NAME`.
+A `class:` name can have a variant such as `md:hover:`, a `/` as in `bg-sky-500/10`, and a value in brackets such as `w-[10px]`. It ends at a space, `=` or `>`, so put `data-[state=open]:flex` and `[&>li]:p-2` in `class`.
 
 > [!NOTE]
 > A missing style with no error message is usually a class name that Tailwind could not find, or a directory that no `@source` names.
