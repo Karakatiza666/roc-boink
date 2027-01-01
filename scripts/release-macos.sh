@@ -571,7 +571,11 @@ self_test() {
 	export GPU_DIR=$gpu MEDIA_DIR=$w/media
 	mkdir -p "$MEDIA_DIR/aarch64-macos"
 	"${ZIG:-$ROOT/tools/zig/zig}" build-lib -dynamic -fstrip -target aarch64-macos.15.0 --cache-dir "$w/zc" --global-cache-dir "$w/zg" -femit-bin="$MEDIA_DIR/aarch64-macos/$MEDIA_LIB" "$w/fake.zig" || die "self-test: zig did not build the fake $MEDIA_LIB"
-	for f in $PACKS_LIB $AUDIO_LIB $OPUS_LIB; do cp "$MEDIA_DIR/aarch64-macos/$MEDIA_LIB" "$MEDIA_DIR/aarch64-macos/$f"; done
+	for f in $AUDIO_LIB $OPUS_LIB; do cp "$MEDIA_DIR/aarch64-macos/$MEDIA_LIB" "$MEDIA_DIR/aarch64-macos/$f"; done
+	# `boink build` takes only a packs library that names the formats of this boink.
+	cp hostlib/pack/formats.zig "$w/formats.zig"
+	printf 'const mark = @import("formats.zig").mark;\nexport const boink_packs_formats: [mark.len:0]u8 = mark.*;\n' > "$w/fake_packs.zig"
+	"${ZIG:-$ROOT/tools/zig/zig}" build-lib -dynamic -fstrip -target aarch64-macos.15.0 --cache-dir "$w/zc" --global-cache-dir "$w/zg" -femit-bin="$MEDIA_DIR/aarch64-macos/$PACKS_LIB" "$w/fake_packs.zig" || die "self-test: zig did not build the fake $PACKS_LIB"
 	m=$(sha256sum "$w/libhost.a")
 	run_case stage pass
 	[ "$(sha256sum "$w/libhost.a")" = "$m" ] || { echo "release-macos: self-test FAIL: the normalizer changed LIB, not only the staged copy"; rc=1; }
