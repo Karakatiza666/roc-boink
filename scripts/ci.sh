@@ -122,7 +122,7 @@
 #                      bundle on a fake host: stubs, layout, roc bundle, and its mutants), and its
 #                      boink-archive-self-test (the archived macOS boink: sha256, files, ad-hoc
 #                      signature of each page, and their mutants), and scripts/macos-repro.py
-#                      --self-test (RB1's compare on fixtures and mutants); seven jobs,
+#                      --self-test (RB1's compare on fixtures and mutants); thirteen jobs,
 #                      each a medium job (peaks 2.2, 1.6 and 0.4 GiB, measured; boink-archive-self-test not measured, small)
 #   macos-linux-spec   zig build macos-linux-spec (scripts/spec-macos.sh: every spec of examples/macos/*/specs
 #                      and the hidden-item specs of tests/spec/specs on the Linux test host, each verdict
@@ -1035,7 +1035,7 @@ for s in boink-test-1 boink-test-2 boink-test-3 boink-test-4 boink-test-5 boink-
 capped macos-upstream scripts/macos-upstream-check.sh
 capped macos-artifacts sh -c 'python3 -I scripts/macos-artifacts-check.py && python3 -I scripts/macos-counters-check.py && python3 -I scripts/macos-summary.py --self-test && scripts/macos-overlay-check.sh --self-test && scripts/macos-overlay-check.sh --source && scripts/macos.sh info-plist-check && scripts/macos.sh src-check && scripts/macos.sh gpu-check'
 capped macos-engine "${Z[@]}" macos-engine-test
-capped_jobs macos-linux "${Z[*]} macos-linux-test" "${Z[*]} macos-linux boink plugin-host" "bash tests/boink/macos_bundle/run.sh $ROOT/zig-out/bin/boink $ROC .tmp/macos-bundle-test" "scripts/dev-macos.sh linux $ROC zig-out/macos-linux/libhost.a" "scripts/macos-misplaced-mutant.sh $ZIG $ROC" "python3 -I tests/macos/frame_write_mutants.py $ZIG $ROC 1/2" "python3 -I tests/macos/frame_write_mutants.py $ZIG $ROC 2/2" "env ROC=$ROC ZIG=$ZIG scripts/release-macos.sh self-test" "env ZIG=$ZIG scripts/release-macos.sh boink-archive-self-test" "python3 -I scripts/macos-repro.py --self-test" "python3 -I scripts/macos-swift-names.py --self-test" "python3 -I scripts/macos-swift-names.py"
+capped_jobs macos-linux "${Z[*]} macos-linux-test" "${Z[*]} macos-linux boink plugin-host" "bash tests/boink/macos_bundle/run.sh $ROOT/zig-out/bin/boink $ROC .tmp/macos-bundle-test" "scripts/dev-macos.sh linux $ROC zig-out/macos-linux/libhost.a" "scripts/macos-misplaced-mutant.sh $ZIG $ROC" "python3 -I tests/macos/frame_write_mutants.py $ZIG $ROC 1/3" "python3 -I tests/macos/frame_write_mutants.py $ZIG $ROC 2/3" "python3 -I tests/macos/frame_write_mutants.py $ZIG $ROC 3/3" "env ROC=$ROC ZIG=$ZIG scripts/release-macos.sh self-test" "env ZIG=$ZIG scripts/release-macos.sh boink-archive-self-test" "python3 -I scripts/macos-repro.py --self-test" "python3 -I scripts/macos-swift-names.py --self-test" "python3 -I scripts/macos-swift-names.py"
 capped macos-linux-spec "${Z[@]}" macos-linux-spec
 # On the SwiftShader of the headless shell, no Mac and no phone.
 for s in macos-gpu-test android-gpu-test; do
@@ -1280,8 +1280,8 @@ fi
 capped mobile-check "${Z[@]}" mobile-check
 capped anim-test "${Z[@]}" anim-test
 capped hostlib-sqlite-test "${Z[@]}" hostlib-sqlite-test hostlib-tcp-test
-# Two jobs, each with half of the mutants: one job of all needs more than 600 s.
-capped_jobs gpu-zig-test "env BOINK_GPU_MUTANTS=0:92 ${Z[*]} -Dgpu gpu-zig-test" "env BOINK_GPU_MUTANTS=92: ${Z[*]} -Dgpu gpu-zig-test"
+# Two jobs, each with every second mutant: one job of all needs more than 600 s, and the slow ones are at the end.
+capped_jobs gpu-zig-test "env BOINK_GPU_MUTANTS=0::2 ${Z[*]} -Dgpu gpu-zig-test" "env BOINK_GPU_MUTANTS=1::2 ${Z[*]} -Dgpu gpu-zig-test"
 # The DVUI GPU host's presents: Linux x64 with Xvfb.
 x11_gpu() { [ "$(uname -m)" = x86_64 ] && command -v Xvfb > /dev/null; }
 if x11_gpu; then

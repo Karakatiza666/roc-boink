@@ -4,7 +4,7 @@
 # the arguments: python3 -I tests/gpu/mutants.py ZIG WGPU_C.zig LIBWGPU.a
 # Exits 1 when a mutant survives, does not apply or does not compile. No adapter: skipped. A
 # mutant whose test skips here for another reason (a hardware adapter) is named and left out.
-# BOINK_GPU_MUTANTS=A:B runs only the mutants A to B - 1 of the list (a part of a long run).
+# BOINK_GPU_MUTANTS=A:B[:STEP] runs only that slice of the list, as in Python: 0::2 is every second mutant.
 import os, shutil, subprocess, sys, time
 
 sys.dont_write_bytecode = True
@@ -236,8 +236,7 @@ def main():
     part = os.environ.get("BOINK_GPU_MUTANTS", "")
     chosen = muts
     if part:
-        a, b = (int(x) if x else None for x in part.split(":"))
-        chosen = muts[a:b]
+        chosen = muts[slice(*(int(x) if x else None for x in part.split(":")))]
         print(f"gpu mutants: part {part}, {len(chosen)} of {len(muts)}")
     work = os.path.join(".tmp", "gpu-mutants" + (part.replace(":", "-") if part else ""))
     cache = os.path.join(work, "cache")

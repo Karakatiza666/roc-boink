@@ -4,6 +4,10 @@ Usage (repository root): python3 -I tests/ios/core_mutants.py LIB   (LIB: libboi
 A mutant is applied to a copy of platforms/ios/host/Core in .tmp/ios-core-mutants; the tree is not changed."""
 import os, shutil, subprocess, sys
 
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import mutant
+
 CORE = "platforms/ios/host/Core"
 # (name, file, old text, new text)
 MUTANTS = [
@@ -38,39 +42,41 @@ MUTANTS = [
     ("play: no start after the background", "Animator.swift", "plan.background = false\n        again(turn: turn)", "plan.background = false"),
 ]
 
+
+def test(lib, m):
+    work = ".tmp/ios-core-mutants"
+    shutil.rmtree(work, ignore_errors=True)
+    shutil.copytree(CORE, work + "/Core")
+    if m:
+        _, f, old, new = m
+        edits = [(f if len(e) == 2 else e[0], *e[-2:]) for e in old] if isinstance(old, list) else [(f, old, new)]
+        for g, o, n in edits:
+            # The first place only: some of the texts are there more than once.
+            with open(f"{work}/Core/{g}") as h:
+                text = h.read()
+            if o not in text or o == n:
+                raise mutant.NotApplied(f"{g}: {o[:80]!r}")
+            with open(f"{work}/Core/{g}", "w") as h:
+                h.write(text.replace(o, n, 1))
+        if isinstance(new, str) and "allStarted" in new:
+            mutant.edit_file(f"{work}/Core/Registry.swift", "    public func isLeaving", "    public func allStarted() -> [Play] { started.values.flatMap { $0 } }\n    public func isLeaving")
+    srcs = sorted(f"{d}/{n}" for d in (work + "/Core", work + "/Core/Tests") for n in os.listdir(d) if n.endswith(".swift"))
+    code, out = mutant.run(["swiftc", "-swift-version", "6", "-Onone", "-import-objc-header", "hostlib/anim/boink_anim.h", *srcs, lib, "-lm", "-o", work + "/t"], 600)
+    if code != 0:
+        return mutant.TIMEOUT if code is None else mutant.COMPILE, out
+    code, out = mutant.run([work + "/t"], 120)
+    return mutant.TIMEOUT if code is None else mutant.PASSED if code == 0 else mutant.FAILED, out
+
+
 def main():
     lib = os.path.abspath(sys.argv[1])
-    work = ".tmp/ios-core-mutants"
-    bad = 0
-    for name, f, old, new in MUTANTS:
-        shutil.rmtree(work, ignore_errors=True)
-        shutil.copytree(CORE, work + "/Core")
-        path = f"{work}/Core/{f}"
-        s = open(path).read()
-        edits = [(f if len(e) == 2 else e[0], *e[-2:]) for e in old] if isinstance(old, list) else [(f, old, new)]
-        if any(o not in open(f"{work}/Core/{g}").read() for g, o, _ in edits):
-            print(f"mutant not applicable: {name}")
-            bad += 1
-            continue
-        if isinstance(new, str) and "allStarted" in new:
-            s2 = open(f"{work}/Core/Registry.swift").read().replace("    public func isLeaving", "    public func allStarted() -> [Play] { started.values.flatMap { $0 } }\n    public func isLeaving", 1)
-            open(f"{work}/Core/Registry.swift", "w").write(s2)
-        for g, o, n in edits:
-            gp = f"{work}/Core/{g}"
-            text = open(gp).read().replace(o, n, 1)
-            open(gp, "w").write(text)
-        srcs = sorted(x for d in (work + "/Core", work + "/Core/Tests") for x in [f"{d}/{n}" for n in os.listdir(d) if n.endswith(".swift")])
-        out = work + "/t"
-        c = subprocess.run(["swiftc", "-swift-version", "6", "-Onone", "-import-objc-header", "hostlib/anim/boink_anim.h", *srcs, lib, "-lm", "-o", out], capture_output=True, text=True)
-        if c.returncode != 0:
-            print(f"mutant does not compile: {name}\n{c.stderr[-600:]}")
-            bad += 1
-            continue
-        r = subprocess.run([out], capture_output=True, text=True)
-        killed = r.returncode != 0
-        print(("killed   " if killed else "SURVIVED ") + name)
-        bad += 0 if killed else 1
-    shutil.rmtree(work, ignore_errors=True)
-    sys.exit(1 if bad else 0)
+    # The tests read these files. scripts/ios-core.sh makes them too.
+    shutil.rmtree(".tmp/ios-core/cases", ignore_errors=True)
+    subprocess.run([sys.executable, "-I", "tests/ios/cases.py", ".tmp/ios-core/cases"], check=True)
+    code = mutant.check("the Swift core", MUTANTS, lambda m, _: test(lib, m))
+    shutil.rmtree(".tmp/ios-core-mutants", ignore_errors=True)
+    return code
 
-main()
+
+if __name__ == "__main__":
+    sys.exit(main())

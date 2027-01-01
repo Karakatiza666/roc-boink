@@ -4,9 +4,13 @@
 # Run by scripts/ci.sh step macos-linux: python3 -I tests/macos/frame_write_mutants.py ZIG ROC [K/N]
 # K/N: every Nth mutant, from the Kth. All six take more than the 600 s of one job.
 # A copy of the tree's layout (as scripts/macos-misplaced-mutant.sh: the Roc sources copied, the
-# rest linked) keeps one cache for all mutants. Exits 1 when a mutant survives, does not apply or
+# rest linked) keeps one cache for all mutants. Exits 1 when a test fails with no mutant, or a mutant survives, does not apply or
 # does not compile.
-import os, shutil, subprocess, sys
+import os, shutil, sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import mutant
 
 F = "platforms/macos/engine/frame_loop.zig"
 muts = [
@@ -43,28 +47,25 @@ def main():
     shutil.rmtree(work, ignore_errors=True)
     copy_tree(root, work)
     path = os.path.join(work, F)
-    text = open(path, encoding="utf-8").read()
+    with open(path, encoding="utf-8") as h:
+        text = h.read()
+
+    def test(m, app):
+        with open(path, "w", encoding="utf-8") as h:
+            h.write(mutant.edited(text, m[1], m[2], F) if m else text)
+        code, log = mutant.run([zig, "build", "-Droc=" + roc, "macos-linux-test", "-Dmacos-only=" + app], 590, cwd=work)
+        if code is None:
+            return mutant.TIMEOUT, log
+        # A transcript diff; a build error has none.
+        return mutant.PASSED if code == 0 else mutant.FAILED if "+++ " in log and app + ".out" in log else mutant.COMPILE, log
+
     k, n = (int(x) for x in sys.argv[3].split("/")) if len(sys.argv) > 3 else (1, 1)
     mine = muts[k - 1 :: n] if 1 <= k <= n else []
-    killed = 0
-    for name, old, new, *app in mine:
-        app = app[0] if app else "frame-write"
-        if text.count(old) != 1:
-            print("NOT APPLIED:", name)
-            continue
-        open(path, "w", encoding="utf-8").write(text.replace(old, new))
-        build = ["timeout", "590", zig, "build", "-Droc=" + roc, "macos-linux-test", "-Dmacos-only=" + app]
-        r = subprocess.run(build, cwd=work, capture_output=True, text=True)
-        log = r.stdout + r.stderr
-        # A transcript diff; a build error has none.
-        failed = r.returncode != 0 and "+++ " in log and app + ".out" in log
-        killed += failed
-        print("killed  " if failed else "SURVIVED" if r.returncode == 0 else "BROKEN  ", name, flush=True)
-        if not failed and r.returncode != 0:
-            print(log[-2000:])
+    if not mine:
+        sys.exit(f"frame_write_mutants: no mutant in part {k}/{n}")
+    code = mutant.check("the frame writes", mine, test, start=lambda m: m[3] if len(m) > 3 else "frame-write")
     shutil.rmtree(work, ignore_errors=True)
-    print(f"frame write mutants: {killed} of {len(mine)} killed")
-    return 0 if mine and killed == len(mine) else 1
+    return code
 
 
 if __name__ == "__main__":

@@ -6,6 +6,7 @@
 # |---------------|---------------------------------------------------------------|
 # | quick         | PyYAML, the tree-sitter CLI                                    |
 # | phone         | NDK 27.2, SDK 36, JDK 21, swiftc                               |
+# | phone-apk     | the same; Gradle fetches the packages of the app               |
 # | macos-tools   | nothing (the macOS apps on the Linux test host)                |
 # | boink, -more  | the esbuild of site/ (js_package)                              |
 # | web, web-*    | the headless shell with its sandbox; web-more: the esbuild     |
@@ -44,6 +45,8 @@ jobs:
             steps: pins,fmt,boink-build,package-toml,glue,roc-repros,plugin-cross,test-roc,test-roc-host,test-native,hostlib-sqlite-test,test-node,core-marks,sound-pins-check,tailwind-check,e2e-native,macos-upstream,macos-artifacts,grammar,vscode
           - group: phone
             steps: mobile-check,anim-test,ios-core-test,ios-engine,ios-archive,ios-release-test,mobile-mutants,android-archive,android-engine-test,android-linux-test,android-gpu-test,dev-android,dev-ios,dev-android-assets,dev-ios-assets,android-runtime-test,mobile-parity,android-batch-replay,tutorial-phone
+          - group: phone-apk
+            steps: android-apk
           - group: macos-tools
             steps: boink-lsp-1,boink-lsp-2,boink-lsp-3,tutorial,tutorial-macos,macos-linux,macos-linux-spec,macos-gpu-test
           - group: boink
@@ -74,6 +77,7 @@ jobs:
       RELEASE_GATE: '1'
       ANDROID_RUNTIME_REQUIRED: '1'
       ANDROID_HOST_REQUIRED: '1'
+      ANDROID_APK_REQUIRED: '1'
       CI_MEM: 14G # The runner has 16 GB: the cap ends a job, not the runner.
     steps:
       - uses: actions/checkout@v7
@@ -122,7 +126,7 @@ jobs:
         run: cargo install tree-sitter-cli --version 0.27.2 --locked --root .tmp/tools
       # The versions of the Gradle files. The runner's own NDK is another one.
       - name: Android SDK, NDK and JDK 21
-        if: ${{ matrix.group == 'phone' }}
+        if: ${{ startsWith(matrix.group, 'phone') }}
         run: |
           swiftc --version
           ndk=$(sed -n 's/^ *ndkVersion = "\(.*\)"$/\1/p' platforms/android/host/app/build.gradle.kts)

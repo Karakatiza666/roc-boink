@@ -2,8 +2,12 @@
 # tests/boink/dev_start/run.sh fail on its time. Each builds boink from a copy of src/ (-Dsrc), so
 # boink-test does not run it. After `zig build host boink`:
 #   python3 -I tests/boink/dev_start_mutants.py tools/zig/zig tools/roc/roc
-# Exits 1 when a mutant survives, does not apply or does not build.
-import os, shutil, subprocess, sys
+# Exits 1 when the test fails with no mutant, or a mutant survives, does not apply or does not build.
+import os, shutil, sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import mutant
 
 URL = 'try say(io, "boink dev: http://127.0.0.1:{d}/ (watching {s})\\n", .{ server.?.port(), app_dir });'
 muts = [
@@ -16,31 +20,26 @@ def main():
     d = os.path.abspath(".tmp/mut/dev_start")  # run.sh wants a work dir three levels under the root
     with open("zig/boink/src/dev.zig", encoding="utf-8") as h:
         src = h.read()
-    killed = 0
-    for name, old, new in muts:
-        if src.count(old) != 1:
-            print("NOT APPLIED -", name)
-            continue
+
+    def test(m, _):
         shutil.rmtree(d, ignore_errors=True)
         shutil.copytree("zig/boink/src", os.path.join(d, "src"))
         with open(os.path.join(d, "src", "dev.zig"), "w", encoding="utf-8") as h:
-            h.write(src.replace(old, new))
-        b = subprocess.run([zig, "build", "--build-file", "zig/boink/build.zig", "-Dsrc=" + os.path.join(d, "src"), "--prefix", os.path.join(d, "out")], capture_output=True, text=True, timeout=500)
-        if b.returncode != 0:
-            print("NOT KILLED, did not build -", name, "|", b.stderr[-2000:])
-            continue
-        r = subprocess.run(["tests/boink/dev_start/run.sh", os.path.join(d, "out", "bin", "boink"), roc, d + "_w"], capture_output=True, text=True, timeout=500)
+            h.write(mutant.edited(src, m[1], m[2], "dev.zig") if m else src)
+        code, out = mutant.run([zig, "build", "--build-file", "zig/boink/build.zig", "-Dsrc=" + os.path.join(d, "src"), "--prefix", os.path.join(d, "out")], 500)
+        if code != 0:
+            return mutant.TIMEOUT if code is None else mutant.COMPILE, out
+        code, out = mutant.run(["tests/boink/dev_start/run.sh", os.path.join(d, "out", "bin", "boink"), roc, d + "_w"], 500)
+        if code is None:
+            return mutant.TIMEOUT, out
         # A kill is the time check, not a start that failed.
-        line = [l for l in r.stdout.splitlines() if l.startswith("FAIL dev_start: median")]
-        if r.returncode != 0 and line:
-            killed += 1
-            print("killed -", name, "|", line[0])
-        else:
-            print("SURVIVED -" if r.returncode == 0 else "NOT KILLED BY THE TIME -", name, "|", r.stdout[-2000:])
+        late = any(l.startswith("FAIL dev_start: median") for l in out.splitlines())
+        return mutant.PASSED if code == 0 else mutant.FAILED if late else mutant.NO_RESULT, out
+
+    code = mutant.check("the start of boink dev", muts, test)
     shutil.rmtree(d, ignore_errors=True)
     shutil.rmtree(d + "_w", ignore_errors=True)
-    print(f"dev_start_mutants: {killed} of {len(muts)} killed")
-    return 0 if killed == len(muts) else 1
+    return code
 
 
 if __name__ == "__main__":
