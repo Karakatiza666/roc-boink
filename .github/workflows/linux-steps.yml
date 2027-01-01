@@ -155,7 +155,7 @@ jobs:
             (cd platforms/blitz/host && cargo fetch)
             # The sandbox of the window steps has no network: the packages of the platform come now.
             # shellcheck disable=SC2086
-            tools/roc/roc check $ROC_LOWER examples/blitz/counter.roc || [ $? -eq 2 ] # 2: warnings only
+            tools/roc/roc check $ROC_LOWER examples/blitz/counter_l3/counter.roc || [ $? -eq 2 ] # 2: warnings only
             scripts/blitz.sh host-deps
             ;;
           esac
