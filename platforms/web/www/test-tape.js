@@ -20,7 +20,9 @@
 //   testTape.sizes(turn)  the bytes of the tape by source, from this turn on: { turns, net, calls }
 //
 // A replay keeps the order of the tape: a call of a task gets its answer, and a turn runs, only when
-// each record before it has happened.
+// each record before it has happened. Two checks are less strict here than in hostlib/tape: tasks can
+// change the order of calls of different kinds, and a task can make a call after the last one of its kind
+// on the tape. What such a fault changes in a turn still shows in the hash of that turn.
 (() => {
   const R = globalThis[Symbol.for('boink.tape')];
   const { TURN } = R;
