@@ -11,7 +11,6 @@ LONG = "takes over 5 minutes: runs on the machine of the developer before a rele
 MUTANTS = "mutants of a step that a workflow runs, over 5 minutes a part: runs before a release"
 # Steps of ci.sh that no workflow runs.
 LOCAL = {
-    "android-apk": LONG,
     "blitz-cross-windows": "blitz-targets.yml makes and runs the same host for a release",
     "blitz-cross-macos-arm64": "blitz-targets.yml makes and runs the same host for a release",
     "blitz-cross-macos-x64": "blitz-targets.yml makes and runs the same host for a release",
