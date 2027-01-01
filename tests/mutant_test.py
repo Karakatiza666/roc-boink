@@ -29,6 +29,8 @@ for what, code, out, want in [
     ("a test fails and quotes a report", 1, "\tfailed: 3 compiler errors, Compilation failed with 1 error\n" + ran(0, 1, 0), FAILED),
     ("a test uses code with an error", 1, ran(0, 0, 2, STOP), COMPILE),
     ("a test fails beside an error", 1, ran(0, 2, 0, STOP), COMPILE),
+    ("a constant crashes at compile time", 1, "── ✗ compile time crash ── M.roc:3:8\n" + ran(0, 2, 0, STOP), FAILED),
+    ("a constant crashes beside an error", 1, "── ✗ compile time crash ── M.roc:3:8\n" + ran(0, 2, 0, STOP.replace("1 error", "2 errors")), COMPILE),
     ("the tests pass beside an error", 1, ran(2, 0, 0, STOP), COMPILE),
     ("a parse error", 1, "Ran 0 tests in 4.5 ms:\n    0 passed\n    0 failed\n    0 compiler errors\nCompilation failed with 10 errors.\n", COMPILE),
     ("the compiler crashes", 139, "Segmentation fault (SIGSEGV) in the Roc compiler.\n", CRASH),
@@ -79,6 +81,11 @@ same("a mutant without an end, after a quick start", loop([(TIMEOUT, "a")], limi
 same("a mutant without an end, after a slow start", loop([(TIMEOUT, "a")], limit=0, endless=True)[0], 1)
 code, out = mutant.run(["sh", "-c", "sleep 60 & sleep 60"], 0.3)
 same("a run without an end", code, None)
+# A shell that starts programs all the time: one that stays holds the pipe for 9 s.
+began = time.monotonic()
+for _ in range(8):
+    mutant.run(["sh", "-c", "for i in $(seq 40); do sleep 9 & sleep 0.002; done; wait"], 0.05)
+same("no program stays after a run without an end", time.monotonic() - began < 8, True)
 # A program in a group of its own, as `timeout` makes it, that takes more and more memory (at most 600 MB, so that a
 # fault of the watch does no harm), and one that keeps 100 MB.
 mutant.MOST_MEMORY = 300 * 2**20
