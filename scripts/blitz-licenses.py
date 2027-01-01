@@ -96,7 +96,15 @@ def font_text(path):
 
 
 def graph():
-    return crate_licenses.graph(cargo, HOST, TARGETS, "blitz-licenses", FORBIDDEN, what="host's graph")
+    def of(offline):
+        return crate_licenses.graph(cargo, HOST, TARGETS, "blitz-licenses", FORBIDDEN, offline=offline, what="host's graph")
+
+    try:
+        return of(True)
+    except SystemExit:
+        # A fresh machine that built one host has not the sources of the other targets'
+        # crates: let cargo fetch them (the lock file pins them).
+        return of(False)
 
 
 args = sys.argv[1:]

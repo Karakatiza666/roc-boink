@@ -108,13 +108,18 @@ fi
 
 stage=$(mktemp -d "$root/.tmp/release/$version.XXXXXX")
 serve_pid=
-trap '[ -z "$serve_pid" ] || kill "$serve_pid" 2>/dev/null || true; rm -rf "$stage"' EXIT
+main_serve_pid=
+# release_spec has a local serve_pid, and an exit inside it runs this trap with that one in
+# scope: this script's server has its own name. A server that stays holds the pipe of the
+# caller, so a failed release would not end.
+trap 'for p in $main_serve_pid $serve_pid; do kill "$p" 2>/dev/null || true; done; rm -rf "$stage"' EXIT
 trap 'exit 143' TERM
 new="$stage/out"
 home="$stage/home"
 mkdir -p "$new"
 new_home "$home"
 serve_dir "$new" "$stage"
+main_serve_pid=$serve_pid
 
 # Layer 2: packages/core.
 mkdir "$stage/roc-boink-core"
