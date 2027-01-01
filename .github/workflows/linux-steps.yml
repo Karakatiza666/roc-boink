@@ -46,7 +46,7 @@ jobs:
           - group: macos-tools
             steps: boink-lsp-1,boink-lsp-2,boink-lsp-3,tutorial,tutorial-macos,macos-linux,macos-linux-spec,macos-gpu-test
           - group: boink
-            steps: boink-test-1,boink-test-2,boink-test-3
+            steps: boink-test-1,boink-test-2,boink-test-3,boink-test-4,boink-test-5,boink-test-6
           - group: web
             steps: apps-1,apps-2,apps-3,e2e-web-1,e2e-web-2,e2e-web-3,e2e-web-4,e2e-web-5,e2e-web-6,e2e-web-7,spec-web-build,spec-web,spec-web-apps,sizes
           - group: web-more
