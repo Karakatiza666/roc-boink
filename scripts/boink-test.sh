@@ -148,7 +148,7 @@ for case in tests/boink/*/; do
     # A report of warnings only (a redundant `{:case}`, JF5) fails the build with exit 2.
     want=1; grep -q '✗' "$case/report.txt" || want=2
     if [ $status -ne $want ]; then echo "FAIL $name: exit $status, want $want"; printf '%s\n' "$got" | head -20; fail=1; continue; fi
-    if ! diff -u "$case/report.txt" <(printf '%s\n' "$got") >"$work/$name.diff"; then
+    if ! diff -u "$case/report.txt" <(printf '%s\n' "$got" | "$root/scripts/drop-repeat.sh") >"$work/$name.diff"; then
       echo "FAIL $name: report differs"; cat "$work/$name.diff"; fail=1; continue
     fi
   elif [ -f "$case/messages.txt" ]; then

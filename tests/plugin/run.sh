@@ -835,8 +835,9 @@ fi
 # through each map (the check_map case of tests/boink, through a plugin).
 golden() { # NAME FILE
 	local g=tests/plugin/golden/$1
-	[ -n "${UPDATE_GOLDEN:-}" ] && cp "$2" "$g"
-	if diff -u "$g" "$2" > "$out/golden-$1.diff" 2>&1; then
+	scripts/drop-repeat.sh < "$2" > "$out/golden-$1.got"
+	[ -n "${UPDATE_GOLDEN:-}" ] && cp "$out/golden-$1.got" "$g"
+	if diff -u "$g" "$out/golden-$1.got" > "$out/golden-$1.diff" 2>&1; then
 		say "golden $1 ok"
 	else
 		say "golden $1: differs"

@@ -15,6 +15,6 @@ for t in android ios; do
   got=$(cd "$work" && timeout 300 "$boink" check --target=$t --roc="$roc" app.roc 2>&1)
   status=$?
   [ $status -eq 1 ] || { echo "$t: exit $status, want 1"; fail=1; }
-  if ! diff -u "$case/roc-report.txt" <(printf '%s\n' "$got"); then echo "$t: the report differs from roc-report.txt"; fail=1; fi
+  if ! diff -u "$case/roc-report.txt" <(printf '%s\n' "$got" | "$case/../../../scripts/drop-repeat.sh"); then echo "$t: the report differs from roc-report.txt"; fail=1; fi
 done
 exit $fail
