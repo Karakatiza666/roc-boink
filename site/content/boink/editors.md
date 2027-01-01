@@ -19,10 +19,10 @@ Errors that only the Roc compiler finds, such as a type mismatch in `{...}`, app
 
 ## VS Code
 
-Download `boink-vscode-0.0.9.vsix` from the [releases](https://github.com/Karakatiza666/roc-boink/releases), then install it:
+Download `boink-vscode-0.0.10.vsix` from the [releases](https://github.com/Karakatiza666/roc-boink/releases), then install it:
 
 ```sh
-code --install-extension boink-vscode-0.0.9.vsix
+code --install-extension boink-vscode-0.0.10.vsix
 ```
 
 The extension adds syntax highlighting, folding and an outline, and starts the server. It looks for `boink` in this order:

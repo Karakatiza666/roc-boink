@@ -2,6 +2,10 @@
 
 The extension has the version of the Boink release it ships with; the repository's CHANGELOG.md has the changes of each release.
 
+## 0.0.10
+
+- Part of Boink 0.0.10 (`boink-vscode-0.0.10.vsix`). The grammars take a `class:` name with `:` and `/` and highlight the path of an import, and the outline and type names work in an indented script.
+
 ## 0.0.9
 
 - Part of Boink 0.0.9 (`boink-vscode-0.0.9.vsix`); no changes to the extension since 0.0.8.

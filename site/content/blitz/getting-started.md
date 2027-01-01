@@ -9,7 +9,7 @@ On Blitz your app is a native program with its own window. You write the same `.
 You need two programs: `boink`, which compiles templates and runs the development tools, and `roc`, the Roc compiler. On Linux (x64 and arm64) and Windows (x64), install `boink` with Talon 0.0.5 or later:
 
 ```sh
-tln tool install Karakatiza666/roc-boink/boink@0.0.9 --roc pinned
+tln tool install Karakatiza666/roc-boink/boink@0.0.10 --roc pinned
 ```
 
 Write `/boink` after the repository name, otherwise the tool is installed as `roc-boink`. The `--roc pinned` flag builds boink with the Roc version that the release was tested with.

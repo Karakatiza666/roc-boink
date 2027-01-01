@@ -9,7 +9,7 @@ A Boink phone app renders the native controls of the phone: Jetpack Compose on A
 You need two programs: `boink`, which compiles templates and runs the development tools, and `roc`, the Roc compiler. On your Linux computer or your Mac, install `boink` with Talon 0.0.5 or later:
 
 ```sh
-tln tool install Karakatiza666/roc-boink/boink@0.0.9 --roc pinned
+tln tool install Karakatiza666/roc-boink/boink@0.0.10 --roc pinned
 ```
 
 Write `/boink` after the repository name, otherwise the tool is installed as `roc-boink`. The `--roc pinned` flag builds boink with the Roc version that the release was tested with.

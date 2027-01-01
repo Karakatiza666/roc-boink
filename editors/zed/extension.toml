@@ -1,6 +1,6 @@
 id = "boink"
 name = "Boink templates (.boink)"
-version = "0.0.9"
+version = "0.0.10"
 schema_version = 1
 description = "boink .boink templates: HTML with Roc holes, blocks and directives; highlighting with Roc injected, and `boink lsp`"
 repository = "https://github.com/Karakatiza666/roc-boink"
@@ -13,7 +13,7 @@ authors = ["roc-boink"]
 # is not pushed, set `repository` to a `file://` URL of this checkout.
 repository = "https://github.com/Karakatiza666/roc-boink"
 path = "editors/tree-sitter-boink"
-rev = "68634c94343800e50f74d9f25436524b99b344ca"
+rev = "630230001f51b44b729f196b51092bf16f0f43fd"
 
 # Diagnostics as you type, the save check (roc, mapped to the .boink lines), completion
 # and go to definition: `boink lsp`.
