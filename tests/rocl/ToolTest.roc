@@ -6,7 +6,7 @@ import rocl.Lower
 import rocl.Report
 import rocl.Tree
 
-## `Diff`, `Fmt`, `Tree` and `Report` on the arena of prophunt3d, as a person or a model edits it.
+## `Diff`, `Fmt`, `Tree` and `Report` on a whole level (arena/Arena.rocl), as a person or a model edits it.
 ToolTest :: [].{
 
 	## The edits that give an item another owner, by the texts that they replace. The result of `diff`

@@ -1,0 +1,50 @@
+import phys.Phys
+import scene.Level
+import scene.Thing
+
+# A room with walls, pillars, a hider and a hunter.
+fixed : F32, F32, F32 -> Thing({})
+fixed = |hx, hy, hz| Thing.wall(hx, hy, hz).tune(|s| { ..s, layer: 4, mask: 7 })
+
+prop : Phys.Shape -> Thing({})
+prop = |shape| Thing.prop(shape).tune(|s| { ..s, layer: 1, mask: 7, report: True })
+
+arena : Level({})
+arena = Level.new({})
+	fixed(12, 0.5, 12).at(0, -0.5, 0)
+	for (x, z, hx, hz) in [(0, 12.25, 12.5, 0.25), (0, -12.25, 12.5, 0.25), (12.25, 0, 0.25, 12), (-12.25, 0, 0.25, 12)]
+		fixed(hx, 1.5, hz).at(x, 1.5, z)
+	lamp = fixed(0.25, 0.25, 0.25).at(0, 1.45, -4.5)
+	divider = fixed(1.5, 1.45, 0.2).at(0, 1.45, 0)
+	fixed(1.2, 0.5, 0.9).at(-6, 0.5, 6)
+	fixed(1.2, 0.5, 0.9).at(6, 0.5, -6)
+	for side in [-4, 4]
+		pillar = fixed(0.4, 1.5, 0.4).at(side, 1.5, side)
+	hider = prop(Box({ hx: 0.55, hy: 0.55, hz: 0.55 })).at(8, 0.55, 8)
+	hunter = Thing.prop(Capsule({ r: 0.35, half: 0.5 }))
+			.tune(|s| { ..s, kind: Character, layer: 2, mask: 7, report: True })
+			.at(0, 0.9, -8)
+	for i in 0.U64..<36
+		let (column, row) = (i % 6, i // 6)
+		let x = -10 + 4 * column.to_f32() + noise(i + 100) * 0.5 - 0.25
+		let z = -10 + 4 * row.to_f32() + noise(i + 200) * 0.5 - 0.25
+		let floor = if ((column == 1 and row == 4) or (column == 4 and row == 1)) 1 else 0
+		let s = 0.25 + 0.15 * ((i // 3) % 3).to_f32()
+		if i % 3 == 0
+			prop(Box({ hx: s, hy: s, hz: s })).at(x, floor + s, z)
+		else if i % 3 == 1
+			prop(Sphere({ r: s })).at(x, floor + s, z)
+		else
+			prop(Capsule({ r: 0.6 * s, half: 0.8 * s })).at(x, floor + 1.4 * s, z)
+
+built : Level.Built({})
+built = arena.build()
+
+# A number from 0 to 1 for `n`.
+noise : U64 -> F32
+noise = |n| {
+	a = n.to_u32_wrap().times_wrap(2654435761).bitwise_xor(0x9E3779B9)
+	b = a.bitwise_xor(a.shr_zf_wrap(15)).times_wrap(2246822519)
+	c = b.bitwise_xor(b.shr_zf_wrap(13)).times_wrap(3266489917)
+	c.bitwise_xor(c.shr_zf_wrap(16)).shr_zf_wrap(8).to_f32() / 16777216
+}
