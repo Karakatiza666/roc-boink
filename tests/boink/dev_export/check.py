@@ -56,7 +56,7 @@ def built():
 
 wrapper = os.path.join(work, "roc")
 with open(wrapper, "w") as h:
-    h.write('#!/bin/sh\nif [ "$1" = build ]; then for x; do case $x in --output=*/runner*) ;; --output=*) echo "${x##*/}" >> "%s" ;; esac; done; fi\nexec "%s" "$@"\n' % (calls, roc))
+    h.write('#!/bin/sh\nif [ "$1" = build ]; then for x; do case $x in --output=*) n=${x##*/}; case $n in runner*) ;; *) echo "$n" >> "%s" ;; esac ;; esac; done; fi\nexec "%s" "$@"\n' % (calls, roc))
 os.chmod(wrapper, 0o755)
 open(calls, "w").close()
 
