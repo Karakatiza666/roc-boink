@@ -17,6 +17,8 @@
 # |      | `App.{ ... }` literal                |                                                 |
 # | 7    | routed/ (each form of route) with a  | `off`, the reason; then, with the codec in the  |
 # |      | `Theme` of a package in the model    | package, `on main`; `load` keeps the address    |
+# | 8    | routed/, where `Theme` has a record of a | `off`, one line that names roc-lang/roc#14511,   |
+# |      | page (roc crashes on the codec)      | and roc is not tried again for the same types   |
 # Both platforms take `main : App(Model)` (FL1): there is no keep flavor; the web check
 # platform reads `main.?keep`.
 # Cases 1 and 2 also read the `reload` message (dev_sse.py logs it): `nokeep` is "" for
@@ -119,4 +121,12 @@ sed -i 's/^\tis_eq : _$/&\n\tencoder_for : _\n\tparser_for : _/' "$theme"
 check "$work/routed/app.roc" "$work/routed.log"
 grep -qx "on main" "$work/routed/.boink/app.keep" && ok "7 routed: kept with the codec in the package" || { bad "7 routed: keep state $(cat "$work/routed/.boink/app.keep" 2>&1)"; tail -20 "$work/routed.log"; }
 grep -q '^boink_at = |m, fresh|' "$work/routed/.boink/app/app.roc" && ok "7 routed: load keeps the address" || bad "7 routed: no boink_at"
+# 8. A type of the app with a record that the page has too: roc crashes on the codec, and boink tells that once.
+# When roc keeps this model, roc-lang/roc#14511 is repaired: remove the case, and `BoinkKept` in zig/boink/src/routes.zig.
+sed -i 's/System/System({ id : U64 })/' "$theme"
+check "$work/routed/app.roc" "$work/crash.log"
+grep -q '^boink dev: the model is not kept over a build: roc crashes on the JSON codec of the model (roc-lang/roc#14511)\.' "$work/crash.log" && ok "8 crash: one line names the issue" || { bad "8 crash: no line"; tail -20 "$work/crash.log"; }
+grep -q '^off [0-9a-f]* roc crashes on the JSON codec' "$work/routed/.boink/app.keep" && ok "8 crash: keep state off, with the reason" || bad "8 crash: keep state $(cat "$work/routed/.boink/app.keep" 2>&1)"
+check "$work/routed/app.roc" "$work/crash2.log"
+grep -q 'crash' "$work/crash2.log" && { bad "8 crash: roc runs on the codec again"; tail -20 "$work/crash2.log"; } || ok "8 crash: not tried again for the same types"
 exit $fail

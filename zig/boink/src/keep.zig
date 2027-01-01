@@ -260,6 +260,10 @@ pub fn verdict(a: std.mem.Allocator, report: []const u8, cwd: []const u8, app_ab
     return .{ .only = try std.mem.concat(a, u8, &.{ "no JSON codec for `", why, tail }) };
 }
 
+/// roc crashes only with the generated `keep`.
+pub const codec_crash = "roc crashes on the JSON codec of the model (roc-lang/roc#14511)";
+pub const codec_crash_line = "boink dev: the model is not kept over a build: " ++ codec_crash ++ ". It happens when a type with `encoder_for : _` and another place of the model have the same record. Fix: another record in one of them, or a `keep` of the app\n";
+
 /// The one terminal line for a model with no codec (printed once per type text).
 pub fn noCodecLine(a: std.mem.Allocator, reason: []const u8) ![]u8 {
     return std.mem.concat(a, u8, &.{ "boink dev: the model is not kept over a build: ", reason, ". Fix: `encoder_for : _` and `parser_for : _` in the type, or a `keep` of the app\n" });

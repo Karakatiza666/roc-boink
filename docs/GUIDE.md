@@ -3366,7 +3366,7 @@ Theme := [Light, System, Dark].{
 }
 ```
 
-With a type that has none, the app starts fresh after each build. boink names the type once, in the terminal and on the page. In a routed app, the page is the one of the browser's address, also when the kept model was on another page.
+With a type that has none, the app starts fresh after each build. boink names the type once, in the terminal and on the page. Roc can also crash on the model: when a type with `encoder_for : _` and another place of the model have the same record, such as `{ id : U64 }` ([roc#14511](https://github.com/roc-lang/roc/issues/14511)). Then the app starts fresh too, and the line names that issue. In a routed app, the page is the one of the browser's address, also when the kept model was on another page.
 
 An app with `.export` in `Build.roc` differs: [Static export](#boink-dev).
 

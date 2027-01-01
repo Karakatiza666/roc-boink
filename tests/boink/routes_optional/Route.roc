@@ -5,8 +5,22 @@ import core.Router
 ## Where the app is: one tag per page, its parameters as a record.
 Route := [Index, NItems({ n : Try(U64, [Missing]) }), New, Lang({ lang : Str }), LangAbout({ lang : Str }), NotFound(Str)].{
 	is_eq : _
-	encoder_for : _
-	parser_for : _
+
+	encoder_for = |format| {
+		Shape : BoinkKept
+		encode = Shape.encoder_for(format)
+		|r, state| encode(boink_plain(r), state)
+	}
+
+	parser_for = |format| {
+		Shape : BoinkKept
+		parse_kept = Shape.parser_for(format)
+		|state|
+			match parse_kept(state) {
+				Ok({ value, rest }) => Ok({ value: boink_routed(value), rest })
+				Err(e) => Err(e)
+			}
+	}
 
 	## The URL of a route: its segments, each percent-encoded, with no trailing `/`.
 	href : Route -> Str
@@ -29,6 +43,34 @@ Route := [Index, NItems({ n : Try(U64, [Missing]) }), New, Lang({ lang : Str }),
 		parse_0(Router.segments(path), path)
 	}
 }
+
+# The tags of `Route` for its codec (roc-lang/roc#14511).
+BoinkKept := [Index, NItems({ n : Try(U64, [Missing]) }), New, Lang({ lang : Str }), LangAbout({ lang : Str }), NotFound(Str)].{
+	encoder_for : _
+	parser_for : _
+}
+
+boink_plain : Route -> BoinkKept
+boink_plain = |r|
+	match r {
+		Index => Index
+		NItems(q) => NItems(q)
+		New => New
+		Lang(q) => Lang(q)
+		LangAbout(q) => LangAbout(q)
+		NotFound(path) => NotFound(path)
+	}
+
+boink_routed : BoinkKept -> Route
+boink_routed = |r|
+	match r {
+		Index => Index
+		NItems(q) => NItems(q)
+		New => New
+		Lang(q) => Lang(q)
+		LangAbout(q) => LangAbout(q)
+		NotFound(path) => NotFound(path)
+	}
 
 # The URL of the segments.
 at : List(Str) -> Str

@@ -2910,11 +2910,13 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
         // `{todo.title + 1}`; the retry stays for a crash.)
         const report = try std.mem.concat(ctx.a, u8, &.{ res.stdout, res.stderr });
         var v = try keepm.verdict(ctx.a, report, st.cwd, p.app_abs, p.first);
-        if (v == .none and rocCrashed(res)) v = .mixed;
+        const has_crashed = v == .none and rocCrashed(res);
+        if (has_crashed) v = .mixed;
         if (v != .none) {
             try writeIfChanged(ctx, p.app_abs, p.plain);
             p.on = false;
             p.off = "the build has errors";
+            const types = p.hash;
             if (v == .only) {
                 p.off = v.only;
                 keep_line = try keepm.noCodecLine(ctx.a, p.off);
@@ -2922,6 +2924,12 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
             // The copy has lost its `keep`.
             if (keyed) key = try rebuild.key(ctx.a, ctx.io, path_env, roc, pass.items, st.dir, std.fs.path.basename(app), .build);
             res = try runRoc(ctx, roc, first, sub, pass.items) orelse return 2;
+            // The app is right, so roc crashes on the codec. Not tried again until a type changes.
+            if (has_crashed and res.term == .exited and (res.term.exited == 0 or res.term.exited == 2)) {
+                p.hash = types;
+                p.off = keepm.codec_crash;
+                keep_line = keepm.codec_crash_line;
+            }
         }
     };
     if (kp) |*p| try writeKeepStatus(ctx, p);
