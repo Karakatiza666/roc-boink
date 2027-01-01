@@ -1,5 +1,5 @@
 // The lines of a turn of game_lines_app.roc that changes nothing on the page reach the console in
-// that turn, not at the next change of the page. Run by game_run.sh:
+// that turn, not at the next change of the page. Run by lines_run.sh:
 //   node game_lines_web.mjs <www dir> <app.wasm>
 import path from 'node:path';
 import { check, clock, done, open, until } from './game_page.mjs';

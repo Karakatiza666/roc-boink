@@ -39,7 +39,7 @@ const INFLATE_BYTES = 1 << 13;
 const READ_BYTES = 1 << 18;
 // The most bytes of one write.
 const PART_BYTES = 1 << 20;
-// The index of the asset packs of a game (packages/rocco/Kit.roc).
+// The index of the asset packs of a game (`packs.index`).
 const PACK_INDEX = 'packs.index';
 
 export function assets(files, prefix, root, module, signal, addon, streams) {

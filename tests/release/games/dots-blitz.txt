@@ -1,9 +1,0 @@
-size 640 480
-until 60000 expect count "#play" 1
-click #play
-advance 100
-advance 100
-advance 100
-advance 100
-advance 100
-until 20000 expect count "#play" 0

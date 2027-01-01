@@ -21,8 +21,6 @@ LOCAL = {
     "dvui-test-walk": LONG,
     "dvui-test-window": "opens a window on a real display",
     "dvui-tpl": LONG,
-    "game-tapes": LONG,
-    "games-release": LONG,
     "gpu-packages-test": LONG,
     "gpu-zig-test": LONG,
     "js-component": LONG,
@@ -33,7 +31,6 @@ LOCAL = {
     "release-boink-tool": "boink-tool-targets.yml makes it and runs it on each system",
     "release-dvui": "dvui-targets.yml makes it and runs it on each system",
     "release-tools": LONG,
-    "rocco": LONG,
     "spec-dvui-1": LONG,
     **{f"spec-dvui-walk-{p}": LONG for p in ("1", "2", "3", "mutants")},
     **{f"spec-web-mutants-{i}": MUTANTS for i in range(1, 8)},
@@ -154,7 +151,7 @@ def self_test(good):
         ("a workflow that lost a step", (steps, builds, ci, yml.replace("android-engine-test,", "")), "step android-engine-test"),
         ("a workflow with a wrong name", (steps, builds, ci, yml + "\n steps: no-such-step\n"), "names no-such-step"),
         ("an exception that a workflow runs", (steps, builds, ci, yml + "\n steps: plugin-e2e\n"), "LOCAL has plugin-e2e, but"),
-        ("an exception for no step", ([s for s in steps if s != "rocco"], builds, ci, yml), "LOCAL has rocco, which"),
+        ("an exception for no step", ([s for s in steps if s != "release-tools"], builds, ci, yml), "LOCAL has release-tools, which"),
         ("a part of a step that nothing runs", ([s for s in steps if s != "test-node"], builds, re.sub(r"\btest-node\b", "x", ci), yml.replace("test-node,", "")), "is a part of test-node"),
     ]
     bad = 0

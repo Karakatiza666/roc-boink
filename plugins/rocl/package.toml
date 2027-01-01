@@ -1,5 +1,5 @@
 description = "Boink plugin for .rocl files: levels, scripts and other trees by indentation"
-tags = ["boink", "plugin", "game", "level", "rocconstein"]
+tags = ["boink", "plugin", "game", "level"]
 license = "UPL-1.0"
 docs = "https://github.com/Karakatiza666/roc-boink/tree/master/plugins/rocl"
 examples = '''

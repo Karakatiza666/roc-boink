@@ -63,7 +63,8 @@
 #       (new_check: the release's boink makes a web, blitz and dvui app from urls.txt on a local
 #       server, and builds each). Then boink dev (tests/release/blitz_dev_url_test.sh: the
 #       release's boink runs `boink dev` on a new Blitz app headless, and
-#       tests/release/dvui_dev_url_test.sh on a new DVUI app). Then DVUI (dvui_check,
+#       tests/release/dvui_dev_url_test.sh on a new DVUI app). Then a GPU app on both hosts
+#       (tests/release/gpu_url_test.sh). Then DVUI (dvui_check,
 #       scripts/release-dvui.sh: window and headless builds on the URL, run headless; the
 #       .boink app with the boink of `build`). Prints the sizes.
 #   scripts/release-platforms.sh blitz-dev RELEASE_DIR
@@ -79,13 +80,10 @@
 #       tests/release/dvui_dev_url_test.sh on it (boink new, then boink dev on a script: build 1,
 #       a markup swap with no build, a build that keeps the model). After `scripts/release-dvui.sh
 #       build` and `scripts/release-tools.sh build-one x86_64-linux`.
-#   ROCCONSTEIN_URLS=FILE scripts/release-platforms.sh games RELEASE_DIR [PART...]
-#       X4: a user who has no checkout makes a game. A copy of RELEASE_DIR gets roc-boink-blitz
-#       and the DVUI bundles (x64glibc only), the plugin bundles, the headers of a game, the
-#       x86_64-linux boink archive and boink-sound; then tests/release/games/run.sh on it. After
-#       the builds of blitz-dev and dvui-dev, `zig build media-libs` and `zig build sound-tools`.
-#   ROCCONSTEIN_URLS=FILE scripts/release-platforms.sh games-bundles RELEASE_DIR
-#       only that copy, in .tmp/release-platforms/games/rel: run.sh can then run its parts one by one.
+#   scripts/release-platforms.sh gpu RELEASE_DIR
+#       a GPU app that uses only the release, on DVUI and on Blitz. A copy of RELEASE_DIR gets the two
+#       platforms (x64glibc only) and the x86_64-linux boink archive; then tests/release/gpu_url_test.sh
+#       on it. After the builds of blitz-dev and dvui-dev.
 #   scripts/release-platforms.sh fetch RELEASE_DIR
 #       into the Roc cache of the caller's HOME (XDG_CACHE_HOME): every bundle of RELEASE_DIR,
 #       from a local server, by its kind. Then an app that names the release URLs builds with
@@ -127,8 +125,6 @@ case $roc in /*) ;; *) roc=$ROOT/$roc ;; esac
 . scripts/release-boink-tool.sh
 # shellcheck source=scripts/release-android.sh
 . scripts/release-android.sh
-# shellcheck source=scripts/release-game.sh
-. scripts/release-game.sh
 WORK=$ROOT/.tmp/release-platforms
 PLATFORMS="blitz"
 # The parts with build steps but no platform function set: the plugin host, boink and the
@@ -375,14 +371,6 @@ open(os.path.join(rel, "urls.txt"), "w").write("\n".join(urls) + "\n")
 PY
 }
 
-# engine_urls RELEASE_DIR: the urls.txt of the rocconstein release that the bundle rocco of
-# RELEASE_DIR names, from ROCCONSTEIN_URLS as for scripts/release.sh. Empty when it has no rocco.
-engine_urls() {
-	grep -q '^rocco ' "$1/urls.txt" || return 0
-	[ -f "${ROCCONSTEIN_URLS:-}" ] || die "ROCCONSTEIN_URLS is not set to a file: $1 has the bundle rocco, so give the urls.txt that scripts/release.sh got, with its manifest.json beside it"
-	echo "$ROCCONSTEIN_URLS"
-}
-
 sums() { (cd "$1" && find . -type f ! -name SHA256SUMS -printf '%P\n' | LC_ALL=C sort | xargs -d '\n' sha256sum > SHA256SUMS); }
 
 release() { # VERSION [RELEASE_DIR]
@@ -435,9 +423,7 @@ release() { # VERSION [RELEASE_DIR]
 	# The plugin platform and its API package (release-plugin.sh), then the boink archives
 	# (release-tools.sh: manifest.json rows only).
 	release_plugin "$version" "$base"
-	local engine
-	engine=$(engine_urls "$rel")
-	release_plugins "$version" "$base" "$engine"
+	release_plugins "$version" "$base"
 	release_tools "$version" "$rel" "$base"
 	release_vscode "$version" "$rel" "$base"
 	# The boink tool platform and the app that Talon builds (release-boink-tool.sh).
@@ -446,9 +432,8 @@ release() { # VERSION [RELEASE_DIR]
 	release_dvui "$version" "$rel"
 	# The Android platform and its package (release-android.sh, PLAN.md A8).
 	release_android "$version" "$rel"
-	[ -z "$engine" ] || game_headers "$rel" "$engine"
 	sums "$rel"
-	echo "[release-platforms] $rel: $(echo $PLATFORMS | sed 's/[^ ]*/roc-boink-&/g') roc-boink-plugin roc-boink-plugin-api plugin-markdown plugin-rocl ${engine:+plugin-assets plugin-lint plugin-scenery }roc-boink-dvui-platform roc-boink-dvui roc-boink-tool roc-boink-android roc-boink-mobile in manifest.json, urls.txt and SHA256SUMS; the boink archives and the boink app bundle in manifest.json and SHA256SUMS" >&2
+	echo "[release-platforms] $rel: $(echo $PLATFORMS | sed 's/[^ ]*/roc-boink-&/g') roc-boink-plugin roc-boink-plugin-api plugin-markdown plugin-rocl roc-boink-dvui-platform roc-boink-dvui roc-boink-tool roc-boink-android roc-boink-mobile in manifest.json, urls.txt and SHA256SUMS; the boink archives and the boink app bundle in manifest.json and SHA256SUMS" >&2
 }
 TAB=$'\t'
 one_core_header() { # HEADER CORE_URL
@@ -545,6 +530,13 @@ check() { # [RELEASE_DIR]
 		echo "[release-platforms] dvui-dev: boink dev on a new DVUI app from the release (build, markup swap, build with the model kept)"
 	else
 		echo "[release-platforms] FAIL: dvui-dev: tests/release/dvui_dev_url_test.sh"
+		fails=$((fails + 1))
+	fi
+	# A GPU app from the URLs of the release, with the release's boink.
+	if bash tests/release/gpu_url_test.sh "$rel" "$w/gpu"; then
+		echo "[release-platforms] gpu: an app that names only release URLs draws with the GPU on DVUI and Blitz"
+	else
+		echo "[release-platforms] FAIL: gpu: tests/release/gpu_url_test.sh"
 		fails=$((fails + 1))
 	fi
 	# DVUI: its .boink app is built with the boink of `build` (unless BOINK names another).
@@ -694,29 +686,14 @@ dvui_dev() {
 	bash tests/release/dvui_dev_url_test.sh "$rel" "$w/test"
 }
 
-# games RELEASE_DIR [GAME...]: what a user does who has no checkout, for games, on the web, Blitz and
-# DVUI (tests/release/games/run.sh).
-games() {
-	local w rel version base engine
-	games_bundles "$1"
-	shift
-	bash tests/release/games/run.sh "$rel" "$(dirname "$engine")" "$w/test" "$@"
-}
-
-# games_bundles RELEASE_DIR: the release that `games` plays. Sets w, rel and engine.
-games_bundles() {
-	engine=$(engine_urls "$1")
-	[ -n "$engine" ] || die "games: $1 has no rocco (ROCCONSTEIN_URLS=none)"
-	test_release games "$1"
+# gpu RELEASE_DIR: a GPU app that uses only the release, on DVUI and on Blitz.
+gpu() {
+	local w rel version base
+	test_release gpu "$1"
 	add_test_blitz
 	dvui_test_targets=x64glibc add_test_dvui
-	release_plugin "$version" "$base"
-	release_plugins "$version" "$base" "$engine"
-	game_headers "$rel" "$engine"
-	sound_pinned zig-out/sound/x86_64-linux/boink-sound x86_64-linux || die "no boink-sound of the pins (tools/zig/zig build sound-tools)"
-	install -m 0755 zig-out/sound/x86_64-linux/boink-sound "$rel/boink-sound-$version-x86_64-linux"
 	test_release_ready
-	sums "$rel"
+	bash tests/release/gpu_url_test.sh "$rel" "$w/test"
 }
 
 cmd=${1:-}
@@ -738,8 +715,7 @@ build)
 check) shift; check "$@" ;;
 blitz-dev) [ $# -eq 2 ] && [ -f "$2/manifest.json" ] || die "blitz-dev RELEASE_DIR (a release of scripts/release.sh)"; blitz_dev "$2" ;;
 dvui-dev) [ $# -eq 2 ] && [ -f "$2/manifest.json" ] || die "dvui-dev RELEASE_DIR (a release of scripts/release.sh)"; dvui_dev "$2" ;;
-games-bundles) [ $# -eq 2 ] && [ -f "$2/manifest.json" ] || die "games-bundles RELEASE_DIR (a release of scripts/release.sh)"; games_bundles "$2" ;;
-games) [ $# -ge 2 ] && [ -f "$2/manifest.json" ] || die "games RELEASE_DIR [PART...] (a release of scripts/release.sh)"; shift; games "$@" ;;
+gpu) [ $# -eq 2 ] && [ -f "$2/manifest.json" ] || die "gpu RELEASE_DIR (a release of scripts/release.sh)"; gpu "$2" ;;
 fetch)
 	[ $# -eq 2 ] && [ -f "$2/urls.txt" ] || die "fetch RELEASE_DIR (a directory with urls.txt)"
 	rel=$(cd "$2" && pwd)

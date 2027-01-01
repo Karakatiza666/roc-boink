@@ -1,5 +1,0 @@
-until 60000 expect count #play 1
-click #play
-until 20000 expect count #play 0
-wait 1000
-screenshot "@OUT@/dots-dvui.png"

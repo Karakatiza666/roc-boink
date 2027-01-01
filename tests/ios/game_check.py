@@ -4,7 +4,7 @@
     python3 -I tests/ios/game_check.py APP OUT_DIR [FINGERS]
 
 APP is `game` (tests/ios/game_tpl), `devices` (tests/macos/devices as an iOS app), `gpu` (tests/android/gpu_tpl) or `kill` (the game
-again: the system ends the process while it writes a save), `tone` (the sound of the game), and `dots` or `cove`: a game of rocconstein (tests/ios/games.sh). The app dev.boink.APP is installed. FINGERS: the library of
+again: the system ends the process while it writes a save) and `tone` (the sound of the game). The app dev.boink.APP is installed. FINGERS: the library of
 tests/ios/fingers.m. The probe of Live/Probe.swift runs the steps; the lines of its log and the screenshots are checked."""
 import os
 import random
@@ -423,60 +423,8 @@ def tone(out, fingers):
     finish(app, steps)
 
 
-def dots(out, fingers):
-    # The first finger is the stick, the second one shoots, the third one is on the pause sign.
-    steps = ["gone …", "until Play", "gate title", "press Play", "gone Play", "finger 1 down dots 20% 60%", "finger 1 move dots 32% 60%", "finger 2 down dots 80% 60%",
-             "gate play", "sound", "finger 2 up dots 80% 60%", "finger 1 up dots 32% 60%", "finger 3 down dots 94% 8%", "finger 3 up dots 94% 8%", "until Resume", "gate paused",
-             "press Resume", "gone Resume", "hide", "gate back", "sound", "mark end"]
-    app = App("dots", steps, out, fingers)
-    title, = held(app, "title", "title-start")
-    check(title.colours() > 8, f"the title is drawn: {title.colours()} colours")
-    leave(app, "title")
-    play, = held(app, "play", "play-start")
-    check(play.colours() > 12, f"the game is drawn: {play.colours()} colours, {play.unlike(title):.1%} other than the title")
-    moving(app, "play", play)
-    leave(app, "play")
-    held(app, "paused", "paused")
-    check("Resume" in app.step(15), "a finger on the pause sign stops the game: the page has Resume")
-    leave(app, "paused")
-    hide(app)
-    back, = held(app, "back", "back-start")
-    check(back.colours() > 12, f"the game is drawn after the return: {back.colours()} colours")
-    moving(app, "back", back)
-    leave(app, "back")
-    sounds(app, steps)
-    finish(app, steps)
-
-
-def cove(out, fingers):
-    # The first finger is the stick (the knight walks away from the camera), the second one turns the camera.
-    steps = ["gone loading", "gate start", "sound", "finger 1 down cove 20% 60%", "finger 1 move cove 20% 35%", "gate walked", "finger 1 up cove 20% 35%",
-             "finger 2 down cove 60% 30%", "finger 2 move cove 70% 30%", "finger 2 move cove 80% 30%", "gate looked", "finger 2 up cove 80% 30%",
-             "press Save", "until bytes", "press Load", "until loaded", "hide", "gate back", "sound", "mark end"]
-    app = App("cove", steps, out, fingers)
-    start, = held(app, "start", "start-start")
-    check(start.colours() > 50, f"the world is drawn: {start.colours()} colours")
-    idle = moving(app, "start", start)
-    leave(app, "start")
-    walked, = held(app, "walked", "walked")
-    leave(app, "walked")
-    looked, = held(app, "looked", "looked")
-    leave(app, "looked")
-    for what, a, b in (("the stick moves the knight", start, walked), ("a drag turns the camera", walked, looked)):
-        check(b.unlike(a) > max(0.1, 2 * idle), f"{what}: {b.unlike(a):.1%} of the picture is another, {idle:.1%} with no finger")
-    hide(app)
-    back, = held(app, "back", "back-start")
-    check(back.colours() > 50, f"the world is drawn after the return: {back.colours()} colours")
-    moving(app, "back", back)
-    leave(app, "back")
-    check(re.search(r"saved \d+ bytes", app.step(14)) is not None, f"the game is saved: {app.step(14)[-60:]}")
-    check("loaded" in app.step(16), "the save is loaded")
-    sounds(app, steps)
-    finish(app, steps)
-
-
 name, out = sys.argv[1], sys.argv[2]
 os.makedirs(out, exist_ok=True)
-{"game": game, "devices": devices, "gpu": gpu, "kill": kill, "tone": tone, "dots": dots, "cove": cove}[name](out, sys.argv[3] if len(sys.argv) > 3 else None)
+{"game": game, "devices": devices, "gpu": gpu, "kill": kill, "tone": tone}[name](out, sys.argv[3] if len(sys.argv) > 3 else None)
 print(f"game_check: {name}: " + (f"{len(failures)} failures" if failures else "pass"))
 sys.exit(1 if failures else 0)

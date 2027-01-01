@@ -1,4 +1,0 @@
-until 60000 expect text #status "ready"
-wait 1000
-expect text #status "ready"
-screenshot "@OUT@/cove-dvui.png"

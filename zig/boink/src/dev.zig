@@ -50,7 +50,7 @@
 //! build (web), or the app starts again (desktop, device).
 //! `devmode`: a dependency `.../devmode/main.roc` with an `on/main.roc` beside it is built from
 //! `on/` in each build of `boink dev` (main.zig, stage.zig `devMode`): packages/devmode, with
-//! which rocco's `Kit` loads changed packs in place, at no cost to a release build.
+//! which a game loads changed packs in place, at no cost to a release build.
 //! Full stack (web-tooling 3.1.4): an app whose `Build.roc` names a `server` gets it built after
 //! each good client build and each level-2 swap, started on a free port (appserver.zig) and set as
 //! the dev server's upstream; the `reload` goes once it accepts connections. A failed server build

@@ -82,19 +82,6 @@ def ios_half(script):
     check("the header of the iOS half is read with manifest-ios.json", "- `header-ios.roc`: platform `fake-ios`, packages `fake-mobile`." in text, r.stderr.strip())
 
 
-def game_header(script):
-    """header-game.roc also names packages of a rocconstein release, which no manifest has."""
-    d, rel = dist_copy("game")
-    out = os.path.join(WORK, "game.md")
-    engine = "https://github.com/Karakatiza666/rocconstein/releases/download/0.2.0/"
-    text = open(os.path.join(rel, "header.roc"), encoding="utf-8").read()
-    text = text.replace("\troc:", f'\tdraw: "{engine}draw-Ab3.tar.zst",\n\ttext: "{engine}text-Ab3.tar.zst",\n\troc:')
-    open(os.path.join(rel, "header-game.roc"), "w").write(text)
-    r = run(script, "9.9.9", d, out)
-    notes = open(out, encoding="utf-8").read() if r.returncode == 0 else ""
-    check("the header of a game names the rocconstein release once", "- `header-game.roc`: platform `fake-web`, packages `fake-core`, and packages of rocconstein 0.2.0." in notes, r.stderr.strip())
-
-
 def suite(script):
     os.makedirs(WORK, exist_ok=True)
     out = os.path.join(WORK, "notes.md")
@@ -136,7 +123,6 @@ def suite(script):
     check("a comment line is not an entry", "not-a-row" not in text, "a comment URL is read")
     negatives(script)
     ios_half(script)
-    game_header(script)
     bundles = [l for l in text.splitlines() if l.startswith("- Roc bundles")][0]
     check("the extension is not a bundle name", "vsix" not in bundles and "boink-vscode" not in bundles, bundles)
     check("the runtime is not a bundle name", "runtime" not in bundles, bundles)

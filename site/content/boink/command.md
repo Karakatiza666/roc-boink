@@ -110,7 +110,7 @@ boink ask app.roc picture now.png
 | `step [N]` | A game that stands still runs N frames (1 to 120) of 1/60 s each |
 | `tape start`, `tape save FILE` | Web only: the game starts again and records its input. `save` writes the tape since then |
 
-A game of rocconstein that did not load has only its start values. `state`, `picture` and `step` then end with exit code 1 and say why: the load fails, such as with no WebGPU adapter, or it is at a percentage.
+A game that did not load has only its start values. `state`, `picture` and `step` then end with exit code 1 and say why: the load fails, such as with no WebGPU adapter, or it is at a percentage.
 
 `step` and `tape start` run code of the game, so a person must say yes to each one. On a phone this is so for each ask. Such an ask ends with exit code 3 and prints a question and `yes id: ID`. Show the question to the person. After a yes, give the same ask again with `--yes=ID`. An id is good for one ask in the next 5 minutes. `boink` cannot see who answered, so a tool must ask the person.
 

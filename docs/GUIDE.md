@@ -799,38 +799,7 @@ Three builds do not have the whole folder:
 
 ## Games with rocconstein
 
-[rocconstein](https://github.com/Karakatiza666/rocconstein) is a game engine as pure Roc packages: entity stores, a fixed-step game spec, deterministic physics, GPU compute, drawing and input. Its packages import no platform. The package `rocco` of this repository connects them to Boink (`roc-boink/rocco` in a Talon registry). Apps import it as `rocco`.
-
-| Module | What it gives |
-| --- | --- |
-| `RoccoFrame` | the `Frame.Spec` of a game loop, the labels of a game, the `Frame.Out` of a turn, and the copy of draw commands into the command list of the frame |
-| `RoccoGpu` | the device and surface, the GPU objects of `Solid` (3D) and `Sprites` (2D) scenes, the resize loops, and the error line of a load task |
-| `RoccoWorker` | the physics service of the rocconstein package `phys-worker`, and how a load task opens it |
-| `RoccoInput` | the actions of the rocconstein package `input` from the controls of a frame |
-
-The header of an app names `rocco` and each rocconstein package that the app imports by URL. `core` is the core package of Boink, and `rb` is the core package of rocconstein:
-
-```roc
-app [Model, main] {
-	pf: platform "https://github.com/Karakatiza666/roc-boink/releases/download/0.0.9/roc-boink-web-<hash>.tar.zst",
-	core: "https://github.com/Karakatiza666/roc-boink/releases/download/0.0.9/roc-boink-core-<hash>.tar.zst",
-	html: "https://github.com/Karakatiza666/roc-boink/releases/download/0.0.9/roc-boink-html-<hash>.tar.zst",
-	rocco: "https://github.com/Karakatiza666/roc-boink/releases/download/0.0.9/rocco-<hash>.tar.zst",
-	rb: "https://github.com/Karakatiza666/rocconstein/releases/download/0.1.0/core-<hash>.tar.zst",
-	draw: "https://github.com/Karakatiza666/rocconstein/releases/download/0.1.0/draw-<hash>.tar.zst",
-	input: "https://github.com/Karakatiza666/rocconstein/releases/download/0.1.0/input-<hash>.tar.zst",
-	phys_worker: "https://github.com/Karakatiza666/rocconstein/releases/download/0.1.0/phys-worker-<hash>.tar.zst",
-	roc: "<the Roc nightly of the release>",
-}
-```
-
-The `urls.txt` of each release gives the URLs, and its `header.roc` the Roc nightly.
-
-All rocconstein URLs of an app must be of one rocconstein release, the one that `rocco` names. Roc takes two URLs of one package as two packages with two sets of types, and the compiler refuses the mix. Roc-boink 0.0.9 names rocconstein 0.1.0.
-
-The [rocconstein README](https://github.com/Karakatiza666/rocconstein#readme) describes the packages and their examples.
-
-A turn of a game must change its lists in place. [Change lists in place](https://github.com/Karakatiza666/rocconstein#change-lists-in-place) in that README says how to write such a change and how to find a copy.
+[rocconstein](https://github.com/Karakatiza666/rocconstein) is a game engine of pure Roc packages: entity stores, a game loop with a fixed step, deterministic physics, GPU compute, drawing, input and sound. It builds on the frame loop, the GPU and the workers of Boink, and Boink needs nothing of it. Its [README](https://github.com/Karakatiza666/rocconstein#readme) makes a first game and names the release of Boink that it fits.
 
 ## HTTP
 
@@ -4212,10 +4181,7 @@ An app with no checkout of roc-boink names these packages by their release URLs.
 |---|---|---|
 | `pf`, `plugin` | `roc-boink-plugin`, `roc-boink-plugin-api` | The plugin platform and the package `BoinkPlugin` |
 | `markdown` | `plugin-markdown` | `Markdown.plugin`: [`.md` files as pages](#the-markdown-plugin) |
-| `rocl` | `plugin-rocl` | `Rocl.plugin`: `.rocl` files, the levels of a game |
-| `packs` | `plugin-assets` | `Assets.plugin`: the models, pictures and sounds of a game, from [rocconstein](https://github.com/Karakatiza666/rocconstein/tree/main/plugins/assets) |
-| `lint` | `plugin-lint` | `Lint.plugin`: warnings about code that copies the lists of a game, from [rocconstein](https://github.com/Karakatiza666/rocconstein/tree/main/plugins/lint) |
-| `scenes` | `plugin-scenery` | `Scenes.plugin`: the light, the air and the quality of the picture of a game, from [rocconstein](https://github.com/Karakatiza666/rocconstein/tree/main/plugins/scenery) |
+| `rocl` | `plugin-rocl` | `Rocl.plugin`: [`.rocl` files](ROCL.md), such as the levels of a game |
 
 A plugin works with the `roc-boink-plugin-api` that its header names. So the plugins, the plugin platform and `boink` are of one release. A plugin of another author names the same `roc-boink-plugin-api` URL.
 

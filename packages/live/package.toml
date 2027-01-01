@@ -1,4 +1,0 @@
-description = "A Boink game that goes on while you change its level or its code in boink dev"
-tags = ["boink", "game", "dev", "reload"]
-license = "UPL-1.0"
-docs = "https://github.com/Karakatiza666/roc-boink/blob/master/packages/rocco/README.md#a-game-that-goes-on-while-you-change-it"

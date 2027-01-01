@@ -8,9 +8,7 @@
 #
 #   tests/copies/run.sh [ROC] [x64|wasm32]...    (no target: both)
 #
-# SUITE=kit runs the turns of `Kit` of packages/rocco in place of these cases: the app is
-# tests/rocco/kit/copies.roc with 1,000 and 10,000 entities, and its bounds are beside it. It needs
-# scripts/fetch-rocconstein.sh. SUITE=handlers calls the handlers that boink generated for
+# SUITE=handlers calls the handlers that boink generated for
 # tests/spec/lambda_reads_tpl, with 1,000 and 10,000 rows. CASES names the cases to run (default: all of the bounds).
 # ZIG and NODE name the tools (default: tools/zig/zig, tools/node/bin/node).
 set -euo pipefail
@@ -25,10 +23,9 @@ node=${NODE:-tools/node/bin/node}
 here=tests/copies
 case ${SUITE:-core} in
 core) source=tests/spec/copies.roc bounds=$here/bounds.txt line=game work=.tmp/copies ;;
-kit) source=tests/rocco/kit/copies.roc bounds=tests/rocco/kit/bounds.txt line=chosen work=.tmp/copies-kit ;;
 handlers) source=tests/spec/lambda_reads_tpl/copies.roc bounds=tests/spec/lambda_reads_tpl/bounds.txt line=chosen work=.tmp/copies-handlers ;;
 *)
-	echo "copies: no suite $SUITE (core, kit, handlers)" >&2
+	echo "copies: no suite $SUITE (core, handlers)" >&2
 	exit 2
 	;;
 esac

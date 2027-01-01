@@ -10,7 +10,7 @@
 # | a file that nothing uses | 1 |
 # | www/index.html | 1, and the page has the new text |
 #
-# A file of a plugin (`.rocl`) needs the real plugin: tests/live/live.mjs.
+# A file of a plugin (`.rocl`) needs the real plugin: tests/rocl/shelf.mjs.
 import os, re, shutil, subprocess, sys, threading, urllib.request
 
 boink, work = sys.argv[1:]

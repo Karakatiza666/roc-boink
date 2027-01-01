@@ -379,46 +379,6 @@ bundle() {
   printf '%s\n' "$1-$(basename "${got[0]}")"
 }
 
-# rocconstein_urls MAIN URLS: each path to a package of rocconstein in the header of MAIN becomes
-# the URL of its bundle in URLS, the urls.txt of a rocconstein release.
-rocconstein_urls() {
-  python3 -I - "$1" "$2" <<'PY' || die "the header of $1"
-import re, sys
-main, urls = sys.argv[1:]
-known = dict(l.split() for l in open(urls) if l.strip())
-def sub(m):
-    if m.group(1) not in known:
-        sys.exit(f"{urls}: no row of the rocconstein package {m.group(1)}, which {main} names")
-    return f'"{known[m.group(1)]}"'
-text = re.sub(r'"(?:\.\./)+(?:\.tmp/rocconstein/)?packages/([^/"]+)/main\.roc"', sub, open(main).read())
-open(main, "w").write(text)
-PY
-}
-
-# rocconstein_fetch HOME URLS: the bundles that lie beside URLS, the urls.txt of a rocconstein
-# release, into the Roc cache of HOME, in the order of that file (dependencies first). They are
-# served from a folder of `new` that is removed again: they are no part of this release. Without
-# them, Roc downloads.
-rocconstein_fetch() {
-  local dir name url file n=0 rows=0
-  dir=$(dirname "$2")
-  while read -r name url; do
-    [ -n "$name" ] || continue
-    rows=$((rows + 1))
-    [ ! -f "$dir/${url##*/}" ] || n=$((n + 1))
-  done <"$2"
-  [ "$n" -ne 0 ] || return 0
-  [ "$n" -eq "$rows" ] || die "$dir holds $n of the $rows bundles of $2: all or none"
-  mkdir -p "$new/rocconstein"
-  while read -r name url; do
-    [ -n "$name" ] || continue
-    file=${url##*/}
-    cp "$dir/$file" "$new/rocconstein/"
-    fetch "$1" "$stage" "rocconstein/$file" package || die "cannot fetch the rocconstein bundle $file"
-  done <"$2"
-  rm -rf "$new/rocconstein"
-}
-
 # mobile_stage DIR CORE_URL: the stage of roc-boink-mobile (packages/mobile, core by its URL). The
 # Android and iOS halves of a release both bundle it, so its bytes are the same.
 mobile_stage() {

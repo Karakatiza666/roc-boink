@@ -22,15 +22,7 @@
 #                                  and the add-ons; the server is part of boink). boink picks check/ or dev/
 #                                  with `--replace-dep <URL> <roc cache>/<hash>/check/main.roc`
 #                                  (zig/boink/src/stage.zig). Plain and template apps share it.
-#   roc-boink-devmode              what a package does only in `boink dev`: packages/devmode, which
-#                                  rocco names
-#   roc-boink-live                 a game that goes on after a change in `boink dev`: packages/live.
-#                                  It names rocco, so it is there when rocco is
-#   rocco                          the adapter of the rocconstein game packages: packages/rocco
-#                                  (alias `rocco`; `roc-boink/rocco` in a Talon registry). Its
-#                                  `core` path becomes the core URL of this release, and each
-#                                  path into .tmp/rocconstein the URL of that package in the
-#                                  rocconstein release that ROCCONSTEIN_URLS names.
+#   roc-boink-devmode              what a package does only in `boink dev`: packages/devmode
 # Apps keep short header aliases (`pf`, `core`, `html`, `ui`): Roc aliases cannot contain `-`.
 # The runtime.js of roc-boink-web's root and roc-boink-runtime.js (the file a page hosts, for a
 # check build too) has no comments (`boink strip-js`, SJ1); dev/www/ keeps
@@ -45,13 +37,6 @@
 #   base_url  where the bundles will be downloaded from, default
 #             https://github.com/Karakatiza666/roc-boink/releases/download/<version>
 #   out_dir   default dist/<version>; replaced as a whole, only after every check passed
-#
-# Environment, required: ROCCONSTEIN_URLS, the urls.txt of a rocconstein release (a path from the
-# repo root, or absolute; one `<name> <url>` line for each bundle, dependencies first). When the
-# bundle files lie beside it (the out_dir of rocconstein's scripts/release.sh, a dry run), the
-# checks take them from there; else Roc downloads them from their URLs. ROCCONSTEIN_URLS=none
-# makes a release without rocco, for CI and local builds before rocconstein has a release; never
-# publish one.
 #
 # A bundle file is `<name>-<hash>.tar.zst`. The hash of its content is the name that `roc
 # bundle` gives it, and Roc checks it. The rest of the URL is the identity of the package for
@@ -116,26 +101,6 @@ done <<<"$export_targets"
 boink=${BOINK:-zig-out/bin/boink}
 [ -x "$boink" ] || die "$boink is missing: run tools/zig/zig build boink"
 python3 -I scripts/licenses-check.py || die "the license files do not agree with the tree"
-rocconstein=${ROCCONSTEIN_URLS:-}
-[ -n "$rocconstein" ] || die "ROCCONSTEIN_URLS is not set: the bundle rocco names a rocconstein release. Give its urls.txt (https://github.com/Karakatiza666/rocconstein/releases/download/0.1.0/urls.txt, or that of a dry run); ROCCONSTEIN_URLS=none leaves rocco out (never for a published release)"
-if [ "$rocconstein" = none ]; then
-  echo "release.sh: WARNING: ROCCONSTEIN_URLS=none: this release has no rocco bundle and must not be published" >&2
-else
-  [ -f "$rocconstein" ] || die "ROCCONSTEIN_URLS: no file $rocconstein"
-  # Every row: a name, and the URL of its bundle, all in one folder (one release).
-  python3 -I - "$rocconstein" <<'PY' || die "ROCCONSTEIN_URLS: $rocconstein is not the urls.txt of a rocconstein release"
-import re, sys
-rows = [l.split() for l in open(sys.argv[1]) if l.strip()]
-folders = set()
-for row in rows:
-    m = len(row) == 2 and re.fullmatch(r"(https://\S+)/" + re.escape(row[0]) + r"-[1-9A-HJ-NP-Za-km-z]+\.tar\.zst", row[1])
-    if not m:
-        sys.exit(f"not a row `<name> https://.../<name>-<hash>.tar.zst`: {' '.join(row)}")
-    folders.add(m.group(1))
-if len(folders) != 1:
-    sys.exit(f"the rows are not one release: {sorted(folders)}")
-PY
-fi
 # Only a release is replaced: an out_dir with other content is a wrong path.
 if [ -d "$out" ] && [ -n "$(ls -A "$out")" ] && [ ! -f "$out/urls.txt" ]; then
   die "$out is not empty and holds no release (no urls.txt)"
@@ -212,37 +177,6 @@ replace "$stage/roc-boink-devmode/on/main.roc" 'core: "../../core/main.roc"' "co
 devmode_file=$(bundle roc-boink-devmode)
 devmode_url="$base/$devmode_file"
 fetch "$home" "$stage" "$devmode_file" package
-
-# The adapter of the rocconstein packages: packages/rocco. rocconstein_deps: its header lines
-# that name rocconstein, for the check app below.
-rocco_url=
-rocconstein_deps=
-if [ "$rocconstein" != none ]; then
-  mkdir "$stage/rocco"
-  cp packages/rocco/*.roc "$stage/rocco/"
-  notices "$stage/rocco"
-  replace "$stage/rocco/main.roc" 'core: "../core/main.roc"' "core: \"$core_url\""
-  replace "$stage/rocco/main.roc" 'devmode: "../devmode/main.roc"' "devmode: \"$devmode_url\""
-  rocconstein_urls "$stage/rocco/main.roc" "$rocconstein"
-  # The comments that describe the checkout of the tree are wrong in the bundle.
-  sed -i '/^## The rocconstein paths are/,/^## until rocconstein/c\## The rocconstein packages are those of one rocconstein release. Apps import this package as `rocco`.' "$stage/rocco/main.roc"
-  rocconstein_deps=$(grep -E '^[[:space:]]*[a-z_]+: "https://[^"]*",$' "$stage/rocco/main.roc" | grep -vF -e "\"$core_url\"" -e "\"$devmode_url\"")
-  [ -n "$rocconstein_deps" ] || die "the header of rocco names no rocconstein package"
-  rocconstein_fetch "$home" "$rocconstein"
-  rocco_file=$(bundle rocco)
-  rocco_url="$base/$rocco_file"
-
-  # A game that goes on after a change in `boink dev`: packages/live, which names rocco.
-  fetch "$home" "$stage" "$rocco_file" package
-  mkdir "$stage/roc-boink-live"
-  cp packages/live/*.roc "$stage/roc-boink-live/"
-  notices "$stage/roc-boink-live"
-  replace "$stage/roc-boink-live/main.roc" 'devmode: "../devmode/main.roc"' "devmode: \"$devmode_url\""
-  replace "$stage/roc-boink-live/main.roc" 'rocco: "../rocco/main.roc"' "rocco: \"$rocco_url\""
-  rocconstein_urls "$stage/roc-boink-live/main.roc" "$rocconstein"
-  live_file=$(bundle roc-boink-live)
-  live_url="$base/$live_file"
-fi
 
 # Layer 1: platforms/web, one bundle (FL1 F6). Roc enters a URL platform only through main.roc
 # of its bundle, so the root is the release platform, and check/ and dev/ are the check and dev
@@ -350,7 +284,6 @@ roc-boink-appkit $base/$appkit_file
 roc-boink-devmode $devmode_url
 roc-boink-web $base/$web
 TXT
-[ -z "$rocco_url" ] || sed -i "s|^roc-boink-web |rocco $rocco_url\nroc-boink-live $live_url\n&|" "$new/urls.txt"
 # The compiler and the pin of .roc-version are one: a header pins the Roc that the release was checked with.
 nightly=$("$roc" version) || die "$roc version failed"
 [[ $nightly =~ nightly-[0-9a-z-]+ ]] || die "$roc version names no nightly: $nightly"
@@ -377,10 +310,9 @@ ROC
 header_msgpack "$new/header.roc" || die "header.roc"
 # One core: every header of the release (but core's own) names core by its release URL, and no
 # header has a path dependency, which would be a second core.
-for f in "$stage"/{roc-boink-*,rocco}/main.roc "$stage/roc-boink-devmode/on/main.roc" "$web_dir"/{check,dev,export}/main.roc "$new"/header.roc; do
-  [ -f "$f" ] || [ "$f" != "$stage/rocco/main.roc" ] || continue # ROCCONSTEIN_URLS=none
+for f in "$stage"/roc-boink-*/main.roc "$stage/roc-boink-devmode/on/main.roc" "$web_dir"/{check,dev,export}/main.roc "$new"/header.roc; do
   ! grep -nE '^[^#]*: (platform )?"\.{1,2}/' "$f" >&2 || die "$f has a path dependency"
-  [ "$f" = "$stage/roc-boink-core/main.roc" ] || [ "$f" = "$stage/roc-boink-valid/main.roc" ] || [ "$f" = "$stage/roc-boink-markdown/main.roc" ] || [ "$f" = "$stage/roc-boink-rocl/main.roc" ] || [ "$f" = "$stage/roc-boink-live/main.roc" ] || grep -qF "core: \"$core_url\"" "$f" || die "$f does not name $core_url"
+  [ "$f" = "$stage/roc-boink-core/main.roc" ] || [ "$f" = "$stage/roc-boink-valid/main.roc" ] || [ "$f" = "$stage/roc-boink-markdown/main.roc" ] || [ "$f" = "$stage/roc-boink-rocl/main.roc" ] || grep -qF "core: \"$core_url\"" "$f" || die "$f does not name $core_url"
 done
 
 commit=$(git rev-parse HEAD 2>/dev/null) || commit=unknown
@@ -428,8 +360,6 @@ release_spec "$version" "$new"
 # that name the release URLs of the platform, core and html.
 check_home="$stage/check-home"
 new_home "$check_home"
-# rocco's dependencies first: fetch_all fetches rocco with the others.
-[ -z "$rocco_url" ] || rocconstein_fetch "$check_home" "$rocconstein"
 fetch_all "$check_home" "$stage" "$new"
 mkdir "$stage/check"
 body='
@@ -498,17 +428,6 @@ printf 'import msgpack.MsgPack\n\nmp_bytes = MsgPack.encode({ n: 5.U8 })\n' >>"$
 log=$(roc_in "$check_home" check $ROC_LOWER "$stage/check/roc-boink-web.roc" 2>&1) || true
 grep -qE '^No errors found|^── 0 errors? and' <<<"$log" || { printf '%s\n' "$log" >&2; die "roc check of an app on roc-msgpack failed"; }
 echo "ok   roc-msgpack: roc check of an app beside core" >&2
-# The adapter: an app that names rocco, and the rocconstein packages by the URLs that rocco names.
-if [ -n "$rocco_url" ]; then
-  app="$stage/check/rocco.roc"
-  { sed "/^\thtml: /r /dev/stdin" "$new/header.roc" <<<"	rocco: \"$rocco_url\",
-	live: \"$live_url\",
-$rocconstein_deps"
-    printf 'import live.Live\nimport rocco.RoccoFrame\nimport rocco.RoccoGpu\nimport rocco.RoccoInput\nimport rocco.RoccoWorker\n%s%s' "$body" "$plain"; } >"$app"
-  log=$(roc_in "$check_home" check $ROC_LOWER "$app" 2>&1) || true
-  grep -qE '^No errors found|^── 0 errors? and' <<<"$log" || { printf '%s\n' "$log" >&2; die "roc check of an app on rocco and live failed"; }
-  echo "ok   rocco and roc-boink-live: roc check of an app" >&2
-fi
 # A template app (its `main` gives `ops`) names the same URL.
 check_app roc-boink-web header.roc "$ops"
 (cd "$new" && sha256sum --quiet -c SHA256SUMS) || die "SHA256SUMS does not match"

@@ -1,5 +1,5 @@
 //! What `boink dev` reads of the pack index (`packs.index`, rocconstein's `Pack`, `format`) to
-//! tell whether a running game can take changed packs in place (rocco's `Kit` in `boink dev`).
+//! tell whether a running game can take changed packs in place (in `boink dev`).
 //! It cannot when the skeleton of a pack differs (`Kit` keeps the old pack), and it cannot for
 //! the images of a pack: those that `words` takes are on the pages of the book, and boink
 //! cannot tell which they are. Then the page loads again, so no old picture stays.

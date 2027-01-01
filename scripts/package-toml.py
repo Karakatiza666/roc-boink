@@ -22,8 +22,6 @@ SOURCES = {
     "roc-boink-dvui": "packages/dvui",
     "roc-boink-mobile": "packages/mobile",
     "roc-boink-devmode": "packages/devmode",
-    "rocco": "packages/rocco",
-    "roc-boink-live": "packages/live",
     "plugin-markdown": "plugins/markdown",
     "plugin-rocl": "plugins/rocl",
     "roc-boink-web": "platforms/web",
@@ -37,8 +35,6 @@ SOURCES = {
     "roc-boink-tool": "platforms/boink-tool",
     "boink": "platforms/boink-tool/app",
 }
-# The same for the bundle whose source is in the checkout of rocconstein (scripts/fetch-rocconstein.sh).
-ROCCONSTEIN = {"plugin-assets": ".tmp/rocconstein/plugins/assets", "plugin-lint": ".tmp/rocconstein/plugins/lint", "plugin-scenery": ".tmp/rocconstein/plugins/scenery"}
 
 # `boink`: the oldest boink that compiles the package's templates (PACKAGE BOINK, zig/boink/src/main.zig).
 KEYS = {"description", "tags", "license", "docs", "examples", "boink"}
@@ -136,7 +132,7 @@ def check_file(path):
 
 
 def stage(name, dest):
-    source = {**SOURCES, **ROCCONSTEIN}.get(name)
+    source = SOURCES.get(name)
     if source is None:
         sys.exit(f"package-toml: no package.toml source for the bundle {name!r}: add it to SOURCES in scripts/package-toml.py")
     src = os.path.join(ROOT, source, "package.toml")
@@ -152,8 +148,7 @@ def stage(name, dest):
 
 def check_all():
     bad = []
-    here = {**SOURCES, **(ROCCONSTEIN if os.path.isdir(os.path.join(ROOT, ".tmp/rocconstein")) else {})}
-    for name, d in here.items():
+    for name, d in SOURCES.items():
         p = os.path.join(d, "package.toml")
         if not os.path.isfile(os.path.join(ROOT, d, "main.roc")):
             bad.append(f"{d}: no main.roc (the source of {name})")
@@ -166,12 +161,12 @@ def check_all():
     import glob
 
     made = "".join(open(f, encoding="utf-8").read() for f in glob.glob(os.path.join(ROOT, "scripts", "release*.sh")))
-    bad += [f"{name}: no scripts/release*.sh makes this bundle" for name in here if not re.search(r"(bundle |NAME=|plugin_of_boink |\$stage/|for name in [^;\n]*)" + re.escape(name) + r"(?![\w-])", made)]
+    bad += [f"{name}: no scripts/release*.sh makes this bundle" for name in SOURCES if not re.search(r"(bundle |NAME=|plugin_of_boink |\$stage/|for name in [^;\n]*)" + re.escape(name) + r"(?![\w-])", made)]
     for b in bad:
         print(f"package-toml: {b}", file=sys.stderr)
     if bad:
         sys.exit(1)
-    print(f"package-toml: {len(here)} package.toml files pass")
+    print(f"package-toml: {len(SOURCES)} package.toml files pass")
 
 
 def self_test():

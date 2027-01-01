@@ -158,16 +158,6 @@
 #                                      (devices.steps), what AppKit gives (devices-mac.steps), and, reported,
 #                                      a sound on the real device; and counter, which has no use for the library
 #   scripts/macos.sh media-check       `media` with stubs (no Mac needed), with a built-in mutant
-#   scripts/macos.sh games ENGINE NAME...   the examples NAME of the rocconstein checkout ENGINE as apps
-#                                      of the Mac (tests/macos/games) on the test host, with both libraries
-#                                      and `zig build plugin-host`: they start, show each frame in
-#                                      their window, take keys, play sound, and a save is back after a restart
-#                                      (not with GAMES_STEPS=0). Then on the release host, started by `open`:
-#                                      a picture that moves, also after another window covered it, and
-#                                      an end by Cmd+Q and by the button of the last window
-#   An app that uses core Asset, Audio, Saves or TextRaster gets libboink_media.dylib (MEDIA_DIR) into
-#   Contents/Frameworks at `bundle`. One that opens assets gets libboink_packs.dylib and boink-packs.md too,
-#   and one that opens the mixer libboink_audio.dylib and boink-audio.md
 #   scripts/macos.sh info-plist NAME [SCHEME]   the Info.plist of NAME.app on standard output
 #   scripts/macos.sh info-plist-check  the goldens of tests/macos/info/ (no Mac needed)
 #   scripts/macos.sh src-check         each app built by name is an app of platforms/macos, and the
@@ -184,11 +174,11 @@
 # PROGRAM runs `spec` on another program (the bundle's executable), with the bundle's own assets.
 #
 # Environment: ROC (default tools/roc/roc), ZIG (default tools/zig/zig).
-. "$(dirname "$0")/roc-env.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/roc-env.sh"
 set -euo pipefail
 export LC_ALL=C
 
-ROOT=$(cd "$(dirname "$0")/.." && pwd)
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$ROOT"
 ROC=${ROC:-$ROOT/tools/roc/roc}
 ZIG=${ZIG:-$ROOT/tools/zig/zig}
@@ -1383,196 +1373,6 @@ uses_media() { grep -aqE 'boink:core\.((Asset|Audio)\.open!\.media|Saves\.libmed
 opens_assets() { grep -aqF 'boink:core.Asset.open!.media' "$1"; }
 opens_audio() { grep -aqF 'boink:core.Audio.open!.media' "$1"; }
 
-# The games of the rocconstein checkout ENGINE as apps of the Mac, each with the files of
-# tests/macos/games/NAME over a copy of its folder. They draw on the real layer of their element, play on
-# the real sound device, and their windows are captured (games/NAME-LABEL.png). The frame times are a report.
-games() { # engine name...
-	local eng g dev bad=""
-	eng=$(cd "$1" && pwd)
-	shift
-	mkdir -p "$OUT/games"
-	dev=$(metal_device games) || return 1
-	if [ -z "$dev" ]; then
-		echo "macos: games: SKIP, this runner has no Metal device"
-		return 0
-	fi
-	echo "macos: games: Metal device: $dev"
-	[ -e "$PF/targets/macos-sysroot" ] || sysroot
-	ROC_BOINK_DIR=$ROOT "$eng/scripts/fetch-roc-boink.sh"
-	# A game that fails does not stop the next one.
-	[ "${GAMES_STEPS:-1}" = 0 ] || for g in "$@"; do
-		{ game_build "$eng" "$g" "$g" && game_run "$g" "$g"; } || bad="$bad $g"
-		[ ! -f "tests/macos/games/$g-again.steps" ] || game_again "$g" || bad="$bad $g-again"
-	done
-	# As a player has it: the release host in an app that `open` starts.
-	echo "macos: games: $(date -u +%H:%M:%S) the release host"
-	host release > "$OUT/games/host-release.log" 2>&1 || { tail -30 "$OUT/games/host-release.log"; echo "macos: FAIL games: the release host"; return 1; }
-	echo "macos: games: $(date -u +%H:%M:%S) the release host is built"
-	swiftc -O tests/macos/games/look.swift -o "$OUT/games/look" || return 1
-	for g in "$@"; do
-		{ game_build "$eng" "$g" "$g-release" && game_open "$g"; } || bad="$bad $g-app"
-	done
-	[ -z "$bad" ] || { echo "macos: FAIL games:$bad"; return 1; }
-	echo "macos: games: pass"
-}
-
-# examples/GAME with the files of tests/macos/games/GAME, built on the host of targets/arm64mac into games/TO.
-game_build() { # engine game to
-	local dir=$1/examples/$2-mac to=$OUT/games/$3 exe=$ROOT/$OUT/games/$3/$2 watch f
-	rm -rf "${dir:?}" "${to:?}"
-	# The page of the example for phones has elements that the Mac does not have.
-	cp -R "$1/examples/$2" "$dir" && rm -f "$dir"/*.boink && cp tests/macos/games/"$2"/* "$dir/" && mkdir -p "$to" || return 1
-	# Without the cache, because the compiler can hang in the second build of a game. The stacks tell where.
-	(sleep 420 && sample roc 3 -file "$ROOT/$OUT/games/$3.roc.txt") > /dev/null 2>&1 &
-	watch=$!
-	(cd "$dir" && ROC=$ROC perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 480 "$ROOT/zig-out/bin/boink" build --no-cache -j1 --opt=speed --output="$exe" app.roc) || {
-		echo "macos: FAIL games $3: boink build"
-		# On a runner, a compiler left behind would hold the log open, and the job would not end.
-		[ -z "${CI:-}" ] || pgrep -x roc | xargs kill -9 2> /dev/null || true
-		return 1
-	}
-	kill "$watch" 2> /dev/null || true
-	[ -d "$to/assets" ] || { echo "macos: FAIL games $3: boink build put no assets beside the program"; return 1; }
-	for f in media packs audio opus; do
-		[ -f "$to/libboink_$f.dylib" ] || { echo "macos: FAIL games $3: boink build put no libboink_$f.dylib beside the program"; return 1; }
-		codesign --verify --strict "$to/libboink_$f.dylib" || { echo "macos: FAIL games $3: the signature of libboink_$f.dylib, as boink build ships it"; return 1; }
-	done
-	echo "macos: games: $3: boink build ships libboink_media, _packs, _audio and _opus, each with a valid signature"
-	gpu_libs "$to" || return 1
-	echo "macos: games: $3: $(file -b "$exe"), $(du -k "$exe" | cut -f1) KB, $(du -sk "$to/assets" | cut -f1) KB of assets"
-}
-
-# The app of the release build, started by `open`: it shows a picture that moves, stands still under a window
-# of another app, and shows a moving picture again when that window goes.
-game_open() { # game
-	local g=$1 name=Game-$1 from=$OUT/games/$1-release app=$ROOT/$OUT/games/Game-$1.app shots=$OUT/games/$1-app look=$OUT/games/look i pid seen code=0
-	rm -rf "${app:?}"
-	mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Frameworks"
-	cp "$from/$g" "$app/Contents/MacOS/$name" && cp -R "$from/assets" "$app/Contents/Resources/assets" && cp "$from"/*.dylib "$app/Contents/Frameworks/" || return 1
-	info_plist "$name" > "$app/Contents/Info.plist"
-	codesign --force --sign - "$app" || return 1
-	echo "macos: games: $(date -u +%H:%M:%S) open $name"
-	open "$app" || { echo "macos: FAIL games $g-app: open"; return 1; }
-	for i in 1 2 3 4 5 6; do
-		sleep 1
-		echo "macos: games: $g-app: second $i: $("$look" state "$name")"
-	done
-	pid=$(pgrep -x "$name") || { echo "macos: FAIL games $g-app: it does not run"; log show --last 1m --style compact --predicate "process == \"$name\"" 2> /dev/null | tail -20; return 1; }
-	game_shots "$name" "$shots-open" && seen=$(game_seen "$shots-open") || code=1
-	echo "macos: games: $g-app: open: ${seen:-no capture}; memory $(ps -o rss= -p "$pid") KB"
-	for i in media packs audio opus; do
-		lsof -p "$pid" 2> /dev/null | grep "Frameworks/libboink_$i.dylib" > /dev/null || { echo "macos: FAIL games $g-app: it has not loaded libboink_$i.dylib"; code=1; }
-	done
-	# Reported: the system tells which programs hold a sound device. A hidden app gives it back.
-	echo "macos: games: $g-app: sound: open: $(sound_of "$pid"), hidden: $(app_hidden "$name" true && sound_of "$pid"), shown: $(app_hidden "$name" false && sound_of "$pid")"
-	"$look" cover 8 &
-	sleep 4
-	echo "macos: games: $g-app: covered: $("$look" state "$name")"
-	screencapture -x "$shots-cover-screen.png"
-	game_shots "$name" "$shots-covered" || true
-	echo "macos: games: $g-app: covered: $(game_seen "$shots-covered")"
-	wait $!
-	game_shots "$name" "$shots-back" && seen=$(game_seen "$shots-back") || { code=1; seen=; }
-	echo "macos: games: $g-app: back: ${seen:-no capture}; $("$look" state "$name"); memory $(ps -o rss= -p "$pid") KB"
-	screencapture -x "$shots-back-screen.png"
-	game_end "$name" "$pid" cmd-q "$shots" || code=1
-	open "$app" && sleep 4 && pid=$(pgrep -x "$name") && game_end "$name" "$pid" close "$shots" || { echo "macos: FAIL games $g-app: the close of the last window"; code=1; }
-	for i in open back; do
-		game_seen "$shots-$i" | grep -q 'a picture that moves' || { echo "macos: FAIL games $g-app: $i: no picture that moves"; code=1; }
-	done
-	[ $code -ne 0 ] || echo "macos: games: $g-app: pass (opened, covered and back, with a picture that moves)"
-	return $code
-}
-
-# Ends the app as a person does: `cmd-q`, or `close`, the button of its last window. It must be gone after 10 s.
-game_end() { # app-name pid how to
-	local name=$1 pid=$2 how=$3 out=$4-$3 i did
-	case $how in
-	cmd-q) did='keystroke "q" using command down' ;;
-	close) did='click (first button of window 1 whose subrole is "AXCloseButton")' ;;
-	esac
-	perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 10 osascript \
-		-e "tell application \"System Events\" to tell process \"$name\" to set frontmost to true" -e 'delay 0.3' \
-		-e "tell application \"System Events\" to tell process \"$name\" to $did" > "$out.txt" 2>&1 || echo "macos: games: $name: $how: osascript: $(head -2 "$out.txt" | tr '\n' ' ')"
-	for i in 1 2 3 4 5 6 7 8 9 10; do
-		kill -0 "$pid" 2> /dev/null || { echo "macos: games: $name: $how: gone after $i s"; return 0; }
-		sleep 1
-	done
-	echo "macos: FAIL games $name: $how: it still runs after 10 s; its stacks:"
-	sample "$pid" 3 -file "$out.sample.txt" > /dev/null 2>&1 || true
-	head -150 "$out.sample.txt" || true
-	kill -9 "$pid"
-	return 1
-}
-
-# Hides or shows an app as Cmd+H and a click in the Dock do.
-app_hidden() { # app-name true|false
-	local visible=true
-	[ "$2" = false ] || visible=false
-	perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 10 osascript -e "tell application \"System Events\" to set visible of process \"$1\" to $visible" > /dev/null 2>&1
-	sleep 3
-}
-
-# Core Audio keeps the machine awake for a program whose device runs.
-sound_of() { # pid
-	if pmset -g assertions 2> /dev/null | grep -A3 coreaudiod | grep "PID: *$1\." > /dev/null; then echo runs; else echo "does not run"; fi
-}
-
-# Two captures of the window, about a second apart.
-game_shots() { # app-name to
-	local wid
-	rm -f "$2-1.png" "$2-2.png"
-	wid=$("$OUT/games/look" window "$1")
-	[ -n "$wid" ] || { echo "macos: games: $1 has no window on the screen"; return 1; }
-	screencapture -x -o -l "$wid" "$2-1.png" && sleep 1 && screencapture -x -o -l "$wid" "$2-2.png"
-}
-
-# What two captures show. A window with no game has a colour or two in its middle.
-game_seen() { # to
-	local colours differ
-	read -r colours differ <<< "$("$OUT/games/look" colours "$1-1.png" "$1-2.png")"
-	if [ "${colours:-0}" -lt 8 ]; then
-		echo "empty (${colours:-0} colours)"
-	elif [ "$differ" -lt 0 ]; then
-		echo "two pictures that cannot be compared"
-	elif [ "$differ" -eq 0 ]; then
-		echo "a picture that stands still ($colours colours)"
-	else
-		echo "a picture that moves ($colours colours, $differ points differ)"
-	fi
-}
-
-# STEPS.steps on the built game: its transcript without the lines that depend on the speed of the
-# machine (the calls of a step, the tasks, the parts of the host) and without the numbers of a saved world.
-game_run() { # game steps
-	local g=$1 out=$OUT/games/$2.out code=0 watch
-	# The stacks of a program that does not end, before its limit.
-	(sleep 130 && pgrep -x "$g" > /dev/null && sample "$g" 3 -file "$OUT/games/$2.sample.txt") > /dev/null 2>&1 &
-	watch=$!
-	BOINK_EXE=$ROOT/$OUT/games/$g/$g BOINK_CAPTURE=$ROOT/$OUT/games/$2 BOINK_MEDIA_REAL=1 STEPS_LIMIT=150 \
-		BOINK_SAVES_DIR=$ROOT/$OUT/games/$g/saves TEST_ASSETS=$ROOT/$OUT/games/$g/assets \
-		run_steps "$g" "$ROOT/tests/macos/games/$2.steps" "$out" || code=$?
-	kill "$watch" 2> /dev/null || true
-	[ ! -f "$OUT/games/$2.sample.txt" ] || { echo "macos: games: $2: did not end; its stacks:"; head -150 "$OUT/games/$2.sample.txt"; }
-	show_err "${out%.out}.err" "games $2"
-	grep -E '^(frame-times|capture|visible:) ' "${out%.out}.err" | sed 's/^/macos: games: /'
-	game_text < "$out" | diff -u "tests/macos/games/$2.out" - || { echo "macos: FAIL games $2: the transcript differs from tests/macos/games/$2.out"; return 1; }
-	[ "$code" -eq 0 ] || { echo "macos: FAIL games $2: exit $code"; return 1; }
-	echo "macos: games: $2: pass (the transcript equals tests/macos/games/$2.out)"
-}
-
-game_text() { grep -vE '^(  @|= |host: )' | sed -E 's/(:id "saved" ")loot [^"]*"/\1a world"/'; }
-
-# The world that the second run loaded is the one that the first run saved, in each bit.
-game_again() { # game
-	local saved loaded
-	game_run "$1" "$1-again" || return 1
-	saved=$(grep -o ':id "saved" "loot [^"]*"' "$OUT/games/$1.out" | tail -1)
-	loaded=$(grep -o ':id "saved" "loot [^"]*"' "$OUT/games/$1-again.out" | tail -1)
-	[ -n "$saved" ] && [ "$saved" = "$loaded" ] || { printf 'macos: FAIL games %s: saved  %s\nloaded %s\n' "$1" "$saved" "$loaded"; return 1; }
-	echo "macos: games: $1: the world of the save is back after a restart (${#saved} characters of numbers equal)"
-}
-
 # The libraries of `zig build macos-media`, signed, into DIR.
 media_libs() { media_lib "$1" libboink_media.dylib; }
 packs_lib() { media_lib "$1" libboink_packs.dylib; }
@@ -1758,6 +1558,8 @@ bundle_check() { # app
 	echo "macos: bundle-check $name.app: pass"
 }
 
+# A script that sources this file gets only the functions.
+[ "${BASH_SOURCE[0]}" = "$0" ] || return 0
 case ${1:-} in
 versions) versions ;;
 typecheck) typecheck ;;
@@ -1802,7 +1604,6 @@ gpu) [ $# -eq 1 ] || { echo "usage: scripts/macos.sh gpu" >&2; exit 2; }; gpu ;;
 gpu-check) gpu_check ;;
 media) [ $# -eq 1 ] || { echo "usage: scripts/macos.sh media" >&2; exit 2; }; media ;;
 media-check) media_check ;;
-games) [ $# -ge 3 ] || { echo "usage: scripts/macos.sh games ENGINE NAME..." >&2; exit 2; }; shift; games "$@" ;;
 deeplink) deeplink_test ;;
 bundle-check) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh bundle-check APP" >&2; exit 2; }; bundle_check "$2" ;;
 sysroot) sysroot ;;

@@ -41,14 +41,10 @@ def header_line(path, names):
     name = os.path.basename(path)
     with open(path, encoding="utf-8") as f:
         body = "".join(l for l in f if not l.lstrip().startswith("#"))
-    platform, packages, others, pinned = None, [], set(), False
+    platform, packages, pinned = None, [], False
     for key, is_platform, url in ENTRY.findall(body):
         if key == "roc":
             pinned = True
-            continue
-        engine = re.fullmatch(r"https://github\.com/Karakatiza666/(rocconstein)/releases/download/([^/]+)/[^/]+", url)
-        if engine:
-            others.add(f"{engine.group(1)} {engine.group(2)}")
             continue
         if url not in names:
             sys.exit(f"release-notes: {name} names {url}, which is not a row of the manifest")
@@ -61,8 +57,7 @@ def header_line(path, names):
     if not pinned:
         sys.exit(f"release-notes: {name} has no roc entry (`roc: \"nightly-...\"`, the Roc pin)")
     pk = f", packages {natural(packages)}" if packages else ""
-    more = "".join(f", and packages of {other}" for other in sorted(others))
-    return f"- `{name}`: platform `{platform}`{pk}{more}."
+    return f"- `{name}`: platform `{platform}`{pk}."
 
 
 def notes(version, dist):

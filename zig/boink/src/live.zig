@@ -12,7 +12,7 @@
 //! | all of them in an `expect` at the start of a line | no use: the program has no code of it |
 //!
 //! A module that a plugin made with no value of its own may also name `Rules.built`: it checks its
-//! rows against it, and keeps nothing of it (packages/live). It does not count.
+//! rows against it, and keeps nothing of it (the package that watches the value). It does not count.
 const std = @import("std");
 const textm = @import("text.zig");
 const srcmap = @import("srcmap.zig");

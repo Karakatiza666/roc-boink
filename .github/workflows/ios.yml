@@ -13,7 +13,7 @@
 # swap, a rebuild with the model kept, a compile error on the app, the fix, Ctrl-C, an app that runs already; times in the summary.
 # Job game: the devices, files, sounds, saves, texts, GPU and frame loop of a game (tests/ios/game_check.py); a commit message with
 # [only ios game] runs this job alone, and [only ios live] the job live.
-# The job `games` checks the sound of the app of `game`, then plays dots and cove of rocconstein in the simulator. It runs only with [only ios games], and then alone.
+# The job `tone` checks the sound of the app of `game`. It runs only with [only ios tone], and then alone.
 name: ios
 on:
   push:
@@ -31,7 +31,7 @@ env:
   DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
 jobs:
   replay:
-    if: ${{ !contains(github.event.head_commit.message, '[skip ios]') && !contains(github.event.head_commit.message, '[only ios game]') && !contains(github.event.head_commit.message, '[only ios games]') && !contains(github.event.head_commit.message, '[only ios live]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[skip ios]') && !contains(github.event.head_commit.message, '[only ios game]') && !contains(github.event.head_commit.message, '[only ios tone]') && !contains(github.event.head_commit.message, '[only ios live]') }}
     runs-on: macos-15
     timeout-minutes: 75  # two runtimes (about 22 min) and 12 app mutants (about 2.5 min each)
     steps:
@@ -75,7 +75,7 @@ jobs:
           path: out
           retention-days: 30
   live:
-    if: ${{ !contains(github.event.head_commit.message, '[skip ios]') && !contains(github.event.head_commit.message, '[only ios game]') && !contains(github.event.head_commit.message, '[only ios games]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[skip ios]') && !contains(github.event.head_commit.message, '[only ios game]') && !contains(github.event.head_commit.message, '[only ios tone]') }}
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -233,7 +233,7 @@ jobs:
           path: out
           retention-days: 30
   dev:
-    if: ${{ !contains(github.event.head_commit.message, '[skip ios]') && !contains(github.event.head_commit.message, '[only ios game]') && !contains(github.event.head_commit.message, '[only ios games]') && !contains(github.event.head_commit.message, '[only ios live]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[skip ios]') && !contains(github.event.head_commit.message, '[only ios game]') && !contains(github.event.head_commit.message, '[only ios tone]') && !contains(github.event.head_commit.message, '[only ios live]') }}
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -265,7 +265,7 @@ jobs:
           include-hidden-files: true
           retention-days: 30
   game:
-    if: ${{ !contains(github.event.head_commit.message, '[skip ios]') && !contains(github.event.head_commit.message, '[only ios games]') && !contains(github.event.head_commit.message, '[only ios live]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[skip ios]') && !contains(github.event.head_commit.message, '[only ios tone]') && !contains(github.event.head_commit.message, '[only ios live]') }}
     runs-on: macos-26  # it has more runners than macos-15, and Xcode 26.3 too
     timeout-minutes: 50
     steps:
@@ -398,21 +398,18 @@ jobs:
           name: ios-game
           path: out
           retention-days: 30
-  games:
-    if: ${{ contains(github.event.head_commit.message, '[only ios games]') }}
+  tone:
+    if: ${{ contains(github.event.head_commit.message, '[only ios tone]') }}
     runs-on: macos-26
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: rocconstein at the commit of .rocconstein-version
-        run: scripts/fetch-rocconstein.sh
       - uses: ./.github/actions/setup-mac
       - name: libraries, boink
         shell: bash
         run: |
-          git -C .tmp/rocconstein log --oneline -1
           tools/zig/zig build -Dgpu -Droc=tools/roc/roc boink plugin-host sound-tool ios-engine ios-wgpu --summary all 2>&1 | tail -15
           scripts/ios.sh lib 2>&1 | tail -5
           scripts/ios.sh live-host sim
@@ -420,14 +417,11 @@ jobs:
           mkdir -p .tmp/ios out
           xcrun --sdk iphonesimulator clang -target arm64-apple-ios17.0-simulator -fobjc-arc -dynamiclib -framework UIKit -framework AudioToolbox tests/ios/fingers.m -o .tmp/ios/fingers.dylib
           codesign --force --sign - .tmp/ios/fingers.dylib
-      - name: games
+      - name: the app
         shell: bash
         run: |
-          tests/ios/games.sh build .tmp/rocconstein dots cove
-          tests/ios/games.sh link dots cove
           zig-out/bin/boink build --roc=tools/roc/roc -j1 --target=arm64mac --opt=dev --output=.tmp/ios/game.a tests/ios/game_tpl/app.roc
           scripts/ios.sh link sim .tmp/ios/game.a .tmp/ios/sim/game.app --bundle-id dev.boink.game --assets tests/ios/game_tpl/assets --fullscreen
-          ls .tmp/ios/sim/{dots,cove}.app .tmp/ios/sim/dots.app/licenses
       - name: simulator
         id: simulator
         shell: bash
@@ -435,30 +429,22 @@ jobs:
           udid=$(xcrun simctl list -j devices available | python3 -I tests/ios/device.py newest)
           xcrun simctl boot "$udid"
           perl -e 'alarm 600; exec @ARGV' xcrun simctl bootstatus "$udid" -b | tail -1
-          for n in game dots cove; do xcrun simctl install booted .tmp/ios/sim/$n.app; done
+          xcrun simctl install booted .tmp/ios/sim/game.app
       # The tone of the test game: what the device plays reaches the library of the test.
       - name: check tone
         if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
         shell: bash
         run: python3 -Iu tests/ios/game_check.py tone out/tone .tmp/ios/fingers.dylib
-      - name: check dots
-        if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
-        shell: bash
-        run: perl -e 'alarm 900; exec @ARGV' python3 -Iu tests/ios/game_check.py dots out/dots .tmp/ios/fingers.dylib
-      - name: check cove
-        if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
-        shell: bash
-        run: perl -e 'alarm 900; exec @ARGV' python3 -Iu tests/ios/game_check.py cove out/cove .tmp/ios/fingers.dylib
       # A crash of an app leaves its report here.
       - name: crash reports
         if: ${{ !cancelled() }}
         shell: bash
         run: |
           mkdir -p out
-          for f in ~/Library/Logs/DiagnosticReports/{dots,cove}*; do if [ -f "$f" ]; then echo "$f"; cp "$f" out/; fi; done
+          for f in ~/Library/Logs/DiagnosticReports/game*; do if [ -f "$f" ]; then echo "$f"; cp "$f" out/; fi; done
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: ios-games
+          name: ios-tone
           path: out
           retention-days: 7

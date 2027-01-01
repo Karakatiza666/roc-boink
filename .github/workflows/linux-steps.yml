@@ -13,6 +13,7 @@
 # |               | of site/ (js-bundle)                                           |
 # | dvui          | Xvfb, the Vulkan loader                                        |
 # | blitz         | Rust                                                           |
+# | hosts         | Rust, the headless shell (one app in Chromium, on Blitz and DVUI) |
 # | blitz-windows | Rust, bubblewrap, weston, lavapipe, AT-SPI                     |
 #
 # LOCAL of scripts/ci-steps-check.py names the steps that are not here, with the reason. The step
@@ -42,7 +43,7 @@ jobs:
       matrix:
         include:
           - group: quick
-            steps: pins,fmt,boink-build,package-toml,glue,roc-repros,plugin-cross,test-roc,test-roc-host,test-native,hostlib-sqlite-test,test-node,core-marks,sound-pins-check,tailwind-check,e2e-native,macos-upstream,macos-artifacts,grammar,vscode
+            steps: pins,fmt,boink-build,package-toml,glue,roc-repros,plugin-cross,test-roc,test-roc-host,test-native,hostlib-sqlite-test,test-node,core-marks,sound-pins-check,tailwind-check,e2e-native,handlers,macos-upstream,macos-artifacts,grammar,vscode
           - group: phone
             steps: mobile-check,anim-test,ios-core-test,ios-engine,ios-archive,ios-release-test,mobile-mutants,android-archive,android-engine-test,android-linux-test,android-gpu-test,dev-android,dev-ios,dev-android-assets,dev-ios-assets,android-runtime-test,mobile-parity,android-batch-replay,tutorial-phone
           - group: phone-apk
@@ -69,6 +70,8 @@ jobs:
             steps: tutorial-dvui,dvui-check,dvui-smoke,dvui-test-fiber,dvui-test-net,dvui-test-engine,dvui-test-sched,dvui-test-real,dvui-hello,dvui-test,spec-dvui-2,spec-dvui-3,spec-dvui-mutants,spec-dvui-gpu
           - group: blitz
             steps: tutorial-desktop,blitz-host,blitz-test-2,blitz-test-3,spec-blitz-1,spec-blitz-2,spec-blitz-3,spec-blitz-mutants-1,spec-blitz-mutants-2
+          - group: hosts
+            steps: rocl,tape-hosts,mood
           - group: blitz-windows
             steps: blitz-window,blitz-windows,blitz-dev-window,blitz-a11y,blitz-wayland,blitz-window-wayland,blitz-windows-wayland,blitz-dev-window-wayland,blitz-gpu-surface
     env:
@@ -114,7 +117,7 @@ jobs:
       - name: Fetch tools (zig, roc, Playwright)
         run: scripts/fetch-tools.sh || { sleep 15; scripts/fetch-tools.sh; }
       - name: Libraries of the headless shell
-        if: ${{ startsWith(matrix.group, 'web') || matrix.group == 'quick' }}
+        if: ${{ startsWith(matrix.group, 'web') || matrix.group == 'quick' || matrix.group == 'hosts' }}
         run: tools/playwright/node_modules/.bin/playwright install-deps chromium
       # tests/boink/js_package/run.sh fails without it, and scripts/js-bundle.sh skips a part and passes.
       - name: esbuild, for a component file that imports a package
@@ -147,7 +150,7 @@ jobs:
           zig_prefetch
           [ "$GROUP" != dvui ] || zig_prefetch -Ddvui
           tools/zig/zig build -Droc=tools/roc/roc host boink plugin-host export-host
-          case $GROUP in blitz*)
+          case $GROUP in blitz* | hosts)
             scripts/blitz.sh sources
             (cd platforms/blitz/host && cargo fetch)
             # The sandbox of the window steps has no network: the packages of the platform come now.
