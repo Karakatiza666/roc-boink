@@ -178,6 +178,8 @@ struct PShared {
     close_stdin: bool,
     stdin_closed: bool,
     waiters: Vec<Waiter>,
+    /// The ended scope (`release_join`): only the exit wakes it, the end of the output can come before.
+    joiner: Option<Waiter>,
     released: bool,
     kill: bool,
 }
@@ -197,6 +199,12 @@ impl Proc {
         for w in sh.waiters.drain(..) {
             post(&self.q, w, status::OK, 0, Vec::new(), Vec::new());
         }
+    }
+    /// The child was reaped.
+    fn ended(&self, sh: &mut PShared, code: i32) {
+        sh.exited = Some(code);
+        sh.waiters.extend(sh.joiner.take());
+        self.notify(sh);
     }
     fn wait<'a>(&self, g: MutexGuard<'a, PShared>) -> MutexGuard<'a, PShared> {
         self.cv.wait_timeout(g, TICK * 10).map(|(g, _)| g).unwrap_or_else(|e| e.into_inner().0)
@@ -291,8 +299,7 @@ pub fn spawn(cwd: &str, argv: &[String]) -> Result<u64, Answer> {
             }
             if let Ok(Some(st)) = child.try_wait() {
                 let mut sh = pm.lock();
-                sh.exited = Some(exit_code(st));
-                pm.notify(&mut sh);
+                pm.ended(&mut sh, exit_code(st));
                 pm.cv.notify_all();
                 return;
             }
@@ -405,7 +412,7 @@ pub fn release_join(id: u64, w: Waiter) -> bool {
     if sh.exited.is_some() {
         return false;
     }
-    sh.waiters.push(w);
+    sh.joiner = Some(w);
     true
 }
 
@@ -430,6 +437,18 @@ mod tests {
 
     fn argv(a: &[&str]) -> Vec<String> {
         a.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn a_scope_waits_for_the_exit_not_for_the_end_of_the_output() {
+        let q = Queue::new(crate::completion::Waker::headless());
+        let p = Arc::new(Proc { sh: Mutex::new(PShared::default()), cv: Condvar::new(), q: q.clone() });
+        procs().get_or_insert_with(HashMap::new).insert(u64::MAX, p.clone());
+        assert!(release_join(u64::MAX, Waiter { task: 7, seq: 1 }));
+        p.notify(&mut p.lock()); // the end of its output
+        assert!(!q.has_items());
+        p.ended(&mut p.lock(), 0);
+        assert_eq!(q.drain().iter().map(|c| c.task).collect::<Vec<_>>(), [7]);
     }
 
     #[test]
