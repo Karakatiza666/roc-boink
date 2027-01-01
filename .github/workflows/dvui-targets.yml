@@ -296,6 +296,8 @@ jobs:
           scripts/zig-seed.sh
           tools/zig/zig build -Droc=tools/roc/roc dvui-test-fiber dvui-test-sched dvui-test-engine spec-dvui -Ddvui-target=aarch64-linux-gnu --summary all 2>&1 | tee .tmp/ci-logs/tests.log
       - name: urls.txt and boink (aarch64-linux archive, sha256 checked)
+        # Also after a failed test step: the smoke needs boink.
+        if: ${{ !cancelled() }}
         env:
           BUNDLE_URL: ${{ inputs.bundle_url }}
         run: |
@@ -443,6 +445,8 @@ jobs:
           mkdir -p .tmp/ci-logs
           tools/zig/zig build -Droc=tools/roc/roc dvui-test-fiber dvui-test-sched spec-dvui -Ddvui-target=aarch64-macos.15.0 --summary all 2>&1 | tee .tmp/ci-logs/tests.log
       - name: urls.txt and boink (aarch64-macos archive, sha256 checked)
+        # Also after a failed test step: the smoke needs boink.
+        if: ${{ !cancelled() }}
         env:
           BUNDLE_URL: ${{ inputs.bundle_url }}
         run: |
