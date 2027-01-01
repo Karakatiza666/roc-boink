@@ -448,7 +448,8 @@ extension Host {
     /// else its `edited`.
     func showEdited() {
         let page = main
-        page.window.isDocumentEdited = page.node?.attrs["edited"] == "true" || boink_engine_leave_guards() > 0
+        let edited = page.node?.attrs["edited"] == "true" || boink_engine_leave_guards() > 0
+        if page.window.isDocumentEdited != edited { page.window.isDocumentEdited = edited }
     }
 
     /// The sheet "Discard unsaved changes?" on `page`'s window; `answer` gets true for Discard.

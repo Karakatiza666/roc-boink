@@ -98,8 +98,10 @@ extension Host {
         var size = 0
         let ops = boink_engine_ops(&count)
         let arena = boink_engine_arena(&size)
-        let typing = editingSearches()  // Toolbar.swift
         applying = true
+        #if BOINK_TEST
+        watchedSearches = editingSearches()  // Toolbar.swift
+        #endif
         if count > 0, let ops {
             let records = UnsafeBufferPointer(start: ops, count: count)
             let strings = UnsafeBufferPointer(start: arena, count: arena == nil ? 0 : size)
@@ -140,9 +142,18 @@ extension Host {
             logLine("check: \(text)")
         }
         let laidOut = timed ? Bench.now() : 0
+        #if BOINK_TEST
+        noteSearchFocus("the end of the batch")
+        #endif
         if layout { sync() }
+        #if BOINK_TEST
+        noteSearchFocus("the layout")
+        #endif
         if layout && menusDirty { syncMenuBar() }
-        keepSearchFocus(typing)
+        #if BOINK_TEST
+        noteSearchFocus("the menu bar")
+        watchedSearches = []
+        #endif
         let done = timed ? Bench.now() : 0
         #if BOINK_TEST
         probe?.apply += laidOut - applied
@@ -512,8 +523,17 @@ extension Host {
             build(top)
             markChildren(parent)
         }
+        #if BOINK_TEST
+        noteSearchFocus("the records and views")
+        #endif
         syncWindows()
+        #if BOINK_TEST
+        noteSearchFocus("the windows")
+        #endif
         syncPanes()
+        #if BOINK_TEST
+        noteSearchFocus("the panes")
+        #endif
         syncToolbars()
         syncStatusItems()
         dockTile.sync()

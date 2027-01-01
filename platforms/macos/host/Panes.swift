@@ -314,8 +314,11 @@ extension Host {
         }
         for side in panes.sides {
             let attrs = side.node.attrs
-            if let least = attrs["min-width"].flatMap({ UInt32($0) }) { side.item.minimumThickness = CGFloat(least) }
-            side.item.maximumThickness = attrs["max-width"].flatMap { UInt32($0) }.map { CGFloat($0) } ?? NSSplitViewItem.unspecifiedDimension
+            if let least = attrs["min-width"].flatMap({ UInt32($0) }), side.item.minimumThickness != CGFloat(least) {
+                side.item.minimumThickness = CGFloat(least)
+            }
+            let most = attrs["max-width"].flatMap { UInt32($0) }.map { CGFloat($0) } ?? NSSplitViewItem.unspecifiedDimension
+            if side.item.maximumThickness != most { side.item.maximumThickness = most }
         }
     }
 
