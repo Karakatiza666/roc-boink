@@ -1223,13 +1223,31 @@ pub fn waitPoll(device: c.WGPUDevice, idx: ?*const c.WGPUSubmissionIndex) void {
     _ = lib.wgpuDevicePoll(device, 1, idx, 0);
 }
 
-/// Wait until the callback of a map has set `done`, 10 s at most. The device is free between two polls,
-/// so a present does not wait for the GPU work of another thread.
-pub fn waitMap(device: c.WGPUDevice, done: *const std.atomic.Value(bool)) void {
-    const began = monoNs();
+/// The result of a map. It is on the heap, because wgpu can call back late when the device is lost.
+pub const MapReq = struct {
+    done: std.atomic.Value(bool) = .init(false),
+    ok: std.atomic.Value(bool) = .init(false),
+
+    /// After the unmap or the destroy of the buffer, which call back at once. With no callback
+    /// until then (a lost device) the few bytes stay.
+    pub fn end(r: *MapReq, gpa: std.mem.Allocator) void {
+        if (r.done.load(.acquire)) gpa.destroy(r);
+    }
+};
+
+pub fn onMap(status: c.WGPUMapAsyncStatus, _: c.WGPUStringView, ud1: ?*anyopaque, _: ?*anyopaque) callconv(.c) void {
+    const r: *MapReq = @ptrCast(@alignCast(ud1.?));
+    r.ok.store(status == c.WGPUMapAsyncStatus_Success, .release);
+    r.done.store(true, .release);
+}
+
+/// Wait until the callback of a map has set `done`, or the device is lost. There is no limit: a software
+/// GPU can have minutes of work before the read. The device is free between two polls, so a present does
+/// not wait for the GPU work of another thread.
+pub fn waitMap(s: *Service, device: c.WGPUDevice, done: *const std.atomic.Value(bool)) void {
     while (true) {
         _ = lib.wgpuDevicePoll(device, 0, null, 0);
-        if (done.load(.acquire) or monoNs() - began > 10 * std.time.ns_per_s) return;
+        if (done.load(.acquire) or s.isLost()) return;
         sleepUs(100);
     }
 }
@@ -2761,14 +2779,6 @@ const Gpu = struct {
         return null;
     }
 
-    const MapReq = struct { done: std.atomic.Value(bool) = .init(false), ok: std.atomic.Value(bool) = .init(false) };
-
-    fn onMap(status: c.WGPUMapAsyncStatus, _: c.WGPUStringView, ud1: ?*anyopaque, _: ?*anyopaque) callconv(.c) void {
-        const r: *MapReq = @ptrCast(@alignCast(ud1.?));
-        r.ok.store(status == c.WGPUMapAsyncStatus_Success, .release);
-        r.done.store(true, .release);
-    }
-
     /// Copy `size` bytes of `src` at `off` into a mapped buffer and give them (owned).
     /// The count of P that a frame list waits for (frame-pipelining.md 4.4): the highest seq of
     /// its snapshot whose canvas the list writes; `all_seq` when the snapshot overflowed; 0 when
@@ -2823,15 +2833,17 @@ const Gpu = struct {
         const cmd = lib.wgpuCommandEncoderFinish(enc, null);
         lib.wgpuQueueSubmit(g.queue, 1, &cmd);
         lib.wgpuCommandBufferRelease(cmd);
-        var r: MapReq = .{};
+        const r = g.s.gpa.create(MapReq) catch return null;
+        r.* = .{};
+        defer r.end(g.s.gpa);
+        defer lib.wgpuBufferUnmap(tmp);
         var info = std.mem.zeroes(c.WGPUBufferMapCallbackInfo);
         info.mode = c.WGPUCallbackMode_AllowProcessEvents;
         info.callback = onMap;
-        info.userdata1 = &r;
+        info.userdata1 = r;
         _ = lib.wgpuBufferMapAsync(tmp, c.WGPUMapMode_Read, 0, @intCast(size), info);
-        waitMap(g.device, &r.done);
+        waitMap(g.s, g.device, &r.done);
         if (!r.ok.load(.acquire)) return null;
-        defer lib.wgpuBufferUnmap(tmp);
         const ptr: [*]const u8 = @ptrCast(lib.wgpuBufferGetConstMappedRange(tmp, 0, @intCast(size)) orelse return null);
         return g.s.gpa.dupe(u8, ptr[0..@intCast(size)]) catch null;
     }

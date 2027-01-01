@@ -985,7 +985,7 @@ pub const Present = struct {
     }
 
     /// A read waiting for its map.
-    const Pending = struct { buf: c.WGPUBuffer, step: usize, row: u32, bgra: bool, done: std.atomic.Value(bool) = .init(false), ok: std.atomic.Value(bool) = .init(false) };
+    const Pending = struct { buf: c.WGPUBuffer, step: usize, row: u32, bgra: bool, map: *gpu.MapReq };
 
     /// The gate: a frame list handed after record `seq` may run now.
     fn opened(p: *Present, seq: u64) void {
@@ -1059,13 +1059,13 @@ pub const Present = struct {
         }
         if (st.texture != null) lib.wgpuTextureRelease(st.texture);
         if (frame_tex != null) p.count("presented");
-        // 5. The destroys and the reads: the map polls wait with no lock, in slices.
+        // 5. The destroys and the reads: the wait for the maps has no lock.
         p.hold();
         p.runDestroys(r);
         if (n_pending > 0) p.mapReads(r, pending[0..n_pending]);
         p.release();
         if (n_pending > 0) {
-            waitReads(p.dev.device, pending[0..n_pending]);
+            p.waitReads(pending[0..n_pending]);
             p.hold();
             p.finishReads(r, pending[0..n_pending]);
             p.release();
@@ -1479,13 +1479,12 @@ pub const Present = struct {
         dst.layout.rowsPerImage = rd.rect.h;
         const ext: c.WGPUExtent3D = .{ .width = rd.rect.w, .height = rd.rect.h, .depthOrArrayLayers = 1 };
         lib.wgpuCommandEncoderCopyTextureToBuffer(e.enc, &src, &dst, &ext);
-        return .{ .buf = buf, .step = step, .row = row, .bgra = format == c.WGPUTextureFormat_BGRA8Unorm };
-    }
-
-    fn onRead(status: c.WGPUMapAsyncStatus, _: c.WGPUStringView, ud1: ?*anyopaque, _: ?*anyopaque) callconv(.c) void {
-        const x: *Pending = @ptrCast(@alignCast(ud1.?));
-        x.ok.store(status == c.WGPUMapAsyncStatus_Success, .release);
-        x.done.store(true, .release);
+        const map = p.gpa.create(gpu.MapReq) catch {
+            lib.wgpuBufferRelease(buf);
+            return null;
+        };
+        map.* = .{};
+        return .{ .buf = buf, .map = map, .step = step, .row = row, .bgra = format == c.WGPUTextureFormat_BGRA8Unorm };
     }
 
     /// Map the reads (with the scope lock).
@@ -1493,8 +1492,8 @@ pub const Present = struct {
         for (pending) |*x| {
             var info = std.mem.zeroes(c.WGPUBufferMapCallbackInfo);
             info.mode = c.WGPUCallbackMode_AllowSpontaneous;
-            info.callback = onRead;
-            info.userdata1 = x;
+            info.callback = gpu.onMap;
+            info.userdata1 = x.map;
             const rd = r.steps.items[x.step].read;
             _ = lib.wgpuBufferMapAsync(x.buf, c.WGPUMapMode_Read, 0, @as(usize, x.row) * rd.rect.h, info);
         }
@@ -1502,15 +1501,15 @@ pub const Present = struct {
 
     /// Wait for the maps of the reads (screenshots and tests: P waits for the GPU), with no lock. A
     /// destroy of G does not wait for it (`gpu.waitMap`).
-    fn waitReads(device: c.WGPUDevice, pending: []Pending) void {
-        for (pending) |*x| gpu.waitMap(device, &x.done);
+    fn waitReads(p: *Present, pending: []Pending) void {
+        for (pending) |*x| gpu.waitMap(p.s, p.dev.device, &x.map.done);
     }
 
     /// Copy the mapped reads out as RGBA rows (with the scope lock).
-    fn finishReads(_: *Present, r: *uiframe.Record, pending: []Pending) void {
+    fn finishReads(p: *Present, r: *uiframe.Record, pending: []Pending) void {
         for (pending) |*x| {
             const rd = &r.steps.items[x.step].read;
-            if (x.done.load(.acquire) and x.ok.load(.acquire)) {
+            if (x.map.done.load(.acquire) and x.map.ok.load(.acquire)) {
                 const size = @as(usize, x.row) * rd.rect.h;
                 if (lib.wgpuBufferGetConstMappedRange(x.buf, 0, size)) |ptr| {
                     const bytes = @as([*]const u8, @ptrCast(ptr))[0..size];
@@ -1529,6 +1528,7 @@ pub const Present = struct {
             }
             lib.wgpuBufferDestroy(x.buf);
             lib.wgpuBufferRelease(x.buf);
+            x.map.end(p.gpa);
         }
     }
 };

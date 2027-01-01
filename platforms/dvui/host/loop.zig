@@ -641,6 +641,12 @@ fn shootChild(back: *anyopaque, path: []const u8) void {
     screenshot(@ptrCast(@alignCast(back)), path);
 }
 
+/// A screenshot that was not taken fails the step of an `--input` script.
+fn shotFailed(comptime why: []const u8, args: anytype) void {
+    std.debug.print("[host] screenshot: " ++ why ++ "\n", args);
+    if (st.input) |in| in.fail("screenshot: " ++ why, args);
+}
+
 /// The frame drawn so far (after `endRendering`) as a PNG at `path`.
 fn screenshot(back: *Sdl, path: []const u8) void {
     const ps = back.pixelSize();
@@ -649,20 +655,20 @@ fn screenshot(back: *Sdl, path: []const u8) void {
     const pixels = gpa.alloc(u8, @as(usize, w) * h * 4) catch oom();
     defer gpa.free(pixels);
     back.readPixels(.{ .x = 0, .y = 0, .w = ps.w, .h = ps.h }, pixels.ptr) catch {
-        std.debug.print("[host] screenshot: render readback failed\n", .{});
+        shotFailed("render readback failed", .{});
         return;
     };
     var aw = std.Io.Writer.Allocating.initCapacity(gpa, 64 * 1024) catch oom();
     defer aw.deinit();
     dvui.PNGEncoder.write(&aw.writer, pixels, w, h) catch {
-        std.debug.print("[host] screenshot: PNG encoding failed\n", .{});
+        shotFailed("PNG encoding failed", .{});
         return;
     };
     const z = gpa.dupeSentinel(u8, path, 0) catch oom();
     defer gpa.free(z);
     const rc = sys.open(z, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, 0o644);
     if (@as(isize, @bitCast(rc)) < 0) {
-        std.debug.print("[host] screenshot: cannot write {s}\n", .{path});
+        shotFailed("cannot write {s}", .{path});
         return;
     }
     const fd: i32 = @intCast(rc);

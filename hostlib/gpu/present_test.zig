@@ -707,13 +707,13 @@ test "present: threads that wait for the GPU at the same time do not stop the ap
         fn run(device: gpu.c.WGPUDevice, end: *std.atomic.Value(bool)) void {
             while (!end.load(.acquire)) gpu.waitPoll(device, null);
         }
-        fn ask(device: gpu.c.WGPUDevice, end: *std.atomic.Value(bool)) void {
-            gpu.waitMap(device, end);
+        fn ask(s: *gpu.Service, device: gpu.c.WGPUDevice, end: *std.atomic.Value(bool)) void {
+            gpu.waitMap(s, device, end);
         }
     };
     var threads: [3]std.Thread = undefined;
     for (threads[0..2]) |*t| t.* = try std.Thread.spawn(.{}, Waiter.run, .{ f.p.dev.device, &stop });
-    threads[2] = try std.Thread.spawn(.{}, Waiter.ask, .{ f.p.dev.device, &stop });
+    threads[2] = try std.Thread.spawn(.{}, Waiter.ask, .{ f.s, f.p.dev.device, &stop });
     defer {
         stop.store(true, .release);
         for (threads) |t| t.join();
@@ -724,6 +724,27 @@ test "present: threads that wait for the GPU at the same time do not stop the ap
         try r.draw(.none, .over, &v, @ptrCast(&quads), null);
         f.p.wait(try f.p.hand(r));
     }
+}
+
+test "present: the wait for a read has no limit, and ends when the device is lost" {
+    var f = try Fix.init(2) orelse return error.SkipZigTest;
+    defer f.deinit();
+    const device = f.p.dev.device;
+    // The limit was 10 s. This only sleeps.
+    var late: std.atomic.Value(bool) = .init(false);
+    const t = try std.Thread.spawn(.{}, struct {
+        fn run(done: *std.atomic.Value(bool)) void {
+            sleepMs(10_500);
+            done.store(true, .release);
+        }
+    }.run, .{&late});
+    gpu.waitMap(f.s, device, &late);
+    const done = late.load(.acquire);
+    t.join();
+    try std.testing.expect(done);
+    const never: std.atomic.Value(bool) = .init(false);
+    f.s.testLose();
+    gpu.waitMap(f.s, device, &never);
 }
 
 test "present: the scope lock: a scoped kind of G waits while P encodes; its error is its own (T-lock-2)" {

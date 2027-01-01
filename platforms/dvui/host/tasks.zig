@@ -2865,7 +2865,17 @@ fn gpuDeliver() void {
         _ = gpu_shots.swapRemove(n);
         defer gpa.free(s.name);
         defer t.drop(g, &x);
-        if (x.status != 200) continue;
+        if (x.status != 200) {
+            // The read failed: an older picture is not the answer, so the step that asks for it fails.
+            if (x.status == 8 or x.status == 11) {
+                std.debug.print("[host] gpu: no picture of {s}: {s}\n", .{ s.name, if (x.text) |p| p[0..x.text_len] else "no memory" });
+                if (gpu_pictures.fetchRemove(s.name)) |old| {
+                    gpa.free(old.key);
+                    gpa.free(old.value.rgba);
+                }
+            }
+            continue;
+        }
         const bgra = if (x.body) |p| p[0..x.body_len] else continue;
         gpuKeepPicture(s.name, @intCast(x.num >> 32), @truncate(x.num), bgra);
     }
