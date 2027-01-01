@@ -1,0 +1,24 @@
+import sound.Mix
+import sound.Sound
+
+Buses :: [].{
+	master : Mix.Bus
+	master = {
+		var $p1 = Mix.Bus.new
+		$p1 = $p1.own(6, {
+			var $p2 = Mix.Bus.new.called("world").effect(Compress({ threshold_db: -6, ratio: 4, attack_ms: 5, release_ms: 50 }))
+			$p2 = $p2.own(7, Mix.Bus.new.called("steps").gain(0.8))
+			$p2 = $p2.own(8, Mix.Bus.new.called("weather").effect(LowPass({ hz: 8000 })))
+			$p2
+		})
+		$p1 = $p1.own(9, Mix.Bus.new.called("music").gain(0.5).play_on()
+			.duck(Bus(1), { db: -9, attack_ms: 30, release_ms: 400 }))
+		$p1
+	}
+
+	mix : Mix
+	mix = Mix.of(master)
+
+	rain : Sound
+	rain = Sound.of({ id: 7 }).on(mix.bus("weather")).loop()
+}

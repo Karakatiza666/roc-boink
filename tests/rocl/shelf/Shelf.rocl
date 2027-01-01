@@ -1,0 +1,22 @@
+import scene.Level
+import scene.Ref
+import scene.Thing
+
+Kind := [Box, Lid({ of : Ref })]
+
+# A prefab is a function that gives a thing.
+crate : I64 -> Thing(Kind)
+crate = |size| Thing.box(size)
+	lid = Thing.box(1).is(Kind.Lid({ of: &lid }))
+
+shelf : Level(Kind)
+shelf = Level.new({})
+	Thing.box(4).is(Kind.Box)
+	front = crate(3)
+	for i in 0.I64..<2
+		post = Thing.box(i + 5)
+			Thing.box(2).is(Kind.Lid({ of: &front.lid }))
+
+# The boxes of the app. A wrong size stops the build.
+built : Level.Built(Kind)
+built = shelf.build()

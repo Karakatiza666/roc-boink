@@ -1,0 +1,23 @@
+import Yard
+import scene.Do
+import scene.Ref
+
+Patrol :: [].{
+	Job := [Walk(Ref), Look]
+
+	walk = |post| Do.act(Job.Walk(post))
+
+	patrol : Do(Job)
+	patrol = {
+		var $p1 = Do.loop({})
+		$p1 = $p1.own(11, walk(Yard.names.post.nth(0)))
+		$p1 = $p1.own(12, Do.wait(2))
+		$p1 = $p1.own(13, {
+			var $p2 = Do.first({})
+			$p2 = $p2.own(14, Do.act(Job.Look))
+			$p2 = $p2.own(15, walk(Yard.names.post.nth(3)))
+			$p2
+		})
+		$p1
+	}
+}

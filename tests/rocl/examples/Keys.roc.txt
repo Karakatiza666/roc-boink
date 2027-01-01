@@ -1,0 +1,33 @@
+import input.Binding
+import input.Bindings
+import input.Context
+
+Keys :: [].{
+	Act := [Move, Jump, Back].{
+		index : Act -> U64
+		index = |act| match act {
+			Move => 0
+			Jump => 8
+			Back => 9
+		}
+	}
+
+	play : Context(Act)
+	play = {
+		var $p1 = Context.new("play")
+		$p1 = $p1.own(16, Binding.cross(Act.Move, { up: Key(KeyW), left: Key(KeyA), down: Key(KeyS), right: Key(KeyD) }))
+		$p1 = $p1.own(17, Binding.on(Act.Move, Stick(Left)))
+		$p1 = $p1.own(18, Binding.on(Act.Jump, Key(Space)))
+		$p1
+	}
+
+	menu : Context(Act)
+	menu = {
+		var $p1 = Context.new("menu").modal()
+		$p1 = $p1.own(22, Binding.on(Act.Back, Key(Escape)).pressed())
+		$p1
+	}
+
+	keys : Bindings(Act)
+	keys = Bindings.new([("Move", Act.Move), ("Jump", Act.Jump), ("Back", Act.Back)], [play, menu])
+}

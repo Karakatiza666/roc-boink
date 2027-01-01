@@ -1,0 +1,16 @@
+import scene.Level
+import scene.Ref
+import scene.Thing
+
+Kind := [Lamp, Moth({ around : Ref })]
+
+place : U64 -> (F32, F32)
+place = |i| (3 * i.to_f32(), 1)
+
+street : Level(Kind)
+street = Level.new({})
+	for i in 0..<3
+		let (x, z) = place(i)
+		lamp = Thing.spawn(Kind.Lamp).at(x, 3, z)
+		Thing.spawn(Kind.Moth({ around: &lamp })).at(x, 3.2, z)
+	Thing.spawn(Kind.Moth({ around: names.lamp.nth(2) })).at(0, 1, 0)

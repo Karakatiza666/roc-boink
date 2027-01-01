@@ -1,0 +1,15 @@
+import Yard
+import scene.Do
+import scene.Ref
+
+Job := [Walk(Ref), Look]
+
+walk = |post| Do.act(Job.Walk(post))
+
+patrol : Do(Job)
+patrol = Do.loop({})
+	walk(Yard.names.post.nth(0))
+	Do.wait(2)
+	Do.first({})
+		Do.act(Job.Look)
+		walk(Yard.names.post.nth(3))

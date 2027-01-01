@@ -1,0 +1,25 @@
+import input.Binding
+import input.Bindings
+import input.Context
+
+Act := [Move, Jump, Back].{
+	index : Act -> U64
+	index = |act| match act {
+		Move => 0
+		Jump => 8
+		Back => 9
+	}
+}
+
+play : Context(Act)
+play = Context.new("play")
+	Binding.cross(Act.Move, { up: Key(KeyW), left: Key(KeyA), down: Key(KeyS), right: Key(KeyD) })
+	Binding.on(Act.Move, Stick(Left))
+	Binding.on(Act.Jump, Key(Space))
+
+menu : Context(Act)
+menu = Context.new("menu").modal()
+	Binding.on(Act.Back, Key(Escape)).pressed()
+
+keys : Bindings(Act)
+keys = Bindings.new([("Move", Act.Move), ("Jump", Act.Jump), ("Back", Act.Back)], [play, menu])

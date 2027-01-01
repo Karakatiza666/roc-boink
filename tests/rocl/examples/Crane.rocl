@@ -1,0 +1,24 @@
+import scene.Part
+import scene.Rig
+import scene.Rope
+
+State : { slew : F32, arm : { luff : F32, reach : F32 } }
+
+state State
+
+crane : Rig(State)
+crane = Rig.new({})
+	base = Part.box(2, 0.3, 2)
+		# An indented part is joined to its owner. Its own line says how.
+		mast = Part.box(0.3, 3, 0.3).on(0, 0.3, 0).hinge(Y, &slew).centre(0, 3, 0)
+			boom = Part.box(0.2, 0.2, 4) # the arm
+					.on(0, 3, 0)
+					.hinge(X, &arm.luff)
+					.limits(-1.2, 0.1)
+					.centre(0, 0, 4)
+				trolley = Part.box(0.3, 0.1, 0.3).on(0, -0.3, -4).slide(Z, &arm.reach).limits(0.5, 7.5)
+				for side in [-1, 1]
+					lamp = Part.box(0.1, 0.1, 0.1).on(0.2 * side, 0.3, 4)
+			cab = Part.box(0.5, 0.5, 0.5).on(0.8, 1, 0)
+	# Not on the tree: a constraint names its two ends.
+	Rope.between(&trolley, &mast, 9)

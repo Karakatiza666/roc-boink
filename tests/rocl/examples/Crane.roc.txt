@@ -1,0 +1,67 @@
+import scene.Part
+import scene.Rig
+import scene.Rope
+import scene.Ref
+
+Crane :: [].{
+	names : { base : Ref, boom : Ref, cab : Ref, lamp : Ref, mast : Ref, trolley : Ref }
+	names = { base: Ref.of("base"), boom: Ref.of("boom"), cab: Ref.of("cab"), lamp: Ref.of("lamp"), mast: Ref.of("mast"), trolley: Ref.of("trolley") }
+
+	State : { slew : F32, arm : { luff : F32, reach : F32 } }
+
+	at_slew : State, b, (_, b -> (_, c)) -> (State, c)
+	at_slew = |s0, b, f| {
+		(a, c) = f(s0.slew, b)
+		({ ..s0, slew: a }, c)
+	}
+
+	at_arm_luff : State, b, (_, b -> (_, c)) -> (State, c)
+	at_arm_luff = |s0, b, f| {
+		s1 = s0.arm
+		(a, c) = f(s1.luff, b)
+		({ ..s0, arm: { ..s1, luff: a } }, c)
+	}
+
+	at_arm_reach : State, b, (_, b -> (_, c)) -> (State, c)
+	at_arm_reach = |s0, b, f| {
+		s1 = s0.arm
+		(a, c) = f(s1.reach, b)
+		({ ..s0, arm: { ..s1, reach: a } }, c)
+	}
+
+	crane : Rig(State)
+	crane = {
+		var $p1 = Rig.new({})
+		$p1 = $p1.own(11, {
+			var $p2 = Part.box(2, 0.3, 2).named(Ref.of("base"))
+			$p2 = $p2.own(13, {
+				var $p3 = Part.box(0.3, 3, 0.3).on(0, 0.3, 0).hinge(Y, at_slew).centre(0, 3, 0).named(Ref.of("mast"))
+				$p3 = $p3.own(14, {
+					var $p4 = Part.box(0.2, 0.2, 4) # the arm
+						.on(0, 3, 0)
+						.hinge(X, at_arm_luff)
+						.limits(-1.2, 0.1)
+						.centre(0, 0, 4)
+						.named(Ref.of("boom"))
+					$p4 = $p4.own(19, Part.box(0.3, 0.1, 0.3).on(0, -0.3, -4).slide(Z, at_arm_reach).limits(0.5, 7.5).named(Ref.of("trolley")))
+					$p4 = (|p5| {
+						var $p5 = p5
+						var $n1 = 0.U64
+						for side in [-1, 1] {
+							n1 = $n1
+							$n1 = n1 + 1
+							$p5 = $p5.own(21, Part.box(0.1, 0.1, 0.1).on(0.2 * side, 0.3, 4).named(Ref.of("lamp").nth(n1)))
+						}
+						$p5
+					})($p4)
+					$p4
+				})
+				$p3 = $p3.own(22, Part.box(0.5, 0.5, 0.5).on(0.8, 1, 0).named(Ref.of("cab")))
+				$p3
+			})
+			$p2
+		})
+		$p1 = $p1.own(24, Rope.between(Ref.of("trolley"), Ref.of("mast"), 9))
+		$p1
+	}
+}

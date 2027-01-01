@@ -1,0 +1,16 @@
+import sound.Mix
+import sound.Sound
+
+master : Mix.Bus
+master = Mix.Bus.new
+	Mix.Bus.new.called("world").effect(Compress({ threshold_db: -6, ratio: 4, attack_ms: 5, release_ms: 50 }))
+		Mix.Bus.new.called("steps").gain(0.8)
+		Mix.Bus.new.called("weather").effect(LowPass({ hz: 8000 }))
+	Mix.Bus.new.called("music").gain(0.5).play_on()
+			.duck(Bus(1), { db: -9, attack_ms: 30, release_ms: 400 })
+
+mix : Mix
+mix = Mix.of(master)
+
+rain : Sound
+rain = Sound.of({ id: 7 }).on(mix.bus("weather")).loop()
