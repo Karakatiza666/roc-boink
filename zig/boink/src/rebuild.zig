@@ -10,17 +10,20 @@ const FileHash = @import("file_hash.zig").FileHash;
 const Allocator = std.mem.Allocator;
 const runnerm = @import("runner.zig");
 const statichtml = @import("statichtml.zig");
+const keepm = @import("keep.zig");
 
 /// The hash of a build of the copy `dir` of an app, its app file `app`: the arguments `args`, the roc
 /// program, the code of each module that roc reads (in the copy without comments), the files that they
 /// import, and the hosts of the platforms.
-pub fn key(a: Allocator, io: Io, path_env: []const u8, roc: []const u8, args: []const []const u8, dir: []const u8, app: []const u8) !u64 {
+/// With `.types`, of the modules only their type declarations (keep.zig `typesHash`) and no host:
+/// what the verdict "a type has no codec" depends on (dev mode's kept model).
+pub fn key(a: Allocator, io: Io, path_env: []const u8, roc: []const u8, args: []const []const u8, dir: []const u8, app: []const u8, of: enum { build, types }) !u64 {
     const cwd = Io.Dir.cwd();
     var h = FileHash.init(0x4539);
     for (args) |x| text(&h, x);
     text(&h, try program(a, io, path_env, roc));
     const src = try cwd.readFileAlloc(io, try std.fs.path.join(a, &.{ dir, app }), a, .limited(64 << 20));
-    number(&h, statichtml.codeHash(src));
+    if (of == .build) number(&h, statichtml.codeHash(src));
     var files: std.ArrayList(runnerm.Source) = .empty;
     try files.appendSlice(a, try runnerm.allSources(a, io, dir, src));
     // All modules of the copy, however they are imported: one too many costs a build, one too few
@@ -45,6 +48,10 @@ pub fn key(a: Allocator, io: Io, path_env: []const u8, roc: []const u8, args: []
         if ((try seen.getOrPut(a, path)).found_existing) continue;
         text(&h, path);
         const data = cwd.readFileAlloc(io, path, a, .limited(1 << 30)) catch "";
+        if (of == .types) {
+            if (std.mem.endsWith(u8, path, ".roc")) keepm.typesHash(&h, data);
+            continue;
+        }
         if (std.mem.startsWith(u8, path, copy) and std.mem.endsWith(u8, path, ".roc")) number(&h, statichtml.codeHash(data)) else number(&h, FileHash.hash(0, data));
         // The host of a platform: `targets/` beside its module.
         const at = std.fs.path.dirname(path) orelse ".";
@@ -156,7 +163,7 @@ test "key: the code of the copy, what it imports, a package, the host, the argum
     const dir = try std.fs.path.join(a, &.{ root, "copy" });
     const now = struct {
         fn f(al: Allocator, r: []const u8, d: []const u8, args: []const []const u8) !u64 {
-            return key(al, testing.io, "", try std.fs.path.join(al, &.{ r, "roc" }), args, d, "app.roc");
+            return key(al, testing.io, "", try std.fs.path.join(al, &.{ r, "roc" }), args, d, "app.roc", .build);
         }
     }.f;
     const args: []const []const u8 = &.{"--opt=dev"};

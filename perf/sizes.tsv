@@ -34,6 +34,7 @@
 # note: tool/boink.x86_64-linux 6480320 (by hand on the rebased plugin-release, no systemd-run, 2026-12-28; record 6416104, before 6403432 with npm support): the runner and static export on five targets, the export file name check (case folding with the NTFS uppercase table), the Windows fixes; measured + 1 %, rounded up to 64 B, approved by the user on 2026-12-28. The other rows were not recorded again.
 # note: bundle/roc-boink-plugin.tar.zst 490383 (by hand on 91ccc2d0, 2026-12-28): the compressed roc-boink-plugin bundle of scripts/release-plugin.sh (normalized hosts, roc bundle --compression 19) with the runner hosts of five targets and kernel32.lib (P9); 2517768 B expanded. A record with no budget, user decision (docs/design/plugin-hosts-design.md Q7). perf-record.sh does not measure bundle/* rows and keeps them.
 # note: bundle/roc-boink-web.tar.zst 904547 (by hand on b43bf2ece, 2026-12-28): the compressed roc-boink-web bundle of scripts/release.sh (ROCCONSTEIN_URLS=none, roc bundle --compression 19) with the export hosts of five targets and kernel32.lib (P11); 6413517 B expanded. The four new targets add about 361000 B compressed (the same files with and without them, tar and zstd -19: 903543 / 542202) and 2055618 B expanded. A record with no budget, user decision (docs/design/plugin-hosts-design.md section 11). perf-record.sh does not measure bundle/* rows and keeps them.
+# note: tool/boink.x86_64-linux 6480640 (by hand on the keep-codec branch, no systemd-run, 2026-12-31; measured 6480616, master 6479592): the kept model of `boink dev` (the codec verdict by all type declarations that roc reads, the address of a routed app, the missing method in the message); +320 B of budget, the least that fits. The record column was not measured again.
 # commit: 2b865ebc dirty
 # date: 2026-12-27T11:35:39Z
 # machine: AMD Ryzen AI 9 HX 370 w/ Radeon 890M, 24 threads, 91 GiB, kernel 7.0.0-48-generic, governor performance, load 31.38 26.30 31.36
@@ -82,7 +83,7 @@ web/controls.js.raw	3211	3264
 web/controls.js.br	1292	1344
 web/js.js.raw	4050	4096
 web/js.js.br	1319	1344
-tool/boink.x86_64-linux	6416104	6480320
+tool/boink.x86_64-linux	6416104	6480640
 bundle/roc-boink-plugin.tar.zst	490383	-
 bundle/roc-boink-web.tar.zst	904547	-
 dvui/headless/libhost.a	4315504	-
