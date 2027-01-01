@@ -165,6 +165,12 @@ jobs:
             tools/roc/roc check $ROC_LOWER examples/blitz/counter_l3/counter.roc || [ $? -eq 2 ] # 2: warnings only
             scripts/blitz.sh host-deps
             ;;
+          # release-apps: the licenses of the Blitz spec platform come from `cargo tree --offline`
+          # for all of its targets, whose crates the build of the host alone does not fetch.
+          web-more)
+            scripts/blitz.sh sources
+            (cd platforms/blitz/host && cargo fetch)
+            ;;
           esac
       - name: scripts/ci.sh
         run: |
