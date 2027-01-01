@@ -128,12 +128,13 @@ The bundle `rocco` (`packages/rocco`, `roc-boink/rocco` in a Talon registry) nam
 | Step | Repository | What | Then green |
 |---|---|---|---|
 | 1 | rocconstein | Push `main` with the new packages, no tag. This commit is E1. Its CI can fail, because its pin names an older roc-boink | - |
-| 2 | roc-boink | `.rocconstein-version` names E1. Push `master`, no tag. This commit is B1. Push it also to a branch `macos-ci-NAME` and a branch `ios-ci-NAME`, because `macos.yml` and `ios.yml` do not run on `master` | `ci.sh`, with the step `rocco`, and the jobs `games` of the two workflows |
+| 2 | roc-boink | `.rocconstein-version` names E1. Push `master`, no tag. This commit is B1. For the games, see the list below | `ci.sh`, with the step `rocco`, and the jobs `games` of the two workflows |
 | 3 | rocconstein | `.roc-boink-version` names B1, and the CHANGELOG has its date. Push `main`. This commit is E2 | all of its CI |
 | 4 | rocconstein | `scripts/release.sh VERSION` on E2, then the tag on E2 and the upload ([its RELEASING.md](https://github.com/Karakatiza666/rocconstein/blob/main/docs/RELEASING.md)) | - |
 | 5 | roc-boink | `.rocconstein-version` names E2, the commit of the tag. Make the release with the `urls.txt` of step 4 in `ROCCONSTEIN_URLS` (section 2), then tag it | the step `rocco` and the release checks |
 | 6 | rocconstein | `.roc-boink-version` names the commit of the roc-boink tag. This is no new release | its CI |
 
+- `macos.yml` and `ios.yml` do not run on `master`. For the games of step 2, push B1 with one more commit to a test branch. macOS: a branch `macos-ci-NAME`, with the rows `game dots` and `game cove` in `ci/macos-jobs`. iOS: a branch `ios-ci-NAME`, with `[only ios games]` in the commit message. These commits do not go to `master`.
 - In step 5 the pin must be E2 and not E1, also when the packages are equal: `scripts/release-plugin.sh` stops when `.tmp/rocconstein` is not at the commit in the `manifest.json` of the release.
 - A repair in rocconstein after step 1 goes into E2. When `packages/rocco` needs it too, do step 2 again. A repair in roc-boink gives a new B1, and step 3 names that one.
 - After the tag of step 4 a repair of a package needs a new version of rocconstein. So do the dry run of section 2 with both repositories before step 4.
