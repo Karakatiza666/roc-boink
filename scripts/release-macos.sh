@@ -695,6 +695,7 @@ boink_gpu_case() {
 		echo 'out=; app=; for a in "$@"; do case $a in --output=*) out=${a#--output=} ;; *.roc) app=$a ;; esac; done'
 		echo '[ -n "$out" ] || { out=${app##*/}; out=${out%.roc}; }'
 		printf '%s\n' 'case $app in *gpu.roc) printf "\317\372\355\376 boink:core.GpuDevice.open!" > "$out" ;; *audio.roc|*opus.roc) printf "\317\372\355\376 boink:core.Audio.open!.media" > "$out" ;; *media.roc) printf "\317\372\355\376 boink:core.Saves.libmedia" > "$out" ;; *packs.roc) printf "\317\372\355\376 boink:core.Asset.open!.media" > "$out" ;; *) printf "\317\372\355\376 plain" > "$out" ;; esac'
+		echo 'echo "0 errors and 0 warnings found in 1 ms"'
 	} > "$w/bin/fakeroc"
 	chmod +x "$w/bin/fakeroc"
 	for app in gpu media packs audio opus plain; do
