@@ -1204,11 +1204,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/checkout@v7
-        with:
-          repository: Karakatiza666/rocconstein
-          ref: macos-ci-game
-          path: .tmp/rocconstein
+      - name: rocconstein at the commit of .rocconstein-version
+        run: scripts/fetch-rocconstein.sh
       - uses: ./.github/actions/setup-mac
       - uses: ./.github/actions/select-xcode
       - name: host test
