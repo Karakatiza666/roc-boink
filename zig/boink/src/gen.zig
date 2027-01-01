@@ -26582,6 +26582,22 @@ test "a lambda of a handler with a `Ctx` reads locals bound before it, so it doe
     };
 }
 
+test "a lambda of a handler of a route page reads locals, which hold the page's fields and the layout's at its statement" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src = "<script lang=\"roc\">\nModel : { email : Str, busy : Bool, list : List({ id : U64 }) }\n\ninit : {} -> Model\ninit = |_| { email: \"\", busy: Bool.False, list: [] }\n</script>\n" ++
+        "<main><form onsubmit={|_, ctx| { email = \"a\"; ctx.at(busy, user: root.user).run!(|io, w| go!(email, root.user, io, w)) }}><button>a</button></form>\n" ++
+        "{#each list as it (it.id)}<button onclick={|_, ctx| ctx.at(busy).latest!(\"k\", |io, w| go!(it.id, email, io, w))}>b</button>{/each}</main>";
+    var d: Diag = .{ .gpa = a, .file = "P.boink", .src = src };
+    const out = try compile(a, src, .{ .file = "P.boink", .module = "P", .schema = &schemam.html, .route = .{ .role = .page, .layouts = &.{.{ .name = "root", .module = "RoutesLayout" }} } }, &d);
+    try expectIn(out.roc, &.{
+        "|_| \"a\")\n\t\t\t\tboink_r1 = (boink_props.email.get)($boink_m, boink_env, boink_d)\n\t\t\t\tboink_r2 = (boink_props.root.get)($boink_m, boink_env, boink_d).user\n",
+        "|io, w| go!(boink_r1, boink_r2, io, w)",
+        "boink_r1 = boink_item_0(boink_step, boink_props, $boink_m, boink_env, boink_d).id\n",
+    }, &.{});
+}
+
 test "a route page with `Io(Model)` is an error: its `ctx` is the app's" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();

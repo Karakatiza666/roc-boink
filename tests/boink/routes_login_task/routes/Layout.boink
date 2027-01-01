@@ -1,0 +1,10 @@
+<script lang="roc">
+Session : [SignedIn(Str), Checking, Anonymous]
+
+Model : { user : Session }
+
+init : Str -> Model
+init = |_flags| { user: Anonymous }
+</script>
+
+<div>{@render children()}</div>

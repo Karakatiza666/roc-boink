@@ -1,0 +1,68 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+import core.Writer
+
+# The same read in the other places of a page's handler: an item and its `{@const}`, under
+# `{#if}`, in `{#await}`, in a snippet, before and after a write, and with each way to start.
+User : { id : U64, name : Str }
+
+Model : { users : List(User), name : Str, adding : Bool, log : Str }
+
+init : {} -> Model
+init = |_| { users: [], name: "", adding: Bool.False, log: "" }
+
+add! : Str, Io({}), { adding : Writer(Bool), users : Writer(List(User)) } => Try({}, [Canceled])
+add! = |name, io, w| {
+	io.sleep!(1)?
+	w.users.write!(|l| l.append({ id: l.len(), name }))
+	w.adding.write!(|_| Bool.False)
+	Ok({})
+}
+
+remove! : U64, Io({}), Writer(List(User)) => Try({}, [Canceled])
+remove! = |id, io, w| {
+	io.sleep!(1)?
+	w.write!(|l| l.drop_if(|u| u.id == id))
+	Ok({})
+}
+
+say! : Str, Io({}), Writer(Str) => Try({}, [Canceled])
+say! = |s, io, w| {
+	io.sleep!(1)?
+	w.write!(|l| "${l}${s}")
+	Ok({})
+}
+
+size! : Str, Io({}) => Try(U64, [Canceled])
+size! = |s, io| {
+	io.sleep!(1)?
+	Ok(s.count_utf8_bytes())
+}
+</script>
+
+{#snippet part(s)}<button onclick={|_, ctx| ctx.at(log).first!("part", |io, w| say!("${s}${name}", io, w))}>part</button>{/snippet}
+
+<section>
+	<form onsubmit={|_, ctx| {
+		adding = Bool.True
+		ctx.at(adding, users).run!(|io, w| add!(name, io, w))
+		name = ""
+		ctx.at(log).latest!("log", |io, w| say!(name, io, w))
+	}}><input bind:value={name} /></form>
+	{#each users as user (user.id)}
+		{@const label = "${user.name} ${name}"}
+		<div>
+			<button onclick={|_, ctx| ctx.at(users).run!(|io, w| remove!(user.id, io, w))}>Delete</button>
+			<button onclick={|_, ctx| ctx.at(log).run!(|io, w| { f = |s| "${s}${label}"; say!(f(user.name), io, w) })}>{label}</button>
+		</div>
+	{/each}
+	{#if adding}<button onclick={|_, ctx| ctx.at(log).debounce!("late", 5, |l| "${l}${name}")}>late</button>{/if}
+	{#await |io| size!(name, io)}
+		<i>Wait</i>
+	{:then size}
+		<button onclick={|_, ctx| ctx.at(log).run!(|io, w| say!("${size.to_str()}${name}", io, w))}>size</button>
+	{/await}
+	<boink:effect at={log} run={|io, w| say!(name, io, w)} />
+	{@render part(log)}
+</section>

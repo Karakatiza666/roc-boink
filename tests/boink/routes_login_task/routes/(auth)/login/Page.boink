@@ -1,0 +1,43 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+import core.Writer
+
+# The task of a page's form reads `email` and `password`, which a page reads through its
+# props. Roc refuses a lambda that reads a `var` (from nightly 12-27 on), so each read is a
+# local before the statement.
+Session : [SignedIn(Str), Checking, Anonymous]
+
+Model : { email : Str, password : Str, busy : Bool, error : Str }
+
+init : {} -> Model
+init = |_| { email: "", password: "", busy: Bool.False, error: "" }
+
+sign_in! : Str, Str, Io({}), { busy : Writer(Bool), error : Writer(Str), user : Writer(Session) } => Try({}, [Canceled])
+sign_in! = |email, password, io, w| {
+	io.sleep!(1)?
+	if password == "" w.error.write!(|_| "No password.") else w.user.write!(|_| SignedIn(email))
+	w.busy.write!(|_| Bool.False)
+	Ok({})
+}
+</script>
+
+<main>
+	{#match root.user}
+		{:case SignedIn(_)}
+			<boink:effect do={|ctx| Router.push!(ctx, Route.href(Admin))} />
+		{:case Checking}
+			<span>Wait</span>
+		{:case Anonymous}
+			<form onsubmit={|_, ctx| {
+				busy = Bool.True
+				error = ""
+				ctx.at(busy, error, user: root.user).run!(|io, w| sign_in!(email, password, io, w))
+			}}>
+				<input type="email" bind:value={email} disabled={busy} />
+				<input type="password" bind:value={password} disabled={busy} />
+				{#if !error.is_empty()}<p>{error}</p>{/if}
+				<button type="submit" disabled={busy}>{if busy "Wait" else "Sign in"}</button>
+			</form>
+	{/match}
+</main>
