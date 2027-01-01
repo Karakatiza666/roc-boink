@@ -2726,7 +2726,7 @@ fn nativeFiles(ctx: *Ctx, args: []const [:0]const u8, code: u8) !u8 {
             names = try std.fmt.allocPrint(ctx.a, "{s}libboink_{t}, ", .{ names, part });
             if (part.notices()) |text| names = try std.fmt.allocPrint(ctx.a, "{s}licenses/{s}, ", .{ names, text });
         }
-        try Io.File.stdout().writeStreamingAll(ctx.io, try std.fmt.allocPrint(ctx.a, "boink: {s} uses libraries of boink: {s}and the assets are beside it; ship them with it\n", .{ p, names }));
+        try Io.File.stdout().writeStreamingAll(ctx.io, try std.fmt.allocPrint(ctx.a, "boink: {s} uses libraries of boink: {s}{s} beside it; ship them with it\n", .{ p, names, if (r.parts.contains(.media)) "and the assets are" else "which are" }));
     }
     return code;
 }
@@ -3436,6 +3436,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
         var argv = try rocArgv(ctx, roc, sub);
         try argv.appendSlice(ctx.a, pass.items);
         try argv.appendSlice(ctx.a, tail);
+        if (std.mem.eql(u8, sub, "run")) return runApp(ctx, run_about, argv.items, app, pass.items);
         return spawnInherit(ctx, run_about, argv.items);
     }
 
@@ -3544,7 +3545,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     var run_argv = try rocArgv(ctx, roc, "run");
     try run_argv.appendSlice(ctx.a, pass.items);
     try run_argv.appendSlice(ctx.a, tail);
-    return spawnInherit(ctx, run_about, run_argv.items);
+    return runApp(ctx, run_about, run_argv.items, app, pass.items);
 }
 
 /// The warnings of held.zig for the files of a build with the options `pass`. A build for `dev` has right values.
@@ -3895,12 +3896,37 @@ fn plainRoc(ctx: *Ctx, args: []const [:0]const u8) !u8 {
 const run_about: limitm.About = .{ .kind = .app, .name = "`roc run`" };
 
 fn spawnInherit(ctx: *Ctx, about: limitm.About, argv: []const []const u8) !u8 {
+    return spawnInheritEnv(ctx, about, argv, null);
+}
+
+/// `env` null: boink's own.
+fn spawnInheritEnv(ctx: *Ctx, about: limitm.About, argv: []const []const u8, env: ?*const std.process.Environ.Map) !u8 {
     flushErr(ctx);
-    var child = limitm.spawn(ctx.io, about, .{ .argv = argv }) catch |e| {
+    var child = limitm.spawn(ctx.io, about, .{ .argv = argv, .environ_map = env }) catch |e| {
         try ctx.err.print(ctx.a, "boink: cannot run {s}: {s}\n", .{ argv[0], @errorName(e) });
         return 2;
     };
     return rocCode(ctx, try limitm.wait(ctx.io, &child));
+}
+
+/// `spawnInherit` of the `roc run` of `app`. A DVUI app gets the SQLite library of its platform
+/// in `BOINK_SQLITE_LIB` (media.zig `sqliteLibrary`). `pass`: roc's options.
+fn runApp(ctx: *Ctx, about: limitm.About, argv: []const []const u8, app: []const u8, pass: []const []const u8) !u8 {
+    const library = try runSqliteLibrary(ctx, app, pass) orelse return spawnInherit(ctx, about, argv);
+    var env = try ctx.env.clone(ctx.a);
+    try env.put("BOINK_SQLITE_LIB", library);
+    return spawnInheritEnv(ctx, about, argv, &env);
+}
+
+fn runSqliteLibrary(ctx: *Ctx, app: []const u8, pass: []const []const u8) !?[]const u8 {
+    if (ctx.env.get("BOINK_SQLITE_LIB") != null) return null;
+    const src = Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20)) catch return null;
+    if (schemam.forApp(src) != &schemam.dvui) return null;
+    var spec = stagem.platformString(src) orelse return null;
+    for (pass, 0..) |x, k| if (std.mem.eql(u8, x, "--replace-dep") and k + 2 < pass.len and std.mem.eql(u8, pass[k + 1], spec)) {
+        spec = pass[k + 2];
+    };
+    return mediam.sqliteLibrary(ctx.a, ctx.io, ctx.env, std.fs.path.dirname(app) orelse ".", spec, dvuigpum.target(&.{}));
 }
 
 /// The exit code of boink for roc's end, as a shell gives it: roc's exit code, or 128 + N

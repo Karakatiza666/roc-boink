@@ -4876,9 +4876,25 @@ fn resCall(i: *Info, kind: u32, num: u64, a: *Args) Answer {
 fn sqliteService() error{OutOfMemory}!*sqlite.Service {
     if (real.sqlite) |s| return s;
     const s = try gpa.create(sqlite.Service);
-    s.* = sqlite.Service.init(gpa, &real.queue, .{});
+    s.* = sqlite.Service.init(gpa, &real.queue, .{ .library = sqliteLibrary() });
     real.sqlite = s;
     return s;
+}
+
+var sqlite_path: [4200]u8 = undefined;
+
+/// `libboink_sqlite` from `$BOINK_SQLITE_LIB`, else beside the program. Null on macOS: the
+/// library of the system (hostlib/sqlite `c.zig`). `boink build` finds the file name in the
+/// program of an app that uses `Sqlite` (media.zig).
+fn sqliteLibrary() ?[*:0]const u8 {
+    if (builtin.os.tag.isDarwin()) return null;
+    if (std.c.getenv("BOINK_SQLITE_LIB")) |p| return p;
+    var exe: [4096]u8 = undefined;
+    const self = os.selfExe(&exe) orelse return null;
+    const dir = std.fs.path.dirname(self) orelse return null;
+    const name = if (builtin.os.tag == .windows) "\\boink_sqlite.dll" else "/libboink_sqlite.so";
+    const path = std.fmt.bufPrintSentinel(&sqlite_path, "{s}{s}", .{ dir, name }, 0) catch return null;
+    return path.ptr;
 }
 
 /// The task `owner` was canceled or ended (hostlib/sqlite `release`).

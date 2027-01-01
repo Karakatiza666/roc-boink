@@ -4,7 +4,7 @@
 # | Bundle                  | Kind     | From              | Holds                                            |
 # |-------------------------|----------|-------------------|--------------------------------------------------|
 # | roc-boink-dvui          | package  | packages/dvui     | the .roc modules (Dvui, Prop, Style, ...), the license files |
-# | roc-boink-dvui-platform | platform | platforms/dvui    | the window platform at the root: main.roc (core by its release URL), the modules and one targets/ directory each for x64glibc (libhost.a, libSDL3.a, libaccesskit.a, libunwind.a, the C runtime files), arm64glibc (the same without AccessKit: no screen readers), x64mingw (the window host, SDL3, AccessKit, the MinGW runtime and import libraries) and arm64mac (made on a Mac: libhost.a, libSDL3.a, libaccesskit.a, .tbd stubs); headless/: the headless platform as a whole directory (its main.roc, the modules, the four targets/ with the headless host, no SDL); gpu.roc: the window platform with the GPU host (targets/T/libhost-gpu.a) for an app that uses core GpuDevice, and gpu/T/ (wgpu-native) with gpu/wgpu-native.md; media/T/: the libraries of files, saves, packs and sounds (`zig build media-libs`), with their licenses in media/; LICENSE, THIRD_PARTY_NOTICES.md, THIRD_PARTY_LICENSES.md, licenses/ |
+# | roc-boink-dvui-platform | platform | platforms/dvui    | the window platform at the root: main.roc (core by its release URL), the modules and one targets/ directory each for x64glibc (libhost.a, libSDL3.a, libaccesskit.a, libunwind.a, the C runtime files), arm64glibc (the same without AccessKit: no screen readers), x64mingw (the window host, SDL3, AccessKit, the MinGW runtime and import libraries) and arm64mac (made on a Mac: libhost.a, libSDL3.a, libaccesskit.a, .tbd stubs); headless/: the headless platform as a whole directory (its main.roc, the modules, the four targets/ with the headless host, no SDL); gpu.roc: the window platform with the GPU host (targets/T/libhost-gpu.a) for an app that uses core GpuDevice, and gpu/T/ (wgpu-native) with gpu/wgpu-native.md; media/T/: the libraries of files, saves, packs, sounds and SQLite (`zig build media-libs`), with their licenses in media/; LICENSE, THIRD_PARTY_NOTICES.md, THIRD_PARTY_LICENSES.md, licenses/ |
 #
 # An app names one URL: `pf: platform "<roc-boink-dvui-platform URL>"`, with core and
 # `dvui: "<roc-boink-dvui URL>"`. `roc build app.roc` makes the window app. `boink build
@@ -115,6 +115,8 @@ print(m["base_url"].rstrip("/"))
 	scripts/package-dvui.sh platform "$st" gpu "$core_url" $targets || die "release_dvui: the GPU platform's stage"
 	# shellcheck disable=SC2086
 	media_libs "$st" $targets
+	# shellcheck disable=SC2086
+	sqlite_libs "$st" $targets
 	scripts/package-dvui.sh license-files "$st" || die "release_dvui: the license files"
 	dvui_one_core "$st" "$core_url" || die "release_dvui: the stage of roc-boink-dvui-platform has a second core"
 	# shellcheck disable=SC2086

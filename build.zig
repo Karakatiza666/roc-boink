@@ -1514,16 +1514,18 @@ fn addSqlite(b: *std.Build) void {
     step.dependOn(&mac_obj.step);
 }
 
-/// Module `hostsqlite` (hostlib/sqlite). On a non-Apple target the host must also link
-/// `sqliteAmalgamation`.
+/// Module `hostsqlite` (hostlib/sqlite) of a test host. On a non-Apple target the host must
+/// also link `sqliteAmalgamation`.
 fn hostSqlite(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Module {
-    return b.createModule(.{
+    const module = b.createModule(.{
         .root_source_file = b.path("hostlib/sqlite/sqlite.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,
         .imports = &.{.{ .name = "hostio", .module = hostIo(b, target, optimize) }},
     });
+    addSqliteOptions(b, module, true);
+    return module;
 }
 
 /// The SQLite amalgamation (public domain) as a static library, for hosts on targets without
@@ -1540,6 +1542,24 @@ fn sqliteAmalgamation(b: *std.Build, target: std.Build.ResolvedTarget, optimize:
 fn addSqliteAmalgamationSource(b: *std.Build, mod: *std.Build.Module) void {
     const dep = b.lazyDependency("sqlite_amalgamation", .{}) orelse return;
     addSqliteSource(dep, mod);
+}
+
+/// `amalgamation`: the host links `sqliteAmalgamation`; else it loads `libboink_sqlite`
+/// (hostlib/sqlite `c.zig`; Apple loads the system library in both).
+fn addSqliteOptions(b: *std.Build, module: *std.Build.Module, amalgamation: bool) void {
+    const options = b.addOptions();
+    options.addOption(bool, "amalgamation", amalgamation);
+    module.addOptions("sqlite_options", options);
+}
+
+/// `libboink_sqlite`: the SQLite amalgamation as a shared library, which `boink build` puts
+/// beside a DVUI app that uses core `Sqlite` (Linux and Windows). Null until it is fetched.
+fn sqliteLib(b: *std.Build, target: std.Build.ResolvedTarget) ?*std.Build.Step.Compile {
+    const dep = b.lazyDependency("sqlite_amalgamation", .{}) orelse return null;
+    const mod = b.createModule(.{ .target = target, .optimize = .ReleaseSafe, .link_libc = true, .pic = true, .strip = true, .sanitize_c = .off });
+    addSqliteSource(dep, mod);
+    if (target.result.os.tag == .windows) mod.addCMacro("SQLITE_API", "__declspec(dllexport)");
+    return hostLib(b, "boink_sqlite", mod, .dynamic);
 }
 
 fn addSqliteSource(dep: *std.Build.Dependency, mod: *std.Build.Module) void {
@@ -3215,7 +3235,7 @@ fn hostLib(b: *std.Build, name: []const u8, module: *std.Build.Module, linkage: 
 
 /// The libraries of `hostMediaLibs` for each target of the native hosts, into zig-out/media/NAME/.
 fn addMediaLibs(b: *std.Build) void {
-    const step = b.step("media-libs", "Build libboink_media, libboink_packs, libboink_audio and libboink_opus for each target of the native hosts into zig-out/media/ (Android needs the NDK, and is skipped without it)");
+    const step = b.step("media-libs", "Build libboink_media, libboink_packs, libboink_audio, libboink_opus and libboink_sqlite (Linux, Windows) for each target of the native hosts into zig-out/media/ (Android needs the NDK, and is skipped without it)");
     const ndk = b.graph.environ_map.get("ANDROID_NDK_HOME") orelse "/opt/android-sdk/ndk/27.2.12479018";
     const sysroot = b.fmt("{s}/toolchains/llvm/prebuilt/linux-x86_64/sysroot", .{ndk});
     const has_ndk = !std.meta.isError(std.Io.Dir.accessAbsolute(b.graph.io, sysroot, .{}));
@@ -3239,6 +3259,11 @@ fn addMediaLibs(b: *std.Build) void {
         const headers = if (android) sysroot else null;
         for (hostMediaLibs(b, target, x.linkage, headers)) |made| {
             const lib = made orelse return;
+            step.dependOn(&b.addInstallFileWithDir(lib.getEmittedBin(), .{ .custom = b.fmt("media/{s}", .{x.name}) }, lib.out_filename).step);
+        }
+        // macOS and iOS have the system library; Android has no SQLite yet.
+        if (!android and !target.result.os.tag.isDarwin()) {
+            const lib = sqliteLib(b, target) orelse return;
             step.dependOn(&b.addInstallFileWithDir(lib.getEmittedBin(), .{ .custom = b.fmt("media/{s}", .{x.name}) }, lib.out_filename).step);
         }
     }
@@ -4359,17 +4384,14 @@ fn addTls(b: *std.Build, m: *std.Build.Module) void {
     m.addImport("boink_engine", b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig") }));
     // ST1b: storage and picked files (hostlib/store.zig, the macOS adapter's store).
     m.addImport("store", b.createModule(.{ .root_source_file = b.path("hostlib/store.zig") }));
-    // Core `Sqlite` (hostlib/sqlite), with the host's one `hostio`. Apple loads the system
-    // library; elsewhere the amalgamation is compiled into the host, so no link line names it.
-    m.addImport("hostsqlite", b.createModule(.{
+    // Core `Sqlite` (hostlib/sqlite), with the host's one `hostio`. The host has no SQLite in
+    // it: Apple loads the system library, elsewhere `libboink_sqlite` beside the app (sqliteLib).
+    const sqlite = b.createModule(.{
         .root_source_file = b.path("hostlib/sqlite/sqlite.zig"),
         .imports = &.{.{ .name = "hostio", .module = m.import_table.get("hostio").? }},
-    }));
-    if (!m.resolved_target.?.result.os.tag.isDarwin()) {
-        if (b.lazyDependency("sqlite_amalgamation", .{})) |dep| addSqliteSource(dep, m);
-        // No UBSan calls in the C code: `zig cc` links the host objects, with no runtime for them.
-        m.sanitize_c = .off;
-    }
+    });
+    addSqliteOptions(b, sqlite, false);
+    m.addImport("hostsqlite", sqlite);
     // CSS M3: the Zig port of Taffy (zig/taffy, a path dependency) for `layout: css`.
     m.addImport("taffy", b.dependency("taffy", .{}).module("taffy"));
     // DV3: the router's history (the macOS host's nav.zig, used as it is; docs/DVUI_PARITY_DESIGN.md 4.1).
@@ -4590,6 +4612,8 @@ fn addDvuiTestReal(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTar
         link.addFileArg(if (app.spec) spec_obj.getEmittedBin() else host_obj.getEmittedBin());
         link.addFileArg(app_a);
     }
+    // dbprobe's SQLite library, the last argument of run.sh.
+    if (sqliteLib(b, target)) |lib| run.addArtifactArg(lib);
     for ([_][]const u8{ "run.sh", "storewatch-a.txt", "storewatch-b.txt", "routes.json", "stdio.in", "stdio.expected", "lines.in", "lines.expected", "tool.in", "tool.expected", "ws_routes.json", "wsprobe.expected", "fsprobe.expected", "dbprobe.expected" }) |f|
         run.addFileInput(b.path(b.fmt("tests/dvui/real/{s}", .{f})));
     for ([_][]const u8{ "dashboard", "search", "uploads", "checks", "signup", "chat", "ticker" }) |f| {

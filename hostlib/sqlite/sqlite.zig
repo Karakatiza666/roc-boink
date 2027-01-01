@@ -2,7 +2,7 @@
 //! `hostsqlite` (build.zig `hostSqlite`). The engines answer the `Io` kinds 220 to 226 with it.
 //!
 //! - **Library** (`c.zig`): on Apple the system `libsqlite3.dylib`, loaded at the first open;
-//!   elsewhere the SQLite amalgamation that the build links.
+//!   on DVUI `libboink_sqlite` beside the app; on the other test hosts the linked amalgamation.
 //! - **A thread per database.** `Service.open` starts the thread, which opens the file and then
 //!   runs the requests of that database one by one. The UI thread only queues requests and
 //!   never waits: each answer is a completion on the host's `completion.Queue`, for the
@@ -56,6 +56,8 @@ pub const Options = struct {
     cache_size: usize = 64,
     page_rows: usize = 1000,
     page_bytes: usize = 1 << 20,
+    /// The path of `libboink_sqlite`, for a host that loads it (`c.load`). It must stay valid.
+    library: ?[*:0]const u8 = null,
 };
 
 pub const Place = union(enum) {
@@ -481,8 +483,9 @@ const Db = struct {
     fn openConnection(db: *Db) bool {
         const q = db.service.queue;
         const w = db.open_waiter;
-        db.api = c.load() orelse {
-            q.postOrStatus(w, status.not_here, 0, "SQLite: the system library " ++ c.system_path ++ " is missing", "");
+        db.api = c.load(db.service.options.library) orelse {
+            const missing = if (c.uses_system) "the system library " ++ c.system_path ++ " is missing" else "the boink_sqlite library is not in this app";
+            q.postOrStatus(w, status.not_here, 0, "SQLite: " ++ missing, "");
             return false;
         };
         var conn: ?*c.Db = null;
