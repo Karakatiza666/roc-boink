@@ -167,14 +167,17 @@ ty("N15 Choice accepts check", "bad_n15_toggle_on_picker", add_method("Choice", 
 ty("N16 picker takes Str", "bad_n16_picker_takes_a_list", [
     (M, "picker : List(Str), List(", "picker : Str, List("),
     (M, "Static(\"choices\", Mobile.choices_word(choices))", 'Static("choices", choices)'),
+    (M, 'Mobile.picker(["All", "Done"]', 'Mobile.picker("All"'),
 ])
 ty("N17 Hex takes Str", "bad_n17_hex_string", [
     (M, "Transparent, Hex(U32)]", "Transparent, Hex(Str)]"),
     (M, 'Hex(n) => "#${Mobile.hex6(n)}"', 'Hex(n) => "#${n}"'),
+    (M, "Mobile.color_word(Hex(n))", "Mobile.color_word(Hex(Mobile.hex6(n)))"),
 ])
 ty("N18 Hex takes I64", "bad_n18_hex_negative", [
     (M, "Transparent, Hex(U32)]", "Transparent, Hex(I64)]"),
     (M, 'Hex(n) => "#${Mobile.hex6(n)}"', 'Hex(n) => "#${Mobile.hex6(n.to_u32_wrap())}"'),
+    (M, "Mobile.color_word(Hex(n))", "Mobile.color_word(Hex(n.to_i64()))"),
 ])
 ty("N19 Text accepts palette", "bad_n19_palette_on_text", add_method("Text", "palette", "text"))
 ty("N20 Palette gets a field", "bad_n20_unknown_palette_token", [(M, "\t\toutline : [Inherit, Set(Mobile.Swatch)] ?? Inherit,\n", "\t\toutline : [Inherit, Set(Mobile.Swatch)] ?? Inherit,\n\t\tlabel : [Inherit, Set(Mobile.Swatch)] ?? Inherit,\n")])
@@ -215,6 +218,15 @@ ty("O5 bar_size_word renamed", "ok_o5_bar_size_and_hidden", [(M, "bar_size_word 
 ty("O3 pose renamed", "ok_o3_pose_springs_and_per_os", [(M, "pose : MobileAnim.Pose -> Mobile.Prop(s, w)\n\tpose = |p|", "pose_x : MobileAnim.Pose -> Mobile.Prop(s, w)\n\tpose_x = |p|")])
 
 
+# A typing case shows its own error only when the package compiles, and the expects of the package use the changed names too.
+def drop_expects(path):
+    text = open(path).read()
+    left = re.sub(r"^expect \{\n.*?^\}\n|^expect [^\n]*[^{\n]\n(?:[ \t][^\n]*\n)*", "", text, flags=re.M | re.S)
+    if re.search(r"^expect\b", left, re.M):
+        raise SystemExit(f"{path}: an expect is left")
+    open(path, "w").write(left)
+
+
 def run_one(m, start, root, roc):
     kind, case = start
     edits = m[2] if m else []
@@ -231,6 +243,9 @@ def run_one(m, start, root, roc):
             shutil.copy(f"{root}/tests/mobile/typing/{f}", d + "/tests/mobile/typing/" + f)
     for f, old, new in edits:
         mutant.edit_file(os.path.join(d, f), old, new)
+    if kind == "typing":
+        for f in (M, A):
+            drop_expects(os.path.join(d, f))
     if kind == "test":
         cmd = ["bash", "-c", '. scripts/roc-env.sh; exec "$0" test $ROC_LOWER packages/mobile/main.roc', roc]
     else:

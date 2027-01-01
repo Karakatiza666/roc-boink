@@ -2,8 +2,12 @@
 # package fail, or the app of tests/mandelbrot report a FAIL. Run by zig build
 # gpu-packages-test (tests/mandelbrot/run.sh); alone, from the repo root:
 #   python3 -I tests/mandelbrot/mutants.py ROC ZIG HOST.o
-# Exits 1 when a mutant survives, does not apply or does not compile.
-import concurrent.futures, os, shutil, subprocess, sys
+# Exits 1 when the tests fail with no mutant, or a mutant survives, does not apply or does not compile.
+import os, shutil, subprocess, sys, tempfile
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import mutant
 
 roc, zig, host = sys.argv[1], sys.argv[2], os.path.abspath(sys.argv[3])
 M = "packages/mandelbrot/Math.roc"
@@ -221,56 +225,45 @@ muts = [
     ("levels: a zoom out draws the wrong side of the pointer", L, "center.with_precision(prec).minus(exact(p * (factor - 1)", "center.with_precision(prec).plus(exact(p * (factor - 1)"),
     ("levels: the level that a glide rests on is not drawn", L, "if left <= 0 or left > 0.1 {", "if left <= 0 or left > 0 {"),
 ]
-root = os.path.join(".tmp", "mandelbrot-mutants")
-# The core of this tree in place of the released one that the package names.
-deps = subprocess.run(["scripts/source-deps.sh", "tests/mandelbrot/app.roc"], capture_output=True, text=True, check=True).stdout.split()
 
 
-def roc_run(*args):
-    done = subprocess.run([roc, *args], capture_output=True, text=True, timeout=200)
-    # A crash says nothing about the mutant: the compiler can crash with more than one job (roc-lang/roc#14541).
-    if "in the Roc compiler" not in done.stderr:
-        return done
-    return subprocess.run([roc, *args, "--jobs=1"], capture_output=True, text=True, timeout=200)
-
-
-def verdict(name, f, old, new, work):
-    for d in ["packages/mandelbrot", "packages/core", "tests/mandelbrot"]:
-        shutil.copytree(d, os.path.join(work, d))
-    path = os.path.join(work, f)
-    text = open(path).read()
-    if text.count(old) != 1:
-        return "NOT APPLIED:"
-    open(path, "w").write(text.replace(old, new))
+def test(m, root, deps):
+    # A directory for each: the paths in the headers need the depth of the tree.
+    work = tempfile.mkdtemp(dir=root)
     try:
-        test = roc_run("test", "--specialize=yes", os.path.join(work, "packages/mandelbrot/main.roc"))
-        out = test.stdout + test.stderr
-        if test.returncode != 0 and ("✗ fail" in out or "crashed" in out):
-            return "killed  "
+        for d in ["packages/mandelbrot", "packages/core", "tests/mandelbrot"]:
+            shutil.copytree(d, os.path.join(work, d))
+        if m:
+            mutant.edit_file(os.path.join(work, m[1]), m[2], m[3])
+        verdict, out = mutant.roc_test([roc, "test", "--specialize=yes", os.path.join(work, "packages/mandelbrot/main.roc")], 200)
+        if verdict != mutant.PASSED:
+            return verdict, out
         lib = os.path.join(work, "app.a")
         exe = os.path.join(work, "app")
-        build = roc_run("build", "--specialize=yes", "--opt=speed", "--target=x64glibc", *deps, "--output=" + lib, os.path.join(work, "tests/mandelbrot/app.roc"))
-        if build.returncode != 0:
-            return "BROKEN " + build.stdout + build.stderr
+        build = [roc, "build", "--specialize=yes", "--opt=speed", "--target=x64glibc", *deps, "--output=" + lib, os.path.join(work, "tests/mandelbrot/app.roc")]
+        code, out = mutant.run(build, 200)
+        # The compiler can crash with more than one job (roc-lang/roc#14541).
+        if "in the Roc compiler" in out:
+            code, out = mutant.run([*build, "--jobs=1"], 200)
+        if code != 0:
+            return mutant.TIMEOUT if code is None else mutant.CRASH if "in the Roc compiler" in out else mutant.COMPILE, out
         subprocess.run([zig, "build-exe", host, lib, "-lc", "-femit-bin=" + exe], check=True, timeout=200)
-        run = subprocess.run([exe, "run"], capture_output=True, text=True, timeout=100)
-        return "killed  " if run.returncode != 0 or "FAIL" in run.stdout else "SURVIVED"
-    except subprocess.TimeoutExpired:
-        return "TIMEOUT:"
+        code, out = mutant.run([exe, "run"], 100)
+        return mutant.TIMEOUT if code is None else mutant.FAILED if code != 0 or "FAIL" in out else mutant.PASSED, out
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
 
 
-def one(numbered):
-    # A directory for each: the paths in the headers need the depth of the tree.
-    work = os.path.join(root, str(numbered[0]))
-    said = verdict(*numbered[1], work)
-    shutil.rmtree(work, ignore_errors=True)
-    print(said, numbered[1][0], flush=True)
-    return said == "killed  "
+def main():
+    root = os.path.join(".tmp", "mandelbrot-mutants")
+    shutil.rmtree(root, ignore_errors=True)
+    os.makedirs(root)
+    # The core of this tree in place of the released one that the package names.
+    deps = subprocess.run(["scripts/source-deps.sh", "tests/mandelbrot/app.roc"], capture_output=True, text=True, check=True).stdout.split()
+    code = mutant.check("mandelbrot", muts, lambda m, _: test(m, root, deps), jobs=4)
+    shutil.rmtree(root, ignore_errors=True)
+    return code
 
 
-shutil.rmtree(root, ignore_errors=True)
-with concurrent.futures.ThreadPoolExecutor(4) as pool:
-    killed = sum(pool.map(one, enumerate(muts)))
-shutil.rmtree(root, ignore_errors=True)
-print(f"mandelbrot mutants: {killed} of {len(muts)} killed")
-sys.exit(0 if killed == len(muts) else 1)
+if __name__ == "__main__":
+    sys.exit(main())

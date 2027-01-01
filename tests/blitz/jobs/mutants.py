@@ -5,7 +5,11 @@
 #   python3 -I tests/blitz/jobs/mutants.py CARGO
 # Each mutant edits the source in place and puts it back after its run. Exits 1 when a mutant
 # survives, does not apply or does not compile.
-import os, subprocess, sys
+import os, sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+import mutant
 
 S = "platforms/blitz/host/src/"
 muts = [
@@ -17,36 +21,42 @@ muts = [
 ]
 
 
+def cargo_test(cargo, name):
+    cmd = [cargo, "test", "--release", "-j6", "--lib", "jobs::tests::" + name, "--", "--exact", "--test-threads=1"]
+    code, out = mutant.run(cmd, LIMIT, cwd="platforms/blitz/host")
+    if code is None:
+        return mutant.TIMEOUT, out
+    if "could not compile" in out:
+        return mutant.COMPILE, out
+    if code == 0:
+        # cargo also passes when no test has this name.
+        return mutant.PASSED if "test result: ok. 1 passed" in out else mutant.NO_RESULT, out
+    return mutant.FAILED if "test result: FAILED" in out or "process didn't exit successfully" in out else mutant.NO_RESULT, out
+
+
+# Seconds. A mutant of a lock can wait for ever.
+LIMIT = 400
+
+
 def main():
     cargo = sys.argv[1]
-    bad = 0
-    for name, f, old, new, test in muts:
-        path = S + f
-        text = open(path, encoding="utf-8").read()
-        if text.count(old) != 1:
-            print("NOT APPLIED:", name)
-            bad = 1
-            continue
+
+    def test(m, name):
+        if not m:
+            return cargo_test(cargo, name)
+        path = S + m[1]
+        with open(path, encoding="utf-8") as h:
+            text = h.read()
+        changed = mutant.edited(text, m[2], m[3], m[1])
         try:
-            open(path, "w", encoding="utf-8").write(text.replace(old, new))
-            cmd = [cargo, "test", "--release", "-j6", "--lib", "jobs::tests::" + test, "--", "--exact", "--test-threads=1"]
-            try:
-                r = subprocess.run(cmd, cwd="platforms/blitz/host", capture_output=True, text=True, timeout=400)
-                out, code = r.stdout + r.stderr, r.returncode
-            except subprocess.TimeoutExpired:
-                out, code = "timeout", -1
+            with open(path, "w", encoding="utf-8") as h:
+                h.write(changed)
+            return cargo_test(cargo, name)
         finally:
-            open(path, "w", encoding="utf-8").write(text)
-        if "could not compile" in out:
-            print("DOES NOT COMPILE:", name)
-            print(out[-2000:])
-            bad = 1
-        elif code == 0 and "test result: ok. 1 passed" in out:
-            print("SURVIVED:", name)
-            bad = 1
-        else:
-            print("killed:", name)
-    sys.exit(bad)
+            with open(path, "w", encoding="utf-8") as h:
+                h.write(text)
+
+    sys.exit(mutant.check("the Blitz pool", muts, test, start=lambda m: m[4], limit=LIMIT, endless=True))
 
 
 main()
