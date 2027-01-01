@@ -1,0 +1,18 @@
+<script lang="roc">
+import shared.Theme
+
+Model : { theme : Theme, count : I64 }
+
+init : Str -> Model
+init = |_| { theme: Theme.Light, count: 0 }
+</script>
+
+<div>
+<nav>
+	<a id="to-about" href={Route.href(About)}>About</a>
+	<button id="inc" onclick={|_| count = count + 1}>{count}</button>
+	<button id="dark" onclick={|_| theme = Theme.Dark}>Dark</button>
+	<span id="theme">{if theme == Theme.Dark "dark" else "light"}</span>
+</nav>
+<main>{@render children()}</main>
+</div>

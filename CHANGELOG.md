@@ -17,6 +17,10 @@
 ### Fixed
 
 - The body of a `<script>` can be indented, with tabs or spaces, as in HTML. Before, boink did not find the definitions of an indented script, so `Binds`, `Props` or `Model` was missing with no clear message. A definition with another indentation than the first one is the new error INDENTATION.
+- `boink dev` keeps the model of a routed app: the generated `Route` type has `encoder_for` and `parser_for`. Before, each build said `no JSON codec for `Route``. A release build has the same size. A reload at another address keeps the model and shows the page of that address.
+- `boink dev` could not see that you added `encoder_for : _` or `parser_for : _` to a type: in a local package, in a `<script>` with indented lines, or after a tag list on more than one line. The "no JSON codec" verdict then stayed. The verdict now depends on each type declaration that roc reads, and on the roc program.
+- The "no JSON codec" message now names the method that roc misses, and says to declare both `encoder_for : _` and `parser_for : _`.
+- The page shows the "not kept" notice, and the terminal prints its line, once for each cause. Before, each refresh of the page repeated them.
 - An `import` of a `.js` or `.ts` component file works after a comment too. Before, boink said that the import was missing.
 - `boink migrate` follows imports by path, so an alias that a file in another directory names goes to `<script public>`.
 - `boink dev` and `boink build` could keep an old build after an edit that did not change the size of a file: the hash of the build lost the edit when a file after it, such as a program, had certain bytes. The keys are now XxHash64, and each build is made again once.
