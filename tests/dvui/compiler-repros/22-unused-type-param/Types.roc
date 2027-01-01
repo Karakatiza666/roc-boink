@@ -3,7 +3,7 @@ import devmode.DevMode
 
 # The same shape as Shop.roc, with the two types of this repo that do not use their parameter
 # (EXCEPTIONS of scripts/roc-hazards.py), each at two parameters.
-Kept := [].{
+Types := [].{
 	Map := { name : Str }
 
 	Marker := { name : Str }

@@ -1,8 +1,8 @@
 platform ""
 	requires {
-		main : { handles : Kept.Handles, parts : Kept.Parts, view : Kept.Handles -> Str, part_view : Kept.Parts -> Str }
+		main : { handles : Types.Handles, parts : Types.Parts, view : Types.Handles -> Str, part_view : Types.Parts -> Str }
 	}
-	exposes [Kept]
+	exposes [Types]
 	packages { core: "../../../../packages/core/main.roc", devmode: "../../../../packages/devmode/main.roc" }
 	provides { "roc_app": app_for_host! }
 	targets: {
@@ -13,7 +13,7 @@ platform ""
 		},
 	}
 
-import Kept
+import Types
 
-app_for_host! : {} => { handles : Kept.Handles, parts : Kept.Parts, view : Box((Kept.Handles -> Str)), part_view : Box((Kept.Parts -> Str)) }
+app_for_host! : {} => { handles : Types.Handles, parts : Types.Parts, view : Box((Types.Handles -> Str)), part_view : Box((Types.Parts -> Str)) }
 app_for_host! = |_| { handles: main.handles, parts: main.parts, view: Box.box(main.view), part_view: Box.box(main.part_view) }
