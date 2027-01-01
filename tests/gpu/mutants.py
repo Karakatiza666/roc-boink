@@ -144,6 +144,7 @@ muts = [
     ("window: frame! does not wait for it", G, "if (g.known.get(sf.name)) |k| if (k.away) {", "if (g.known.get(sf.name)) |k| if (k.away and false) {", "a window that"),
     ("window: the waits of frame! stay", G, "        defer g.answerFrames(id);\n", "", "a window that"),
     ("window: a removed element leaves the wait of frame!", G, "if ((w.kind == 129 or w.kind == 130) and", "if (w.kind == 129 and", "a window that"),
+    ("window: gone twice is a size of 0", G, "if (!k.away) g.surfaceResized(name, w, h);", "g.surfaceResized(name, w, h);", "a window that"),
     ("window: target! does not wait for it", G, "if (!k.away or k.id != null) return g.shown", "return g.shown", "a window that"),
     # The present thread of the DVUI GPU host (present.zig, uiframe.zig; present_test.zig).
     ("P: the record does not wait for its frame list", P, "if (r.frame > 0 and !p.s.waitFrameRun(r.frame, timeout_frame_ms)) {", "if (r.frame > 0 and false) {", "present: the canvas"),

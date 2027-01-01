@@ -54,6 +54,11 @@
     }
   },
   {
+    "type": "attribute_argument",
+    "named": true,
+    "fields": {}
+  },
+  {
     "type": "await_start",
     "named": true,
     "fields": {
@@ -465,6 +470,37 @@
     }
   },
   {
+    "type": "import",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "identifier",
+          "named": true
+        },
+        {
+          "type": "import_file",
+          "named": true
+        },
+        {
+          "type": "import_path",
+          "named": true
+        },
+        {
+          "type": "import_type",
+          "named": true
+        },
+        {
+          "type": "roc_comment",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "key_start",
     "named": true,
     "fields": {
@@ -596,7 +632,15 @@
           "named": true
         },
         {
+          "type": "import",
+          "named": true
+        },
+        {
           "type": "raw_text",
+          "named": true
+        },
+        {
+          "type": "roc_comment",
           "named": true
         },
         {
@@ -763,6 +807,10 @@
     "named": false
   },
   {
+    "type": "/",
+    "named": false
+  },
+  {
     "type": "/>",
     "named": false
   },
@@ -801,10 +849,6 @@
   {
     "type": "at",
     "named": false
-  },
-  {
-    "type": "attribute_argument",
-    "named": true
   },
   {
     "type": "attribute_name",
@@ -859,6 +903,10 @@
     "named": true
   },
   {
+    "type": "exposing",
+    "named": false
+  },
+  {
     "type": "html",
     "named": false
   },
@@ -869,6 +917,22 @@
   {
     "type": "if",
     "named": false
+  },
+  {
+    "type": "import",
+    "named": false
+  },
+  {
+    "type": "import_file",
+    "named": true
+  },
+  {
+    "type": "import_path",
+    "named": true
+  },
+  {
+    "type": "import_type",
+    "named": true
   },
   {
     "type": "key",
@@ -901,6 +965,10 @@
   {
     "type": "render",
     "named": false
+  },
+  {
+    "type": "roc_comment",
+    "named": true
   },
   {
     "type": "script_close",

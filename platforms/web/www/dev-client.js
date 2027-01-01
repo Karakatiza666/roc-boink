@@ -25,7 +25,9 @@
 // next page's runtime.js (served by devserve.zig) gives it to the host before `start`, which runs
 // `init!`, then `keep.load`. After the mount this file reads `keep_status` and sends one line
 // to the terminal (/__boink/keep): `kept (N bytes)` or `not kept: <reason>; fresh start`.
-// A "not kept" also shows a notice at the top of the page, which does not take clicks.
+// A "not kept" also shows a notice at the top of the page, which does not take clicks. It is
+// told once: not again for a build with the same standing reason (no codec), nor for a refresh
+// (sessionStorage `boink-dev-told`), until a model is kept again.
 // The lazy eaches (WN3): the same two moments keep, for each scroll box of a lazy each (the elements with
 // `data-boink-lazy`, in document order), the place of the first row in view and the pixels of it
 // that are above the box, in sessionStorage as `boink-dev-lazy`, and the next page scrolls each box back
@@ -39,6 +41,7 @@ const events = new EventSource('/__boink/events');
 let seq = 0;
 const KEY = 'boink-dev-keep';
 const LAZY = 'boink-dev-lazy';
+const TOLD = 'boink-dev-told';
 const boxes = () => [...document.querySelectorAll('[data-boink-lazy]')];
 // Why the running build has no `keep` (from hello: .boink/<app>.keep), "" when it has one.
 let nokeep = null;
@@ -138,10 +141,16 @@ async function report() {
   if (!x?.keep_status) return;
   const s = triple(x, x.keep_status());
   let line;
-  if (s.code === 1) line = `kept (${new TextEncoder().encode(entry.text).length} bytes)`;
-  else {
+  if (s.code === 1) {
+    line = `kept (${new TextEncoder().encode(entry.text).length} bytes)`;
+    sessionStorage.removeItem(TOLD);
+  } else {
     const why = nokeep || (s.code === 2 ? s.text : entry.ok ? 'the host did not load it' : entry.text);
     line = `not kept: ${why}; fresh start`;
+    // A build with no `keep` says it once; another reason once for each build.
+    const cause = nokeep || `${build} ${why}`;
+    if (sessionStorage.getItem(TOLD) === cause) return;
+    sessionStorage.setItem(TOLD, cause);
     notice(line);
   }
   console.info(`boink dev: ${line}`);

@@ -178,13 +178,16 @@ fn option(c: Ctx, o: *Options, x: []const u8) !bool {
     return false;
 }
 
-/// The stem of the app file, or for `app.roc` the name of its directory, with a capital.
+/// The stem of the app file, or for `app.roc` the name of its directory, with a capital. For
+/// `src/app.roc` that is the project's directory, above `src/`.
 fn defaultName(c: Ctx, app: []const u8) ![]const u8 {
     var stem = std.fs.path.stem(app);
     if (std.mem.eql(u8, stem, "app")) {
         const here = try std.process.currentPathAlloc(c.io, c.a);
         const full = try std.fs.path.resolve(c.a, &.{ here, app });
-        stem = std.fs.path.basename(std.fs.path.dirname(full) orelse "");
+        var dir = std.fs.path.dirname(full) orelse "";
+        if (std.mem.eql(u8, std.fs.path.basename(dir), "src")) dir = std.fs.path.dirname(dir) orelse "";
+        stem = std.fs.path.basename(dir);
     }
     const name = try c.a.dupe(u8, stem);
     if (name.len > 0) name[0] = std.ascii.toUpper(name[0]);
@@ -434,6 +437,7 @@ test "bundle: the default name is the app file's, or the directory's for app.roc
     try std.testing.expectEqualStrings("Todo", try defaultName(c, "x/todo.roc"));
     try std.testing.expectEqualStrings("Contacts", try defaultName(c, "examples/contacts/app.roc"));
     try std.testing.expectEqualStrings("Notes", try defaultName(c, "/notes/app.roc"));
+    try std.testing.expectEqualStrings("Notes", try defaultName(c, "/notes/src/app.roc"));
 }
 
 test "bundle: Info.plist, plain and with an icon, a scheme and characters that XML escapes" {

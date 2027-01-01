@@ -1,0 +1,13 @@
+<script lang="roc">
+import /lib/misc/Chart as MiscChart
+import /lib/ui/Chart
+import /lib/ui/Panel
+import /lib/misc/Panel as MiscPanel
+</script>
+
+<main>
+	<Chart n={1}><p>the ui chart</p></Chart>
+	<MiscChart n={2}><p>the misc chart</p></MiscChart>
+	<Panel />
+	<MiscPanel />
+</main>

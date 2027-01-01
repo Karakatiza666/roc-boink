@@ -801,7 +801,7 @@ function loop(x, guarded, apply, env, s) {
     if (env.lost()) return s.arrived.push(...unrun(b, frame, 11));
     const c = check(b, d, env, arrival, memo);
     if (!c.plan) {
-      report(s, c.status === 3 ? 0x8005 : 0x8001, c.status === 3 ? [] : [c.at], c.status === 3 ? `command ${c.at}: ${c.why}` : c.why);
+      c.status === 3 ? report(s, 0x8005, [], `command ${c.at}: ${c.why}`) : report(s, 0x8001, [c.at], c.why);
       return push({ ready: unrun(b, frame, 9) });
     }
     for (const t of c.reports) report(s, 0x8002, [], t);
@@ -816,9 +816,9 @@ function loop(x, guarded, apply, env, s) {
     flush();
   };
   const flush = () => {
-    let got = false;
-    while (s.jobs[0]?.ready) (s.arrived.push(...s.jobs.shift().ready), (got = true));
-    if (got) arrive();
+    if (!s.jobs[0]?.ready) return;
+    while (s.jobs[0]?.ready) s.arrived.push(...s.jobs.shift().ready);
+    arrive();
   };
   const tick = (t) => {
     if (L.dead) return;

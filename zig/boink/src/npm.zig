@@ -22,6 +22,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const bundlem = @import("bundle.zig");
+const importsm = @import("imports.zig");
 const jsfilem = @import("jsfile.zig");
 const plugin_pathm = @import("plugin_path.zig");
 const Io = std.Io;
@@ -334,13 +335,30 @@ const Run = struct {
         for (list) |p| if (eql(u8, p.name, esbuild.name)) return list;
         var dir = try Io.Dir.cwd().openDir(r.io, if (r.in.app_dir.len == 0) "." else r.in.app_dir, .{ .iterate = true });
         defer dir.close(r.io);
+        return if (try r.needsBundler(dir)) std.mem.concat(r.a, Package, &.{ list, &.{esbuild} }) else list;
+    }
+
+    /// Whether esbuild must read a component file of `dir` or of a directory below it. The build finds
+    /// out later which of these files the app uses.
+    fn needsBundler(r: *Run, dir: Io.Dir) !bool {
         var it = dir.iterate();
         while (try it.next(r.io)) |e| {
+            if (e.kind == .directory and importsm.mayHoldModules(e.name)) {
+                var sub = dir.openDir(r.io, e.name, .{ .iterate = true }) catch continue;
+                defer sub.close(r.io);
+                if (!isRoot(r.io, sub) and try r.needsBundler(sub)) return true;
+            }
             if (jsfilem.componentName(e.name) == null) continue;
             const text = dir.readFileAlloc(r.io, e.name, r.a, .limited(16 << 20)) catch continue;
-            if (try jsfilem.needsBundle(r.a, e.name, text)) return std.mem.concat(r.a, Package, &.{ list, &.{esbuild} });
+            if (try jsfilem.needsBundle(r.a, e.name, text)) return true;
         }
-        return list;
+        return false;
+    }
+
+    /// Another app or a package has its own files.
+    fn isRoot(io: Io, dir: Io.Dir) bool {
+        for ([_][]const u8{ "app.roc", "main.roc" }) |name| if (dir.access(io, name, .{})) |_| return true else |_| {};
+        return false;
     }
 
     fn record(r: *Run, t: *const Tool, manifest: []const u8, lock: []const u8) ![]const u8 {
@@ -840,6 +858,7 @@ const Stand = struct {
     }
 
     fn put(s: *Stand, path: []const u8, data: []const u8) !void {
+        try s.t.tmp.dir.createDirPath(testing.io, std.fs.path.dirname(path) orelse ".");
         try s.t.tmp.dir.writeFile(testing.io, .{ .sub_path = path, .data = data });
     }
 
@@ -1059,7 +1078,13 @@ test "esbuild comes with a component file that imports, unless Build.roc has it"
     for ([_][]const u8{ "helper.js", "Plain.js" }, [_][]const u8{ "import 'a';", "export default () => {};" }) |name, text| try s.put(try cat(a, &.{ "app/", name }), text);
     try testing.expect(try s.run(0, &one, false));
     try testing.expectEqualStrings("{\n  \"name\": \"boink-npm\",\n  \"private\": true,\n  \"dependencies\": {\n    \"a\": \"1.0.0\"\n  }\n}\n", (try s.get(manifest)).?);
-    try s.put("app/Chart.js", "import a from 'a';\nexport default () => a;\n");
+    // The files of another app, of a package and of the site are not this app's.
+    const chart = "import a from 'a';\nexport default () => a;\n";
+    for ([_][]const u8{ "other/app.roc", "kit/main.roc" }) |path| try s.put(try cat(a, &.{ "app/", path }), "");
+    for ([_][]const u8{ "other", "kit", "www", "dist", "my-dir" }) |dir| try s.put(try cat(a, &.{ "app/", dir, "/Chart.js" }), chart);
+    try testing.expect(try s.run(0, &one, false));
+    try testing.expect(std.mem.indexOf(u8, (try s.get(manifest)).?, "esbuild") == null);
+    try s.put("app/lib/ui/Chart.js", chart);
     try testing.expect(try s.run(0, &one, false));
     try testing.expect(std.mem.indexOf(u8, (try s.get(manifest)).?, "\"a\": \"1.0.0\",\n    " ++ with ++ "\n") != null);
 

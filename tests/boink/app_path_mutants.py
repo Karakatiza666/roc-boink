@@ -11,7 +11,10 @@ import mutant
 muts = [
     ("name: the default is main.roc", 'pub const name = "app.roc";', 'pub const name = "main.roc";'),
     ("given: the argument is not read", 'if (given) |path| return', 'if (false) if (given) |path| return'),
-    ("kind: a directory is an app file", " and st.?.kind == .file", ""),
+    ("kind: a directory is an app file", "if (st.kind == .file)", "if (st.kind != .unknown)"),
+    ("src: no default in src/", "[_][]const u8{ name, src_name }", "[_][]const u8{name}"),
+    ("order: src/app.roc comes first", "[_][]const u8{ name, src_name }", "[_][]const u8{ src_name, name }"),
+    ("add: the path of the file is not added", "a.dupeSentinel(u8, path, 0)", "a.dupeSentinel(u8, path[path.len - name.len ..], 0)"),
     ("run: the app goes after --", 'std.mem.eql(u8, x, "--")', 'std.mem.eql(u8, x, "++")'),
 ]
 

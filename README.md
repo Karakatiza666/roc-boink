@@ -13,19 +13,22 @@
 
 > /bɔɪŋk/: the sound two colliding black holes make.
 
-Boink is a UI framework for [Roc](https://roc-lang.org): [the Shpadoinkle architecture](https://shpadoinkle.org/concepts) in Roc, with a template language inspired by Svelte. Every view is a pure function over its model, and an event handler is a continuation, `Model -> Model`: there is no `Msg` type and no `update` function to write. You write views in `.boink` files, single-file components that boink compiles ahead of time into precise DOM updates, so a click touches only the nodes that depend on what it changed. Use the same language to write the apps for the web (compiled to WASM), as native desktop apps with Blitz or DVUI, native macOS applications, or cross-platform native mobile apps for IOS and Android.
+Boink is a multi-platform UI framework for [Roc](https://roc-lang.org) that implements [the Shpadoinkle architecture](https://shpadoinkle.org/concepts), with an HTML-like declarative template language inspired by [Svelte](https://https://svelte.dev/). Boink views follow a simple paradigm: the state renders into a view, the view declares user events, and user events change the state. Every view is a pure function of its model, and an event handler is a continuation, `Model -> Model`, so there is no `Msg` type and no `update` function to write. You write views in `.boink` files, single-file components that boink compiles ahead of time into precise DOM updates, so a click touches only the nodes that depend on what it changed. With Boink you use the same language to create websites (compiled to WASM), desktop apps with Blitz and DVUI, native macOS apps and native mobile apps for iOS and Android.
 
 ## Why Boink
 
-- **Precise updates, decided at build time.** boink works out which part of the model each handler writes and which parts of the view read it, so an event calls only the holes it can change. No virtual DOM, no signal objects ([how it works](docs/DEVELOPING.md#precompiled-hole-tracking)).
-- **`.boink` templates.** HTML with Roc in the holes, plus `{#if}`, `{#each}`, `{#await}` and `{#match}` blocks, and `bind:` ([the guide](docs/GUIDE.md), [design](docs/TEMPLATES_DESIGN.md)).
+- **Fine-grained reactivity, decided at compile time.** boink works out which part of the model each event handler writes and which parts of the view read it, so an event updates only the places it can change. Boink uses neither a virtual DOM nor Signals: this mechanism is named Precompiled Hole Tracking, and it trades the runtime overhead of Signals and wrapper objects for a compile-time analysis ([how it works](docs/DEVELOPING.md#precompiled-hole-tracking)).
+- **`.boink` templates.** HTML-like markup with Roc in the holes, plus `{#if}`, `{#each}`, `{#await}` and `{#match}` blocks, and `bind:` ([the guide](docs/GUIDE.md), [design](docs/TEMPLATES_DESIGN.md)).
 - **Components.** Bindable props (`bind:count={total}`), value props and slots, `{@render children()}` ([components](docs/GUIDE.md#components-bindable-props), [slots](docs/GUIDE.md#component-children-slots)).
-- **Effects through a context.** A handler that needs effects takes `ctx` as its second parameter, `onclick={|_, ctx| ...}`; a handler with one parameter is pure.
-- **Tasks and `{#await}`.** Direct-style code that waits in place, structured concurrency (`Task.all!`, `Task.scope!`), WebSockets, and a block that shows a pending, a result and an error part ([tasks](docs/GUIDE.md#tasks), [promises](docs/GUIDE.md#promises-await)).
+- **Modular four-layer framework.** Build a GUI for your use-case by building only two components: template frontend and platform host layers, leveraging the Boink Core for its fine-grained reactivity and Boink Template compiler for XML components, defined by a schema.
+- **Effects through a context.** An event handler that performs effects takes `ctx` as its second parameter, `onclick={|_, ctx| ...}`; a handler with one parameter is pure.
+- **Tasks and `{#await}`.** Async code in direct style that waits in place, structured concurrency (`Task.all!`, `Task.scope!`), WebSockets, and a block that shows the pending, result and error states ([tasks](docs/GUIDE.md#tasks), [promises](docs/GUIDE.md#promises-await)).
 - **Lazy lists.** `{#each rows as r (r.id) lazy}` mounts only the rows in view, with rows of any height, scrolling from code (`ctx.scroll_to!`) and a handler for the rows in view; every web host carries it, and [perf/feature-costs.tsv](perf/feature-costs.tsv) has its cost ([lazy lists](docs/GUIDE.md#lazy-lists)).
 - **Server-side rendering and hydration.** Render a page per request on a server, then hydrate it in the browser ([recipe 3](docs/RECIPES.md#3-ssr-with-hydration)).
 - **Desktop and macOS.** Blitz (HTML and CSS in a native window), DVUI, and AppKit on macOS, from the same model and handlers ([platforms](#platforms)).
+- **Built-in animation system.** Use CSS and Web Animations for the websites and Blitz apps, Compose Animations for Android, Core Animation for macOS and iOS.
 - **Native mobile apps.** `boink new my-app --platform=android` makes an Android app with native views (Jetpack Compose) from the same model and handlers. The APK needs the Android SDK, the NDK 27.2.12479018 and JDK 21 ([an Android app](docs/DEVELOPING.md#an-android-app)). An iOS app uses native SwiftUI views, with the platform `ios` ([an iOS app](docs/GUIDE.md#an-ios-app)).
+- **File-based typed router.** Available on every platform
 - **`boink dev`.** Build, watch, a markup edit with no build, and the model kept over a rebuild, on the web, Blitz, DVUI and macOS, and on an Android phone or emulator and the iOS simulator ([dev mode on a desktop](docs/GUIDE.md#run-a-dvui-app-in-dev-mode), [on a phone](docs/GUIDE.md#run-a-phone-app-in-dev-mode)).
 - **Editor support.** A language server (`boink lsp`) with diagnostics, completion, hover and go to definition, and extensions for VS Code and Zed ([editors](docs/GUIDE.md#editors)).
 - **Plugins.** Make a `.boink` module from another source format, such as the markdown plugin that turns `.md` files into pages ([plugins](docs/GUIDE.md#plugins)).
@@ -33,7 +36,7 @@ Boink is a UI framework for [Roc](https://roc-lang.org): [the Shpadoinkle archit
 
 ## A taste
 
-A whole component, `Counter.boink`: assigning to `count` in a handler writes the model, and a handler that needs an effect names its context as a second parameter, `|_, ctx|`.
+A complete component, `Counter.boink`: assigning to `count` in an event handler changes the model, and a handler that needs an effect names its context as a second parameter, `|_, ctx|`.
 
 ```
 <script lang="roc">
@@ -52,7 +55,7 @@ init! = |_args, _ctx| { count: 0 }
 
 `init!` is a name that boink reads, so it is public. Your own functions and types stay private unless you put them in `<script public>` ([the guide](docs/GUIDE.md#script-blocks-what-is-public)).
 
-A click rewrites the number in the `<b>`, and the `<p>` is mounted when `count` passes 9; nothing else is touched. Components and slots are in the [guide](docs/GUIDE.md#components-bindable-props).
+A click changes the number in the `<b>`, and the `<p>` is mounted when `count` passes 9; nothing else is touched. For components and slots, see the [guide](docs/GUIDE.md#components-bindable-props).
 
 ## Install
 
@@ -79,31 +82,48 @@ The tutorial and the examples follow the current main branch, so a released boin
 ## Quickstart
 
 ```sh
-boink new my-app          # a web app: app.roc, Counter.boink and a .gitignore
+boink new my-app          # a web app
 cd my-app
-boink dev app.roc         # build, serve and watch; prints http://127.0.0.1:8788/
+boink dev                 # build, serve and watch; prints http://127.0.0.1:8788/
 ```
 
 `boink new` prints:
 
 ```
 boink new: a web app in my-app. Next:
-  cd my-app && boink dev app.roc
+  cd my-app && boink dev
 ```
 
-Open the address in your browser. Edit `Counter.boink`: a markup change appears with no build, and a code change rebuilds with the counter's value kept.
+Open the address in your browser. Edit `src/lib/components/Counter.boink`: a markup change appears with no build, and a code change rebuilds with the counter's value kept.
 
-The project is two files. `app.roc` names the platform and the packages by their release URLs and wires up the template; `Counter.boink` is the counter. boink writes the modules it generates into a hidden copy, `.boink/<app>/`, and nothing next to your sources, so the `.gitignore` is two lines, `.boink/` and `dist/`.
+The project looks like this:
+
+```
+my-app/
+  .gitignore
+  src/
+    app.roc                  the platform and the packages, and the wiring of the template
+    routes/                  the pages of a routed app
+    lib/
+      components/Counter.boink
+      functions/
+      types/
+      services/
+```
+
+The directories with no file yet have a `.gitkeep`, so git keeps them. A `routes/` with no other file is not a route tree.
+
+`app.roc` names the platform and the packages by their release URLs. It imports the counter by its path, `import /lib/components/Counter`, where `/` is the directory of `app.roc` ([imports by path](docs/GUIDE.md#imports-by-path)). boink writes the modules it generates into a hidden copy, `src/.boink/<app>/`, and nothing next to your sources, so the `.gitignore` is two lines, `.boink/` and `dist/`.
 
 Then check, test and build:
 
 ```sh
-boink check app.roc                                    # type-check, errors mapped to your .boink lines
-boink test app.roc                                     # roc test: your expects, and TestHost tests
-boink build --opt=size --specialize=yes --target=wasm32 --wasm-stack-size=1048576 --output=www/app.wasm app.roc
+boink check                                            # type-check, errors mapped to your .boink lines
+boink test                                             # roc test: your expects, and TestHost tests
+boink build --opt=size --specialize=yes --target=wasm32 --wasm-stack-size=1048576 --output=src/www/app.wasm
 ```
 
-The last line is the production build of a web app with a hand-written `www/index.html`, which loads it with the runtime ([the steps](docs/DEVELOPING.md#release-bundles-and-using-them)). Without `--output`, `boink build app.roc` writes a deployable site into `dist/`: the shell, the boot, the hashed runtime and wasm, and `www/` ([the site](docs/GUIDE.md#the-site-of-a-web-build)). Use `boink new my-app --platform blitz` for a desktop app (`--platform=web|blitz|dvui|macos|android`); `--platform=android` makes an Android app ([the APK](docs/DEVELOPING.md#an-android-app)).
+The last line is the production build of a web app with a hand-written `src/www/index.html`, which loads it with the runtime ([the steps](docs/DEVELOPING.md#release-bundles-and-using-them)). Without `--output`, `boink build` writes a deployable site into `src/dist/`: the shell, the boot, the hashed runtime and wasm, and `www/` ([the site](docs/GUIDE.md#the-site-of-a-web-build)). Use `boink new my-app --platform blitz` for a desktop app (`--platform=web|blitz|dvui|macos|android`); `--platform=android` makes an Android app ([the APK](docs/DEVELOPING.md#an-android-app)).
 
 ## Platforms
 
@@ -131,7 +151,7 @@ One model, one set of handlers, several targets. Each has a page with the comman
 
 ## The `boink` command
 
-`boink` compiles your templates into a copy of the app in `.boink/<app>/`, runs `roc` on it and reports errors at the `.boink` lines. `check`, `build`, `test`, `run`, `dev` and `site` take the app file. Without it, they take `app.roc` of the working directory, the file that `boink new` writes, and say so in their first line. With no `app.roc` there, they stop with exit code 2.
+`boink` compiles your templates into a copy of the app in `.boink/<app>/`, runs `roc` on it and reports errors at the `.boink` lines. `check`, `build`, `test`, `run`, `dev`, `site`, `bundle` and `plugin pin` take the app file. Without it, they take `app.roc` of the working directory, else `src/app.roc`, the file that `boink new` writes, and say so in their first line. With neither file, they stop with exit code 2.
 
 | Command | What it does |
 |---|---|

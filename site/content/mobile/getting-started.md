@@ -1,24 +1,24 @@
 ---
-description: "Make an Android or iOS app with native elements and the same model and handlers, and learn what to install on which computer."
+description: "Build an Android or iOS app with native controls, using the same model and event handlers as any Boink app, and see what to install on which computer."
 ---
 
-A Boink phone app draws the phone's own controls: Jetpack Compose on Android, SwiftUI and UIKit on iOS. There is no web view. The model, the handlers and the template blocks are those of every Boink app. The elements are different because a phone has no HTML.
+A Boink phone app renders the native controls of the phone: Jetpack Compose on Android, SwiftUI and UIKit on iOS. There is no web view. The model, the event handlers and the template blocks are the same as in every Boink app, while the elements differ, because a phone has no HTML.
 
 ## Install
 
-You need two programs: `boink`, which compiles templates and runs the tools, and `roc`, the compiler of the language. On your Linux computer or your Mac, install `boink` with Talon 0.0.5 or later:
+You need two programs: `boink`, which compiles templates and runs the development tools, and `roc`, the Roc compiler. On your Linux computer or your Mac, install `boink` with Talon 0.0.5 or later:
 
 ```sh
 tln tool install Karakatiza666/roc-boink/boink@0.0.9 --roc pinned
 ```
 
-Write `/boink` after the name of the repository, because without it the tool gets the name `roc-boink`. `--roc pinned` builds boink with the version of Roc that the release was tested with.
+Write `/boink` after the repository name, otherwise the tool is installed as `roc-boink`. The `--roc pinned` flag builds boink with the Roc version that the release was tested with.
 
-Then get that version of [Roc](https://github.com/roc-lang/roc/releases), `nightly-2026-12-28`, and put it on your `PATH`. You can also give its path to a command with `--roc=<path>`. `boink new` downloads the list of the release files with `curl`.
+Then get that version of [Roc](https://github.com/roc-lang/roc/releases), `nightly-2026-12-28`, and put it on your `PATH`, or pass its location to a command with `--roc=<path>`. `boink new` uses `curl` to download the list of release files.
 
 ## What you need
 
-Then install the tools of the phone system:
+Then install the toolchain of the target system:
 
 | You make | Computer | Also install | Runs on |
 |---|---|---|---|
@@ -26,26 +26,27 @@ Then install the tools of the phone system:
 | An iOS app | A Mac with Apple silicon | Xcode 26 or newer | iOS 17 or newer |
 
 > [!NOTE]
-> The step that makes an APK (`apk.sh`) uses the toolchain of the NDK that you install, so it also finds the macOS and Windows ones. On Windows it needs a POSIX shell, such as Git Bash. Only Linux has been tried.
+> The script that produces an APK (`apk.sh`) uses the toolchain of the NDK that you install, so it also finds the macOS and Windows ones. On Windows it needs a POSIX shell, such as Git Bash. Only Linux has been tried.
 
-The iOS libraries are for arm64 only.
+The iOS libraries are built for arm64 only.
 
 ## Make an app
 
 ```sh
 boink new my-app --platform=android
 cd my-app
-boink dev --host=android app.roc
+boink dev --host=android
 ```
 
-For iOS, use `--platform=ios` and `--host=ios`. The app starts on the phone or the simulator with a counter. The directory has two files:
+For iOS, use `--platform=ios` and `--host=ios`. The app starts on the phone or the simulator with a counter. The project has these files, and directories in `src/` for your routes and code, each with only a `.gitkeep` so that git keeps it:
 
 | File | What it is |
 |---|---|
-| `Counter.boink` | The model and the view. You work here |
-| `app.roc` | Names the platform and the packages, and connects the view to them |
+| `src/lib/components/Counter.boink` | The model and the view. This is where you work |
+| `src/app.roc` | Names the platform and the packages, and wires the view to them |
+| `.gitignore` | Excludes `.boink/`, where boink keeps its generated files |
 
-boink keeps its generated files in `.boink/`. Leave that directory out of git. The counter looks like this on both systems:
+The counter looks the same on both systems:
 
 ```boink Counter.boink
 <script lang="roc">
@@ -67,22 +68,22 @@ init! = |_args, _ctx| { count: 0 }
 </column>
 ```
 
-`<column>` puts its children one below the other, `<row>` side by side. All text goes in `<text>` or `<button>`. An HTML element such as `<div>` is a compile error.
+A `<column>` stacks its children vertically, and a `<row>` lays them out side by side. All text goes in `<text>` or `<button>`, and an HTML element such as `<div>` is a compile error.
 
 ## Change something
 
 Leave `boink dev` running. Press the plus button a few times, then edit `Counter.boink`:
 
-1. Write `<text>Clicks so far</text>` before the first `<text>`, and save. The app changes at once, because markup needs no build.
-2. Change `count + 1` to `count + 10`, and save. This is code, so boink builds the app and restarts it. Your number is still there.
+1. Add `<text>Clicks so far</text>` before the first `<text>`, and save. The app changes immediately, because a markup change needs no build.
+2. Change `count + 1` to `count + 10`, and save. This is a code change, so boink rebuilds and restarts the app, and your count is preserved.
 
-When you make a mistake, a banner in the app shows the error with its line in the `.boink` file. See [Dev mode](/docs/mobile/dev-mode).
+When you make a mistake, a banner in the app reports the error at its line in the `.boink` file. See [Dev mode](/docs/mobile/dev-mode).
 
 ## One template, two systems
 
-The same `Counter.boink` builds for Android and iOS. Only the platform line of `app.roc` differs. A few things work on one system only, and the pages on phones state which.
+The same `Counter.boink` builds for both Android and iOS, and only the platform in the header of `app.roc` differs. A few features work on one system only, and the pages about phones say which.
 
-`boink check app.roc` finds type errors, and `boink test app.roc` runs the `expect` lines of your modules. They need no phone.
+`boink check` reports type errors, and `boink test` runs the `expect`s in your modules. Neither needs a phone.
 
 ## Next steps
 

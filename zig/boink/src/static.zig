@@ -23,6 +23,7 @@ const schemam = @import("schema.zig");
 const contentm = @import("content.zig");
 const loadsm = @import("loads.zig");
 const diagm = @import("diag.zig");
+const importsm = @import("imports.zig");
 const srcmap = @import("srcmap.zig");
 
 /// R8: less content than this, with no hole or block in it, stays in the wasm: a mark costs as
@@ -37,6 +38,8 @@ pub const Source = struct {
     file: []const u8,
     /// `Docs`, `RoutesDocsSlugPage`.
     module: []const u8,
+    /// Its key (imports.zig). When it is "", the file is beside `app.roc` and the key is `module`.
+    key: []const u8 = "",
     /// The text that gen compiles. Every offset of the result is in it.
     src: []const u8,
     /// A page or a layout: what the route scan gives gen. `file` is then its path from the app.
@@ -46,6 +49,10 @@ pub const Source = struct {
     /// The same map with the plugin's source, for a message, and the name of `src` in it.
     up: ?diagm.Diag.Upstream = null,
     path: []const u8 = "",
+
+    pub fn keyOf(s: Source) []const u8 {
+        return if (s.key.len > 0) s.key else s.module;
+    }
 };
 
 pub const App = struct {
@@ -182,8 +189,8 @@ const File = struct {
     props: []const []const u8 = &.{},
     /// The names of the script and its imports whose value is the same everywhere (R1).
     defs: []const []const u8 = &.{},
-    /// Tags that an import of the script gives to another module than the sibling template.
-    foreign: []const []const u8 = &.{},
+    /// The modules that the imports of the script name.
+    binds: []const importsm.Binding = &.{},
     /// The places where the browser's HTML parser makes another tree than the template.
     moved: []const u32 = &.{},
     has_pages: bool = false,
@@ -261,15 +268,24 @@ const Pass = struct {
         return .{ .file = f.id, .pos = pos, .text = try std.fmt.allocPrint(p.a, fmt, args) };
     }
 
-    fn byModule(p: *Pass, module: []const u8) ?*File {
-        for (p.files) |*f| if (eql(u8, f.in.module, module)) return f;
+    fn byKey(p: *Pass, key: []const u8) ?*File {
+        for (p.files) |*f| if (eql(u8, f.in.keyOf(), key)) return f;
+        return null;
+    }
+
+    /// The key of the file `name` beside `f`.
+    fn beside(p: *Pass, f: *const File, name: []const u8) ?[]const u8 {
+        for (p.files) |x| {
+            const key = x.in.keyOf();
+            if (eql(u8, importsm.lastPart(key), name) and eql(u8, importsm.dirOf(key), importsm.dirOf(f.in.keyOf()))) return key;
+        }
         return null;
     }
 
     /// The template of the tag `<Foo>` in `f`; null: not one this pass can read.
     fn comp(p: *Pass, f: *const File, tag: []const u8) ?*File {
-        if (inList(f.foreign, tag)) return null;
-        const c = p.byModule(tag) orelse return null;
+        const key = if (importsm.find(f.binds, tag)) |b| b.key else p.beside(f, tag);
+        const c = p.byKey(key orelse return null) orelse return null;
         return if (c.role == .component and !c.broken) c else null;
     }
 
@@ -1110,7 +1126,6 @@ const Pass = struct {
         var state: std.ArrayList(Name) = .empty;
         var props: std.ArrayList([]const u8) = .empty;
         var defs: std.ArrayList([]const u8) = .empty;
-        var foreign: std.ArrayList([]const u8) = .empty;
         try state.append(a, .{ .name = "model", .state = "state" });
         if (f.in.route) |r| {
             for (r.layouts) |l| try state.append(a, .{ .name = l.name, .state = "the state of a layout" });
@@ -1134,7 +1149,6 @@ const Pass = struct {
             for (info.imports) |line| {
                 try gen.exposedNames(a, line, &exposed);
                 if (gen.embedName(line)) |n| try defs.append(a, n);
-                if (foreignTag(line)) |t| try foreign.append(a, t);
             }
             for (exposed.items) |x| try defs.append(a, x.name);
             for (info.names) |n| {
@@ -1172,11 +1186,11 @@ const Pass = struct {
         f.state = state.items;
         f.props = props.items;
         f.defs = defs.items;
-        f.foreign = foreign.items;
+        f.binds = try importsm.bindingsOf(a, f.in.keyOf(), try importsm.scanTemplate(a, src));
         f.prop_why = try a.alloc(?Reason, props.items.len);
         @memset(f.prop_why, null);
         var moved: std.ArrayList(u32) = .empty;
-        for (try contentm.check(a, p.app.schema, src, file, .{ .ctx = p, .read = readModule, .route = routeOf })) |w|
+        for (try contentm.check(a, p.app.schema, src, file, .{ .ctx = p, .textOf = readModule, .route = routeOf, .from = f.in.keyOf(), .binds = f.binds })) |w|
             if (!eql(u8, w.title, "CLICKABLE LINK")) try moved.append(a, w.start);
         f.moved = moved.items;
     }
@@ -1186,24 +1200,14 @@ const Pass = struct {
         return false;
     }
 
-    /// The tag that `import pkg.Card` or `import X as Card` gives a module that is no sibling.
-    fn foreignTag(line: []const u8) ?[]const u8 {
-        var it = std.mem.tokenizeAny(u8, line, " \t");
-        _ = it.next();
-        const path = it.next() orelse return null;
-        while (it.next()) |w| if (eql(u8, w, "as")) return it.next();
-        const dot = std.mem.lastIndexOfScalar(u8, path, '.') orelse return null;
-        return path[dot + 1 ..];
+    fn readModule(ctx: *anyopaque, key: []const u8) ?[]const u8 {
+        const p: *Pass = @ptrCast(@alignCast(ctx));
+        return if (p.byKey(key)) |f| f.in.src else null;
     }
 
-    fn readModule(ctx: *anyopaque, name: []const u8) ?[]const u8 {
+    fn routeOf(ctx: *anyopaque, key: []const u8) ?gen.Route {
         const p: *Pass = @ptrCast(@alignCast(ctx));
-        return if (p.byModule(name)) |f| f.in.src else null;
-    }
-
-    fn routeOf(ctx: *anyopaque, name: []const u8) ?gen.Route {
-        const p: *Pass = @ptrCast(@alignCast(ctx));
-        return if (p.byModule(name)) |f| f.in.route else null;
+        return if (p.byKey(key)) |f| f.in.route else null;
     }
 
     /// `file` is in the directory of the layout `l`, or below it.
@@ -1395,8 +1399,9 @@ fn hideText(src: []u8, ns: []const parse.Node) void {
 }
 
 /// Each `Module` of a `Module.view` in the text of a template (white space around the dot
-/// allowed), and of an import that gives a module another name or exposes its `view`.
+/// allowed), and of an import that gives a module another name (not one by path) or exposes its `view`.
 fn viewsIn(a: Allocator, src: []const u8, out: *std.ArrayList([]const u8)) E!void {
+    const ims = try importsm.scan(a, src);
     var at: usize = 0;
     while (std.mem.indexOfPos(u8, src, at, "view")) |k| {
         at = k + 4;
@@ -1406,19 +1411,22 @@ fn viewsIn(a: Allocator, src: []const u8, out: *std.ArrayList([]const u8)) E!voi
         const m = std.mem.trimEnd(u8, b[0 .. b.len - 1], " \t\r\n");
         var s = m.len;
         while (s > 0 and isWord(m[s - 1])) s -= 1;
-        if (s < m.len) try out.append(a, m[s..]);
+        if (s < m.len) try out.append(a, importsm.moduleName(ims, m[s..]));
     }
     var lines = std.mem.splitScalar(u8, src, '\n');
     while (lines.next()) |l| {
         if (!std.mem.startsWith(u8, l, "import ")) continue;
         var it = std.mem.tokenizeAny(u8, l["import ".len..], " \t\r[,]");
-        const m = it.next() orelse continue;
-        while (it.next()) |w| if (eql(u8, w, "as") or eql(u8, w, "view")) try out.append(a, m);
+        const path = it.next() orelse continue;
+        const by_path = importsm.parse(l, 0).?.isPath();
+        const m = if (by_path) importsm.lastPart(path) else path;
+        while (it.next()) |w| if ((eql(u8, w, "as") and !by_path) or eql(u8, w, "view")) try out.append(a, m);
     }
 }
 
 /// Each `Module` of a `Module.ops` in a text.
 fn opsIn(a: Allocator, src: []const u8, out: *std.StringHashMapUnmanaged(void)) E!void {
+    const ims = try importsm.scan(a, src);
     var at: usize = 0;
     while (std.mem.indexOfPos(u8, src, at, "ops")) |k| {
         at = k + 3;
@@ -1427,7 +1435,7 @@ fn opsIn(a: Allocator, src: []const u8, out: *std.StringHashMapUnmanaged(void)) 
         const m = std.mem.trimEnd(u8, b[0 .. b.len - 1], " \t\r\n");
         var s = m.len;
         while (s > 0 and isWord(m[s - 1])) s -= 1;
-        if (s < m.len) try out.put(a, m[s..], {});
+        if (s < m.len) try out.put(a, importsm.moduleName(ims, m[s..]), {});
     }
 }
 
@@ -1452,6 +1460,7 @@ fn chunks(a: Allocator, src: []const u8) E!?[]const []const lex.Tok {
 /// and each import that gives a module or its `view` another name (twice: never the one plain use
 /// of `app.roc`). False: boink cannot read the text.
 fn viewUses(a: Allocator, src: []const u8, out: *std.ArrayList([]const u8)) E!bool {
+    const ims = try importsm.scan(a, src);
     for (try chunks(a, src) orelse return false) |c| {
         const T = struct {
             fn is(s: []const u8, ts: []const lex.Tok, i: usize, w: []const u8) bool {
@@ -1463,9 +1472,10 @@ fn viewUses(a: Allocator, src: []const u8, out: *std.ArrayList([]const u8)) E!bo
         for (c, 0..) |t, i| {
             if (t.kind != .upper) continue;
             const m = src[t.start..t.end];
-            if (T.is(src, c, i + 1, ".") and T.is(src, c, i + 2, "view")) try out.append(a, m);
+            if (T.is(src, c, i + 1, ".") and T.is(src, c, i + 2, "view")) try out.append(a, importsm.moduleName(ims, m));
             if (!import) continue;
-            const other = T.is(src, c, i + 1, "as") or (T.is(src, c, i + 1, "exposing") and for (c[i..], i..) |_, k| {
+            const by_path = i > 0 and T.is(src, c, i - 1, "/");
+            const other = (T.is(src, c, i + 1, "as") and !by_path) or (T.is(src, c, i + 1, "exposing") and for (c[i..], i..) |_, k| {
                 if (T.is(src, c, k, "view")) break true;
             } else false);
             if (other) try out.appendSlice(a, &.{ m, m });
@@ -1515,7 +1525,7 @@ fn rootView(a: Allocator, src: []const u8) E!?[]const u8 {
         }
     }
     if (short) root = from_def;
-    return root;
+    return if (root) |r| importsm.moduleName(try importsm.scan(a, src), r) else null;
 }
 
 /// Find the static content of the app.
@@ -1701,7 +1711,7 @@ fn testApp(a: Allocator, ts: []const TestFile, app_roc: []const u8) !App {
                 .params = if (page and std.mem.indexOfScalar(u8, name, '[') != null) "{ slug : Str }" else "",
                 .layouts = layouts.items,
             } });
-        } else try files.append(a, .{ .file = name, .module = std.fs.path.stem(name), .src = t[1] });
+        } else try files.append(a, .{ .file = name, .module = std.fs.path.stem(name), .key = name[0 .. name.len - ".boink".len], .src = t[1] });
     }
     return .{ .files = files.items, .app_roc = app_roc };
 }
@@ -1916,6 +1926,22 @@ test "R3, R6, R8: the place, the element itself, the size" {
         \\15:1  live  <script>  the content of `<script>` cannot be filled later (15:1)
         \\
     , rows);
+}
+
+test "two components with one tag: each use is of the file that its imports name" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const badge = "<script lang=\"roc\" component>\nProps : { label : Str }\n</script>\n<p>{label} " ++ long ++ "</p>";
+    const app = try testApp(a, &.{
+        .{ "Page.boink", "<script lang=\"roc\">\nimport /lib/misc/Badge as Mark\nimport /lib/ui/Card\nModel : { n : Str }\n</script>\n<main>{n}<Mark label={n} /><Card /></main>" },
+        .{ "lib/ui/Card.boink", "<script lang=\"roc\" component>\n</script>\n<div><Badge label=\"x\" /></div>" },
+        .{ "lib/misc/Badge.boink", badge },
+        .{ "lib/ui/Badge.boink", badge },
+    }, plain_app);
+    const found = try find(a, app);
+    try expectRow(try report(a, app, found, 2, false), "lib/misc/Badge.boink:4:1  live  <p>");
+    try expectRow(try report(a, app, found, 3, false), "lib/ui/Badge.boink:1:1  html  the whole file");
 }
 
 test "R7: the meet over the uses, and the content of a use" {

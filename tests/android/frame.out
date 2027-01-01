@@ -98,6 +98,18 @@ frame-state: game 1 running 1
 > frame-state
 frame-state: game 1 running 0
 = | views 0 calls 0 blocks 1
+> frame 1104
+= | views 0 calls 0 blocks 1
+> gpu-surface pic 64 32
+= | views 0 calls 0 blocks 1
+> frame-state
+frame-state: game 1 running 1
+= | views 0 calls 0 blocks 1
+> gpu-surface pic gone
+= | views 0 calls 0 blocks 1
+> frame-state
+frame-state: game 1 running 0
+= | views 0 calls 0 blocks 1
 > frame 1112
 = | views 0 calls 0 blocks 1
 > gpu-surface pic 48 32

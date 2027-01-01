@@ -1,26 +1,26 @@
 ---
-description: "Run a Boink app in the iOS simulator on a Mac with Xcode, and learn what the simulator does not show."
+description: "Run a Boink app in the iOS simulator on a Mac with Xcode, and learn what the simulator does not cover."
 ---
 
-iOS apps need a Mac with Apple silicon and Xcode 26 or newer. The simulator needs no Apple account.
+iOS apps require a Mac with Apple silicon and Xcode 26 or newer. The simulator needs no Apple account.
 
 ## Boot a simulator
 
-boink uses a booted simulator. It does not boot one for you.
+boink uses a simulator that is already booted, and does not boot one for you.
 
 ```sh
 xcrun simctl list devices available
 xcrun simctl boot "NAME"
 open -a Simulator
-boink dev --host=ios app.roc
+boink dev --host=ios
 ```
 
-With more than one booted simulator, give `--device=NAME` or its UDID. On a system other than macOS, `boink dev --host=ios` stops with a message.
+With more than one booted simulator, pass `--device=NAME` or its UDID. On a system other than macOS, `boink dev --host=ios` stops with a message.
 
 ## Without boink dev
 
 ```sh
-boink build --target=arm64mac --output=app.a app.roc
+boink build --target=arm64mac --output=app.a
 sh <platform>/ios/ios.sh link sim app.a Notes.app
 xcrun simctl install booted Notes.app
 ```
@@ -29,13 +29,13 @@ xcrun simctl install booted Notes.app
 
 ## What is not tested on a real iPhone
 
-iOS support is tested in the simulator only. It was not tried on a real iPhone or iPad. The things that were not tried include:
+iOS support is tested in the simulator only, not on a real iPhone or iPad. Untested things include:
 
 - gestures with a real finger, such as a fast swipe back or a drag of a sheet
 - the VoiceOver escape gesture, iPad layout, rotation, and going to the background during a transition
 - the frame rate of animations on a device
 
-The lowest version that the app accepts is iOS 17, and no test runs on iOS 17 itself. Test on your own devices before you publish.
+The minimum iOS version that the app supports is 17, and no test runs on iOS 17 itself. Test on your own devices before you publish.
 
 ## What differs from Android
 

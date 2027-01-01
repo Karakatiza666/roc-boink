@@ -2,7 +2,7 @@
 description: "Put a Boink web site on a static host: the rewrites that boink writes for each host, and a GitHub Pages workflow."
 ---
 
-`boink build` writes a directory, by default `dist/`, that you upload to a static host. A host answers a URL with a file. A routed app has URLs that have no file, such as `/posts/7`, so the host needs a rule for them. boink writes these rules.
+`boink build` writes a directory, by default `dist/` beside `app.roc` (`src/dist/`), that you upload to a static host. A host answers a URL with a file. A routed app has URLs that have no file, such as `/posts/7`, so the host needs a rule for them. boink writes these rules.
 
 With [static export](/docs/web/static-export), every rendered page has its own file, and a route with `pages` needs no rule.
 
@@ -18,7 +18,7 @@ The router decides in the browser, so a host cannot check the type of a paramete
 
 ## Hosts that read the deployed directory
 
-The files are in `dist/`. Upload it, and you are done. Upload its folder `licenses/` too: it has the licenses of the code in your app, and they ask you to publish their texts with it. No page loads the folder.
+The files are in `src/dist/`. Upload it, and you are done. Upload its folder `licenses/` too: it has the licenses of the code in your app, and they ask you to publish their texts with it. No page loads the folder.
 
 | Host | Files that boink writes | A route with a parameter |
 |---|---|---|
@@ -63,8 +63,8 @@ Without `.export`, keep `.base("/REPO")` alone. Static export needs the next rel
 In the settings of the repository, under Pages, choose "GitHub Actions" as the source. The workflow then does four things:
 
 1. Gets Roc and the `boink` archive of one release, and checks its SHA-256.
-2. Runs `boink build app.roc` on x86_64 Linux (`ubuntu-24.04`).
-3. Uploads `dist/` with `actions/upload-pages-artifact`.
+2. Runs `boink build` on x86_64 Linux (`ubuntu-24.04`).
+3. Uploads `src/dist/` with `actions/upload-pages-artifact`.
 4. Publishes it with `actions/deploy-pages`.
 
 Copy the complete file from the recipe [A site on GitHub Pages](https://github.com/Karakatiza666/roc-boink/blob/master/docs/RECIPES.md#a-site-on-github-pages). The workflow was not run against a real GitHub Pages site with static export, so check the result: a page shows its text with JavaScript off, a link keeps the menu, and a wrong URL gives status 404.

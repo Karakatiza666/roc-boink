@@ -642,7 +642,7 @@ new_check() {
 		fi
 		python3 -I scripts/boink-new-check.py compare "templates/new/$p" "$w/$p" "$rel/urls.txt" || { rc=1; continue; }
 		for c in check build; do
-			if log=$(cd "$w/$p" && "${renv[@]}" timeout 500 "$boink" $c --roc=roc app.roc 2>&1); then
+			if log=$(cd "$w/$p" && "${renv[@]}" timeout 500 "$boink" $c --roc=roc 2>&1); then
 				echo "[release-platforms] new: $p: boink $c of the new app on the URLs passed"
 			else
 				printf '%s\n' "$log" | tail -20 >&2; echo "new_check: boink $c of the new $p app" >&2; rc=1

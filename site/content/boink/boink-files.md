@@ -1,8 +1,8 @@
 ---
-description: "A .boink file contains a script, markup and styles, and it declares what other files can use from it."
+description: "A .boink file is a single-file component: a script, markup and styles, with an explicit set of what other files can use."
 ---
 
-A `.boink` file contains one view with its code: a script in Roc, and markup. boink turns `Counter.boink` into the Roc module `Counter`, so the name of the file starts with a capital letter.
+A `.boink` file is a single-file component: one view together with its code, written as a Roc script and HTML-like markup. boink compiles `Counter.boink` into the Roc module `Counter`, so the file name starts with a capital letter.
 
 ## The parts of a file
 
@@ -32,9 +32,86 @@ init! = |_args, _ctx| { count: 0 }
 | Markup | Elements, [blocks](/docs/boink/if) such as `{#if}`, and Roc expressions in `{...}` |
 | `<style>` | CSS, inside the root element. On the web and Blitz only. See [CSS on the web](/docs/web/css) and [on Blitz](/docs/blitz/css) |
 
-The markup has one root element. Two elements side by side at the top are the error `ONE ROOT`. Put an element around them.
+The markup has one root element. Two sibling elements at the top level are the error `ONE ROOT`, so wrap them in an element.
 
-The script is plain Roc, so `import` works as usual. `import core.Ctx` imports a module of a package that `app.roc` names, and `import Card` imports the file `Card.boink` or `Card.roc` beside it.
+The script is plain Roc. You can indent its body, with the same tabs or spaces before each definition.
+
+`import` works as in Roc. `import core.Ctx` imports a module of a package that `app.roc` names, and `import Card` imports `Card.boink` or `Card.roc` from the same directory. A file of another directory needs its [path](#components-in-directories).
+
+## Components in directories
+
+Import a file of another directory by its path. The first `/` is the directory of `app.roc`, and `as` gives the import another name. An app of `boink new` keeps its code in `src/`:
+
+```
+src/
+  app.roc
+  Shop.boink
+  lib/
+    components/Badge.boink
+    sale/Badge.boink
+    functions/Price.roc
+```
+
+```boink Shop.boink
+<script lang="roc">
+import core.Ctx
+import /lib/components/Badge
+import /lib/functions/Price
+import /lib/sale/Badge as SaleBadge
+
+Model : { count : U64 }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { count: 1 }
+</script>
+
+<main>
+	<button onclick={|_| count = count + 1}>Add one</button>
+	<b>{Price.show(count * 250)}</b>
+	<Badge label="tea" />
+	<SaleBadge label="two for one" />
+</main>
+```
+
+```boink lib/components/Badge.boink
+<script lang="roc" component>
+Props : { label : Str }
+</script>
+
+<b>{label}</b>
+```
+
+```boink lib/sale/Badge.boink
+<script lang="roc" component>
+Props : { label : Str }
+</script>
+
+<i>Sale: {label}</i>
+```
+
+```roc lib/functions/Price.roc
+Price := [].{
+	## A price in cents as text: 250 is "2.50".
+	show : U64 -> Str
+	show = |cents| {
+		rest = cents % 100
+		pad = if rest < 10 "0" else ""
+		"${(cents // 100).to_str()}.${pad}${rest.to_str()}"
+	}
+}
+```
+
+| Case | Rule |
+|---|---|
+| A tag with an import | The module that the script binds to that name |
+| A tag with no import | The file in the directory of the template. In a route file, the file beside `app.roc` |
+| A tag that only another directory has | An error that gives the import line. boink does not search for it |
+| Two imports with one name | An error. Give one another name with `as` |
+| `import ./X`, `../a/X` | Relative to the file. A route file takes only the `/` form |
+
+The directory names under `lib/` are a convention. A `.roc` file uses the same paths, but `roc check`, `roc test` and the Roc language server take `/` from the file that you give them. On a file inside `lib/`, they report false errors for `/` and `../` imports. Run `boink check` and `boink test`, which check the whole app.
+
+The imports work the same way on each platform. They have not run on a Mac, an Android or iOS device, or Windows yet.
 
 ## Kinds of file
 
@@ -46,7 +123,7 @@ The script is plain Roc, so `import` works as usual. `import core.Ctx` imports a
 
 ## Names that boink reads
 
-boink reads some names of a script from outside the file. Write them in the `<script>`. Other files can use them without a further declaration.
+boink reads certain names of a script from outside the file. Declare them in `<script>`, and other files can use them without further declaration.
 
 | File | Values | Types |
 |---|---|---|
@@ -58,11 +135,11 @@ boink reads some names of a script from outside the file. Write them in the `<sc
 
 To give the model type another name, write `<script lang="roc" model="State">`.
 
-A misspelled name, such as `gaurd` in a page, is a definition that nothing reads. boink warns with `NEAR NAME`.
+A misspelled name, such as `gaurd` in a page, is a definition that nothing reads, and boink warns with `NEAR NAME`.
 
 ## Share your own names
 
-Everything else in the `<script>` is private to the file. What another file needs goes in `<script public>`. This component puts the type of its data and a value of that type there:
+Everything else in `<script>` is private to the file. Put what other files need in `<script public>`. This component exposes the type of its data and a value of that type there:
 
 ```boink Card.boink
 <script lang="roc" component>
@@ -79,7 +156,7 @@ empty = |name| { name, count: 0 }
 <button onclick={|_| card.count = card.count + 1}>{card.name}: {card.count}</button>
 ```
 
-Another file writes the name of the module in front of each name:
+Another file qualifies each name with the module name:
 
 ```boink Shop.boink
 <script lang="roc">
@@ -97,14 +174,14 @@ init! = |_args, _ctx| { tea: Card.empty("Tea") }
 </main>
 ```
 
-Inside `Card.boink`, both script blocks and the markup use these names with no prefix. One name cannot be in both blocks (`NAME CLASH`).
+Inside `Card.boink`, both script blocks and the markup use these names without a prefix. A name cannot be defined in both blocks (`NAME CLASH`).
 
 ## See the Roc code
 
-`boink emit` prints the Roc module that boink makes from a file. You do not need it to write an app.
+`boink emit` prints the Roc module that boink generates from a file. You do not need it to write an app:
 
 ```sh
-boink emit Counter.boink
+boink emit src/lib/components/Counter.boink
 ```
 
-`boink dev`, `check`, `build` and `test` do this step for you.
+`boink dev`, `check`, `build` and `test` run this step for you.

@@ -12,6 +12,9 @@
 //! tree whose pages do not match every URL gets the tag `NotFound(Str)` and the warning
 //! ROUTE FALLBACK. A `pages` in a page with no parameter is the warning ROUTE PAGES.
 //!
+//! An app has a route tree when `routes/` has a file, in it or below it (`readDisk`). Hidden
+//! files do not count, so a `routes/` with a `.gitkeep` only is no tree.
+//!
 //! The text made here is plain Roc and `.boink`: what an app could write by hand on top of
 //! `core.Router` (the router without files).
 
@@ -140,14 +143,12 @@ pub fn appOf(path: []const u8) ?struct { app_dir: []const u8, rel: []const u8 } 
     return .{ .app_dir = if (k == 0) "." else path[0 .. k - 1], .rel = path[k..] };
 }
 
-/// The files of `<app_dir>/routes/`, each `.boink` with its text, sorted; null when there
-/// is no such directory.
+/// The files of `<app_dir>/routes/`, each `.boink` with its text, sorted; null when the app
+/// has no route tree: no such directory, or no file in it.
 pub fn readDisk(a: Allocator, io: Io, app_dir: []const u8) !?[]const Entry {
-    const root = try std.fs.path.join(a, &.{ app_dir, dir_name });
-    var d = Io.Dir.cwd().openDir(io, root, .{ .iterate = true }) catch return null;
-    d.close(io);
     var out: std.ArrayList(Entry) = .empty;
     try walk(a, io, app_dir, dir_name, &out);
+    if (out.items.len == 0) return null;
     sortm.unique(Entry, "rel", out.items);
     return out.items;
 }
@@ -171,6 +172,46 @@ fn walk(a: Allocator, io: Io, app_dir: []const u8, rel: []const u8, out: *std.Ar
             else => {},
         }
     }
+}
+
+/// Whether a line of the app file imports the module of the router.
+pub fn importsRoutes(app_src: []const u8) bool {
+    var lines = std.mem.splitScalar(u8, app_src, '\n');
+    while (lines.next()) |line| {
+        if (!std.mem.startsWith(u8, line, "import ")) continue;
+        var rest = std.mem.tokenizeAny(u8, line["import ".len..], " \t\r");
+        if (std.mem.eql(u8, rest.next() orelse "", routes_module)) return true;
+    }
+    return false;
+}
+
+test importsRoutes {
+    try std.testing.expect(importsRoutes("app [] {}\n\nimport Routes\n"));
+    try std.testing.expect(importsRoutes("import Routes exposing [view]\r\n"));
+    for ([_][]const u8{ "", "import Route\n", "import RoutesTable\n", "import pkg.Routes\n", "# import Routes\n", "x = \"import Routes\"\n" }) |src|
+        try std.testing.expect(!importsRoutes(src));
+}
+
+test "readDisk: a routes/ is a tree only with a file that is not hidden, in it or below it" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const app_dir = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+
+    try std.testing.expect(try readDisk(a, io, app_dir) == null);
+    try tmp.dir.createDirPath(io, "routes/about");
+    try std.testing.expect(try readDisk(a, io, app_dir) == null);
+    try tmp.dir.writeFile(io, .{ .sub_path = "routes/.gitkeep", .data = "" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "routes/about/.gitkeep", .data = "" });
+    try std.testing.expect(try readDisk(a, io, app_dir) == null);
+
+    try tmp.dir.writeFile(io, .{ .sub_path = "routes/about/Page.boink", .data = "<p></p>" });
+    const entries = (try readDisk(a, io, app_dir)).?;
+    try std.testing.expectEqual(1, entries.len);
+    try std.testing.expectEqualStrings("routes/about/Page.boink", entries[0].rel);
 }
 
 /// The type modules of `app_dir` (`Slug.roc` gives `Slug`), for parameter types.
@@ -1180,7 +1221,7 @@ const Gen = struct {
             if (p.params.len > 0) try o.print(a, "({s})", .{try paramsType(a, p.params)});
         }
         if (g.not_found) try o.print(a, "{s}NotFound(Str)", .{if (g.pages.len > 0) ", " else ""});
-        try o.appendSlice(a, "].{\n\tis_eq : _\n\n");
+        try o.appendSlice(a, "].{\n\tis_eq : _\n\tencoder_for : _\n\tparser_for : _\n\n");
         // href
         try o.print(a, "\t## The URL of a route: {s}its segments, each percent-encoded, with no trailing `/`.\n", .{if (pre.len == 0) "" else try std.fmt.allocPrint(a, "`{s}`, then ", .{pre})});
         try o.appendSlice(a, "\thref : Route -> Str\n\thref = |r|\n\t\tmatch r {\n");

@@ -2,15 +2,15 @@
 description: "Build a small desktop app in five steps: a counter, a todo list, a component, data that loads as you type, and tasks."
 ---
 
-You build one small app in five steps. Each step is a complete app. First make a project as in [Getting started](/docs/dvui/getting-started):
+In five steps you build one small app, and each step is a complete app. First create a project as in [Getting started](/docs/dvui/getting-started):
 
 ```sh
 boink new first --platform=dvui
 cd first
-boink dev app.roc
+boink dev
 ```
 
-Replace the content of `Counter.boink` with the code of each step, and save. The file keeps its name, because `app.roc` imports it.
+Replace the content of `src/lib/components/Counter.boink` with the code of each step, and save. Keep the file name, because `app.roc` imports it.
 
 ## 1. A counter
 
@@ -36,7 +36,7 @@ init! = |_args, _ctx| { count: 0 }
 </window>
 ```
 
-You write the view one time, as markup. `{count}` shows a field of the model. A handler changes the model: `count = count + 1`. After the change, Boink updates only the places that read `count`. The part inside `{#if}` is mounted only while the condition is true.
+You declare the view once, as markup. `{count}` shows a field of the model, and an event handler such as `count = count + 1` changes it. After the change, Boink updates only the places that read `count`. The part inside `{#if}` is mounted only while the condition is true.
 
 See [the model](/docs/boink/model) and [handlers](/docs/boink/handlers).
 
@@ -85,16 +85,16 @@ init! = |_args, _ctx| { todos: [], draft: "", next: 0 }
 </window>
 ```
 
-- `bind:value={draft}` keeps the text field and `draft` the same. `bind:checked` does that for a checkbox.
+- `bind:value={draft}` keeps the text field and `draft` in sync, and `bind:checked` does the same for a checkbox.
 - `onsubmit` runs when you press Enter in the text field.
-- `{#each}` shows one row for each todo. The key `(todo.id)` identifies each row. Inside the row, `drop(todo)` removes the todo.
-- `width="fill"` gives the label the free space of its row, so the `x` buttons are at the right edge.
+- `{#each}` renders one row per todo, and the key `(todo.id)` identifies each row. Inside the row, `drop(todo)` removes the todo.
+- `width="fill"` gives the label the free space of its row, which places the `x` buttons at the right edge.
 
 See [`{#each}`](/docs/boink/each) and [bind:](/docs/boink/bind).
 
 ## 3. A component
 
-A component is a `.boink` file of its own. Make `Stepper.boink` beside `Counter.boink`:
+A component is its own `.boink` file. Create `Stepper.boink` beside `Counter.boink`:
 
 ```boink Stepper.boink
 <script lang="roc" component>
@@ -108,7 +108,7 @@ Binds : { n : I64 }
 </row>
 ```
 
-`Binds` are the values that the component reads and writes, and that its parent owns. Import the component in `Counter.boink`, add a field `goal`, and use it:
+`Binds` are the values that the component reads and writes, but that its parent owns. Import the component in `Counter.boink`, add a field `goal`, and use it:
 
 ```boink Counter.boink
 <script lang="roc">
@@ -158,11 +158,11 @@ init! = |_args, _ctx| { todos: [], draft: "", next: 0, goal: 3 }
 </window>
 ```
 
-The buttons of the component change `goal` of your model. See [bindable props](/docs/boink/bindable-props).
+The component's buttons change `goal` in your model. See [bindable props](/docs/boink/bindable-props).
 
 ## 4. Data that loads
 
-As you type, the app asks a server for hints. `https://hints.example.com` is a placeholder, so without a server of your own you see the error line.
+As you type, the app asks a server for hints. `https://hints.example.com` is a placeholder, so without your own server you see the error line.
 
 ```boink Counter.boink
 <script lang="roc">
@@ -229,11 +229,11 @@ init! = |_args, _ctx| { todos: [], draft: "", next: 0, goal: 3, asked: "" }
 </window>
 ```
 
-- `{#await}` runs the function and shows one part while it waits, and another for the result.
-- The request depends on `asked`. When `asked` changes, the old request is canceled and a new one starts. A late answer never shows.
-- `ctx.at(asked).debounce!` writes `asked` 300 ms after the last key. So the app sends one request for each pause, not one for each letter.
+- `{#await}` runs the function and shows one part while it is pending, and another for the result.
+- The request depends on `asked`. When `asked` changes, the previous request is canceled and a new one starts, so a stale response never shows.
+- `ctx.at(asked).debounce!` writes `asked` 300 ms after the last keystroke, so the app sends one request per pause instead of one per letter.
 
-See [`{#await}`](/docs/boink/await). To keep answers and use them again, see [loads and the cache](/docs/boink/loads).
+See [`{#await}`](/docs/boink/await). To cache responses and reuse them, see [loads and the cache](/docs/boink/loads).
 
 ## 5. Tasks
 
@@ -345,7 +345,7 @@ init! = |_args, _ctx| { todos: [], draft: "", next: 0, goal: 3, asked: "", left_
 </window>
 ```
 
-A **task** is a function that can wait. There are two ways to start one here:
+A **task** is a function that can wait on an async action. This step starts one in two ways:
 
 | Start | The task runs | Example |
 |---|---|---|

@@ -45,6 +45,7 @@ boink adds a [Content Security Policy](/docs/web/release#content-security-policy
 A picture, a font or a stylesheet of an npm package needs no copy in `www/`. Install the package beside `app.roc`, or name it in [`Build.roc`](#packages-from-buildroc):
 
 ```sh
+cd src    # the directory of app.roc
 npm install @acme/icons
 ```
 
@@ -98,7 +99,7 @@ The tag is the program that installs, and it must be on `PATH`:
 
 The packages are in `.boink/node_modules/`, so a path starts with that: `.boink/node_modules/@acme/icons/sun.svg`. A component file imports a package by its name, and boink then installs esbuild too.
 
-Commit the lock file that boink writes beside `Build.roc`. With it, each machine gets the same packages, and an archive that has changed is an error. In CI, use `boink build --locked app.roc`, which stops when the lock file does not fit.
+Commit the lock file that boink writes beside `Build.roc`. With it, each machine gets the same packages, and an archive that has changed is an error. In CI, use `boink build --locked`, which stops when the lock file does not fit.
 
 - A version is exact, such as `1.6.32`. boink takes no version that is younger than 2 days, unless it is in the lock file.
 - No install script of a package runs.

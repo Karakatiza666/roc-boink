@@ -2406,9 +2406,12 @@ test "a window that goes and comes back: the surface keeps its handle, size and 
     var w = try away(&fake) orelse return error.SkipZigTest;
     const s = w.x.f.s;
     defer s.stop();
-    // A list of a turn in work draws, and nothing shows. Gone twice is gone.
+    // A list of a turn in work draws, and nothing shows. Gone twice is gone, and keeps the size.
     try w.draw(1);
+    const size = try s.submit(129, w.id, "8\t4", "", 0);
     s.surfaceReady("board", .none, 0, 0);
+    s.sync();
+    try std.testing.expect(s.take(size) == null);
     try w.draw(1);
     try w.counts(1, 1, 1);
     // Another window, also the same one of the host: the picture shows with no new list.

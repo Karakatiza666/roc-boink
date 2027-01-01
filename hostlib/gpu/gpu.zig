@@ -5145,7 +5145,7 @@ const Gpu = struct {
         } else {
             const k = gop.value_ptr;
             if (std.meta.eql(k.native, native)) {
-                g.surfaceResized(name, w, h);
+                if (!k.away) g.surfaceResized(name, w, h);
             } else {
                 k.away = native == .none;
                 k.native = native;
@@ -5345,6 +5345,8 @@ const Gpu = struct {
         };
         if (!sf.windowed()) {
             if (g.s.opts.no_screen) return .{ .status = 200 };
+            // A window of which wgpu-native made no surface.
+            if (sf.screen == null) return g.cannotPresent(sf);
             if (g.blitTo(sf, sf.screen)) |err| return err;
             waitPoll(g.device, null);
             return .{ .status = 200 };

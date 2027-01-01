@@ -5,7 +5,7 @@ description: "Make a .app folder of a macOS app with boink bundle: Info.plist, i
 `boink build` writes a program. `boink bundle` builds the same program and puts it in a `.app` folder, which you can open from Finder. It runs on a Mac.
 
 ```sh
-boink bundle --name=Notes --id=com.example.notes app.roc
+boink bundle --name=Notes --id=com.example.notes
 ```
 
 ```sh
@@ -26,7 +26,7 @@ A program finds its assets in `Contents/Resources/assets`, else in `assets/` bes
 
 | Option | Sets | Without it |
 |---|---|---|
-| `--name=NAME` | The name of the `.app` and in the menu bar | The name of the app file, or of its directory for `app.roc` |
+| `--name=NAME` | The name of the `.app` and in the menu bar | The name of the app file, or of its directory for `app.roc`. For `src/app.roc`, the directory above `src/` |
 | `--id=ID` | The bundle identifier | `dev.boink.NAME` |
 | `--icon=PNG` | The icon, a PNG of 1024 x 1024 pixels | `assets/icon.png`, else no icon |
 | `--version=V`, `--build=N` | The version and the build number | `1.0` and `1` |
@@ -44,13 +44,13 @@ A second run replaces `Notes.app`. If you made a `Notes.app` yourself, the comma
 An ad-hoc signature is good for your own Mac. To give the app to others, you need a Developer ID certificate, and Apple must notarize the app. With `--sign` the command signs for that, with the hardened runtime and a timestamp. You notarize the app yourself:
 
 ```sh
-boink bundle --name=Notes --id=com.example.notes --sign="Developer ID Application: Your Name (TEAMID)" app.roc
+boink bundle --name=Notes --id=com.example.notes --sign="Developer ID Application: Your Name (TEAMID)"
 ditto -c -k --keepParent Notes.app Notes.zip
 xcrun notarytool submit Notes.zip --keychain-profile PROFILE --wait
 xcrun stapler staple Notes.app
 ```
 
-Store your Apple account once with `xcrun notarytool store-credentials PROFILE`. Nobody has run `boink bundle` or these steps on a Mac yet.
+Store your Apple account once with `xcrun notarytool store-credentials PROFILE`. CI runs `boink bundle` on a Mac, but nobody has run these notarization steps yet.
 
 ## GPU apps
 

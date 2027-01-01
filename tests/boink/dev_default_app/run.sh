@@ -23,7 +23,7 @@ got=$(cd "$work/empty" && timeout 20 "$boink" dev --port=0 --max-seconds=1 2>&1)
 status=$?
 [ $status -eq 2 ] || { echo "no app.roc: exit $status, want 2"; fail=1; }
 case $got in
-"boink dev: no app.roc in the working directory: give the app file"$'\n'"usage: boink dev "*) ;;
+"boink dev: no app.roc or src/app.roc in the working directory: give the app file"$'\n'"usage: boink dev "*) ;;
 *) printf 'no app.roc: got\n%s\n' "$got"; fail=1 ;;
 esac
 [ ! -e "$work/empty/.boink" ] || { echo "no app.roc: boink dev made .boink/"; fail=1; }

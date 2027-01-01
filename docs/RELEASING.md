@@ -229,13 +229,15 @@ The convention, for a tool that makes apps (for example Talon). Each rule is bin
 
 | Rule | Meaning |
 |---|---|
-| 1. Placeholders only in the header | A placeholder `{{KEY}}` is only the whole string of an `app.roc` header entry, for example `pf: platform "{{roc-boink-web}}"` or `core: "{{roc-boink-core}}"`. No other file (`Counter.boink` and others) and no other part of `app.roc` has a placeholder. The header stays Roc that parses. |
+| 1. Placeholders only in the header | A placeholder `{{KEY}}` is only the whole string of a `src/app.roc` header entry, for example `pf: platform "{{roc-boink-web}}"` or `core: "{{roc-boink-core}}"`. No other file (`src/lib/components/Counter.boink` and others) and no other part of `src/app.roc` has a placeholder. The header stays Roc that parses. |
 | 2. No `roc:` entry | No template header has a `roc:` entry. The tool that makes the app writes the Roc pin itself (`boink new` adds `roc: "<.roc-version>"` as the last header entry). |
 | 3. KEY is the asset name | KEY is the asset file name without `-<hash>.tar.zst`: `roc-boink-web-<hash>.tar.zst` gives `{{roc-boink-web}}`. It is the first column of `urls.txt`, or `name` in `manifest-macos.json`. |
 | 4. The same release | A placeholder is the URL of a bundle of the same release as the template. An unknown KEY is an error: a tool must not write a file with a placeholder left in it. |
 | 5. No filled URLs | No template file has a URL (`https://`) or an asset name (`-<hash>.tar.zst`), so the bundle hash does not depend on the hashes of the other bundles. |
 
 The app is the template with each placeholder replaced, and nothing else.
+
+A template has its app in `src/`: the app file is `src/app.roc`, with `src/routes/` and `src/lib/` (`components/`, `functions/`, `types/`, `services/`) beside it, and `.gitignore` at the top. A tool copies every file, the `.gitkeep` files too: they keep the empty directories in the project's git repository.
 
 `boink new` is the reference consumer. It embeds `templates/new/` at build time, downloads `urls.txt` (or `manifest-macos.json`) of its own version from the release, and fills the placeholders.
 
@@ -400,7 +402,7 @@ Each target job runs `scripts/dvui-target-smoke.sh`: `boink build --headless` of
 
 The build needs the Android NDK 27.2.12479018 (`ANDROID_NDK_HOME`, or `ANDROID_HOME`/ndk/27.2.12479018, and `/opt/android-sdk` when `ANDROID_HOME` is not set). The build command is `tools/zig/zig build -Dgpu android-release`: `-Dgpu` downloads wgpu-native, and its license list needs `cargo`. It stops with a message when the NDK sysroot is missing. `scripts/release-android.sh VERSION` uses the NDK's `llvm-ar` tools to normalize the archives (`scripts/release-normalize.py`) and `llvm-readelf` to check that each arm64-v8a archive has the BTI property. The Android SDK (`ANDROID_HOME`) and a JDK are not needed to make the bundles. They are needed to make an APK: by a user with `apk.sh` and by `scripts/release-android.sh self-test`.
 
-The checks of a stage before `roc bundle`: one core (no `.roc` file names a package by a path, and `main.roc` names core by the release URL), the eight archives, the files of `apk.sh`, the Gradle host, the template, the license files and the wgpu-native files. A user makes an app with `boink new my-app --platform=android`, builds one archive for each ABI (`boink build --target=arm64glibc --output=app-arm64.a app.roc` and `--target=x64glibc`), then makes the APK with `android/apk.sh` in the bundle: `sh <roc cache>/<hash>/android/apk.sh apk OUT arm64-v8a=app-arm64.a x86_64=app-x64.a` writes `OUT/app-debug.apk`. `check` runs `boink new --platform=android`, `boink check` and `boink build` on the release URLs (section 2), and does not build an APK. The APK is checked by `scripts/release-android.sh self-test`, which makes a scratch release, then as a user from a new Roc cache runs `boink new`, `check` and `build` for both ABIs and the bundle's `apk.sh`, and the checks `tests/android/elf_gate.py` and `tests/android/apk_check.py`. It also builds a GPU app (`tests/android/gpu_tpl` on the URLs), whose APK must have `libwgpu_native.so` of each ABI, where the other app's APK must have none. `boink dev` on the GPU app, with a fake adb, must link with the bundle's `libboink_gpu.a` and make a dev host APK with wgpu-native and every license text. It applies seven mutants of the stage (a path core, a missing archive, license file, GPU archive, wgpu-native library, wgpu-native list or one license text of that list), and each must fail the stage check. It needs the NDK, the SDK, a JDK and Gradle, and `zig-out/bin/boink`.
+The checks of a stage before `roc bundle`: one core (no `.roc` file names a package by a path, and `main.roc` names core by the release URL), the eight archives, the files of `apk.sh`, the Gradle host, the template, the license files and the wgpu-native files. A user makes an app with `boink new my-app --platform=android`, builds one archive for each ABI (`boink build --target=arm64glibc --output=app-arm64.a` and `--target=x64glibc`), then makes the APK with `android/apk.sh` in the bundle: `sh <roc cache>/<hash>/android/apk.sh apk OUT arm64-v8a=app-arm64.a x86_64=app-x64.a` writes `OUT/app-debug.apk`. `check` runs `boink new --platform=android`, `boink check` and `boink build` on the release URLs (section 2), and does not build an APK. The APK is checked by `scripts/release-android.sh self-test`, which makes a scratch release, then as a user from a new Roc cache runs `boink new`, `check` and `build` for both ABIs and the bundle's `apk.sh`, and the checks `tests/android/elf_gate.py` and `tests/android/apk_check.py`. It also builds a GPU app (`tests/android/gpu_tpl` on the URLs), whose APK must have `libwgpu_native.so` of each ABI, where the other app's APK must have none. `boink dev` on the GPU app, with a fake adb, must link with the bundle's `libboink_gpu.a` and make a dev host APK with wgpu-native and every license text. It applies seven mutants of the stage (a path core, a missing archive, license file, GPU archive, wgpu-native library, wgpu-native list or one license text of that list), and each must fail the stage check. It needs the NDK, the SDK, a JDK and Gradle, and `zig-out/bin/boink`.
 
 ### The boink archives
 
@@ -610,11 +612,11 @@ done
 ```
 mkdir -p .tmp/live/new
 for p in web blitz dvui android; do
-  boink new .tmp/live/new/$p --platform $p && (cd .tmp/live/new/$p && boink build app.roc) && echo "ok   boink new --platform $p"
+  boink new .tmp/live/new/$p --platform $p && (cd .tmp/live/new/$p && boink build) && echo "ok   boink new --platform $p"
 done
 ```
 
-On the Mac, do the same with `--platform macos`. `boink build app.roc` of the Android app makes the archive of the host target and no APK: for the APK, build the two archives with `--target=arm64glibc` and `--target=x64glibc` and run `apk.sh` of the bundle (section 3, Android; it needs the NDK, the SDK, a JDK and Gradle). Each `app.roc` must name the URLs of `urls.txt` (`manifest-macos.json` for macOS).
+On the Mac, do the same with `--platform macos`. `boink build` of the Android app makes the archive of the host target and no APK: for the APK, build the two archives with `--target=arm64glibc` and `--target=x64glibc` and run `apk.sh` of the bundle (section 3, Android; it needs the NDK, the SDK, a JDK and Gradle). Each `src/app.roc` must name the URLs of `urls.txt` (`manifest-macos.json` for macOS).
 
 For the VS Code extension, on a machine with VS Code and no `boink` on `PATH` (or with `boink.download.enabled` on and `boink.path` empty):
 

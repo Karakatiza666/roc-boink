@@ -84,9 +84,30 @@ module.exports = grammar({
       alias('<script', $.script_open),
       repeat($.attribute),
       '>',
+      // The `import` lines at the top are nodes, so that a path is not highlighted as
+      // operators. The Roc grammar gets the rest.
+      repeat(choice($.import, $.roc_comment)),
       optional($.raw_text),
       alias('</script>', $.script_close),
     ),
+    // `import /lib/ui/Card as Panel`, `import pf.Ctx exposing [x]`, `import "a.txt" as a : Str`.
+    import: $ => seq(
+      alias(token(prec(1, /import[ \t]+/)), 'import'),
+      choice($.import_path, $.import_file),
+      // On the line of the import only: a `_word` here would take the first name of the Roc below.
+      optional(seq(alias(token.immediate(prec(1, /[ \t]+as[ \t]+/)), 'as'), alias(token.immediate(/[A-Za-z_]\w*/), $.identifier))),
+      optional(alias(token.immediate(prec(1, /[ \t]*:[^\n<]*/)), $.import_type)),
+      optional(seq(
+        alias(token.immediate(prec(1, /[ \t]+exposing[ \t]*\[/)), 'exposing'),
+        repeat(choice($._upper_or_word, ',', $.roc_comment)),
+        ']',
+      )),
+    ),
+    import_path: $ => token.immediate(/[^\s<"]+/),
+    import_file: $ => token.immediate(/"[^"\n]*"/),
+    _upper_or_word: $ => choice($._upper, $._word),
+    roc_comment: $ => token(prec(1, /#[^\n]*/)),
+
     raw_text: $ => token(prec(-1, /([^<]|<[^\/]|<\/[^s]|<\/s[^c]|<\/sc[^r]|<\/scr[^i]|<\/scri[^p]|<\/scrip[^t])+/)),
 
     comment: $ => token(seq('<!--', /[^-]*-+([^->][^-]*-+)*/, '>')),
@@ -109,8 +130,16 @@ module.exports = grammar({
     // ones and their order are boink's check, gen.zig `checkMods`).
     // (a handler's `|e|` is part of its expression, a Roc token stream, here)
     attribute: $ => seq(
-      field('name', $.attribute_name),
-      optional(seq(token.immediate(':'), field('argument', alias(token.immediate(ATTR_PART), $.attribute_argument)))),
+      choice(
+        seq(
+          field('name', $.attribute_name),
+          optional(seq(token.immediate(':'), field('argument', alias(token.immediate(ATTR_PART), $.attribute_argument)))),
+        ),
+        seq(
+          field('name', alias('class', $.attribute_name)),
+          optional(seq(token.immediate(':'), field('argument', alias($._class_name, $.attribute_argument)))),
+        ),
+      ),
       repeat(seq(token.immediate('|'), field('modifier', alias(token.immediate(/[a-z]+/), $.modifier)))),
       optional(seq('=', field('value', choice(
         $.quoted_value,
@@ -119,6 +148,9 @@ module.exports = grammar({
       )))),
     ),
     attribute_name: $ => ATTR_PART,
+    // The name after `class:` is a class name: it also takes `:` and `/`
+    // (`md:hover:w-1/2`). `/>` is the longer token, so it ends the tag, as in boink.
+    _class_name: $ => repeat1(choice(token.immediate(ATTR_PART), token.immediate(':'), token.immediate('/'))),
     quoted_value: $ => choice(
       seq('"', repeat(choice(alias(token.immediate(prec(1, /[^"{]+/)), $.attribute_text), $.hole)), '"'),
       seq("'", repeat(choice(alias(token.immediate(prec(1, /[^'{]+/)), $.attribute_text), $.hole)), "'"),

@@ -161,7 +161,7 @@ const LineKind = enum { blank, comment, head, body };
 const UnitKind = enum { import, value, annotation, alias, nominal, expect };
 const Head = struct { kind: UnitKind, name: []const u8 };
 
-/// A column-0 line that starts an item (the rule of gen.zig `col0`), else what the line is.
+/// A line at the indentation of its script that starts an item (the rule of gen.zig `col0`), else what the line is.
 fn classify(raw: []const u8) union(LineKind) { blank, comment, head: Head, body } {
     const line = std.mem.trimEnd(u8, raw, "\r\n");
     if (std.mem.trim(u8, line, " \t").len == 0) return .blank;
@@ -202,6 +202,8 @@ const Unit = struct {
 const Body = struct {
     /// The rest of the tag line, with its line end.
     first: []const u8,
+    /// The indentation of the script (`parse.indentOf`).
+    indent: []const u8,
     lines: []const []const u8,
     /// The text after the last line end, before `</script>`.
     tail: []const u8,
@@ -217,6 +219,15 @@ const Body = struct {
 
     fn unitText(b: Body, a: Allocator, u: Unit) ![]const u8 {
         return b.text(a, u.lead, u.trail_end);
+    }
+
+    /// `unitText` with the indentation of the script `to`, and a line end.
+    fn unitFor(b: Body, a: Allocator, u: Unit, to: Body, nl: []const u8) ![]const u8 {
+        const lines = try a.dupe([]const u8, b.lines[u.lead..u.trail_end]);
+        for (lines) |*l| if (classify(l.*) != .blank and std.mem.startsWith(u8, l.*, b.indent)) {
+            l.* = try std.mem.concat(a, u8, &.{ to.indent, l.*[b.indent.len..] });
+        };
+        return withNl(a, try std.mem.concat(a, u8, lines), nl);
     }
 };
 
@@ -234,9 +245,10 @@ fn splitBody(a: Allocator, body: []const u8) !Body {
         p = nl + 1;
     }
     const n = lines.items.len;
+    const indent = if (parse.indentOf(rest, .{ .start = 0, .end = @intCast(rest.len) })) |s| s.text(rest) else "";
     var kinds = try a.alloc(LineKind, n);
     var heads = try a.alloc(?Head, n);
-    for (lines.items, 0..) |l, k| switch (classify(l)) {
+    for (lines.items, 0..) |l, k| switch (classify(if (std.mem.startsWith(u8, l, indent)) l[indent.len..] else l)) {
         .head => |h| {
             kinds[k] = .head;
             heads[k] = h;
@@ -301,7 +313,7 @@ fn splitBody(a: Allocator, body: []const u8) !Body {
     for (kinds[0..prefix_end]) |kk| if (kk == .body) {
         code = true;
     };
-    return .{ .first = first, .lines = lines.items, .tail = rest[p..], .units = merged.items, .prefix_end = prefix_end, .prefix_code = code };
+    return .{ .first = first, .indent = indent, .lines = lines.items, .tail = rest[p..], .units = merged.items, .prefix_end = prefix_end, .prefix_code = code };
 }
 
 /// The body again: the units in `keep`, `imports` after the last kept import (or at the top),
@@ -479,9 +491,11 @@ fn shorthands(a: Allocator, src: []const u8) ![]const [2][]const u8 {
 
 const Import = struct { dir: []const u8, module: []const u8, as: []const u8, exposing: []const []const u8 };
 
-/// The `import` lines of a text, with the directory of the module that each names.
+/// The `import` lines of a text, with the directory of the module that each names. `moddir` is the
+/// directory of the text, or that of `app.roc` for a route file.
 fn importsOf(a: Allocator, inputs: []const Input, by_path: *const std.StringHashMapUnmanaged(usize), text: []const u8, moddir: []const u8) ![]const Import {
     var out: std.ArrayList(Import) = .empty;
+    const root = try nearest(a, by_path, moddir, &.{ app_pathm.name, "main.roc" });
     var heads: ?[]const [2][]const u8 = null;
     var lines = std.mem.splitScalar(u8, text, '\n');
     while (lines.next()) |raw| {
@@ -492,14 +506,20 @@ fn importsOf(a: Allocator, inputs: []const Input, by_path: *const std.StringHash
         if (target.len == 0) continue;
         var dir = moddir;
         var module = target;
-        if (std.mem.indexOfScalar(u8, target, '.')) |dot| {
+        if (std.mem.lastIndexOfScalar(u8, target, '/')) |slash| {
+            // A path (imports.zig).
+            const from = if (target[0] == '/') root orelse continue else moddir;
+            module = target[slash + 1 ..];
+            dir = try normalize(a, try std.mem.concat(a, u8, &.{ from, "/", target[0..slash] }));
+        } else if (std.mem.indexOfScalar(u8, target, '.')) |dot| {
             const lead = target[0..dot];
             module = target[std.mem.lastIndexOfScalar(u8, target, '.').? + 1 ..];
             if (lead.len > 0 and std.ascii.isLower(lead[0])) {
-                if (heads == null) heads = try headerOf(a, inputs, by_path, moddir);
+                const top = root orelse continue;
+                if (heads == null) heads = try headerOf(a, inputs, by_path, top);
                 dir = "";
                 for (heads.?) |h| if (std.mem.eql(u8, h[0], lead)) {
-                    dir = try normalize(a, dirOf(try std.mem.concat(a, u8, &.{ moddir, "/", h[1] })));
+                    dir = try normalize(a, dirOf(try std.mem.concat(a, u8, &.{ top, "/", h[1] })));
                 };
                 if (dir.len == 0) continue;
             } else {
@@ -528,9 +548,9 @@ fn importsOf(a: Allocator, inputs: []const Input, by_path: *const std.StringHash
     return out.items;
 }
 
-fn headerOf(a: Allocator, inputs: []const Input, by_path: *const std.StringHashMapUnmanaged(usize), moddir: []const u8) ![]const [2][]const u8 {
+fn headerOf(a: Allocator, inputs: []const Input, by_path: *const std.StringHashMapUnmanaged(usize), root: []const u8) ![]const [2][]const u8 {
     for ([_][]const u8{ app_pathm.name, "main.roc" }) |h| {
-        const p = try normalize(a, try std.mem.concat(a, u8, &.{ moddir, "/", h }));
+        const p = try normalize(a, try std.mem.concat(a, u8, &.{ root, "/", h }));
         if (by_path.get(p)) |k| return shorthands(a, inputs[k].text);
     }
     return &.{};
@@ -679,7 +699,7 @@ pub fn migrate(a: Allocator, inputs: []const Input, opts: Options) !Result {
         }
         const plan = try planFile(a, in, locs[k], used.items, &notes);
         private_aliases += locs[k].aliases.len - used.items.len;
-        if (!opts.library and locs[k].aliases.len > used.items.len and !hasApp(a, &by_path, locs[k].moddir)) {
+        if (!opts.library and locs[k].aliases.len > used.items.len and try nearest(a, &by_path, locs[k].moddir, &.{app_pathm.name}) == null) {
             const g = try lib_dirs.getOrPut(a, locs[k].moddir);
             if (!g.found_existing) g.value_ptr.* = 0;
             g.value_ptr.* += locs[k].aliases.len - used.items.len;
@@ -697,13 +717,12 @@ fn isOwnPath(in: Input) bool {
     return std.mem.eql(u8, in.key, p) or (std.mem.endsWith(u8, in.key, p) and in.key.len > p.len and in.key[in.key.len - p.len - 1] == '/');
 }
 
-/// An `app.roc` in `dir` or a directory above it (of the files read).
-fn hasApp(a: Allocator, by_path: *const std.StringHashMapUnmanaged(usize), dir: []const u8) bool {
+/// The directory `dir`, or the nearest one above it, that has a file with one of `names` (of the files read).
+fn nearest(a: Allocator, by_path: *const std.StringHashMapUnmanaged(usize), dir: []const u8, names: []const []const u8) !?[]const u8 {
     var d = dir;
     while (true) {
-        const p = normalize(a, std.mem.concat(a, u8, &.{ d, "/app.roc" }) catch return false) catch return false;
-        if (by_path.get(p) != null) return true;
-        if (std.mem.eql(u8, d, ".") or d.len == 0) return false;
+        for (names) |name| if (by_path.contains(try normalize(a, try std.mem.concat(a, u8, &.{ d, "/", name })))) return d;
+        if (std.mem.eql(u8, d, ".") or d.len == 0) return null;
         d = std.fs.path.dirname(d) orelse ".";
     }
 }
@@ -794,7 +813,7 @@ fn planFile(a: Allocator, in: Input, loc: Loc, used: []const []const u8, notes: 
         @memset(alias_keep, true);
         for (nb.units, 0..) |u, k| if (u.kind == .alias and inList(used, u.name)) {
             alias_keep[k] = false;
-            try alias_chunks.append(a, try withNl(a, try nb.unitText(a, u), nl));
+            try alias_chunks.append(a, try nb.unitFor(a, u, if (loc.blocks.public != null) pbody.? else nb, nl));
             try alias_names.append(a, u.name);
         };
     }
@@ -834,10 +853,10 @@ fn planFile(a: Allocator, in: Input, loc: Loc, used: []const []const u8, notes: 
                         for (nb.units) |x| if (x.kind == .import and std.mem.eql(u8, std.mem.trim(u8, nb.lines[x.head], " \t\r\n"), line)) {
                             have = true;
                         };
-                        if (!have) try imports.appendSlice(a, try withNl(a, try pb.unitText(a, u), nl));
-                    } else try to_normal.append(a, try withNl(a, try pb.unitText(a, u), nl));
+                        if (!have) try imports.appendSlice(a, try pb.unitFor(a, u, nb, nl));
+                    } else try to_normal.append(a, try pb.unitFor(a, u, nb, nl));
                 }
-            } else for (pb.units, 0..) |u, k| if (move[k]) try to_normal.append(a, try withNl(a, try pb.unitText(a, u), nl));
+            } else for (pb.units, 0..) |u, k| if (move[k]) try to_normal.append(a, try pb.unitFor(a, u, nb, nl));
             const new_n = try rebuild(a, nb, alias_keep, imports.items, to_normal.items, nl);
             if (!std.mem.eql(u8, new_n, src[n.gt + 1 .. n.close])) try edits.append(a, .{ .start = n.gt + 1, .end = n.close, .text = new_n });
             if (moved_names.items.len > 0) try what.append(a, try std.fmt.allocPrint(a, "{s} to `<script>`", .{try listText(a, moved_names.items)}));
@@ -1431,6 +1450,42 @@ test "migrate step 5 and 6: an alias that another file names goes to <script pub
     try std.testing.expectEqual(@as(usize, 3), r.private_aliases);
 }
 
+test "migrate: an alias that a file names through an import by path goes to <script public>" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const cases = [_][3][]const u8{
+        // The file that names `Card.Tone`, its import, and the name there.
+        .{ "src/app.roc", "/lib/ui/Card", "Card" },
+        .{ "src/lib/ui/Row.boink", "./Card", "Card" },
+        .{ "src/lib/misc/Row.boink", "../ui/Card", "Card" },
+        .{ "src/lib/misc/Row.roc", "/lib/ui/Card as Box", "Box" },
+        .{ "src/lib/Row.roc", "ui/Card", "Card" },
+        .{ "src/routes/posts/Page.boink", "/lib/ui/Card", "Card" },
+        // The package `kit` of the app header, from a file below the app.
+        .{ "src/lib/misc/Row.roc", "kit.Card", "Card" },
+    };
+    for (cases) |c| {
+        const line = try std.mem.concat(a, u8, &.{ "import ", c[1], "\nt : ", c[2], ".Tone\n" });
+        const text = if (std.mem.endsWith(u8, c[0], ".boink")) try std.mem.concat(a, u8, &.{ "<script lang=\"roc\" component>\n", line, "</script>\n" }) else line;
+        const card = "<script lang=\"roc\" component>\nTone : [Hi, Lo]\n</script>\n";
+        const header = "app [main] { kit: \"../kit/main.roc\" }\n";
+        const is_app = std.mem.eql(u8, c[0], "src/app.roc");
+        const r = try testRun(a, &.{
+            .{ .path = "kit/main.roc", .text = "package [Card] {}\n" },
+            .{ .path = "kit/Card.boink", .text = card },
+            .{ .path = "src/app.roc", .text = if (is_app) try std.mem.concat(a, u8, &.{ header, line }) else header },
+            .{ .path = "src/lib/ui/Card.boink", .text = card },
+            // The same name beside `app.roc`, which nothing names.
+            .{ .path = "src/Card.boink", .text = card },
+            .{ .path = if (is_app) "src/Other.roc" else c[0], .text = if (is_app) "" else text },
+        }, .{});
+        errdefer std.debug.print("{s}: import {s}\n", .{ c[0], c[1] });
+        try std.testing.expectEqual(@as(usize, 1), r.changed.len);
+        try std.testing.expectEqualStrings(if (std.mem.startsWith(u8, c[1], "kit.")) "kit/Card.boink" else "src/lib/ui/Card.boink", r.changed[0].path);
+    }
+}
+
 test "migrate --library: every alias that is no known type goes public; without it, a directory with no app.roc gets a line" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -1600,4 +1655,46 @@ test "migrate: claims of a plugin's Roc source" {
     try std.testing.expectEqual(@as(usize, 2), out.items.len);
     try std.testing.expectEqualStrings(".md", out.items[0]);
     try std.testing.expectEqualStrings(".up", out.items[1]);
+}
+
+test "migrate: indented scripts keep their indentation, and a definition that moves gets that of its new script" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const in =
+        \\<script lang="roc">
+        \\    import core.Ctx
+        \\
+        \\    Model : { n : U64 }
+        \\</script>
+        \\<script module lang="roc">
+        \\  import core.Http
+        \\
+        \\  # The first model.
+        \\  init! : Str, Ctx(Model) => Model
+        \\  init! = |_, _| {
+        \\    { n: 1 }
+        \\  }
+        \\</script>
+        \\<p>{n}</p>
+        \\
+    ;
+    const out =
+        \\<script lang="roc">
+        \\    import core.Ctx
+        \\    import core.Http
+        \\
+        \\    Model : { n : U64 }
+        \\
+        \\    # The first model.
+        \\    init! : Str, Ctx(Model) => Model
+        \\    init! = |_, _| {
+        \\      { n: 1 }
+        \\    }
+        \\</script>
+        \\<p>{n}</p>
+        \\
+    ;
+    const r = try testRun(a, &.{ .{ .path = "c/Counter.boink", .text = in }, .{ .path = "c/app.roc", .text = "app [main] {}\n" } }, .{});
+    try expectText(r, "c/Counter.boink", out);
 }

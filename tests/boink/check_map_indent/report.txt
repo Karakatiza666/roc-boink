@@ -1,0 +1,48 @@
+── ✗ type mismatch ──────────────────────────────────────────── Page.boink:11:30
+
+This string literal is being used where a non-string type is needed.
+
+init! = |_flags, _ctx| { n: "a" }
+                            ^^^
+
+Other code expects this to have the type:
+
+    I64
+
+String literals can only have the type Str, or another type with a from_quote
+method.
+
+── ✗ type mismatch ──────────────────────────────────────────── Page.boink:25:21
+
+This number is being used where a non-number type is needed.
+
+Dark => 2
+        ^
+
+It gets that type from here:
+
+name : Tone -> Str
+               ^^^
+
+Other code expects this to have the type:
+
+    Str
+
+Hint: Write the number in quotes to make it a Str, or convert it with .to_str().
+
+── ✗ missing method ──────────────────────────────────────────── Card.boink:6:17
+
+This concat method is being called on a value whose type doesn't have that
+method.
+
+twice = |x| x.concat("b")
+              ^^^^^^
+
+The value's type, which does not have a method named concat, is:
+
+    I64
+
+Hint: For this to work, the type would need to have a method named concat
+associated with it in the type's declaration.
+
+── 3 errors and 0 warnings ───────────────────────────────────────────── app.roc

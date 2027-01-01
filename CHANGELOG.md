@@ -77,6 +77,20 @@ Games of [rocconstein](https://github.com/Karakatiza666/rocconstein) on Boink.
 - An error in the Roc module of a plugin is told at the line of the plugin's file that it names.
 - DVUI: `Dvui.shapes_wire` gives the shapes of a `<canvas>` in a template: `<canvas shapes={Dvui.shapes_wire(shapes)} />`.
 
+### Imports by path and the project layout
+
+- A template or a `.roc` module imports a file of another directory by its path, as `import /lib/functions/Price`, where `/` is the directory of `app.roc`. A tag names what the script imported, and `as` gives it another name. With no import, a tag is the file in the same directory, and in a route file the file beside `app.roc`. The same path finds a `.js` or `.ts` component file, so one site can have two `Chart.js`. New messages: IMPORT NOT FOUND, IMPORT PATH, IMPORT CASE, IMPORT CYCLE. Not yet run on a Mac, an Android or iOS device, or Windows. [GUIDE](docs/GUIDE.md#imports-by-path), example `examples/lib`.
+- `boink new` makes the app in `src/`, with the counter in `src/lib/components/` and the directories `src/routes/` and `src/lib/functions/`, `types/` and `services/`. A directory with no file yet has a `.gitkeep`. It prints `cd my-app && boink dev`.
+- `check`, `build`, `test`, `run`, `dev`, `site`, `bundle` and `plugin pin` with no app file take `app.roc` of the working directory, else `src/app.roc`. `bundle` names a `src/app.roc` after the directory above `src/`.
+- A `routes/` directory with no file, or with hidden files only, is not a route tree.
+- The directory of local packages in the copy of an app, `.boink/<app>/pkg/`, is now `_pkg/`.
+- An existing project needs no change.
+
+### Tailwind and `class:`
+
+- Tailwind finds the names of `class:` directives with one line in its CSS file, `@source "./.boink/app";`: it then also reads the Roc modules that boink makes from the templates. No new option or step, except that `.boink/app` must exist before Tailwind starts (`boink check` on a new checkout). [docs/RECIPES.md](docs/RECIPES.md#tailwind-classes).
+- A `class:` name can have a `/`, as `class:w-1/2={half}` and `class:md:hover:bg-sky-500/10={open}`. Before, it was the error ATTRIBUTE NAME. The tree-sitter and VS Code grammars highlight these names.
+
 ### Fixed
 
 - Android, iOS, macOS and DVUI: the workgroup memory of a compute shader starts at zero, as WGSL says and as in browsers. Before, a kernel that counts on it could give wrong results there, such as the radix sort of `gpu-prims`. Large workgroup memory costs time on phones: 4 ms for 1024 workgroups with 6 KB each on a Pixel 8 Pro.
@@ -107,10 +121,20 @@ Games of [rocconstein](https://github.com/Karakatiza666/rocconstein) on Boink.
 - A task that an item of an `{#each}` over a computed list starts, as `{#each rows(files, picked) as r (r.id)}` with `onclick={|_, ctx| ctx.run!(|io| open!(r.id, io))}`, refreshed only that item after its write, and the other items stayed stale. The same held for an `{#each}` with a pattern. In a page or layout of `routes/` it held for a list with `ctx.at(rows)` in its items. All items now refresh when the write reaches the source of the list.
 - macOS, iOS and Android: `io.when!` did not wake after a write of a handler or a refresh of the frame loop, only after a write of a task. It now wakes after each of them, as on the web.
 - A lambda in a handler that reads the model, as `ctx.at(likes).run!(|io, w| count!(params.id, io, w))` or `n = rows.count_if(|r| r > limit)`, now reads a value that boink takes before the statement. Before, the lambda read the model variable itself. Roc from nightly 12-27 on refuses such code, and a task of an `{#each}` item held the whole model while it waited. In the condition of a `while` such a lambda is the new error WHILE READ.
-- Web: on a busy page, a vsync turn of `App.game` could have an earlier time than the arrival turn before it. Its `gap_ns` then was a huge number, and an app that added it to a clock stopped with "Integer addition overflowed". The time of a turn now never goes back.
-- Plugins: `boink check` refused an app (PLUGIN PATH) when a string in a plugin's module ended with the word `import`, as a page that shows the word in a code sample. `build` and `dev` passed, as their modules do not have that markup.
+- The body of a `<script>` can be indented, with tabs or spaces, as in HTML. Before, boink did not find the definitions of an indented script, so `Binds`, `Props` or `Model` was missing with no clear message. A definition with another indentation than the first one is the new error INDENTATION.
+- `boink dev` keeps the model of a routed app: the generated `Route` type has `encoder_for` and `parser_for`. Before, each build said `no JSON codec for `Route``. A release build has the same size. A reload at another address keeps the model and shows the page of that address.
+- `boink dev` could not see that you added `encoder_for : _` or `parser_for : _` to a type: in a local package, in a `<script>` with indented lines, or after a tag list on more than one line. The "no JSON codec" verdict then stayed. The verdict now depends on each type declaration that roc reads, and on the roc program.
+- The "no JSON codec" message now names the method that roc misses, and says to declare both `encoder_for : _` and `parser_for : _`.
+- The page shows the "not kept" notice, and the terminal prints its line, once for each cause. Before, each refresh of the page repeated them.
+- An `import` of a `.js` or `.ts` component file works after a comment too. Before, boink said that the import was missing.
+- `boink migrate` follows imports by path, so an alias that a file in another directory names goes to `<script public>`.
+- `boink dev` and `boink build` could keep an old build after an edit that did not change the size of a file: the hash of the build lost the edit when a file after it, such as a program, had certain bytes. The keys are now XxHash64, and each build is made again once.
+- Android: after Home and back, or a turn of the screen, a `gpu-surface` was black until the app got a new surface, and `frame!` on the old one failed. The surface now keeps its handle and its picture, and `frame!` waits while the app is hidden.
+- A few kilobytes of damaged or hostile MessagePack, as a stored value or an answer of a server, could make a decode ask for gigabytes of memory or overflow the stack. It is now an error. A decode of long lists takes up to three times as long.
 - A frame loop on macOS or Android with a GPU slower than the display showed each picture later than the one before. A refresh is now skipped while two command lists wait for the GPU thread.
 - DVUI: a `<canvas gpu>` that left the page read freed memory, so the app could crash, or show the old picture when the canvas came back.
+- Web: on a busy page, a vsync turn of `App.game` could have an earlier time than the arrival turn before it. Its `gap_ns` then was a huge number, and an app that added it to a clock stopped with "Integer addition overflowed". The time of a turn now never goes back.
+- Plugins: `boink check` refused an app (PLUGIN PATH) when a string in a plugin's module ended with the word `import`, as a page that shows the word in a code sample. `build` and `dev` passed, as their modules do not have that markup.
 - DVUI: a `text_input` or `text_area` with more than 10,000 bytes cut the text at 10,000, and the next edit sent the cut text in `input`, so the app lost the rest. A text of any length now stays whole.
 - On Windows, `boink build` of a site with `.export` did not end after the export program gave the pages: boink waited for the reads of the program before it stopped it. boink now stops the program first. `boink lsp` and the device tools of `boink dev` had the same wait after a time limit.
 - A write of a bind from a node below the top of a recursive snippet in a component did not update the levels above it, and the render law failed.
@@ -123,7 +147,6 @@ Games of [rocconstein](https://github.com/Karakatiza666/rocconstein) on Boink.
 - A prop whose name starts with `on`, as `only`, now has a message that says why: such a name is an event handler, and a component has none.
 - Security: a plugin could name a hidden file of the app, as `.env` or `.git/config`, and put its bytes into the app. A plugin now cannot name a file or directory whose name starts with a dot, also not through a link (PLUGIN PATH). The one exception is `.boink/node_modules/` in the app directory. A plugin claims no hidden file. [GUIDE](docs/GUIDE.md#plugins).
 - Security: an `import "file"` in a plugin package could read a file of the developer, as `../../../../.ssh/id_ed25519` from a package of a URL, and put its bytes into the app. A package of the plugin runner now imports files of its own directory only, and a URL package names only URL packages or packages inside itself (PLUGIN PATH, before the runner is built). [GUIDE](docs/GUIDE.md#plugins).
-- A few kilobytes of damaged or hostile MessagePack, as a stored value or an answer of a server, could make a decode ask for gigabytes of memory or overflow the stack. It is now an error. A decode of long lists takes up to three times as long.
 
 ### Plugins
 
@@ -167,7 +190,7 @@ Games of [rocconstein](https://github.com/Karakatiza666/rocconstein) on Boink.
 - DVUI: `wrap` on a `text_area`. `wrap="clip"` (`Dvui.wrap(Clip)`) keeps each line whole, and the area scrolls sideways. The CSS `white-space: nowrap` does the same.
 - DVUI: a `text_input` or `text_area` of more than 4096 bytes keeps its layout between frames, so a key costs the lines on the screen and not the whole text.
 - Roc pin: nightly-2026-12-28-23ebd0a (was nightly-2026-12-16-0107675). Programs are smaller (a 3D game by 3 to 14 %) and build faster. Two forms of Roc that 12-16 took are errors now. A lambda cannot read a `var` of the function around it: write `n = $n` before the lambda and read `n` in it. `x->f()` only updates a `var`: call a function on a value with `x |> f()`.
-- `boink bundle app.roc`, on a Mac, builds an app of the macOS platform and writes it as `NAME.app`, with `Info.plist`, the icon, the assets, the GPU libraries of a GPU app and an ad-hoc signature, or your own with `--sign`. It does not notarize. Tested on Linux with stand-ins for `codesign`, `sips` and `iconutil`, and never run on a Mac. [GUIDE](docs/GUIDE.md#a-macos-app-bundle)
+- `boink bundle app.roc`, on a Mac, builds an app of the macOS platform and writes it as `NAME.app`, with `Info.plist`, the icon, the assets, the GPU libraries of a GPU app and an ad-hoc signature, or your own with `--sign`. It does not notarize. Tested on Linux with stand-ins for `codesign`, `sips` and `iconutil`, and in CI on a Mac with the real tools. [GUIDE](docs/GUIDE.md#a-macos-app-bundle)
 - DVUI test scripts: `key NAME` on the headless host runs the `<boink:key>` shortcuts and `keydown` handlers, as in a window. Before, it knew only `key enter`, as a submit.
 - DVUI: `onrange` of a lazy list runs when the list is empty, with `start`, `end` and `len` of 0, as on the web and on Blitz.
 - DVUI: an `every` tick, a delayed await and a storage change of another process no longer render the whole view in a normal run. Only test scripts and `--boink-check` do that now. With a list of 10,000 rows made by a function call, each tick took about 17 s in a `boink dev` build.
@@ -239,6 +262,7 @@ Games of [rocconstein](https://github.com/Karakatiza666/rocconstein) on Boink.
 - DVUI: the four lists of `Frame.Raw` (`fixed`, `readbacks`, `events`, `mail`) are kept in blocks that are Roc list allocations and lent to `roc_frame` with no copy; a block is used again when Roc did not keep it. A turn makes no new list for them, and readbacks and mail have one copy less on the way to Roc.
 - `tests/gpu/mutants.py` skips only on the line of a test with no adapter (`SKIP: no GPU adapter here`), not on any skip; before, the skip line of the start test on a hardware adapter skipped all mutants. `BOINK_GPU_MUTANTS=A:B` runs a part of the list. New mutants for the staging ring and the held lists.
 - DVUI: the status 3 text of a missing GPU library is `core GpuDevice: the boink_gpu library is not in this app` on every OS. Before, it had the file name, which is different on each OS.
+
 ### Mandelbrot
 
 - `examples/mandelbrot` and `examples/blitz/mandelbrot` name the released bundles of 0.0.9, and so does `packages/mandelbrot` its `core`, so `boink dev app.roc` of the released boink runs them. The tests build them on the source tree: `scripts/source-deps.sh` also reads the headers of the local packages of an app.

@@ -9,10 +9,12 @@
 //! of a desktop app, go to standard output, and the session ends when standard input closes. So it
 //! also ends when that program crashes.
 //!
-//! Without `app.roc`, `dev` takes `app.roc` of the working directory.
+//! Without an app file in the arguments, `dev` takes the default app of the working directory
+//! (app_path.zig).
 //!
 //! The loop is the same on both hosts: build with `boink build --dev-keep`, poll the stamps
-//! of the app directory's files (not subdirectories, no inotify), and on a change build
+//! of the app directory's files (no inotify) and of the files below it or in a package that the
+//! last build read (`watch_file`, imports.zig `watchLines`), and on a change build
 //! again, or (level 2) send new markup with no build. An editor can empty a file and write it a moment
 //! later: `waitsForText` and `savedAgain`. What goes to the host is one message
 //! type (`Msg`), written two ways:
@@ -60,7 +62,8 @@
 //! The web build's stage (stage.zig): a template app builds on the dev platform (dev.roc
 //! beside a path platform, `dev/` of the URL bundle), any other app on the check platform
 //! (main.roc, `check/`), so the app names one platform at every stage.
-//! Level 2: a template app on the web (the dev platform); on Blitz the dev build has it. When
+//! Level 2: a template app on the web (the dev platform); on Blitz the dev build has it. The
+//! root template is the module of the app's `ops`, found through the imports of the app. When
 //! only `.boink` files changed and the code is the same as in the running build (markup.zig),
 //! boink sends `specs` (`markup.encode` against the build's own spec) and runs no build.
 //! Level 3: `--dev-keep` stages the app with `keep` in its `App.{ ... }` literal (main.zig
@@ -117,6 +120,8 @@ const devserve = @import("devserve.zig");
 const dvuidevm = @import("dvuidev.zig");
 const app_pathm = @import("app_path.zig");
 const packlook = @import("packlook.zig");
+const importsm = @import("imports.zig");
+const routesm = @import("routes.zig");
 
 /// The web server's port without `--port`, and how many ports from it `dev` tries.
 const default_port: u16 = 8788;
@@ -173,7 +178,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
     var o: Opts = .{};
     var pass: std.ArrayList([]const u8) = .empty;
     var app: ?[]const u8 = null;
-    // A word that is not an option and not the app: then `app.roc` is no default.
+    // A word that is not an option and not the app: then there is no default app.
     var has_word = false;
     var has_opt = false;
     var has_dep = false;
@@ -302,26 +307,12 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
         try say(io, "boink dev: http://127.0.0.1:{d}/ (watching {s})\n", .{ s.port(), app_dir });
     }
 
-    // Level 2 needs the app's op list: a template app. On the web it builds on the platform's
-    // dev stage (stage.zig: dev.roc beside a path platform, `dev/` of a URL bundle); on Blitz
-    // the dev build (`dev: {}` in the copy's `App.{ ... }`) has it. Another platform, or the
-    // user's own --replace-dep, stays at level 1.
-    var level2 = false;
-    const template = hasBoink(io, app_dir) or hasBuildFile(io, app_dir) or hasRoutes(io, app_dir);
-    if (host.desk() and template and !has_dep and keepm.appLiteral(app_src) != null) level2 = true;
-    // Each build (`boink build --dev-keep`, main.zig) picks the same stage; this pick decides
-    // level 2 and downloads a URL platform, whose `dev/www/` the server serves (`findWww`).
-    if (host == .web and !has_dep) {
-        switch (try stage.pick(a, io, env, rocOf(env, pass.items), app_path, app_src, if (template) .dev else .check)) {
-            .dep, .own => level2 = template,
-            .none => {},
-            .fail => |why| try say(io, "boink dev: {s}: level 1 only\n", .{why}),
-        }
-    }
+    var level2: Level2 = .{ .env = env, .has_dep = has_dep, .roc = rocOf(env, pass.items) };
+    const has_level2 = try level2.of(a, io, host, app_path, app_src);
 
     var child_env = try env.clone(a);
     try child_env.put(limitm.build_seconds, try std.fmt.allocPrint(a, "{d}", .{limitm.devSeconds(env)}));
-    var dev: Dev = .{ .io = io, .host = host, .link = env.get("BOINK_DEV_LINK"), .self = self, .pass = pass.items, .app = app_path, .next = next, .out = out_abs, .app_dir = app_dir, .stage = try std.fs.path.join(a, &.{ top, name }), .level2 = level2, .site = host == .web and sitem.isWeb(app_src), .server = server, .child_env = &child_env, .seconds = limitm.devSeconds(env) };
+    var dev: Dev = .{ .io = io, .host = host, .link = env.get("BOINK_DEV_LINK"), .self = self, .pass = pass.items, .app = app_path, .next = next, .out = out_abs, .app_dir = app_dir, .stage = try std.fs.path.join(a, &.{ top, name }), .level2 = has_level2, .level2_of = level2, .site = host == .web and sitem.isWeb(app_src), .server = server, .child_env = &child_env, .seconds = limitm.devSeconds(env) };
     limitm.session();
     if (server) |s| {
         const www_dir = try findWww(a, io, env, self, app_src) orelse {
@@ -338,7 +329,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
         rem.no_host_build = o.no_host_build;
         if (try rem.prepare()) |code| return code;
         dev.rem = &rem;
-        try say(io, "boink dev: {s} {s} ({s}), level {s} (watching {s})\n", .{ @tagName(host), rem.serial, rem.target(), if (level2) "2" else "1", app_dir });
+        try say(io, "boink dev: {s} {s} ({s}), level {s} (watching {s})\n", .{ @tagName(host), rem.serial, rem.target(), if (has_level2) "2" else "1", app_dir });
     } else {
         // A URL platform (a release bundle) carries its built host, whose dev mode the dev
         // build links; a path platform is a checkout's, whose host scripts/blitz.sh builds.
@@ -385,7 +376,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
             .specs = try std.fs.path.join(a, &.{ sdir, "dev-specs" }),
         };
         try env.put("BOINK_DEV_STATE", dev.desk.state);
-        try say(io, "boink dev: {s}, level {s} (watching {s}; state {s})\n", .{ @tagName(host), if (level2) "2" else "1", app_dir, dev.desk.state });
+        try say(io, "boink dev: {s}, level {s} (watching {s}; state {s})\n", .{ @tagName(host), if (has_level2) "2" else "1", app_dir, dev.desk.state });
     }
     // The programs of the session before can be those of this one.
     if (dev.site) dev.exported = try dev.hasPages(a);
@@ -572,6 +563,39 @@ const Desk = struct {
     running: u32 = 0,
 };
 
+/// Whether an app gets level 2: it needs the op list of the app, so a template app. On the web
+/// that app builds on the platform's dev stage (stage.zig: dev.roc beside a path platform, `dev/`
+/// of a URL bundle); on Blitz the dev build (`dev: {}` in the copy's `App.{ ... }`) has it.
+/// Another platform, or the user's own --replace-dep, stays at level 1.
+const Level2 = struct {
+    env: *std.process.Environ.Map,
+    has_dep: bool,
+    roc: []const u8,
+    /// Whether the app had a template when the pick of its stage failed. A pick for the same is not tried
+    /// again, because each good build asks.
+    failed: ?bool = null,
+
+    /// Each build (`boink build --dev-keep`, main.zig) picks the same stage. On the web this pick
+    /// also downloads a URL platform, whose `dev/www/` the server serves (`findWww`).
+    fn of(l: *Level2, a: std.mem.Allocator, io: Io, host: Host, app_path: []const u8, app_src: []const u8) !bool {
+        const app_dir = std.fs.path.dirname(app_path) orelse ".";
+        const template = hasBoink(io, app_dir) or hasBuildFile(io, app_dir) or hasRoutes(io, app_dir) or
+            try importsm.reachesTemplate(a, io, app_path);
+        if (l.has_dep) return false;
+        if (host != .web) return template and keepm.appLiteral(app_src) != null;
+        if (l.failed == template) return false;
+        switch (try stage.pick(a, io, l.env, l.roc, app_path, app_src, if (template) .dev else .check)) {
+            .dep, .own => return template,
+            .none => return false,
+            .fail => |why| {
+                l.failed = template;
+                try say(io, "boink dev: {s}: level 1 only\n", .{why});
+                return false;
+            },
+        }
+    }
+};
+
 const Dev = struct {
     io: Io,
     host: Host,
@@ -593,6 +617,8 @@ const Dev = struct {
     /// <app dir>/.boink/<app>: the generated modules of the last build.
     stage: []const u8,
     level2: bool,
+    /// For an app that gets its first template during the session.
+    level2_of: Level2,
     /// Web: the app is on the web platform, so boink writes its site (`writeSite`).
     site: bool = false,
     /// The app exports its pages, and this system can (the last page that `writeSite` wrote).
@@ -882,7 +908,8 @@ const Dev = struct {
         const t0 = now(io);
         // The module the app's `ops` comes from (`ops = Foo.ops` in app.roc).
         const app_src = Io.Dir.cwd().readFileAlloc(io, d.app, a, .limited(1 << 20)) catch return false;
-        const root = rootModule(app_src) orelse mainm.viewModule(app_src) orelse return false;
+        const named = rootModule(app_src) orelse mainm.viewModule(app_src) orelse return false;
+        const root = try importsm.resolve(a, "", try importsm.bindingsOf(a, "", try importsm.scan(a, app_src)), named) orelse return false;
         var data: ?[]const u8 = null;
         var names = try templateNames(a, io, d.app_dir, &d.watch);
         // A plugin's virtual module (PL1b) is compared as a template: its name, no extension.
@@ -955,16 +982,22 @@ const Dev = struct {
     fn loadBase(d: *Dev) !void {
         d.base = .empty;
         _ = d.base_arena.reset(.free_all);
-        if (!d.level2) return;
         const a = d.base_arena.allocator();
+        if (!d.level2) {
+            const app_src = Io.Dir.cwd().readFileAlloc(d.io, d.app, a, .limited(1 << 20)) catch return;
+            d.level2 = try d.level2_of.of(a, d.io, d.host, d.app, app_src);
+            if (!d.level2) return;
+        }
         var names = try templateNames(a, d.io, d.app_dir, &d.watch);
         // The base outlives the watch (`build` makes the watch again): copies of the names.
         for (d.watch.virtual) |v| try names.append(a, try a.dupe(u8, v));
         for (names.items) |f| {
             const mod = try moduleOf(a, &d.watch, f) orelse continue;
             const text = Io.Dir.cwd().readFileAlloc(d.io, try std.fs.path.join(a, &.{ d.stage, try std.fmt.allocPrint(a, "{s}.roc", .{mod}) }), a, .limited(16 << 20)) catch continue;
-            // `boink emit` names the files of `import "file"` from the app's directory.
-            const code = try std.mem.replaceOwned(u8, a, text, "\nimport \"" ++ mainm.up_two, "\nimport \"");
+            // `boink emit` names the files of `import "file"` from the template's directory.
+            const dir = importsm.dirOf(mod);
+            const prefix = try std.mem.concat(a, u8, &.{ "\nimport \"", try importsm.upFrom(a, mod), mainm.up_two, dir, if (dir.len == 0) "" else "/" });
+            const code = try std.mem.replaceOwned(u8, a, text, prefix, "\nimport \"");
             const s = try markup.split(a, code) orelse markup.allCode(code);
             try d.base.put(a, mod, s);
         }
@@ -1529,6 +1562,8 @@ pub const Watch = struct {
     virtual: []const []const u8 = &.{},
     deps: []const []const u8 = &.{},
     code: []const []const u8 = &.{},
+    /// The templates below the app directory that the app imports, as paths from it.
+    templates: []const []const u8 = &.{},
     /// Files that a build can write itself, when it installs packages: the lock files and the packages.
     npm: []const []const u8 = &.{},
 };
@@ -1539,16 +1574,25 @@ const sources_file = "js-files";
 /// The files of npm packages that the templates name (main.zig `writeNpmList`): `<stage>/npm-files`.
 pub const npm_file = "npm-files";
 
-/// Record `sources` for `watchOf`. After a failed build the files of the last good one stay, because
-/// the messages name only some of the files.
+/// The files that the last build read below the app directory and in packages (imports.zig
+/// `watchLines`): `<stage>/watch-files`.
+pub const watch_file = "watch-files";
+
+/// Record `sources` for `watchOf`.
 pub fn writeSources(a: std.mem.Allocator, io: Io, stage_dir: []const u8, sources: []const []const u8, failed: bool) !void {
-    const path = try std.fs.path.join(a, &.{ stage_dir, sources_file });
+    return writeLines(a, io, stage_dir, sources_file, sources, failed);
+}
+
+/// Write the lines `lines` to the file `name` of `stage_dir`, each once. After a failed build the
+/// lines of the last good one stay, because the build can have stopped before it read each file.
+pub fn writeLines(a: std.mem.Allocator, io: Io, stage_dir: []const u8, name: []const u8, lines: []const []const u8, failed: bool) !void {
+    const path = try std.fs.path.join(a, &.{ stage_dir, name });
     const cwd = Io.Dir.cwd();
     var text: std.ArrayList(u8) = .empty;
     if (failed) try text.appendSlice(a, cwd.readFileAlloc(io, path, a, .limited(1 << 20)) catch "");
     // Each line stands between two line breaks, so the search finds a whole line only.
     if (text.items.len == 0) try text.append(a, '\n');
-    for (sources) |f| {
+    for (lines) |f| {
         const line = try std.mem.concat(a, u8, &.{ "\n", f, "\n" });
         if (std.mem.indexOf(u8, text.items, line) == null) try text.appendSlice(a, line[1..]);
     }
@@ -1595,6 +1639,15 @@ pub fn watchOf(a: std.mem.Allocator, io: Io, app_dir: []const u8, stage_dir: []c
             }
         }
     }
+    var templates: std.ArrayList([]const u8) = .empty;
+    if (cwd.readFileAlloc(io, try std.fs.path.join(a, &.{ stage_dir, watch_file }), a, .limited(16 << 20))) |text| {
+        var lines = std.mem.tokenizeScalar(u8, text, '\n');
+        while (lines.next()) |l| {
+            if (std.mem.startsWith(u8, l, "template ")) try templates.append(a, l["template ".len..]);
+            if (std.mem.startsWith(u8, l, "code ")) try code.append(a, l["code ".len..]);
+        }
+    } else |_| {}
+    w.templates = templates.items;
     var npm: std.ArrayList([]const u8) = .empty;
     // The files in directories that a component file imports, and the packages, whose install is a new build.
     if (cwd.readFileAlloc(io, try std.fs.path.join(a, &.{ stage_dir, sources_file }), a, .limited(1 << 20))) |text| {
@@ -1696,6 +1749,9 @@ fn stamp(io: Io, dir_path: []const u8, w: *const Watch) Stamp {
 fn stampOf(io: Io, dir_path: []const u8, w: *const Watch, files: enum { all, sources }) Stamp {
     var sum: Stamp = .{};
     for (w.deps) |p| sum.boink +%= stampEmpty(io, Io.Dir.cwd(), p, &sum.empty);
+    var app = Io.Dir.cwd().openDir(io, dir_path, .{}) catch return sum;
+    defer app.close(io);
+    for (w.templates) |p| sum.boink +%= stampEmpty(io, app, p, &sum.empty);
     for (w.code) |p| sum.other +%= stampEmpty(io, Io.Dir.cwd(), p, &sum.empty);
     if (files == .all) for (w.npm) |p| {
         sum.other +%= stampEmpty(io, Io.Dir.cwd(), p, &sum.empty);
@@ -1764,14 +1820,15 @@ pub fn savedAt(st: Io.File.Stat) i96 {
     return @max(st.mtime.nanoseconds, st.ctime.nanoseconds);
 }
 
-/// Whether a template or a source of a plugin was saved at `time` or later.
+/// Whether `savedFiles` has a file.
 fn savedSince(io: Io, dir_path: []const u8, w: *const Watch, time: i96) !bool {
     var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
     defer arena.deinit();
     return (try savedFiles(arena.allocator(), io, dir_path, w, time)).len > 0;
 }
 
-/// The templates and the sources of plugins that were saved at `time` or later.
+/// The templates, the sources of plugins and the other files that the build read (`code`, such as an
+/// imported module) that were saved at `time` or later.
 fn savedFiles(a: std.mem.Allocator, io: Io, dir_path: []const u8, w: *const Watch, time: i96) ![]const []const u8 {
     var dir = try Io.Dir.cwd().openDir(io, dir_path, .{});
     defer dir.close(io);
@@ -1784,6 +1841,7 @@ fn savedFiles(a: std.mem.Allocator, io: Io, dir_path: []const u8, w: *const Watc
     }
     var saved: std.ArrayList([]const u8) = .empty;
     for (names.items) |n| if (savedAt(dir.statFile(io, n, .{}) catch continue) >= time) try saved.append(a, n);
+    for (w.code) |p| if (savedAt(Io.Dir.cwd().statFile(io, p, .{}) catch continue) >= time) try saved.append(a, p);
     return saved.items;
 }
 
@@ -1804,6 +1862,8 @@ fn folderNames(a: std.mem.Allocator, io: Io, dir_path: []const u8, w: *const Wat
 /// The module of a name of `templateNames`; null: the path of a file of a folder gives none.
 fn moduleOf(a: std.mem.Allocator, w: *const Watch, name: []const u8) !?[]const u8 {
     for (w.folders) |f| if (foldersm.within(name, f.path)) |in| return foldersm.moduleName(a, in);
+    // An imported template: its module is at the same path.
+    for (w.templates) |t| if (std.mem.eql(u8, t, name)) return name[0 .. name.len - std.fs.path.extension(name).len];
     return std.fs.path.stem(name);
 }
 
@@ -1901,8 +1961,8 @@ fn isDep(dir_path: []const u8, name: []const u8, deps: []const []const u8) bool 
     return false;
 }
 
-/// The template files of `dir`: `.boink` files and files a plugin claims (not subdirectories), and
-/// the files of the plugins' folders, as paths from `dir`.
+/// The template files of `dir`: `.boink` files and files a plugin claims (not subdirectories), the
+/// files of the plugins' folders and the imported templates below `dir`, as paths from `dir`.
 fn templateNames(a: std.mem.Allocator, io: Io, dir_path: []const u8, w: *const Watch) !std.ArrayList([]const u8) {
     var out: std.ArrayList([]const u8) = .empty;
     var dir = Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true }) catch return out;
@@ -1912,6 +1972,8 @@ fn templateNames(a: std.mem.Allocator, io: Io, dir_path: []const u8, w: *const W
         if ((e.kind == .file or e.kind == .sym_link) and e.name[0] != '.' and claimedBy(e.name, w.claims)) try out.append(a, try a.dupe(u8, e.name));
     }
     try folderNames(a, io, dir_path, w, &out);
+    // Copies: a caller can keep the names longer than the watch.
+    for (w.templates) |t| try out.append(a, try a.dupe(u8, t));
     return out;
 }
 
@@ -1922,13 +1984,12 @@ pub fn hasBuildFile(io: Io, dir_path: []const u8) bool {
     return true;
 }
 
-/// The app has a route tree (RT3): `routes/` next to `app.roc`.
+/// The app has a route tree (RT3): `routes/` next to `app.roc` with a file (routes.zig).
 pub fn hasRoutes(io: Io, dir_path: []const u8) bool {
-    var dir = Io.Dir.cwd().openDir(io, dir_path, .{}) catch return false;
-    defer dir.close(io);
-    var sub = dir.openDir(io, "routes", .{}) catch return false;
-    sub.close(io);
-    return true;
+    var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+    defer arena.deinit();
+    const files = routesm.readDisk(arena.allocator(), io, dir_path) catch return false;
+    return files != null;
 }
 
 fn hasBoink(io: Io, dir_path: []const u8) bool {
@@ -2081,6 +2142,33 @@ test "stamp: another text of the same size with the old time of the file" {
     try std.testing.expectEqual(old.mtime, new.mtime);
     try std.testing.expect(!std.meta.eql(s0, stamp(io, app_dir, &.{})));
     try std.testing.expect(savedAt(new) > savedAt(old));
+}
+
+test "Level2.of: a pick that failed is not tried again after each build, but for the first template" {
+    const io = std.testing.io;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    const src = "app [main] { pf: platform \"../platforms/web/main.roc\" }\n";
+    try tmp.dir.createDirPath(io, "app");
+    try tmp.dir.createDirPath(io, "platforms/web");
+    try tmp.dir.writeFile(io, .{ .sub_path = "app/app.roc", .data = src });
+    const app = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/app/app.roc", .{tmp.sub_path});
+    var env: std.process.Environ.Map = .init(a);
+    var l: Level2 = .{ .env = &env, .has_dep = false, .roc = "roc" };
+    // With no template the app builds on the platform itself, which has no dev flavor.
+    try std.testing.expect(!try l.of(a, io, .web, app, src));
+    try std.testing.expectEqual(null, l.failed);
+    try tmp.dir.writeFile(io, .{ .sub_path = "app/Home.boink", .data = "<p></p>\n" });
+    try std.testing.expect(!try l.of(a, io, .web, app, src));
+    try std.testing.expectEqual(true, l.failed);
+    // A new pick would find this one.
+    try tmp.dir.writeFile(io, .{ .sub_path = "platforms/web/dev.roc", .data = "" });
+    try std.testing.expect(!try l.of(a, io, .web, app, src));
+    l.failed = null;
+    try std.testing.expect(try l.of(a, io, .web, app, src));
 }
 
 test "rootModule finds the module of the app's ops" {
@@ -2268,4 +2356,60 @@ test "writeSources: a failed build keeps the files of the last good one, each fi
     try std.testing.expectEqualStrings("\nChart.js\nother/lib/a.js\nlib/a.js\n", record(tmp, a).?);
     try writeSources(a, io, dir, &.{}, false);
     try std.testing.expect(record(tmp, a) == null);
+}
+
+test "watchOf: the files of the last build below the app directory; a template counts as a template" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const app_dir = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const stage_dir = try std.fs.path.join(a, &.{ app_dir, ".boink/app" });
+    try tmp.dir.createDirPath(io, "lib/ui");
+    try tmp.dir.writeFile(io, .{ .sub_path = "lib/ui/Card.boink", .data = "<p></p>" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "lib/Fmt.roc", .data = "a" });
+    const lines = [_][]const u8{
+        "template lib/ui/Card.boink",
+        try std.fmt.allocPrint(a, "code {s}/lib/Fmt.roc", .{app_dir}),
+        try std.fmt.allocPrint(a, "code {s}/lib/Gone.roc", .{app_dir}),
+    };
+    try writeLines(a, io, stage_dir, watch_file, &lines, false);
+    const w = try watchOf(a, io, app_dir, stage_dir);
+
+    // The template is a name for level 2, with its path as its module.
+    const names = try templateNames(a, io, app_dir, &w);
+    try std.testing.expectEqual(@as(usize, 1), names.items.len);
+    try std.testing.expectEqualStrings("lib/ui/Card.boink", names.items[0]);
+    try std.testing.expectEqualStrings("lib/ui/Card", (try moduleOf(a, &w, names.items[0])).?);
+
+    const s0 = stamp(io, app_dir, &w);
+    try tmp.dir.writeFile(io, .{ .sub_path = "lib/ui/Card.boink", .data = "<p>1</p>" });
+    const s1 = stamp(io, app_dir, &w);
+    try std.testing.expect(s1.boink != s0.boink);
+    try std.testing.expectEqual(s0.other, s1.other);
+
+    // An edit, a missing file that appears and a deletion of a module change the other sum.
+    try tmp.dir.writeFile(io, .{ .sub_path = "lib/Fmt.roc", .data = "ab" });
+    const s2 = stamp(io, app_dir, &w);
+    try std.testing.expect(s2.other != s1.other);
+    try tmp.dir.writeFile(io, .{ .sub_path = "lib/Gone.roc", .data = "g" });
+    const s3 = stamp(io, app_dir, &w);
+    try std.testing.expect(s3.other != s2.other);
+    try tmp.dir.deleteFile(io, "lib/Fmt.roc");
+    try std.testing.expect(stamp(io, app_dir, &w).other != s3.other);
+    // A file that no line names is not watched.
+    const s4 = stamp(io, app_dir, &w);
+    try tmp.dir.writeFile(io, .{ .sub_path = "lib/Other.roc", .data = "o" });
+    try std.testing.expectEqual(s4, stamp(io, app_dir, &w));
+
+    // A save during a build of a module that only that build named.
+    const time = (try tmp.dir.statFile(io, "lib/Gone.roc", .{})).mtime.nanoseconds;
+    try std.testing.expect(try savedSince(io, app_dir, &w, time));
+
+    // The next good build has no line: nothing below the directory is watched.
+    try writeLines(a, io, stage_dir, watch_file, &.{}, false);
+    const none = try watchOf(a, io, app_dir, stage_dir);
+    try std.testing.expectEqual(@as(usize, 0), none.templates.len + none.code.len);
 }

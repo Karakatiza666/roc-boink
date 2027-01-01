@@ -15,6 +15,16 @@ boink reports each message under a title, with the file, line and column and a s
 | `SCRIPT` | A `<script>` inside an element, or the old `<script module>`. Put a `<script>` at the top level. For `<script module>`, run `boink migrate` |
 | `ONE ROOT` | A part with several roots. Wrap them in one element |
 
+## Imports by path
+
+| Title | Cause, and cure |
+|---|---|
+| `IMPORT NOT FOUND` | No file at the path of an import or a tag. The message names a file of the same name in another directory, if there is one |
+| `IMPORT PATH` | A form that Roc does not take (`$lib/`, `lib.a.Price`, `my-lib/`, a path above the directory of `app.roc`), or a relative path in a route file. Start the path with `/` |
+| `IMPORT CASE` | The file on disk has other upper and lower case letters, or its name starts with a small letter |
+| `NAME TAKEN` | Two imports, or an import and the file itself, have one name. Use `as` |
+| `IMPORT CYCLE` | Files import each other. Move what both need into a third file |
+
 ## Names, model and scripts
 
 | Title | Cause, and cure |

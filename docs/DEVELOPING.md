@@ -265,13 +265,13 @@ The full results, the conditions and the steps to record a run: [perf/jfb/README
 `boink new` makes a counter app from the template `templates/new/<platform>/` (the quickstart is in the [README](../README.md#quickstart)):
 
 ```sh
-boink new my-app                     # a web app; then: cd my-app && boink dev app.roc
-boink new my-app --platform blitz    # then: cd my-app && boink dev app.roc
+boink new my-app                     # a web app; then: cd my-app && boink dev
+boink new my-app --platform blitz    # then: cd my-app && boink dev
 boink new my-app --routes            # a routed web app: routes/ with a layout, a page, about and a not-found page
-boink new my-app --routes --platform blitz   # the same routes on Blitz; then: cd my-app && boink dev app.roc
-boink new my-app --routes --platform dvui    # the same routes in a DVUI window; then: cd my-app && boink dev app.roc
-boink new my-app --platform=android  # an Android app; then: cd my-app && boink dev --host=android app.roc
-boink new my-app --platform=ios      # an iOS app; then: cd my-app && boink dev --host=ios app.roc
+boink new my-app --routes --platform blitz   # the same routes on Blitz; then: cd my-app && boink dev
+boink new my-app --routes --platform dvui    # the same routes in a DVUI window; then: cd my-app && boink dev
+boink new my-app --platform=android  # an Android app; then: cd my-app && boink dev --host=android
+boink new my-app --platform=ios      # an iOS app; then: cd my-app && boink dev --host=ios
 ```
 
 `boink dev` (build, watch, a markup change with no build, the model kept over a build) runs on the web, Blitz, macOS and DVUI platforms, from the release bundles with only `roc` and `boink`. A phone app runs it with `--host=android` (an emulator or a phone) or `--host=ios` (the iOS simulator on a Mac) ([GUIDE](GUIDE.md#run-a-phone-app-in-dev-mode)). On macOS the window keeps its place over a build.
@@ -279,10 +279,10 @@ boink new my-app --platform=ios      # an iOS app; then: cd my-app && boink dev 
 | Flag | Meaning |
 |---|---|
 | `--platform=NAME` | The platform of the app: `web` (the default), `blitz`, `dvui`, `macos`, `android` or `ios`. The names are the directories of `templates/new/`. |
-| `--routes` | A routed app on the web (the default), Blitz (`--platform=blitz`) or DVUI (`--platform=dvui`); the other platforms give an error that names these. `routes/Layout.boink`, `routes/Page.boink`, `routes/about/Page.boink` and `routes/[...path]/Page.boink` (the not-found page) beside `app.roc`, and a `.gitignore` (`.boink/` and, on the web, `dist/`); no `Build.roc` (on the web the defaults are a site in `dist/` at `/`; Blitz and DVUI have no `www/` or site). Its template is `templates/new/web-routes/`, `templates/new/blitz-routes/` or `templates/new/dvui-routes/`, which are not `--platform` names. The DVUI pages move with buttons that call `Router.push!`, since DVUI has no `<a href>` links. A Blitz app starts at `--route=/url`, and a DVUI app at its first argument (the arguments of the app). |
+| `--routes` | A routed app on the web (the default), Blitz (`--platform=blitz`) or DVUI (`--platform=dvui`); the other platforms give an error that names these. `routes/Layout.boink`, `routes/Page.boink`, `routes/about/Page.boink` and `routes/[...path]/Page.boink` (the not-found page) beside `app.roc` in `src/`, `lib/` directories with a `.gitkeep`, on the web an empty `src/www/`, and a `.gitignore` (`.boink/` and, on the web, `dist/`); no `Build.roc` (on the web the defaults are a site in `src/dist/` at `/`; Blitz and DVUI have no `www/` or site). Its template is `templates/new/web-routes/`, `templates/new/blitz-routes/` or `templates/new/dvui-routes/`, which are not `--platform` names. The DVUI pages move with buttons that call `Router.push!`, since DVUI has no `<a href>` links. A Blitz app starts at `--route=/url`, and a DVUI app at its first argument (the arguments of the app). |
 | `--urls=FILE` | Take the bundle URLs from FILE, a `urls.txt` or a `manifest-macos.json`, and do not download them. |
 
-The directory must be empty or must not exist. boink writes `app.roc`, `Counter.boink` (a counter) and `.gitignore` (the one line `.boink/`: the generated modules live in the hidden copy `.boink/<app>/`) from the template of the platform, and prints the next step (`boink dev app.roc` for web, Blitz, DVUI and macOS, `boink dev --host=android app.roc` for Android, `boink dev --host=ios app.roc` for iOS). The header of `app.roc` names the bundles of the release of this boink: boink downloads `urls.txt` of its own version from the GitHub release (`manifest-macos.json` for `macos`) with `curl`, which follows redirects. The download has a time limit of 60 s. Without `curl`, use `--urls`. A dev build of boink has no release, so it needs `--urls`. The environment variable `BOINK_RELEASE_BASE` replaces the base URL `https://github.com/Karakatiza666/roc-boink/releases/download/`. It is a test hook: the release check uses it to point boink at a local server. boink uses only HTTPS, also after a redirect; plain HTTP is allowed only for a base on `http://127.0.0.1`. A downloaded list must be the one of this release: every URL must start with the download URL of this version. The header ends with the entry `roc: "nightly-2026-12-28-23ebd0a"`, the Roc version of this release (the text of `.roc-version` when boink was built), so that another `roc` prints a `roc version mismatch` warning:
+The directory must be empty or must not exist. From the template of the platform, boink writes `src/app.roc`, `src/lib/components/Counter.boink` (a counter) and the directories `src/routes/`, `src/lib/functions/`, `src/lib/types/` and `src/lib/services/`, each with a `.gitkeep`. An empty `routes/` is no route tree. It also writes `.gitignore`. The generated modules are in the hidden copy `src/.boink/<app>/`. boink prints the next step (`boink dev` for web, Blitz, DVUI and macOS, `boink dev --host=android` for Android, `boink dev --host=ios` for iOS). The header of `app.roc` names the bundles of the release of this boink: boink downloads `urls.txt` of its own version from the GitHub release (`manifest-macos.json` for `macos`) with `curl`, which follows redirects. The download has a time limit of 60 s. Without `curl`, use `--urls`. A dev build of boink has no release, so it needs `--urls`. The environment variable `BOINK_RELEASE_BASE` replaces the base URL `https://github.com/Karakatiza666/roc-boink/releases/download/`. It is a test hook: the release check uses it to point boink at a local server. boink uses only HTTPS, also after a redirect; plain HTTP is allowed only for a base on `http://127.0.0.1`. A downloaded list must be the one of this release: every URL must start with the download URL of this version. The header ends with the entry `roc: "nightly-2026-12-28-23ebd0a"`, the Roc version of this release (the text of `.roc-version` when boink was built), so that another `roc` prints a `roc version mismatch` warning:
 
 ```roc
 app [Model, main] {
@@ -299,14 +299,14 @@ app [Model, main] {
 
 ```sh
 cd my-app
-boink build --target=arm64glibc --output=app-arm64.a app.roc
-boink build --target=x64glibc --output=app-x64.a app.roc
+boink build --target=arm64glibc --output=app-arm64.a
+boink build --target=x64glibc --output=app-x64.a
 sh <roc cache>/<hash>/android/apk.sh apk out arm64-v8a=app-arm64.a x86_64=app-x64.a    # out/app-debug.apk
 ```
 
 For the app's own id, name, version and release key, and for the AAB that Google Play takes, see [the guide](GUIDE.md#ship-a-phone-app-to-a-store).
 
-`<roc cache>/<hash>` is the directory of the unpacked `roc-boink-android` bundle in the Roc cache (the hash is in the platform URL of `app.roc`). `apk.sh` links each archive with the engine of the bundle and runs Gradle.
+`<roc cache>/<hash>` is the directory of the unpacked `roc-boink-android` bundle in the Roc cache (the hash is in the platform URL of `src/app.roc`). `apk.sh` links each archive with the engine of the bundle and runs Gradle.
 
 ## Release bundles and using them
 
@@ -370,14 +370,14 @@ main = App.{ init!, view }
 ```
 
 ```sh
-roc build --opt=size --specialize=yes --target=wasm32 --wasm-stack-size=1048576 --output=www/app.wasm app.roc
+roc build --opt=size --specialize=yes --target=wasm32 --wasm-stack-size=1048576 --output=src/www/app.wasm src/app.roc
 ```
 
 `--specialize=yes` picks lambda-set specialization, the `--opt=speed` default. Give it to `roc check`, `roc test` and every `--opt=size` or `--opt=dev` build: there the pinned nightly's default, the Boxy lowering, crashes on some views (roc-lang/roc#13687, #13688) and keeps unused host code in the wasm (roc-lang/roc#13690). boink passes it to roc itself (`boink check`, `boink build`, `boink dev`). A build of an app with `{#await}` parts takes about 90 s at `--opt=size` (`parts`, `plain_await`); others take 1 to 4 s.
 
-That is the production build: the root of `roc-boink-web` is the release platform. While developing, the same app with the same header builds on the check and dev platforms that the bundle holds in `check/` and `dev/`: `boink check app.roc` type-checks against the check platform, `boink build --check ...` makes a check build (the render law and the debug check), and `boink dev app.roc` builds on the dev platform (a template app) or the check platform (any other app). boink gives roc `--replace-dep <the URL> <roc cache>/<hash>/check/main.roc` (or `dev/`), where the roc cache is `${XDG_CACHE_HOME:-$HOME/.cache}/roc/packages` (on Windows `%LOCALAPPDATA%\roc\packages` when `XDG_CACHE_HOME` is not set) and the hash is the bundle file's name after its last `-`; when the bundle is not there yet, boink runs `roc deps` first. Plain `roc check app.roc` checks against the release platform, without the render law.
+That is the production build: the root of `roc-boink-web` is the release platform. While developing, the same app with the same header builds on the check and dev platforms that the bundle holds in `check/` and `dev/`: `boink check` type-checks against the check platform, `boink build --check ...` makes a check build (the render law and the debug check), and `boink dev` builds on the dev platform (a template app) or the check platform (any other app). boink gives roc `--replace-dep <the URL> <roc cache>/<hash>/check/main.roc` (or `dev/`), where the roc cache is `${XDG_CACHE_HOME:-$HOME/.cache}/roc/packages` (on Windows `%LOCALAPPDATA%\roc\packages` when `XDG_CACHE_HOME` is not set) and the hash is the bundle file's name after its last `-`; when the bundle is not there yet, boink runs `roc deps` first. Plain `roc check src/app.roc` checks against the release platform, without the render law.
 
-An app with templates uses the same header, gives the op list of its template as `ops` in its `main`, and builds with `boink build` (`tools/zig/zig build boink` makes `zig-out/bin/boink`), which takes the same options as `roc build`. A web app built with no `--output` gets a site instead of a wasm file: `dist/` (or the `Web.site` directory of its `Build.roc`) with the shell, `_boink/boot.js` and the hashed runtime and wasm, `www/` and a shell for each static route ([the site](GUIDE.md#the-site-of-a-web-build)); `--output=x.wasm` writes the wasm only, as roc does, and `boink site --wasm=x.wasm app.roc` writes the site of a wasm that exists. boink compiles the templates into a copy of the app in `.boink/` and writes nothing next to your sources: add `.boink/` to `.gitignore`.
+An app with templates uses the same header, gives the op list of its template as `ops` in its `main`, and builds with `boink build` (`tools/zig/zig build boink` makes `zig-out/bin/boink`), which takes the same options as `roc build`. A web app built with no `--output` gets a site instead of a wasm file: `src/dist/` (or the `Web.site` directory of its `Build.roc`) with the shell, `_boink/boot.js` and the hashed runtime and wasm, `www/` and a shell for each static route ([the site](GUIDE.md#the-site-of-a-web-build)); `--output=x.wasm` writes the wasm only, as roc does, and `boink site --wasm=x.wasm` writes the site of a wasm that exists. boink compiles the templates into a copy of the app in `.boink/` and writes nothing next to your sources: add `.boink/` to `.gitignore`.
 
 ```roc
 app [Model, main] {
@@ -399,10 +399,10 @@ ops = Page.ops
 ```
 
 ```sh
-boink build --opt=size --specialize=yes --target=wasm32 --wasm-stack-size=1048576 --output=www/app.wasm app.roc
+boink build --opt=size --specialize=yes --target=wasm32 --wasm-stack-size=1048576 --output=src/www/app.wasm
 ```
 
-`www/index.html` imports `roc-boink-runtime.js` and calls `mount({ wasm: './app.wasm', root, flags: '', check })`, as `platforms/web/www/index.html` does. Set `check: true` only with a check build (`boink build --check`). Storage (`Ctx.load!` and the rest) keeps its keys under the mount option `storagePrefix`; the default is the path of the wasm URL and `:` (`/todos/app.wasm:` for `./app.wasm` on `/todos/`), so two apps on one origin keep apart and the app does not see the dev server's `boink-dev-keep`. Pass `storagePrefix` when the app's wasm URL changes between releases, or to share keys between apps.
+`src/www/index.html` imports `roc-boink-runtime.js` and calls `mount({ wasm: './app.wasm', root, flags: '', check })`, as `platforms/web/www/index.html` does. Set `check: true` only with a check build (`boink build --check`). Storage (`Ctx.load!` and the rest) keeps its keys under the mount option `storagePrefix`; the default is the path of the wasm URL and `:` (`/todos/app.wasm:` for `./app.wasm` on `/todos/`), so two apps on one origin keep apart and the app does not see the dev server's `boink-dev-keep`. Pass `storagePrefix` when the app's wasm URL changes between releases, or to share keys between apps.
 
 ## Run an app
 
