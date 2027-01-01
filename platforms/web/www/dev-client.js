@@ -120,6 +120,30 @@ async function restoreLazy() {
   if (a?.lazy) scrollBack(a, at);
 }
 
+// The address of this load, read before the router can write it. Without a trailing slash, as the
+// router writes it.
+const address = new URL(location.href);
+if (address.pathname.length > 1) address.pathname = address.pathname.replace(/\/$/, '');
+
+// A kept model has the route of the build before. With `Model : Routes.Model` the generated `load`
+// takes the address (keep.zig `keepAddress`). For any other model, such as a record with
+// `Routes.Model` in it, the router hears of the address of this load here, as of a Back or Forward:
+// the address wins, and the page state stays only for the same route. Such a model mounts the page of
+// the kept route for a moment, and this function undoes what that page writes to the address.
+async function arrive() {
+  let file;
+  for (let k = 0; k < 200 && !file; k++) {
+    file = performance.getEntriesByType('resource').find((e) => e.name.endsWith('/router.js'));
+    if (!file) await new Promise((r) => setTimeout(r, 5));
+  }
+  if (!file) return; // no router
+  // The app's own import of it is first, so the router listens after one more task.
+  await import(file.name);
+  await new Promise((r) => setTimeout(r));
+  history.replaceState(history.state, '', address);
+  dispatchEvent(new PopStateEvent('popstate', { state: history.state }));
+}
+
 // After the mount: what became of the saved model, in the terminal and over the page.
 async function report() {
   let entry = null;
@@ -145,6 +169,7 @@ async function report() {
   }
   console.info(`boink dev: ${line}`);
   fetch('/__boink/keep', { method: 'POST', body: line }).catch(() => {});
+  if (s.code === 1) arrive();
 }
 
 // The page's app (index.html sets window.app when its mount is done). Before that,

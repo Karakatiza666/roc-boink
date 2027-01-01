@@ -133,16 +133,19 @@ else
   echo "FAIL $late: no level 2 after the app got a template"; cat "$late.log"; bad=1
 fi
 # The kept model of a routed app with a type of its own (tests/e2e/dev_keep_web.mjs), on $port+3
-# once the lazy sessions have ended.
+# and $port+4 once the lazy sessions have ended: `Routes.Model` as the model, and inside a record.
 kill "${pids[3]}" "${pids[4]}" 2>/dev/null
 wait "${pids[3]}" "${pids[4]}" 2>/dev/null
-kept=.tmp/dev-web/keep/app
-rm -rf "$kept"
-mkdir -p "$kept"
-cp -r tests/boink/dev_keep/routed/. "$kept/"
-dev "$kept" "$((port + 3))"
-PW="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" \
-  timeout 200 node tests/e2e/dev_keep_web.mjs "http://127.0.0.1:$((port + 3))/" "$kept" "$kept.log" || bad=1
+for form in routed:3 wrapped:4; do
+  kept=.tmp/dev-web/${form%:*}/app
+  rm -rf "$kept"
+  mkdir -p "$kept"
+  cp -r tests/boink/dev_keep/routed/. "$kept/"
+  [ "${form%:*}" = wrapped ] && cp tests/boink/dev_keep/wrapped/app.roc "$kept/"
+  dev "$kept" "$((port + ${form#*:}))"
+  PW="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" \
+    timeout 200 node tests/e2e/dev_keep_web.mjs "http://127.0.0.1:$((port + ${form#*:}))/" "$kept" "$kept.log" $([ "${form%:*}" = wrapped ] && echo wrapped) || bad=1
+done
 # The terminal has each failed build's report too.
 for d in "$l3" "$tpl"; do
   if grep -q 'failed in .* ms; the page keeps the last good build' "$d.log"; then

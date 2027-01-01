@@ -1,0 +1,28 @@
+<script lang="roc">
+import core.Form
+
+# A `Form` in a page state: the kept model has it (tests/e2e/dev_keep_web.mjs).
+Code : [Required, Server(Str)]
+
+Draft := { title : Str }.{
+	check : Draft -> Form.Report({ title : Str }, Code)
+	check = |d| {
+		issues = if (d.title.is_empty()) [{ path: "title", code: Required }] else []
+		{ output: if (issues.is_empty()) Ok({ title: d.title }) else Err(issues), hints: [] }
+	}
+	is_eq : _
+	encoder_for : _
+	parser_for : _
+}
+
+Model : { form : Form(Draft, Code) }
+
+init : {} -> Model
+init = |_| { form: Form.new({ title: "" }) }
+</script>
+
+<section>
+	<input id="title" aria-label="Title" bind:value={form.draft.title} />
+	<button id="touch" onclick={|_| form = form.touch("title")}>Touch</button>
+	<span id="issues">{form.issues("").len().to_str()}</span>
+</section>

@@ -16,7 +16,8 @@
 # | 6    | a Blitz app whose `main` is no       | `off`, the reason; the copy is the app          |
 # |      | `App.{ ... }` literal                |                                                 |
 # | 7    | routed/ (each form of route) with a  | `off`, the reason; then, with the codec in the  |
-# |      | `Theme` of a package in the model    | package, `on main`; `load` keeps the address    |
+# |      | `Theme` of a package in the model    | package, `on main` (a `Form` in a page too);    |
+# |      |                                      | `load` keeps the address                         |
 # Both platforms take `main : App(Model)` (FL1): there is no keep flavor; the web check
 # platform reads `main.?keep`.
 # Cases 1 and 2 also read the `reload` message (dev_sse.py logs it): `nokeep` is "" for

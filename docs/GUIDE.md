@@ -3252,6 +3252,8 @@ With a type that has none, the app starts fresh after each build. boink names th
 | `Remote`, `Loaded`, `Motion`, `Timeline`, `Controls`, GPU handles of core | They have no codec methods, so the app starts fresh |
 | A password or another secret | Saved like other text, in the `sessionStorage` of the tab, in dev mode only |
 
+With `Routes.Model` inside a record of your own, the page of the kept route shows for a moment before the page of the address.
+
 An app with `.export` in `Build.roc` differs: [Static export](#boink-dev).
 
 The server listens on `127.0.0.1` only, so no other computer reaches it. It answers a request only when the `Host` header names `127.0.0.1`, `localhost` or `[::1]`. The port in the header is not checked, so a forwarded port (a devcontainer, `ssh -L`) works. A request of the page that keeps the model also checks `Origin`: the same names, with the `http` scheme. A request with another name gets 403. This stops a web page on another site from reading the dev server through DNS rebinding.
