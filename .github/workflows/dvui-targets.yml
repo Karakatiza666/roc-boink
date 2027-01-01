@@ -22,24 +22,25 @@
 #                     [host] exit check: code 0, live 0, ... (stdio; no line `[host] exit check FAILED`)
 #                     [dvui-test] sched: 9 runs, 0 failed
 #
-# The bundle jobs (docs/DVUI_PARITY_DESIGN.md 8.4): the release bundle of four targets, then each
-# target's smoke (scripts/dvui-target-smoke.sh) on its runner.
-#   mac-targets     macos-15: `scripts/release-dvui.sh mac-targets` (dvui-arm64mac/).
-#   release         ubuntu-latest: the release (web, DVUI bundles of four targets, the boink
-#                   archives of the targets), `release-dvui.sh check`, uploaded as `release`.
+# The bundle jobs (docs/DVUI_PARITY_DESIGN.md 8.4): the release bundle, then each target's smoke
+# (scripts/dvui-target-smoke.sh) on its runner. This workflow has no macOS job: the arm64mac tests
+# and the smoke of a release's bundle on a Mac are the lines `dvui-mac` and `dvui-bundle URL` of
+# ci/macos-jobs (.github/workflows/macos.yml).
+#   release         ubuntu-latest: the release (web, the DVUI bundles of three targets, with no
+#                   arm64mac (DVUI_NO_MAC=1), the boink archives of the targets),
+#                   `release-dvui.sh check`, uploaded as `release`.
 #   arm64glibc      ubuntu-24.04-arm: the fiber, scheduler, engine and spec tests from the source
 #                   (-Ddvui-target=aarch64-linux-gnu), the smoke of the bundle, `boink dev` from it.
 #   x64mingw-smoke  windows-latest: the smoke of the bundle.
-#   arm64mac        macos-15: the fiber, scheduler and spec tests from the source, the smoke.
-# With `bundle_url` (the release URL of roc-boink-dvui-platform) mac-targets and release are
-# skipped and the target jobs take urls.txt, SHA256SUMS and the boink archives of that release.
+# With `bundle_url` (the release URL of roc-boink-dvui-platform) release is skipped and the
+# target jobs take urls.txt, SHA256SUMS and the boink archives of that release.
 # Each target job ends with the line `[dvui-smoke] all passed: ...`.
 # The DVUI GPU host (window-gpu), a job of its own that needs no other:
 #   gpu-x64glibc    ubuntu-latest: scripts/ci.sh gpu-present-x11, dvui-gpu-window and its mutants (Xvfb,
 #                   the SwiftShader ICD of the Playwright headless shell).
 # Spike S3 (no product code), jobs of their own:
-#   gpu-surface-windows  a wgpu-native surface on an SDL window: D3D12 and WARP
-#   gpu-surface-macos    the same on Metal (SDL_Metal_CreateView)
+#   gpu-surface-windows  a wgpu-native surface on an SDL window: D3D12 and WARP (the same on
+#                        Metal is the line `gpu-surface` of ci/macos-jobs)
 name: dvui-targets
 on:
   workflow_dispatch:
@@ -148,42 +149,7 @@ jobs:
           path: ci-logs/*.log
           retention-days: 7
 
-  mac-targets:
-    if: ${{ inputs.bundle_url == '' }}
-    runs-on: macos-15
-    timeout-minutes: 45
-    env:
-      XCODE: Xcode_16.4.app
-    steps:
-      - uses: actions/checkout@v7
-      # The zig package store (the downloads of build.zig.zon). Zig checks each package hash.
-      - uses: actions/cache@v6
-        with:
-          path: ${{ env.ZIG_GLOBAL_CACHE_DIR }}/p
-          key: zig-pkg-${{ runner.os }}-${{ github.workflow }}-${{ github.job }}-${{ hashFiles('**/build.zig.zon') }}
-          restore-keys: |
-            zig-pkg-${{ runner.os }}-${{ github.workflow }}-${{ github.job }}-
-            zig-pkg-${{ runner.os }}-
-      - uses: ./.github/actions/setup-mac
-      - uses: ./.github/actions/select-xcode
-      - name: rustup's llvm-tools (scripts/release-normalize.py)
-        run: rustup component add llvm-tools
-      - name: DVUI arm64mac targets
-        shell: bash
-        run: |
-          set -o pipefail
-          mkdir -p .tmp/ci-logs
-          scripts/release-dvui.sh mac-targets .tmp/dvui-arm64mac 2>&1 | tee .tmp/ci-logs/mac-targets.log
-      - uses: actions/upload-artifact@v7
-        with:
-          name: dvui-arm64mac
-          path: .tmp/dvui-arm64mac/
-          if-no-files-found: error
-          include-hidden-files: true
-          retention-days: 7
-
   release:
-    needs: [mac-targets]
     if: ${{ inputs.bundle_url == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 150
@@ -205,10 +171,6 @@ jobs:
         run: scripts/fetch-tools.sh
       - name: rustup's llvm-tools (scripts/release-normalize.py)
         run: rustup component add llvm-tools
-      - uses: actions/download-artifact@v8
-        with:
-          name: dvui-arm64mac
-          path: .tmp/dvui-arm64mac/
       # The release scripts run their jobs in `systemd-run --user --scope` (the development
       # machine's memory cap). Where the runner has no user systemd, a shim drops its options.
       - name: systemd-run shim when there is no user systemd
@@ -233,7 +195,7 @@ jobs:
           set -euo pipefail
           dir="dist/$VERSION"
           scripts/release-tools.sh "$VERSION" "$dir" 2>&1 | tee .tmp/ci-logs/tools.log
-          DVUI_MAC_TARGETS=.tmp/dvui-arm64mac scripts/release-dvui.sh "$VERSION" "$dir" 2>&1 | tee .tmp/ci-logs/release-dvui.log
+          DVUI_NO_MAC=1 scripts/release-dvui.sh "$VERSION" "$dir" 2>&1 | tee .tmp/ci-logs/release-dvui.log
           BOINK=$PWD/zig-out/bin/boink scripts/release-dvui.sh check "$dir" 2>&1 | tee .tmp/ci-logs/check.log
           echo "dir=$dir" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@v7
@@ -407,82 +369,6 @@ jobs:
             .tmp/smoke/apps/window/counter.png
           retention-days: 7
 
-  arm64mac:
-    needs: [release]
-    if: ${{ !cancelled() && (inputs.bundle_url != '' || needs.release.result == 'success') }}
-    runs-on: macos-15
-    timeout-minutes: 60
-    env:
-      XCODE: Xcode_16.4.app
-    steps:
-      - uses: actions/checkout@v7
-      # The zig package store (the downloads of build.zig.zon). Zig checks each package hash.
-      - uses: actions/cache@v6
-        with:
-          path: ${{ env.ZIG_GLOBAL_CACHE_DIR }}/p
-          key: zig-pkg-${{ runner.os }}-${{ github.workflow }}-${{ github.job }}-${{ hashFiles('**/build.zig.zon') }}
-          restore-keys: |
-            zig-pkg-${{ runner.os }}-${{ github.workflow }}-${{ github.job }}-
-            zig-pkg-${{ runner.os }}-
-      - uses: ./.github/actions/setup-mac
-      - uses: ./.github/actions/select-xcode
-      - uses: actions/download-artifact@v8
-        if: ${{ inputs.bundle_url == '' }}
-        with:
-          name: release
-          path: .tmp/dl-release/
-      # The spec driver and the runners use timeout(1), which macOS has not.
-      - name: GNU coreutils and bash
-        run: |
-          brew list coreutils > /dev/null 2>&1 || brew install coreutils
-          brew list bash > /dev/null 2>&1 || brew install bash
-          echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
-          echo "$(brew --prefix bash)/bin" >> "$GITHUB_PATH"
-      - name: Tests from the source (fibers, scheduler, specs)
-        shell: bash
-        run: |
-          set -o pipefail
-          mkdir -p .tmp/ci-logs
-          tools/zig/zig build -Droc=tools/roc/roc dvui-test-fiber dvui-test-sched spec-dvui -Ddvui-target=aarch64-macos.15.0 --summary all 2>&1 | tee .tmp/ci-logs/tests.log
-      - name: urls.txt and boink (aarch64-macos archive, sha256 checked)
-        # Also after a failed test step: the smoke needs boink.
-        if: ${{ !cancelled() }}
-        env:
-          BUNDLE_URL: ${{ inputs.bundle_url }}
-        run: |
-          set -euo pipefail
-          mkdir -p .tmp/out/boink .tmp/dl-release
-          if [ -n "$BUNDLE_URL" ]; then
-            for f in urls.txt SHA256SUMS; do curl -sSfL -o ".tmp/dl-release/$f" "${BUNDLE_URL%/*}/$f"; done
-          fi
-          line=$(grep -E "^[0-9a-f]{64} [ *]boink-[^ ]+-aarch64-macos\.tar\.gz$" .tmp/dl-release/SHA256SUMS)
-          want=${line%% *}; f=${line##*[ *]}
-          [ -z "$BUNDLE_URL" ] || curl -sSfL -o ".tmp/dl-release/$f" "${BUNDLE_URL%/*}/$f"
-          if command -v sha256sum > /dev/null; then got=$(sha256sum ".tmp/dl-release/$f"); else got=$(shasum -a 256 ".tmp/dl-release/$f"); fi
-          got=${got%% *}
-          [ "$got" = "$want" ] || { echo "FAIL: $f sha256 does not match SHA256SUMS"; exit 1; }
-          tar -xzf ".tmp/dl-release/$f" -C .tmp/out/boink
-          ls -l .tmp/out/boink/bin/boink
-      - name: Smoke of the bundle (headless apps and scripts, the window counter)
-        if: ${{ !cancelled() }}
-        env:
-          BUNDLE_URL: ${{ inputs.bundle_url }}
-        run: |
-          set -o pipefail
-          mkdir -p .tmp/ci-logs
-          serve=; [ -n "$BUNDLE_URL" ] || serve=.tmp/dl-release
-          BOINK=$PWD/.tmp/out/boink/bin/boink scripts/dvui-target-smoke.sh .tmp/dl-release/urls.txt .tmp/smoke $serve 2>&1 | tee .tmp/ci-logs/smoke.log
-      - uses: actions/upload-artifact@v7
-        if: failure()
-        with:
-          name: log-arm64mac
-          include-hidden-files: true
-          path: |
-            .tmp/ci-logs/*.log
-            .tmp/smoke/log/
-            .tmp/smoke/apps/window/counter.png
-          retention-days: 7
-
   gpu-x64glibc:
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -523,7 +409,7 @@ jobs:
           retention-days: 7
 
   # Spike S3 (docs/design/gpu-worker-design.md 10.4): tests/dvui/gpu-surface, no product code. These
-  # three jobs need no release job and no release job needs them.
+  # two jobs need no release job and no release job needs them.
   gpu-surface-windows-build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -575,39 +461,4 @@ jobs:
         with:
           name: log-gpu-surface-windows
           path: ci-logs/*.log
-          retention-days: 7
-
-  gpu-surface-macos:
-    runs-on: macos-15
-    timeout-minutes: 30
-    env:
-      XCODE: Xcode_16.4.app
-    steps:
-      - uses: actions/checkout@v7
-      # The zig package store (the downloads of build.zig.zon). Zig checks each package hash.
-      - uses: actions/cache@v6
-        with:
-          path: ${{ env.ZIG_GLOBAL_CACHE_DIR }}/p
-          key: zig-pkg-${{ runner.os }}-${{ github.workflow }}-${{ github.job }}-${{ hashFiles('**/build.zig.zon') }}
-          restore-keys: |
-            zig-pkg-${{ runner.os }}-${{ github.workflow }}-${{ github.job }}-
-            zig-pkg-${{ runner.os }}-
-      - uses: ./.github/actions/setup-mac
-      - uses: ./.github/actions/select-xcode
-      # Must print `ok` for `cocoa metal` and `cocoa metal, gpu.zig` (each with its PASS line), then
-      # `[gpu-surface] 2 cases, 0 failed`. The step runs the probe itself (run.sh).
-      - name: Surface probe (Metal, SDL_Metal_CreateView)
-        shell: bash
-        run: |
-          set -o pipefail
-          mkdir -p .tmp/ci-logs
-          export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
-          tools/zig/zig build -Droc=tools/roc/roc dvui-gpu-surface -Ddvui -Dgpu -Ddvui-target=aarch64-macos.15.0 --summary all 2>&1 | tee .tmp/ci-logs/gpu-surface.log
-          grep -qF '[gpu-surface] 2 cases, 0 failed' .tmp/ci-logs/gpu-surface.log
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: log-gpu-surface-macos
-          include-hidden-files: true
-          path: .tmp/ci-logs/gpu-surface.log
           retention-days: 7
