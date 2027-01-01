@@ -304,6 +304,16 @@ fn source(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, app
     return r;
 }
 
+/// `libboink_sqlite` of the platform, for `boink run`: roc runs the program from its cache, with
+/// no library beside it, so the host gets the path in `BOINK_SQLITE_LIB`. Null: none to give.
+pub fn sqliteLibrary(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, app_dir: []const u8, spec: []const u8, target: []const u8) !?[]const u8 {
+    const from = try source(a, io, env, app_dir, spec, target) orelse return null;
+    if (from.lib.system == .macos) return null;
+    const path = try std.fs.path.join(a, &.{ from.libs, from.lib.file(.sqlite) });
+    _ = Io.Dir.cwd().statFile(io, path, .{}) catch return null;
+    return path;
+}
+
 /// A new file, not a write into the old one: a running program keeps the old one.
 fn replace(io: Io, from: []const u8, to: []const u8) !void {
     const cwd = Io.Dir.cwd();
@@ -541,6 +551,21 @@ test "ship: SQLite only beside a program that uses it and whose host loads it" {
             try tmp.dir.deleteFile(std.testing.io, "out/libboink_sqlite.so");
         } else try std.testing.expect(!has(&tmp, "out/libboink_sqlite.so"));
     }
+}
+
+test "sqliteLibrary: the platform's, and none when it has no file or on macOS" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var t = try TestTree.init(a, &tmp, true);
+    const app_dir = std.fs.path.dirname(t.o.app).?;
+    try std.testing.expect(try sqliteLibrary(a, std.testing.io, &t.env, app_dir, t.o.spec, "x64glibc") == null);
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "pf/media/x64glibc/libboink_sqlite.so", .data = "sql" });
+    const path = (try sqliteLibrary(a, std.testing.io, &t.env, app_dir, t.o.spec, "x64glibc")).?;
+    try std.testing.expect(std.mem.endsWith(u8, path, "pf/media/x64glibc/libboink_sqlite.so"));
+    try std.testing.expect(try sqliteLibrary(a, std.testing.io, &t.env, app_dir, t.o.spec, "arm64mac") == null);
 }
 
 test "ship: the macOS libraries beside a program, and nothing beside an archive" {
