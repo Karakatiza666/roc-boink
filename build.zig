@@ -5106,8 +5106,17 @@ fn addDvuiWindow(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.Bu
         odd.stdio = .inherit;
         walk_step.dependOn(&odd.step);
 
+        // A script fails when the app ends before its first step.
+        const no_window_app = link.app(b, roc, "offscreen", .{ .name = "no_window", .src = "tests/dvui/apps/no_window.roc" }, host_lib, sdl, ft_lib, ak_lib, odd_app.build);
+        const no_window = b.addSystemCommand(&.{ "sh", "tests/dvui/window/no-window.sh" });
+        no_window.addFileArg(no_window_app.exe);
+        no_window.addFileInput(b.path("tests/dvui/window/no-window.sh"));
+        no_window.has_side_effects = true;
+        no_window.stdio = .inherit;
+        walk_step.dependOn(&no_window.step);
+
         // A frame loop's changes of the mixer are heard: a sound device of ALSA that a meter reads.
-        const mixer = link.app(b, roc, "offscreen", .{ .name = "mixer", .src = "tests/dvui/apps/mixer.roc" }, host_lib, sdl, ft_lib, ak_lib, odd_app.build);
+        const mixer = link.app(b, roc, "offscreen", .{ .name = "mixer", .src = "tests/dvui/apps/mixer.roc" }, host_lib, sdl, ft_lib, ak_lib, no_window_app.build);
         if (mediaBesideParts(b, target)) |media| {
             const heard = b.addSystemCommand(&.{"env"});
             heard.addPrefixedFileArg("BOINK_MEDIA_LIB=", media);

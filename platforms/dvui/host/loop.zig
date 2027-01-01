@@ -1950,6 +1950,11 @@ const Input = struct {
 
     /// At the end of the run: the whole dispatch log and the result line.
     fn finish(in: *Input) void {
+        // The app can end before the first step, for example when its view has no `window`.
+        if (!in.failed and in.next == 0 and std.mem.trim(u8, in.src, " \t\r\n").len > 0) {
+            in.failed = true;
+            say("FAIL: the app ended before the first step\n", .{});
+        }
         say("dispatch log ({d} records):\n{s}", .{ in.events, in.all_log.items });
         say("{s}: {d} events, {s}; {d} action(s) retried (widget not visible yet)\n", .{ if (in.failed) "FAILED" else "passed", in.events, if (st.check) "law after every turn and handler" else "no law (BOINK_CHECK=0)", in.retries });
     }
