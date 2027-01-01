@@ -240,5 +240,10 @@ mod no_app {
             }
         )*};
     }
-    none!(roc_init roc_view roc_render roc_job roc_service roc_keep_load roc_keep_save roc_drop_model roc_frame roc_frame_spec);
+    // Every name of `provides` in `platforms/blitz/main.roc`.
+    none!(
+        roc_drop_diff roc_drop_hole roc_drop_keys roc_drop_model roc_drop_str roc_fork_join roc_frame
+        roc_frame_spec roc_init roc_inspect roc_job roc_keep_load roc_keep_save roc_kernel roc_render
+        roc_service roc_view
+    );
 }
