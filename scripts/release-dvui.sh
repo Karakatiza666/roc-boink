@@ -18,8 +18,8 @@
 #       run each line of `steps` as its own job (scripts/job.sh heavy --peak).
 #   scripts/release-dvui.sh VERSION [RELEASE_DIR] [--no-mac]
 #       DVUI_MAC_TARGETS=DIR: the dvui-arm64mac/ of the Mac job (`mac-targets`, built from this
-#       commit). Without it the run fails; --no-mac (or DVUI_NO_MAC=1), for test runs only, leaves
-#       arm64mac out.
+#       commit). Without it the run fails; --no-mac (or DVUI_NO_MAC=1) leaves arm64mac out, for a
+#       release without the Mac half or a test run.
 #       after scripts/release.sh VERSION (RELEASE_DIR, default dist/VERSION: its manifest.json
 #       and urls.txt give the base URL and core's URL): stage, check and bundle the two, add
 #       their rows to manifest.json (kind "package" and "platform") and urls.txt (old rows of
@@ -84,7 +84,13 @@ print(m["base_url"].rstrip("/"))
 	targets=$(dvui_targets)
 	case " $targets " in
 	*" arm64mac "*) dvui_mac_given "$new/manifest.json" ;;
-	*) echo "[release-dvui] WARNING: no arm64mac (--no-mac, DVUI_NO_MAC=1 or dvui_test_targets): a test bundle, not a release" >&2 ;;
+	*)
+		if [ -n "${dvui_test_targets:-}" ]; then
+			echo "[release-dvui] WARNING: only the targets $targets (dvui_test_targets): a test bundle, not a release" >&2
+		else
+			echo "[release-dvui] no arm64mac (--no-mac or DVUI_NO_MAC=1): the platform has the targets $targets" >&2
+		fi
+		;;
 	esac
 	# roc bundle resolves the platform's packages: core into the Roc cache of $home, from the
 	# local server of the release (by its hash, so the release URL need not be live).
@@ -156,7 +162,7 @@ dvui_targets() {
 dvui_mac_given() {
 	local dir=${DVUI_MAC_TARGETS:-} want got
 	[ -n "$dir" ] && [ -f "$dir/window.inputs" ] && [ -f "$dir/headless.inputs" ] && [ -f "$dir/build.txt" ] ||
-		die "release_dvui: arm64mac needs DVUI_MAC_TARGETS=DIR, the dvui-arm64mac/ of the Mac job's artifact (docs/RELEASING.md section 3); a test run may pass --no-mac"
+		die "release_dvui: arm64mac needs DVUI_MAC_TARGETS=DIR, the dvui-arm64mac/ of the Mac job's artifact (docs/RELEASING.md section 3); a release without the Mac half passes --no-mac"
 	want=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["commit"])' "$1") || die "release_dvui: no commit in $1"
 	got=$(sed -n 's/^commit //p' "$dir/build.txt")
 	[ "${want%-dirty}" = "$got" ] || die "release_dvui: $dir was built from commit ${got:-unknown}, the release is ${want%-dirty}: run the Mac job on this commit"

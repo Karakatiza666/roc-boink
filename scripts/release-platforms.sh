@@ -32,6 +32,10 @@
 #       run each line of `steps` as its own job: scripts/job.sh heavy --peak (not inside a job
 #       of your own: each takes its own slot). Stops at the first failure.
 #   DVUI_MAC_TARGETS=DIR scripts/release-platforms.sh VERSION [RELEASE_DIR]
+#   DVUI_NO_MAC=1 scripts/release-platforms.sh VERSION [RELEASE_DIR]
+#       DIR is dvui-arm64mac/ of the Mac job's artifact release-macos (docs/RELEASING.md, the Mac half).
+#       DVUI_NO_MAC=1 makes a release without the Mac half: the DVUI platform has no arm64mac target.
+#       One of the two is required. The run comes
 #       after scripts/release.sh VERSION (RELEASE_DIR, default dist/VERSION: its manifest.json
 #       gives the URL of roc-boink-core) and `build`: stage each platform, check the stage, bundle
 #       it with `roc bundle --compression 19` as roc-boink-PLATFORM-HASH.tar.zst in RELEASE_DIR,
@@ -377,9 +381,13 @@ release() { # VERSION [RELEASE_DIR]
 	local version=$1 rel=${2:-dist/$1} urls base core_url p st file
 	[ -d "$rel" ] || die "no release directory $rel (scripts/release.sh $version)"
 	rel=$(cd "$rel" && pwd)
-	# The DVUI bundle has arm64mac from the Mac job (release-dvui.sh): check now, before the long steps.
-	if [ "${DVUI_NO_MAC:-}" != 1 ]; then
-		[ -n "${DVUI_MAC_TARGETS:-}" ] && DVUI_MAC_TARGETS=$(cd "$DVUI_MAC_TARGETS" 2> /dev/null && pwd) || die "set DVUI_MAC_TARGETS to the dvui-arm64mac/ of the Mac job (docs/RELEASING.md section 3), or DVUI_NO_MAC=1 for a test run"
+	# The DVUI bundle has arm64mac from the Mac job (release-dvui.sh), or none in a release without the
+	# Mac half: check now, before the long steps.
+	if [ "${DVUI_NO_MAC:-}" = 1 ]; then
+		[ -z "${DVUI_MAC_TARGETS:-}" ] || die "set DVUI_MAC_TARGETS or DVUI_NO_MAC=1, not both"
+		echo "[release-platforms] DVUI_NO_MAC=1: a release without the Mac half; roc-boink-dvui-platform has no arm64mac target" >&2
+	else
+		[ -n "${DVUI_MAC_TARGETS:-}" ] && DVUI_MAC_TARGETS=$(cd "$DVUI_MAC_TARGETS" 2> /dev/null && pwd) || die "set DVUI_MAC_TARGETS to the dvui-arm64mac/ of the Mac job (docs/RELEASING.md section 3), or DVUI_NO_MAC=1 for a release without the Mac half"
 		export DVUI_MAC_TARGETS
 		dvui_mac_given "$rel/manifest.json"
 	fi

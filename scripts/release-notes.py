@@ -10,7 +10,9 @@ from the file: its platform and packages by the bundle names of the manifests), 
 the downloads: the two things a user takes (a platform URL for the app header, and the boink archive
 of their system), the bundle names of dist/VERSION/manifest.json, the runtime and its license files,
 the VS Code extension (its "editor" row of the manifest), and the sha256 of each boink archive (its
-"tool" row). GitHub refuses a release body
+"tool" row). The macOS and iOS lines are there only when the release directory has the Mac half
+(manifest-macos.json, manifest-ios.json); without manifest-macos.json the notes say that the release
+has no macOS platform and that the DVUI platform has no arm64mac target. GitHub refuses a release body
 over 125,000 characters; both forms fail with a message when the notes are over it."""
 import glob
 import json
@@ -82,17 +84,25 @@ def notes(version, dist):
     editors = [x["file"] for x in m["files"] if x.get("kind") == "editor"]
     specs = [x["file"] for x in m["files"] if x.get("kind") == "spec"]
     urls = {x["url"]: x["name"] for x in m["files"] if "url" in x}
-    # The halves that the Mac makes.
-    for half in ("manifest-macos.json", "manifest-ios.json"):
-        path = os.path.join(rel, half)
+    # The halves that the Mac makes. A release without the Mac half has neither (docs/RELEASING.md).
+    halves = {}
+    for half in ("macos", "ios"):
+        path = os.path.join(rel, f"manifest-{half}.json")
         if os.path.isfile(path):
             with open(path) as f:
-                urls.update({x["url"]: x["name"] for x in json.load(f).get("files", []) if "url" in x})
+                halves[half] = json.load(f)
+            urls.update({x["url"]: x["name"] for x in halves[half].get("files", []) if "url" in x})
+    has_macos, has_ios = "macos" in halves, "ios" in halves
     heads = sorted(glob.glob(os.path.join(rel, "header*.roc")), key=lambda p: (os.path.basename(p) != "header.roc", p))
     if not heads:
         sys.exit(f"release-notes: {rel} has no header*.roc (scripts/release.sh makes header.roc)")
     owner_repo = repo.split("github.com/", 1)[-1]
     names = ", ".join(f"`{b}`" for b in bundles)
+    new_platforms = "|".join(["web", "blitz", "dvui"] + (["macos"] if has_macos else []) + ["android"] + (["ios"] if has_ios else []))
+    dev_hosts = "web, Blitz, DVUI and macOS" if has_macos else "web, Blitz and DVUI"
+    dev_restart = "Blitz, DVUI and macOS" if has_macos else "Blitz and DVUI"
+    dev_phone = "`boink dev --host=android` and `--host=ios` do the same for a phone app on an emulator, a phone or the iOS simulator" if has_ios else "`boink dev --host=android` does the same for a phone app on an emulator or a phone"
+    sizes = "`manifest.json` and `manifest-macos.json` give" if has_macos else "`manifest.json` gives"
     lines = [
         f"Boink {version}, the Shpadoinkle architecture in Roc (roc {m['roc']}).",
         "",
@@ -101,7 +111,7 @@ def notes(version, dist):
         "## Install",
         "",
         f"- Install boink: `tln tool install {owner_repo}/boink@{version} --roc pinned` (tln 0.0.5 or later), or take the `boink` archive of your system (below).",
-        "- New app: `boink new my-app --platform web|blitz|dvui|macos|android|ios`, then `cd my-app && boink build`; `boink dev` builds and watches while you work, on web, Blitz, DVUI and macOS: web reloads the page, and Blitz, DVUI and macOS restart the app with the model kept; `boink dev --host=android` and `--host=ios` do the same for a phone app on an emulator, a phone or the iOS simulator.",
+        f"- New app: `boink new my-app --platform {new_platforms}`, then `cd my-app && boink build`; `boink dev` builds and watches while you work, on {dev_hosts}: web reloads the page, and {dev_restart} restart the app with the model kept; {dev_phone}.",
         f"- Android: an app needs the Android SDK, the NDK {ANDROID_NDK} and a JDK 21 to become an APK ([the steps]({repo}/blob/{version}/docs/DEVELOPING.md#an-android-app)).",
         "",
         "## App headers",
@@ -109,7 +119,7 @@ def notes(version, dist):
         "Put a header at the top of `app.roc`; `boink new` writes one for you.",
         "",
         *[header_line(h, urls) for h in heads],
-        "- `urls.txt` lists the URL of every bundle; `manifest.json` and `manifest-macos.json` give their sha256 and size.",
+        f"- `urls.txt` lists the URL of every bundle; {sizes} their sha256 and size.",
         "",
         "## Downloads",
         "",
@@ -120,8 +130,9 @@ def notes(version, dist):
         "- `boink` archives, one for each system (`bin/boink`, or `bin/boink.exe` on Windows; the sha256 are below): " + ", ".join(f"`{f}`" for _, f in sums) + ".",
         *([f"- The spec stages of `boink test` (the web specs, and the spec hosts of Blitz, DVUI, macOS and Android): " + ", ".join(f"`{f}`" for f in specs) + " (boink downloads the ones it needs; you do not)."] if specs else []),
         *[f"- VS Code: `{f}` (`code --install-extension {f}`); it runs the boink of this release by default." for f in editors],
-        "- iOS: the platform bundle `roc-boink-ios` (in `manifest-ios.json`, header `header-ios.roc`): unsigned libraries for the arm64 simulator and arm64 devices, and `ios/ios.sh`, which links an app. It needs a Mac with Xcode 26 or newer; `boink dev --host=ios app.roc` runs the app in the simulator.",
-        f"- macOS (Apple silicon): the platform bundle `roc-boink-macos` (`NAME-HASH.tar.zst`, in `manifest-macos.json`). Apps run on macOS 15 or later; linking needs no Xcode and no Command Line Tools. `boink` for macOS is the aarch64-macos archive.",
+        *(["- iOS: the platform bundle `roc-boink-ios` (in `manifest-ios.json`, header `header-ios.roc`): unsigned libraries for the arm64 simulator and arm64 devices, and `ios/ios.sh`, which links an app. It needs a Mac with Xcode 26 or newer; `boink dev --host=ios app.roc` runs the app in the simulator."] if has_ios else []),
+        *(["- macOS (Apple silicon): the platform bundle `roc-boink-macos` (`NAME-HASH.tar.zst`, in `manifest-macos.json`). Apps run on macOS 15 or later; linking needs no Xcode and no Command Line Tools. `boink` for macOS is the aarch64-macos archive."] if has_macos
+          else [f"- This release has no macOS platform{'' if has_ios else ' and no iOS platform'}, and the DVUI platform has no arm64mac target. On a Mac, the aarch64-macos `boink` archive builds web apps."]),
         "- `SHA256SUMS` has the sha256 of every file of the release.",
         "",
         "```",

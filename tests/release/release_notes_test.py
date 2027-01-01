@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """scripts/release-notes.py makes short notes under GitHub's cap and fails over it.
 Run from the repo root: python3 -I tests/release/release_notes_test.py [SCRIPT]
-The input is the fixture tests/release/notes-fixture (a fake manifest with four boink archive rows and an editor row, and three headers). Without
+The input is the fixture tests/release/notes-fixture (a fake manifest with four boink archive rows and an editor row, and three headers):
+a release without the Mac half; mac_halves adds manifest-macos.json and manifest-ios.json to a copy. Without
 SCRIPT it also runs the mutant that has no cap check, and wants that run to fail."""
 import hashlib
 import json
@@ -82,6 +83,23 @@ def ios_half(script):
     check("the header of the iOS half is read with manifest-ios.json", "- `header-ios.roc`: platform `fake-ios`, packages `fake-mobile`." in text, r.stderr.strip())
 
 
+NEW_LINE_MAC = "- New app: `boink new my-app --platform web|blitz|dvui|macos|android|ios`, then `cd my-app && boink build`; `boink dev` builds and watches while you work, on web, Blitz, DVUI and macOS: web reloads the page, and Blitz, DVUI and macOS restart the app with the model kept; `boink dev --host=android` and `--host=ios` do the same for a phone app on an emulator, a phone or the iOS simulator."
+
+
+def mac_halves(script):
+    """With manifest-macos.json and manifest-ios.json the notes have the macOS and iOS lines."""
+    d, rel = dist_copy("mac-halves")
+    out = os.path.join(WORK, "mac.md")
+    for half in ("macos", "ios"):
+        json.dump({"files": [{"name": f"roc-boink-{half}", "url": f"https://example.invalid/{half}/roc-boink-{half}"}]}, open(os.path.join(rel, f"manifest-{half}.json"), "w"))
+    r = run(script, "9.9.9", d, out)
+    text = open(out, encoding="utf-8").read() if r.returncode == 0 else ""
+    for w in [NEW_LINE_MAC, "- macOS (Apple silicon): the platform bundle `roc-boink-macos`", "- iOS: the platform bundle `roc-boink-ios`",
+              "`manifest.json` and `manifest-macos.json` give their sha256 and size"]:
+        check(f"with the Mac half, the notes hold {w[:50]!r}", w in text, r.stderr.strip() or "missing")
+    check("with the Mac half, no line says that the release has no macOS platform", "no macOS platform" not in text, "it is there")
+
+
 def suite(script):
     os.makedirs(WORK, exist_ok=True)
     out = os.path.join(WORK, "notes.md")
@@ -103,12 +121,12 @@ def suite(script):
         "- `header-blitz.roc`: platform `fake-blitz`, packages `fake-core`.",
         "- `header-dvui.roc`: platform `fake-dvui-platform`, packages `fake-core` and `fake-dvui`.",
         "- Install boink: `tln tool install example/repo/boink@9.9.9 --roc pinned` (tln 0.0.5 or later)",
-        "- New app: `boink new my-app --platform web|blitz|dvui|macos|android|ios`, then `cd my-app && boink build`; `boink dev` builds and watches while you work, on web, Blitz, DVUI and macOS: web reloads the page, and Blitz, DVUI and macOS restart the app with the model kept; `boink dev --host=android` and `--host=ios` do the same for a phone app on an emulator, a phone or the iOS simulator.",
+        "- New app: `boink new my-app --platform web|blitz|dvui|android`, then `cd my-app && boink build`; `boink dev` builds and watches while you work, on web, Blitz and DVUI: web reloads the page, and Blitz and DVUI restart the app with the model kept; `boink dev --host=android` does the same for a phone app on an emulator or a phone.",
         "- Android: an app needs the Android SDK, the NDK 27.2.12479018 and a JDK 21 to become an APK ([the steps](https://github.com/example/repo/blob/9.9.9/docs/DEVELOPING.md#an-android-app)).",
         "`fake-core`, `fake-web`",
         "`roc-boink-runtime.js`",
-        "`roc-boink-macos`",
-        "- iOS: the platform bundle `roc-boink-ios`",
+        "- This release has no macOS platform and no iOS platform, and the DVUI platform has no arm64mac target.",
+        "`manifest.json` gives their sha256 and size",
         "the URL of the platform bundle",
         "- VS Code: `boink-vscode-9.9.9.vsix` (`code --install-extension boink-vscode-9.9.9.vsix`)",
         *[f"`boink-9.9.9-{t}.tar.gz`" for t in tools],
@@ -116,6 +134,7 @@ def suite(script):
     ]
     for w in want:
         check(f"the notes hold {w[:50]!r}", w in text, "missing")
+    check("without the Mac half, no macOS or iOS bundle is named", "roc-boink-macos" not in text and "roc-boink-ios" not in text and "manifest-macos" not in text, "one is named")
     check("no SDK archive in the notes", "-sdk" not in text.lower() and "roc-boink-blitz-9.9.9" not in text, "an SDK is named")
     check("one web header (one web URL)", "header-templates" not in text, "header-templates.roc is named")
     heads = [l.split("`")[1] for l in text.splitlines() if l.startswith("- `header")]
@@ -123,6 +142,7 @@ def suite(script):
     check("a comment line is not an entry", "not-a-row" not in text, "a comment URL is read")
     negatives(script)
     ios_half(script)
+    mac_halves(script)
     bundles = [l for l in text.splitlines() if l.startswith("- Roc bundles")][0]
     check("the extension is not a bundle name", "vsix" not in bundles and "boink-vscode" not in bundles, bundles)
     check("the runtime is not a bundle name", "runtime" not in bundles, bundles)
