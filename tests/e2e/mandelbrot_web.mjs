@@ -294,6 +294,23 @@ const holdAt = (id, start) => page.evaluate(([id, start]) => {
   });
   seen.observe(document.getElementById(id), { subtree: true, characterData: true, childList: true });
 }, [id, start]);
+// The GPU holds the next render after its first pass: it is still on its way, however fast the GPU is.
+const holdNext = () => page.evaluate(() => {
+  window.boinkHeld = 0;
+  let started = false;
+  const watch = new MutationObserver(() => {
+    const passes = Number(document.getElementById('passes').textContent);
+    started ||= passes === 0;
+    if (!started || passes < 1) return;
+    window.boinkHeld = 0;
+    window.boinkHold = true;
+    watch.disconnect();
+  });
+  watch.observe(document.getElementById('status').parentElement, { subtree: true, characterData: true, childList: true });
+});
+const release = () => page.evaluate(() => (window.boinkHold = false));
+// A render of a canvas more than `width` pixels wide has done a pass and is on its way.
+const drawing = (width) => works(async () => (process.env.HARDWARE_GPU || (await text('message')) === 'drawing') && Number(await text('passes')) >= 1 && Number((await text('shot')).split(' ')[0]) > width);
 // The samples of the picture at rest are all there.
 async function smooth(what) {
   let shown = 0;
@@ -681,8 +698,8 @@ if (mode === 'www') {
   await exact('pan with the orbit');
   // A GPU that does not end a tile of a level: the frames go on without it.
   old = await canvas();
-  // Two bands of the tile are on their way at a time (`Explorer.enough`). The render still draws levels after `done`: with one of
-  // those held too there were more.
+  // Two bands of the tile are on their way at a time, or up to four short ones, as on a slow GPU (`Explorer.enough`). The render
+  // still draws levels after `done`: with one of those held too there were more.
   check(await idle(), 'the render before the slow level is over');
   await page.evaluate(() => ((window.boinkHeld = 0), (window.boinkHold = true)));
   await step('pan with a slow level', () => drag(-240, 0, async () => {
@@ -695,7 +712,7 @@ if (mode === 'www') {
       if (!(await until(async () => (await frameCount()) > n, 3000))) break;
     }
     const [frames, held] = [(await frameCount()) - from, await page.evaluate(() => window.boinkHeld)];
-    check(frames >= 6 && held === 2, `the frames of a drag do not wait for the levels (${frames} frames for 6 moves, ${held} dispatches held)`);
+    check(frames >= 6 && held >= 2 && held <= 4, `the frames of a drag do not wait for the levels (${frames} frames for 6 moves, ${held} dispatches held)`);
     await page.mouse.move(b.x + b.width / 2 + 40, b.y + b.height / 2);
     await preview('with a slow level', old, (x, y) => [x - 40, y]);
     await page.evaluate(() => (window.boinkHold = false));
@@ -788,8 +805,8 @@ if (mode === 'www') {
   check((await text('orbit')) === 'orbit reused', `a deep pan reuses the orbit and the table (${await text('orbit')})`);
   await pixels('deep pan', 0.99);
 
-  // A new view during a long render (a large canvas): the old passes stop and their buffers
-  // are freed, and the picture that stays is the new view's.
+  // Renders that stop on the way. Most pixels of this view are inside the set and take all 20000 turns, so the canvas is
+  // small: a pass has more turns there, and a render still takes several.
   await page.click('#seahorse');
   await works(async () => (await text('message')) === 'done' && (await text('method')) === 'perturbation');
   // A drag there and back stops the render on the way; it goes on from the pass it had reached, so
@@ -801,14 +818,14 @@ if (mode === 'www') {
       window.lefts.push(at);
     }).observe(document.getElementById('status').parentElement, { subtree: true, characterData: true, childList: true });
   });
-  n = await frameCount();
-  await page.setViewportSize({ width: 1000, height: 800 });
-  check(await until(async () => (process.env.HARDWARE_GPU || (await text('message')) === 'drawing') && Number(await text('passes')) >= 1 && Number((await text('shot')).split(' ')[0]) > 600), `a resize renders again (${await text('shot').then((s) => s.split(' ').slice(0, 2).join('x'))})`);
-  // A hardware GPU is done by now: no render to stop, so only the kept share is checked there.
-  if (!process.env.HARDWARE_GPU) check(await works(() => page.evaluate(() => window.lefts.some(([, left]) => left > 0))), 'the large render is on its way');
+  await holdNext();
+  await page.setViewportSize({ width: 360, height: 300 });
+  check(await drawing(250), `a resize renders again (${await text('shot').then((s) => s.split(' ').slice(0, 2).join('x'))})`);
+  check(await works(() => page.evaluate(() => window.lefts.some(([, left]) => left > 0))), 'the render is on its way');
   await drag(9, 0, async () => {
     const b = await box();
     await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+    await release();
   });
   check(await works(async () => (await text('message')) === 'done'), 'the render goes on after the drag');
   const lefts = await page.evaluate(() => window.lefts);
@@ -819,10 +836,13 @@ if (mode === 'www') {
   check((await text('kept')) === '100% of the pixels go on' && (process.env.HARDWARE_GPU || goes < was), `after a drag there and back every pixel goes on (${await text('kept')}, unfinished ${was}, then ${goes} after a pass)`);
   await exact('resumed');
   // A press stops the render, so that a drag has the GPU; with no drag it goes on.
-  await page.setViewportSize({ width: 1100, height: 850 });
-  await works(async () => (process.env.HARDWARE_GPU || (await text('message')) === 'drawing') && Number((await text('shot')).split(' ')[0]) > 800);
+  check(await idle(), 'the render before the one that a press stops is over');
+  await holdNext();
+  await page.setViewportSize({ width: 380, height: 310 });
+  check(await drawing(310), 'the render that a press stops is on its way');
   await page.mouse.down();
   await page.waitForTimeout(100);
+  await release();
   await page.mouse.up();
   check(await works(async () => (await text('message')) === 'done' && / 0 pixels left/.test(await text('timing'))), `the render goes on after a click (${await text('message')}, ${await text('timing')})`);
   await exact('after a click');
@@ -831,7 +851,7 @@ if (mode === 'www') {
   // the next render takes the pixels of a level as they are.
   check(await idle(), 'the render before the one that a drag stops is over');
   await page.evaluate(() => ((window.boinkHeld = 0), (window.boinkNext = true)));
-  await page.setViewportSize({ width: 1050, height: 820 });
+  await page.setViewportSize({ width: 370, height: 305 });
   check(await until(() => page.evaluate(() => window.boinkHeld > 0), 60000), 'the first pass of a render is held');
   await drag(9, 0, async () => {
     // The first tile is held until the pointer is there: a strip of a coarse level. The levels with the pixels of
@@ -848,22 +868,9 @@ if (mode === 'www') {
   // The app checks its picture too, and draws a wrong one again with no skips: that would hide it here.
   check((await idle()) && (await text('method')) === 'perturbation', `the app finds no wrong pixel in its pictures (${await text('method')}, ${await text('checked')})`);
   n = await frameCount();
-  // The GPU holds this render after its first pass, so that it is still on its way when the new
-  // view comes, however fast the GPU is.
-  await page.evaluate(() => {
-    // An earlier part held a pass too.
-    window.boinkHeld = 0;
-    let started = false;
-    const watch = new MutationObserver(() => {
-      const passes = Number(document.getElementById('passes').textContent);
-      started ||= passes === 0;
-      if (!started || passes < 1) return;
-      window.boinkHeld = 0;
-      window.boinkHold = true;
-      watch.disconnect();
-    });
-    watch.observe(document.getElementById('status').parentElement, { subtree: true, characterData: true, childList: true });
-  });
+  // A new view during a long render (a large canvas): the old passes stop and their buffers are freed, and the picture that
+  // stays is the new view's. The GPU holds the render, so that it is still on its way when the new view comes.
+  await holdNext();
   await page.setViewportSize({ width: 1200, height: 900 });
   check(await until(async () => (process.env.HARDWARE_GPU || (await text('message')) === 'drawing') && Number(await text('passes')) >= 1 && Number((await text('shot')).split(' ')[0]) > 1100), `a larger size renders again (${await text('shot').then((s) => s.split(' ').slice(0, 2).join('x'))})`);
   check(await until(() => page.evaluate(() => window.boinkHeld > 0), 60000), 'a pass of the large render is held');
