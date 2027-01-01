@@ -18,12 +18,18 @@
 // failures. Exit 4: no check with such a text ran.
 import http from 'node:http';
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { browserEnv } from '../../scripts/browser-env.mjs';
 import { draw } from './mandelbrot_fresh.mjs';
 import { present } from './gpu_present.mjs';
 
+// Playwright writes the stderr of Chromium into this file, for `ended`.
+const logs = mkdtempSync(path.join(tmpdir(), 'mandelbrot-'));
+process.on('exit', () => rmSync(logs, { recursive: true, force: true }));
+process.env.DEBUG = 'pw:browser';
+process.env.DEBUG_FILE = path.join(logs, 'browser.log');
 const { chromium } = await import(process.env.PW);
 const mode = process.argv[2];
 const paths = process.argv.slice(3).map((f) => path.resolve(f));
@@ -34,7 +40,9 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'applic
 const aim = process.env.MUTANT_AIM ? new RegExp(process.env.MUTANT_AIM) : null;
 let fails = 0;
 let aimed = 0;
+let lastCheck = 'none';
 function check(ok, what) {
+  lastCheck = what;
   console.log(`${ok ? 'PASS' : 'FAIL'} ${what}`);
   if (aim?.test(what)) {
     aimed++;
@@ -71,10 +79,57 @@ const until = async (probe, ms = 30000) => {
   return false;
 };
 
+// The peak memory of each process of the browsers (Linux), for `ended`.
+const peaks = new Map();
+function sample() {
+  try {
+    const all = new Map();
+    for (const pid of readdirSync('/proc').filter((d) => /^\d+$/.test(d))) {
+      try {
+        all.set(pid, readFileSync(`/proc/${pid}/status`, 'utf8'));
+      } catch {}
+    }
+    const mine = (pid) => pid === String(process.pid) || (all.has(pid) && mine(/^PPid:\s*(\d+)/m.exec(all.get(pid))[1]));
+    for (const [pid, status] of all) {
+      const kb = /^VmHWM:\s*(\d+)/m.exec(status)?.[1];
+      if (!kb || pid === String(process.pid) || !mine(pid)) continue;
+      const type = /--type=([a-z-]+)/.exec(readFileSync(`/proc/${pid}/cmdline`, 'utf8'))?.[1] ?? 'browser';
+      peaks.set(`${type} ${pid}`, Math.round(kb / 1024));
+    }
+  } catch {}
+}
+setInterval(sample, 2000).unref();
+const began = Date.now();
+let told = false;
+// Why a browser ended, once: the first reason is the cause.
+function ended(why) {
+  if (told) return;
+  told = true;
+  sample();
+  console.log(`mandelbrot ${mode}: ${why} after ${Math.round((Date.now() - began) / 1000)} s; the last check was: ${lastCheck}`);
+  console.log(`peak memory in MB: ${[...peaks].map(([name, mb]) => `${name}: ${mb}`).join(', ')}`);
+  // Without the noise of D-Bus, the stack frames and the registers.
+  let lines = [];
+  try {
+    lines = readFileSync(process.env.DEBUG_FILE, 'utf8').split('\n').filter((line) => /\[err\]/.test(line) && !/dbus|\[err\] +(#\d|\w+: )/.test(line));
+  } catch {}
+  console.log(`the last lines of Chromium:\n${lines.slice(-20).join('\n')}`);
+}
+// `timeout` of spec-web-gpu.sh. Before Playwright, which closes the browser at this signal: the test then
+// failed with "browser has been closed".
+process.on('SIGTERM', () => {
+  ended('stopped by a signal (the time limit of the caller)');
+  process.exit(1);
+});
+// A call that fails, as when the GPU process dies and the page stays.
+process.on('uncaughtExceptionMonitor', () => ended('an error ended the test'));
+
 async function open(args, init) {
   const browser = await chromium.launch({ args, env: browserEnv() });
+  browser.on('disconnected', () => browser.closing || ended('Chromium ended by itself'));
   const page = await browser.newPage({ viewport: { width: 240, height: 200 } });
   const errors = [];
+  page.on('crash', () => ended('the page crashed'));
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
   if (init) await page.addInitScript(init);
@@ -838,6 +893,7 @@ if (mode === 'www') {
   await pixels('after the cancel', 0.98);
 }
 check(errors.length === 0, `no console error (${JSON.stringify(errors.slice(0, 3))})`);
+browser.closing = true;
 await browser.close();
 
 // Without WebGPU: no adapter (no flag), then no navigator.gpu at all.
@@ -849,6 +905,7 @@ if (mode === 'www') {
     const { browser, text, errors } = await open(args, init);
     check(await until(async () => want.test(await text('message'))), `${what}: the app says so ("${await text('message')}")`);
     check((await text('passes')) === '0' && errors.length === 0, `${what}: no pass, no console error (${JSON.stringify(errors.slice(0, 3))})`);
+    browser.closing = true;
     await browser.close();
   }
 }
