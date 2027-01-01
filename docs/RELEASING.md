@@ -123,15 +123,22 @@ The macOS platform has no header file: a macOS app takes its URLs from `manifest
 
 ## rocconstein and roc-boink
 
-The bundle `rocco` (`packages/rocco`, `roc-boink/rocco` in a Talon registry) names the packages of [rocconstein](https://github.com/Karakatiza666/rocconstein) by the URLs of one rocconstein release. rocconstein names no bundle of roc-boink. So the releases go in this order:
+The bundle `rocco` (`packages/rocco`, `roc-boink/rocco` in a Talon registry) names the packages of [rocconstein](https://github.com/Karakatiza666/rocconstein) by the URLs of one rocconstein release. rocconstein names no bundle of roc-boink. But the CI of each repository gets the other one from GitHub, at the commit in its pin file. So first one commit of each is public with no tag, and then the releases go out in this order:
 
-1. Push `master` of roc-boink, with no tag. Its `packages/rocco` fits the new packages of rocconstein.
-2. rocconstein moves its `.roc-boink-version` to that public commit. Its CI must be green there, and so must the job `games` of `macos.yml` and of `ios.yml` here, with that commit of rocconstein.
-3. The release of rocconstein: `scripts/release.sh VERSION` in its checkout, then its tag and upload ([its RELEASING.md](https://github.com/Karakatiza666/rocconstein/blob/main/docs/RELEASING.md)).
-4. The release of roc-boink, with the bundle `rocco`. Give `ROCCONSTEIN_URLS` the `urls.txt` of step 3 (section 2). Set `.rocconstein-version` to the commit of that tag, so that the `ci.sh` step `rocco` checks what the bundle names.
-5. rocconstein moves its `.roc-boink-version` to the commit of the roc-boink tag. It makes no new release.
+| Step | Repository | What | Then green |
+|---|---|---|---|
+| 1 | rocconstein | Push `main` with the new packages, no tag. This commit is E1. Its CI can fail, because its pin names an older roc-boink | - |
+| 2 | roc-boink | `.rocconstein-version` names E1. Push `master`, no tag. This commit is B1. Push it also to a branch `macos-ci-NAME` and a branch `ios-ci-NAME`, because `macos.yml` and `ios.yml` do not run on `master` | `ci.sh`, with the step `rocco`, and the jobs `games` of the two workflows |
+| 3 | rocconstein | `.roc-boink-version` names B1, and the CHANGELOG has its date. Push `main`. This commit is E2 | all of its CI |
+| 4 | rocconstein | `scripts/release.sh VERSION` on E2, then the tag on E2 and the upload ([its RELEASING.md](https://github.com/Karakatiza666/rocconstein/blob/main/docs/RELEASING.md)) | - |
+| 5 | roc-boink | `.rocconstein-version` names E2, the commit of the tag. Make the release with the `urls.txt` of step 4 in `ROCCONSTEIN_URLS` (section 2), then tag it | the step `rocco` and the release checks |
+| 6 | rocconstein | `.roc-boink-version` names the commit of the roc-boink tag. This is no new release | its CI |
 
-When the packages of rocconstein did not change since its last release, only step 4 is needed, with that release.
+- In step 5 the pin must be E2 and not E1, also when the packages are equal: `scripts/release-plugin.sh` stops when `.tmp/rocconstein` is not at the commit in the `manifest.json` of the release.
+- A repair in rocconstein after step 1 goes into E2. When `packages/rocco` needs it too, do step 2 again. A repair in roc-boink gives a new B1, and step 3 names that one.
+- After the tag of step 4 a repair of a package needs a new version of rocconstein. So do the dry run of section 2 with both repositories before step 4.
+
+When the packages of rocconstein did not change since its last release, only step 5 is needed, with that release.
 
 The plugin `plugins/rocco` is a stub with no `main.roc`: no release script reads it, and there is no bundle `plugin-rocco` yet.
 
