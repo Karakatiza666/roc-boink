@@ -125,9 +125,13 @@ The macOS platform has no header file: a macOS app takes its URLs from `manifest
 
 The bundle `rocco` (`packages/rocco`, `roc-boink/rocco` in a Talon registry) names the packages of [rocconstein](https://github.com/Karakatiza666/rocconstein) by the URLs of one rocconstein release. rocconstein names no bundle of roc-boink. So the releases go in this order:
 
-1. rocconstein 0.1.0, from a checkout of rocconstein: `scripts/release.sh 0.1.0`, then its upload and tag.
-2. roc-boink 0.0.9, with the bundle `rocco`. Give `ROCCONSTEIN_URLS` the `urls.txt` of step 1 (section 2). Set `.rocconstein-version` to the commit of the rocconstein tag 0.1.0, so that the `ci.sh` step `rocco` checks what the bundle names.
-3. rocconstein moves its `.roc-boink-version` to the commit of the roc-boink tag 0.0.9. It makes no new release.
+1. Push `master` of roc-boink, with no tag. Its `packages/rocco` fits the new packages of rocconstein.
+2. rocconstein moves its `.roc-boink-version` to that public commit. Its CI must be green there, and so must the job `games` of `macos.yml` and of `ios.yml` here, with that commit of rocconstein.
+3. The release of rocconstein: `scripts/release.sh VERSION` in its checkout, then its tag and upload ([its RELEASING.md](https://github.com/Karakatiza666/rocconstein/blob/main/docs/RELEASING.md)).
+4. The release of roc-boink, with the bundle `rocco`. Give `ROCCONSTEIN_URLS` the `urls.txt` of step 3 (section 2). Set `.rocconstein-version` to the commit of that tag, so that the `ci.sh` step `rocco` checks what the bundle names.
+5. rocconstein moves its `.roc-boink-version` to the commit of the roc-boink tag. It makes no new release.
+
+When the packages of rocconstein did not change since its last release, only step 4 is needed, with that release.
 
 The plugin `plugins/rocco` is a stub with no `main.roc`: no release script reads it, and there is no bundle `plugin-rocco` yet.
 
@@ -171,14 +175,14 @@ Build the hosts and `boink`, then make the release:
 
 ```
 mkdir -p .tmp/rocconstein-release
-for f in urls.txt manifest.json; do curl -sSfL -o .tmp/rocconstein-release/$f https://github.com/Karakatiza666/rocconstein/releases/download/0.1.0/$f; done
+for f in urls.txt manifest.json; do curl -sSfL -o .tmp/rocconstein-release/$f https://github.com/Karakatiza666/rocconstein/releases/download/ENGINE_VERSION/$f; done
 export ROCCONSTEIN_URLS=.tmp/rocconstein-release/urls.txt
 tools/zig/zig build release -Dversion=VERSION
 ```
 
-`ROCCONSTEIN_URLS` is required: the `urls.txt` of the rocconstein release that the bundle `rocco` names (a path from the root of the repository, or an absolute path). The script replaces the `core` path of `packages/rocco` by the core URL of this release, and each path into `.tmp/rocconstein` by the URL of that package. It stops when the variable is not set, or when the file has no row for a package that `rocco` names. When the bundle files lie beside `urls.txt`, the checks take them from there; else Roc downloads them. `scripts/release-platforms.sh VERSION` reads the variable too, for `plugin-assets`, `plugin-lint` and the headers of a game. It takes the two plugins from the checkout `.tmp/rocconstein`, and stops when that is not at the commit in `manifest.json`.
+ENGINE_VERSION is the version of that release of rocconstein. `ROCCONSTEIN_URLS` is required: the `urls.txt` of the rocconstein release that the bundle `rocco` names (a path from the root of the repository, or an absolute path). The script replaces the `core` path of `packages/rocco` by the core URL of this release, and each path into `.tmp/rocconstein` by the URL of that package. It stops when the variable is not set, or when the file has no row for a package that `rocco` names. When the bundle files lie beside `urls.txt`, the checks take them from there; else Roc downloads them. `scripts/release-platforms.sh VERSION` reads the variable too, for `plugin-assets`, `plugin-lint` and the headers of a game. It takes the two plugins from the checkout `.tmp/rocconstein`, and stops when that is not at the commit in `manifest.json`.
 
-For a dry run before rocconstein has a release, make the rocconstein release folder first, in a checkout of rocconstein: `scripts/release.sh 0.1.0 '' DIR`, then give `ROCCONSTEIN_URLS=DIR/urls.txt` here. `BOINK_DIR=dist/VERSION scripts/release-check.sh DIR` in that checkout then checks its examples on the two releases. The later steps of this page that fill a Roc cache from `dist/VERSION` download the rocconstein bundles, so they need the published rocconstein release.
+For a dry run before rocconstein has a release, make the rocconstein release folder first, in a checkout of rocconstein: `scripts/release.sh ENGINE_VERSION '' DIR`, then give `ROCCONSTEIN_URLS=DIR/urls.txt` here. `BOINK_DIR=dist/VERSION scripts/release-check.sh DIR` in that checkout then runs `boink check` on its examples with the two releases. `dist/VERSION` then has the games part (`scripts/release-platforms.sh games dist/VERSION`), because the check takes `boink` and the plugins from it. The later steps of this page that fill a Roc cache from `dist/VERSION` download the rocconstein bundles, so they need the published rocconstein release.
 
 `ROCCONSTEIN_URLS=none` makes a release without `rocco`. It is for CI and local builds only (`ci.sh` sets it when the caller does not): never publish such a release.
 
