@@ -39,6 +39,7 @@
 //!   zig build spec-blitz-1 to -3    spec-blitz's specs in three parts, one CI step each
 //!   zig build spec-blitz-mutants-1, -2    the Blitz spec driver's mutants, in two parts
 //!   zig build spec-dvui-1 to -3, spec-dvui-mutants    spec-dvui in four parts, one CI step each
+//!   zig build spec-dvui-walk-1 to -3, spec-dvui-walk-mutants -Ddvui    the next one in four parts, one CI step each
 //!   zig build spec-dvui-walk -Ddvui  the specs on the DVUI walk (the spec driver on DVUI's testing backend)
 //!   zig build keep-test the web platform's `keep` (dev mode level 3, tests/keep/); part of test
 //!   zig build blocks-test the 64-bit block handles of the web host (tests/web/blocks/, H5 and H6); part of test
@@ -4286,12 +4287,23 @@ fn addSpecDvuiWalk(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.
     host_lib.link_function_sections = true;
     host_lib.link_data_sections = true;
     addTls(b, host_lib.root_module);
-    const run = b.addSystemCommand(&.{ "scripts/spec-driver.sh", "dvui-walk", roc, b.graph.zig_exe });
-    run.addFileArg(host_lib.getEmittedBin());
-    run.setEnvironmentVariable("DVUI_ROC_TARGET", dvuiRocTarget(target));
-    run.has_side_effects = true;
-    useBoink(run);
-    step.dependOn(&run.step);
+    // All in one job, and in parts, one CI step each, as spec-dvui: one job took 501 s with no cap.
+    for ([_][]const u8{ "", "1", "2", "3", "mutants" }) |part| {
+        const run = b.addSystemCommand(&.{ "scripts/spec-driver.sh", "dvui-walk", roc, b.graph.zig_exe });
+        run.addFileArg(host_lib.getEmittedBin());
+        run.setEnvironmentVariable("DVUI_ROC_TARGET", dvuiRocTarget(target));
+        run.has_side_effects = true;
+        useBoink(run);
+        if (part.len == 0) {
+            step.dependOn(&run.step);
+        } else if (part.len == 1) {
+            run.addArgs(&.{ "--no-mutant", b.fmt("{s}/3", .{part}) });
+            b.step(b.fmt("spec-dvui-walk-{s}", .{part}), b.fmt("Run part {s} of the specs on the DVUI walk (scripts/spec-driver.sh dvui-walk --no-mutant {s}/3; needs -Ddvui)", .{ part, part })).dependOn(&run.step);
+        } else {
+            run.addArg("--mutants");
+            b.step("spec-dvui-walk-mutants", "Run the mutants of the specs on the DVUI walk (scripts/spec-driver.sh dvui-walk --mutants; needs -Ddvui): each must fail its spec").dependOn(&run.step);
+        }
+    }
 }
 
 /// The boink of this build for a spec driver run: it builds the specs' template apps.

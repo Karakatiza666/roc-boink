@@ -55,6 +55,7 @@ check "the group blitz-cross passes" 0 "blitz-cross-windows" --only blitz-cross 
 check "the group boink-lsp passes" 0 "boink-lsp-1" --only boink-lsp --skip boink-lsp --list
 check "a part of boink-lsp passes" 0 "boink-lsp-3" --only boink-lsp-3 --list
 check "the group spec-dvui passes" 0 "spec-dvui-mutants" --only spec-dvui --skip spec-dvui --list
+check "the group spec-dvui-walk passes" 0 "spec-dvui-walk-mutants" --only spec-dvui-walk --skip spec-dvui-walk --list
 check "the group apps passes" 0 "apps-1" --only apps --skip apps --list
 check "a part of apps passes" 0 "apps-2" --only apps-2 --list
 check "a part of spec-dvui passes" 0 "spec-dvui-2" --only spec-dvui-2 --list

@@ -454,14 +454,18 @@ if [ "$host" != dvui-walk ] && [ "$(uname -s)" = Linux ] && { [ $only_mutants = 
 fi
 # An app without the field `editor` in `main` has none of the code of editor.zig, when the link
 # drops what the app does not reach, as roc's link of a released app does. A build with --opt=dev
-# keeps the call, so it has the code. The app of the editor specs is the control.
-if [ "$host" = dvui-walk ] && [[ " ${specs[*]} " == *" tests/spec/specs/editor.scm "* && " ${specs[*]} " == *" tests/dvui/scripts/editor_unlinked.scm "* ]]; then
-	has_editor() {
-		"$zig" cc -Wl,--gc-sections -o "$work/gc" "$host_obj" "$work/bin/$1.speed.a" -lm || return 2
+# keeps the call, so it has the code. The app of the editor specs is the control. In parts, the first part of the mutants
+# has this check, as above.
+if [ "$host" = dvui-walk ] && { [ $only_mutants = 0 ] || in_part 1; } && [[ " ${specs[*]} " == *" tests/spec/specs/editor.scm "* && " ${specs[*]} " == *" tests/dvui/scripts/editor_unlinked.scm "* ]]; then
+	has_editor() { # APP
+		local exe
+		exe=$work/bin/$(tr / _ <<<"${1%.roc}").speed
+		[ -f "$exe.a" ] || build_app "$root" "$1" "$exe" speed || return 2
+		"$zig" cc -Wl,--gc-sections -o "$work/gc" "$host_obj" "$exe.a" -lm || return 2
 		nm "$work/gc" | grep ' editor\.' >/dev/null
 	}
-	has_editor tests_spec_editor_dvui_app; with_field=$?
-	has_editor tests_dvui_apps_editor_unlinked; without_field=$?
+	has_editor tests/spec/editor/dvui/app.roc; with_field=$?
+	has_editor tests/dvui/apps/editor_unlinked.roc; without_field=$?
 	if [ $with_field != 0 ]; then echo "spec-$host: the editor app has no symbol of editor.zig: the check is broken" >&2; bad=1
 	elif [ $without_field != 1 ]; then echo "spec-$host: an app without \`editor: {}\` has code of editor.zig" >&2; bad=1
 	else echo "spec-$host: an app without \`editor: {}\` has no code of editor.zig"; fi

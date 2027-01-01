@@ -36,7 +36,7 @@ LOCAL = {
     "release-tools": LONG,
     "rocco": LONG,
     "spec-dvui-1": LONG,
-    "spec-dvui-walk": LONG,
+    **{f"spec-dvui-walk-{p}": LONG for p in ("1", "2", "3", "mutants")},
     **{f"spec-web-mutants-{i}": MUTANTS for i in range(1, 8)},
 }
 PART = "a part of "
@@ -73,6 +73,7 @@ BUILD = {
     "e2e-templates": "all of e2e-templates-1 to -4",
     "spec-web-mutants": "all of spec-web-mutants-1 to -7",
     "spec-blitz": "all of spec-blitz-1 to -3",
+    "spec-dvui-walk": "all of spec-dvui-walk-1 to -3 and -mutants",
     "spec-blitz-mutants": "all of spec-blitz-mutants-1 and -2",
     "bench": "no test: measures, on a quiet machine",
     "dvui-test-game": PART + "dvui-test-engine",

@@ -335,7 +335,8 @@
 #   dvui-test-walk     zig build dvui-test-walk -Ddvui (the examples/dvui lazy and fade
 #                      templates, with their `dvui` lines; on Linux also one window run with no
 #                      display: `--input` steps settle while a Forever time line ticks)
-#   spec-dvui-walk     zig build spec-dvui-walk -Ddvui: the .scm specs on the DVUI walk (the spec
+#   spec-dvui-walk-1, -2, -3, spec-dvui-walk-mutants  (a group: spec-dvui-walk; one job took 501 s with no cap)
+#                      zig build spec-dvui-walk -Ddvui: the .scm specs on the DVUI walk (the spec
 #                      driver on DVUI's testing backend, runner dvui-walk; docs/BOINK_SPECS.md
 #                      6.4), the tests/dvui/scripts app specs among them, at --opt speed and dev
 #                      and the old walk's variants (6.8): verdict lines equal the goldens; three
@@ -530,17 +531,18 @@ SKIP=""
 OUT=$ROOT/.tmp/ci
 RESULTS=""
 LIST=0
-STEPS="pins fmt boink-build package-toml tutorial tutorial-desktop tutorial-dvui tutorial-macos tutorial-phone glue roc-repros plugin-e2e plugin-cross apps-1 apps-2 apps-3 test-roc test-roc-host test-native test-node core-marks sound-pins-check tailwind-check e2e-native boink-lsp-1 boink-lsp-2 boink-lsp-3 boink-test-1 boink-test-2 boink-test-3 boink-test-4 boink-test-5 boink-test-6 boink-test-7 boink-test-8 boink-test-9 macos-upstream macos-artifacts macos-engine macos-linux macos-linux-spec macos-gpu-test grammar vscode e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web-build spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 e2e-templates-3 e2e-templates-4 l3-sets browser-env wgsl-gpu-test dev-web web-apis js-specs js-component js-bundle npm-files npm-field gpu-web spec-web-gpu-1 spec-web-gpu-2 spec-web-gpu-3 spec-web-gpu-4 spec-web-gpu-5 spec-web-gpu-6 spec-web-gpu-7 spec-web-gpu-8 spec-web-gpu-9 spec-web-gpu-10 spec-web-gpu-11 spec-web-gpu-12 spec-web-gpu-13 spec-web-gpu-14 spec-web-gpu-15 worker-web web-addons-device web-addons-asset web-addons-audio web-addons-text web-addons-saves tape release release-tools release-boink-tool release-dvui release-apps sizes jfb mobile-check anim-test hostlib-sqlite-test gpu-zig-test gpu-present-x11 gpu-packages-test rocco mandelbrot-kernels ios-core-test ios-engine ios-archive ios-release-test mobile-mutants android-archive android-engine-test android-linux-test android-gpu-test dev-android dev-ios dev-android-assets dev-ios-assets android-runtime-test mobile-parity android-batch-replay android-apk dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui-1 spec-dvui-2 spec-dvui-3 spec-dvui-mutants spec-dvui-gpu dvui-gpu-window dvui-gpu-window-mutants dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-window-wayland blitz-windows-wayland blitz-dev-window-wayland blitz-gpu-surface blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke game-tapes games-release"
+STEPS="pins fmt boink-build package-toml tutorial tutorial-desktop tutorial-dvui tutorial-macos tutorial-phone glue roc-repros plugin-e2e plugin-cross apps-1 apps-2 apps-3 test-roc test-roc-host test-native test-node core-marks sound-pins-check tailwind-check e2e-native boink-lsp-1 boink-lsp-2 boink-lsp-3 boink-test-1 boink-test-2 boink-test-3 boink-test-4 boink-test-5 boink-test-6 boink-test-7 boink-test-8 boink-test-9 macos-upstream macos-artifacts macos-engine macos-linux macos-linux-spec macos-gpu-test grammar vscode e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web-build spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 e2e-templates-3 e2e-templates-4 l3-sets browser-env wgsl-gpu-test dev-web web-apis js-specs js-component js-bundle npm-files npm-field gpu-web spec-web-gpu-1 spec-web-gpu-2 spec-web-gpu-3 spec-web-gpu-4 spec-web-gpu-5 spec-web-gpu-6 spec-web-gpu-7 spec-web-gpu-8 spec-web-gpu-9 spec-web-gpu-10 spec-web-gpu-11 spec-web-gpu-12 spec-web-gpu-13 spec-web-gpu-14 spec-web-gpu-15 worker-web web-addons-device web-addons-asset web-addons-audio web-addons-text web-addons-saves tape release release-tools release-boink-tool release-dvui release-apps sizes jfb mobile-check anim-test hostlib-sqlite-test gpu-zig-test gpu-present-x11 gpu-packages-test rocco mandelbrot-kernels ios-core-test ios-engine ios-archive ios-release-test mobile-mutants android-archive android-engine-test android-linux-test android-gpu-test dev-android dev-ios dev-android-assets dev-ios-assets android-runtime-test mobile-parity android-batch-replay android-apk dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui-1 spec-dvui-2 spec-dvui-3 spec-dvui-mutants spec-dvui-gpu dvui-gpu-window dvui-gpu-window-mutants dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk-1 spec-dvui-walk-2 spec-dvui-walk-3 spec-dvui-walk-mutants dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-window-wayland blitz-windows-wayland blitz-dev-window-wayland blitz-gpu-surface blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke game-tapes games-release"
 # The web steps that open a port of their own and that only this list names.
 WEB_PORT_STEPS="spec-web-gpu-1 spec-web-gpu-2 spec-web-gpu-3 spec-web-gpu-4 spec-web-gpu-5 spec-web-gpu-6 spec-web-gpu-7 spec-web-gpu-8 spec-web-gpu-9 spec-web-gpu-10 spec-web-gpu-11 spec-web-gpu-12 spec-web-gpu-13 spec-web-gpu-14 spec-web-gpu-15 web-addons-device web-addons-asset web-addons-audio web-addons-text web-addons-saves tape"
 # blitz-cross in --only or --skip: the group of the four cross steps; boink-lsp the group of
-# its three parts; spec-dvui the group of its four parts; apps the group of its three parts.
+# its three parts; spec-dvui and spec-dvui-walk the groups of their four parts; apps the group of its three parts.
 APPS_STEPS=apps-1,apps-2,apps-3
 CROSS_STEPS=blitz-cross-windows,blitz-cross-macos-arm64,blitz-cross-macos-x64,blitz-cross-linux-arm64
 LSP_STEPS=boink-lsp-1,boink-lsp-2,boink-lsp-3
 DVUI_SPEC_STEPS=spec-dvui-1,spec-dvui-2,spec-dvui-3,spec-dvui-mutants
+DVUI_WALK_STEPS=spec-dvui-walk-1,spec-dvui-walk-2,spec-dvui-walk-3,spec-dvui-walk-mutants
 # step_names FLAG LIST: exit 2 unless every name of the comma-separated LIST is a step of STEPS
-# or a group (blitz-cross, boink-lsp, spec-dvui, apps), before any step runs (CI1b: `--only boink-test`, not a step, ran
+# or a group (blitz-cross, boink-lsp, spec-dvui, spec-dvui-walk, apps), before any step runs (CI1b: `--only boink-test`, not a step, ran
 # nothing and passed). Empty names between commas are ignored; a LIST with no name fails.
 step_names() {
 	local rest=$2, n bad="" any=0
@@ -551,7 +553,7 @@ step_names() {
 		any=1
 		case $n in
 		*[!a-z0-9-]*) bad="$bad $n" ;;
-		*) case " $STEPS blitz-cross boink-lsp spec-dvui apps " in *" $n "*) ;; *) bad="$bad $n" ;; esac ;;
+		*) case " $STEPS blitz-cross boink-lsp spec-dvui spec-dvui-walk apps " in *" $n "*) ;; *) bad="$bad $n" ;; esac ;;
 		esac
 	done
 	if [ $any -eq 0 ]; then
@@ -559,7 +561,7 @@ step_names() {
 		exit 2
 	fi
 	if [ -n "$bad" ]; then
-		echo "ci.sh: $1: not a step:$bad (scripts/ci.sh --list names the steps; blitz-cross names the four cross steps, boink-lsp the three parts of boink-lsp, spec-dvui the four parts of spec-dvui, apps the three parts of apps)" >&2
+		echo "ci.sh: $1: not a step:$bad (scripts/ci.sh --list names the steps; blitz-cross names the four cross steps, boink-lsp the three parts of boink-lsp, spec-dvui the four parts of spec-dvui, spec-dvui-walk those of spec-dvui-walk, apps the three parts of apps)" >&2
 		exit 2
 	fi
 }
@@ -608,6 +610,8 @@ ONLY=${ONLY/,boink-lsp,/,$LSP_STEPS,}
 SKIP=${SKIP/,boink-lsp,/,$LSP_STEPS,}
 ONLY=${ONLY/,spec-dvui,/,$DVUI_SPEC_STEPS,}
 SKIP=${SKIP/,spec-dvui,/,$DVUI_SPEC_STEPS,}
+ONLY=${ONLY/,spec-dvui-walk,/,$DVUI_WALK_STEPS,}
+SKIP=${SKIP/,spec-dvui-walk,/,$DVUI_WALK_STEPS,}
 ONLY=${ONLY/,apps,/,$APPS_STEPS,}
 SKIP=${SKIP/,apps,/,$APPS_STEPS,}
 if [ $LIST -eq 1 ]; then
@@ -1330,7 +1334,7 @@ capped dvui-test-sched "${Z[@]}" dvui-test-sched
 capped dvui-test-real "${Z[@]}" dvui-test-real
 capped dvui-hello "${Z[@]}" dvui-hello -Ddvui
 capped dvui-test-walk "${Z[@]}" dvui-test-walk -Ddvui
-capped spec-dvui-walk "${Z[@]}" spec-dvui-walk -Ddvui
+for s in 1 2 3 mutants; do capped "spec-dvui-walk-$s" "${Z[@]}" "spec-dvui-walk-$s" -Ddvui; done
 capped dvui-test "${Z[@]}" dvui-test -Ddvui -Dapp=examples/dvui/search_l3/search.roc -Dscript=examples/dvui/search_l3/search.test.txt -- --boink-seeds 0..20
 capped_jobs dvui-tpl "${Z[*]} dvui-tpl" "${Z[*]} boink dvui-dev-host plugin-host media-libs" "scripts/dev-dvui.sh $ROC" "scripts/dev-dvui-assets.sh $ROC"
 if [ -n "${DISPLAY:-}" ]; then
