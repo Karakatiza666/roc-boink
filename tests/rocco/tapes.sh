@@ -94,11 +94,12 @@ look() {
 }
 
 # look_with_no_tape PROGRAM ASSETS FIRST-STEP WAIT PICTURE: the load of this host, a click that starts the
-# game, and a picture. A tape has the answers of the load, so it does not show a load that fails.
+# game, and a picture. A tape has the answers of the load, so it does not show a load that fails. FILE in
+# WAIT is a picture that nobody looks at.
 look_with_no_tape() {
-	local begin='#begin' picture=$work/$game-$part.pictures/start
+	local begin='#begin' picture=$work/$game-$part.pictures/start wait=${4//FILE/$work/$game-$part.pictures/wait}
 	[ "$game" = banners ] || begin='#alone'
-	printf 'test "start of %s"\n%s\n%s\nclick css "%s"\n%s\n%s\n' "$game" "$3" "$4" "$begin" "$4" "${5//FILE/$picture}" > "$work/$game-$part.lines"
+	printf 'test "start of %s"\n%s\n%s\nclick css "%s"\n%s\n%s\n' "$game" "$3" "$wait" "$begin" "$wait" "${5//FILE/$picture}" > "$work/$game-$part.lines"
 	run_spec "$1" "$2" && grep -q '^ok' "$work/$game-$part.log" && "$node" "$tree/tests/save/seen.mjs" one "$(ls "$picture".*)" ||
 		{ tail -n 20 "$work/$game-$part.log" | cut -c1-600 >&2; echo "tapes: FAIL: the start of $game on $part" >&2; exit 1; }
 }
@@ -159,7 +160,9 @@ dvui)
 	must_replay "$work/$game-dvui" "$tape" "$app/.boink/dvui/assets" "$steps" "$save"
 	if looks; then
 		look "$work/$game-dvui.pictures"
-		look_with_no_tape "$work/$game-dvui" "$app/.boink/dvui/assets" "$steps" "$(yes $'host advance 32\nhost await-work' | head -n 120)" "$save"
+		# `await-work` does not wait until a frame is drawn, and a picture does: 60 frames in parts of 20, or
+		# the last picture waits for all of them.
+		look_with_no_tape "$work/$game-dvui" "$app/.boink/dvui/assets" "$steps" "$(for k in 1 2 3; do yes $'host advance 32\nhost await-work' | head -n 40; echo "$save"; done)" "$save"
 	fi
 	;;
 blitz)
