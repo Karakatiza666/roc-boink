@@ -5582,7 +5582,7 @@ fn moduleAlias(a: std.mem.Allocator, block: []const u8) !bool {
     if (std.mem.indexOf(u8, block, from)) |o| {
         const outer = std.mem.trimStart(u8, block[o + from.len ..], " \n");
         const joined = try unbroken(a, outer);
-        const stem = std.fs.path.basenamePosix(joined[0 .. std.mem.indexOf(u8, joined, ".roc:") orelse 0]);
+        const stem = std.fs.path.basenameWindows(joined[0 .. std.mem.indexOf(u8, joined, ".roc:") orelse 0]);
         var it = std.mem.splitScalar(u8, outer, '\n');
         if (stem.len > 0) while (it.next()) |l| {
             // `<name> : <stem>.<name>`
@@ -5591,7 +5591,8 @@ fn moduleAlias(a: std.mem.Allocator, block: []const u8) !bool {
         };
     }
     const path = first[(std.mem.lastIndexOfScalar(u8, first, ' ') orelse return false) + 1 ..];
-    const file = std.fs.path.basenamePosix(path);
+    // `basenameWindows` ends a directory at `/` and at `\`, roc's on Windows.
+    const file = std.fs.path.basenameWindows(path);
     const dot = std.mem.indexOf(u8, file, ".roc:") orelse return false;
     // The report names the file a second time for the outer type: it is the one of the module.
     const same = path[0 .. path.len - (file.len - dot - ".roc:".len)];
@@ -6511,6 +6512,11 @@ test "dedupe: the alias of boink, follow-up errors and the first line of a gener
     const a = arena.allocator();
     const alias = "── ● type shadowed ──── app/Rows.boink:4:1\n\nThe type Row shadows a type from an outer scope.\n\nRow : { id : Str }\n^^^^\n\nThe outer type was declared in\napp/Rows.roc:9:1.\n\nRow : Rows.Row\n^^^^\n\n";
     try std.testing.expectEqualStrings("", try dedupe(a, alias));
+    // The paths of roc on Windows.
+    const win = try std.mem.replaceOwned(u8, a, alias, "app/", "build\\x\\.boink\\app-export\\");
+    try std.testing.expectEqualStrings("", try dedupe(a, win));
+    const module = "── ● type shadowed ──── m\\Vec3.roc:11:2\n\nThe type Vec3 shadows a type from an outer scope.\n\nThe outer type was declared in m\\Vec3.roc:1:1.\n\n";
+    try std.testing.expectEqualStrings("", try dedupe(a, module));
     // An alias to a type of another module, or with another name, stays.
     for ([_][]const u8{ "Row : Cell.Row", "Row : Rows.Raw", "Row : Rows.Rows" }) |line| {
         const kept = try std.mem.replaceOwned(u8, a, alias, "Row : Rows.Row", line);
