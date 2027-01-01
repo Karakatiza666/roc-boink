@@ -66,7 +66,7 @@ def main():
         fx_dir = h.read().split("pub fn fxDir", 1)[1].split("\n}\n", 1)[0]
     with open(os.path.join(d, "jsfile.zig"), "w", encoding="utf-8") as h:
         h.write("pub fn fxDir" + fx_dir + "\n}\n")
-    for name in ("live.zig", "text.zig"):
+    for name in ("live.zig", "srcmap.zig", "text.zig"):
         shutil.copy(os.path.join("zig/boink/src", name), d)
 
     def test(m, _):
