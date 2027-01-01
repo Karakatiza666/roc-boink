@@ -516,7 +516,8 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
   // transfers (F10: 105 to 109), gpu.js core GpuDevice and Gpu, jobs.js core Worker, assets.js core
   // Asset, text.js core TextRaster, audio.js core Audio, devices.js core Facts and
   // `Controls.labels!`, saves.js core Saves, media.js core Media (and the calls 'set' and 'src' of the media holes and `src`),
-  // region.js core Region, effects.js core Js (with the mount option `fx`).
+  // region.js core Region, effects.js core Js (with the mount option `fx`). The kinds 180 to 199 and
+  // 201 to 229 never come here: `ioWait` answers 3.
   const addonOf = (k) => 'locks stream gpu jobs assets text jobs audio devices saves media region effects'.split(' ')[[105, 120, 140, 143, 149, 150, 153, 157, 159, 160, 200, 230].filter((n) => k >= n).length];
   // `m[name](files, storagePrefix, root, module, signal, addon, streams, fx, warn, handle)` gives the handler of an
   // add-on, `(k, num, text, body, task, ac)` to [status, text, body, num] or a promise of it. A

@@ -1,7 +1,7 @@
 // media.js: the web host of core `Media` (web-apis 3.3, 3.4): the microphone and the camera, kinds
 // 160 to 179 of docs/gpu/DESIGN.md 5.3, and the playback binds of `<audio>` and `<video>`. An add-on:
 // runtime.js calls the page's importer, `await options.addons.media()`, at the first media kind or
-// media hole, then `media(files, prefix, root, module, signal, addon, fx, warn, handle)`: `files` the
+// media hole, then `media(files, prefix, root, module, signal, addon, streams, fx, warn, handle)`: `files` the
 // picked files by id (`files.next` the next id), `signal` the end of the app instance, `handle` the
 // runtime's event dispatch. It returns the handler: `(k, num, text, body, task, ac)` gives [status,
 // text, body, num] or a promise of it, never a rejection; `ac` is the AbortController of the task's

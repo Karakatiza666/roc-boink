@@ -1,6 +1,6 @@
 // effects.js: the web host of core `Js` (JS effects; kinds 230 to 239 of docs/gpu/DESIGN.md 5.3).
 // An add-on: runtime.js calls the page's importer, `await options.addons.effects()`, the first time
-// a task asks a JS effect, then `effects(files, prefix, root, module, signal, addon, fx, warn)`:
+// a task asks a JS effect, then `effects(files, prefix, root, module, signal, addon, streams, fx, warn)`:
 // `files` the picked files by id (`files.next` the next id), `signal` the end of the app instance,
 // `fx` the mount option of that name (the URL of each effect module: `{ Pdf: '/_boink/fx/Pdf.3f2a.js' }`),
 // `warn` true in dev and check builds. It returns the handler of the kinds: `(k, num, text, body,
