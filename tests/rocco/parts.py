@@ -64,7 +64,7 @@ def objects(files):
     kit = swap(kit, "with_objects(spec, k.game.user, w1)", "w1")
     kit = swap(kit, "with_objects(spec, k.game.user, user)", "user")
     start = kit.index("	## The GPU objects of the game itself. Make")
-    kit = kit[:start] + kit[kit.index("	## A frame that is about to be drawn", start):]
+    kit = kit[:start] + kit[kit.index("	## The heights of a whole land in the world. Make", start):]
     kit = swap(kit, "match spec.?objects {\n\t\tOk(part) => (part.keep)(old, new)\n\t\tErr(MissingField) => new\n\t}", "new")
     files["Kit.roc"] = kit.replace("import RoccoObjects\n", "")
 
@@ -94,6 +94,7 @@ def troops(files):
     kit = swap(unfield(files["Kit.roc"], "troops"), "extra: timed(spec, extra, game, alpha, Box.unbox(rules).step_ns)", "extra")
     kit = swap(kit, "trooped(spec, seen.extra, seen.stage, seen.library, art)", "(seen.extra, seen.stage)")
     kit = unasked(swap(kit, "\tmade_troops!(screen, config, spec)?\n", ""), "troops")
+    kit = swap(kit, ".concat(crowds.map(|t| t.casters(library)))", "")
     kit = swap(kit, "figure = k.extra.get().crowds.map(|c| c.absent()).find_first(|id| id != 0) ?? 0", "figure = 0.U32")
     for name in ("timed", "trooped", "made_troops!", "begin_troops", "draw_troops", "make_troops!"):
         kit = drop(kit, name)

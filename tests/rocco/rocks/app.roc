@@ -26,7 +26,6 @@ import draw.Pen
 import math.Math
 import rocco.Kit
 import rocco.Show
-import stage.Stage
 import text.Book
 
 # A field of 10,000 rocks that drift and spin, and a turret at the center that fires a shot each
@@ -200,7 +199,7 @@ game = {
 }
 
 spec : Kit.Spec(W, Act, Ev, Cue)
-spec = { canvas: "board", picture: { ..Stage.flat, clear: { r: 0.02, g: 0.02, b: 0.08, a: 1 } }, keys, game, start, show }
+spec = { canvas: "board", keys, game, start, show }
 
 start : {} -> W
 start = |_| { rocks: Store.with_capacity(wave_size), shots: Store.with_capacity(2048), wave: 0, turret: 0, broken: False, old: Store.with_capacity(0) }

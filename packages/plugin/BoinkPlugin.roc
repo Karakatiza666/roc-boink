@@ -135,10 +135,13 @@ BoinkPlugin :: [].{
 	## build. `key`: all of the module that the app can see but this value, such as its types and
 	## the names of the pictures. Another `key` needs a build.
 	##
+	## `taken`: a text of the app that says the same as `"Scenery.rows"`, such as `scenery: Scenery.game` for `Kit`, which
+	## takes the file itself.
+	##
 	## `schema`: a hash of the form of `bytes`. The module has the same number, so an app with another
 	## form does not read the file. boink writes it before the bytes, in 8 bytes, the lowest first
 	## (`DevMode.watch_value!`, `DevMode.value`).
-	Value : { module : Str, name : Str, file : Str, schema : U64, bytes : List(U8), key : Str }
+	Value : { module : Str, name : Str, file : Str, schema : U64, bytes : List(U8), key : Str, taken ?: Str }
 
 	## The plugin object.
 	##

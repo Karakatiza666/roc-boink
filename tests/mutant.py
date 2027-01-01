@@ -7,7 +7,7 @@ tests/mutant_test.py.
 | SURVIVED | all tests passed |
 | TIMEOUT | the run did not end. It is a kill only with `endless`, when the start is 4 times faster than the limit |
 | NO END (MEMORY) | the run took more than MUTANT_MEMORY_GB (6), as a loop does that appends to a list. It is a kill only with `endless`, when the start took 4 times less |
-| COMPILE ERROR | the mutant has an error of the compiler, also when a test failed too |
+| COMPILE ERROR | the mutant has an error of the compiler, also when a test failed too. A constant that crashes at compile time is none: the code compiles and is wrong |
 | COMPILER CRASH | the compiler crashed two times |
 | NOT APPLIED | the old text is not there exactly once, or the new text is the same |
 | NOT RUN | the tests fail with no mutant, so the mutant would prove nothing |
@@ -28,38 +28,50 @@ sys.argv = [a for a in sys.argv if a != "--start"]
 # Bytes that all processes of one run may have together. The compiler reserves much more address space than it uses, so
 # a limit of the address space would stop good runs.
 MOST_MEMORY = float(os.environ.get("MUTANT_MEMORY_GB", 6)) * 2**30
-RUNNING = set()
 PEAK = threading.local()
 
 
-def session(p):
-    """(pid, bytes in memory) of each process that began with P. `timeout` in a script makes its own group."""
+def processes():
+    """(pid, parent, session, bytes in memory) of each process. Where /proc is missing, the group stands for the session."""
     found = []
     if os.path.isdir("/proc/self"):
         for pid in filter(str.isdigit, os.listdir("/proc")):
             with contextlib.suppress(OSError):
                 with open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace") as f:
                     fields = f.read().rpartition(")")[2].split()
-                if int(fields[3]) == p.pid:
-                    found.append((int(pid), int(fields[21]) * os.sysconf("SC_PAGE_SIZE")))
+                if fields[0] != "Z":
+                    found.append((int(pid), int(fields[1]), int(fields[3]), int(fields[21]) * os.sysconf("SC_PAGE_SIZE")))
     else:
-        for line in subprocess.run(["ps", "-A", "-o", "pid=,pgid=,rss="], capture_output=True, text=True).stdout.splitlines():
-            pid, group, size = map(int, line.split())
-            if group == p.pid:
-                found.append((pid, size * 1024))
+        for line in subprocess.run(["ps", "-A", "-o", "pid=,ppid=,pgid=,rss=,stat="], capture_output=True, text=True).stdout.splitlines():
+            pid, parent, group, size, state = line.split()[:5]
+            if "Z" not in state:
+                found.append((int(pid), int(parent), int(group), int(size) * 1024))
     return found
 
 
-def kill(p):
-    for pid, _ in session(p):
-        with contextlib.suppress(ProcessLookupError):
-            os.kill(pid, signal.SIGKILL)
+def session(number):
+    """(pid, bytes in memory) of each process of a session. `timeout` in a script makes its own group, not a session."""
+    return [(pid, size) for pid, _, its, size in processes() if its == number]
+
+
+def kill(number):
+    # Again until nothing is left, because a shell can start a program after the first look.
+    for _ in range(200):
+        left = session(number)
+        if not left:
+            break
+        for pid, _ in left:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
+        time.sleep(0.01)
 
 
 def ended(number, _):
     """A TERM signal, as from `timeout`, also ends the tests that run now."""
-    for p in list(RUNNING):
-        kill(p)
+    for pid, parent, its, _ in processes():
+        # Each run is the first process of its own session.
+        if parent == os.getpid() and its == pid:
+            kill(pid)
     os._exit(128 + number)
 
 
@@ -93,7 +105,6 @@ def edit_file(path, old, new):
 def run(cmd, limit, **options):
     """(code, output). The code is None when the run did not end: then all its processes are gone too."""
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", start_new_session=True, **options)
-    RUNNING.add(p)
     end = time.monotonic() + limit
     try:
         while True:
@@ -101,19 +112,17 @@ def run(cmd, limit, **options):
                 out = p.communicate(timeout=max(0, min(0.5, end - time.monotonic())))[0]
                 return p.returncode, out
             except subprocess.TimeoutExpired:
-                size = sum(size for _, size in session(p))
+                size = sum(size for _, size in session(p.pid))
                 PEAK.bytes = max(getattr(PEAK, "bytes", 0), size)
                 if size > MOST_MEMORY:
                     raise OutOfMemory(f"{size / 2**30:.1f} GB in memory: {' '.join(map(str, cmd))[:300]}") from None
                 if time.monotonic() >= end:
-                    kill(p)
+                    kill(p.pid)
                     return None, p.communicate()[0]
     except BaseException:
-        kill(p)
+        kill(p.pid)
         p.communicate()
         raise
-    finally:
-        RUNNING.discard(p)
 
 
 def of_roc_test(code, out):
@@ -123,9 +132,11 @@ def of_roc_test(code, out):
     if "in the Roc compiler" in out:
         return CRASH
     counts = re.findall(r"^Ran \d+ tests? in .*:\n +(\d+) passed\n +(\d+) failed\n +(\d+) compiler errors?$", out, re.M)
-    if re.search(r"^Compilation failed with \d+ error", out, re.M) or (counts and counts[-1][2] != "0"):
+    errors = re.search(r"^Compilation failed with (\d+) error", out, re.M)
+    crashes = len(re.findall(r"^── ✗ compile time crash ", out, re.M))
+    if (errors and int(errors[1]) > crashes) or (counts and counts[-1][2] != "0"):
         return COMPILE
-    if counts and counts[-1][1] != "0":
+    if crashes or (counts and counts[-1][1] != "0"):
         return FAILED
     if code in (0, 2) and re.search(r"^All \([1-9]\d*\) tests? passed", out, re.M):
         return PASSED

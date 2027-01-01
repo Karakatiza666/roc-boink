@@ -227,6 +227,8 @@ fn takeHoles(w: *Walker, h: u32, te: *dvui.TextEntryWidget, st: *State) void {
         select(te, sel);
         st.told = sel;
         te.textLayout.scroll_to_cursor = true;
+        // The height of a new text is known only after this frame, and cuts the scroll of this one.
+        te.textLayout.scroll_to_cursor_next_frame = true;
     }
 }
 

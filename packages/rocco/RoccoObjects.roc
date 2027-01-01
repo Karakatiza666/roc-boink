@@ -64,7 +64,7 @@ RoccoObjects(s) :: {
 
 	## A new buffer with these bytes.
 	upload! : RoccoObjects(s), List(GpuDevice.Usage), List(U8) => Try(GpuDevice.Buffer, Str)
-	upload! = |{ screen, config: _, parts: _ }, usage, bytes| named("a buffer", screen.device.upload!({ usage, owner: App }, bytes))
+	upload! = |{ screen, config: _, parts: _ }, usage, bytes| named("a buffer", screen.device.upload!({ usage, owner: Surface(screen.surface) }, bytes))
 
 	## The parts of the picture, for the `handles` function of a package.
 	installed : RoccoObjects(s) -> Stage.Parts

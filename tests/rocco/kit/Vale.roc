@@ -6,7 +6,7 @@ import rocco.Kit
 import rocco.RoccoFrame
 import rocco.RoccoMade
 import rocco.Show
-import stage.Stage
+import samples.Samples
 import stream.Cells
 import stream.Grid
 import stream.Lane
@@ -33,7 +33,7 @@ Vale :: [].{
 	spec : Kit.Spec(Vale.W, Vale.Act, Vale.Ev, Vale.Cue)
 	spec = {
 		canvas: "vale",
-		picture: Stage.solid,
+		scenery: Samples.game([]),
 		keys: Bindings.new([("look", Look)], []),
 		game,
 		start: |_| Vale.start(1000),

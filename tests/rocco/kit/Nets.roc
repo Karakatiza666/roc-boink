@@ -5,7 +5,6 @@ import net.Room
 import rb.Game
 import rocco.Kit
 import rocco.RoccoNet
-import stage.Stage
 import Fake
 
 ## The tests of the field `net` of `Kit` with no host.
@@ -28,7 +27,6 @@ line = { room: |w| w.room, over_room: |w, f| { ..w, room: f(w.room) }, frame: |w
 alone : Kit.Spec(W, Act, {}, {})
 alone = {
 	canvas: "board",
-	picture: Stage.flat,
 	keys: Bindings.new([("move", Move)], []),
 	game: {
 		step_ns: 16666667,

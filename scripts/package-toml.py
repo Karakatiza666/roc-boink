@@ -38,7 +38,7 @@ SOURCES = {
     "boink": "platforms/boink-tool/app",
 }
 # The same for the bundle whose source is in the checkout of rocconstein (scripts/fetch-rocconstein.sh).
-ROCCONSTEIN = {"plugin-assets": ".tmp/rocconstein/plugins/assets", "plugin-lint": ".tmp/rocconstein/plugins/lint"}
+ROCCONSTEIN = {"plugin-assets": ".tmp/rocconstein/plugins/assets", "plugin-lint": ".tmp/rocconstein/plugins/lint", "plugin-scenery": ".tmp/rocconstein/plugins/scenery"}
 
 # `boink`: the oldest boink that compiles the package's templates (PACKAGE BOINK, zig/boink/src/main.zig).
 KEYS = {"description", "tags", "license", "docs", "examples", "boink"}

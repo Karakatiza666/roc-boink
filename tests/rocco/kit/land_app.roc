@@ -6,6 +6,7 @@ app [Model, main] {
 	pf: platform "../../../platforms/web/main.roc",
 	rb: "../../../.tmp/rocconstein/packages/core/main.roc",
 	rocco: "../../../packages/rocco/main.roc",
+	samples: "../../../.tmp/rocconstein/tests/samples/main.roc",
 	stage: "../../../.tmp/rocconstein/packages/stage/main.roc",
 	stream: "../../../.tmp/rocconstein/packages/stream/main.roc",
 	terrain: "../../../.tmp/rocconstein/packages/terrain/main.roc",

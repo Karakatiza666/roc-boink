@@ -26,7 +26,6 @@ import input.Touch
 import rb.Game
 import rocco.Kit
 import rocco.Show
-import stage.Stage
 import text.Book
 
 # The game of game_input_web.mjs: a square on a canvas of 640 by 360 CSS px, moved and counted by
@@ -64,7 +63,6 @@ kit = Lens.new(|m| m.kit, |m, f| { ..m, kit: f(m.kit) })
 spec : Kit.Spec(World, Act, Ev, Cue)
 spec = {
 	canvas: "board",
-	picture: { ..Stage.flat, clear: { r: 0, g: 0, b: 0, a: 1 } },
 	keys,
 	game,
 	start: |_| { x: 320, y: 180, fires: 0, clicks: 0, buttons: 0, steps: 0 },

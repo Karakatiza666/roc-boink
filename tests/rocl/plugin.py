@@ -117,6 +117,7 @@ view = el("p", [], [text("${Yard.built.len().to_str()} things")])
 """)
     with open(os.path.join(HERE, "yard/Build.roc"), encoding="utf-8") as f:
         write("Build.roc", f.read().replace("../../../", "../../"))
+    shutil.copytree(os.path.join(HERE, "yard/scenery"), os.path.join(APP, "scenery"))
     for folder in ("arena", "parts"):
         shutil.copytree(os.path.join(HERE, folder), APP, dirs_exist_ok=True)
         names += [n[:-5] for n in os.listdir(os.path.join(HERE, folder)) if n.endswith(".rocl")]

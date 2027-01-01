@@ -847,7 +847,7 @@ fn giveValue(ctx: *Ctx, dir: []const u8, app: []const u8, m: plugin_emitm.Made, 
     const built = readText(ctx, try textm.print(ctx.a, "{s}/{s}.built", .{ live, m.name })) orelse return livePrint(ctx, "there is no build with the values of the plugins");
     const asset = try std.fs.path.join(ctx.a, &.{ live, sitem.assets_dir, value.file });
     if (std.mem.eql(u8, built, m.text) and isEmpty(ctx, asset)) return 0;
-    var uses: livem.Uses = .{ .module = m.name, .name = value.name, .file = value.file, .others_in_key = true };
+    var uses: livem.Uses = .{ .module = m.name, .name = value.name, .file = value.file, .taken = value.taken, .others_in_key = true };
     const app_name = std.fs.path.stem(app);
     var texts: std.ArrayList(livem.Text) = .empty;
     try texts.append(ctx.a, try liveText(ctx, dir, app_name) orelse return livePrint(ctx, "there is no build of the app"));

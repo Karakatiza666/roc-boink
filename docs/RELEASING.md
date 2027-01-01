@@ -33,6 +33,7 @@ Every file goes into `dist/VERSION/`, and from there to the release page. A rele
 | `plugin-markdown`, `plugin-rocl` | package | `scripts/release-plugin.sh`, called by `scripts/release-platforms.sh VERSION` | yes |
 | `plugin-assets` | package | the same, with `ROCCONSTEIN_URLS` | yes |
 | `plugin-lint` | package | the same, with `ROCCONSTEIN_URLS` | yes |
+| `plugin-scenery` | package | the same, with `ROCCONSTEIN_URLS` | yes |
 | `roc-boink-dvui` | package | `scripts/release-dvui.sh`, called by `scripts/release-platforms.sh VERSION` | yes |
 | `roc-boink-dvui-platform` | platform | `scripts/release-dvui.sh`, called by `scripts/release-platforms.sh VERSION` | yes |
 | `roc-boink-mobile` | package | `scripts/release-android.sh`, called by `scripts/release-platforms.sh VERSION` | yes |
@@ -312,6 +313,7 @@ Each bundle has `package.toml` at its root, next to `main.roc`. The Talon regist
 | `plugin-rocl` | `plugins/rocl/package.toml` |
 | `plugin-assets` | `plugins/assets/package.toml` of rocconstein |
 | `plugin-lint` | `plugins/lint/package.toml` of rocconstein |
+| `plugin-scenery` | `plugins/scenery/package.toml` of rocconstein |
 | `roc-boink-plugin-api` | `packages/plugin/package.toml` |
 | `roc-boink-dvui` | `packages/dvui/package.toml` |
 | `roc-boink-mobile` | `packages/mobile/package.toml` |
