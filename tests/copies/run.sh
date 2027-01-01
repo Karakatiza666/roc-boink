@@ -10,7 +10,8 @@
 #
 # SUITE=handlers calls the handlers that boink generated for
 # tests/spec/lambda_reads_tpl, with 1,000 and 10,000 rows. CASES names the cases to run (default: all of the bounds).
-# ZIG and NODE name the tools (default: tools/zig/zig, tools/node/bin/node).
+# ZIG and NODE name the tools (default: tools/zig/zig, tools/node/bin/node or else the node on PATH,
+# as on a CI runner, where scripts/fetch-tools.sh fetches no node).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 . scripts/roc-env.sh
@@ -20,6 +21,7 @@ targets=("$@")
 [ ${#targets[@]} -gt 0 ] || targets=(x64 wasm32)
 zig=${ZIG:-tools/zig/zig}
 node=${NODE:-tools/node/bin/node}
+[ -n "${NODE:-}" ] || [ -x "$node" ] || node=node
 here=tests/copies
 case ${SUITE:-core} in
 core) source=tests/spec/copies.roc bounds=$here/bounds.txt line=game work=.tmp/copies ;;
