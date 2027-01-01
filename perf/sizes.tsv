@@ -1,5 +1,6 @@
 # perf/sizes.tsv: release sizes in bytes, made by scripts/perf-record.sh sizes --update (docs/BOINK_BENCHMARKS.md 3, 4). Do not edit by hand, except a budget: raise it in a commit that says why
 # columns: key, bytes, budget ("-": recorded, not gated)
+# note: 0.0.10, Roc nightly-2026-12-31 (2027-01-01): sizes re-recorded; budgets raised to the measurement + 1 %, rounded up to 64 B: no budget raised.
 # note: 0.0.10 (2027-01-01, user decision): budgets raised to the measurement + 1 %, rounded up to 64 B: web/size/todomvc_l3.wasm 140672→142400, web/size/storage_l3.wasm 171000→174912, web/size/shared_l3.wasm 120384→122880, web/size/outer.wasm 95296→97024, web/size/widgets_l3.wasm 263168→268928, web/size/todomvc.wasm 119680→123200, web/size/contacts.wasm 113280→116096, web/size/tree.wasm 111168→113280, web/size/tree.wasm.br 42112→42880, web/runtime.js.raw 89088→96256, web/runtime.js.br 25856→27904, web/js.js.raw 4096→4288, web/js.js.br 1344→1536, web/packs.heights.wasm.raw 12224→14592, web/packs.heights.wasm.br 4544→4992.
 # note: 0.0.8 sizes re-recorded on 2026-12-23 (by hand, no systemd-run, same builds and flags): LD4 +28 to +41 B on six apps (stress_l3, api_l3, form, storage_l3, shared_l3, routes), EF3b +87 B (counter_l3, todomvc, contacts; the other web rows differ from the old record by -56 to +258 B), EF4d and LD8 0 B; budgets kept.
 # note: MPOLD (2026-12-23, by hand): storage_l3 +902 B (MsgPack.parse reads the 0.0.7 record form: a second read and the 0.0.7 writer to check it); its budget is the measurement + 1 %, rounded up to 64 B. Other rows 0 B; accepted by the user 2026-12-23.
@@ -39,9 +40,9 @@
 # note: web/packs.js, web/blocks.js, web/packs.decode.wasm and web/packs.heights.wasm (raw and .br, by hand on 522494480, no systemd-run, 2026-12-30): new rows for the files that load asset packs, measured + 1 %, rounded up to 64 B. The budgets wait for the user's acceptance.
 # note: tool/boink.x86_64-linux 5033224 (by hand on 522494480, no systemd-run, 2026-12-30; before 6748680): no std.mem.sort (-266752) and one function for the holes of messages and generated lines (-1448704). The budget is kept.
 # note: tool/boink.x86_64-linux 6488576 (by hand on boink-fixes, no systemd-run, 2027-01-01; record 6488552, before 6416104; master 6b4ada29d measures 6479592): indented scripts with the error INDENTATION (about 7.8 KB), the kept model of `boink dev` (about 1 KB), `/` in `class:` names. They did not fit in the 728 B that were left. The budget is the record rounded up to 64 B, approved by the user on 2027-01-01. The other rows were not recorded again.
-# commit: 4053c1a67 dirty
-# date: 2027-01-01T11:31:56Z
-# machine: AMD Ryzen AI 9 HX 370 w/ Radeon 890M, 24 threads, 91 GiB, kernel 7.0.0-48-generic, governor performance, load 10.53 12.33 13.92
+# commit: 5c1886726 dirty
+# date: 2027-01-01T13:00:26Z
+# machine: AMD Ryzen AI 9 HX 370 w/ Radeon 890M, 24 threads, 91 GiB, kernel 7.0.0-48-generic, governor performance, load 34.53 38.88 30.15
 # browser: - (no browser: sizes only)
 # driver: -
 # flavor: web/size: release (a template app gives `ops` in its `main`), --opt=size; web/speed: the same, --opt=speed; scripts/roc-build-app.sh with --specialize=yes --target=wasm32 --wasm-stack-size=1048576; runtime.js: the release one, comments stripped (scripts/strip-js-comments.mjs); runtime.js.br: Brotli quality 11, Node zlib
@@ -52,7 +53,7 @@ web/size/jsbench_l3.wasm	119704	120832
 web/size/todomvc_l3.wasm	140929	142400
 web/size/stress_l3.wasm	180789	185664
 web/size/api_l3.wasm	488196	522688
-web/size/form.wasm	240787	272512
+web/size/form.wasm	240849	272512
 web/size/storage_l3.wasm	173118	174912
 web/size/shared_l3.wasm	121647	122880
 web/size/outer.wasm	96039	97024
