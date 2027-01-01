@@ -30,6 +30,7 @@ import sound.Speakers
 import stage.Stage
 import stream.Cells
 import stream.Zone
+import terrain.HeightTable
 import terrain.Terrain
 import terrain.Water
 import text.Book
@@ -39,6 +40,7 @@ import Held
 import RoccoAssets
 import RoccoFrame
 import RoccoGpu
+import RoccoHeights
 import RoccoInput
 import RoccoLand
 import stream.Grid as StreamGrid
@@ -176,6 +178,7 @@ Kit(w, a, ev, c) := {
 	## | `menu` | the actions that move the focus of the page: `\|out, acts\| Menu.write(out, acts, [(Up, Up), ..])` |
 	## | `room` | instances of models and voices at once, before a list grows. The default is 4,096 and 64 |
 	## | `stream` | the cells of a large world and its `Zone`. `from`: write `Kit.workers(lanes!)` for cells that workers make, where `lanes!` opens the workers and gives their ports, or `Kit.land(Vale.vale)` for a land that the plugin `assets` baked. For a map of a fixed size write `stream: Kit.made_land(..)` in place of the record. `seed`: of the world, for the workers. Another seed makes another world, and the old cells go at once. `looks`: write it in place of `seed` when the number changes only how the cells look, such as snow or a season. Each cell then stays in the picture until its new one is here. No step may read what differs. `ground`: write `Kit.ground` with the config of `Terrain`, and call `Show.terrain`. `water`: write `Kit.water`, and call `Show.water` after it |
+	## | `heights` | write `Kit.heights(Vale.land, { of, put })`, with a `HeightTable` of `terrain` in the world: the heights of the whole land, for steps far from the loaded cells. `start` gives `HeightTable.none`. The game is `Ready` when all heights are there, and `Kit` gives them to each new world. The README of `terrain` has the memory for each size of land |
 	## | `troops` | write `Kit.troops({ figures: 4096, fallen: 8192 })` for crowds of animated figures, and call `Show.troops` and `Show.fallen` |
 	## | `net` | `RoccoNet.part` with the room of a match with other players. `Kit.online!` in `init!` then keeps its line to the relay |
 	Spec(w, a, ev, c) : {
@@ -206,6 +209,7 @@ Kit(w, a, ev, c) := {
 		contexts ?: Mapper(a), Controls -> Mapper(a),
 		room ?: { models : U64, voices : U64 },
 		stream ?: Kit.CellStream(w, Kit(w, a, ev, c)),
+		heights ?: Kit.HeightsPart(w, Kit(w, a, ev, c)),
 		troops ?: Kit.TroopsPart(Kit(w, a, ev, c)),
 		live ?: [Off, On(Kit.LivePart(w, a, ev, c))],
 		net ?: RoccoNet.Part(w),
@@ -234,6 +238,36 @@ Kit(w, a, ev, c) := {
 		keep: |old, next| put(next, of(old)),
 	}
 
+	## The heights of a whole land in the world. Make it with `heights`.
+	HeightsPart(w, s) : {
+		start! : ({} -> Io(s)) => {},
+		join! : ({} -> Io(s)) => Try({}, Str),
+		# `Kit.idle`, with the packs and the heights in the part that is loaded. A pack writes the part without the
+		# heights, and the turn of the same picture comes after that.
+		idle : s, Frame.Input -> s,
+		# The new world with the heights of the old one.
+		keep : w, w -> w,
+	}
+
+	## `of` reads the table from the world and `put` writes it.
+	heights : Handle.Land, { of : w -> HeightTable, put : w, HeightTable -> w } -> Kit.HeightsPart(w, Kit(w, a, ev, c))
+	heights = |handle, { of, put }| {
+		start!: |io_of| RoccoHeights.start!(io_of({}), handle, { table: |k| of(k.game.user), put: |k, table| with_user(k, |w| put(w, table)), branches: branches_of }),
+		join!: |io_of| RoccoAssets.join!(io_of({}), branches_of, RoccoHeights.key),
+		idle: |k0, i| {
+			k = Kit.idle(k0, i)
+			match k.status {
+				Loading(old) => {
+					(files, blocks) = (k.library.progress(0), of(k.game.user).loaded())
+					part = done_part({ ..files, done: files.done + blocks.done, total: files.total + blocks.total })
+					if (part == old) k else { ..k, status: Loading(part), told: View }
+				}
+				_ => k
+			}
+		},
+		keep: |old, next| put(next, of(old)),
+	}
+
 	## A frame that is about to be drawn, for `view` and `passes`.
 	Eye : { frame : Frame.Input, alpha : F32 }
 
@@ -243,7 +277,8 @@ Kit(w, a, ev, c) := {
 	# - Its state is in `Extra.Parts`, not in a field of `Kit` or `Show`. A field there makes every game
 	#   about 3 KB larger.
 	# - No function of a part gets `io` of the load. The type of that `io` becomes another one, and the
-	#   compiler makes the text code twice, 15 to 26 KB. `screen.device.host()` gives the same `io`.
+	#   compiler makes the text code twice, 15 to 26 KB. `screen.device.host()` gives the same `io`, and a
+	#   part that runs with no GPU gets a function for it: `|{}| io`.
 	# - No function of a part goes into a `Box`: the compiler does not see that nothing makes it.
 
 	## The code that makes the GPU objects of `Models` and draws them: `draw_models` or `no_models`.
@@ -713,7 +748,11 @@ Kit(w, a, ev, c) := {
 		match (k.status, i.turn) {
 			(Ready, Vsync) => Kit.show(spec, Kit.step(spec, k, i), i)
 			(Ready, Arrival(_)) => Kit.quiet(Kit.step(spec, k, i))
-			_ => Kit.idle(k, i)
+			_ =>
+				match spec.?heights {
+					Ok(part) => (part.idle)(k, i)
+					Err(MissingField) => Kit.idle(k, i)
+				}
 		}
 
 	## A turn with no step and no picture.
@@ -1268,6 +1307,10 @@ first_load! : Io(Kit(w, a, ev, c)), Kit.Spec(w, a, ev, c) => Try({}, Str)
 first_load! = |io, spec| {
 	change!(io, |l| { ..l, status: Loading(0), fault: "", branches: l.branches.drop_if(|b| b.left == 0 or [models_key, index_key, book_key, rest_key].contains(b.key)) })
 	Kit.complete(spec)?
+	match spec.?heights {
+		Ok(part) => (part.start!)(|{}| io)
+		Err(MissingField) => {}
+	}
 	match open_stage!(io, spec) {
 		Ok(opened) => picture!(io, spec, opened)?
 		Err(why) =>
@@ -1277,6 +1320,10 @@ first_load! = |io, spec| {
 			}
 	}
 	stream!(io, spec)?
+	match spec.?heights {
+		Ok(part) => (part.join!)(|{}| io)?
+		Err(MissingField) => {}
+	}
 	match spec.?open! {
 		Ok(open!) =>
 			if io.read!(|k| Game.tick(k.game)) == 0 {
@@ -1379,12 +1426,24 @@ made_rest! = |(screen, config, parts), spec| {
 record_room : U64
 record_room = 16384
 
+# The new world with the objects and the heights of the old one.
 with_objects : Kit.Spec(w, a, ev, c), w, w -> w
-with_objects = |spec, old, new|
-	match spec.?objects {
+with_objects = |spec, old, new| {
+	next = match spec.?objects {
 		Ok(part) => (part.keep)(old, new)
 		Err(MissingField) => new
 	}
+	match spec.?heights {
+		Ok(part) => (part.keep)(old, next)
+		Err(MissingField) => next
+	}
+}
+
+with_user : Kit(w, a, ev, c), (w -> w) -> Kit(w, a, ev, c)
+with_user = |k, f| {
+	{ user, events, cues, engine } = k.game
+	{ ..k, game: { user: f(user), events, cues, engine } }
+}
 
 branches_of : Lens(Kit(w, a, ev, c), List(RoccoAssets.Branch))
 branches_of = Lens.new(|k| k.branches, |k, f| { ..k, branches: f(k.branches) })

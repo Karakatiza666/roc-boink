@@ -65,7 +65,20 @@ def objects(files):
     kit = swap(kit, "with_objects(spec, k.game.user, user)", "user")
     start = kit.index("	## The GPU objects of the game itself. Make")
     kit = kit[:start] + kit[kit.index("	## A frame that is about to be drawn", start):]
-    files["Kit.roc"] = drop(kit, "with_objects").replace("import RoccoObjects\n", "")
+    kit = swap(kit, "match spec.?objects {\n\t\tOk(part) => (part.keep)(old, new)\n\t\tErr(MissingField) => new\n\t}", "new")
+    files["Kit.roc"] = kit.replace("import RoccoObjects\n", "")
+
+
+def heights(files):
+    kit = unfield(files["Kit.roc"], "heights")
+    kit = swap(kit, "\tmatch spec.?heights {\n\t\tOk(part) => (part.keep)(old, next)\n\t\tErr(MissingField) => next\n\t}\n", "\tnext\n")
+    kit = unmatched(unmatched(kit, "heights", "(part.start!)"), "heights", "(part.join!)")
+    kit = swap(kit, "match spec.?heights {\n\t\t\t\t\tOk(part) => (part.idle)(k, i)\n\t\t\t\t\tErr(MissingField) => Kit.idle(k, i)\n\t\t\t\t}", "Kit.idle(k, i)")
+    start = kit.index("	## The heights of a whole land in the world. Make")
+    kit = kit[:start] + kit[kit.index("	## A frame that is about to be drawn", start):]
+    for name in ("with_user",):
+        kit = drop(kit, name)
+    files["Kit.roc"] = kit.replace("import RoccoHeights\n", "").replace("import terrain.HeightTable\n", "")
 
 
 def net(files):
@@ -112,7 +125,7 @@ def water(files):
 
 # The most bytes that a part costs a game without it. `troops` has more: the functions that free its
 # lists are in each game, because its state is in the type of the model.
-parts = {"view": (view, 200), "passes": (passes, 200), "objects": (objects, 200), "net": (net, 200), "troops": (troops, 700), "water": (water, 200)}
+parts = {"view": (view, 200), "passes": (passes, 200), "objects": (objects, 200), "heights": (heights, 200), "net": (net, 200), "troops": (troops, 700), "water": (water, 200)}
 
 
 def sections(wasm):
