@@ -152,13 +152,13 @@ final class DeviceInput {
         if host.pointers.lock != nil {
             send(BOINK_INPUT_MOTION, Double(event.deltaX), Double(event.deltaY))
         } else {
-            place(event.locationInWindow)
+            place(event)
         }
     }
 
-    private func place(_ location: NSPoint) {
+    private func place(_ event: NSEvent) {
         guard let host else { return }
-        let (x, y) = host.viewportPoint(location)
+        let (x, y) = host.viewportPoint(event.locationInWindow, in: event.window ?? host.window)
         inside = true
         send(BOINK_INPUT_POINTER, x, y)
     }
@@ -177,7 +177,7 @@ final class DeviceInput {
     /// The virtual button of the innermost element under the event that has a `data-control`.
     private func control(_ event: NSEvent) -> Int? {
         guard let host, host.pointers.lock == nil,
-            let word = host.hitPath(event.locationInWindow).lazy.compactMap({ $0.attrs["data-control"] }).first,
+            let word = host.hitPath(event.locationInWindow, in: event.window ?? host.window).lazy.compactMap({ $0.attrs["data-control"] }).first,
             let n = UInt32(word), n < 32
         else { return nil }
         return Int(n)
@@ -187,7 +187,7 @@ final class DeviceInput {
     private func overSurface(_ event: NSEvent) -> Bool {
         guard let host else { return false }
         if boink_engine_frame_state() & 4 == 0 { return true }
-        return (host.hitPath(event.locationInWindow).first?.view as? GpuSurface)?.ofFrameLoop ?? false
+        return (host.hitPath(event.locationInWindow, in: event.window ?? host.window).first?.view as? GpuSurface)?.ofFrameLoop ?? false
     }
 
     // MARK: Each frame
