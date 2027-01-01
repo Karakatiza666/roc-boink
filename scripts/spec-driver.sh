@@ -123,6 +123,13 @@ elif [ "$host" = dvui ]; then
 	specs=("${kept[@]}")
 	unset BOINK_GPU_LIB BOINK_WGPU_LIB
 fi
+# On DVUI only Linux has a text engine (platforms/dvui/host/text.zig): elsewhere TextRaster
+# answers 3.
+if [ "$host" != blitz ] && [ "$(uname -s)" != Linux ]; then
+	kept=()
+	for s in "${specs[@]}"; do [ "$s" = tests/dvui/specs/text_raster.scm ] || kept+=("$s"); done
+	specs=("${kept[@]}")
+fi
 # SPECS="A.scm B.scm": only these (a quick run while working on them; no mutant).
 if [ -n "${SPECS:-}" ]; then
 	read -r -a specs <<<"$SPECS"
