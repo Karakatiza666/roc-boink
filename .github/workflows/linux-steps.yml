@@ -114,6 +114,13 @@ jobs:
           export XDG_RUNTIME_DIR=$rt DBUS_SESSION_BUS_ADDRESS=unix:path=$rt/bus
           { echo "XDG_RUNTIME_DIR=$rt"; echo "DBUS_SESSION_BUS_ADDRESS=unix:path=$rt/bus"; } >> "$GITHUB_ENV"
           systemd-run --user --scope --quiet -p MemoryMax=64M true
+      # scripts/release-normalize.py fails with no llvm-strip: the release steps and self-tests of
+      # boink-test-2, release-apps, ios-release-test and macos-linux run it. All groups get it, so
+      # that a step can move to another group.
+      - name: rustup's llvm-tools (scripts/release-normalize.py)
+        run: |
+          rustup component add llvm-tools
+          ls "$(rustc --print sysroot)"/lib/rustlib/*/bin/llvm-strip
       - name: Fetch tools (zig, roc, Playwright)
         run: scripts/fetch-tools.sh || { sleep 15; scripts/fetch-tools.sh; }
       - name: Libraries of the headless shell
