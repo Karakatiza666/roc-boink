@@ -46,6 +46,13 @@ app() { # NAME PLATFORM SOURCE: SOURCE with a header of release URLs
 }
 app blitz roc-boink-blitz tests/spec/gpu_cube.roc
 app dvui roc-boink-dvui-platform tests/spec/gpu_cube_dvui.roc
+# The spec host gives the app a window. A real app needs its own, or it ends before the first step.
+python3 -I - "$w/app/dvui.roc" <<'PY'
+import sys
+s, old = open(sys.argv[1]).read(), '\t\t"column",\n\t\t[],\n'
+assert s.count(old) == 1, "the view of gpu_cube_dvui.roc has another root"
+open(sys.argv[1], "w").write(s.replace(old, '\t\t"window",\n\t\t[attr("title", "Cube"), attr("size", "400 500")],\n'))
+PY
 
 fails=0
 # run NAME FLAG STEPS: build the app, move the result to another folder, and play STEPS there.
@@ -62,7 +69,8 @@ run() {
 	printf '%s\n' "$3" > "$w/$name.steps"
 	(cd / && env -i PATH=/usr/bin:/bin HOME="$w/home" VK_ICD_FILENAMES="$icd" BOINK_GPU_FALLBACK=1 SDL_VIDEO_DRIVER=offscreen SDL_AUDIO_DRIVER=dummy \
 		timeout -k 5 120 "$w/played/$name/cube" "$2" "$w/$name.steps") > "$log" 2>&1 || code=$?
-	if [ $code = 0 ] && ! grep -qi '^fail' "$log"; then
+	# DVUI also says `passed: 0 events` when the app ended before the steps.
+	if [ $code = 0 ] && ! grep -qiE '^fail|^passed: 0 events' "$log"; then
 		echo "PASS gpu-url: $name opens the GPU device and draws the cube"
 	else
 		tail -n 25 "$log"
