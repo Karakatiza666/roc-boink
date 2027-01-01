@@ -38,11 +38,12 @@ def main():
         text = h.read()
     os.makedirs(work, exist_ok=True)
     path = os.path.join(work, "jobs.zig")
+    shutil.copy("hostlib/jobs/heap.zig", os.path.join(work, "heap.zig"))
 
     def test(m, _):
         with open(path, "w", encoding="utf-8") as h:
             h.write(mutant.edited(text, m[1], m[2], F) if m else text)
-        return mutant.zig_test([zig, "test", "-OReleaseSafe", "--cache-dir", cache, "-lc", "--dep", "sched", "-Mroot=" + path, "-Msched=platforms/dvui/host/sched.zig"], 240)
+        return mutant.zig_test([zig, "test", "-OReleaseSafe", "--cache-dir", cache, "-lc", "--dep", "sched", "-Mroot=" + path, "--dep", "hostio", "-Msched=platforms/dvui/host/sched.zig", "-Mhostio=hostlib/io/root.zig"], 240)
 
     code = mutant.check("the services", muts, test)
     shutil.rmtree(work, ignore_errors=True)
