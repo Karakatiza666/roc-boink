@@ -54,6 +54,11 @@
     }
   },
   {
+    "type": "attribute_argument",
+    "named": true,
+    "fields": {}
+  },
+  {
     "type": "await_start",
     "named": true,
     "fields": {
@@ -802,6 +807,10 @@
     "named": false
   },
   {
+    "type": "/",
+    "named": false
+  },
+  {
     "type": "/>",
     "named": false
   },
@@ -840,10 +849,6 @@
   {
     "type": "at",
     "named": false
-  },
-  {
-    "type": "attribute_argument",
-    "named": true
   },
   {
     "type": "attribute_name",

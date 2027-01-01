@@ -1,0 +1,7 @@
+<script lang="roc" component>
+Props : { title : Str }
+
+	Binds : { count : I64 }
+</script>
+
+<p>{title} {count}</p>

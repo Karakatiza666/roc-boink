@@ -748,7 +748,7 @@ const Value = union(enum) { none, text: Span, expr: ExprId, mixed: []Part };
 
 ### 5.2 P3: script scan
 
-Roc top-level definitions start in column 0. boink reads only those lines: `name :`, `name =`, `name! =`, `Name :`, `Name(a) :`, `Name :=`, `Name ::`, `import`. For the model alias it reads the record type: field names and the type text up to the next top-level `,` or `}`. Nested records give field paths (`settings.theme`). It does not parse Roc bodies: it reads how a function of `<script>` uses its parameters with the scanner of 5.3 (5.5).
+Every definition of a script starts at the indentation of the first one, else boink reports INDENTATION. boink scans and emits the script without that indentation (`parse.outdent`), which keeps the offset of each other character. It reads only the lines that start a definition: `name :`, `name =`, `name! =`, `Name :`, `Name(a) :`, `Name :=`, `Name ::`, `import`. For the model alias it reads the record type: field names and the type text up to the next top-level `,` or `}`. Nested records give field paths (`settings.theme`). It does not parse Roc bodies: it reads how a function of `<script>` uses its parameters with the scanner of 5.3 (5.5).
 
 ### 5.3 P4: expression scanner
 
@@ -793,7 +793,7 @@ What a `<script>` function reads of a parameter (DS1, `scanFns` and `paramReads`
 | Part | Rule |
 |---|---|
 | Definition | a column-0 `name = \|...\| body` of `<script>`. Its text goes to the next column-0 line that starts a definition (`x =`), an annotation (`x :`), a type (`T :`, `T :=`, `T ::`), an `expect` or an `import`; another column-0 line (`else`, `.concat(...)`, `Str.concat(...)`) is a part of the body |
-| Not followed | a text that does not lex (a column-0 local in a block cuts it), a value that is not a lambda, a multi-line string, a name defined two times in the script (also as an indented line, or with `=` on the next line), a name that an `import` exposes, a `name!` or a `=>` annotation |
+| Not followed | a text that does not lex (a column-0 local in a block cuts it), a value that is not a lambda, a multi-line string, a name defined two times in the script (also with `=` on the next line), a name that an `import` exposes, a `name!` or a `=>` annotation |
 | Parameter | a name, or `{ a, b: c, .. }` with plain names. `..rest`, `.. as rest`, a nested pattern, a tuple, and a parameter with no use: whole |
 | Type of a parameter | from the annotation `name : T1, T2 -> R` before the definition (also `{ todos : List(Todo), .. }`). With no annotation, field paths are exact, but an item function reads its whole list |
 | Uses | each use of the parameter has a path by this table (`usePaths`). Each token of the parameter's name in the body must be such a use: if not (a lambda with a parameter of the same name), whole |
@@ -802,7 +802,7 @@ What a `<script>` function reads of a parameter (DS1, `scanFns` and `paramReads`
 | `model` in an `{#each}` item or its handlers | permitted as an argument of a followed call that reads fields only: each field is an outer field of the each, but not the field of its own list: the each watches the paths of that list that the call reads (`todos.done`, EL1, 5.5), so a write of them in one item reaches the other items, and a title write does not. Each code that the hole binds with it (the parts of the attribute and of the directives that join with it, the conditions of an `{#if}`, the filter of the each, the constants they read, the other arguments of a snippet) must have no `model` that the scan of free names does not see (LX2). Not in the key of an `{#each}`. Any other `model` in an item is the error MODEL IN AN ITEM; as an argument of a script function that boink could not follow, its message gives the reason (`f` uses `m` whole at Foo.boink:10:21, or `cannot follow f: ...`). The fields that `f(model)` reads in the filter of an each, at the root too, are key fields (5.6) |
 | The task of an `{#await}` | no call is followed: the default key keeps its names and values |
 
-The function rules read the script text that boink copies unchanged (`emitCopy`). A step that rewrites script text must compute them on the emitted text. boink scans `<script public>` in the `.boink` source, where its lines start at column 0, with the rules of `<script>`; the emitted text has one tab before each line. A `<script public>` indented as a whole has no column-0 definition, so its functions are not followed.
+The function rules read the script text that boink copies unchanged (`emitCopy`). A step that rewrites script text must compute them on the emitted text. boink scans `<script public>` in the `.boink` source, with the rules of `<script>`. The emitted text has one tab before each line.
 
 `boink explain` has a `function` row for each function that a template call followed, at its definition: `TodoMvc.boink:12:1  function  left  m reads todos.done`. A function of `<script public>` has its qualified name: `TodoMvc.boink:30:1  function  TodoMvc.left  m reads todos.done`. In JSON its kind is `function`, with `params` (`name`, `reads`, and `why` when `reads` is null), or `why` for a function that is not followed. A hole that reads all because of a function says why: ``reads all (`left` uses `m` whole at TodoMvc.boink:12:20)``, ``reads all (cannot follow `left`: recursion)``.
 

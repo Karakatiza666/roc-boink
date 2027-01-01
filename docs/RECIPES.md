@@ -167,29 +167,38 @@ Commit the lock file that boink writes beside `Build.roc`. In CI, build with `bo
 
 ### Tailwind classes
 
-Tailwind finds a class by scanning the text of the source files. It does not run the template. The class names must be whole words in the text of the `.boink` files, and the scan must include those files:
+Tailwind finds a class by scanning the text of files. It does not run the template. In a `.boink` file it reads `class:bg-sky-500` as one word, so it must also scan the Roc modules that boink makes from the templates, where each name of a `class:` directive is a whole string. With `app.css` beside `app.roc`:
 
 ```css
 @import "tailwindcss";
-@source "../routes/**/*.boink";
+@source "./*.boink";
+@source "./routes/**/*.boink";
+@source "./.boink/app";
 ```
 
-The path is relative to the CSS file. List each folder that holds `.boink` files.
+A path in `@source` is relative to the CSS file. List each directory that holds `.boink` files. In `.boink/app`, `app` is the name of `app.roc` without `.roc`. Git ignores `.boink/`, but Tailwind reads the directory because `@source` names it.
+
+`.boink/app` must exist when Tailwind starts. On a new checkout, run `boink check` first. A `--watch` that started before does not see the directory until you start it again. For a release:
+
+```sh
+boink check
+npx @tailwindcss/cli -i app.css -o www/app.css --minify
+boink build
+```
 
 | Form | Tailwind finds it | Why |
 |---|---|---|
 | `class="p-4 text-sm"` | yes | Whole class names in the text |
 | `class={"p-4 ${if open "bg-sky-500" else "bg-sky-100"}"}` | yes | Each class name is whole, and the value is one expression |
 | `class="p-4 {if open "bg-sky-500" else "bg-sky-100"}"` | yes | Whole names. With a `class:` directive on the same element it is the error CLASS: write the form above |
-| `class:bg-sky-500={open}` | no | The scanner reads `class:bg-sky-500` as one word, not as `bg-sky-500` |
+| `class:bg-sky-500={open}` | yes, with `@source "./.boink/app"` | The module has `"bg-sky-500"` |
+| `class:md:hover:bg-sky-500/10={open}`, `class:w-[10px]={open}` | yes, with `@source "./.boink/app"` | A `class:` name takes variants, `/` and brackets |
 | `class={"bg-${color}-500"}` | no | The class name is built at run time, so no whole name is in the text |
-| `class:md:hover:bg-sky-500/10={open}` | n/a | The error ATTRIBUTE NAME: an attribute name has no `/` |
 
 Rules:
 
 - Write complete class names, also in a `{if ...}`: `"bg-sky-500"`, not `"bg-" ++ color`.
-- For a condition, use the one expression form `class={"p-4 ${if cond "x" else "y"}"}`. It can sit next to `class:name={cond}` directives for classes that Tailwind does not need to find (your own CSS).
-- A class with a `/`, a variant (`md:hover:`) or an arbitrary value (`w-[10px]`) goes in the expression form, as it cannot be a directive name.
+- A `class:` name ends at a white space, `=` or `>`. So `data-[state=open]:flex` and `[&>li]:p-2` cannot be directive names: put them in `class={...}`.
 
 ### Traps and restarts
 

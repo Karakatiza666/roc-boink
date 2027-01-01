@@ -1,0 +1,9 @@
+<script lang="roc" component>
+  Binds : { count : I64 }
+  Props : { title : Str }
+
+  twice : I64 -> I64
+  twice = |x| x.concat("b")
+</script>
+
+<button onclick={|_| count = twice(count)}>{title} {count}</button>

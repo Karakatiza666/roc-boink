@@ -1,0 +1,30 @@
+<script lang="roc">
+	import core.Ctx
+	import Card
+
+	# The state.
+	Model : {
+		n : I64,
+	}
+
+	init! : Str, Ctx(Model) => Model
+	init! = |_flags, _ctx| { n: "a" }
+
+	text =
+		\\two
+		\\lines
+</script>
+
+<script public lang="roc">
+    Tone := [Light, Dark].{
+        is_eq : _
+
+        name : Tone -> Str
+        name = |t| match t {
+            Light => "light"
+            Dark => 2
+        }
+    }
+</script>
+
+<main>{text}{Tone.Light.name()}<Card title="t" bind:count={n} /></main>

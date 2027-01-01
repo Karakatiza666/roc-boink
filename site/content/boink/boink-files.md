@@ -34,7 +34,9 @@ init! = |_args, _ctx| { count: 0 }
 
 The markup has one root element. Two sibling elements at the top level are the error `ONE ROOT`, so wrap them in an element.
 
-The script is plain Roc, so `import` works as usual. `import core.Ctx` imports a module of a package that `app.roc` names, and `import Card` imports `Card.boink` or `Card.roc` from the same directory. A file of another directory needs its [path](#components-in-directories).
+The script is plain Roc. You can indent its body, with the same tabs or spaces before each definition.
+
+`import` works as in Roc. `import core.Ctx` imports a module of a package that `app.roc` names, and `import Card` imports `Card.boink` or `Card.roc` from the same directory. A file of another directory needs its [path](#components-in-directories).
 
 ## Components in directories
 

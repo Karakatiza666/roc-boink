@@ -5,6 +5,8 @@ import core.Router
 ## Where the app is: one tag per page, its parameters as a record.
 Route := [Index, Path({ path : List(Str) })].{
 	is_eq : _
+	encoder_for : _
+	parser_for : _
 
 	## The URL of a route: its segments, each percent-encoded, with no trailing `/`.
 	href : Route -> Str

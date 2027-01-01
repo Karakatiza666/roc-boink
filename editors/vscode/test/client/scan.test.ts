@@ -90,8 +90,14 @@ test("inline blocks and malformed input do not fold or throw", () => {
 });
 
 test("the definition on the script tag's line and indented lines are not symbols", () => {
-  const r = scan(`<script lang="roc">a = 1\n  b = 2\nc : Str\nc = "x"\n</script>`);
+  const r = scan(`<script lang="roc">a = 1\nc : Str\nc = "x"\n  b = 2\n</script>`);
   assert.deepEqual(r.symbols[0].children.map((s) => [s.name, s.kind, s.detail]), [["c", "value", "Str"]]);
+});
+
+test("the definitions of an indented script are symbols, at their places", () => {
+  const r = scan(`<script lang="roc">\n\t# a note\n\tBinds : {\n\t\tn : I64,\n\t}\n\n\tf = |x|\n\t\tx\n</script>`);
+  assert.deepEqual(outline(r.symbols[0].children), [["Binds", "type"], ["f", "function"]]);
+  assert.deepEqual(r.symbols[0].children[1].range, { start: { line: 6, character: 1 }, end: { line: 7, character: 3 } });
 });
 
 test("symbols: `<script public>` is named as written", () => {
