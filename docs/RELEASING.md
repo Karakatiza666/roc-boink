@@ -40,6 +40,8 @@ Every file goes into `dist/VERSION/`, and from there to the release page. A rele
 
 `fetch_all` fetches only the kinds platform and package. It skips the kind app.
 
+The last two rows are the Mac half, which is optional (section 3, "The Mac half"). A release without it has twenty-five bundles: it has no `roc-boink-macos` and no `roc-boink-ios`, no `manifest-macos.json`, no `manifest-ios.json` and no `header-ios.roc`, and its DVUI platform has no arm64mac target. Every other file is the same, the `boink-VERSION-aarch64-macos.tar.gz` archive too: `scripts/release-tools.sh` cross-builds it on Linux.
+
 **Tools.** Four `boink` archives, one for each target, made by `scripts/release-tools.sh`, which `scripts/release-platforms.sh VERSION` calls. Each has a row in `manifest.json` (`"kind": "tool"`) and a line in `SHA256SUMS`, and none in `urls.txt`, because Roc does not download a tool.
 
 With them goes `boink-sound-VERSION-TARGET` (`.exe` on Windows), the encoder for the sounds of asset packs, about 1 MB, for these targets and `x86_64-macos` (`"kind": "sound-tool"`). boink downloads it at the first sound of an app, and runs only a file with the `sha256` in `hostlib/opus/pins.zon`. After a change of the encoder, run `tools/zig/zig build sound-pins`.
@@ -75,7 +77,7 @@ With them goes `boink-sound-VERSION-TARGET` (`.exe` on Windows), the encoder for
 | `roc-boink-runtime.js`, the browser runtime a page hosts | `scripts/release.sh` |
 | The add-ons of the runtime (`roc-boink-router.js` to `roc-boink-tape.js`) and their other files, for a hand-written page: its mount option `addons` names the add-ons. The scripts are stripped of comments and indentation like the runtime; the bundle `roc-boink-web` holds them in `www/` too, and `boink build` takes them from there for each site. The table below says what loads each | `scripts/release.sh` |
 | `manifest.json`: version, commit, Roc version, base URL, and the name, hash, file, URL, sha256 and size of every bundle, the runtime and the archives | `scripts/release.sh`; the platform and tools steps add their rows |
-| `manifest-macos.json`: the same for the macOS half (core, appkit and the macOS platform) | `scripts/release-macos.sh bundle VERSION` on the Mac; it lands in `dist/macos-VERSION/` and is copied (section 3) |
+| `manifest-macos.json`: the same for the macOS half (core, appkit and the macOS platform); only with the Mac half | `scripts/release-macos.sh bundle VERSION` on the Mac; it lands in `dist/macos-VERSION/` and is copied (section 3) |
 | `urls.txt`: one line for each bundle that an app header names, the name then the URL. Two more rows are not bundles of this release: `basic-webserver` (the pin of `scripts/e2e-deploy.sh`) and `http` (the URL of `examples/ssr/server.roc`), for the server of `boink new --ssr`. The release checks do not serve or fetch them | `scripts/release.sh`; the platform steps add their rows |
 | `SHA256SUMS`: the checksum of every other file | `scripts/release.sh`; each later step makes it again |
 | `header.roc`: the header of a web app, hand-written or with templates (each header file ends with `roc: "<.roc-version>"`; `scripts/release.sh` fails when the compiler is another nightly) | `scripts/release.sh` |
@@ -83,7 +85,7 @@ With them goes `boink-sound-VERSION-TARGET` (`.exe` on Windows), the encoder for
 | `header-dvui.roc`: the header of a DVUI app | `scripts/release-dvui.sh`, called by `scripts/release-platforms.sh VERSION` |
 | `header-build.roc`: the header of a `Build.roc`, with every plugin | `scripts/release-plugin.sh`, called by `scripts/release-platforms.sh VERSION` |
 | `header-android.roc`: the header of an Android app (platform `roc-boink-android`, with core and `roc-boink-mobile`) | `scripts/release-android.sh`, called by `scripts/release-platforms.sh VERSION` |
-| `manifest-ios.json`: the same for the iOS half (core, `roc-boink-mobile` and the iOS platform), and `header-ios.roc`, the header of an iOS app | `scripts/release-ios.sh bundle VERSION` on the Mac; they land in `dist/ios-VERSION/` and are copied (section 3) |
+| `manifest-ios.json`: the same for the iOS half (core, `roc-boink-mobile` and the iOS platform), and `header-ios.roc`, the header of an iOS app; only with the Mac half | `scripts/release-ios.sh bundle VERSION` on the Mac; they land in `dist/ios-VERSION/` and are copied (section 3) |
 | `LICENSE`, `THIRD_PARTY_NOTICES.md` and one file for each file of `licenses/` (`licenses/joy/LICENSE` is `licenses-joy-LICENSE`; `licenses-joy-README.md` and the four `licenses-android-ndk-*` files too) | `scripts/release.sh` |
 
 ### The browser files
@@ -218,7 +220,7 @@ The version must be VERSION. The commit must equal `HEAD` and must not end in `-
 
 ### The platform bundles
 
-The desktop platforms, the plugin platform and the `boink` archives are added to the release directory by one script. First get the Mac half: push the release commit to a `macos-ci-*` branch and download the artifact `release-macos` into `dist/macos-VERSION/` (section 3, macOS). The DVUI bundle holds its `dvui-arm64mac/`, so the Mac run comes before the bundles. Then build the hosts, bundle, and check:
+The desktop platforms, the plugin platform and the `boink` archives are added to the release directory by one script. The Mac half is optional (section 3, "The Mac half"). With it, first get the Mac run and download the artifact `release-macos` into `dist/macos-VERSION/`: the DVUI bundle holds its `dvui-arm64mac/`, so the Mac run comes before the bundles. Then build the hosts, bundle, and check:
 
 ```
 scripts/release-platforms.sh build
@@ -226,11 +228,21 @@ DVUI_MAC_TARGETS=dist/macos-VERSION/dvui-arm64mac scripts/release-platforms.sh V
 scripts/release-platforms.sh check dist/VERSION
 ```
 
+Without the Mac half, the DVUI platform has no arm64mac target, and no Mac run is needed:
+
+```
+scripts/release-platforms.sh build
+DVUI_NO_MAC=1 scripts/release-platforms.sh VERSION
+scripts/release-platforms.sh check dist/VERSION
+```
+
+`VERSION` stops when neither `DVUI_MAC_TARGETS` nor `DVUI_NO_MAC=1` is set, and when both are.
+
 `build` runs each host build as its own capped job (`scripts/job.sh heavy`) for the parts `blitz`, `plugin`, `tools`, `dvui`, `vscode`, `boink-tool` and `android` (`tools/zig/zig build -Dgpu android-release`: the engine, JNI and GPU archives of arm64-v8a and x86_64, wgpu-native with its license list, and a build of `examples/android/counter` for each ABI with `zig-out/bin/boink`). Name some of them to build only those: `scripts/release-platforms.sh build plugin tools`. `scripts/release-platforms.sh steps` prints the same commands, one a line, to run by hand.
 
 `VERSION` reads the core URL from `dist/VERSION/manifest.json`. It stages the Blitz platform, checks the stage (one core; the license files with `scripts/blitz-licenses.py --bundle --verify`) and bundles it. Then it adds the bundle's row to `manifest.json` (`"kind": "platform"`) and to `urls.txt`, and writes `header-blitz.roc`. It does the same for the plugin platform and its API package, for the DVUI platform and its package and for the Android platform and its package (`header-android.roc`), and it makes the four `boink` archives the VS Code extension and the Talon tool bundles, and adds their rows to `manifest.json`. At its end it makes `SHA256SUMS` again. A second run replaces the rows. The parts are in section 3.
 
-`check` fetches the release into an empty home and Roc cache from a local server, then runs the checks of each part (section 3). It also runs `boink new` for web, blitz, dvui and android with the x86_64-linux boink of the release, which downloads `urls.txt` from a local server (`BOINK_RELEASE_BASE`). Each app must be its template with only the placeholders replaced, and `boink check` and `boink build` of it must pass. Each platform bundle's `template/` must be equal to `templates/new/PLATFORM/`. When `urls.txt` has no row `roc-boink-android`, `check` prints `KNOWN FAIL android` and leaves the Android template out: it counts that as a known failure, and it does not stop the run. A complete release never prints it: if it does, the `android` part was not built or bundled, so do that and run `check` again. Do not upload the release if `check` fails. The Blitz targets arm64glibc and x64mingw run on the GitHub runners (`ubuntu-24.04-arm`, `windows-latest`); `check` only links counter for them.
+`check` fetches the release into an empty home and Roc cache from a local server, then runs the checks of each part (section 3). The DVUI check links counter for arm64mac only when the platform has that target. It also runs `boink new` for web, blitz, dvui and android with the x86_64-linux boink of the release, which downloads `urls.txt` from a local server (`BOINK_RELEASE_BASE`). Each app must be its template with only the placeholders replaced, and `boink check` and `boink build` of it must pass. Each platform bundle's `template/` must be equal to `templates/new/PLATFORM/`. When `urls.txt` has no row `roc-boink-android`, `check` prints `KNOWN FAIL android` and leaves the Android template out: it counts that as a known failure, and it does not stop the run. A complete release never prints it: if it does, the `android` part was not built or bundled, so do that and run `check` again. Do not upload the release if `check` fails. The Blitz targets arm64glibc and x64mingw run on the GitHub runners (`ubuntu-24.04-arm`, `windows-latest`); `check` only links counter for them.
 
 ### template/ in a platform bundle
 
@@ -329,7 +341,7 @@ Native runs of the plugin runner and of static export. `scripts/plugin-smoke.sh`
 | Runs | How to start it | When |
 |---|---|---|
 | Linux x64 and arm64, Windows: workflow `plugin-targets` (no inputs) | `gh workflow run plugin-targets.yml --ref <branch>`, or push to `plugin-hosts` or a `plugin-ci-*` branch | Before a release that changes `platforms/plugin`, `platforms/web/export.roc`, `zig/boink/src/export.zig`, `zig/boink/src/runner.zig`, `roc_target.zig`, `plugin_path.zig` or the Roc pin |
-| macOS arm64 (x64mac under Rosetta): jobs `plugin-pages` and `plugin` of `macos.yml` | name `plugin` in `ci/macos-jobs`, then push to a `macos-ci-*` branch | The same |
+| macOS arm64 (x64mac under Rosetta): the Linux job `plugin-pages` and the section `plugin` of the Mac job of `macos.yml` | name `plugin` in `ci/macos-jobs`, then push to a `macos-ci-*` branch | The same |
 | This machine | `scripts/plugin-smoke.sh` | While you work on the plugin runner |
 
 GitHub starts a `workflow_dispatch` workflow only when its file is also on the default branch.
@@ -340,7 +352,7 @@ GitHub starts a `workflow_dispatch` workflow only when its file is also on the d
 |---|---|---|
 | Job `npm` of workflow `plugin-targets`: Linux x64 | `new` and `old`, all four tools | As the runs above |
 | The same job: Linux arm64 and Windows x64 | `new`, all four tools | As the runs above |
-| Job `plugin` of `macos.yml`: macOS arm64 | `new`, all four tools | As the runs above |
+| The section `plugin` of the Mac job of `macos.yml`: macOS arm64 | `new`, all four tools | As the runs above |
 | This machine | Any set | The commands below |
 
 ```sh
@@ -364,7 +376,7 @@ A user gets a plugin by its URL in `Build.roc`, as they get a package. `release_
 |---|---|---|
 | Bundle contents | `release.sh`, `release-platforms.sh check` | `export_bundle_check`: `export/main.roc` names each target and the bundle holds each of its files |
 | Cross links | `zig build plugin-cross` (CI) | `boink build --export --target=` of an app for each target, then the file format of each program |
-| Native runs | `scripts/plugin-smoke.sh` (workflow `plugin-targets`, `macos.yml` job `plugin`) | The export program and a site with `.export`; the HTML files must be equal to those of Linux x64 |
+| Native runs | `scripts/plugin-smoke.sh` (workflow `plugin-targets`, the section `plugin` of the Mac job of `macos.yml`) | The export program and a site with `.export`; the HTML files must be equal to those of Linux x64 |
 
 The bundle is 904,547 B compressed and 6,413,517 B expanded. The growth is accepted and has no budget (`perf/sizes.tsv`, row `bundle/roc-boink-web.tar.zst`).
 
@@ -379,15 +391,15 @@ The bundle has four targets, in the window platform and in `headless/`:
 | x64glibc | `zig build dvui-release -Ddvui` | the hosts, SDL3, AccessKit, libunwind, the C runtime files |
 | arm64glibc | `-Ddvui-target=aarch64-linux-gnu` | the same without AccessKit (no screen readers) |
 | x64mingw | `-Ddvui-target=x86_64-windows-gnu` | the hosts, SDL3, AccessKit, the MinGW runtime and import libraries |
-| arm64mac | the Mac job, `scripts/release-dvui.sh mac-targets` | the hosts, SDL3, AccessKit, `.tbd` stubs |
+| arm64mac | the Mac job, `scripts/release-dvui.sh mac-targets`; only with the Mac half | the hosts, SDL3, AccessKit, `.tbd` stubs |
 
 `media/T/` holds the libraries of files, saves, asset packs and sounds of each target (`zig build media-libs`), as in the Blitz bundle, and `boink build` puts those that a program uses beside it.
 
 The bundle also holds wgpu-native for each target, and its size is accepted; see the design, [Bundle size](design/gpu-worker-design.md#bundle-size).
 
-The Linux and Windows hosts (with `-Dgpu`: wgpu-native, and `cargo` for its license list) are built by `scripts/release-dvui.sh build`, which `scripts/release-platforms.sh build` runs too. The macOS half comes from the artifact `release-macos` of the release commit, as `DVUI_MAC_TARGETS=DIR` (its `build.txt` must name the release commit; `--no-mac` or `DVUI_NO_MAC=1` leaves arm64mac out, for a test run only). Before `roc bundle`, the stage is checked: one core, the four targets and their files in both `main.roc` files, and the license files (`LICENSE`, `THIRD_PARTY_NOTICES.md`, `THIRD_PARTY_LICENSES.md` and `licenses/`, each target file covered). The crate list of `libaccesskit.a` covers the targets that have it, so it needs `cargo`. `check` builds from an empty Roc cache: the window apps with plain `roc`, the headless apps on `headless/`, and a `.boink` app with `boink build`, runs them headless, and links counter for the three other targets. `DVUI_MAC_TARGETS=DIR scripts/release-dvui.sh VERSION` and `scripts/release-dvui.sh check dist/VERSION` run DVUI alone.
+The Linux and Windows hosts (with `-Dgpu`: wgpu-native, and `cargo` for its license list) are built by `scripts/release-dvui.sh build`, which `scripts/release-platforms.sh build` runs too. The macOS half comes from the artifact `release-macos` of the release commit, as `DVUI_MAC_TARGETS=DIR` (its `build.txt` must name the release commit). `--no-mac` or `DVUI_NO_MAC=1` leaves arm64mac out: for a release without the Mac half, or a test run. Before `roc bundle`, the stage is checked: one core, the four targets and their files in both `main.roc` files, and the license files (`LICENSE`, `THIRD_PARTY_NOTICES.md`, `THIRD_PARTY_LICENSES.md` and `licenses/`, each target file covered). The crate list of `libaccesskit.a` covers the targets that have it, so it needs `cargo`. `check` builds from an empty Roc cache: the window apps with plain `roc`, the headless apps on `headless/`, and a `.boink` app with `boink build`, runs them headless, and links counter for the other targets that the platform has. `DVUI_MAC_TARGETS=DIR scripts/release-dvui.sh VERSION` and `scripts/release-dvui.sh check dist/VERSION` run DVUI alone.
 
-The workflow `dvui-targets` (`.github/workflows/dvui-targets.yml`) runs the bundle on arm64 Linux, Windows x64 and Apple silicon. Run it by hand with `-f bundle_url=URL` (the release URL of `roc-boink-dvui-platform`), or without it, which builds the release in the run:
+The workflow `dvui-targets` (`.github/workflows/dvui-targets.yml`) runs the bundle on arm64 Linux and Windows x64. Run it by hand with `-f bundle_url=URL` (the release URL of `roc-boink-dvui-platform`), or without it, which builds the release in the run with `DVUI_NO_MAC=1` (it has no Mac job). On Apple silicon, the same smoke is the line `dvui-bundle URL` of `ci/macos-jobs` in the Mac job of `macos.yml`, and the tests from the source are the line `dvui-mac`:
 
 ```
 gh workflow run dvui-targets -R Karakatiza666/roc-boink -f bundle_url=URL
@@ -455,9 +467,18 @@ The check needs Talon 0.0.5 or later and fails first when `tln --version` is old
 
 The `.version` in `build.zig.zon` must be VERSION, because `boink --version` prints it. The ci step `release-boink-tool` runs the check and its mutants: wrong prefix, two app bundles, no `roc:` pin, a missing target and a missing license text.
 
+### The Mac half
+
+The Mac half of a release is the macOS platform, the iOS platform and the arm64mac target of the DVUI platform. Only an Apple silicon Mac can make them, and GitHub has few Mac runners, so a release may skip the Mac half:
+
+- Without it: no Mac run. Run `DVUI_NO_MAC=1 scripts/release-platforms.sh VERSION` (section 2, "The platform bundles"), skip the copies and the checks of the two sections below (`scripts/release-check-macos.sh` does not run), and upload `dist/VERSION/*` as it is. `scripts/release-notes.py` sees that `dist/VERSION` has no `manifest-macos.json` and no `manifest-ios.json`: the notes have no macOS and iOS lines, and say that the release has no macOS platform and no arm64mac target of DVUI. `boink new --platform macos` and `--platform ios` of that release fail, because the release has no `manifest-macos.json` and no `manifest-ios.json`.
+- With it: one run of the one Mac job of the workflow `macos` (`.github/workflows/macos.yml`, job `mac`) on the release commit, with the lines `release-bundle` and `release-bundle-upload` in `ci/macos-jobs`. Push the release commit to a branch `macos-ci-*`, or start the run by hand (`gh workflow run macos -R Karakatiza666/roc-boink --ref BRANCH`). GitHub starts a run by hand only when the default branch also has `macos.yml` with `workflow_dispatch`. The run uploads the artifacts `release-macos` (the macOS bundles, `manifest-macos.json`, `stubs.txt` and `dvui-arm64mac/`) and `release-ios`. Download them (the two sections below), then run `DVUI_MAC_TARGETS=dist/macos-VERSION/dvui-arm64mac scripts/release-platforms.sh VERSION`, and copy and check the two halves as the sections below say.
+
+The Mac job runs its sections one after the other on one runner, and `release-bundle` is its first section. Other lines of `ci/macos-jobs` make the run longer: a release run needs only those two lines.
+
 ### macOS
 
-The macOS platform is one Roc bundle, `roc-boink-macos`, made on an Apple silicon Mac by the macOS workflow (or on a Mac by hand). It holds the prebuilt `libhost.a` and the `.tbd` link stubs of `targets/arm64mac`. The stubs are generated at bundle time from the undefined symbols of `libhost.a` (`scripts/macos-stub-gen.py`): only Apple's install names and the names our host references, never an Apple file. They are never committed. The bundle also holds `gpu/` (`libboink_gpu.dylib`, `libwgpu_native.dylib`, `wgpu-native.md` with every license text in full), made by `tools/zig/zig build -Dgpu macos-gpu` (it needs `cargo`); `boink build` puts the two libraries beside the program of an app that uses `core.GpuDevice`, and `wgpu-native.md` into its folder `licenses/`. `NOTICES.md` of the bundle is `licenses/boink.md` of each app ([The licenses of an app](GUIDE.md#the-licenses-of-an-app)). Xcode is pinned at 16.4 (the job's `XCODE`), because the stubs come from that Xcode's SDK and the host must need no Swift runtime newer than macOS 15's. On a Mac with Xcode 16.4 selected:
+The macOS platform is one Roc bundle, `roc-boink-macos`, made on an Apple silicon Mac by the Mac job of the macOS workflow (or on a Mac by hand). It holds the prebuilt `libhost.a` and the `.tbd` link stubs of `targets/arm64mac`. The stubs are generated at bundle time from the undefined symbols of `libhost.a` (`scripts/macos-stub-gen.py`): only Apple's install names and the names our host references, never an Apple file. They are never committed. The bundle also holds `gpu/` (`libboink_gpu.dylib`, `libwgpu_native.dylib`, `wgpu-native.md` with every license text in full), made by `tools/zig/zig build -Dgpu macos-gpu` (it needs `cargo`); `boink build` puts the two libraries beside the program of an app that uses `core.GpuDevice`, and `wgpu-native.md` into its folder `licenses/`. `NOTICES.md` of the bundle is `licenses/boink.md` of each app ([The licenses of an app](GUIDE.md#the-licenses-of-an-app)). Xcode is pinned at 16.4 (the step "select Xcode 16.4" of the Mac job), because the stubs come from that Xcode's SDK and the host must need no Swift runtime newer than macOS 15's. On a Mac with Xcode 16.4 selected:
 
 ```
 scripts/macos.sh host
@@ -470,17 +491,17 @@ scripts/release-macos.sh check dist/macos-VERSION
 
 The output is in `dist/macos-VERSION/`: the platform bundle `roc-boink-macos-HASH.tar.zst`, the two package bundles it and its apps name (`roc-boink-core-HASH.tar.zst` and `roc-boink-appkit-HASH.tar.zst`), `manifest-macos.json` and `stubs.txt` (a summary of the stubs). `bundle` fails when a name of `libhost.a` is in no stub, when the stubs are not the target's inputs, when a stub has no licence header, when the overlay check fails, or when a license file is missing. `check` builds `counter` and `todos` from the bundles' URLs (with the checkout's `boink`; users get `boink` from the tools archive `boink-VERSION-aarch64-macos.tar.gz`, which reads the platform from the bundle URL) with an empty Roc cache and no SDK (`env -i`, `DEVELOPER_DIR=/nonexistent`, no `SDKROOT`, `PATH=/usr/bin:/bin`), prints each `otool -L` (only `/usr/lib` and `/System/Library`), requires 0 SDK or Xcode paths in each binary, and launches each (exit 0 and a timing line).
 
-The job `release-bundle` also checks the boink that users download for macOS, `boink-VERSION-aarch64-macos.tar.gz` (`scripts/release-macos.sh boink-archive DIR [OUT_DIR]`): the archive matches its sha256, holds the files of the other archives, and its `bin/boink` is an arm64 Mach-O whose ad-hoc signature covers every page and passes `codesign -v`. With `OUT_DIR` it then builds `counter` from the bundles with that boink.
+The section `release-bundle` of the Mac job also checks the boink that users download for macOS, `boink-VERSION-aarch64-macos.tar.gz` (`scripts/release-macos.sh boink-archive DIR [OUT_DIR]`): the archive matches its sha256, holds the files of the other archives, and its `bin/boink` is an arm64 Mach-O whose ad-hoc signature covers every page and passes `codesign -v`. With `OUT_DIR` it then builds `counter` from the bundles with that boink.
 
-With the workflow, a push to the branch `macos-ci` or `macos-ci-*` runs the jobs that are listed in `ci/macos-jobs`. List `release-bundle` and `release-bundle-upload` there. The job `release-bundle` also makes `dvui-arm64mac/`, the arm64mac half of the DVUI bundle (section 2). The job `release-bundle` has a `VERSION` in its `env` in `.github/workflows/macos.yml`, and it must be VERSION. The workflow and the list are files of the commit, so change them before the release commit, not after it. The run must be of the release commit, because the check below compares the two commits.
+With the workflow, a push to the branch `macos-ci`, `macos-ci-*` or `ios-ci-*`, or a run by hand, runs the one Mac job with the sections that are listed in `ci/macos-jobs`. List `release-bundle` and `release-bundle-upload` there. The section `release-bundle` also makes `dvui-arm64mac/`, the arm64mac half of the DVUI bundle (section 2), and the iOS half (below). It reads VERSION from `build.zig.zon` (`scripts/zon-version.sh`). The workflow and the list are files of the commit, so change them before the release commit, not after it. The run must be of the release commit, because the check below compares the two commits.
 
-When `release-bundle-upload` is listed, the job uploads the artifact `release-macos`: the three bundles, `manifest-macos.json` and `dvui-arm64mac/`. The artifact is kept for 7 days (`retention-days: 7`). After that it expires, and the run must be made again. Download it:
+When `release-bundle-upload` is listed, the job uploads the artifact `release-macos`: the three bundles, `manifest-macos.json`, `stubs.txt` and `dvui-arm64mac/`. It uploads it only when no step of the job failed before the upload. The artifact is kept for 7 days (`retention-days: 7`). After that it expires, and the run must be made again. Download it:
 
 ```
 gh run download RUN -n release-macos -R Karakatiza666/roc-boink -D dist/macos-VERSION
 ```
 
-RUN is the id of the workflow run of the release commit (`gh run list -R Karakatiza666/roc-boink --workflow macos`).
+RUN is the id of the workflow run of the release commit (`gh run list -R Karakatiza666/roc-boink --workflow macos`). When the job was not acquired by a runner ("The job was not acquired by Runner ... capacity constraints"), rerun it (`gh run rerun RUN --failed`), or release without the Mac half.
 
 Then compare the two halves and add the Mac files to the release directory:
 
@@ -493,7 +514,7 @@ The check passes when both halves have the same version, the same clean commit, 
 
 ### iOS
 
-`roc-boink-ios-HASH.tar.zst` is the iOS platform. Its libraries are unsigned and arm64 only, and the Swift host is prebuilt. The Mac job `release-bundle` in `.github/workflows/macos.yml` makes it with `scripts/release-ios.sh build` and `bundle VERSION`, and then runs `scripts/release-ios.sh check`: a new app from the bundle, a build, `ios.sh link` for the simulator and for a device, and a launch in the simulator. The job needs Xcode 26 or newer. With `release-bundle-upload` in `ci/macos-jobs`, it uploads the artifact `release-ios`: the platform bundle, `roc-boink-core` and `roc-boink-mobile` (the packages it names), `manifest-ios.json` and `header-ios.roc`.
+`roc-boink-ios-HASH.tar.zst` is the iOS platform. Its libraries are unsigned and arm64 only, and the Swift host is prebuilt. The section `release-bundle` of the Mac job in `.github/workflows/macos.yml` makes it with `scripts/release-ios.sh build` and `bundle VERSION`, and then runs `scripts/release-ios.sh check`: a new app from the bundle, a build, `ios.sh link` for the simulator and for a device, and a launch in the simulator. These steps need Xcode 26 or newer (`IOS_DEVELOPER_DIR` of the job). With `release-bundle-upload` in `ci/macos-jobs`, it uploads the artifact `release-ios`: the platform bundle, `roc-boink-core` and `roc-boink-mobile` (the packages it names), `manifest-ios.json` and `header-ios.roc`.
 
 Download the artifact, then copy the three files that are new to the release directory. The packages are already there from the Linux half:
 
@@ -573,7 +594,7 @@ gh release create VERSION -R Karakatiza666/roc-boink --draft \
   dist/VERSION/*
 ```
 
-`dist/VERSION/*` is every file of the release directory, and the only upload: the bundles, the four `boink` archives, the five `boink-sound` programs, `boink-vscode-VERSION.vsix`, the Talon tool bundles (`roc-boink-tool-HASH.tar.zst` and `boink-HASH.tar.zst`), `roc-boink-runtime.js` and its 16 add-ons (`roc-boink-router.js`, `roc-boink-pointer.js`, `roc-boink-stream.js`, `roc-boink-locks.js`, `roc-boink-gpu.js`, `roc-boink-jobs.js`, `roc-boink-game.js`, `roc-boink-send.js`, `roc-boink-render.js`, `roc-boink-controls.js`, `roc-boink-devices.js`, `roc-boink-assets.js`, `roc-boink-pictures.js`, `roc-boink-packs.js`, `roc-boink-blocks.js`, `roc-boink-text.js`, `roc-boink-audio.js`, `roc-boink-saves.js`), `manifest.json`, `urls.txt`, `SHA256SUMS`, the headers, the license files, the macOS platform bundle and `manifest-macos.json`, and the iOS platform bundle, `manifest-ios.json` and `header-ios.roc` from section 3. The list is in "What a release holds". Do not rename a file.
+`dist/VERSION/*` is every file of the release directory, and the only upload: the bundles, the four `boink` archives, the five `boink-sound` programs, `boink-vscode-VERSION.vsix`, the Talon tool bundles (`roc-boink-tool-HASH.tar.zst` and `boink-HASH.tar.zst`), `roc-boink-runtime.js` and its 16 add-ons (`roc-boink-router.js`, `roc-boink-pointer.js`, `roc-boink-stream.js`, `roc-boink-locks.js`, `roc-boink-gpu.js`, `roc-boink-jobs.js`, `roc-boink-game.js`, `roc-boink-send.js`, `roc-boink-render.js`, `roc-boink-controls.js`, `roc-boink-devices.js`, `roc-boink-assets.js`, `roc-boink-pictures.js`, `roc-boink-packs.js`, `roc-boink-blocks.js`, `roc-boink-text.js`, `roc-boink-audio.js`, `roc-boink-saves.js`), `manifest.json`, `urls.txt`, `SHA256SUMS`, the headers, the license files, and with the Mac half the macOS platform bundle and `manifest-macos.json`, and the iOS platform bundle, `manifest-ios.json` and `header-ios.roc` from section 3. The list is in "What a release holds". Do not rename a file.
 
 Check that the draft holds every file, and nothing else:
 
@@ -591,11 +612,12 @@ gh release edit VERSION -R Karakatiza666/roc-boink --draft=false
 
 ## 6. Check the live release
 
-Every URL of the manifests must answer 200, and the bytes must have the sha256 and the size of the manifest. This loop checks `manifest.json`, `manifest-macos.json` and `manifest-ios.json` (it needs `jq` and `curl`):
+Every URL of the manifests must answer 200, and the bytes must have the sha256 and the size of the manifest. This loop checks `manifest.json`, and `manifest-macos.json` and `manifest-ios.json` when the release has the Mac half (it needs `jq` and `curl`):
 
 ```
 mkdir -p .tmp/live
 for m in dist/VERSION/manifest.json dist/VERSION/manifest-macos.json dist/VERSION/manifest-ios.json; do
+  [ -f "$m" ] || continue
   jq -r '.files[] | [.url, .sha256, .bytes] | @tsv' "$m"
 done | while IFS=$'\t' read -r url sha bytes; do
   code=$(curl -sSL -o .tmp/live/file -w '%{http_code}' "$url")
@@ -626,7 +648,7 @@ for p in web blitz dvui android; do
 done
 ```
 
-On the Mac, do the same with `--platform macos`. `boink build` of the Android app makes the archive of the host target and no APK: for the APK, build the two archives with `--target=arm64glibc` and `--target=x64glibc` and run `apk.sh` of the bundle (section 3, Android; it needs the NDK, the SDK, a JDK and Gradle). Each `src/app.roc` must name the URLs of `urls.txt` (`manifest-macos.json` for macOS).
+With the Mac half, do the same on the Mac with `--platform macos`. `boink build` of the Android app makes the archive of the host target and no APK: for the APK, build the two archives with `--target=arm64glibc` and `--target=x64glibc` and run `apk.sh` of the bundle (section 3, Android; it needs the NDK, the SDK, a JDK and Gradle). Each `src/app.roc` must name the URLs of `urls.txt` (`manifest-macos.json` for macOS).
 
 For the VS Code extension, on a machine with VS Code and no `boink` on `PATH` (or with `boink.download.enabled` on and `boink.path` empty):
 
@@ -651,6 +673,6 @@ The registry index of Talon can take about one hour to show a new release. `tln 
 tln tool install Karakatiza666/roc-boink/boink@VERSION --roc pinned --registry direct --yes
 ```
 
-For macOS, the job `release-bundle` already built an app from the platform bundle with no SDK (`scripts/release-macos.sh check`, section 3). With the release live, the same app header with the real URLs (`core`, `macos` and `pf: platform` from `manifest-macos.json`) builds on any Apple silicon Mac with macOS 15 or later and no Xcode or Command Line Tools.
+For macOS (with the Mac half), the section `release-bundle` of the Mac job already built an app from the platform bundle with no SDK (`scripts/release-macos.sh check`, section 3). With the release live, the same app header with the real URLs (`core`, `macos` and `pf: platform` from `manifest-macos.json`) builds on any Apple silicon Mac with macOS 15 or later and no Xcode or Command Line Tools.
 
 `scripts/release.sh` checks the release only against a local server, even when `base_url` is the real one. To check the real URLs as an app does, take `dist/VERSION/header.roc`, add the lines of an app (`main = App.{ init!, view }`, `init!` and `view`), and run `roc deps` and `roc check` on it with an empty home and Roc cache (`HOME` and `XDG_CACHE_HOME` set to a new directory). The header names the platform, `core` and `html` by their release URLs, so Roc downloads them from the release. Then run `boink check` on the same app: it downloads nothing more and checks against `check/` of the bundle.
