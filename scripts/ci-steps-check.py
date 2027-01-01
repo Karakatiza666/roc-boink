@@ -70,7 +70,7 @@ BUILD = {
     "spec-web-mutants": "all of spec-web-mutants-1 to -7",
     "spec-blitz": "all of spec-blitz-1 to -3",
     "spec-dvui-walk": "all of spec-dvui-walk-1 to -3 and -mutants",
-    "spec-blitz-mutants": "all of spec-blitz-mutants-1 and -2",
+    "spec-blitz-mutants": "all of spec-blitz-mutants-1 to -3",
     "bench": "no test: measures, on a quiet machine",
     "dvui-test-game": PART + "dvui-test-engine",
     "dvui-gpu": "no test: a library",

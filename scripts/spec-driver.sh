@@ -42,8 +42,8 @@
 # name them, the mutants in the order they are killed): zig build spec-blitz runs the specs,
 # spec-blitz-1 to -3 the specs of every third app (`--no-mutant 1/3` to `3/3`; the specs
 # alone took 466 s at load 8 to 9 after SP5b, SP5k, and one of two parts 576 s at load 14 to
-# 16, SB1), spec-blitz-mutants-1 and -2 every other mutant (`--mutants 1/2`, `2/2`; with the
-# specs 530 to 544 s under load after SP5a), so each ci step stays well under the 600 s cap of
+# 16, SB1), spec-blitz-mutants-1 to -3 every third mutant (`--mutants 1/3` to `3/3`; with the
+# specs 530 to 544 s under load after SP5a, and a half of the mutants over 600 s on a runner), so each ci step stays well under the 600 s cap of
 # a job (docs/BOINK_SPECS.md 6.12). With neither flag, both (the DVUI drivers).
 # blitz: the spec host comes from `scripts/blitz.sh spec-host` (cargo feature `spec`).
 # dvui: HOST is the spec host object (`main_spec.zig`; zig build spec-dvui passes it);

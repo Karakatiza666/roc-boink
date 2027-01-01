@@ -69,7 +69,7 @@ jobs:
           - group: dvui
             steps: tutorial-dvui,dvui-check,dvui-smoke,dvui-test-fiber,dvui-test-net,dvui-test-engine,dvui-test-sched,dvui-test-real,dvui-hello,dvui-test,spec-dvui-2,spec-dvui-3,spec-dvui-mutants,spec-dvui-gpu
           - group: blitz
-            steps: tutorial-desktop,blitz-host,blitz-test-2,blitz-test-3,spec-blitz-1,spec-blitz-2,spec-blitz-3,spec-blitz-mutants-1,spec-blitz-mutants-2
+            steps: tutorial-desktop,blitz-host,blitz-test-2,blitz-test-3,spec-blitz-1,spec-blitz-2,spec-blitz-3,spec-blitz-mutants-1,spec-blitz-mutants-2,spec-blitz-mutants-3
           - group: hosts
             steps: rocl,tape-hosts,mood
           - group: blitz-windows

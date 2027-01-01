@@ -386,12 +386,13 @@
 #                      (tests/blitz/alloc_limits.txt); since SP4e (6.10) the task specs of
 #                      tests/dvui/sched with the DVUI driver's trace goldens, seeds 0 to 20, and
 #                      tests/blitz/sched/search-real.scm
-#   spec-blitz-mutants-1    zig build spec-blitz-mutants-1 and -2 (scripts/spec-driver.sh
-#   spec-blitz-mutants-2    blitz --mutants 1/2, 2/2: the driver's mutants, every other one
-#                      each: a counter without +1, the parity app mutants, the todos mutants of
+#   spec-blitz-mutants-1    zig build spec-blitz-mutants-1 to -3 (scripts/spec-driver.sh
+#   spec-blitz-mutants-2    blitz --mutants 1/3 to 3/3: the driver's mutants, every third one
+#   spec-blitz-mutants-3    each: a counter without +1, the parity app mutants, the todos mutants of
 #                      the limits and the item label check, the sched trace and seed mutants;
 #                      split from the specs, which with them took 530 to 544 s under load,
-#                      SP5b)
+#                      SP5b; three parts since one of two, 94 of the 189 mutants, passed
+#                      600 s on a runner)
 #   blitz-window       scripts/blitz.sh window: the todos app in a real window on a hidden
 #                      display (as the next three: scripts/hidden-display.sh, Xvfb in a
 #                      sandbox, never the user's display; HOME private), closing itself
@@ -512,7 +513,7 @@ SKIP=""
 OUT=$ROOT/.tmp/ci
 RESULTS=""
 LIST=0
-STEPS="pins fmt boink-build package-toml tutorial tutorial-desktop tutorial-dvui tutorial-macos tutorial-phone glue roc-repros plugin-e2e plugin-cross apps-1 apps-2 apps-3 test-roc test-roc-host test-native test-node core-marks sound-pins-check tailwind-check e2e-native boink-lsp-1 boink-lsp-2 boink-lsp-3 boink-test-1 boink-test-2 boink-test-3 boink-test-4 boink-test-5 boink-test-6 boink-test-7 boink-test-8 boink-test-9 macos-upstream macos-artifacts macos-engine macos-linux macos-linux-spec macos-gpu-test grammar vscode e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web-build spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 e2e-templates-3 e2e-templates-4 l3-sets browser-env wgsl-gpu-test dev-web web-apis js-specs js-component js-bundle npm-files npm-field gpu-web spec-web-gpu-1 spec-web-gpu-2 spec-web-gpu-3 spec-web-gpu-4 spec-web-gpu-5 spec-web-gpu-6 spec-web-gpu-7 spec-web-gpu-8 spec-web-gpu-9 spec-web-gpu-10 spec-web-gpu-11 spec-web-gpu-12 spec-web-gpu-13 spec-web-gpu-14 spec-web-gpu-15 worker-web web-addons-device web-addons-asset web-addons-audio web-addons-text web-addons-saves tape release release-tools release-boink-tool release-dvui release-apps sizes jfb mobile-check anim-test hostlib-sqlite-test gpu-zig-test gpu-present-x11 gpu-packages-test rocl handlers mandelbrot-kernels ios-core-test ios-engine ios-archive ios-release-test mobile-mutants android-archive android-engine-test android-linux-test android-gpu-test dev-android dev-ios dev-android-assets dev-ios-assets android-runtime-test mobile-parity android-batch-replay android-apk dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui-1 spec-dvui-2 spec-dvui-3 spec-dvui-mutants spec-dvui-gpu dvui-gpu-window dvui-gpu-window-mutants dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk-1 spec-dvui-walk-2 spec-dvui-walk-3 spec-dvui-walk-mutants dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-window-wayland blitz-windows-wayland blitz-dev-window-wayland blitz-gpu-surface blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke tape-hosts mood"
+STEPS="pins fmt boink-build package-toml tutorial tutorial-desktop tutorial-dvui tutorial-macos tutorial-phone glue roc-repros plugin-e2e plugin-cross apps-1 apps-2 apps-3 test-roc test-roc-host test-native test-node core-marks sound-pins-check tailwind-check e2e-native boink-lsp-1 boink-lsp-2 boink-lsp-3 boink-test-1 boink-test-2 boink-test-3 boink-test-4 boink-test-5 boink-test-6 boink-test-7 boink-test-8 boink-test-9 macos-upstream macos-artifacts macos-engine macos-linux macos-linux-spec macos-gpu-test grammar vscode e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web-build spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 e2e-templates-3 e2e-templates-4 l3-sets browser-env wgsl-gpu-test dev-web web-apis js-specs js-component js-bundle npm-files npm-field gpu-web spec-web-gpu-1 spec-web-gpu-2 spec-web-gpu-3 spec-web-gpu-4 spec-web-gpu-5 spec-web-gpu-6 spec-web-gpu-7 spec-web-gpu-8 spec-web-gpu-9 spec-web-gpu-10 spec-web-gpu-11 spec-web-gpu-12 spec-web-gpu-13 spec-web-gpu-14 spec-web-gpu-15 worker-web web-addons-device web-addons-asset web-addons-audio web-addons-text web-addons-saves tape release release-tools release-boink-tool release-dvui release-apps sizes jfb mobile-check anim-test hostlib-sqlite-test gpu-zig-test gpu-present-x11 gpu-packages-test rocl handlers mandelbrot-kernels ios-core-test ios-engine ios-archive ios-release-test mobile-mutants android-archive android-engine-test android-linux-test android-gpu-test dev-android dev-ios dev-android-assets dev-ios-assets android-runtime-test mobile-parity android-batch-replay android-apk dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui-1 spec-dvui-2 spec-dvui-3 spec-dvui-mutants spec-dvui-gpu dvui-gpu-window dvui-gpu-window-mutants dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk-1 spec-dvui-walk-2 spec-dvui-walk-3 spec-dvui-walk-mutants dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2 spec-blitz-mutants-3 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-window-wayland blitz-windows-wayland blitz-dev-window-wayland blitz-gpu-surface blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke tape-hosts mood"
 # The web steps that open a port of their own and that only this list names.
 WEB_PORT_STEPS="spec-web-gpu-1 spec-web-gpu-2 spec-web-gpu-3 spec-web-gpu-4 spec-web-gpu-5 spec-web-gpu-6 spec-web-gpu-7 spec-web-gpu-8 spec-web-gpu-9 spec-web-gpu-10 spec-web-gpu-11 spec-web-gpu-12 spec-web-gpu-13 spec-web-gpu-14 spec-web-gpu-15 web-addons-device web-addons-asset web-addons-audio web-addons-text web-addons-saves tape"
 # blitz-cross in --only or --skip: the group of the four cross steps; boink-lsp the group of
@@ -1333,7 +1334,7 @@ if command -v cargo > /dev/null || [ -x "$HOME/.cargo/bin/cargo" ]; then
 	# to its 600 s cap under load (SB1). So a run of those steps without the step blitz-host
 	# (`--only spec-blitz-2`) runs it too, and after a failed host build they fail without a
 	# run. Only `--skip blitz-host` leaves the build to each step.
-	HOST_STEPS="blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-window-wayland blitz-windows-wayland blitz-dev-window-wayland"
+	HOST_STEPS="blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2 spec-blitz-mutants-3 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-window-wayland blitz-windows-wayland blitz-dev-window-wayland"
 	host_needed() {
 		wanted blitz-host && return 0
 		[ -z "$SKIP" ] || [ "${SKIP#*,blitz-host,}" = "$SKIP" ] || return 1
@@ -1358,7 +1359,7 @@ if command -v cargo > /dev/null || [ -x "$HOME/.cargo/bin/cargo" ]; then
 	host_ok blitz-test-1 && blitz_part blitz-test-1 unit fiberpf scripted net real
 	host_ok blitz-test-2 && blitz_part blitz-test-2 ui sets
 	host_ok blitz-test-3 && blitz_part blitz-test-3 dev
-	for s in spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2; do
+	for s in spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2 spec-blitz-mutants-3; do
 		host_ok "$s" && capped "$s" "${Z[@]}" "$s"
 	done
 	host_ok blitz-window && window_step blitz-window window
@@ -1420,6 +1421,7 @@ else
 	skip spec-blitz-3 "no cargo (rustup installs it)"
 	skip spec-blitz-mutants-1 "no cargo (rustup installs it)"
 	skip spec-blitz-mutants-2 "no cargo (rustup installs it)"
+	skip spec-blitz-mutants-3 "no cargo (rustup installs it)"
 	skip blitz-window "no cargo (rustup installs it)"
 	skip blitz-windows "no cargo (rustup installs it)"
 	skip blitz-dev-window "no cargo (rustup installs it)"

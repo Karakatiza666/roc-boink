@@ -37,7 +37,7 @@
 //!   zig build spec-web-apps  the example specs of serve.mjs pages that spec-web does not list, on the apps of web-apps
 //!   zig build spec-blitz, spec-dvui    the specs on the Blitz and DVUI spec drivers (scripts/spec-driver.sh)
 //!   zig build spec-blitz-1 to -3    spec-blitz's specs in three parts, one CI step each
-//!   zig build spec-blitz-mutants-1, -2    the Blitz spec driver's mutants, in two parts
+//!   zig build spec-blitz-mutants-1 to -3  the Blitz spec driver's mutants, in three parts
 //!   zig build spec-dvui-1 to -3, spec-dvui-mutants    spec-dvui in four parts, one CI step each
 //!   zig build spec-dvui-walk-1 to -3, spec-dvui-walk-mutants -Ddvui    the next one in four parts, one CI step each
 //!   zig build spec-dvui-walk -Ddvui  the specs on the DVUI walk (the spec driver on DVUI's testing backend)
@@ -918,7 +918,8 @@ pub fn build(b: *std.Build) void {
         // scripts/blitz.sh spec-host), each html app on the headless Blitz harness; the
         // verdict lines equal each spec's golden, and a counter without +1 fails. The mutants
         // are their own steps, as spec-web's (the whole run took 530 to 544 s under load after
-        // SP5a): spec-blitz-mutants runs them all, spec-blitz-mutants-1 and -2 every other one.
+        // SP5a): spec-blitz-mutants runs them all, spec-blitz-mutants-1 to -3 every third one (two
+        // parts until a part of 94 of the 189 mutants passed the 600 s cap on a runner).
         // The specs in parts too: spec-blitz runs them all, spec-blitz-1 to -3 the specs of every third app
         // (`--no-mutant 1/3` to `3/3`). Two parts since SP5k (466 s in one job at load 8 to 9),
         // three since SB1 (one of the two took 576 s at load 14 to 16).
@@ -939,14 +940,14 @@ pub fn build(b: *std.Build) void {
         surface.setEnvironmentVariable("ROC", roc);
         surface.has_side_effects = true;
         b.step("blitz-gpu-surface", "Check <canvas data-gpu> on Blitz in real windows under an Xvfb of its own, with frame times (scripts/blitz.sh gpu-surface; needs cargo, Xvfb and lavapipe)").dependOn(&surface.step);
-        for ([_][]const u8{ "", "1", "2" }) |part| {
+        for ([_][]const u8{ "", "1", "2", "3" }) |part| {
             const mutants = b.addSystemCommand(&.{ "scripts/spec-driver.sh", "blitz", roc, b.graph.zig_exe, "--mutants" });
-            if (part.len > 0) mutants.addArg(b.fmt("{s}/2", .{part}));
+            if (part.len > 0) mutants.addArg(b.fmt("{s}/3", .{part}));
             mutants.has_side_effects = true;
             if (part.len == 0) {
                 b.step("spec-blitz-mutants", "Run the Blitz spec driver's mutants (scripts/spec-driver.sh blitz --mutants): each must fail its spec").dependOn(&mutants.step);
             } else {
-                b.step(b.fmt("spec-blitz-mutants-{s}", .{part}), b.fmt("Run part {s} of the Blitz spec driver's mutants (scripts/spec-driver.sh blitz --mutants {s}/2)", .{ part, part })).dependOn(&mutants.step);
+                b.step(b.fmt("spec-blitz-mutants-{s}", .{part}), b.fmt("Run part {s} of the Blitz spec driver's mutants (scripts/spec-driver.sh blitz --mutants {s}/3)", .{ part, part })).dependOn(&mutants.step);
             }
         }
     }
