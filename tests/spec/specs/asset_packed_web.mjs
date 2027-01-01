@@ -34,6 +34,8 @@ const browser = await chromium.launch({ env: browserEnv() });
 const page = await browser.newPage();
 const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
+const lines = [];
+page.on('console', (m) => lines.push(m.text()));
 await page.goto(`http://127.0.0.1:${server.address().port}/`);
 
 const got = await page.evaluate(async (words) => {
@@ -95,6 +97,14 @@ const word = await page.evaluate((words) => import('/packs.js').then((m) => m.un
 check(warm > 0 && warm <= 4 && word === 74 && (await idle()) === warm, `the slices use the workers of \`warm\` (${warm}, then ${page.workers().length})`);
 await page.waitForTimeout(6500);
 check(page.workers().length === 0, `they end too (${page.workers().length} left)`);
+const newer = await page.evaluate(async () => {
+  const { unpack } = await import('/packs.js');
+  const read = () => unpack(new Uint8Array([99, 0, 0, 0]), 74).then(() => 'read', (e) => e.join());
+  return [await read(), await read()].join('; ');
+});
+check(newer === Array(2).fill('3,packed: this app is older than the pack').join('; '), `a slice of a newer kind (${newer})`);
+const cure = lines.filter((t) => t.startsWith('boink: '));
+check(cure.length === 1 && cure[0].includes('packs.decode.wasm is older'), `one line with the cure in the console (${cure.join('; ')})`);
 check(errors.length === 0, `no error of the page (${errors.join('; ')})`);
 
 // A module of a single web file has the URL of the page.
