@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Record and play of a tape: tests/spec/specs/tape.scm in a browser, then the tape that it saved
-# (.tmp/tape.tape) in a native program (tests/spec/tape_replay.roc), a damaged copy of it, which
+# Record and play of a tape: tests/spec/specs/tape.scm, tape_early.scm and tape_wake.scm in a browser,
+# then the tape of the first (.tmp/tape.tape) in a native program (tests/spec/tape_replay.roc), a damaged copy of it, which
 # the program must refuse, and the readers of core and of the browser hook on tests/unit/tapes.
 #   scripts/tape.sh <roc> <opt> <port>     from the repo root after `zig build host boink`
 set -u
@@ -16,6 +16,11 @@ mkdir -p .tmp build/tape
 rm -f .tmp/tape.tape build/tape/tape.wasm
 scripts/roc-build-app.sh "$roc" "$opt" tests/spec/tape.roc build/tape/tape.wasm > .tmp/tape.build 2>&1 && [ -s build/tape/tape.wasm ] || { cat .tmp/tape.build >&2; echo "tape: the app did not build" >&2; exit 1; }
 scripts/spec-web.sh "$roc" "$opt" "$port" --serve-dir build/tape tests/spec/specs/tape.scm || fail "the spec failed"
+# A game that sends to the network: the recording and the replay wake its task at other times.
+scripts/roc-build-app.sh "$roc" "$opt" tests/spec/tape_send.roc build/tape/tape_send.wasm > .tmp/tape.build 2>&1 && [ -s build/tape/tape_send.wasm ] || { cat .tmp/tape.build >&2; echo "tape: the app that sends did not build" >&2; exit 1; }
+for s in tape_early tape_wake; do
+	scripts/spec-web.sh "$roc" "$opt" "$port" --serve-dir build/tape "tests/spec/specs/$s.scm" || fail "the spec $s failed"
+done
 if [ -s .tmp/tape.tape ]; then
 	"$roc" tests/spec/tape_replay.roc -- .tmp/tape.tape 600 || fail "the native replay differs"
 	# The hash of the last turn (before the end record: 131 and the count 600 in 2 bytes) changed: the
@@ -30,6 +35,7 @@ fi
 python3 -I tests/unit/tapes/make.py --check || fail "the shared tapes differ"
 node tests/unit/tapes/read.mjs || fail "the browser hook does not read the shared tapes"
 node tests/unit/tapes/record.mjs || fail "the browser hook does not read what the recorder writes"
+node tests/unit/tapes/order.mjs || fail "two tasks that change places stop a replay"
 node tests/unit/tapes/code.mjs || fail "the code of a tape is not that of the game"
 "$roc" tests/unit/tapes/read.roc -- tests/unit/tapes/*.tape || fail "core Tape does not read the shared tapes"
 node --test tests/spec/specs/gpu_ids.test.mjs || fail "the GPU numbers do not follow the order of the calls"

@@ -233,7 +233,8 @@
       }
     },
     // One call of a task: `run()` gives its status or a promise of it, `io.read(status)` the answer,
-    // and `io.write(answer)` replaces it. `io.sync`: the task cannot wait. `io.ask` makes another call.
+    // and `io.write(answer)` replaces it. `io.sync`: the call cannot wait, and `io.task` is -1 outside
+    // a task. `io.ask` makes another call.
     call(kind, run, io) {
       const t = R.now;
       const number = t.ask(kind);
@@ -313,7 +314,7 @@
   };
   WebAssembly.instantiate = async (module, given) => {
     const io = given?.env?.js_io;
-    if (io) given.env.js_io = (kind, num, ap, al, cp, cl, out, task) => call(kind, num, ap, al, out, () => io(kind, num, ap, al, cp, cl, out, task), { sync: true });
+    if (io) given.env.js_io = (kind, num, ap, al, cp, cl, out, task) => call(kind, num, ap, al, out, () => io(kind, num, ap, al, cp, cl, out, task), { sync: true, task });
     const instance = await instantiate.call(WebAssembly, module, given);
     const real = instance.exports;
     if (!real?.frame) return instance;

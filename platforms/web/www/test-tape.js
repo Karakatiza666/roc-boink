@@ -179,13 +179,21 @@
   // ---- playing
 
   const records = tape?.records ?? [];
-  const forms = new Map(records.filter((r) => r.tag === R.ANSWER).map((r) => [r.number, r.form]));
+  const answers = new Map(records.filter((r) => r.tag === R.ANSWER).map((r) => [r.number, r]));
+  // The calls that cannot wait and came before their place: they have their answers.
+  const early = new Set();
   const kinds = records.filter((r) => r.tag === R.ASK).map((r) => r.kind);
   const turnCount = records.filter((r) => r.tag === 0).length;
   // The next record, and the calls that the page made: number to { kind, io, own }.
   let next = 0;
   const calls = new Map();
-  let asked = 0;
+  // The calls on the tape that the page has not made, by kind. Two tasks that run side by side can change
+  // places, so a call takes the next number of its kind.
+  const unmade = new Map();
+  for (const r of records) if (r.tag === R.ASK) unmade.set(r.kind, [...(unmade.get(r.kind) ?? []), r.number]);
+  const made = new Set();
+  // A call after the end of the tape has a number below 0.
+  let over = 0;
   let played = 0;
   // From an answer of the tape until its task had time to go on.
   let settling = false;
@@ -230,9 +238,41 @@
     for (; next < records.length; next++) {
       const r = records[next];
       if (r.tag === R.PAGE) pageAt = played;
-      else if (r.tag !== R.ASK || asked <= r.number) return r;
+      else if (r.tag === R.ANSWER && early.delete(r.number)) continue;
+      else if (r.tag !== R.ASK || !made.has(r.number)) return r;
     }
     return undefined;
+  }
+
+  // The next record is a call that no task has made: wake the tasks in `when!`, once for each such call.
+  // An update with no write also wakes them, and the tape does not hold it (hostlib/tape `looks`).
+  let looked = -1;
+  let wakes = false;
+  let lastIo = null;
+  function look() {
+    if (settling || looked === next || !lastIo || pass()?.tag !== R.ASK) return;
+    looked = next;
+    wakes = true;
+    lastIo.ask(3, 0, '');
+  }
+  if (tape) {
+    const { instantiate } = WebAssembly;
+    WebAssembly.instantiate = async (...a) => {
+      const instance = await instantiate.apply(WebAssembly, a);
+      const real = instance.exports;
+      if (!real?.frame || !real.cmd_len) return instance;
+      // `flush` of the runtime updates when there are ops. `apply` reads `cmd_ptr` first, and gets the true length.
+      let reads = false;
+      const cmd_ptr = () => ((reads = true), real.cmd_ptr());
+      const cmd_len = () => {
+        const n = real.cmd_len();
+        if (reads) return (reads = false), n;
+        if (!wakes) return n;
+        wakes = false;
+        return n || 1;
+      };
+      return { exports: { ...real, cmd_ptr, cmd_len } };
+    };
   }
 
   // Go up to the next turn, or to a record that did not happen yet.
@@ -306,22 +346,27 @@
   if (tape) {
     R.call = (kind, run, io) => {
       if (!plays()) return run();
-      const number = asked++;
-      const wants = kinds[number];
-      if (wants !== undefined && wants !== kind) refuse(`call ${number} of the game is of kind ${kind}, on the tape of kind ${wants}`);
+      if (!unmade.has(kind) && made.size < kinds.length) refuse(`the game makes a call of kind ${kind}, and the tape has none`);
+      const number = unmade.get(kind)?.shift() ?? --over;
+      made.add(number);
       const c = { kind, io, own: null, done: null };
       if (io.sync) {
-        const r = pass();
-        if (r?.tag !== R.ANSWER || r.number !== number) return refuse(`call ${number} of the game (kind ${kind}) is not at its place on the tape`), run();
-        next++;
+        const r = answers.get(number);
+        if (pass() === r && r) next++;
+        // The tape ended before this call. Its last turns still need their hashes.
+        else if (!r && io.task !== -1) return run();
+        // A task can come early: when its `yield!` ends depends on the speed of the machine.
+        else if (io.task !== -1) early.add(number);
+        else return refuse(`call ${number} of the game (kind ${kind}) is not at its place on the tape`), run();
         return r.form === R.TAPED ? io.write(r) : run();
       }
+      lastIo = io;
       calls.set(number, c);
       const answer = new Promise((done) => (c.done = done));
       // The runtime shows what the tasks wrote when one of them waits, and that wakes `when!`. A call
       // that only the tape answers does not wait in the runtime, so a yield does.
       if (WAITS.includes(kind)) io.ask(3, 0, '');
-      if (forms.has(number) && forms.get(number) !== R.TAPED) run().then((status) => ((c.own = io.read(status)), walk()));
+      if (answers.has(number) && answers.get(number).form !== R.TAPED) run().then((status) => ((c.own = io.read(status)), walk()));
       walk();
       return answer.then((taped) => given(c, taped)).then((status) => (settle(), status));
     };
@@ -329,6 +374,7 @@
       if (!plays()) return noTurn(turn, real);
       walk();
       const r = records[next];
+      if (!differs && r?.tag === R.ASK) look();
       if (settling || differs || played === until || r?.tag !== 0) return noTurn(turn, real);
       const lists = r.lists.map((l) => {
         if (!l.length) return [0, 0];
