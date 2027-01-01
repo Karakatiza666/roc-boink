@@ -1221,7 +1221,7 @@ const Gen = struct {
             if (p.params.len > 0) try o.print(a, "({s})", .{try paramsType(a, p.params)});
         }
         if (g.not_found) try o.print(a, "{s}NotFound(Str)", .{if (g.pages.len > 0) ", " else ""});
-        try o.appendSlice(a, "].{\n\tis_eq : _\n\n");
+        try o.appendSlice(a, "].{\n\tis_eq : _\n\tencoder_for : _\n\tparser_for : _\n\n");
         // href
         try o.print(a, "\t## The URL of a route: {s}its segments, each percent-encoded, with no trailing `/`.\n", .{if (pre.len == 0) "" else try std.fmt.allocPrint(a, "`{s}`, then ", .{pre})});
         try o.appendSlice(a, "\thref : Route -> Str\n\thref = |r|\n\t\tmatch r {\n");
