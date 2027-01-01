@@ -50,6 +50,8 @@ class App:
                                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
         self.reader = threading.Thread(target=self.read, daemon=True)
         self.reader.start()
+        # The first start of an app after the boot of the simulator took more than 90 s on a runner, which is the limit of a step.
+        self.wait(r"\[host\] ios: the first turn", 300)
 
     def read(self):
         for raw in self.process.stdout:
